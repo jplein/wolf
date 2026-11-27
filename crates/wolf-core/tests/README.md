@@ -445,6 +445,7 @@ Real Neovim (`WOLF_NVIM_BIN`, `no-sandbox` target with staged nvim runfiles).
 
 - Never assert an absolute stack depth — the startup buffer is a named `<cwd>/Untitled.md`, so every pane's history opens with an extra `Edit`. Assert relative growth and newest-first row prefixes.
 - The terminal cases guard `wolf_suppress_buffers` around the drawer open and core's exclusion of every terminal pane, which prunes a window that becomes one through a typed `:terminal`; a regression in either shows up here.
+- A `preview_file` that returns `0` names its cause from core's captured warnings: a `Timeout` past `RPC_TIMEOUT_DEFAULT`, another `NvimError` such as `Rpc`, or none, where `wolf_preview_file` returned `0`. A `Timeout` after a relink with no `sync` is [the writeback stall](../../../notes/gates.sh.md#linux-gates).
 
 #### `nvim_liveness.rs`
 
@@ -575,7 +576,7 @@ Real Neovim: needs `WOLF_NVIM_BIN`, the staged nvim runfiles, and `tags = ["no-s
 **Covers**
 
 - `WolfCore::rebuild_layout(spec_json)` realizing `tab_rebuild_spec`'s document: one handle per spec leaf, distinct, in DFS/leaf order, each bound to the requested buffer — across nested splits, lone leaves, empty-path leaves, and `preview: true` leaves reopened as previews, not `:edit`ed.
-- `rebuild_reports_every_leaf_window_on_return`: when the rebuild returns, `win_buffers` already reports every returned window with its leaf's file, and Neovim lists all three files, which rules out the `:edit`s themselves racing startup. It repeats on `BARRIER_ROUNDS` fresh cores.
+- `rebuild_reports_every_leaf_window_on_return`: when the rebuild returns, `win_buffers` already reports every returned window with its leaf's file, and Neovim lists all three files, which rules out the `:edit`s themselves racing startup.
 - A terminal leaf's session, bound into its window and started in the leaf's directory, else the tabpage cwd.
 - `rebuild_ends_on_the_zoomed_leaf` and `_focused_leaf`: `active_win` on return is the zoomed leaf's window, else the focused leaf's, where an unmarked rebuild ends on the last leaf.
 
@@ -584,7 +585,7 @@ Real Neovim: needs `WOLF_NVIM_BIN`, the staged nvim runfiles, and `tags = ["no-s
 - Assert handle count, distinctness and buffers, never literal handle values.
 - An empty-path leaf inherits the `Untitled.md` startup buffer, matched by basename so `/var` versus `/private/var` does not break it.
 - The reporting, zoom and focus tests read the snapshot once, with no poll and no flush wait, because that instant is what a launch-time state commit sees. Do not add a poll: it would pass without the `wolf_barrier` guarantee they pin.
-- The race it catches is a scheduling race: with the guarantee removed, a single round passes most of the time. Across `BARRIER_ROUNDS` rounds, macOS fails in 33 of 40 runs and Linux in 10 of 10, at a rate that varies with machine load.
+- A `WinLeave` sleeper, `R1_SLEEPER_MS` long, holds back the emit the first split arms, so a removed guarantee reads the startup map every run.
 
 #### `recent_dirs.rs`
 
@@ -910,6 +911,7 @@ Real Neovim and real `/bin/sh` sessions in ptys (`//crates/wolf-core:terminal_to
 
 - Dismissed means hidden and empty, still so after `NEGATIVE_SETTLE`, and `show_toast` first watches the toast for `CONTROL_SETTLE` so a toast that would have gone anyway cannot pass. Widen either settle if a case flakes; never tighten it.
 - The wake case's input is a right-button press over an idle shell with tracking off, which publishes no frame by itself. If its no-toast leg fires a wake, choose another such input.
+- The dismissal's wake is polled for, not read once, because it fires after the write guard drops and can trail the dismissed snapshot.
 - The prompt case ends by sending `Esc` to Neovim, which aborts the dialog the queued toggle waits on, so the core can shut down.
 
 #### `theme.rs`

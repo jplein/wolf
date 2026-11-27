@@ -266,7 +266,7 @@ Purpose: the pure codec between the live pane tree and the saved `wolf_core::app
 
 #### `pane_view.rs`
 
-Purpose: one tab's GTK glue: the tree as nested `gtk::Paned`, a `gtk::Overlay` per window, and the drawer. Panes appear with the first grid. `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
+Purpose: one tab's GTK glue: the tree as nested `gtk::Paned`, a `gtk::Overlay` per window, and the drawer. The first pane binds Neovim's active window once a flush reports its grid. `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
 
 **Decisions**
 

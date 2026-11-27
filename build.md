@@ -20,7 +20,7 @@ The repo ships an `.envrc` that runs `use flake` on both Linux and macOS. Activa
 direnv allow
 ```
 
-The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the same as the Darwin shell's, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families — DejaVu, the two editor families the shared `wolf-config.yaml` can name, and the Symbols Nerd Font Mono icon face — with no host font directory, so the offscreen golden render is reproducible.
+The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the same as the Darwin shell's, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families — DejaVu, the two editor families the shared `wolf-config.yaml` can name, and the Symbols Nerd Font Mono icon face — with no host font directory, so the offscreen golden render is reproducible. It also carries `strace`, `procps` (`ps`, `pgrep`, `free`) and `perl`, the tools for investigating a stall on the worker.
 
 The `shellHook` generates that file by substituting store paths into `$PWD/crates/wolf-gnome/testdata/fonts.conf`, a repo-relative template, so every `nix develop` command in this document is run from the repository root. Started anywhere else the substitution has no template to read, and the font pinning every golden render rests on is gone. Do not reach for a system `cargo`, `rustc`, `nvim` or `rg` — `flake.nix` pins all four, and builds and tests must run inside the shell.
 
@@ -310,6 +310,8 @@ The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DI
 ## Running the tests
 
 This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).
+
+Flakes not yet fixed, with their signatures and rates, are listed in [`notes/known-flakes.md`](notes/known-flakes.md).
 
 Let Bazel expand the pattern rather than naming targets one by one:
 
