@@ -184,6 +184,17 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
 
+## The heal guard
+
+A heal deletes `wolf.sqlite` and its sidecars only while the path names the device and inode of the file the failing connection opened. Otherwise it removes nothing and opens the file the path names, and so does a failed open that carries no connection, since nothing records which file failed. A connection keeps reading an unlinked file until it meets the fault, so another handle's or process's heal may already have replaced the file, and the replacement holds every front-end's state ([§1](../specs/application-state.md#1-storage)).
+
+- The id is read before SQLite opens the file, or just after the open when the open creates it. A swap between the read and the open then only skips a removal, where an id read after the open could name a replacement and delete it.
+- The failing connection is dropped after the comparison, never before. Its descriptor keeps the inode allocated, so the replacement cannot reuse the number, which a filesystem such as ext4 may do once the inode is freed.
+- Size is not compared. A healthy file grows after the connection opens it, so a recorded size would make a single process's `with_conn` heal skip the removal it needs.
+- Dropping a stale connection beside a live replacement is safe. SQLite's close checks `SQLITE_FCNTL_HAS_MOVED` and then neither checkpoints nor deletes the path's sidecars (`databaseIsUnmoved` in the bundled 3.45.0).
+
+Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode, and a connection whose cached pages never meet the fault keeps writing to the unlinked file.
+
 ## Opening files from outside Wolf
 
 [The `wolf` command and opening files](../specs/cli-and-file-open.md) owns the contract. These are the decisions behind core's half of it.

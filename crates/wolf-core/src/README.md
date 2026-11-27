@@ -402,12 +402,8 @@ Purpose: the crate-private open, versioning and recovery of `wolf.sqlite`, by [ย
 - `ensure_table` checks, recreates or migrates a table in one `BEGIN IMMEDIATE` transaction, or of two handles opening at once the later would drop the table the earlier recreated and wrote.
 - `TableSpec::version` is the only shape check: bump it with `columns`, plus a state table's migration (`version` is `migrations.len() + 1`). A table with no `schema` row is recreated.
 - A newer state table's flag is sticky across reopens and heals ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)).
-- Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, destroying every table's rows; a busy, locked or schema error never may.
+- Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, destroying every table's rows; a busy, locked or schema error never may. The delete happens only while the path names the file the failing connection opened; otherwise the heal opens what the path names ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
 - Every `Table::open_all` deletes the files [ยง1 removes](../../../specs/application-state.md#files-wolf-removes), `state.json` among them.
-
-**Gotchas**
-
-- A heal unlinks `wolf.sqlite` under the other live connections, which keep the unlinked file until they meet the fault, and their heal then deletes the file the first one recreated.
 
 #### `mru.rs`
 

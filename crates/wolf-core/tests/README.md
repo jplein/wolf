@@ -209,7 +209,7 @@ Headless (`//crates/wolf-core:db`: real SQLite files in tempdirs, no nvim, no `W
 
 **Covers**
 
-- The cache half of [the storage rules](../../../specs/application-state.md#1-storage), through the three stores' public API plus raw `rusqlite` connections: one `wolf.sqlite` with a `schema` row per table; a cache table at a newer or older version recreated while the other tables keep their rows; a file that is not a database replaced; the legacy `*-mru.sqlite` files and their sidecars removed at open with nothing imported; a well-formed old `state.json` and `state.json.tmp` deleted when `AppStateStore` opens, its window absent from `window_state()`; and concurrent opens of all three stores losing no row.
+- The cache half of [the storage rules](../../../specs/application-state.md#1-storage): one `wolf.sqlite` with a `schema` row per table; a cache table at a newer or older version recreated while the other tables keep their rows; a file that is not a database replaced; a second heal, behind one that already replaced the corrupted file, keeping that file and its rows; the legacy `*-mru.sqlite` files and their sidecars removed at open with nothing imported; a well-formed old `state.json` and `state.json.tmp` deleted when `AppStateStore` opens, its window absent from `window_state()`; and concurrent opens of all three stores losing no row.
 - The busy-database rule is in [`mru.rs`](#mrurs), and each store's table with no `schema` row is in its own file.
 
 **Gotchas**
