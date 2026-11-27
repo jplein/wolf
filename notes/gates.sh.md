@@ -52,7 +52,7 @@ The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell
 
 `writeback` runs `sync` between `build` and `test`. A relinking build leaves 9–17 GB of dirty pages under `target/`, and on regina's Linux secondary `TMPDIR`'s `/tmp` is the container's overlay, mounted `fsync=volatile`, whose upper dir shares one data=ordered ext4 journal with `target/`. While the 45–100 s writeback drains, Neovim's and the tests' file creates, unlinks, chmods and page writes stall in the kernel for 25 s or more. A real-Neovim wait then runs out `FLUSH_TIMEOUT` before Neovim has acted on its input, though it waits on the right event.
 
-After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of 10 times, and 0 of 10 with `sync` first. `nav_history_live`'s `preview_file` RPC outlived its 5 s budget in 1 of 20 runs after a relink, and in 0 of 20 with `sync` first.
+After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of 10 times, and 0 of 10 with `sync` first. `nav_history_live`'s `preview_file` RPC outlived `RPC_TIMEOUT_DEFAULT` in 1 of 20 runs after a relink, and in 0 of 20 with `sync` first.
 
 The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work, and the worker has no tmpfs for `TMPDIR`: `/dev/shm` is `size=0k` and `XDG_RUNTIME_DIR` is unset. Turning fsync off gains nothing, since fsync is already a no-op on that overlay.
 
