@@ -132,9 +132,9 @@ const TB_BACKDROP_MIN_REFERENCE_INK: f64 = 30.0;
 /// LIVE, then sets `WolfTitlebar` and captures WOLF. `:doautocmd ColorScheme` is what makes
 /// the theme tracker re-read the group, since a `:hi` alone fires no autocommand.
 ///
-/// BACKDROP comes last, from a transient dialog. `cage` activates every toplevel it maps and
-/// deactivates one only when another takes focus, so the main window is active from its
-/// first frame and stays so. A toplevel with a parent is not primary to `cage`: it is centred
+/// BACKDROP comes last, from a transient dialog. `cage` activates a toplevel that maps once its
+/// seat has a keyboard, which the prelude primes before the launch, and deactivates one only
+/// when another takes focus, so the main window is active from its first frame and stays so. A toplevel with a parent is not primary to `cage`: it is centred
 /// at its own size rather than maximized, and mapping it moves focus to it, which leaves the
 /// main window inactive and visible around it. A typed `:enew` leaves a nameless buffer, on
 /// which Ctrl+Shift+S opens the save dialog (see the save-as smoke), measured at 881x326. On

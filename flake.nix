@@ -430,6 +430,11 @@
             # A plain interpreter for scripts, the same attribute as darwinShell's, so that a script
             # never depends on the host's python3.
             pkgs.python3
+
+            # Stall and edit tools for investigating a test on the Linux worker: strace, ps/pgrep, perl.
+            pkgs.strace
+            pkgs.procps
+            pkgs.perl
           ];
 
           # gates.sh reads WOLF_DEV_SHELL to skip entering the shell again.

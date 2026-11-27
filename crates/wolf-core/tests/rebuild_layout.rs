@@ -77,10 +77,14 @@ const DOC: &str = "# Rebuild Layout\nbody\n";
 /// rebuilt leaf inherits from the window's current buffer.
 const UNTITLED_STARTUP: &str = "Untitled.md";
 
-/// Fresh cores [`rebuild_reports_every_leaf_window_on_return`] rebuilds on. The race it pins
-/// depends on when Neovim's coalesced `wolf_buffers` emit lands, so a single round passes by
-/// luck most of the time even with the guarantee removed, which is why the test runs many rounds.
-const BARRIER_ROUNDS: usize = 50;
+/// How long the `WinLeave` sleeper of [`rebuild_reports_every_leaf_window_on_return`] holds
+/// Neovim's main loop, in milliseconds, which delays the coalesced `wolf_buffers` emit queued
+/// behind it.
+///
+/// It must outlast the test's one read after the rebuild returns, so that a removed guarantee
+/// is seen every run. It must stay well under `RPC_TIMEOUT_DEFAULT` (5 s), because the test's
+/// `list_buffers` RPC queues behind the sleeper too.
+const R1_SLEEPER_MS: u64 = 1000;
 
 /// The files of the three-leaf barrier rebuild, in DFS leaf order.
 const BARRIER_FILES: [&str; 3] = ["a.md", "b.md", "c.md"];
@@ -464,90 +468,114 @@ fn rebuild_single_empty_leaf() {
 /// window still maps to the startup `Untitled.md` and the split windows are absent until the
 /// `vim.schedule`-coalesced `wolf_buffers` emit is applied, and a commit in that gap persists
 /// `Untitled.md` (or nothing) in place of the restored files. The guarantee is unconditional,
-/// so the test calls the rebuild straight after start, with no front-end gate in its premise.
+/// so the rebuild follows only the sleeper's install, with no front-end gate in its premise.
+///
+/// The sleeper makes the gap occur every run. In the pinned Neovim, `:rightbelow vsplit` fires
+/// `WinLeave` before the `WinNew` and `WinEnter` that arm the coalesced emit, and callbacks
+/// scheduled from them run in that order; so the sleeper, scheduled from the first split's
+/// `WinLeave`, runs ahead of the emit and holds it back for [`R1_SLEEPER_MS`]. With the
+/// guarantee removed, the read therefore sees the startup map.
 ///
 /// It then checks Neovim's own listing, which rules out the other reading of a lost restore:
 /// that the `:edit`s themselves raced startup and were dropped.
 #[test]
 fn rebuild_reports_every_leaf_window_on_return() {
-    for round in 0..BARRIER_ROUNDS {
-        let (core, _waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let (core, _waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
-        let dir = tempfile::tempdir().expect("failed to create the barrier temp dir");
-        let files: Vec<PathBuf> = BARRIER_FILES
-            .iter()
-            .map(|name| {
-                let path = dir.path().join(name);
-                std::fs::write(&path, DOC).expect("failed to write a barrier fixture");
-                path.canonicalize()
-                    .expect("a barrier fixture should canonicalize")
-            })
-            .collect();
-        let spec = rebuild_spec(
-            split(
-                PaneOrientation::Vertical,
-                vec![1.0 / 3.0; files.len()],
-                files
-                    .iter()
-                    .map(|path| edit_pane(path.to_str().expect("fixture path is UTF-8")))
-                    .collect(),
-            ),
-            None,
-            None,
-        );
+    let dir = tempfile::tempdir().expect("failed to create the barrier temp dir");
+    let files: Vec<PathBuf> = BARRIER_FILES
+        .iter()
+        .map(|name| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, DOC).expect("failed to write a barrier fixture");
+            path.canonicalize()
+                .expect("a barrier fixture should canonicalize")
+        })
+        .collect();
 
-        let handles = core.rebuild_layout(&spec);
-        // One read, straight after the return: what a commit at this instant would see.
-        let observed: Vec<Option<Option<PathBuf>>> = {
-            let snap = core.read_snapshot();
-            handles
+    common::send_ex(
+        &core,
+        &format!(
+            "lua vim.api.nvim_create_autocmd('WinLeave', {{ once = true, callback = function() \
+             vim.schedule(function() vim.uv.sleep({R1_SLEEPER_MS}) end) end }}) \
+             vim.g.wolf_r1_sleeper = 1"
+        ),
+    );
+    let installed = common::probe_values(
+        &core,
+        &["get(g:, 'wolf_r1_sleeper', 0)"],
+        &dir.path().join("probe.txt"),
+    );
+    assert_eq!(
+        installed,
+        ["1"],
+        "premise: the typed `lua` line must install the WinLeave sleeper before the rebuild; \
+         0 means the line raised or never ran, so the rebuild would race the emit by luck"
+    );
+
+    let spec = rebuild_spec(
+        split(
+            PaneOrientation::Vertical,
+            vec![1.0 / 3.0; files.len()],
+            files
                 .iter()
-                .map(|h| snap.win_buffers.get(h).map(|wb| wb.path.clone()))
-                .collect()
-        };
+                .map(|path| edit_pane(path.to_str().expect("fixture path is UTF-8")))
+                .collect(),
+        ),
+        None,
+        None,
+    );
 
-        assert_eq!(
-            handles.len(),
-            files.len(),
-            "round {round}: a {}-leaf split must return one handle per leaf; got {handles:?}",
-            files.len()
-        );
-        assert_distinct_handles(&handles);
-        for (i, ((win, seen), expected)) in handles.iter().zip(&observed).zip(&files).enumerate() {
-            match seen {
-                None => panic!(
-                    "round {round}: leaf {i}'s window {win} is absent from win_buffers when \
-                     rebuild_layout returns: the rebuild returned before the wolf_buffers emit \
-                     reporting its split windows was applied"
-                ),
-                Some(path) => assert_eq!(
-                    path.as_ref(),
-                    Some(expected),
-                    "round {round}: leaf {i}'s window {win} must report {expected:?} when \
-                     rebuild_layout returns. A path ending in {UNTITLED_STARTUP:?} is the \
-                     pre-rebuild startup map, so the emit was not yet applied; None is an \
-                     unnamed buffer; another file means handles and leaves are misordered"
-                ),
-            }
-        }
-
-        let listed: HashSet<PathBuf> = core
-            .list_buffers()
+    let handles = core.rebuild_layout(&spec);
+    // One read, straight after the return: what a commit at this instant would see.
+    let observed: Vec<Option<Option<PathBuf>>> = {
+        let snap = core.read_snapshot();
+        handles
             .iter()
-            .filter(|b| !b.name.is_empty())
-            .filter_map(|b| std::fs::canonicalize(&b.name).ok())
-            .collect();
-        for expected in &files {
-            assert!(
-                listed.contains(expected),
-                "round {round}: Neovim must list {expected:?} after the rebuild; its absence \
-                 means the :edit itself was lost to startup, not only reported late. \
-                 Listed: {listed:?}"
-            );
-        }
+            .map(|h| snap.win_buffers.get(h).map(|wb| wb.path.clone()))
+            .collect()
+    };
 
-        core.shutdown().expect("shutdown should be Ok");
+    assert_eq!(
+        handles.len(),
+        files.len(),
+        "a {}-leaf split must return one handle per leaf; got {handles:?}",
+        files.len()
+    );
+    assert_distinct_handles(&handles);
+    for (i, ((win, seen), expected)) in handles.iter().zip(&observed).zip(&files).enumerate() {
+        match seen {
+            None => panic!(
+                "leaf {i}'s window {win} is absent from win_buffers when rebuild_layout \
+                 returns: the rebuild returned before the wolf_buffers emit reporting its split \
+                 windows was applied"
+            ),
+            Some(path) => assert_eq!(
+                path.as_ref(),
+                Some(expected),
+                "leaf {i}'s window {win} must report {expected:?} when rebuild_layout returns. \
+                 A path ending in {UNTITLED_STARTUP:?} is the pre-rebuild startup map, so the \
+                 emit was not yet applied; None is an unnamed buffer; another file means \
+                 handles and leaves are misordered"
+            ),
+        }
     }
+
+    let listed: HashSet<PathBuf> = core
+        .list_buffers()
+        .iter()
+        .filter(|b| !b.name.is_empty())
+        .filter_map(|b| std::fs::canonicalize(&b.name).ok())
+        .collect();
+    for expected in &files {
+        assert!(
+            listed.contains(expected),
+            "Neovim must list {expected:?} after the rebuild; its absence means the :edit \
+             itself was lost to startup, not only reported late. Listed: {listed:?}"
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
 }
 
 /// Polls until window `win` carries a session and returns it.

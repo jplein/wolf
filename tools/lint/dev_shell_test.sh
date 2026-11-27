@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Checks that the flake's dev shell puts its own python3 on PATH, not the host's, under bash 3.2.
-# Bazel hands it the client PATH through env_inherit; on Linux gates.sh runs it in the shell.
+# Checks that the dev shell puts its own python3, and on Linux strace, pgrep and perl, on PATH.
+# Bash 3.2-safe. Bazel hands it the client PATH through env_inherit; gates.sh runs it in the shell.
 set -euo pipefail
 
 py="$(command -v python3 || true)"
@@ -31,3 +31,23 @@ if [[ "${major}" != "3" ]]; then
 fi
 
 echo "dev_shell_test: python3 is ${py}"
+
+# The Linux shell's stall and edit tools; the Darwin shell does not carry them.
+if [[ "$(uname -s)" == "Linux" ]]; then
+  for tool in strace pgrep perl; do
+    found="$(command -v "${tool}" || true)"
+    case "${found}" in
+      /nix/store/*) echo "dev_shell_test: ${tool} is ${found}" ;;
+      "")
+        echo "FAIL: no ${tool} on PATH; the Linux dev shell provides it, so flake.nix's" \
+          "linuxShell lacks it or this is not the shell's PATH. PATH=${PATH}" >&2
+        exit 1
+        ;;
+      *)
+        echo "FAIL: ${tool} on PATH is ${found}, not a /nix/store path; run inside the flake's" \
+          "dev shell, which provides it" >&2
+        exit 1
+        ;;
+    esac
+  done
+fi

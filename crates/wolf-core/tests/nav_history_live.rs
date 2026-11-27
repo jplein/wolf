@@ -61,6 +61,7 @@ mod common;
 use std::collections::HashSet;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{ch, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
@@ -200,6 +201,35 @@ fn current_display(rows: &[MenuRow]) -> Option<String> {
     rows.iter()
         .find(|r| r.is_current)
         .map(|r| r.display.clone())
+}
+
+/// Runs `f` with this thread's `tracing` events at `WARN` and above captured, and returns its
+/// value with the captured text, which is empty when nothing warned.
+///
+/// The default is thread-local, which suffices: `WolfCore` logs a failed or timed-out RPC on
+/// the calling thread once `block_on` returns, in `timeout_block_on` and in the method itself.
+fn capture_warnings<T>(f: impl FnOnce() -> T) -> (T, String) {
+    struct Sink(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Sink {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let buf = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&buf);
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::WARN)
+        .with_writer(move || Sink(Arc::clone(&sink)))
+        .finish();
+    let value = tracing::subscriber::with_default(subscriber, f);
+    let text = String::from_utf8_lossy(&buf.lock().unwrap()).into_owned();
+    (value, text)
 }
 
 /// Waits for an active WINDOW grid (id != 1) to appear and returns it.
@@ -559,10 +589,22 @@ fn preview_transition_and_link_follow_are_tracked() {
     );
 
     // --- 2. Preview link-follow appends Preview(b) --------------------------
-    let src = core.preview_file(win, &b_abs);
+    let started = Instant::now();
+    let (src, logged) = capture_warnings(|| core.preview_file(win, &b_abs));
+    let elapsed = started.elapsed();
+    let liveness = core.liveness();
+    let cause = if logged.is_empty() {
+        "core logged no error, so init.lua's `wolf_preview_file` itself returned 0"
+    } else if logged.contains("timed out") {
+        "core logged an `NvimError::Timeout`: the RPC outlived `RPC_TIMEOUT_DEFAULT` and \
+         init.lua's answer was dropped"
+    } else {
+        "core logged an `NvimError` other than a timeout, such as `Rpc`: the call itself failed"
+    };
     assert!(
         src > 0,
-        "preview_file(win, <abs b.md>) must return b.md's source bufnr, got {src}"
+        "preview_file(win, <abs b.md>) must return b.md's source bufnr, got {src} after \
+         {elapsed:?} with liveness {liveness:?}. {cause}. Core logged: {logged:?}"
     );
     poll_until(
         &waiter,

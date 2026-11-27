@@ -3116,8 +3116,8 @@ exit 0
 ///
 /// The restore builds the windows backmost first, A, B, C, and presents each only after
 /// the one behind it has painted. `cage` focuses every toplevel as it maps (`view_map` in
-/// cage's `view.c`), so each map is a focus, and the save lists the windows in reverse map
-/// order. The planted order, C, B, A, therefore comes back only when they mapped A, B, C.
+/// cage's `view.c`) once its seat has a keyboard, which the prelude primes before the launch,
+/// so each map is a focus, and the save lists the windows in reverse map order. The planted order, C, B, A, therefore comes back only when they mapped A, B, C.
 /// The quit key reaches C, the window mapped last.
 ///
 /// ## Premises

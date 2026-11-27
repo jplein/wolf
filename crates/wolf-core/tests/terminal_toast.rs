@@ -485,10 +485,13 @@ fn a_dismissal_by_terminal_input_wakes_the_front_end_and_none_without_a_toast() 
         || ToastSeen::read(&core),
         ToastSeen::dismissed,
     );
-    assert!(
-        !wakes.instants().is_empty(),
-        "dismissing the toast must fire the core's wake, since no redraw flush need follow; \
-         none fired, so a front-end would keep painting the toast until something else woke it."
+    poll_until(
+        &waiter,
+        "dismissing the toast to fire the core's wake, since no redraw flush need follow; \
+         a timeout means none fired, so a front-end would keep painting the toast until \
+         something else woke it",
+        || wakes.instants().len(),
+        |&n| n > 0,
     );
     assert_eq!(
         core.read_snapshot().seq,

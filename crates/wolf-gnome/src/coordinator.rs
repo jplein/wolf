@@ -506,10 +506,11 @@ impl Coordinator {
     /// Called in the first `activate`, just BEFORE [`Coordinator::restore_session`]. The
     /// drain task runs only once `activate` returns, so a cold launch still restores the
     /// session before it handles the request that launched it (§2), while the `wolf` that
-    /// launched it gets its reply before any window maps. Binding after the restore delays
-    /// that reply past the maps, and the cold-launch smoke, which primes `cage`'s keyboard
-    /// once `wolf` returns, then types into windows `cage` never activated: one that maps
-    /// before any keyboard exists is never given focus there.
+    /// launched it gets its reply before any window maps. The connection thread answers
+    /// `Taken` on its own, so bound first, the launching `wolf` connects as soon as the app
+    /// runs. Bound after the restore, `OpenClient::connect_or_launch` would retry for the
+    /// whole restore within `wolf`'s `LAUNCH_TIMEOUT`, and a long restore would make it
+    /// exit 2.
     ///
     /// No state directory, or a failed bind, prints one line and the app runs without the
     /// channel. The listener's wake `try_send`s on a one-slot channel, as a tab's wake does,

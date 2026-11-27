@@ -269,10 +269,10 @@ pub(crate) const BUFPICK_READBACK_NAME: &str = "bp_buffers.txt";
 ///
 /// Design notes:
 /// - Launch the app in the background and capture its pid so we can kill it.
-/// - Wait with `wait_ready` (see [`READINESS_PRELUDE`]), which primes the seat's
-///   keyboard and then waits until the app reports that its window accepts
-///   keystrokes. It exits 11 if the app dies first and 40 if the app never becomes
-///   ready, so nothing is typed into a window that cannot take it.
+/// - Wait with `wait_ready` (see [`READINESS_PRELUDE`]), which waits until the app
+///   reports that its window accepts keystrokes; the prelude primed the seat's
+///   keyboard before the launch. It exits 11 if the app dies first and 40 if the app
+///   never becomes ready, so nothing is typed into a window that cannot take it.
 /// - Type `ihello` (enter insert mode + the word), then `Escape`.
 /// - MOVE THE CURSOR OFF ROW 0 before screenshotting: send a normal-mode `o`
 ///   (open a new line BELOW and enter insert on the now-empty row 1), then
@@ -1226,8 +1226,8 @@ fn window_renders_typed_text_under_cage() {
          before choosing between (a) and (c); they are one row apart and nothing else \
          distinguishes them. (c) has two KNOWN causes. The first is a seat that had no \
          keyboard: the first key the first virtual keyboard sends after the window maps is \
-         lost, which is why `wait_ready` primes the seat with `wtype \"\"` and the app waits on \
-         `no-keyboard` — if that priming or that condition was removed, look there first. The \
+         lost, which is why the prelude primes the seat with `wtype \"\"` before the launch and \
+         the app waits on `no-keyboard` — if that priming or that condition was removed, look there first. The \
          second is the swap modal: `nvim_buf_set_name` creates the startup buffer's swap file inside the rename, and \
          a pre-existing swap for `<cwd>/Untitled.md` raises a blocking `do_dialog` ATTENTION/E325 \
          prompt (`mode() == \"r?\"`) that answers itself with your first key. Check \

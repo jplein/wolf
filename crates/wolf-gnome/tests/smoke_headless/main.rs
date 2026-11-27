@@ -81,9 +81,10 @@
 //! readiness file"). A launch that never gets there exits 40 after 30 s, and the
 //! app's `wolf-ready: waiting on <condition>` stderr lines name the conjunct it was
 //! stuck on. No fixed sleep stands in for this, because launch latency grows with
-//! load. Before polling, `wait_ready` primes the seat with a key-free `wtype ""`:
-//! a headless `cage` seat has no keyboard until a virtual keyboard has existed, and
-//! without that the first key of the first keyboard is lost.
+//! load. Before the scenario's first command, the prelude primes the seat with a
+//! key-free `wtype ""`: `cage` activates a window at its map only when the seat
+//! already has a keyboard, and one mapped before any keyboard receives no key from a
+//! later key-free one, or loses the first key of a later typing one.
 //!
 //! ## When it runs
 //!
@@ -1858,17 +1859,25 @@ const SMOKE_GTK_IM_MODULE: &str = "gtk-im-context-simple";
 /// The shell every scenario starts with: [`cage_command`] prepends it, so no
 /// scenario can forget it and none defines its own copy.
 ///
-/// `wait_ready <pid> <died-code> <label>` first PRIMES the seat with a key-free
-/// `wtype ""`, retried until it succeeds (cage may not be up yet), then polls until
-/// `$WOLF_READY_FILE` names `<pid>`. The app writes it once its launch windows
-/// accept keystrokes (see `notes/wolf-gnome-decisions.md`, "The readiness file").
+/// The prelude's last statement, `prime_seat`, PRIMES the seat with a key-free
+/// `wtype ""`, retried every `READY_INTERVAL` until it succeeds (cage may not be up
+/// yet). It exits `READY_TIMEOUT_EXIT` (40) when `wtype` never succeeds within
+/// `READY_TRIES` tries.
 ///
-/// The priming is load-bearing, not a liveness probe. A headless `cage` seat has no
-/// keyboard until a virtual keyboard exists, and the first key the first virtual
-/// keyboard sends after the window maps is lost (measured: the leading `i` of
-/// `ihello` dropped in 5 of 10 runs without it). `wtype ""` creates a keyboard and
-/// sends no key; the seat keeps the capability after it exits, and the app's
-/// `no-keyboard` condition waits for the client to see it.
+/// The priming is load-bearing, not a liveness probe, and so is its place before the
+/// scenario's first command. Measured under `cage` 0.3.1 with GTK 4, a toplevel is
+/// activated at its map only when the seat already has a keyboard. One that maps
+/// first is never activated and receives no key when the later keyboard is a
+/// key-free `wtype ""`, with one window or two; when the later keyboard is the first
+/// to type, it activates the window and its first key is lost (the `i` of `ihello`).
+/// Primed first, the window is active about 3 ms after its map and every key arrives.
+/// A prime after a launch therefore races that launch's map. The seat keeps the
+/// keyboard after `wtype` exits, and the app's `no-keyboard` condition waits for the
+/// client to see it.
+///
+/// `wait_ready <pid> <died-code> <label>` polls until `$WOLF_READY_FILE` names `<pid>`.
+/// The app writes it once its launch windows accept keystrokes (see
+/// `notes/wolf-gnome-decisions.md`, "The readiness file").
 ///
 /// It exits `<died-code>` if the app dies first, and `READY_TIMEOUT_EXIT` (40) after
 /// `READY_TRIES × READY_INTERVAL` (30 s) — killing the app first, because `cage`
@@ -1924,16 +1933,25 @@ READY_TRIES=600
 READY_INTERVAL=0.05
 READY_TIMEOUT_EXIT=40
 
+prime_seat() {
+    _ready_n=0
+    until wtype "" >/dev/null 2>&1; do
+        _ready_n=$((_ready_n + 1))
+        if [ "$_ready_n" -ge "$READY_TRIES" ]; then
+            echo "prelude: wtype could not prime the seat's keyboard within $READY_TRIES x ${READY_INTERVAL}s" >&2
+            echo "  (no wtype on PATH, or cage never came up)" >&2
+            exit "$READY_TIMEOUT_EXIT"
+        fi
+        sleep "$READY_INTERVAL"
+    done
+}
+
 wait_ready() {
     _ready_n=0
-    _ready_primed=
     while [ "$_ready_n" -lt "$READY_TRIES" ]; do
         if ! kill -0 "$1" 2>/dev/null; then
             echo "$3 (pid $1) exited before it was ready for input" >&2
             exit "$2"
-        fi
-        if [ -z "$_ready_primed" ] && wtype "" >/dev/null 2>&1; then
-            _ready_primed=1
         fi
         _ready_got=
         read -r _ready_got 2>/dev/null <"$WOLF_READY_FILE" || true
@@ -1943,13 +1961,8 @@ wait_ready() {
         _ready_n=$((_ready_n + 1))
         sleep "$READY_INTERVAL"
     done
-    if [ -z "$_ready_primed" ]; then
-        echo "$3: wtype could not prime the seat's keyboard within $READY_TRIES x ${READY_INTERVAL}s" >&2
-        echo "  (no wtype on PATH, or cage never came up)" >&2
-    else
-        echo "$3: $WOLF_READY_FILE did not name pid $1 within $READY_TRIES x ${READY_INTERVAL}s;" >&2
-        echo "  the app's 'wolf-ready:' stderr lines name the last unmet condition" >&2
-    fi
+    echo "$3: $WOLF_READY_FILE did not name pid $1 within $READY_TRIES x ${READY_INTERVAL}s;" >&2
+    echo "  the app's 'wolf-ready:' stderr lines name the last unmet condition" >&2
     kill "$1" 2>/dev/null || true
     exit "$READY_TIMEOUT_EXIT"
 }
@@ -1958,14 +1971,10 @@ wait_ready() {
 # the ready file names a live pid, and leaves it in app_pid. $1 is the exit code, $2 a label.
 wait_launched_ready() {
     _ready_n=0
-    _ready_primed=
     while [ "$_ready_n" -lt "$READY_TRIES" ]; do
-        if [ -z "$_ready_primed" ] && wtype "" >/dev/null 2>&1; then
-            _ready_primed=1
-        fi
         _ready_got=
         read -r _ready_got 2>/dev/null <"$WOLF_READY_FILE" || true
-        if [ -n "$_ready_got" ] && [ -n "$_ready_primed" ]; then
+        if [ -n "$_ready_got" ]; then
             if kill -0 "$_ready_got" 2>/dev/null; then
                 app_pid=$_ready_got
                 return 0
@@ -2038,6 +2047,9 @@ quit_app() {
     fi
     app_pid=
 }
+
+# Last, so the seat has a keyboard before the scenario's first command can map a window.
+prime_seat
 "#;
 
 /// A failure-message fragment naming the exit codes of the prelude's `quit_app`. It
@@ -4160,8 +4172,8 @@ fn every_launch_waits_for_readiness_before_its_first_input() {
         "the bare launch-probe loop line `{OLD_PROBE_LINE}` appears at: {}. That loop \
          returns as soon as cage accepts a virtual keyboard, which is before the window maps, \
          and leaves the scenario to rely on a fixed settle. Use `{READY_CALL_NEEDLE} \
-         <died-code> \"<label>\"` instead; the prelude's `wait_ready` already primes the \
-         seat with a key-free `wtype \"\"`.",
+         <died-code> \"<label>\"` instead; the prelude already primes the seat with a \
+         key-free `wtype \"\"` before the scenario's first command.",
         old_probes.join(", ")
     );
 }

@@ -2312,9 +2312,10 @@ mod tests {
     //! `tests/rpc_timeout.rs`.
 
     use std::future;
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use tokio::runtime::Builder;
+    use tokio::time::Instant;
 
     use super::{timeout_block_on, NvimError};
 
@@ -2327,8 +2328,9 @@ mod tests {
     const GENEROUS_TIMEOUT: Duration = Duration::from_secs(30);
 
     /// Upper bound on how long `timeout_block_on` may take to return on a future
-    /// that never resolves: comfortably above the 50ms timeout plus scheduling
-    /// slack, and far below a real unbounded hang. Proves the call is bounded.
+    /// that never resolves, far below a real unbounded hang. It is measured on
+    /// tokio's paused clock, so it bounds the deadline the call honours, and a host
+    /// stall, which moves only the wall clock, cannot count against it.
     const RETURN_BOUND: Duration = Duration::from_secs(2);
 
     /// The value carried by the ready-Ok pass-through future.
@@ -2348,16 +2350,20 @@ mod tests {
     /// parking the caller indefinitely.
     #[test]
     fn timeout_block_on_times_out_on_never_resolving_future() {
-        let rt = rt();
+        let rt = Builder::new_current_thread()
+            .enable_all()
+            .start_paused(true)
+            .build()
+            .expect("failed to build a paused current-thread runtime");
 
-        let start = Instant::now();
+        let start = rt.block_on(async { Instant::now() });
         let result: Result<(), NvimError> = timeout_block_on(
             &rt,
             SHORT_TIMEOUT,
             "wedged",
             future::pending::<Result<(), NvimError>>(),
         );
-        let elapsed = start.elapsed();
+        let elapsed = rt.block_on(async { Instant::now() }) - start;
 
         match result {
             Err(NvimError::Timeout(what, dur)) => {

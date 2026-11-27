@@ -342,10 +342,9 @@ const STALL_RPC_TIMEOUT_MS: &str = "800";
 ///
 /// ## Why `/proc` + `sed` and not `pgrep` / `ps`
 ///
-/// Neither is in the flake devShell, and adding `procps` would mean a `flake.nix`
-/// change that must keep the Darwin shell evaluable, for no benefit whatsoever.
 /// `sed` is already in every scenario's toolchain, and `/proc/<pid>/status` carries
-/// both fields the scan needs.
+/// every field the scan needs: `Name:`, `PPid:` and the `State:` that excludes zombies
+/// (below).
 ///
 /// ## The rule these functions exist to enforce: KILL THE NVIM, NEVER THE APP
 ///
