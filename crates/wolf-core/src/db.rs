@@ -20,6 +20,7 @@
 //! short and never span an `.await`.
 
 use std::ffi::OsString;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -106,7 +107,36 @@ pub(crate) struct Table {
     dir: Option<PathBuf>,
     specs: Arc<[&'static TableSpec]>,
     newer: Arc<[AtomicBool]>,
-    conn: Arc<Mutex<Option<Connection>>>,
+    conn: Arc<Mutex<Option<Opened>>>,
+}
+
+/// The device and inode of a file, which name it across renames and unlinks.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct FileId {
+    dev: u64,
+    ino: u64,
+}
+
+/// The [`FileId`] of what `path` names, or `None` when nothing is there.
+fn file_id(path: &Path) -> Option<FileId> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some(FileId {
+        dev: meta.dev(),
+        ino: meta.ino(),
+    })
+}
+
+/// A connection to `wolf.sqlite` and the file it opened, `None` when that could not be read.
+struct Opened {
+    conn: Connection,
+    file: Option<FileId>,
+}
+
+/// A failed open: the error, and the connection it failed on when one was opened, so a heal can
+/// compare the file it opened with the file the path names.
+struct OpenFailure {
+    error: rusqlite::Error,
+    opened: Option<Box<Opened>>,
 }
 
 impl Table {
@@ -165,8 +195,9 @@ impl Table {
     ///
     /// Returns `None` for a disabled handle, when the connection cannot be
     /// opened, or when `f` fails. On a first `Err` that [`is_unusable_file`]
-    /// accepts, the connection is dropped, the database files are deleted, the
-    /// table is reopened and `f` is retried once. Any other `Err` — a busy,
+    /// accepts, [`remove_unusable`] deletes the database files only while the path
+    /// still names the file the connection opened, and drops the connection; the
+    /// table is then reopened and `f` is retried once. Any other `Err` — a busy,
     /// locked or I/O failure — leaves both the file and the connection alone, so
     /// the next call simply tries again.
     ///
@@ -180,17 +211,18 @@ impl Table {
         if guard.is_none() {
             *guard = open_or_heal(dir, &self.specs, &self.newer);
         }
-        let conn = guard.as_ref()?;
+        let conn = &guard.as_ref()?.conn;
 
         match f(conn) {
             Ok(v) => Some(v),
             Err(first) if is_unusable_file(&first) => {
                 let table = self.label();
                 tracing::debug!(table, error = %first, "wolf.sqlite unusable; recreating");
-                *guard = None;
-                remove_db_files(&db_path(dir));
+                if let Some(failed) = guard.take() {
+                    remove_unusable(&db_path(dir), failed, &table);
+                }
                 *guard = open_or_heal(dir, &self.specs, &self.newer);
-                let conn = guard.as_ref()?;
+                let conn = &guard.as_ref()?.conn;
                 match f(conn) {
                     Ok(v) => Some(v),
                     Err(second) => {
@@ -232,11 +264,35 @@ fn db_path(dir: &Path) -> PathBuf {
 /// belt-and-braces rather than the sole line of defence — but the invariant must not
 /// depend on a dependency's implementation detail, and only this pragma makes
 /// [`BUSY_TIMEOUT_MS`] the value actually in force during the conversion.)
-fn connect(path: &Path) -> rusqlite::Result<Connection> {
-    let conn = Connection::open(path)?;
-    conn.pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)?;
-    conn.pragma_update(None, "journal_mode", "WAL")?;
-    Ok(conn)
+///
+/// The [`FileId`] is read before `Connection::open`, and after it only when nothing
+/// was there, because the open created the file. An id read before the open can
+/// only differ from the file SQLite opened, which makes [`remove_unusable`] skip a
+/// removal; one read after it could name a replacement, which a heal would delete.
+///
+/// A failing pragma hands the connection back in [`OpenFailure::opened`]; a failing
+/// `Connection::open` carries `None`.
+fn connect(path: &Path) -> Result<Opened, OpenFailure> {
+    let before = file_id(path);
+    let conn = Connection::open(path).map_err(|error| OpenFailure {
+        error,
+        opened: None,
+    })?;
+    let opened = Opened {
+        conn,
+        file: before.or_else(|| file_id(path)),
+    };
+    let pragmas = opened
+        .conn
+        .pragma_update(None, "busy_timeout", BUSY_TIMEOUT_MS)
+        .and_then(|()| opened.conn.pragma_update(None, "journal_mode", "WAL"));
+    match pragmas {
+        Ok(()) => Ok(opened),
+        Err(error) => Err(OpenFailure {
+            error,
+            opened: Some(Box::new(opened)),
+        }),
+    }
 }
 
 /// Brings `spec`'s table to this build's version: creates `schema` if needed,
@@ -332,29 +388,39 @@ fn is_unusable_file(err: &rusqlite::Error) -> bool {
     )
 }
 
-/// Opens the tables of `specs` under `dir` on one connection, deleting and
-/// recreating the database once if, and only if, [`is_unusable_file`] accepts the
-/// failure.
+/// Opens the tables of `specs` under `dir` on one connection, and reopens once if,
+/// and only if, [`is_unusable_file`] accepts the failure.
+///
+/// Before that reopen, [`remove_unusable`] deletes the database files only while
+/// the path still names the file the failing connection opened. When it names
+/// another file, which another handle's or process's heal made, or the failure
+/// carries no connection, nothing is removed and the reopen opens what the path
+/// names.
 ///
 /// A spec whose `newer` flag is set is skipped, and one [`ensure_table`] finds
 /// newer gets its flag set. Any other failure logs and returns `None` without
 /// touching the file, and [`Table::with_conn`] retries the open on the next use.
-fn open_or_heal(
-    dir: &Path,
-    specs: &[&'static TableSpec],
-    newer: &[AtomicBool],
-) -> Option<Connection> {
+fn open_or_heal(dir: &Path, specs: &[&'static TableSpec], newer: &[AtomicBool]) -> Option<Opened> {
     let _ = std::fs::create_dir_all(dir);
     let path = db_path(dir);
     let names: Vec<&str> = specs.iter().map(|s| s.name).collect();
     let table = names.join(",");
-    let open = || -> rusqlite::Result<Connection> {
-        let mut conn = connect(&path)?;
+    let open = || -> Result<Opened, OpenFailure> {
+        let mut opened = connect(&path)?;
         for (spec, flag) in specs.iter().zip(newer) {
             if flag.load(Ordering::Acquire) {
                 continue;
             }
-            if ensure_table(&mut conn, spec)? == Ensured::Newer {
+            let ensured = match ensure_table(&mut opened.conn, spec) {
+                Ok(ensured) => ensured,
+                Err(error) => {
+                    return Err(OpenFailure {
+                        error,
+                        opened: Some(Box::new(opened)),
+                    })
+                }
+            };
+            if ensured == Ensured::Newer {
                 tracing::debug!(
                     table = spec.name,
                     "table written by a newer build; leaving it untouched"
@@ -362,19 +428,21 @@ fn open_or_heal(
                 flag.store(true, Ordering::Release);
             }
         }
-        Ok(conn)
+        Ok(opened)
     };
     match open() {
-        Ok(conn) => Some(conn),
-        Err(first) if is_unusable_file(&first) => {
-            tracing::debug!(table, error = %first, "wolf.sqlite unusable; recreating");
-            remove_db_files(&path);
+        Ok(opened) => Some(opened),
+        Err(first) if is_unusable_file(&first.error) => {
+            tracing::debug!(table, error = %first.error, "wolf.sqlite unusable; recreating");
+            if let Some(failed) = first.opened {
+                remove_unusable(&path, *failed, &table);
+            }
             match open() {
-                Ok(conn) => Some(conn),
+                Ok(opened) => Some(opened),
                 Err(second) => {
                     tracing::debug!(
                         table,
-                        error = %second,
+                        error = %second.error,
                         "wolf.sqlite could not be recreated; disabling this handle"
                     );
                     None
@@ -384,12 +452,31 @@ fn open_or_heal(
         Err(first) => {
             tracing::debug!(
                 table,
-                error = %first,
+                error = %first.error,
                 "wolf.sqlite temporarily unavailable; leaving it untouched and retrying later"
             );
             None
         }
     }
+}
+
+/// Deletes the database files at `path` while `path` still names the file `failed`'s
+/// connection opened, and otherwise removes nothing: another handle's or process's
+/// heal has replaced that file, and the replacement holds every front-end's state.
+///
+/// `failed` is dropped only after the comparison. Its open descriptor keeps the
+/// inode allocated, so a file created after the unlink cannot carry the recorded
+/// number.
+fn remove_unusable(path: &Path, failed: Opened, table: &str) {
+    if failed.file.is_some() && file_id(path) == failed.file {
+        remove_db_files(path);
+    } else {
+        tracing::debug!(
+            table,
+            "wolf.sqlite names another file than the one found unusable; removing nothing"
+        );
+    }
+    drop(failed);
 }
 
 /// Removes the SQLite file at `path` plus its `-wal` and `-shm` sidecars,
