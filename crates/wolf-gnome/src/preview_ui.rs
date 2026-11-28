@@ -9,6 +9,10 @@
 //! headlessly, the way [`crate::nav_ui`] and [`crate::clipboard_ui`] are. The widget work
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
+//! Its pure seams are `preview_press`, `edit_press`, `may_render`, `preview_file_press`,
+//! `browser_press`, `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
+//! `scroll_to_fraction_js`, `browser_url` and `PreviewLoad`.
+//!
 //! ## Placement is not this seam's decision
 //!
 //! `WolfCore::open_preview` and `WolfCore::edit_source` act IN PLACE on the active

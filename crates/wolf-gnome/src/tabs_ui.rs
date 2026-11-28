@@ -9,6 +9,9 @@
 //! their decisions pure. The widget work of carrying the answers out lives in
 //! `tab_view.rs` and [`crate::shell`].
 //!
+//! Its pure seams are `close_outcome`, `close_page_now`, `tab_label`, `tab_unsaved`,
+//! `window_close`, `quit`, `focused_tab` and `focus_edges`.
+//!
 //! Every tab runs its own captive Neovim
 //! (`specs/application-state.md#8-one-neovim-per-tab`), so no rule here routes a
 //! call to one tab through another tab's Neovim.

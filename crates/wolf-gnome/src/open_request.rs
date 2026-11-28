@@ -1,7 +1,8 @@
 //! The pure, GTK-free routing of a path opened from outside Wolf
-//! (`specs/cli-and-file-open.md` §3, §4 and §5): which tab is current, whether a request goes
-//! to Open Folder, to a named tab or to a file's project ([`route`]), which leaf core's pane
-//! choice names ([`placement`]), and when a file may be placed at all ([`may_place`]).
+//! (`specs/cli-and-file-open.md` §3, §4 and §5): which tab is current (`current_tab`), whether
+//! a request goes to Open Folder, to a named tab or to a file's project ([`route`]), which leaf
+//! core's pane choice names ([`placement`]), and when a file may be placed at all
+//! ([`may_place`]). These are its pure seams.
 //!
 //! The coordinator gathers the live windows and acts on the answer; nothing here touches a
 //! widget, a Neovim or the store.

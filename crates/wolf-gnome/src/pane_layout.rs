@@ -6,6 +6,11 @@
 //! here is unit-testable headlessly, exactly like [`crate::layout`] and
 //! [`crate::geometry`].
 //!
+//! Its pure seams are `resolve_leaves`, `encode_with_views`, `saved_views`, `pane_ref`,
+//! `leaf_index`, `decode`, the `MAX_RESTORE_LEAVES` and `MAX_RESTORE_DEPTH` caps, `encode`,
+//! `is_empty_leaf`, `leaf_count`, `leaf_paths_dfs`, `WinContent`, `PaneView` and
+//! `LayoutGather`.
+//!
 //! ## The single-pane persistence rule (read this before touching anything)
 //!
 //! A tab's open buffer paths have NO persistence channel of their own: they ride

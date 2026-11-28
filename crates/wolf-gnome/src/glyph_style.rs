@@ -9,6 +9,8 @@
 //! for the metrics arithmetic, and the reason this is a separate file rather than
 //! three `if`s in the paint loop.
 //!
+//! Its pure seams are `glyph_decoration` and `pango_channels`.
+//!
 //! ## Attributes only
 //!
 //! Weight and style ride on the cloned [`pango::FontDescription`] (`set_weight` /

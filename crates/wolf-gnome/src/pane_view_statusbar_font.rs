@@ -1,5 +1,6 @@
-//! The statusbar strip's fonts: the desktop UI family a `gtk-font-name` names, and each strip
-//! line's font description at an absolute pixel size.
+//! The statusbar strip's fonts: the desktop UI family a `gtk-font-name` names
+//! (`ui_font_family`), and each strip line's font description at an absolute pixel size
+//! (`strip_font`). Both are its pure seams.
 
 /// The desktop UI FAMILY named by a GTK `gtk-font-name` string, or `None` when
 /// there is no usable one.

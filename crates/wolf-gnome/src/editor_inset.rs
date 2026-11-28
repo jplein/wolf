@@ -2,7 +2,9 @@
 //! the grid paints into, the map from a pane-local point into the grid-local space
 //! [`crate::geometry::cell_at`] speaks, and the grid size that survives the chrome.
 //!
-//! GTK-, Pango- and Cairo-free, so the whole rulebook runs in the fast unit suite.
+//! GTK-, Pango- and Cairo-free, so the whole rulebook runs in the fast unit suite. Its pure
+//! seams are `grid_rect`, `ColumnCap`, `column_cap`, `grid_size_for_pane`, `min_pane_size`
+//! and `grid_local`.
 //!
 //! ## The subtraction and the division stay apart
 //!

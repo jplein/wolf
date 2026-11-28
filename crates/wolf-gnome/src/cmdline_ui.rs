@@ -6,6 +6,10 @@
 //! do. `pane_view` paints the rectangles these functions describe and decides
 //! nothing itself.
 //!
+//! Its pure seams are `cmdline_columns`, the `toast_*` rules with `carried_scroll` and
+//! `prompt_answered`, the `pum_*` rules, and the cell rules `text_cells`, `cell_clusters`
+//! and `clip_to_cells`.
+//!
 //! ## Three surfaces, one strip's worth of layout space
 //!
 //! `ext_messages` empties grid 1 and forces `cmdheight=0`, so the command line, the

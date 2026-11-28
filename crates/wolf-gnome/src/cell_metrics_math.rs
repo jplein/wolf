@@ -1,10 +1,11 @@
 //! The pure cell-metrics arithmetic the configured `line-height` drives, with no
 //! GTK, Pango or Cairo.
 //!
-//! Both functions take plain `f64`s, which is what lets the whole rule run in the
-//! fast unit suite: [`crate::render::CellMetrics::for_font`] needs a live Cairo
-//! context to obtain the metrics it feeds in, and a rule left inside `for_font`
-//! would be a rule only the golden-render target could execute.
+//! Its pure seams are `cell_height` and `baseline`. Both take plain `f64`s, which is
+//! what lets the whole rule run in the fast unit suite:
+//! [`crate::render::CellMetrics::for_font`] needs a live Cairo context to obtain the
+//! metrics it feeds in, and a rule left inside `for_font` would be a rule only the
+//! golden-render target could execute.
 //!
 //! ## Units: the caller picks
 //!

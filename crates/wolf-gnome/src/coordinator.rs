@@ -2,6 +2,8 @@
 //! the one config read, the one cell measurement, the ordered registry of live
 //! windows, and the `app.`-namespace actions.
 //!
+//! Its pure seam is `next_free_id`.
+//!
 //! Everything a window needs is window-scoped and lives in [`crate::window`];
 //! what lives here is only what a SECOND copy of would be wrong rather than
 //! merely wasteful:

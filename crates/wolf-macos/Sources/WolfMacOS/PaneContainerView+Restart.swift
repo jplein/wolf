@@ -84,6 +84,8 @@ extension PaneContainerView {
     terminalSizers.removeAll()
     sentTerminalSizes.removeAll()
     terminalDrag = nil
+    // Reports the focus loss of the session whose pane the restart dropped, for core's rescan.
+    // See specs/terminal-panes.md#the-file-tree-rescan
     syncTerminalFocus()
     needsDisplay = true
   }

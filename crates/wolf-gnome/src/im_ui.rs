@@ -10,6 +10,8 @@
 //! [`crate::window`], which owns the context, the key controller and the
 //! `filter_keypress` call.
 //!
+//! Its pure seams are `key_route`, `commit_keys` and `commit_decision`.
+//!
 //! ## Offering a key to the input method is a SIDE EFFECT
 //!
 //! `gtk_im_context_filter_keypress` is not a query. A `dead_acute` it accepts is

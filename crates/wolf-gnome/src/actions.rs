@@ -15,6 +15,9 @@
 //! lives here" below.) The GTK glue layer turns this data into
 //! `gio::SimpleAction`s, a `gio::Menu`, and `set_accels_for_action` calls.
 //!
+//! Its pure seams are `ACTION_TABLE`, `MENU_SECTIONS`, `action_for_key`, `parse_accel`,
+//! `ctrl_fold` and `forbidden_reason`.
+//!
 //! ## The invariant these tables exist to enforce
 //!
 //! > **No Neovim key becomes unreachable.**

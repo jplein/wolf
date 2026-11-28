@@ -9,6 +9,9 @@
 //! decisions pure. The widget work of carrying the answers out lives in
 //! [`crate::shell`].
 //!
+//! Its pure seams are `save_press`, `save_as_press`, `save_dialog_proposal` and
+//! `save_as_target`.
+//!
 //! ## A named buffer is WRITTEN, never prompted for
 //!
 //! [`save_press`] answers [`SavePress::Write`] for any buffer that has a file name,

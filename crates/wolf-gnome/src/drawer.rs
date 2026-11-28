@@ -6,6 +6,8 @@
 //! GTK-, Pango- and Cairo-free, so the whole rulebook runs in the fast unit suite
 //! with no display server, no compositor and no Neovim — exactly as
 //! [`crate::geometry`], [`crate::editor_inset`] and [`crate::cell_metrics_math`] do.
+//! Its pure seams are `DrawerShare`, `focus_target`, `bottom_most_leaf`, `drawer_up_target`
+//! and `DrawerState`.
 //!
 //! ## Why the drawer is not a [`PaneTree`] leaf
 //!

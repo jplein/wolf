@@ -1,5 +1,6 @@
 //! The pure, GTK-free rule for which pane Preview or Edit in Another Pane binds into:
-//! an existing pane of the [`PaneTree`], or a split core makes for the bind.
+//! an existing pane of the [`PaneTree`], or a split core makes for the bind. Its pure seams
+//! are `target`, `Side` and `Target`.
 //!
 //! Data in, data out — no widget, no `WolfCore`, no display — so the whole rule runs in
 //! the fast unit tier. [`crate::pane_view`] resolves the answer to a Neovim window and

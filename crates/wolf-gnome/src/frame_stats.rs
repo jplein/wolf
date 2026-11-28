@@ -10,6 +10,10 @@
 //! [`crate::frame_metrics`] owns all three, which is what keeps this file
 //! unit-testable in a parallel `cargo test` process.
 //!
+//! Its pure seams are `Bucket`, `FrameStats`, `Report`, `BucketSummary`, `percentile`,
+//! `format_report`, `is_enabled`, `report_interval`, `report_file_path` and
+//! `interval_elapsed`.
+//!
 //! Every parser here takes the RAW value as an `Option<&str>` rather than an
 //! environment map, the rule [`crate::config_seam::resolve_font_pt`] already
 //! establishes.

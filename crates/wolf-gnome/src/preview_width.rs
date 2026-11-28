@@ -1,6 +1,8 @@
 //! The inline style on a preview page's root element that caps and centres its content, the
 //! document that carries it in its `<html>` tag, and the script that sets it live.
 //!
+//! Its pure seams are `root_style`, `styled_document` and `apply_root_style_js`.
+//!
 //! GTK-free, so the whole rulebook runs in the fast unit suite. The widget work lives in
 //! [`crate::pane_view`], whose web view spans its pane below the statusbar strip: the page's
 //! scrollbar then sits at the pane's edge, and its margins scroll and click as the page. The

@@ -4,6 +4,9 @@
 //! Zoom is front-end geometry. Nothing here reaches Neovim, the [`crate::layout::PaneTree`]
 //! or its weights, which is what lets an unzoom restore the layout exactly: the pane view
 //! holds only the zoomed pane's id and asks these functions what it means.
+//!
+//! Its pure seams are `zoomed_after`, `focus_origin`, `restore_targets`, `other_pane_target`
+//! and `ZoomEvent`.
 
 use wolf_core::app_state::PaneRef;
 

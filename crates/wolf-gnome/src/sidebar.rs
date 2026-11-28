@@ -4,10 +4,10 @@
 //!
 //! Both pages stay built for the window's lifetime, so switching keeps the tree's
 //! expansion and the panel's query, rows and running `rg`. Only the CURRENT page of
-//! a SHOWN sidebar is live: [`panel_visibility`] decides, and every change — a page
-//! switch by [`SidebarHandle::show_page`], and the sidebar being shown or hidden — is
-//! relayed into each page's refresh gate, so the page nobody can see rebuilds nothing
-//! and catches up once when it returns. The same relay sets the toggle group.
+//! a SHOWN sidebar is live: [`panel_visibility`], the pure seam, decides, and every
+//! change — a page switch by [`SidebarHandle::show_page`], and the sidebar being shown or
+//! hidden — is relayed into each page's refresh gate, so the page nobody can see rebuilds
+//! nothing and catches up once when it returns. The same relay sets the toggle group.
 //!
 //! Switching to Search focuses the panel's field. The selected tab records the page with the
 //! panel's fields, and selecting a tab shows the page it recorded.

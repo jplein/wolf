@@ -1,5 +1,7 @@
 //! Binding the tab's first pane: to Neovim's active window, once a flush reports that window's
 //! visible grid, and to no other window.
+//!
+//! Its pure seam is `pick_initial_window`.
 
 use std::rc::Rc;
 

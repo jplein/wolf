@@ -1,5 +1,6 @@
 //! The pure configuration seam: every rule about CONSUMING a
-//! [`wolf_core::WolfConfig`], with no GTK and no environment read.
+//! [`wolf_core::WolfConfig`], with no GTK and no environment read. Its pure seam is
+//! `resolve_font_pt`.
 //!
 //! The Linux counterpart of [`crate::state_seam`], and the same shape: `app.rs`
 //! does the environment read and the file load, this module decides what the

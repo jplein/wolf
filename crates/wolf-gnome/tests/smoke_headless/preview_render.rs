@@ -381,6 +381,11 @@ impl BlockRun {
 /// A strict majority rather than "any" or "all". "Any" would call a single stray pixel
 /// a block; "all" would be defeated by the code glyphs themselves, which are ink
 /// ON the block's background and so are not the background colour.
+///
+/// The strict majority has a limit of its own. A line whose ink reaches past the sampled
+/// columns' midpoint can leave `colour` a minority on its densest stroke rows, which splits one
+/// block into several runs. A fixture with such lines is located with [`bridged_majority_runs`],
+/// as [`CODEBG_FENCE_BODY`]'s lines are.
 fn row_is_majority(capture: &Capture, rect: SampleRect, y: usize, colour: Rgb8) -> bool {
     let width = rect.x1 - rect.x0;
     let hits = (rect.x0..rect.x1)

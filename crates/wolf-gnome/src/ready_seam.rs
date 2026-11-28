@@ -1,6 +1,9 @@
 //! The pure rulebook behind the test-only READINESS FILE: when a launch's windows
 //! accept keystrokes, as a function of values.
 //!
+//! Its pure seams are `launch_readiness`, `PaneReadiness`, `WindowReadiness`, `Blocker`,
+//! `grid_settled`, `ready_file_path`, `ready_file_contents`, `next_step` and `ReadyStep`.
+//!
 //! `WOLF_READY_FILE=<path>` is off by default and exists for the cage smokes. Once
 //! the launch's windows are ready for input, the process writes its pid there, and
 //! the smoke harness's `wait_ready` sends no key until the file names the pid it

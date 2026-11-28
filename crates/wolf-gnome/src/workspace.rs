@@ -1,5 +1,6 @@
 //! The pure, GTK-free WORKSPACE decision: is a project open, and where does the
-//! captive Neovim start?
+//! captive Neovim start? Its pure seams are `launch_decision`, `reroot_decision` and
+//! `root_label`.
 //!
 //! The Linux rule is **process cwd wins, then the restored cwd**, under ONE
 //! shared predicate. Both candidates are offered to [`launch_decision`], which

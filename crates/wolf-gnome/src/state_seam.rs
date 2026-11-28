@@ -7,6 +7,12 @@
 //! rulebook is unit-testable headlessly with no temp dirs and no window, exactly
 //! like [`crate::layout`] and [`crate::workspace`].
 //!
+//! Its pure seams are `restore_plans`, `tab_entry`, `seeded_tab`, `sidebar_entry`,
+//! `ordered_tab_states`, `window_entry`, `window_state`, `close_commit`, `TabPlan`,
+//! `present_after`, `new_window_size`, `active_size`, `restored_window_size`,
+//! `sidebar_is_shown`, `snapshot_cwd`, `may_snapshot`, `restored_sidebar`,
+//! `restore_runs_search` and `may_capture_cursor`.
+//!
 //! ## What is deliberately NOT here
 //!
 //! - **Window POSITION.** Wayland gives a client neither its own position nor

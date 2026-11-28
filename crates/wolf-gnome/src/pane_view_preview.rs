@@ -1,6 +1,9 @@
 //! A preview pane's web view: created on the pane's host when the pane becomes a preview and
 //! dropped when it stops, framed below the strip, and filled by the coalesced render pass.
 //!
+//! Its pure seams are `head_offset`, `body_inner`, `preview_swap_payload` and
+//! `preview_swap_script`.
+//!
 //! ## A press on the page
 //!
 //! A preview's page, which spans its pane below the strip, gutters and side margins
