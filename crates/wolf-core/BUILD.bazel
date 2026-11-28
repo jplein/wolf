@@ -2,6 +2,7 @@
 # crate_universe. See notes/wolf-core-decisions.md#the-one-hard-rule
 load("@crates//:defs.bzl", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
+load("//crates/wolf-test-support:defs.bzl", "wolf_nvim_test")
 load("//tools/lint:defs.bzl", "comment_srcs")
 
 exports_files(["Cargo.toml"])
@@ -77,126 +78,22 @@ rust_binary(
     deps = [":wolf_core"],
 )
 
-# Real-nvim targets stage the pinned nvim tree and init.lua as runfiles, which the
-# wolf-test-support harness resolves to absolute paths.
-rust_test(
-    name = "file_search",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/file_search.rs",
-    ],
-    crate_root = "tests/file_search.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        # The harness trusts WOLF_NVIM_BIN only when absolute, so it ignores this relative value.
-        # See crates/wolf-core/tests/README.md#the-shared-harness--commonmodrs
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    # `normal = True` too: crate_universe drops tempfile, both a normal and a dev dep, from the
-    # dev map.
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "file_search")
 
-rust_test(
-    name = "file_search_rescan",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/file_search_rescan.rs",
-    ],
-    crate_root = "tests/file_search_rescan.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        # The harness ignores this relative WOLF_NVIM_BIN, as in `file_search`.
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    # Same dep shape as `file_search`: `normal = True` too, because crate_universe
-    # omits tempfile from the dev map when it is also a normal dep.
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "file_search_rescan")
 
-rust_test(
+# Unsandboxed also for the rg subprocess.
+wolf_nvim_test(
     name = "search",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/search.rs",
-    ],
-    crate_root = "tests/search.rs",
-    # Spawning a real nvim child (and rg subprocess) does not work under the macOS
-    # build sandbox, so run unsandboxed. `no-sandbox` (vs `local`) keeps caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//bazel/rg:rg_tree",
-        "//runtime/nvim:init.lua",
-    ],
+    data = ["//bazel/rg:rg_tree"],
     env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
         "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
     },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
 # Own binary: it unsets the process-global `WOLF_RG_BIN`, which would race `search`'s
 # threads. rg is deliberately absent from `data` and `env`.
-rust_test(
-    name = "search_no_rg",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/search_no_rg.rs",
-    ],
-    crate_root = "tests/search_no_rg.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "search_no_rg")
 
 rust_test(
     name = "search_projection",
@@ -208,86 +105,11 @@ rust_test(
 )
 
 # Own binary: each test mutates the process-global `WOLF_SEARCH_*` env vars.
-rust_test(
-    name = "file_search_bounds",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/file_search_bounds.rs",
-    ],
-    crate_root = "tests/file_search_bounds.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "file_search_bounds")
 
-rust_test(
-    name = "mru_open_records",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/mru_open_records.rs",
-    ],
-    crate_root = "tests/mru_open_records.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "mru_open_records")
 
-rust_test(
-    name = "copy_paste",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/copy_paste.rs",
-    ],
-    crate_root = "tests/copy_paste.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "copy_paste")
 
 rust_test(
     name = "state_unit",
@@ -361,32 +183,7 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
-    name = "app_state_rebuild",
-    srcs = [
-        "tests/app_state_rebuild.rs",
-        "tests/common/mod.rs",
-    ],
-    crate_root = "tests/app_state_rebuild.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "app_state_rebuild")
 
 rust_test(
     name = "palette_rank",
@@ -442,32 +239,7 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
-    name = "markdown_cursor",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/markdown_cursor.rs",
-    ],
-    crate_root = "tests/markdown_cursor.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "markdown_cursor")
 
 rust_test(
     name = "pane_status_unit",
@@ -478,1044 +250,150 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
-    name = "pane_buffers",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/pane_buffers.rs",
-    ],
-    crate_root = "tests/pane_buffers.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "pane_buffers")
 
-rust_test(
-    name = "nav_history_live",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/nav_history_live.rs",
-    ],
-    crate_root = "tests/nav_history_live.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "nav_history_live")
 
-rust_test(
-    name = "rebuild_layout",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/rebuild_layout.rs",
-    ],
-    crate_root = "tests/rebuild_layout.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "rebuild_layout")
 
-rust_test(
-    name = "tabpages",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/tabpages.rs",
-    ],
-    crate_root = "tests/tabpages.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "tabpages")
 
-rust_test(
-    name = "theme",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/theme.rs",
-    ],
-    crate_root = "tests/theme.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "theme")
 
-rust_test(
-    name = "appearance",
-    srcs = [
-        "tests/appearance.rs",
-        "tests/common/mod.rs",
-    ],
-    crate_root = "tests/appearance.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "appearance")
 
-rust_test(
-    name = "cmdline_pum",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/cmdline_pum.rs",
-    ],
-    crate_root = "tests/cmdline_pum.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "cmdline_pum")
 
-rust_test(
-    name = "messages",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/messages.rs",
-    ],
-    crate_root = "tests/messages.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "messages")
 
-rust_test(
-    name = "layout_intents",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/layout_intents.rs",
-    ],
-    crate_root = "tests/layout_intents.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "layout_intents")
 
-rust_test(
-    name = "commands",
-    srcs = [
-        "tests/commands.rs",
-        "tests/common/mod.rs",
-    ],
-    crate_root = "tests/commands.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "commands")
 
 # Unsandboxed also for the loopback socket the preview server binds.
-rust_test(
-    name = "browser_preview",
-    srcs = [
-        "tests/browser_preview.rs",
-        "tests/common/mod.rs",
-    ],
-    crate_root = "tests/browser_preview.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "browser_preview")
 
-rust_test(
-    name = "empty_state_cwd",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/empty_state_cwd.rs",
-    ],
-    crate_root = "tests/empty_state_cwd.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "empty_state_cwd")
 
-rust_test(
-    name = "rpc_timeout",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/rpc_timeout.rs",
-    ],
-    crate_root = "tests/rpc_timeout.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "rpc_timeout")
 
-rust_test(
-    name = "tabpage_cwd",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/tabpage_cwd.rs",
-    ],
-    crate_root = "tests/tabpage_cwd.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "tabpage_cwd")
 
-rust_test(
-    name = "search_root_out_of_band",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/search_root_out_of_band.rs",
-    ],
-    crate_root = "tests/search_root_out_of_band.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "search_root_out_of_band")
 
-rust_test(
-    name = "autoread",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/autoread.rs",
-    ],
-    crate_root = "tests/autoread.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "autoread")
 
-rust_test(
-    name = "prompt_input",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/prompt_input.rs",
-    ],
-    crate_root = "tests/prompt_input.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "prompt_input")
 
-rust_test(
-    name = "recent_dirs_records",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/recent_dirs_records.rs",
-    ],
-    crate_root = "tests/recent_dirs_records.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "recent_dirs_records")
 
-rust_test(
-    name = "recent_dirs_launch",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/recent_dirs_launch.rs",
-    ],
-    crate_root = "tests/recent_dirs_launch.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "recent_dirs_launch")
 
-rust_test(
-    name = "nvim_liveness",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/nvim_liveness.rs",
-    ],
-    crate_root = "tests/nvim_liveness.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "nvim_liveness")
 
-rust_test(
-    name = "nvim_restart",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/nvim_restart.rs",
-    ],
-    crate_root = "tests/nvim_restart.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "nvim_restart")
 
 # Own binary: it sets the process-wide `SIGPIPE` disposition, which every test thread shares.
-rust_test(
-    name = "sigpipe",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/sigpipe.rs",
-    ],
-    crate_root = "tests/sigpipe.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "sigpipe")
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_session",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_session.rs",
-    ],
-    crate_root = "tests/terminal_session.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the cases wait out real timeouts (prefix, render hold, hang-up grace, debounce).
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_terminfo",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_terminfo.rs",
-    ],
-    crate_root = "tests/terminal_terminfo.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
-    tags = ["no-sandbox"],
-    edition = "2021",
-    data = [
-        "//bazel/ghostty-vt:ghostty_terminfo",
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
+    size = "medium",
+    data = ["//bazel/ghostty-vt:ghostty_terminfo"],
     env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
         "WOLF_TEST_TERMINFO_DIR": "$(rootpath //bazel/ghostty-vt:ghostty_terminfo)/terminfo",
     },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_drawer",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_drawer.rs",
-    ],
-    crate_root = "tests/terminal_drawer.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the cases restart Neovim and wait out settles for chords that must do nothing.
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "drawer_last_pane",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/drawer_last_pane.rs",
-    ],
-    crate_root = "tests/drawer_last_pane.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the refused closes wait out settles for closes that must not happen.
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_input",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_input.rs",
-    ],
-    crate_root = "tests/terminal_input.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the cases wait out real timeouts (prefix, render hold, hang-up grace, debounce).
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "split_commands",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/split_commands.rs",
-    ],
-    crate_root = "tests/split_commands.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the drawer case waits out negative settles.
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_lifecycle",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_lifecycle.rs",
-    ],
-    crate_root = "tests/terminal_lifecycle.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the cases wait out real timeouts (prefix, render hold, hang-up grace, debounce).
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_rescan",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_rescan.rs",
-    ],
-    crate_root = "tests/terminal_rescan.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the cases wait out real timeouts (prefix, render hold, hang-up grace, debounce).
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_toast",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_toast.rs",
-    ],
-    crate_root = "tests/terminal_toast.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: the negative legs wait out settles before asserting the toast still shows.
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
-    name = "spell",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/spell.rs",
-    ],
-    crate_root = "tests/spell.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "spell")
 
-rust_test(
-    name = "spell_durable",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/spell_durable.rs",
-    ],
-    crate_root = "tests/spell_durable.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "spell_durable")
 
-rust_test(
-    name = "runtime_user",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/runtime_user.rs",
-    ],
-    crate_root = "tests/runtime_user.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "runtime_user")
 
-rust_test(
+wolf_nvim_test(
     name = "parsers_user",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/parsers_user.rs",
-    ],
-    crate_root = "tests/parsers_user.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
     data = [
-        "//bazel/nvim:nvim_tree",
         "//bazel/nvim-treesitter:nvim_treesitter_tree",
         "//bazel/treesitter-parsers:parsers_tree",
-        "//runtime/nvim:init.lua",
     ],
     env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
         "WOLF_TEST_NVIM_TREESITTER_DIR": "$(rootpath //bazel/nvim-treesitter:nvim_treesitter_tree)",
         "WOLF_TEST_PARSERS_DIR": "$(rootpath //bazel/treesitter-parsers:parsers_tree)",
     },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+wolf_nvim_test(
     name = "swap_recovery",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/swap_recovery.rs",
-    ],
-    crate_root = "tests/swap_recovery.rs",
     # The stale-swap case needs a cwd under $HOME (nvim home_replace's the swap
     # owner path), and Bazel strips HOME from test envs unless inherited.
     env_inherit = ["HOME"],
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
 # Real-nvim: the active-buffer path/filetype/preview/full-width tracking that
 # drives `Snapshot.current_file` via the `wolf_current_file` notification.
-rust_test(
-    name = "current_file",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/current_file.rs",
-    ],
-    crate_root = "tests/current_file.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "current_file")
 
 # Real-nvim: key input forwarding (cursor motion, mode changes) reflected in the
 # snapshot.
-rust_test(
-    name = "input_keys",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/input_keys.rs",
-    ],
-    crate_root = "tests/input_keys.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "input_keys")
 
 rust_test(
     name = "mru",
@@ -1528,118 +406,18 @@ rust_test(
 
 # Real-nvim: the single-grid (`ext_linegrid`) redraw path — cell content, cursor,
 # and wide-char handling in the snapshot grid.
-rust_test(
-    name = "redraw_grid",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/redraw_grid.rs",
-    ],
-    crate_root = "tests/redraw_grid.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "redraw_grid")
 
 # Real-nvim: the multi-grid (`ext_multigrid`) redraw path — per-window grids,
 # `win_pos`, and window creation/teardown in the snapshot.
-rust_test(
-    name = "redraw_multigrid",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/redraw_multigrid.rs",
-    ],
-    crate_root = "tests/redraw_multigrid.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "redraw_multigrid")
 
 # Real-nvim: the save / open round-trip through the captive editor.
-rust_test(
-    name = "save_open",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/save_open.rs",
-    ],
-    crate_root = "tests/save_open.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "save_open")
 
 # Real-nvim: spawn a real nvim, attach as an ext_linegrid UI, verify the live
 # round-trip.
-rust_test(
-    name = "spawn",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/spawn.rs",
-    ],
-    crate_root = "tests/spawn.rs",
-    # Spawning a real nvim child does not work under the macOS build sandbox, so
-    # run unsandboxed. `no-sandbox` (vs `local`) keeps Bazel test-result caching.
-    tags = ["no-sandbox"],
-    size = "small",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
-)
+wolf_nvim_test(name = "spawn")
 
 rust_test(
     name = "tab_id",
@@ -1699,58 +477,20 @@ rust_test(
     ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real `wolf` and `git` over real sockets.
+wolf_nvim_test(
     name = "wolf_wait",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/wolf_wait.rs",
-    ],
-    crate_root = "tests/wolf_wait.rs",
-    # Spawns the real `wolf`, `git` and nvim over real sockets, which the macOS build sandbox does
-    # not allow. Medium: the restart case waits out an RPC timeout before it restarts Neovim.
-    tags = ["no-sandbox"],
+    # Medium: the restart case waits out an RPC timeout before it restarts Neovim.
     size = "medium",
-    edition = "2021",
-    data = [
-        ":wolf",
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
+    data = [":wolf"],
     env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
         "WOLF_TEST_WOLF_BIN": "$(rootpath :wolf)",
     },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
 
-rust_test(
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_tab_id",
-    srcs = [
-        "tests/common/mod.rs",
-        "tests/terminal_tab_id.rs",
-    ],
-    crate_root = "tests/terminal_tab_id.rs",
-    # Spawns a real nvim and real shells in ptys, which the macOS build sandbox does not allow.
     # Medium: one case restarts Neovim.
-    tags = ["no-sandbox"],
     size = "medium",
-    edition = "2021",
-    data = [
-        "//bazel/nvim:nvim_tree",
-        "//runtime/nvim:init.lua",
-    ],
-    env = {
-        "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
-        "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
-        "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
-    },
-    deps = [
-        ":wolf_core",
-        "//crates/wolf-test-support:wolf_test_support",
-    ] + all_crate_deps(normal = True, normal_dev = True),
 )
