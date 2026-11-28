@@ -1,0 +1,114 @@
+// PaneContainerView's terminal panes: the hosted views, session sizes and focus reports.
+
+import AppKit
+import WolfFFI
+import WolfKeyMap
+
+extension PaneContainerView {
+  /// The session the ACTIVE pane shows, or `nil` when it is not a terminal pane. Input,
+  /// Paste and Copy for that pane go to this session, never to Neovim.
+  var activeTerminal: UInt64? { activePane.flatMap { terminalByPane[$0] } }
+
+  /// The text of the active terminal pane's selection, `""` when nothing is selected,
+  /// or `nil` when the active pane is not a terminal pane.
+  var activeTerminalSelection: String? {
+    guard let session = activeTerminal else { return nil }
+    return handle.terminal_selection_text(session).toString()
+  }
+
+  /// Gives every terminal pane a `TerminalPaneView` over its content area, fed its
+  /// session's latest frame, and drops the view of a pane that closed or whose window
+  /// no longer shows that session. Then sizes the sessions and reports focus.
+  /// Idempotent, so every wake and resize runs it.
+  ///
+  /// The view of a pane hidden by zoom is kept with `isHidden` set, never removed: a
+  /// subview draws above the container's own paint, so a shown one covers the zoomed pane.
+  func syncTerminalViews() {
+    terminalByPane.removeAll(keepingCapacity: true)
+    for (id, binding) in panes {
+      let session = handle.win_buffer(binding.win).terminal()
+      if session != 0 { terminalByPane[id] = session }
+    }
+    for (id, view) in terminalViews where terminalByPane[id] != view.session {
+      view.removeFromSuperview()
+      terminalViews.removeValue(forKey: id)
+    }
+    let scale = window?.backingScaleFactor ?? 1
+    let rects = paneRects()
+    let shown = Set(rects.map { $0.0 })
+    for (id, view) in terminalViews {
+      view.isHidden = !shown.contains(id)
+    }
+    for (id, rect) in rects {
+      guard let session = terminalByPane[id], let win = panes[id]?.win else { continue }
+      let view: TerminalPaneView
+      if let existing = terminalViews[id] {
+        view = existing
+      } else {
+        view = TerminalPaneView(session: session, metrics: metrics)
+        view.markedText = id == activePane ? markedText : ""
+        // Below the overlays, so the cmdline, toast, crash overlay and banner stay on top.
+        addSubview(view, positioned: .below, relativeTo: toastView)
+        terminalViews[id] = view
+      }
+      let g = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forWin: win)).gridRect
+      view.frame = backingAlignedRect(
+        CGRect(x: g.x, y: g.y, width: g.w, height: g.h), options: .alignAllEdgesNearest)
+      view.update(handle.terminal_frame(session), scale: scale)
+    }
+    syncTerminalSizes()
+    syncTerminalFocus()
+  }
+
+  /// Sizes each session from the content area of the pane `TerminalGeometry.sizer` picks
+  /// among this view's panes showing it, sending `resize_terminal` when that size or the
+  /// frame's differs from what was sent, which makes the most recently focused pane the
+  /// sizer.
+  private func syncTerminalSizes() {
+    var showing: [UInt64: [PaneId]] = [:]
+    for (pane, session) in terminalByPane {
+      showing[session, default: []].append(pane)
+    }
+    let rects = Dictionary(paneRects(), uniquingKeysWith: { first, _ in first })
+    let scale = Double(window?.backingScaleFactor ?? 1)
+    for (session, shown) in showing {
+      guard
+        let sizer = TerminalGeometry.sizer(
+          showing: shown, active: activePane, previous: terminalSizers[session]),
+        let rect = rects[sizer], let win = panes[sizer]?.win
+      else { continue }
+      terminalSizers[session] = sizer
+      let geo = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forWin: win))
+      let size = TerminalGeometry.size(
+        cols: geo.cols, rows: geo.rows, cellWidth: Double(metrics.cellWidth),
+        cellHeight: Double(metrics.cellHeight), scale: scale)
+      let frame = handle.terminal_frame(session)
+      // An exited session publishes no resize, so its frame is never compared.
+      let frameDiffers =
+        !frame.has_exited() && (frame.cols() != size.cols || frame.rows() != size.rows)
+      if sentTerminalSizes[session] != size || frameDiffers {
+        handle.resize_terminal(
+          session, size.cols, size.rows, size.cellWidthPx, size.cellHeightPx)
+        sentTerminalSizes[session] = size
+      }
+    }
+  }
+
+  /// Reports terminal focus: the active pane's session holds it while this window is
+  /// key, and a change reports the loss and then the gain through `terminal_focus`. Also
+  /// tells each terminal view whether its pane is that focused pane, which picks the
+  /// cursor's shape. Run on every active-pane change, every sync, and on the window's key
+  /// changes.
+  func syncTerminalFocus() {
+    let isKey = window?.isKeyWindow == true
+    let current = isKey ? activeTerminal : nil
+    for report in TerminalInputSeam.focusReports(previous: reportedTerminalFocus, current: current)
+    {
+      handle.terminal_focus(report.session, report.gained)
+    }
+    reportedTerminalFocus = current
+    for (pane, view) in terminalViews {
+      view.focused = isKey && pane == activePane
+    }
+  }
+}
