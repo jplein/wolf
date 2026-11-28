@@ -38,7 +38,7 @@ Running needs a Wayland or X11 session, or the headless compositor the smoke tes
 
 `WOLF_TERMINFO_DIR` names the compiled terminfo directory terminal panes take `xterm-ghostty` from; the package wrapper defaults it, and without it a pane's shell gets `xterm-256color` ([Terminal sessions](../../specs/terminal-panes.md#terminal-sessions)).
 
-`WOLF_READY_FILE` and `WOLF_SMOKE_TERMINAL` belong to the smoke harness. The binary writes its pid to the first once its launch windows accept input ([wolf-gnome-decisions.md](../../notes/wolf-gnome-decisions.md#the-readiness-file)), and opens a terminal session running the program the second names in each window's first pane ([Terminal panes](../../notes/wolf-gnome/terminal-panes.md)).
+`WOLF_READY_FILE`, `WOLF_SMOKE_TERMINAL` and `WOLF_SMOKE_TAB_MOVE` belong to the smoke harness. The binary writes its pid to the first once its launch windows accept input ([wolf-gnome-decisions.md](../../notes/wolf-gnome-decisions.md#the-readiness-file)), opens a terminal session running the program the second names in each window's first pane ([Terminal panes](../../notes/wolf-gnome/terminal-panes.md)), and, with the third set, installs the `app.` action the tab-move smoke moves tabs through ([`coordinator.rs`](src/README.md#coordinatorrs)).
 
 `WOLF_GEOMETRY_LOG=1` is a diagnostic that makes each window print its header bar's, tab bar's and overlay's bounds to stderr as they change ([`window.rs`](src/README.md#windowrs)).
 

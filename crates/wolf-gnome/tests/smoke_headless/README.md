@@ -176,6 +176,12 @@ The symbols-face smoke: one launch at the smoke config shows `M` and the icons U
 
 The tab bar smoke: one launch restores a planted window of two tabs on sibling directories under the smoke's `HOME`, so neither is the other's prefix. Both tabs hide the sidebar, whose root row would also draw the selected tab's directory, so only the bar and the header draw one. The header draws the selected tab's, so each OCR read is of a background tab's bar entry: tab 0's after its own `:cd`, and tab 1's after a `:cd` it runs in the background, which must replace its old title.
 
+#### `tab_move.rs`
+
+The tab-move smoke, as the module doc describes: a tab moved into a new window, back onto its first window's bar and onto a third window's keeps its Neovim, its unsaved line, its drawer's shell, its preview's ink and its `WOLF_TAB_ID`, and the window it empties closes. No move is a pointer drag, since under `cage` a refused Wayland drop is an error and libadwaita returns the tab to its bar. Each runs through libadwaita's `transfer_page`, after an emitted `create-window` for a new window, behind the `app.` action `WOLF_SMOKE_TAB_MOVE` arms, which `gdbus` activates.
+
+The app starts in `HOME`, so the restore plans no folder window for the cwd. M1 and M5 count the app's windows at `/org/wolf/Wolf/window` over D-Bus, because GTK can leave an emptied window's focus widget on the moved tab's strip, so keys typed into a window that failed to close still reach the tab.
+
 #### `terminal.rs`
 
 Terminal smokes: the terminal drawer, terminals across a Neovim restart, terminal panes beside Neovim panes, typed keys reaching a pane's shell, Ctrl+`` ` `` from an editor focusing the open drawer, which a second Ctrl+`` ` `` then hides, Ctrl+`` ` `` hiding a showing message toast as it opens the drawer, and Ctrl+Shift+W closing the drawer with its session kept and a terminal split with its session hung up. Two more cover the tab's last pane beside the drawer: `:bd` in the only editor pane keeping it, current, on the earlier file, and able to take focus again after the drawer has had it; and a file the picker or a search result opens while the drawer is focused landing in an editor pane, the search result at its line, with the drawer kept.

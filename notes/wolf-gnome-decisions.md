@@ -124,7 +124,11 @@ Quit asks the windows in stacking order, frontmost first, and each window's tabs
 
 ## The coordinator and its windows
 
-Eight things are process-scoped, each because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe and the open channel's listener. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, and how a request from outside Wolf is routed.
+Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, and the tab ids with the tabs moving between windows. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, and how a request from outside Wolf is routed.
+
+## Moving a tab between windows
+
+A tab dropped on another window's bar, or outside every bar into a new window, takes its Neovim, terminals, panes and unsaved buffers with it, and nothing restarts. Tab ids are process-wide and a moved tab keeps its id, rather than taking a fresh one in the window it joins, which every holder of its id would then have to re-key. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows) gives the reasons and the order of the move.
 
 ## Window structure
 

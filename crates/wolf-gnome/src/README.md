@@ -25,7 +25,7 @@ Purpose: the action namespace as data, one row per `gio` action, with the chord 
 
 #### `app.rs`
 
-Purpose: the entry point. The first activate builds the coordinator, installs its `app.` actions and restores the session; a later one opens a fresh window. `run` hands GTK an empty argv, since a path arrives over the open channel ([§2](../../../specs/cli-and-file-open.md#2-the-channel)).
+Purpose: the entry point. The first activate builds the coordinator, installs its `app.` actions, and the test-only tab-move action when `SMOKE_TAB_MOVE_ENV` arms it ([`coordinator.rs`](#coordinatorrs)), and restores the session; a later one opens a fresh window. `run` hands GTK an empty argv, since a path arrives over the open channel ([§2](../../../specs/cli-and-file-open.md#2-the-channel)).
 
 **Decisions**
 
@@ -94,12 +94,17 @@ Purpose: the pure configuration seam, every rule about consuming a `wolf_core::W
 
 Purpose: the process-scoped layer above the windows, and their ordered registry. [Its note](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md) owns what lives there, why, and the state protocol.
 
+**Public API**
+
+- `install_smoke_tab_move` adds the test-only `SMOKE_TAB_MOVE_ACTION`, which [`tab_move.rs`](../tests/smoke_headless/README.md#tab_movers) activates over D-Bus to move the frontmost window's selected tab as a drop does, and which logs each move on stderr.
+
 **Decisions**
 
 - A window that has lost its application or coordinator opens nothing, and quits by closing itself.
 - `install_app_actions` runs before the first window, so the menu and chord controller resolve `app.quit` from the first frame; each window's [`shell.rs`](#shellrs) registers their accelerators, so the menu draws them.
 - `quit` asks every tab first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and captures every window's panes before any Neovim exits. A close captures only on `KeepSubtree` ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)).
 - The readiness probe waits for `restore_session` to open every launch window, so no window is judged alone. `restore_session` maps the windows backmost first ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md)), and `listen` binds before it ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#opening-from-outside-wolf)).
+- `open_receiving_window` builds the window a view's `create-window` answers with: it holds no tab, takes New Window's size, and is refused while quitting. `commit_tree` submits nothing while a tab is between windows, and the quit and the last window's close shut a tab still in flight down unasked ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 #### `crash_overlay.rs`
 
@@ -424,7 +429,8 @@ Purpose: the glue for the action namespace: `gio` actions, the primary menu, the
 
 - The chord controller sits on the window ahead of any overlay's, with no open-overlay guard, since no overlay key is a bound chord. Accelerators are registered only for the menu's labels, `app.` rows included ([`coordinator.rs`](#coordinatorrs)).
 - One settle point, over [`workspace.rs`](#workspacers)'s `reroot_decision`, moves the sidebar's root for a typed `:cd`, a switch and a filled tab alike.
-- The search chord and a [toggle click](#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)).
+- The search chord and a [toggle click](#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
+- A tab moved into a window it is alone in gives the search panel its recorded fields, as a launch does, from an idle, since libadwaita selects it only after `page-attached`.
 - Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)).
 - The empty state's `background` class makes it opaque and colours it until [`EmptyStateStyle`](#titlebar_backgroundrs) applies `Normal`.
 
@@ -459,7 +465,7 @@ Purpose: the pure window stacking order and per-window tab recency (`TabRecency`
 
 **Decisions**
 
-- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) on purpose. Windows rank, not tabs, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or merge. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
+- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) on purpose. Windows rank, not tabs, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or merge. A torn-off tab's new window ranks once it gains focus, and an emptied window leaves the order. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
 
 #### `state_seam.rs`
 
@@ -490,21 +496,22 @@ Purpose: where the tab bar sits, in a row below the header bar or inside it as i
 **Decisions**
 
 - The move runs from an idle, and only when the answer changed: `notify::n-pages` fires inside libadwaita's close and drop paths, where a reparent would unroot a tab mid-gesture.
-- The input is the view's `n_pages`, not `len`: a tab dragged to or from another window changes the view alone.
 
 #### `tab_view.rs`
 
-Purpose: the GTK glue for native tabs, each owning its `WolfCore`, wake drain, restart state, [`pane_view.rs`](#pane_viewrs) and [`persistence.rs`](#persistencers) handle. Hold no core borrow across `replace` or `close`. `sync_ui_focus` is the `:checktime` trigger, and `sync_terminal_focus` a terminal's ([how](../../../notes/wolf-gnome/terminal-panes.md)).
+Purpose: the GTK glue for native tabs, each owning its `WolfCore`, wake drain, restart state, [`pane_view.rs`](#pane_viewrs) and [`persistence.rs`](#persistencers) handle. Hold no core borrow across `replace`, `close` or `move_tab`. `sync_ui_focus` is the `:checktime` trigger, and `sync_terminal_focus` a terminal's ([how](../../../notes/wolf-gnome/terminal-panes.md)).
 
 **Decisions**
 
 - A tab's wake channel exists before its core starts, so the startup flush's wake is queued. The core's [tab ID](../../../specs/cli-and-file-open.md#3-tab-ids) is set first, so no terminal session lacks it.
 - `close-page` is a veto that asks first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). Closing the last page closes the window, so `replace` opens first and confirms the tab ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
 - A tab is titled from its own Neovim's `live_cwd`, never the shell's read ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
+- A tab moves between windows on `page-detached` and `page-attached`, held meanwhile by the process's `SharedTabs`, which the coordinator owns and which mints every tab's id, so a moved tab keeps its id ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)). Its drain follows its owner, so its wakes reach the window it is in. A window its last tab leaves closes from an idle, unasked.
+- An arrived tab's focus area is grabbed again from an idle, or GTK's pending focus move hands the keys to the file tree ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 #### `tabs_ui.rs`
 
-Purpose: the pure rulebook for a window's native tabs: what a close does (`close_outcome`, `close_page_now`), a tab's title and tooltip (`tab_label`), Close Window's and Quit's decisions (`tab_unsaved`, `window_close`, `quit`), and which tab's Neovim holds the UI focus (`focused_tab`, `focus_edges`), over `TabId` and `FocusEdge`. [`tab_view.rs`](#tab_viewrs) carries them out.
+Purpose: the pure rulebook for a window's native tabs: what a close does (`close_outcome`, `close_page_now`), a tab's title and tooltip (`tab_label`), Close Window's and Quit's decisions (`tab_unsaved`, `window_close`, `quit`), which tab's Neovim holds the UI focus (`focused_tab`, `focus_edges`), and what a detached or attached page means for a tab moving between windows and whether its emptied window closes (`page_detached`, `page_attached`, `emptied_window_closes`), over `TabId`, unique in the process, and `FocusEdge`. [`tab_view.rs`](#tab_viewrs) carries them out.
 
 **Public API**
 
@@ -567,7 +574,7 @@ Purpose: the file-tree sidebar, a `gtk::ListView` over a `gtk::TreeListModel` an
 
 #### `window.rs`
 
-Purpose: one window and what is scoped to it, an `adw::ApplicationWindow` over its tabs ([`tab_view.rs`](#tab_viewrs)) and its overlays. [Window structure](../../../notes/wolf-gnome/window-structure.md) owns its widgets and stacking. `build` answers `None` when no planned tab's core starts, and a launch whose only window fails exits.
+Purpose: one window and what is scoped to it, an `adw::ApplicationWindow` over its tabs ([`tab_view.rs`](#tab_viewrs)) and its overlays. [Window structure](../../../notes/wolf-gnome/window-structure.md) owns its widgets and stacking. `build` answers `None` when no planned tab's core starts, and a launch whose only window fails exits; built `Receiving`, for `create-window`, it opens no tab and awaits one.
 
 **Public API**
 

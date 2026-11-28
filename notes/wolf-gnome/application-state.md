@@ -4,7 +4,7 @@ Last verified at commit `7e86d343567b46e1309968bb6c18a865794fed7b`.
 
 The saved state is the `window_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
 
-Each window re-gathers every one of its tabs on every render wake of any of them, with no timer and no debounce, and once more as the first thing its close handler does; the coordinator assembles the window state from every window and submits it. A wake refreshes only the waking window and reads the others out of their caches, so the cost does not grow with idle neighbours.
+Each window re-gathers every one of its tabs on every render wake of any of them, with no timer and no debounce, and once more as the first thing its close handler does; the coordinator assembles the window state from every window and submits it. A wake refreshes only the waking window and reads the others out of their caches, so the cost does not grow with idle neighbours. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 That is affordable because two coalescers already sit beneath it: the store is a no-op on an unchanged tree, and the writer thread coalesces before it writes. The crate's no-polling property survives, and a kill loses at most one coalesce window.
 
@@ -40,7 +40,7 @@ An empty tab and its window are titled "Wolf", `title::WINDOW_TITLE_FALLBACK`, n
 
 A focus or a minimize during a quit updates the order and commits nothing, since the quit path has already committed the whole session. Restore seeds the order from the plans, frontmost first with each window's minimized flag, once every window is built and before any is presented. On a compositor that focuses each window as it maps, those focuses then re-rank the windows in map order, and the restore's present chain makes that order the saved one ([The coordinator and its windows](the-coordinator-and-its-windows.md)).
 
-Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection change moves the tab to the front, a closed tab is forgotten, and a restore reseeds it with the active tab first and the rest in page order, since opening each planned tab selects it in turn. A window's `active_tab` is the selected tab's index among the tabs that contributed, or, when the selected tab contributed nothing, the most recently selected contributing tab's.
+Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection change moves the tab to the front, a tab that closes or moves away is forgotten, and a restore reseeds it with the active tab first and the rest in page order, since opening each planned tab selects it in turn. A window's `active_tab` is the selected tab's index among the tabs that contributed, or, when the selected tab contributed nothing, the most recently selected contributing tab's.
 
 ## New Tab
 
@@ -56,7 +56,7 @@ A folder tab also writes [§2](../../specs/application-state.md#tab)'s extras: i
 
 **The sidebar's page and the search panel's fields are recorded per tab, while the widgets stay per window.** The selected tab's record follows the widgets: the shell records it before every gather of the window and into the tab a switch leaves. A new tab records the Files page, an empty query and the initial toggles, as New Window's does. A switch shows the selected tab's recorded page and leaves the panel's query, toggles and rows alone, since the panel is per window ([Window structure](window-structure.md)).
 
-At launch, and when Open Folder fills a tab, the panel takes the selected tab's record, and runs its search only on the Search page, in a tab with a project, for a query that is not blank. An empty tab's search would be rooted at its Neovim's home directory. A background tab's saved query and toggles therefore give way to the panel's once that tab is selected, which is the price of one panel per window.
+At launch, when Open Folder fills a tab, and when a moved tab arrives in a window it is alone in, the panel takes the selected tab's record, and runs its search only on the Search page, in a tab with a project, for a query that is not blank. An empty tab's search would be rooted at its Neovim's home directory. A background tab's saved query and toggles therefore give way to the panel's once that tab is selected, which is the price of one panel per window.
 
 ## Capture moments
 
