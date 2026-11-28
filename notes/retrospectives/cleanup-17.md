@@ -1,0 +1,31 @@
+# Retrospective: close the open `regina-cleanup` review notes and recommendations
+
+Last verified at commit `86dcf4d23e70e61c8e746d1cd83863c14ba6c710`.
+
+The task closed eight review notes and seven recommendations that `regina-cleanup-1` to `regina-cleanup-4` left open. It added `tools/lint/prettier_claude.sh` and `tools/lint/regina_sections_check.sh` with their tests, gave `doc-anchor` a message of its own in `tools/doc-lint/src/refs.rs`, and put one write-rule table in `.claude/skills/regina/README.md`. The work is `480f182` (test writer and coder) and `86dcf4d` (technical writer).
+
+Plan 1 was the only plan. There was no rejection, discrepancy or resumed turn, both Regina gates passed on their first run on both workers, and review 1 approved with three notes for the retrospective and none to fix. The five invocations cost $19.29 over about 67 minutes: `architect-1` $9.76 (88 turns, 29 minutes), `reviewer-1` $3.67 (48), `technical-writer-1` $2.64 (43), `coder-1` $1.77 (37, 18 minutes) and `test-writer-1` $1.44 (25).
+
+## What went well
+
+- **A plan that holds the full text made the rest mechanical, a fourth time.** Plan 1 §3 gave both new scripts and both new tests in full, and §4.2 C-a an apply script for the definition edits, which `architect-1` had run on a scratch copy of `.claude/`. `coder-1` ran it once (`applied 42`) and `reviewer-1` found the scripts word for word. As in [regina-cleanup-2](regina-cleanup-2.md) and [regina-cleanup-3](regina-cleanup-3.md), the price was an architect at half the cost.
+- **`regina on linux` measured a Linux premise from the architect's sandbox.** `architect-1` walked the process tree on the Linux worker and found procps-ng 4.0.7's `ps -o comm=` printing `sh`, not a path. So N4's Linux form landed measured. This answers [regina-cleanup-2](regina-cleanup-2.md) recommendation 7: the probe works from a sandbox that writes nothing.
+- **The test writer ran what "What you may run" allows.** `test-writer-1` ran `:markdown_all_test` on the base code plus T-a, and probed prettier 3.9.10 in a scratch tree to show the fixture's misformatted file is flagged. That probe became the premise guard that review 1 §3 found closes a vacuous pass. This is the first use that [regina-cleanup-3](regina-cleanup-3.md) recommendation 4 asked a later report to record, and it cost no round.
+- **`:rustfmt_files.fix` formatted one file from the macOS worker.** `coder-1` fixed the `refs.rs` wrapping with `bazel run //tools/lint:rustfmt_files.fix -- tools/doc-lint/src/refs.rs`, and `test-writer-1` formatted `fixtures.rs` the same way. Neither touched the doc-lint fixtures that `:rustfmt.fix` used to rewrite ([open-items-1](open-items-1.md) recommendation 4).
+
+## What did not go well
+
+- **Plan 1 quoted a Rust line that rustfmt rewrites.** C-b and falsifiers D1 and D2 gave the `doc-anchor` `format!` as one line, which rustfmt wraps over four. `coder-1`'s first `./gates.sh` failed on it on both workers, `fmt-doc-lint` on Linux and `//tools/lint:rustfmt_doc_lint` on macOS, and the rerun took about six of its 18 minutes. Plan 1 §9 named rustfmt as a lint consideration, but the architect ran prettier and the markdown checker on its quoted Markdown and nothing on its quoted Rust (review 1 note 2, `coder-1`'s report).
+- **A planned paragraph was over `long-line`.** Plan 1 W-d asked for three step names added to a paragraph of `notes/gates.sh.md`, which came to 838 characters. `technical-writer-1` replaced the list with a rule at no extra cost, so this is the same gap as the one above in Markdown, smaller.
+- **`CLAUDE.md` still does not say the marker counts.** `tools/doc-lint/README.md` now says "the marker included", but `CLAUDE.md`'s `## Code comments` does not, and no agent may write it (review 1 note 1, `technical-writer-1`'s report). This is [regina-cleanup-1](regina-cleanup-1.md) recommendation 1's person half, and it came up again.
+- **`.claude/commands/` is outside every gate.** `coder-1` edited `.claude/commands/orchestrate.md` for N8 and could check it only by hand with `prettier --ignore-path /dev/null`. `prettier_claude.sh`, `markdown_all.sh`, the root `BUILD.bazel` and doc-lint's `repo_default()` each hold the gated `.claude/` scope, now linked by comments, so widening it takes four edits.
+- **The new documentation gate has not run.** This run's `regina.conf` was written from the old template, so neither documentation gate ran `./tools/lint/prettier_claude.sh` (review 1 §7 and note 3). Both template lines were checked by reading only.
+- **Three regina README entries are at the word budget.** After this task `technical-writer-1` counted `regina.conf.template` at 249 of 250 words, `flow.yaml` at 235 and `agents/` at 233. The next task that edits any of them must cut before it adds.
+
+## Recommendations
+
+1. **Format quoted code before it goes in a plan.** In `.claude/skills/regina/agents/architect.md`, beside the premise rule near line 86, say that a Rust line the plan quotes and the change creates is checked on a scratch copy with `bazel run //tools/lint:rustfmt_files.fix -- --check <file.rs>`, and a quoted paragraph with `markdown_check.sh`. That would have saved `coder-1`'s second gate run on both workers and kept D1 and D2's quoted line true (review 1 note 2).
+2. **Add the marker sentence to `CLAUDE.md`.** A person should write "measured from the comment marker, the marker included" in `## Code comments`. This is [regina-cleanup-1](regina-cleanup-1.md) recommendation 1, and it came up again in review 1 and `technical-writer-1`'s report.
+3. **Gate `.claude/commands/`.** Add `.claude/commands/**/*.md` to `tools/lint/prettier_claude.sh` and to the three scopes its comments link, so that an edit to `orchestrate.md` is checked like one to `.claude/agents/`. `coder-1` checked it by hand in this task.
+4. **Trim the full regina README entries.** Cut the `regina.conf.template` entry in `.claude/skills/regina/README.md` below the budget, for example by linking `tools/lint/README.md` for the gate commands, so the next edit does not start with a cut.
+5. **Check the first documentation gate after the merge.** The retrospective of the first task whose `regina.conf` comes from the new template should confirm that its documentation gate log shows `./tools/lint/prettier_claude.sh || s=1;` on both workers (review 1 note 3).
