@@ -1,0 +1,34 @@
+# Retrospective: fix the stale spec sentences, state the terminal resize contract, clamp `cell_at`
+
+Last verified at commit `71e0a3eed3c2733eac7f3e9a2fac07482f76aeed`.
+
+The task opened `specs/architecture.md`, `specs/terminal-panes.md`, `specs/command-lifecycle.md` and `specs/markdown-stylesheet.md` to fix sentences that earlier retrospectives had recorded but could not fix. It added `## Sizing a session` to `specs/terminal-panes.md` and renamed the §8 headings of `specs/command-lifecycle.md`. It also fixed one code defect: `TermState::cell_at` in `crates/wolf-core/src/terminal/session.rs` reads `vt.size()`, and two new tests in `crates/wolf-core/tests/terminal_input.rs` pin the fix. Its commits are `b4c1c42`, `dc2a12b` and `71e0a3e`.
+
+The eight invocations cost about $12.32 over about 47 minutes. `architect-1` cost $5.32 (86 turns, 15 min) and `reviewer-1` $2.50. The rest were `test-writer-1` $0.88, `coder-1` $1.53 (16 min), `technical-writer-1` $1.25 and the notes pass ($0.84 over three invocations). There was one plan and one review, with no rejection, no discrepancy and no failed gate.
+
+## What went well
+
+- **The retrospectives' citations made each stale sentence cheap to find.** The instructions named each sentence by spec, line and report, from [pane-ui-1](pane-ui-1.md), [pane-ui-2](pane-ui-2.md), [pane-ui-3](pane-ui-3.md) recommendation 4, [tabs-and-preview-4](tabs-and-preview-4.md) and [round-4-2](round-4-2.md) recommendations 1, 2 and 5. `architect-1` checked all nine against the code and got a verdict for each. Review 1 §2 confirmed every verdict. These recommendations are carried out, so a cleanup round need not raise them again.
+- **`## Reading the pinned source` in `bazel/ghostty-vt/README.md` shortened the libghostty-vt lookup.** [round-4-6](round-4-6.md) added that section.
+  - `architect-1`'s output base was cold, so the tarball was missing. It took the section's Linux fallback, `nix-store --print-fixed-path` through `regina on linux`, and read the four `.zig` files it needed in about six commands.
+  - For the same lookup, [ghostty-2](ghostty-2.md) counted 6 to 21 commands in each of three invocations, and [round-4-2](round-4-2.md) 8 in each of two. Only the architect read the source here, because plan 1 D9 quoted the lines it found.
+- **The plan's cited libghostty-vt lines left no premise to guess.** Plan 1 D9 cited `PageList.zig:6233-6237`, where `pin` returns null past the grid's width, and the `deccolm` lines. The plan predicted each red exactly: C1a's selection poll timing out and C2a's `Some((0, 80))`. `coder-1` recorded both reds on the first try.
+- **`terminal_input.rs`'s helpers made the tests small.** T1 and T2 reused `size_for_mouse`, `mouse_at`, `sh_script`, `poll_frame` and `wait_for_text`. `test-writer-1` added only the `sized_then` helper and built the target once, at $0.88.
+- **doc-lint's `md-anchor` rule made the §8 rename safe.** No file linked the old slugs. The `--root` run in each documentation gate would have failed on any link to them, so the rename needed no hand search.
+
+## What did not go well
+
+- **The notes pass fixed two wording notes in review 1, for $0.84 and a second run of both gates.** Neither note came from anything in the repository. The plan itself invited both.
+  - Note 2 (`coder-2`, $0.30). Plan 1 §3 gave suggested wording for `specs/architecture.md` that `wolf_do_split` reports "every split Wolf makes". Its own D1 had listed three splits Wolf makes that emit no `Split`. `coder-1` used the suggested wording word for word.
+  - Note 1 (`test-writer-2`, $0.27). `test-writer-1` added clauses to the `//!` premise list in `terminal_input.rs` that D9 had read in `Terminal.zig` but that no test measures. The list's header promises that each premise is measured.
+- **The plan's done-search could not print nothing.** Review 1's note for the retrospective found that plan 1 D6's `git grep -n -E 'native-only-|editor-affecting-|front-end-overlay-'` also matches the unchanged §7 slug `#7-the-editor-affecting-path-back-into-nvim` at `crates/wolf-core/src/README.md:42`. `coder-1` worked out the exact-slug search in one command, so the cost was small. The task's "Done means" asked for a search, but doc-lint's `md-anchor` already gives that proof mechanically.
+- **Two notes repeated the D1 spec sentence, and the plan missed them.** `notes/wolf-gnome/present-limitations.md` and the § Present limitations bullet of `notes/wolf-macos-decisions.md` each restated the spec's split-pane limitation. `technical-writer-1` found them beyond plan 1 §5, and both now link `specs/architecture.md#split-panes--present-limitations` rather than restating it. Had the writer not looked, they would have contradicted the corrected spec and no gate would have caught it.
+- **`technical-writer-2` had no note and still ran the documentation gate ($0.27, 11 turns).** Review 1 gave the technical writer no note, so it changed no file, then ran the gate's macOS line just before Regina ran the same gate. `coder-2` ran `./gates.sh` too, for a one-sentence spec edit. This is recommendation 3 of [regina-cleanup-1](regina-cleanup-1.md), come up again.
+- **Word budgets forced a cut of a fact.** The `lib.rs` entry of `crates/wolf-vt/src/README.md` stood at 237/250 words. To stay under plan 1's 242-word target, `technical-writer-1` left "to 80 or 132 columns" out of the new `size()` bullet and linked the spec for it. The cut was reasonable, but the entry has no room for its next fact.
+
+## Recommendations
+
+1. **Say in the architect's definition that a plan's suggested wording is checked against its own verdict.** In `.claude/skills/regina/agents/architect.md` item 5, which asks what each spec sentence "must come to say", add that the wording must claim no more than the decision it carries out. In plan 1, D1 listed three non-`Split` sources while its suggested sentence said "every split Wolf makes". That would have saved review 1 note 2 and `coder-2` ($0.30).
+2. **Tell a task's anchor check to rely on doc-lint.** Where a request asks for proof that no link targets a removed heading, have `.claude/skills/regina/agents/architect.md` name the documentation gate's `doc-lint --root` `md-anchor` rule as the proof, not a hand-written `git grep`. Plan 1 D6's pattern matched an unrelated slug, and the gate proved the same thing anyway.
+3. **Have restatements of a spec's limitation link it.** The two notes `technical-writer-1` fixed are the pattern to follow. Search `notes/` for other bullets that restate a `specs/` "present limitations" sentence in their own words, and replace each with a link. This task found two, and only because the writer searched beyond the plan.
+4. **Give a notes pass with no note of its own no gate run.** This is recommendation 3 of [regina-cleanup-1](regina-cleanup-1.md), come up again: `technical-writer-2` spent $0.27 on a gate that Regina ran next.
