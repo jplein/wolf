@@ -56,7 +56,7 @@ The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell
 
 After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of 10 times, and 0 of 10 with `sync` first. `nav_history_live`'s `preview_file` RPC outlived `RPC_TIMEOUT_DEFAULT` in 1 of 20 runs after a relink, and in 0 of 20 with `sync` first.
 
-The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work,. Turning fsync off gains nothing, since fsync is already a no-op on `/tmp`'s overlay.
+The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work. Turning fsync off gains nothing, since fsync is already a no-op on `/tmp`'s overlay.
 
 `./tools/wolf-package-smoke.sh` stays out of the gate. Its package is input-addressed over everything under `crates/`, so after any source edit it is a cold release compile with no `target/` reuse, on top of the gate's own build. It runs on its own, as [build.md](../build.md#the-nix-package) describes.
 
