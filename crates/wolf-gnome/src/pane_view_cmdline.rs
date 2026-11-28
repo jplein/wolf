@@ -128,7 +128,7 @@ impl PaneInner {
     /// surface, without touching the per-wake bookkeeping in
     /// [`refresh_message_surfaces`].
     ///
-    /// Two callers with two reasons: a render wake, where the message itself may have
+    /// Its callers have different reasons: a render wake, where the message itself may have
     /// changed; and a scroll gesture, which changes only which lines are visible — and
     /// [`place_toast`] sizes the box from the widest VISIBLE line, so the size is a
     /// function of the offset either way.

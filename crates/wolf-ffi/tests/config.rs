@@ -11,7 +11,7 @@
 //! The `//crates/wolf-ffi:config` target carries no `no-sandbox` tag, because this
 //! test spawns no nvim child.
 //!
-//! Both tests below MUTATE the process-global `WOLF_CONFIG_DIR`, so they are
+//! The tests below MUTATE the process-global `WOLF_CONFIG_DIR`, so they are
 //! serialized through `ENV_LOCK` (cargo runs them concurrently in one process).
 
 use std::path::Path;

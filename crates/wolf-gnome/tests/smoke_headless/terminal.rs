@@ -3105,7 +3105,7 @@ fn tp_colour_line() -> String {
 /// colour line without Return and capture; press Return and capture again.
 ///
 /// Every line is typed with `wtype`, so its printables arrive as input-method commits and its
-/// Return through `gdk_key`, the two routes a terminal pane takes keys by.
+/// Return through `gdk_key`, the routes a terminal pane takes keys by.
 ///
 /// A size readback that never appears is reported on stderr and does not end the scenario, so
 /// the two captures are still taken and the Rust side names which claim failed.

@@ -568,7 +568,7 @@ fn tb_assert_band(smoke: &str, shot: &str, band: &str, reading: &TbReading, caus
     );
 }
 
-/// The smoke both backgrounds run; see the two tests' doc comments.
+/// The smoke both backgrounds run; see the doc comments of the tests that call it.
 fn titlebar_smoke(smoke: &str, background: Background) {
     let runtime_dir = require_smoke_env();
     let bin = env!("CARGO_BIN_EXE_wolf-gnome");
@@ -889,7 +889,7 @@ fn header_bar_and_tab_bar_take_the_editor_background_dark_under_cage() {
 /// The dark smoke's scenario and assertions with the backgrounds swapped: `appearance: light`
 /// and `ADW_DEBUG_COLOR_SCHEME=prefer-dark`, the title and the tabs' text drawn darker than
 /// the background, and LIVE, WOLF and BACKDROP over the dark background. Its title over
-/// `WolfTitlebar` has the least contrast of the two smokes, about 57 focused, which is what
+/// `WolfTitlebar` has the least contrast of the titlebar smokes, about 57 focused, which is what
 /// [`TB_BACKDROP_MIN_REFERENCE_INK`] is set under. Without `ADW_DEBUG_COLOR_SCHEME` the
 /// cage's desktop reads light, and assertion 5 could not tell an `Appearance::Light` arm
 /// giving `ColorScheme::Default` from a correct one.

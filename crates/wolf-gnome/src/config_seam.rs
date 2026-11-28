@@ -117,7 +117,7 @@ mod tests {
     /// An unusable CONFIGURED size falls through to the last-resort fallback.
     ///
     /// The config file is user-written too, and `load_or_create` returns whatever
-    /// number the YAML carried — `font-size: 0` parses cleanly. The second guard is
+    /// number the YAML carried — `font-size: 0` parses cleanly. The `config_font_size` guard is
     /// what stops that reaching Pango.
     #[test]
     fn an_unusable_configured_size_falls_back_to_the_last_resort() {

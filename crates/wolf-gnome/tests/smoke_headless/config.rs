@@ -149,7 +149,7 @@ exit 0
 /// Both launches run inside ONE `cage` instance, so the smoke holds one cage slot
 /// and no second compositor is started.
 ///
-/// ## The one smoke that removes `WOLF_FONT_PT`
+/// ## The smoke that removes `WOLF_FONT_PT`
 ///
 /// Every other smoke exports it, and it WINS over the file's `font-size` by design
 /// (`config_seam::resolve_font_pt`, matching `CellMetrics.defaultPointSize` on
@@ -483,7 +483,7 @@ exit 0
 /// captive Neovim's colorscheme responding to the option this smoke reads. That
 /// scoping is exact and stays; the colour claim belongs to a SIBLING —
 /// `preview_document_follows_the_configured_appearance_under_cage` decodes
-/// pixels instead of OCR'ing, and is the one test here that observes
+/// pixels instead of OCR'ing, and so observes
 /// `set_color_scheme`.
 ///
 /// ## The conventions it obeys

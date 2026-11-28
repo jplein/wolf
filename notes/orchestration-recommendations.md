@@ -65,7 +65,7 @@ For each new or materially changed test, the coder should:
 5. Re-run and observe green again.
 6. Report the verbatim failure output from step 3.
 
-Step 6 matters as much as step 3. "I verified it fails" is a claim; the panic message is evidence. In this effort, two tests were reported as verified and were later found to have stayed green — the check had been described rather than run.
+Step 6 matters as much as step 3. "I verified it fails" is a claim; the panic message is evidence. In this effort, tests were reported as verified and later found to have stayed green — the check had been described rather than run.
 
 Where the revert is not a one-line edit (a missing capability rather than a wrong branch), say so explicitly and describe what was done instead. Do not silently skip.
 
@@ -139,6 +139,6 @@ Not a test-quality item, but the same epistemics, and it cost real time. The orc
 
 ## What this costs
 
-The mutation check adds a revert, a targeted test run, and a restore per new test. In this effort that was minutes per unit against a suite where the slowest end-to-end tests run in tens of seconds — and it caught eight tests that would otherwise have shipped as false confidence, two of them hiding real defects (an uncapped restart loop that fired 75 times in 4 seconds, and a focus bug that killed all keyboard input).
+The mutation check adds a revert, a targeted test run, and a restore per new test. In this effort that was minutes per unit against a suite where the slowest end-to-end tests run in tens of seconds — and it caught those tests, which would otherwise have shipped as false confidence, two of them hiding real defects (an uncapped restart loop that fired 75 times in 4 seconds, and a focus bug that killed all keyboard input).
 
 The cost scales with the number of new tests, not the size of the suite, because only the test under examination is re-run. It is the cheapest verification in the workflow and the only one that has ever caught this class of defect.

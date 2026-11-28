@@ -1,7 +1,7 @@
 //! The header bar's Files/Search toggle group: clicks on its toggles show, switch and hide the
 //! sidebar, and the group follows Ctrl+Shift+B, Ctrl+Shift+F and `:WolfSidebarShowProject`.
 //!
-//! Both smokes read two things off every capture. The sidebar's state is OCR of the sidebar band
+//! Each smoke reads two things off every capture. The sidebar's state is OCR of the sidebar band
 //! ([`projsearch_sidebar_band`]): a tree row says Files, the editor's heading says the sidebar is
 //! hidden, since the pane then slides under the band, and neither says Search. The group's state
 //! is the header band's raw pixels, compared between captures of one run: two captures in one
@@ -27,7 +27,7 @@ pub(crate) const TG_TREE_FILE: &str = "tgrowan.md";
 /// Lowercased substring of [`TG_TREE_FILE`]'s tree row.
 pub(crate) const TG_OCR_TREE_ROW: &str = "tgrowan";
 
-/// The file the editor holds throughout both smokes. Its heading is the hidden sidebar's
+/// The file the editor holds throughout each smoke. Its heading is the hidden sidebar's
 /// observable, so its name is unlike [`TG_OCR_KEEP`].
 pub(crate) const TG_OPEN_FILE: &str = "tgbase.md";
 
@@ -35,8 +35,8 @@ pub(crate) const TG_OPEN_FILE: &str = "tgbase.md";
 ///
 /// Short on purpose. It is read inside the sidebar band once a hidden sidebar lets the pane
 /// start at the output's left edge, so the whole heading must end left of
-/// [`OVERLAY_ORIGIN_X_EXPECTED`]. Both smokes assert that from the measured cell before they
-/// launch, through [`assert_keep_heading_fits`], rather than trusting this comment.
+/// [`OVERLAY_ORIGIN_X_EXPECTED`]. Each smoke asserts that from the measured cell before it
+/// launches, through [`assert_keep_heading_fits`], rather than trusting this comment.
 pub(crate) const TG_HEADING: &str = "# HOLDFIR";
 
 /// Lowercased substring OCR finds in the sidebar band only while the sidebar is hidden: the
@@ -315,7 +315,7 @@ fn tg_shots(runtime: &Path, prefix: &str, count: usize, smoke: &str) -> Vec<Shot
         .collect()
 }
 
-/// Writes both smokes' fixtures into `cwd`: the file the editor holds, the never-opened file
+/// Writes the smokes' fixtures into `cwd`: the file the editor holds, the never-opened file
 /// whose tree row says Files, the search target and the sidebar fillers.
 ///
 /// The search target is the project-search smokes' own, so [`PROJSEARCH_QUERY`] matches one

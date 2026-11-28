@@ -329,11 +329,22 @@ fn trailing_whitespace_and_carriage_returns_do_not_count_toward_width() {
 
 const THREE_LINE_COMMENT: &str = "// one\n// two\n// three\nfn x() {}\n";
 
+/// The code-count messages the repo fixture's counts note owes, each quoting its match as the
+/// source spells it.
+const COUNT_TWO_SMOKES: &str =
+    "count \"two smokes\": it goes false when the next one is added; name the members or drop the \
+     count";
+const COUNT_THE_ONE_ROUTE: &str =
+    "count \"The one route\": it goes false when the next one is added; name the members or drop \
+     the count";
+
 /// `check_root` over `repo/` reports exactly the planted findings: doc-ref and doc-anchor from
 /// comments (doc comments included, strings and placeholders excluded), notes-orphan and
 /// notes-unlinked for mirrors, md-link and md-anchor for Markdown, workflow-ref from a source
 /// comment but not from the Markdown in `docs/history.md`, and nothing from skipped dirs, skipped
-/// prefixes or symlinks. Under `.claude/`, only the Markdown of `.claude/skills/regina/` and
+/// prefixes or symlinks. A `.swift` path gets doc-ref but never doc-anchor, so `src/a.rs` reports
+/// its missing one alone. code-count reads `notes/` Markdown outside code spans and fences, and
+/// never `notes/retrospectives/` or Markdown outside `notes/`. Under `.claude/`, only the Markdown of `.claude/skills/regina/` and
 /// `.claude/agents/` is checked: their `.md` files get md-link and md-anchor, while a `.rs` file
 /// there and the Markdown of `.claude/commands/`, `.claude/` itself and `.claude/skills/other/`
 /// report nothing.
@@ -406,7 +417,10 @@ fn repo_mode_reports_exactly_the_planted_findings() {
         ("notes/src/deleted.rs.md", 1, "notes-orphan"),
         ("src/a.rs", 10, "doc-ref"),
         ("src/a.rs", 13, "doc-anchor"),
+        ("notes/counts.md", 5, "code-count"),
+        ("notes/counts.md", 13, "code-count"),
         ("src/a.rs", 16, "doc-ref"),
+        ("src/a.rs", 29, "doc-ref"),
         ("src/history.rs", 2, "workflow-ref"),
     ]
     .iter()
@@ -427,7 +441,12 @@ fn repo_mode_reports_exactly_the_planted_findings() {
          .claude/skills/regina/x.md:7 means a link out of it resolves against the wrong \
          directory; any finding under .claude/commands, .claude/c.md, .claude/skills/other or \
          on .claude/skills/regina/x.rs means the rest of .claude/ is walked, or files other \
-         than Markdown under a prefix are. Findings:\n{}",
+         than Markdown under a prefix are. A missing src/a.rs:29 means doc-ref skips .swift \
+         paths, and a doc-anchor on src/a.rs:26 means an anchor is taken after .swift. A missing \
+         notes/counts.md:5 or :13 means code-count skips notes/ Markdown; one at :7 means code \
+         spans are not blanked, at :10 that fences are scanned; any code-count in \
+         notes/retrospectives/counts.md or docs/counts.md means the retrospectives prefix is not \
+         exempt or Markdown outside notes/ is scanned. Findings:\n{}",
         render(&findings)
     );
 
@@ -440,6 +459,9 @@ fn repo_mode_reports_exactly_the_planted_findings() {
             "notes/src/a.rs.md has no heading with anchor #nope",
         ),
         ("src/a.rs", 16, "specs/nope.md does not exist"),
+        ("src/a.rs", 29, "crates/x/Missing.swift does not exist"),
+        ("notes/counts.md", 5, COUNT_TWO_SMOKES),
+        ("notes/counts.md", 13, COUNT_THE_ONE_ROUTE),
         (
             "notes/src/deleted.rs.md",
             1,
@@ -689,6 +711,83 @@ fn cli_files_mode_reports_workflow_references_in_their_source_case() {
          is missing from the pattern table; no output at all means --files skips the rule. \
          stderr:\n{err}"
     );
+}
+
+/// `--files` runs `code-count`: the planted count in `cli/code_count.rs` is reported once, quoted
+/// as the source spells it, with the rule's whole message.
+#[test]
+fn cli_files_mode_reports_a_count_before_a_set_noun() {
+    let path = format!("{}/cli/code_count.rs", relative_fixtures_dir());
+    let (code, out, err) = run_cli(&["--files", &path]);
+    assert_eq!(
+        code, 1,
+        "a file with a count before a set noun must exit 1 (0 = --files does not run code-count \
+         or the pattern misses it, 2 = usage or I/O error); stdout:\n{out}\nstderr:\n{err}"
+    );
+    let want = format!(
+        "{path}:1: [code-count] count \"three smokes\": it goes false when the next one is added; \
+         name the members or drop the count\n"
+    );
+    assert_eq!(
+        out, want,
+        "stdout must hold exactly the one code-count finding. Other quoted text means the match \
+         is cut at the wrong word or taken from a lowercased copy; a shorter message means the \
+         advice to name the members was dropped; another rule's line means the fixture breaks \
+         a limit. stderr:\n{err}"
+    );
+}
+
+/// `--skip-doc-anchor` is the implementation gate's run and plain `--root` the documentation
+/// gate's: root A's link to a heading that does not exist passes the first and fails the second.
+/// Root B's link to a file that does not exist fails both, since the flag drops only doc-anchor.
+#[test]
+fn skip_doc_anchor_passes_a_missing_anchor_that_plain_root_fails() {
+    let scratch = scratch_dir("skip-doc-anchor");
+    let root_a = scratch.join("root-a");
+    write_file(
+        &root_a.join("src/a.rs"),
+        "// See notes/target.md#absent\nfn a() {}\n",
+    );
+    write_file(&root_a.join("notes/target.md"), "# Target\n\n## Present\n");
+    let root_b = scratch.join("root-b");
+    write_file(
+        &root_b.join("src/b.rs"),
+        "// See notes/gone.md\nfn b() {}\n",
+    );
+    let a = root_a.to_string_lossy().into_owned();
+    let b = root_b.to_string_lossy().into_owned();
+
+    let (code, out, err) = run_cli(&["--root", &a, "--skip-doc-anchor"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (0, ""),
+        "the implementation gate's run must pass a link whose anchor matches no heading: a \
+         doc-anchor line means the flag filters nothing; exit 2 with usage on stderr means the \
+         CLI does not accept the flag; any other finding means root A is not clean. \
+         stderr:\n{err}"
+    );
+
+    let (code, out, err) = run_cli(&["--root", &a]);
+    assert_eq!(
+        (code, out.as_str()),
+        (
+            1,
+            "src/a.rs:1: [doc-anchor] notes/target.md has no heading with anchor #absent\n"
+        ),
+        "the documentation gate's run, plain --root, must still report the missing anchor: \
+         exit 0 means plain --root drops doc-anchor as well, so no gate checks anchors. \
+         stderr:\n{err}"
+    );
+
+    let (code, out, err) = run_cli(&["--root", &b, "--skip-doc-anchor"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (1, "src/b.rs:1: [doc-ref] notes/gone.md does not exist\n"),
+        "the flag must drop doc-anchor alone: exit 0 means it drops doc-ref too, so a path that \
+         does not exist passes the implementation gate. stderr:\n{err}"
+    );
+
+    let _ = fs::remove_dir_all(&scratch);
 }
 
 #[test]

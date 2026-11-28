@@ -11,7 +11,7 @@
 //! The lookup never opens the store: `OpenFolderSeamTests.swift` calls it outside the store's
 //! fence. `WOLF_STATE_DIR` points at a fresh dir, and the test asserts no `wolf.sqlite` appears.
 //!
-//! One `#[test]`: the builder's scratch is process-wide, so two tests in one binary would race
+//! One `#[test]`: the builder's scratch is process-wide, so a second test in the binary would race
 //! it.
 
 use wolf_ffi::{

@@ -4,11 +4,12 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::strip::first_difference;
-use crate::{check_files, check_root, language_for, strip_comments, Finding, WalkConfig};
+use crate::{check_files, check_root, language_for, strip_comments, Finding, Rule, WalkConfig};
 
 const USAGE: &str = "usage:
   doc-lint --root <dir>            every rule over the tree under <dir>
-  doc-lint --files <path>...       comment rules and doc references, relative to the cwd
+  doc-lint --root <dir> --skip-doc-anchor    the same, less doc-anchor
+  doc-lint --files <path>...       comment rules and doc paths, relative to the cwd
   doc-lint strip <file>            the file with every comment removed
   doc-lint same-code <old> <new>   exit 0 when the two differ only in comments";
 
@@ -20,7 +21,8 @@ const USAGE: &str = "usage:
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let strs: Vec<&str> = args.iter().map(String::as_str).collect();
     match strs.as_slice() {
-        ["--root", dir] => root_mode(Path::new(dir), out, err),
+        ["--root", dir] => root_mode(Path::new(dir), true, out, err),
+        ["--root", dir, "--skip-doc-anchor"] => root_mode(Path::new(dir), false, out, err),
         ["--files", files @ ..] => files_mode(files, out, err),
         ["strip", file] => strip_mode(file, out, err),
         ["same-code", old, new] => same_code_mode(old, new, out, err),
@@ -37,12 +39,17 @@ fn usage_error(err: &mut dyn Write) -> i32 {
     2
 }
 
-fn root_mode(dir: &Path, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+/// `--root` over `dir`, keeping `doc-anchor` findings only when `anchors`.
+fn root_mode(dir: &Path, anchors: bool, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     if !dir.is_dir() {
         let _ = writeln!(err, "doc-lint: {}: not a directory", dir.display());
         return 2;
     }
-    report(&check_root(dir, &WalkConfig::repo_default()), out, err)
+    let mut findings = check_root(dir, &WalkConfig::repo_default());
+    if !anchors {
+        findings.retain(|f| f.rule != Rule::DocAnchor);
+    }
+    report(&findings, out, err)
 }
 
 fn files_mode(files: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> i32 {

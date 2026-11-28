@@ -195,7 +195,7 @@ mod tests {
     /// A second fire at the same generation performs nothing.
     ///
     /// A `glib::timeout_add_local_once` source cannot fire twice, but a cancelled
-    /// one can still run its closure, and both routes end in the same call. The
+    /// one can still run its closure, and every route ends in the same call. The
     /// armed flag — cleared by the first fire — is what makes the second one a
     /// no-op rather than a duplicate rebuild.
     ///

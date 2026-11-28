@@ -36,7 +36,7 @@
 //! nvim-treesitter tree → `T/nvim-treesitter` and the staged parsers tree →
 //! `T/parsers`, then launch nvim with `init_lua = T/init.lua`. Staging real siblings
 //! is what makes this exercise the gate's FIRST resolution branch; the environment
-//! fallback is the second test's subject. Where neither a sibling nor an environment
+//! fallback is the subject of `vendored_dirs_resolve_sibling_first_and_a_stale_env_path_is_a_no_op`. Where neither a sibling nor an environment
 //! path resolves, the gate is a strict no-op: the buffer keeps the markdown
 //! highlighting nvim starts on its own, and no fence is injected.
 //!
@@ -48,7 +48,7 @@
 //! then the Linux devShell's `WOLF_NVIM_TREESITTER_DIR` / `WOLF_PARSERS_DIR` — so it
 //! ASSERTS on both platforms and is a loud no-op pass only on a host with neither.
 //!
-//! ## The second test: how the two trees are RESOLVED
+//! ## The resolver test: how the two trees are RESOLVED
 //!
 //! `vendored_dirs_resolve_sibling_first_and_a_stale_env_path_is_a_no_op` covers
 //! the resolver in front of the gate rather than the gate's product, so it stages

@@ -660,7 +660,7 @@ const PANE_ORIGIN_TOLERANCE_PX: f64 = 12.0;
 /// `x = (1029 - 320) / 2`, and `y = (673 - 144) / 2 + 80` where 144 is the fixed
 /// message + gap + button block and 80 is the message plus the gap. Offset by the
 /// origin that gives absolute `x 605.5..925.5`, `y 391.5..455.5`, against an
-/// independently inspected render of `x 605..925`, `y 392..456`. The two routes agree
+/// independently inspected render of `x 605..925`, `y 392..456`. They agree
 /// to within the half pixel GTK snaps a centred block of odd leftover height by, which
 /// is as close as a pixel-inspected render and a real-valued rect can come.
 const OVERLAY_ORIGIN_X_EXPECTED: f64 = 251.0;
@@ -1293,7 +1293,7 @@ fn make_temp_cwd() -> PathBuf {
         .as_nanos();
     let seq = TEMP_CWD_SEQ.fetch_add(1, Ordering::Relaxed);
     // The unique part is the parent, drawn as `~` because it is the app's `HOME`. Created
-    // non-recursively, so two smokes computing the same name fail here instead of sharing a cwd.
+    // non-recursively, so smokes computing the same name fail here instead of sharing a cwd.
     let parent = std::env::temp_dir().join(format!("{TEMP_CWD_PREFIX}{pid}-{nanos}-{seq}"));
     let dir = parent.join(TEMP_CWD_BASENAME);
     for level in [&parent, &dir] {
@@ -1480,7 +1480,7 @@ end
 /// launch also suppresses the template the app would otherwise write there.
 ///
 /// Called from [`smoke_state_dir_at`], the one place smoke state dirs are derived,
-/// and from the typed-`:cd` smoke, the one smoke that builds its own.
+/// and from the typed-`:cd` smoke, which builds its own.
 fn seed_smoke_spell_override(state_dir: &Path) {
     let dir = state_dir.join("runtime_user");
     std::fs::create_dir_all(&dir).unwrap_or_else(|e| {
@@ -1911,7 +1911,7 @@ const SMOKE_GTK_IM_MODULE: &str = "gtk-im-context-simple";
 /// `quit_app <label>` ends the app `$app_pid` names, which must be the scenario
 /// shell's own child because it reaps that pid with `wait`; it clears `app_pid` once
 /// the app is reaped. It types a `:lua` line that clears `modified` on every buffer,
-/// then `:WolfQuitApplication`, which is `Coordinator::quit`: the one route that ends
+/// then `:WolfQuitApplication`, which is `Coordinator::quit`: it ends
 /// the app however many tabs and windows are open, where `:qa` closes only its own tab
 /// and Quit asks about unsaved changes (`specs/application-state.md` §9). The discard
 /// clears exactly what Quit's check reads (`first_unsaved` in `runtime/nvim/init.lua`),

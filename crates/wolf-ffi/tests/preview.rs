@@ -14,7 +14,7 @@
 //! the result to `FfiPreview::source_cursor_line()` / `source_cursor_col()`, with an
 //! `unwrap_or_default()` producing the `line == 0` "cursor unknown" sentinel for a
 //! source that has never reported one. That join is otherwise covered only by
-//! compilation, so the last two tests in this file drive it end to end.
+//! compilation, so `preview_carries_the_source_buffers_cursor` and `preview_cursor_defaults_to_zero_when_unreported` drive it end to end.
 //!
 //! NOTE on ground truth: `WolfCoreHandle`'s inner `WolfCore` is private, so an FFI
 //! test cannot read `Snapshot::markdown_cursors` directly to compare against. The

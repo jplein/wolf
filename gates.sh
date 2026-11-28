@@ -136,6 +136,10 @@ core_deps_bazel() {
 # See notes/gates.sh.md#gate-order
 claude_md=(".claude/skills/regina/**/*.md" ".claude/agents/**/*.md")
 
+# Anchors are checked by the documentation gate, after the README headings exist.
+# See notes/gates.sh.md#doc-anchor
+doc_lint_scope=(--skip-doc-anchor)
+
 # Fast to slow, so a formatting slip fails in seconds. See notes/gates.sh.md#gate-order
 if [ "$platform" = linux ]; then
   # See notes/gates.sh.md#linux-gates
@@ -155,7 +159,8 @@ if [ "$platform" = linux ]; then
   run clippy-doc-lint cargo clippy --manifest-path tools/doc-lint/Cargo.toml --all-targets \
     -- -D warnings
   run test-doc-lint cargo test --manifest-path tools/doc-lint/Cargo.toml
-  run doc-lint cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root .
+  run doc-lint cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . \
+    "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_cargo
   run clippy cargo clippy --workspace --all-targets -- -D warnings
   run rustdoc-links env RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' \
@@ -171,7 +176,8 @@ else
   test_flags=(--test_output=errors --test_summary=short)
   run prettier prettier --check "**/*.md"
   run prettier-claude prettier --check --ignore-path .gitignore "${claude_md[@]}"
-  run doc-lint bazel run --color=no --curses=no //tools/doc-lint:doc_lint -- --root "$PWD"
+  run doc-lint bazel run --color=no --curses=no //tools/doc-lint:doc_lint -- --root "$PWD" \
+    "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel
   run lint bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:check
   run bazelignore ./tools/lint/bazelignore_check.sh

@@ -83,7 +83,7 @@ fn atx(line: &str) -> Option<(usize, &str)> {
 }
 
 /// The `(0-based index, line)` pairs outside fenced code blocks, fence lines excluded.
-fn prose_lines(text: &str) -> Vec<(usize, &str)> {
+pub(crate) fn prose_lines(text: &str) -> Vec<(usize, &str)> {
     let mut fence: Option<(u8, usize)> = None;
     let mut out = Vec::new();
     for (index, line) in text.lines().enumerate() {
@@ -150,7 +150,7 @@ pub(crate) fn links(text: &str) -> Vec<(usize, String)> {
 }
 
 /// `line` with every backtick code span replaced by spaces.
-fn blank_inline_code(line: &str) -> String {
+pub(crate) fn blank_inline_code(line: &str) -> String {
     let b = line.as_bytes();
     let mut out = line.as_bytes().to_vec();
     let mut i = 0;

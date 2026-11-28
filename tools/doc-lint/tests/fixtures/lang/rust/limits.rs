@@ -47,5 +47,16 @@ fn url() {}
 
 // case: prose around a long URL is not exempt and fails comment-width
 
-// See https://example.com/a-very-long-path/segment-0001/segment-0002/segment-0003/segment-0004/segment-0005/segment-0006/segment-0007/index.html
+// Read https://example.com/a-very-long-path/segment-0001/segment-0002/segment-0003/segment-0004/segment-0005/segment-0006/segment-0007/index.html
 fn see_url() {}
+
+// case: See and one whitespace-free token is exempt from the width limit
+
+// The reason, then its mirror link alone on the second line.
+// See notes/crates/wolf-example/tests/smoke_headless/a-deeply-nested-module/its-own-file.rs.md#the-heading-the-comment-links
+fn see_path() {}
+
+// case: See and more than one token is prose, which fails comment-width
+
+// See it at https://example.com/a-very-long-path/segment-0001/segment-0002/segment-0003/segment-0004/index.html
+fn see_it_at() {}

@@ -845,7 +845,7 @@ mod tests {
 
     /// The reopen-order scenarios, as data.
     ///
-    /// A `const` item (rather than a local `let` array) because two tests walk the
+    /// A `const` item (rather than a local `let` array) because several tests walk the
     /// same rows — the table pins each expected ORDER, and
     /// `active_is_always_last` states the one rule that must hold across all of
     /// them. Same shape as `mouse::tests::ACC_CASES`.

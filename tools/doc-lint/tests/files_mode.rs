@@ -33,7 +33,8 @@ fn files_mode_root() -> PathBuf {
 /// With the cwd at the `files_mode/` root, `src/refs.rs` holds one reference that resolves there,
 /// anchor included, and one that does not. The root lacks the second target, but `src/` holds a
 /// decoy of that name and lacks the first, so a resolver that uses the file's directory moves the
-/// single finding to the other line instead of removing it.
+/// single finding to the other line instead of removing it. `src/refs.rs` also holds a reference
+/// whose anchor matches no heading, which `--files` leaves alone: only `--root` checks anchors.
 #[test]
 fn files_mode_resolves_references_against_the_working_directory() {
     let root = files_mode_root();
@@ -73,7 +74,8 @@ fn files_mode_resolves_references_against_the_working_directory() {
         "stdout must hold exactly the one doc-ref for the missing file. A lone doc-ref at line 2 \
          for notes/kept.md means references resolve against the file's directory (src/), where \
          the decoy sits; doc-refs at both lines mean they resolve against neither the cwd nor \
-         src/; a doc-anchor at line 2 means the anchor lookup or slug is broken; a comment-lines \
-         or comment-width finding means the fixture itself breaks the limits. stderr:\n{err}"
+         src/; a doc-anchor at line 10 means `--files` checks anchors, which only `--root` does; \
+         a comment-lines or comment-width finding means the fixture itself breaks the limits. \
+         stderr:\n{err}"
     );
 }

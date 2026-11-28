@@ -4,7 +4,7 @@ Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
 
 ## Project search fixtures
 
-Two smokes share the `psr*` fixtures. The first reads the capture it takes between its two Enters in two bands, the sidebar's and the pane area's. `zzmango`, the last word of the target's match line, is never typed and its file is not open yet, so only a result row can draw it, and the band it lands in says whether the results are in the sidebar or over the editor.
+The project search smokes share the `psr*` fixtures. One reads the capture it takes between its two Enters in two bands, the sidebar's and the pane area's. `zzmango`, the last word of the target's match line, is never typed and its file is not open yet, so only a result row can draw it, and the band it lands in says whether the results are in the sidebar or over the editor.
 
 The second Enter opens the match. An `:edit` with no cursor placement shows the same file, so the captive Neovim writes `expand('%:t')`, `line('.')` and `col('.')` in one `printf` and OCR only corroborates.
 

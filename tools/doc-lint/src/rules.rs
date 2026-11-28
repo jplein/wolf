@@ -27,7 +27,7 @@ pub(crate) fn limit_findings(path: &str, comments: &[Comment]) -> Vec<Finding> {
         }
         for line in block.iter().flat_map(|c| c.lines.iter()) {
             let width = line.from_marker.chars().count();
-            if width > MAX_COMMENT_WIDTH && line.body.contains(char::is_whitespace) {
+            if width > MAX_COMMENT_WIDTH && !width_exempt(&line.body) {
                 findings.push(Finding {
                     path: path.to_string(),
                     line: line.line_no,
@@ -41,6 +41,13 @@ pub(crate) fn limit_findings(path: &str, comments: &[Comment]) -> Vec<Finding> {
         }
     }
     findings
+}
+
+/// Whether a comment line's `body` is exempt from `comment-width`: one whitespace-free token, such
+/// as a URL, alone or after `See ` and nothing else, as a comment's link to its mirror is.
+fn width_exempt(body: &str) -> bool {
+    let token = body.strip_prefix("See ").unwrap_or(body);
+    !token.contains(char::is_whitespace)
 }
 
 /// Groups full-line line comments on consecutive lines with one family; all else stands alone.

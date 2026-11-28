@@ -657,7 +657,7 @@ mod tests {
         snap.highlights.define(
             MODE_HL,
             HlAttr {
-                // MODE_BG != CELL_BG and MODE_BG != MODE_FG, so both guards pass.
+                // MODE_BG != CELL_BG and MODE_BG != MODE_FG, so each guard passes.
                 fg: Some(MODE_FG),
                 bg: Some(MODE_BG),
                 ..HlAttr::default()

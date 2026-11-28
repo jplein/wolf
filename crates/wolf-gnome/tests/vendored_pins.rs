@@ -4,7 +4,7 @@
 //! `flake.nix` fetches each asset in [`VENDORED_ASSETS`] for the Linux package and
 //! devShell; `bazel/<asset>/extensions.bzl` fetches the same archive for the macOS
 //! `.app`. Each side checks its own sha256 and neither reads the other's, so a
-//! ONE-SIDED bump is completely silent: both platforms build green, both tests pass,
+//! ONE-SIDED bump is completely silent: both platforms build green, the tests pass,
 //! and Linux ships one revision of an asset while macOS bundles another. Nothing
 //! anywhere fails. This file is the only thing that would notice.
 //!

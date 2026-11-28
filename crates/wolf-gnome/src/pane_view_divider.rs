@@ -281,7 +281,7 @@ fn install_paned_position(
         paned.connect_notify_local(Some("max-position"), move |p, _| {
             let max = p.max_position();
             let span = paned_span(p, axis);
-            // Both guards precede arming the staleness gate: a pass that applied nothing must not record
+            // The guards precede arming the staleness gate: a pass that applied nothing must not record
             // `last_max`/`last_span`, or the next notify reads as a user drag.
             if max <= 0 || span <= 0 {
                 return;

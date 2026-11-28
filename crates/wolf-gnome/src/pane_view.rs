@@ -1140,7 +1140,7 @@ impl PaneInner {
         *self.panes.borrow_mut() = new_panes;
         self.next_pane_id
             .set(first_id + u64::try_from(leaf_ids.len()).unwrap_or(0));
-        // Defensive, and unreachable: both callers run at launch, before any drawer can open, and the
+        // Defensive, and unreachable: every caller runs at launch, before any drawer can open, and the
         // drawer is never a restored leaf. Without it `DrawerState` could name a pane nothing holds.
         self.clear_drawer();
         self.zoomed.set(None);
@@ -2007,7 +2007,7 @@ impl PaneInner {
     /// Unbinds the drawer and forgets the remembered editor pane
     /// ([`DrawerState::clear`]).
     ///
-    /// Its three callers are the three places a pane set stops describing the live
+    /// Its callers are the places a pane set stops describing the live
     /// Neovim: the drawer's own window closing ([`Self::detect_closes`]), a restored
     /// layout replacing `panes` wholesale ([`Self::apply_layout_rebuild`]), and an
     /// in-place restart ([`Self::reset_after_restart`]). A `Cell` cannot be mutated

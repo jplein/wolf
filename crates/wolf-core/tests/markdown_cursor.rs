@@ -705,7 +705,7 @@ fn preview_scratch_buffer_reports_no_cursor() {
 /// loaded markdown file (`bufload` runs filetype detection), and really has no
 /// `b:wolf_preview_source`, this defeats `emit_cursor`'s
 /// `buf ~= nvim_get_current_buf()` guard, its `filetype == "markdown"` guard and its
-/// preview-scratch guard ALL AT ONCE — three guards, not one of which can see the
+/// preview-scratch guard ALL AT ONCE — guards not one of which can see the
 /// difference. Only `win_gettype() ~= ""` can: a NORMAL window is the only kind that
 /// carries a real cursor.
 ///

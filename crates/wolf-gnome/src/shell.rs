@@ -2182,7 +2182,7 @@ impl AppShell {
     /// Reached from the drained `Command::NewWindow` (`:WolfNewWindow`) and from
     /// the palette's New Window row; the primary menu's item and the `app.`
     /// namespace reach the coordinator directly, without passing through here.
-    /// Both routes end in the same call, so they cannot diverge.
+    /// Every route ends in the same call, so none can diverge.
     ///
     /// Refused with a printed reason when the window has no application (nothing to
     /// add a window to) or the coordinator is gone (nothing to own it), matching

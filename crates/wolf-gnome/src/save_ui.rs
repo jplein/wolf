@@ -997,7 +997,7 @@ mod tests {
     /// FALSIFYING EDIT 3 (behaviour 5) — delete the `is_terminal` arm. The
     /// `TERMINAL_WITH_PATH` row under `Alive` answers `Write`, because its path IS a
     /// usable file name; the write then goes to a placeholder with nothing to write,
-    /// and the failure is again a warning nobody sees. MEASURED: red, and **not isolated** — FIVE tests
+    /// and the failure is again a warning nobody sees. MEASURED: red, and **not isolated** — several tests
     /// fail together (362 passed / 5 failed), and the set is the diagnosis. This one;
     /// [`only_a_live_core_may_save`], whose accepting set grows by exactly
     /// `(0, "TERMINAL_WITH_PATH")`; [`save_press_reasons_are_distinct_and_non_empty`]
@@ -1074,7 +1074,7 @@ mod tests {
     /// a native modal opening over the opaque overlay covers the Restart button,
     /// which `liveness_ui` records as the only route out of a stall, while inviting
     /// the user to name a file that will never be written. MEASURED on the `Dead`
-    /// arm: red, and **not isolated** — five tests fail together (362 passed / 5
+    /// arm: red, and **not isolated** — several tests fail together (362 passed / 5
     /// failed). This one, on `save_as_press(Some(Dead), NAMED) must be Refuse, got
     /// Choose`; [`only_a_live_core_may_open_the_save_dialog`], whose accepting set
     /// grows by the whole `(2, …)` row of the domain;
@@ -1129,7 +1129,7 @@ mod tests {
     /// through to the live behaviour. The accepting set gains four entries here, and
     /// `save_press_table` reddens on the same rows; the PAIR moving together is what
     /// says the classification changed rather than this list. MEASURED: red, and
-    /// **not isolated** by design — five tests fail together (362 passed / 5 failed),
+    /// **not isolated** by design — several tests fail together (362 passed / 5 failed),
     /// and here `left` reads `[(0, "NAMED"), (0, "NAMED_NESTED"), (0, "UNNAMED"),
     /// (0, "EMPTY_PATH"), (2, "NAMED"), (2, "NAMED_NESTED"), (2, "UNNAMED"),
     /// (2, "EMPTY_PATH")]` against a `right` of the four `(0, …)` entries alone. The
@@ -1346,7 +1346,7 @@ mod tests {
     /// resolves by itself.
     ///
     /// FALSIFYING EDIT (behaviour 6) — give the `Dead` and `NotResponding` arms the
-    /// same string. MEASURED: red, and **not isolated** — two tests fail (365 passed
+    /// same string. MEASURED: red, and **not isolated** — another test fails with it (365 passed
     /// / 2 failed). Here: `the refusal reason for a dead core ("the captive Neovim is
     /// already known not to be responding, …") duplicates another arm's reason`.
     /// With it [`the_two_presses_share_four_causes_and_split_the_wedged_one`], on `a

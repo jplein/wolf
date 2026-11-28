@@ -1,4 +1,5 @@
-//! Root-relative Markdown paths written in comments: the `doc-ref` and `doc-anchor` rules.
+//! Root-relative Markdown and Swift paths written in comments: the `doc-ref` and `doc-anchor`
+//! rules.
 
 use std::path::Path;
 
@@ -17,7 +18,7 @@ const PREFIXES: [&str; 7] = [
     "resources/",
 ];
 
-/// A Markdown path found in a comment, with its optional `#anchor`.
+/// A Markdown or Swift path found in a comment, with the optional `#anchor` of a Markdown one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocRef {
     pub line: usize,
@@ -51,9 +52,9 @@ fn scan_line(line: &str, line_no: usize, out: &mut Vec<DocRef>) {
         while end < b.len() && is_path_byte(b[end]) {
             end += 1;
         }
-        if let Some(md_end) = md_end(&line[i..end]) {
-            let path_end = i + md_end;
-            let anchor = if path_end == end && b.get(end) == Some(&b'#') {
+        if let Some((ref_end, is_md)) = ref_end(&line[i..end]) {
+            let path_end = i + ref_end;
+            let anchor = if is_md && path_end == end && b.get(end) == Some(&b'#') {
                 let len = b[end + 1..]
                     .iter()
                     .take_while(|c| is_anchor_byte(**c))
@@ -72,14 +73,24 @@ fn scan_line(line: &str, line_no: usize, out: &mut Vec<DocRef>) {
     }
 }
 
-/// The token truncated to its last `.md` that is not followed by a word char, as a length.
-fn md_end(token: &str) -> Option<usize> {
+/// The token truncated to its last `.md` or `.swift` that is not followed by a word char, as a
+/// length, and whether that extension is `.md`.
+fn ref_end(token: &str) -> Option<(usize, bool)> {
     let b = token.as_bytes();
-    (3..=b.len()).rev().find(|&end| {
-        &b[end - 3..end] == b".md"
-            && !b
-                .get(end)
-                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+    (1..=b.len()).rev().find_map(|end| {
+        if b.get(end)
+            .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
+        {
+            return None;
+        }
+        let head = &b[..end];
+        if head.ends_with(b".md") {
+            Some((end, true))
+        } else if head.ends_with(b".swift") {
+            Some((end, false))
+        } else {
+            None
+        }
     })
 }
 
@@ -95,13 +106,14 @@ fn is_anchor_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || c == b'_' || c == b'-'
 }
 
-/// `doc-ref` and `doc-anchor` findings for `refs`, resolved against `root`.
+/// `doc-ref` findings for `refs`, resolved against `root`, and `doc-anchor` ones when `anchors`.
 pub(crate) fn ref_findings(
     root: &Path,
     display: &str,
     refs: &[DocRef],
     cfg: &WalkConfig,
     cache: &mut SlugCache,
+    anchors: bool,
 ) -> Vec<Finding> {
     let mut findings = Vec::new();
     for r in refs.iter().filter(|r| !cfg.skips_prefix(&r.path)) {
@@ -110,7 +122,7 @@ pub(crate) fn ref_findings(
             (Rule::DocRef, format!("{} does not exist", r.path))
         } else {
             match &r.anchor {
-                Some(anchor) if !cache.has(&target, anchor) => (
+                Some(anchor) if anchors && !cache.has(&target, anchor) => (
                     Rule::DocAnchor,
                     format!("{} has no heading with anchor #{anchor}", r.path),
                 ),

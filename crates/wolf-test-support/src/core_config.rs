@@ -15,7 +15,7 @@ static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// returns its path. Not auto-deleted.
 ///
 /// Creation is exclusive (`create_dir`, not `create_dir_all`), so a name collision panics
-/// instead of letting two tests share a directory.
+/// instead of letting tests share a directory.
 pub fn unique_temp_dir(prefix: &str) -> PathBuf {
     let n = TEMP_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();

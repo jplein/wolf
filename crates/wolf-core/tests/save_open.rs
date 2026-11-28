@@ -132,7 +132,7 @@ fn save_as_new_path() {
 /// Text seeded into the file a `SaveAs` is aimed at, so the overwrite pair can tell
 /// "the file was left alone" from "the file was replaced".
 ///
-/// Deliberately unlike [`SAVE_TEXT`]: the whole discrimination in both tests below is
+/// Deliberately unlike [`SAVE_TEXT`]: the whole discrimination in the tests below is
 /// which of the two strings the file holds afterwards, so a needle that appeared in
 /// both would make the negative test pass on the positive test's outcome.
 const ORIGINAL_TEXT: &str = "original untouched line";

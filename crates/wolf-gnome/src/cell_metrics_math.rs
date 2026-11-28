@@ -14,9 +14,9 @@
 //! so `for_font` converts the configured point size to device pixels before
 //! calling and the cell snaps to a whole device pixel.
 //!
-//! ## Two guards
+//! ## The guards
 //!
-//! Both are confined to degenerate inputs, so no in-range result changes:
+//! Each is confined to degenerate inputs, so no in-range result changes:
 //!
 //! - [`cell_height`] requires the percentage to be FINITE as well as positive. A
 //!   bare `> 0` guard accepts `+inf` and yields an infinite cell.
@@ -228,7 +228,7 @@ mod tests {
 
     /// A non-finite line-height takes the natural branch too.
     ///
-    /// This is the first of the two guards: a bare `> 0.0` guard accepts `+inf` and
+    /// This is the finiteness guard: a bare `> 0.0` guard accepts `+inf` and
     /// yields an infinite cell height. `NaN > 0.0` is already false, so only the
     /// infinity row discriminates — and it is the one an `is_finite()` deletion
     /// reddens.
@@ -250,7 +250,7 @@ mod tests {
     /// A degenerate result is floored at one whole device unit, never zero and
     /// never non-finite.
     ///
-    /// The second guard; unfloored, this can be `0` or `NaN`. A zero cell height makes
+    /// This is the floor guard; unfloored, this can be `0` or `NaN`. A zero cell height makes
     /// `grid_size_for`'s division produce an infinite row count; a NaN one makes it
     /// produce no rows at all. Both are silent — the window simply stops drawing — so
     /// the floor is asserted from both the zero side and the NaN side.

@@ -1,11 +1,11 @@
 //! Guards on the workspace `[profile.release]` block, and on the artifact that
 //! block produces.
 //!
-//! Two of the three tests read `<CARGO_MANIFEST_DIR>/../../Cargo.toml`: the
+//! `the_release_profile_never_aborts_on_panic` and `the_release_profile_keeps_its_debug_info` read `<CARGO_MANIFEST_DIR>/../../Cargo.toml`: the
 //! profile is a promise, and those two are a tripwire on it, the same shape as
 //! `smoke_headless/main.rs`'s
 //! `the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes`. The
-//! third reads the built binary instead, so it is evidence rather than a
+//! `the_binary_under_test_carries_line_tables` reads the built binary instead, so it is evidence rather than a
 //! restatement — but it only DISCRIMINATES the release profile when the binary
 //! under test is the release one:
 //!
@@ -14,7 +14,7 @@
 //! ```
 //!
 //! Under a plain `cargo test` the binary is the dev one, whose default `debug`
-//! is on, so the third test passes there without saying anything about
+//! is on, so `the_binary_under_test_carries_line_tables` passes there without saying anything about
 //! `[profile.release]`. It prints the path it read, which is what makes a
 //! `--nocapture` run its own evidence that `--release` retargeted the binary.
 //!
@@ -648,7 +648,7 @@ fn the_release_profile_keeps_its_debug_info() {
 /// [`DWARF_LINE_SECTION`] is present, and that THIS WORKSPACE's own source paths
 /// appear in the DWARF strings.
 ///
-/// This is the half that is not a restatement of the manifest: the two tests
+/// This is the half that is not a restatement of the manifest: the manifest tests
 /// above assert what `Cargo.toml` promises, and this one asserts what cargo
 /// actually produced. It prints the path it read and both findings, so a
 /// `--nocapture` run is itself the evidence that `--release` retargeted the

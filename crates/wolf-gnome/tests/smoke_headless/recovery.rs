@@ -6,14 +6,14 @@ use super::*;
 // Crash and restart smokes: shared fixtures, OCR terms and the failing-respawn wrapper.
 // Each OCR term is in `ASSERTED_OCR_TERMS`, so the sidebar-filler guard covers it.
 
-/// Crash-smoke fixture file, dropped into both smokes' temp cwd.
+/// Crash-smoke fixture file, dropped into each crash smoke's temp cwd.
 ///
 /// ## Vacuity analysis (the fixture-naming rule, applied)
 ///
 /// The name must NOT contain [`RESTART_OCR_HEADING`], and `bfile` does not: the tree
 /// sidebar renders every cwd file BY NAME and nvim's `:e` toast echoes the filename
 /// too, so a fixture called `bounceback.md` would satisfy every `bounceback`
-/// assertion in both smokes whether or not Neovim was ever restarted — the exact
+/// assertion in the crash smokes whether or not Neovim was ever restarted — the exact
 /// silent false positive that let `picker_opens_and_loads_selected_file_under_cage`
 /// pass while the picker provably never opened (see `PICKER_FILE_NAME`).
 ///

@@ -58,6 +58,6 @@ No assertion reads a tab title. The bar draws each tab's directory, `~/project` 
 
 ## Reload on switch smoke
 
-The two tabs' Neovims are separate processes, so a save in one reaches the other only through a timestamp check, and the smoke closes every check but the focus trigger. Tab 1 sets `'updatetime'` to an hour, so `CursorHold` cannot fire, and enters no buffer after tab 2's write, so `BufEnter` cannot either. The click on tab 1 then leaves `FocusGained`, from the `set_ui_focus(true)` the switch sends, as the one route to `:checktime`.
+The two tabs' Neovims are separate processes, so a save in one reaches the other only through a timestamp check, and the smoke closes every check but the focus trigger. Tab 1 sets `'updatetime'` to an hour, so `CursorHold` cannot fire, and enters no buffer after tab 2's write, so `BufEnter` cannot either. The click on tab 1 then leaves `FocusGained`, from the `set_ui_focus(true)` the switch sends, to trigger `:checktime`.
 
 Every readback carries `getpid()`. The new heading is in tab 2's own buffer, so a readback typed at tab 2 would pass with nothing reloaded; the pid is what says the last one came from tab 1's Neovim. Tab 2's new heading differs from the old one in byte length, because Neovim compares a file's size as well as its mtime and a write within the second tab 1 read the file would otherwise go unseen.

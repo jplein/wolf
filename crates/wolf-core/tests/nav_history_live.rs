@@ -47,7 +47,7 @@
 //! [`terminal_panes_and_the_drawer_have_no_history`] and
 //! [`toggling_the_drawer_never_touches_a_survivor_panes_history`] assert that every terminal
 //! pane, the drawer included, is excluded from navigation history. Two mechanisms deliver it,
-//! and a regression in either is what those two tests catch:
+//! and a regression in either is what they catch:
 //!
 //!   * core derives no target for a window whose `WinBuffer.terminal` carries a session, and
 //!     prunes that window's stack, so a window that becomes a terminal pane through
@@ -1654,7 +1654,7 @@ fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
 // === 12. A bind that throws after the validity checks reverts the cursor ===
 
 /// The THIRD way `apply_nav` can fail, and the one that used to be reported as a
-/// SUCCESS: `_G.wolf_history_set_buf`'s two guards (`nvim_win_is_valid`,
+/// SUCCESS: `_G.wolf_history_set_buf`'s guards (`nvim_win_is_valid`,
 /// `nvim_buf_is_valid`) both PASS and the `nvim_win_set_buf` inside
 /// `_G.wolf_switch_buffer` then THROWS.
 ///

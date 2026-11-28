@@ -22,3 +22,9 @@ fn string() -> &'static str {
 
 // A placeholder is not a reference: notes/<crate>-decisions.md
 fn placeholder() {}
+
+// Counterpart: crates/x/Present.swift, and with a fragment, crates/x/Present.swift#L1
+fn swift() {}
+
+// Missing counterpart: crates/x/Missing.swift
+fn missing_swift() {}

@@ -82,7 +82,7 @@ fn require_the_flag_unset() {
 /// `enabled()` answers false in a process where `install()` never ran.
 ///
 /// That is the state every shipped run without the flag is in, and the state the
-/// three tests below make their calls from. Two defects it discriminates: a
+/// tests below make their calls from. Two defects it discriminates: a
 /// default-on read of the unwritten `OnceLock` — an `unwrap_or(true)` — which arms
 /// the instrument for every user who never asked for it; and an `expect`/`unwrap` on
 /// it, which turns the first instrumented call site into a panic in exactly the

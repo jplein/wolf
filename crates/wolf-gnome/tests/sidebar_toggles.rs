@@ -4,7 +4,7 @@
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
 //! never computed by the function under test, and together the cases cover every combination of
-//! shown, page and clicked. Whether the window wires the answers up is the two smokes' question,
+//! shown, page and clicked. Whether the window wires the answers up is the smokes' question,
 //! in `smoke_headless/sidebar_toggles.rs`.
 
 use wolf_gnome::sidebar::SidebarPage;

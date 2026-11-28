@@ -550,7 +550,7 @@ fn packaged_band_colour(
 /// shape.
 ///
 /// The launch body is a shell FUNCTION invoked twice rather than two copies, for the
-/// reason those two smokes give: the runs must differ in nothing but their paths, and
+/// reason the smokes that call it give: the runs must differ in nothing but their paths, and
 /// a leg duplicated by hand is a leg that can be edited on one side only.
 ///
 /// ## The one thing that differs, and how the difference is delivered

@@ -1,9 +1,10 @@
-//! doc-lint: comment limits, workflow references, doc-path references, `notes/` mirrors and
-//! Markdown links.
+//! doc-lint: comment limits, workflow references, code counts, doc-path references, `notes/`
+//! mirrors and Markdown links.
 //!
 //! The rules, their wording and the CLI are described in `tools/doc-lint/README.md`.
 
 mod cli;
+mod count;
 mod coverage;
 mod lexer;
 mod markdown;
@@ -38,6 +39,7 @@ pub enum Rule {
     DocRef,
     DocAnchor,
     WorkflowRef,
+    CodeCount,
     NotesOrphan,
     NotesUnlinked,
     MdLink,
@@ -54,6 +56,7 @@ impl Rule {
             Rule::DocRef => "doc-ref",
             Rule::DocAnchor => "doc-anchor",
             Rule::WorkflowRef => "workflow-ref",
+            Rule::CodeCount => "code-count",
             Rule::NotesOrphan => "notes-orphan",
             Rule::NotesUnlinked => "notes-unlinked",
             Rule::MdLink => "md-link",
@@ -180,7 +183,8 @@ impl WalkConfig {
     }
 }
 
-/// The comment-limit and `workflow-ref` findings for one source text, with no file system access.
+/// The comment-limit, `workflow-ref` and `code-count` findings for one source text, with no file
+/// system access.
 ///
 /// `display_path` is used verbatim in findings.
 pub fn lint_source(display_path: &str, text: &str, lang: Language) -> Vec<Finding> {
@@ -189,7 +193,8 @@ pub fn lint_source(display_path: &str, text: &str, lang: Language) -> Vec<Findin
     comment_findings(display_path, &text, &lexed.comments)
 }
 
-/// The comment limits, `workflow-ref`, `doc-ref` and `doc-anchor` for `files`, against `cwd`.
+/// The comment limits, `workflow-ref`, `code-count` and `doc-ref` for `files`, against `cwd`; no
+/// `doc-anchor`, which `check_root` alone reports.
 ///
 /// Files with no language are skipped. An unreadable file is an error, not a finding.
 pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Result<Vec<Finding>> {
@@ -203,7 +208,9 @@ pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Resul
         let bytes = fs::read(cwd.join(file))
             .map_err(|e| io::Error::new(e.kind(), format!("{display}: {e}")))?;
         let text = String::from_utf8_lossy(&bytes);
-        findings.extend(source_findings(cwd, &display, &text, lang, cfg, &mut cache));
+        findings.extend(source_findings(
+            cwd, &display, &text, lang, cfg, &mut cache, false,
+        ));
     }
     sort_findings(&mut findings);
     Ok(findings)
@@ -219,10 +226,13 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
             continue;
         };
         if let Some(lang) = language_for(Path::new(rel)) {
-            findings.extend(source_findings(root, rel, &text, lang, cfg, &mut cache));
+            findings.extend(source_findings(
+                root, rel, &text, lang, cfg, &mut cache, true,
+            ));
         } else if rel.ends_with(".md") {
             findings.extend(markdown::link_findings(root, rel, &text, &mut cache));
             findings.extend(notes::mirror_findings(root, rel, &text));
+            findings.extend(count::markdown_findings(rel, &text));
         }
     }
     findings.extend(coverage::coverage_findings(root, &files));
@@ -237,19 +247,23 @@ fn source_findings(
     lang: Language,
     cfg: &WalkConfig,
     cache: &mut markdown::SlugCache,
+    anchors: bool,
 ) -> Vec<Finding> {
     let text = lexer::normalize(text);
     let lexed = lexer::lex(&text, lang);
     let mut findings = comment_findings(display, &text, &lexed.comments);
     let found = refs::refs_in(&text, &lexed.comments);
-    findings.extend(refs::ref_findings(root, display, &found, cfg, cache));
+    findings.extend(refs::ref_findings(
+        root, display, &found, cfg, cache, anchors,
+    ));
     findings
 }
 
-/// The rules that read only the comments: the limits and `workflow-ref`.
+/// The rules that read only the comments: the limits, `workflow-ref` and `code-count`.
 fn comment_findings(display: &str, text: &str, comments: &[lexer::Comment]) -> Vec<Finding> {
     let mut findings = rules::limit_findings(display, comments);
     findings.extend(workflow::workflow_findings(display, text, comments));
+    findings.extend(count::comment_findings(display, text, comments));
     findings
 }
 

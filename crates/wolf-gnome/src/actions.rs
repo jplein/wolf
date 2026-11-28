@@ -2214,7 +2214,7 @@ mod tests {
     /// Giving this row that chord would not merely duplicate a binding: GTK
     /// resolves a duplicate to ONE action, so New would silently stop firing.
     ///
-    /// The row is nevertheless DISPATCHED, so it is reachable from three routes
+    /// The row is nevertheless DISPATCHED, so it is reachable from these routes
     /// with no accelerator among them: the primary menu item asserted below, the
     /// command palette (which offers a live row for every dispatched command), and
     /// `:WolfNewWindow`.

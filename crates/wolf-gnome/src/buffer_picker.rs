@@ -862,7 +862,7 @@ mod tests {
     }
 
     /// One `switch_target` table row. `n_rows` is materialized through
-    /// [`fixture_rows`] so the table can stay a `const` item that two tests walk
+    /// [`fixture_rows`] so the table can stay a `const` item that several tests walk
     /// (the `liveness_ui::tests::REOPEN_CASES` shape).
     struct SwitchCase {
         desc: &'static str,

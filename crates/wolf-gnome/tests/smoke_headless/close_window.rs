@@ -7,7 +7,7 @@
 //! the app's exit. Nothing is OCRed, so no fixture name can satisfy an assertion.
 //!
 //! The pointer helper's files and every readback live under the runtime dir, never in the
-//! project the tabs are rooted at. Both smokes pin `gtk-titlebar-style: native`, because their
+//! project the tabs are rooted at. Each smoke here pins `gtk-titlebar-style: native`, because its
 //! clicks are on the tab bar's own row.
 
 use super::close_tab::READBACK_HELPERS;

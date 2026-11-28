@@ -40,7 +40,7 @@
 //! millisecond timestamps the common case; if they flake that is a signal to fix
 //! the resolution/tiebreak, not the tests.
 //!
-//! NOTE (self-heal policy): the last FIVE tests pin the store's DATA-LOSS
+//! NOTE (self-heal policy): the tests named below pin the store's DATA-LOSS
 //! contract, which the rest of the file does not touch.
 //!
 //! - The store deletes `wolf.sqlite` (plus its `-wal`/`-shm` sidecars) and
@@ -56,12 +56,12 @@
 //!   silently wipes the other's — and the user's — entire recent-files history.
 //! - So the guards come in a MATCHED PAIR of groups, and neither group can be
 //!   satisfied on its own:
-//!   * THREE tests prove a second / concurrent / lock-losing open does NOT destroy
+//!   * One group proves a second / concurrent / lock-losing open does NOT destroy
 //!     rows ([`a_second_store_open_does_not_destroy_existing_rows`],
 //!     [`concurrent_opens_preserve_rows`],
 //!     [`an_open_that_loses_the_lock_race_preserves_rows`]). Satisfying only these
 //!     would license never recreating at all.
-//!   * TWO prove an unusable store IS still healed
+//!   * The other group proves an unusable store IS still healed
 //!     ([`a_corrupt_database_is_still_healed`],
 //!     [`wrong_schema_db_is_silently_recreated`]), which is what stops the
 //!     over-correction. They cover the two DISTINCT heals: a file that is not a

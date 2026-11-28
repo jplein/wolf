@@ -24,7 +24,7 @@ A command MRU holding `new_window` inverts that order and Enter opens a second w
 
 ## Buffer picker fixtures
 
-Two smokes share these fixtures and assert opposite things. The query smoke asserts the target's heading present and the preselected row's absent; the bare-Enter smoke asserts the reverse, plus the current file's heading absent. A green bare-Enter run proves `BUFPICK_OCR_ABSENT` is producible on the page, and a green query run with the same cwd proves no sidebar row, `:e` echo or header segment produces it alone.
+The query smoke and the bare-Enter smoke share these fixtures and assert opposite things. The query smoke asserts the target's heading present and the preselected row's absent; the bare-Enter smoke asserts the reverse, plus the current file's heading absent. A green bare-Enter run proves `BUFPICK_OCR_ABSENT` is producible on the page, and a green query run with the same cwd proves no sidebar row, `:e` echo or header segment produces it alone.
 
 `buffer_picker::initial_selection` preselects row 1, the most recent other buffer, so with two files the target is the preselected row and a picker ignoring the query still passes. The third file pushes the target to index 2 or later. Each scenario reads the real `getbufinfo()` order back (see `BUFPICK_READBACK_NAME`), and `buffer_picker::tests::buffer_rows_for_the_smoke_query_select_exactly_the_target` pins the arithmetic.
 

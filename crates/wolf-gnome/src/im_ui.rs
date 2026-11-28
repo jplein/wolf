@@ -645,7 +645,7 @@ mod tests {
     }
 
     /// The commit corpus. Every rule below is stated over this same set of
-    /// fixtures, so a row added here strengthens four tests at once.
+    /// fixtures, so a row added here strengthens each of them at once.
     ///
     /// The three composed characters are the ones the harness measured GTK's own
     /// compose table producing (`dead_acute` then `e`; `Multi_key a e`;

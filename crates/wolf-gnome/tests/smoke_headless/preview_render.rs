@@ -645,7 +645,7 @@ exit 0
 /// each naming itself and its feat-list row. That matters because claims 6 and 8 are
 /// DIFFERENT rows — Row A's preview colour and Row B's editor-side injections — and a
 /// shared failure that named only the first would name the wrong one, which is the same
-/// argument that made these two smokes separate in the first place. Row A also has
+/// argument that made these smokes separate in the first place. Row A also has
 /// `crates/wolf-ffi/tests/code_block_highlight.rs` corroborating it; Row B's editor half
 /// has no other evidence anywhere, so its own red text is the only text there is.
 ///

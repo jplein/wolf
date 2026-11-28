@@ -2348,7 +2348,7 @@ fn sidebar_toggle_chord_hides_the_file_tree_under_cage() {
 ///    Assertion 4 reads the re-rooted listing.
 ///
 /// It is the only cage coverage of either. No Open Folder route chdirs a tab's
-/// Neovim, so a typed `:cd` is the one route that moves a live tab's cwd under it;
+/// Neovim, so only a typed `:cd` moves a live tab's cwd under it;
 /// a window Open Folder opens has its tree rooted when it is built, which
 /// [`open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage`] reads.
 ///

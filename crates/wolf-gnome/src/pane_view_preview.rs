@@ -631,7 +631,7 @@ impl PaneInner {
     /// The symptom of "simplifying" this is the reader thrown back to the top of the
     /// document on every keystroke, which is exactly what a live preview is not.
     ///
-    /// ## The two guards, and why the head alone is not enough
+    /// ## The guards, and why the head alone is not enough
     ///
     /// `crates/wolf-core/src/nvim.rs` documents the rendered `<head>` as
     /// BYTE-IDENTICAL on every call — theme and width mode are fixed, so only the body

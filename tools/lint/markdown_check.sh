@@ -166,7 +166,7 @@ length($0) > max_line && $0 !~ /^[ \t]*\|/ {
     # identifier (NSMenu, CGColor, wolfAPIThing), not shouting.
     if (after ~ /[a-z]/) continue
     if (before ~ /[a-zA-Z]/) continue
-    report(FILENAME, FNR, "allcaps", "\"" tok "\" reads as shouting — use bold, or lowercase it")
+    report(FILENAME, FNR, "allcaps", "\"" tok "\" reads as shouting — write it in backticks if it names code, else use bold or lowercase it")
   }
 }
 

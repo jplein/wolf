@@ -32,6 +32,10 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 `run` takes one command, so each platform's `wolf-core-deps` pipeline is a function, `core_deps_cargo` or `core_deps_bazel`, which the log's first line names. Under `pipefail` a producer that fails fails the gate, and the checker exits 2 on an empty listing, so a listing that never arrived cannot pass as clean.
 
+## `doc-anchor`
+
+The `doc-lint` gate runs `--root --skip-doc-anchor`, so it checks every rule but whether a linked anchor matches a heading. The documentation gate's `doc-lint --root` runs that rule too. A README heading is written after the implementation gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, could not otherwise pass this gate in the change that adds it. A path that does not exist still fails here, as `doc-ref`.
+
 ## Linux gates
 
 `--all-targets` on clippy is what makes it lint `tests/*.rs` and every `#[cfg(test)] mod tests` rather than only the libraries and binaries. `cargo test` omits it deliberately, because that flag drops the doctests, and takes `--no-fail-fast` so a failing test binary does not hide the ones after it.

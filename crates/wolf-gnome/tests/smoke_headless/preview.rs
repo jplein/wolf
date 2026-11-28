@@ -820,7 +820,7 @@ const LINK_CLUSTER_MAX_H_PX: usize = 48;
 ///
 /// ## Why `:WolfPreview` rather than the command palette
 ///
-/// Preview has two routes and this one takes the Ex command, unlike its sibling
+/// Of Preview's routes, this one takes the Ex command, unlike its sibling
 /// preview smokes. A palette query is matched as a subsequence and can in principle be
 /// reordered by ranking (see [`PREVIEW_QUERY`]); the Ex command names one command and
 /// cannot be reordered by anything. That matters more here than elsewhere because this

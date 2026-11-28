@@ -121,7 +121,7 @@ Compile what can compile: `nix develop --command bazel build //crates/<crate>:<t
 
 Format Rust with `nix develop --command bazel run //tools/lint:rustfmt_files.fix -- <files>`, which reaches wolf-gnome too, and Swift with `nix develop --command bazel run //tools/lint:swift_format.fix -- <files>`; then `git status` must list only files you may write. After the Swift fixer, run `xcrun swift-format lint --strict <files>`: the fixer does not apply a lint-only rule such as `ReplaceForEachWithForLoop`, which `//tools/lint:swift_format` still fails.
 
-Check the comment limits with `nix develop --command bazel run //tools/doc-lint:doc_lint -- --root "$PWD"`. `--files` resolves references against Bazel's runfiles directory, so it cannot be used here.
+Check the comment limits with `nix develop --command bazel run //tools/doc-lint:doc_lint -- --root "$PWD" --skip-doc-anchor`, the implementation gate's run, which leaves a link to a README heading the technical writer adds later to the documentation gate. `--files` resolves references against Bazel's runfiles directory, so it cannot be used here.
 
 ## What you may run
 

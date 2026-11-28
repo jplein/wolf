@@ -551,7 +551,7 @@ mod tests {
     /// times, i.e. never finish — so this row is also the O(1) regression guard.
     const ENORMOUS: f64 = 1e300;
     /// Roughly half of `f64::MAX`. Two of these overflow the CARRIED REMAINDER to
-    /// infinity, which is the only way to reach `consume`'s second guard using
+    /// infinity, which is the only way to reach `consume`'s non-finite-carry guard using
     /// finite deltas.
     const HALF_OF_F64_MAX: f64 = 1e308;
     /// The negative saturation bound, `-MAX_STEPS_PER_EVENT`.

@@ -249,7 +249,7 @@ const BUFPICK_QUERY: &str = "bpzulu";
 /// writes its own `getbufinfo({'buflisted': 1})` into — one `bufnr lastused tail`
 /// line per listed buffer.
 ///
-/// One const for both smokes, and one row in `RELAUNCH_FIXTURE_NAMES`: each runs in
+/// One const for every buffer-picker smoke, and one row in `RELAUNCH_FIXTURE_NAMES`: each runs in
 /// a FRESH temp cwd, so the two files never meet, and a second row carrying the same
 /// name would trip that guard's distinct-names check.
 ///

@@ -90,6 +90,17 @@ expect 1 "notes-header=1" "./notes/empty-after-h1.md:1:notes-header" \
 expect 1 "notes-header=2" "./notes/missing.md:3:notes-header ./notes/short-sha.md:3:notes-header" \
   ./notes/missing.md ./notes/no-h1.md ./notes/short-sha.md ./other/no-sha.md
 
+# A capitalised word in prose is reported, with a message suggesting a code span for one naming
+# code; the same word inside a code span is exempt.
+expect 1 "allcaps=1" "./other/allcaps.md:3:allcaps" ./other/allcaps.md
+allcaps_want='./other/allcaps.md:3: [allcaps] "SHOUTS" reads as shouting — write it in backticks'
+allcaps_want="${allcaps_want} if it names code, else use bold or lowercase it"
+allcaps_out="$(cd "${data}" && bash "${checker}" ./other/allcaps.md 2>&1)" || true
+if ! grep -qxF "${allcaps_want}" <<<"${allcaps_out}"; then
+  fail "markdown_check.sh ./other/allcaps.md: no line is exactly '${allcaps_want}', so the" \
+    "allcaps message does not suggest backticks; output:" $'\n'"${allcaps_out}"
+fi
+
 # ---- --entry-words ----------------------------------------------------------
 
 entries="./other/entries.md"
