@@ -50,7 +50,7 @@ const CMDLINE_ANCHORED_GRID: i64 = -1;
 /// Starts a `WolfCore` rooted at `cwd` (default grid size) and waits for the
 /// initial attach/flush so startup never races the test body. Built inline from
 /// the same `config_in` / `wake_channel` / `WolfCore::start` parts the common
-/// helpers use, because none of them lets a test pin nvim's cwd.
+/// helpers use.
 fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
     let (wake, waiter) = wake_channel();
     let core = WolfCore::start(

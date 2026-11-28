@@ -1,4 +1,4 @@
-//! The ink mask both symbols tests measure with: which pixels of a window are ink, and the two
+//! The ink mask the symbols tests measure with: which pixels of a window are ink, and the two
 //! measures that compare two masks.
 //!
 //! `main.rs` declares it for the symbols smoke, and `symbols_fallback.rs` compiles this file
