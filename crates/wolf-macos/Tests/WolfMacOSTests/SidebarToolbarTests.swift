@@ -6,38 +6,26 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A production `MainWindow` over a `LiveCore` on the staged `init.lua`, never shown, whose
-/// toolbar holds the sidebar panel control. The core is real because a search click seeds the
-/// search toggles, which reads `ignorecase` from Neovim.
+/// A `MainWindowFixture` on the staged `init.lua`, whose toolbar holds the sidebar panel
+/// control. The core is real because a search click seeds the search toggles, which reads
+/// `ignorecase` from Neovim.
 @MainActor
 private final class SidebarToolbarFixture {
   /// How long a sidebar change gets to reach the split item and the container.
   static let timeout: TimeInterval = 15
-  /// The size `MainWindow` gives the editor pane, as `WolfWindowController` builds it.
-  private static let cols = 80
-  private static let rows = 24
 
-  let live: LiveCore
-  let sidebar: SidebarContainerView
-  let window: MainWindow
+  /// The fixture the core, the sidebar and the window come from.
+  let base: MainWindowFixture
+
+  var live: LiveCore { base.live }
+  var sidebar: SidebarContainerView { base.sidebar }
+  var window: MainWindow { base.window }
 
   /// Starts a core and hosts a sidebar and a pane container in a `MainWindow`; `nil`, with the
   /// test failed, when the core does not start.
   init?(file: StaticString = #filePath, line: UInt = #line) {
-    guard let live = LiveCore.start(file: file, line: line) else { return nil }
-    self.live = live
-    // AppKit's drawing machinery is set up by the shared application.
-    _ = NSApplication.shared
-    let handle = live.handle
-    let container = PaneContainerView(
-      handle: handle, metrics: live.metrics, optionAsAlt: false)
-    sidebar = SidebarContainerView(
-      tree: FileTreeView(handle: handle, paneContainer: container),
-      search: SearchView(handle: handle, paneContainer: container))
-    window = MainWindow(
-      sidebar: sidebar, paneContainer: container, metrics: live.metrics, cols: Self.cols,
-      rows: Self.rows)
-    window.layoutIfNeeded()
+    guard let base = MainWindowFixture(file: file, line: line) else { return nil }
+    self.base = base
   }
 
   /// The toolbar item that holds the sidebar panel control, or `nil` when the toolbar has none.
@@ -64,7 +52,7 @@ private final class SidebarToolbarFixture {
   }
 
   func shutdown() {
-    live.shutdown()
+    base.shutdown()
   }
 }
 

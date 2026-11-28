@@ -1,4 +1,4 @@
-// A hosted PaneContainerView over a live core, with key and wake helpers for terminal tests.
+// A hosted PaneContainerView over a live core, with key, mouse, edit and wake helpers for tests.
 
 import AppKit
 import WolfKeyMap
@@ -169,6 +169,48 @@ final class TerminalViewFixture {
   func typeEx(_ command: String) {
     for char in ":" + command { handle.send_key(key(char)) }
     handle.send_key(key("\r"))
+  }
+
+  /// Types `:edit path` and runs render wakes until `current_file()` reads `path`; `false`,
+  /// with the test failed as a premise, when it never does.
+  ///
+  /// `path` must be canonical, as core reports `current_file()`: build it from `handle.cwd()`
+  /// or `LiveCore.scratchDirectory()`. The wait is on the file, not on a Markdown buffer being
+  /// active, because the startup buffer is the markdown-named `Untitled.md`.
+  func edit(_ path: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+    let handle = self.handle
+    typeEx("edit \(path)")
+    var current = ""
+    guard
+      wake(until: {
+        current = handle.current_file().toString()
+        return current == path
+      })
+    else {
+      XCTFail(
+        "premise: :edit \(path) never made it the current file: current_file() reads"
+          + " \"\(current)\". The startup buffer is the markdown-named Untitled.md, so a"
+          + " Markdown buffer being active proves nothing", file: file, line: line)
+      return false
+    }
+    return true
+  }
+
+  /// A left-button mouse event of `type` at `point` in the container's coordinates, as the
+  /// window delivers one; `nil`, with the test failed, when AppKit cannot make it.
+  func mouseEvent(
+    _ type: NSEvent.EventType, at point: CGPoint, file: StaticString = #filePath,
+    line: UInt = #line
+  ) -> NSEvent? {
+    let event = NSEvent.mouseEvent(
+      with: type, location: container.convert(point, to: nil), modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime,
+      windowNumber: renderer.window.windowNumber, context: nil, eventNumber: 0,
+      clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+    if event == nil {
+      XCTFail("premise: could not synthesize a \(type) event", file: file, line: line)
+    }
+    return event
   }
 
   /// Marks Neovim's current buffer with `markLine`: every window showing it then paints rows

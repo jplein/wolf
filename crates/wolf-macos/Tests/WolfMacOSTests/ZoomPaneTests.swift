@@ -650,14 +650,10 @@ final class ZoomPaneTests: XCTestCase {
   /// saved weights behind it. `restored()` replaces at most A, whose startup buffer is no file
   /// on disk, in place, so B keeps index 1 and its zoom.
   func testZoomSurvivesASaveAndRestoreOfTheLayout() {
-    let base =
-      ProcessInfo.processInfo.environment["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 }
-      ?? NSTemporaryDirectory()
-    let dir = URL(fileURLWithPath: base)
-      .appendingPathComponent("wolf-zoom-restore-\(UUID().uuidString)")
+    guard let dirPath = LiveCore.scratchDirectory() else { return }
+    let dir = URL(fileURLWithPath: dirPath)
     let file = dir.appendingPathComponent("second-leaf.md")
     do {
-      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       try "# Second leaf\n".write(to: file, atomically: true, encoding: .utf8)
     } catch {
       XCTFail("premise: could not write the fixture file \(file.path): \(error)")
@@ -932,31 +928,15 @@ final class ZoomPaneTests: XCTestCase {
     XCTAssertTrue(close, "\(message): got \(got), want \(want)", file: file, line: line)
   }
 
-  /// A left-button mouse event of `type` at `point` in the container's coordinates, as the
-  /// window delivers one; `nil`, with the test failed, when AppKit cannot make it.
-  private func mouseEvent(
-    _ type: NSEvent.EventType, at point: CGPoint, in fixture: TerminalViewFixture
-  ) -> NSEvent? {
-    let event = NSEvent.mouseEvent(
-      with: type, location: fixture.container.convert(point, to: nil), modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: fixture.renderer.window.windowNumber, context: nil, eventNumber: 0,
-      clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
-    if event == nil {
-      XCTFail("premise: could not synthesize a \(type) event")
-    }
-    return event
-  }
-
   /// Presses at `start`, drags by `offset` and releases there, through the container's
   /// mouse handlers.
   private func drag(_ fixture: TerminalViewFixture, from start: CGPoint, by offset: CGVector)
     -> Bool
   {
     let end = CGPoint(x: start.x + offset.dx, y: start.y + offset.dy)
-    guard let down = mouseEvent(.leftMouseDown, at: start, in: fixture),
-      let dragged = mouseEvent(.leftMouseDragged, at: end, in: fixture),
-      let up = mouseEvent(.leftMouseUp, at: end, in: fixture)
+    guard let down = fixture.mouseEvent(.leftMouseDown, at: start),
+      let dragged = fixture.mouseEvent(.leftMouseDragged, at: end),
+      let up = fixture.mouseEvent(.leftMouseUp, at: end)
     else { return false }
     fixture.container.mouseDown(with: down)
     fixture.container.mouseDragged(with: dragged)

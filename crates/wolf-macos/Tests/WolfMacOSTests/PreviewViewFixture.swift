@@ -64,20 +64,16 @@ final class PreviewViewFixture {
       return nil
     }
 
-    base.typeEx("edit \(probePath)")
-    // The starting buffer is already Markdown and open_preview() overtakes queued keys, so the
-    // wait is on the probe's path: else the preview shows the start buffer and :edit replaces it.
-    var current = ""
-    guard
-      base.wake(until: {
-        current = handle.current_file().toString()
-        return current == probePath && handle.is_markdown_active()
-      })
-    else {
+    // The probe must be current before open_preview(), which Neovim answers ahead of typed keys
+    // still queued: else the preview shows the startup buffer and the late :edit replaces it.
+    guard base.edit(probePath, file: file, line: line) else {
+      base.shutdown()
+      return nil
+    }
+    guard base.wake(until: { handle.is_markdown_active() }) else {
       XCTFail(
-        "premise: :edit \(probePath) must make the probe the current Markdown buffer, but"
-          + " current_file() reads \"\(current)\", Markdown active"
-          + " \(handle.is_markdown_active())", file: file, line: line)
+        "premise: the probe \(probePath) is the current file, but Neovim never reported a"
+          + " Markdown buffer active", file: file, line: line)
       base.shutdown()
       return nil
     }

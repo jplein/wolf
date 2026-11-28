@@ -166,7 +166,7 @@ private final class SidebarFixture {
 }
 
 /// The outline's data: four top-level files, and which of them is current.
-/// `viewFor` mirrors `FileTreeView`'s.
+/// `viewFor` returns the production cell, from `FileTreeView.cell(in:for:owner:isCurrent:)`.
 @MainActor
 private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
   let items = ["alpha.md", "bravo.md", "charlie.md", "delta.md"].map {
@@ -189,12 +189,8 @@ private final class SidebarSource: NSObject, NSOutlineViewDataSource, NSOutlineV
   func outlineView(
     _ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any
   ) -> NSView? {
-    let cell =
-      outlineView.makeView(withIdentifier: TreeCellView.reuseIdentifier, owner: self)
-      as? TreeCellView ?? TreeCellView.make()
-    guard let treeItem = item as? TreeItem else { return cell }
-    cell.textField?.stringValue = treeItem.name
-    cell.isCurrent = treeItem.absPath == current?.absPath
-    return cell
+    FileTreeView.cell(in: outlineView, for: item, owner: self) {
+      $0.absPath == self.current?.absPath
+    }
   }
 }

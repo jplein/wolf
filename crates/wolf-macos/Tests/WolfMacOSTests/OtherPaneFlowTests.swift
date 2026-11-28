@@ -72,15 +72,7 @@ final class OtherPaneFlowTests: XCTestCase {
       return nil
     }
 
-    // Waits for a.md itself: the startup buffer is the markdown-named Untitled.md.
-    fixture.typeEx("edit \(aPath)")
-    guard fixture.wake(until: { shownFile(handle, handle.active_win()) == "a.md" }) else {
-      XCTFail(
-        "premise: :edit \(aPath) never showed a.md in the active window, which shows"
-          + " \(shownFile(handle, handle.active_win())). The startup buffer is the markdown-named"
-          + " Untitled.md, so a Markdown buffer being active proves nothing")
-      return nil
-    }
+    guard fixture.edit(aPath) else { return nil }
 
     let target = container.otherPaneTarget(prefer: .right)
     guard target == 0 else {

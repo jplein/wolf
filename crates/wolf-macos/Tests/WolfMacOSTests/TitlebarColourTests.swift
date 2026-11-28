@@ -6,48 +6,39 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A `PaneContainerView` over a `LiveCore` on the staged Lighthouse `init.lua`, hosted in a
-/// production `MainWindow` that is never shown, so `applyTitlebarTheme` reaches the window.
-///
-/// The window is not pinned to Aqua: the container paints explicit sRGB, and a window that
-/// set its own `appearance` would hide whether it inherits the one `AppDelegate` forces.
+/// A `MainWindowFixture` on the staged Lighthouse `init.lua`, whose container is hosted in the
+/// production `MainWindow`, so `applyTitlebarTheme` reaches the window. The window is not
+/// pinned to Aqua, for the reason `MainWindowFixture` gives.
 @MainActor
 private final class TitlebarFixture {
   /// How long a wake, a theme change or an appearance change gets to take effect.
   static let timeout: TimeInterval = 15
-  /// The size `MainWindow` gives the editor pane, as `WolfWindowController` builds it.
-  private static let cols = 80
-  private static let rows = 24
 
   /// `FfiKeyEvent.kind` of a printable character.
   private static let kindChar: UInt8 = 0
   /// `FfiKeyEvent.kind` of the Return key.
   private static let kindEnter: UInt8 = 1
 
-  let live: LiveCore
-  let container: PaneContainerView
-  let window: MainWindow
+  /// The fixture the core, the container and the window come from.
+  let base: MainWindowFixture
+
+  var live: LiveCore { base.live }
+  var container: PaneContainerView { base.container }
+  var window: MainWindow { base.window }
+  var handle: WolfCoreHandle { base.handle }
 
   /// Starts a core over `initLua`, hosts a container in a `MainWindow` and wakes it until its
   /// first pane is bound; `nil`, with the test failed, when any step does not happen.
   init?(initLua: String, file: StaticString = #filePath, line: UInt = #line) {
-    guard let live = LiveCore.start(initLua: initLua, file: file, line: line) else { return nil }
-    self.live = live
-    // AppKit's drawing machinery is set up by the shared application.
-    _ = NSApplication.shared
-    let handle = live.handle
-    let container = PaneContainerView(
-      handle: handle, metrics: live.metrics, optionAsAlt: false)
-    self.container = container
-    let sidebar = SidebarContainerView(
-      tree: FileTreeView(handle: handle, paneContainer: container),
-      search: SearchView(handle: handle, paneContainer: container))
-    window = MainWindow(
-      sidebar: sidebar, paneContainer: container, metrics: live.metrics, cols: Self.cols,
-      rows: Self.rows)
-    window.layoutIfNeeded()
+    guard let base = MainWindowFixture(initLua: initLua, file: file, line: line) else {
+      return nil
+    }
+    self.base = base
+    let handle = base.handle
+    let container = base.container
+    let window = base.window
     guard
-      live.waitFor(
+      base.live.waitFor(
         timeout: Self.timeout,
         {
           container.onRenderWake()
@@ -55,7 +46,7 @@ private final class TitlebarFixture {
         })
     else {
       XCTFail("premise: the container never bound its first pane", file: file, line: line)
-      live.shutdown()
+      base.shutdown()
       return nil
     }
     guard container.window === window else {
@@ -63,12 +54,10 @@ private final class TitlebarFixture {
         "premise: the container must be hosted in the MainWindow, or applyTitlebarTheme skips"
           + " everything, but its window is \(String(describing: container.window))",
         file: file, line: line)
-      live.shutdown()
+      base.shutdown()
       return nil
     }
   }
-
-  var handle: WolfCoreHandle { live.handle }
 
   /// Runs render wakes until `condition` holds or `timeout` passes, and returns whether it held.
   @discardableResult
@@ -93,7 +82,7 @@ private final class TitlebarFixture {
   }
 
   func shutdown() {
-    live.shutdown()
+    base.shutdown()
   }
 }
 

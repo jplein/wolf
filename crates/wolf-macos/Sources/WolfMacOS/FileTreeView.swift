@@ -299,6 +299,21 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
     }
   }
 
+  /// The sidebar's row cell for `item`: a reused or new `TreeCellView` showing the item's name,
+  /// accented when `isCurrent` holds for it, and left as dequeued when `item` is no `TreeItem`.
+  /// Static so that a test outline with its own data source draws the production cell, not a copy.
+  static func cell(
+    in outlineView: NSOutlineView, for item: Any, owner: Any?, isCurrent: (TreeItem) -> Bool
+  ) -> TreeCellView {
+    let cell =
+      outlineView.makeView(withIdentifier: TreeCellView.reuseIdentifier, owner: owner)
+      as? TreeCellView ?? TreeCellView.make()
+    guard let treeItem = item as? TreeItem else { return cell }
+    cell.textField?.stringValue = treeItem.name
+    cell.isCurrent = isCurrent(treeItem)
+    return cell
+  }
+
   /// Reveals `abs` in the outline: expands its ancestor directories (top-down,
   /// materializing their cached `TreeItem`s) BEFORE locating the row, then
   /// selects + scrolls to it. Leaves `pendingReveal` set when the file has not
@@ -383,13 +398,7 @@ final class FileTreeView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate
   func outlineView(
     _ outlineView: NSOutlineView, viewFor tableColumn: NSTableColumn?, item: Any
   ) -> NSView? {
-    let cell =
-      outlineView.makeView(withIdentifier: TreeCellView.reuseIdentifier, owner: self)
-      as? TreeCellView ?? TreeCellView.make()
-    guard let treeItem = item as? TreeItem else { return cell }
-    cell.textField?.stringValue = treeItem.name
-    cell.isCurrent = isCurrent(treeItem)
-    return cell
+    Self.cell(in: outlineView, for: item, owner: self, isCurrent: isCurrent(_:))
   }
 
   // MARK: - Private

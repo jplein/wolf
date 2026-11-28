@@ -134,7 +134,7 @@ struct LighthouseColours {
 /// `nil`, with the test failed, when the tree or `init.lua` does not resolve.
 ///
 /// `init.lua` self-locates the colorscheme beside itself, so both are copied by content into a
-/// fresh directory, as `init.lua` beside `lighthouse/colors/lighthouse.lua`.
+/// `LiveCore.scratchDirectory()`, as `init.lua` beside `lighthouse/colors/lighthouse.lua`.
 @MainActor
 func stageLighthouse(
   file: StaticString = #filePath, line: UInt = #line
@@ -149,8 +149,7 @@ func stageLighthouse(
   }
   let colours = try LighthouseColours(tree: tree)
   guard let initLua = LiveCore.stagedInitLua(file: file, line: line) else { return nil }
-  let base = ProcessInfo.processInfo.environment["TEST_TMPDIR"] ?? NSTemporaryDirectory()
-  let root = (base as NSString).appendingPathComponent("lighthouse-\(UUID().uuidString)")
+  guard let root = LiveCore.scratchDirectory(file: file, line: line) else { return nil }
   let colors = (root as NSString).appendingPathComponent("lighthouse/colors")
   try FileManager.default.createDirectory(atPath: colors, withIntermediateDirectories: true)
   let staged = (root as NSString).appendingPathComponent("init.lua")

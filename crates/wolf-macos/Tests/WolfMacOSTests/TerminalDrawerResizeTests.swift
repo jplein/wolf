@@ -201,27 +201,10 @@ final class TerminalDrawerResizeTests: XCTestCase {
     return CGFloat(h - (h * DrawerLayout.defaultWeight).rounded())
   }
 
-  /// A left-button mouse event of `type` at `point` in the container's coordinates, as the
-  /// window delivers one; `nil`, with the test failed, when AppKit cannot make it.
-  private func mouseEvent(
-    _ type: NSEvent.EventType, at point: CGPoint, in fixture: TerminalViewFixture,
-    file: StaticString = #filePath, line: UInt = #line
-  ) -> NSEvent? {
-    let event = NSEvent.mouseEvent(
-      with: type, location: fixture.container.convert(point, to: nil), modifierFlags: [],
-      timestamp: ProcessInfo.processInfo.systemUptime,
-      windowNumber: fixture.renderer.window.windowNumber, context: nil, eventNumber: 0,
-      clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
-    if event == nil {
-      XCTFail("premise: could not synthesize a \(type) event", file: file, line: line)
-    }
-    return event
-  }
-
   /// Presses on the drawer's top edge at the opening share.
   private func press(_ fixture: TerminalViewFixture) -> Bool {
     let point = CGPoint(x: x, y: dividerY(fixture))
-    guard let event = mouseEvent(.leftMouseDown, at: point, in: fixture) else { return false }
+    guard let event = fixture.mouseEvent(.leftMouseDown, at: point) else { return false }
     fixture.container.mouseDown(with: event)
     return true
   }
@@ -229,7 +212,7 @@ final class TerminalDrawerResizeTests: XCTestCase {
   /// Drags the pointer `distance` above the edge `press` pressed.
   private func drag(_ fixture: TerminalViewFixture) -> Bool {
     let point = CGPoint(x: x, y: dividerY(fixture) - distance)
-    guard let event = mouseEvent(.leftMouseDragged, at: point, in: fixture) else { return false }
+    guard let event = fixture.mouseEvent(.leftMouseDragged, at: point) else { return false }
     fixture.container.mouseDragged(with: event)
     return true
   }
@@ -237,7 +220,7 @@ final class TerminalDrawerResizeTests: XCTestCase {
   /// Releases the pointer where `drag` left it.
   private func release(_ fixture: TerminalViewFixture) {
     let point = CGPoint(x: x, y: dividerY(fixture) - distance)
-    guard let event = mouseEvent(.leftMouseUp, at: point, in: fixture) else { return }
+    guard let event = fixture.mouseEvent(.leftMouseUp, at: point) else { return }
     fixture.container.mouseUp(with: event)
   }
 

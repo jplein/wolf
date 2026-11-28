@@ -317,6 +317,7 @@ swift_test(
         "Tests/WolfMacOSTests/InstallCommandMenuTests.swift",
         "Tests/WolfMacOSTests/LighthouseColours.swift",
         "Tests/WolfMacOSTests/LiveCore.swift",
+        "Tests/WolfMacOSTests/MainWindowFixture.swift",
         "Tests/WolfMacOSTests/NewWindowPlacementTests.swift",
         "Tests/WolfMacOSTests/OffscreenRenderer.swift",
         "Tests/WolfMacOSTests/OffscreenRendererTests.swift",
