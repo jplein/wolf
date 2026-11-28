@@ -462,9 +462,9 @@ Of `CloseBurst`: a tab group closed in one turn keeps the tree read once, at its
 
 #### `StatusbarTextTests.swift`
 
-**Covers**: `StatusbarText` against the four rows of wolf-gnome's `statusbar_text_table` in `crates/wolf-gnome/src/statusbar_layout.rs`, comparing both packed colours and the bold flag exactly. A changed alpha, a blend toward black, ties rounded to even, or a weight that stops following `active` each fails a row.
+**Covers**: `StatusbarText` against the rows of wolf-gnome's `statusbar_text_table` in `crates/wolf-gnome/src/statusbar_layout.rs`, comparing both packed colours and the bold flag exactly. A changed alpha, a blend toward black, ties rounded to even, or a weight that stops following `active` each fails a row.
 
-**Decisions**: the rows are a copy. wolf-gnome's are literals in a `#[cfg(test)]` block only Cargo on Linux builds, and this target runs only under Bazel on macOS, with no data. Sharing a file would need a parser in each suite and a root-package export of a wolf-gnome path, to guard four rows.
+**Decisions**: the rows are a copy. wolf-gnome's are literals in a `#[cfg(test)]` block only Cargo on Linux builds, and this target runs only under Bazel on macOS, with no data. Sharing a file would need a parser in each suite and a root-package export of a wolf-gnome path, to guard a table that changes only when the rule does.
 
 **Gotchas**: the two tables change together. The active white-on-black secondary is exactly 178.5, which pins half-away-from-zero rounding, and the grey-background rows tell a blend toward the background from one toward black.
 
