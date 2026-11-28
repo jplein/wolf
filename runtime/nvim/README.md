@@ -62,7 +62,7 @@ Bindings: normal-mode `<C-w>` with `s`/`v`/`c`/`q` and `h`/`j`/`k`/`l` plus arro
 
 #### `wolf_setup_dir_tracking(chan)`
 
-Notifies **`wolf_cwd`** with `getcwd()` on `DirChanged` (pattern `*`, so `:cd`, `:lcd`, and `:tcd` all fire it). Core uses it to scope the file MRU by the live working directory.
+Notifies **`wolf_cwd`** with `getcwd()` on `DirChanged` (pattern `*`, so `:cd`, `:lcd`, and `:tcd` all fire it). One run from inside another autocommand fires it only under [`++nested`](../../crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions). Core uses it to scope the file MRU by the live working directory.
 
 The one-shot startup emit carries a distinguishing second argument `true`; `DirChanged` emits carry no second argument. Core tracks the flagged launch directory but does not record it in the recent-directories MRU — a passive launch cwd is not a directory the user opened.
 

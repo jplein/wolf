@@ -22,13 +22,15 @@ direnv allow
 
 The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the same as the Darwin shell's, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families — DejaVu, the two editor families the shared `wolf-config.yaml` can name, and the Symbols Nerd Font Mono icon face — with no host font directory, so the offscreen golden render is reproducible. It also carries `strace`, `procps` (`ps`, `pgrep`, `free`) and `perl`, the tools for investigating a stall on the worker.
 
+A nixpkgs package's version, such as WebKitGTK's, is the one at `flake.lock`'s nixpkgs revision, which `nix eval --raw --inputs-from . 'nixpkgs#legacyPackages.x86_64-linux.webkitgtk_6_0.version'` prints from the repository root on either platform. Neovim and ripgrep are nixpkgs' own; the Rust toolchain is rust-overlay's, at that input's revision.
+
 The `shellHook` generates that file by substituting store paths into `$PWD/crates/wolf-gnome/testdata/fonts.conf`, a repo-relative template, so every `nix develop` command in this document is run from the repository root. Started anywhere else the substitution has no template to read, and the font pinning every golden render rests on is gone. Do not reach for a system `cargo`, `rustc`, `nvim` or `rg` — `flake.nix` pins all four, and builds and tests must run inside the shell.
 
 `WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core integration tests panic loudly rather than skip. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error.
 
 Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TREESITTER_DIR` points at a runtimepath-shaped nvim-treesitter tree carrying `queries/`, `lua/` and `plugin/` as siblings, assembled because upstream splits the queries under `runtime/` from the modules and the loader at its root, and `WOLF_PARSERS_DIR` at a `symlinkJoin` of sixteen compiled grammars laid out as `parser/<lang>.so`. The captive `init.lua` reads both as the fallback half of its treesitter gate — see [`runtime/nvim`](runtime/nvim/README.md), which owns the resolution order and what the gate delivers.
 
-Both trees are fetched, not compiled. Measured with `nix build --dry-run` against an empty chroot store: 66 paths fetched, 23.4 MiB of download, and the only local builds are the `symlinkJoin` and the tree assembly, neither of which runs a compiler. `nix path-info` against `cache.nixos.org` agrees, every grammar reporting a substitute. No cold wall clock was ever taken — the measuring host's store was already warm — so this document quotes none, and neither should anything derived from it.
+Both trees are fetched, not compiled. Measured with `nix build --dry-run` against an empty chroot store: 66 paths fetched, 23.4 MiB of download, and the only local builds are the `symlinkJoin` and the tree assembly, neither of which runs a compiler.
 
 `WOLF_GHOSTTY_VT_DIR` names the libghostty-vt install prefix that `crates/wolf-vt/build.rs` links `lib/libghostty-vt.a` from, and unset, that build script panics. Unlike the two trees it is compiled: no binary cache holds it, so the first `nix develop` builds it locally with nixpkgs' Zig, which is an input of that derivation only and not of the shell. [Building libghostty-vt](specs/terminal-panes.md#building-libghostty-vt) owns the pin and the flags.
 
@@ -201,7 +203,9 @@ CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-core:wolf_core
 
 Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin moves it. Repin after a feature change too, not only after adding a crate: enabling a feature moves the Bazel lockfile even when no node joins the graph.
 
-Bazel discovers no files on its own, which costs two things a Cargo-only change would never notice. A new `tests/*.rs` needs a `rust_test` target (see [Running the tests](#running-the-tests)), and a new non-Rust asset that a module `include_str!`s needs the owning `rust_library`'s `compile_data` glob widened — an asset outside that glob compiles under Cargo and fails under Bazel. See [`crates/wolf-core/src/markdown/README.md`](crates/wolf-core/src/markdown/README.md) for the live example.
+A pinned crate's source is at `$(bazel info output_base)/external/rules_rust++crate+crates__<crate>-<version>/` once a build or a fetch has fetched it, and a task's output base starts with no `external/` at all. `bazel fetch --repo=@@rules_rust++crate+crates__<crate>-<version>` fetches one crate without a build.
+
+Bazel discovers no files on its own, which costs two things a Cargo-only change would never notice. A new `tests/*.rs` needs a `rust_test` target (see [Running the tests](#running-the-tests)), and a new non-Rust asset that a module `include_str!`s needs the owning `rust_library`'s `compile_data` glob widened — an asset outside that glob compiles under Cargo and fails under Bazel.
 
 ## Building the macOS app
 

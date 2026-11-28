@@ -171,7 +171,7 @@ The Edit surface: the `is_preview_active()` gate and the in-place `edit_source()
 
 **Gotchas**
 
-- After `:e alpha.md` a case must wait on `current_file()`, not just `is_markdown_active()`: the startup buffer is already a markdown `Untitled.md`, so the markdown gate returns immediately and a synchronous `open_preview` or `edit_source` would race ahead of the buffered `:e`.
+- After `:e alpha.md` a case must wait on `current_file()`, not just [`is_markdown_active()`](../src/README.md#preview), which returns immediately, so a synchronous `open_preview` or `edit_source` would race ahead of the buffered `:e`.
 - `edit_source` is gated on the active pane being a preview, so a case must cycle focus onto the preview window first.
 
 #### `file_actions.rs`
@@ -228,7 +228,7 @@ Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, 
 **Gotchas**
 
 - Drive the handle method, not the Ex command: `:WolfFullWidth` only enqueues an `FfiCommand`, and no front-end dispatcher exists in-test, so it never flips the flag on its own.
-- After `:e alpha.md`, wait on `current_file()` rather than `is_markdown_active()`, which stays true across a markdown-to-markdown switch and returns immediately.
+- After `:e alpha.md`, wait on `current_file()` rather than [`is_markdown_active()`](../src/README.md#preview), which returns immediately.
 - A split leaves the preview scratch pane active, so focus the markdown source before toggling or the flag lands on the wrong buffer.
 
 #### `history.rs`

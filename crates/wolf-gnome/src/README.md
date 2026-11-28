@@ -1,6 +1,6 @@
 # wolf-gnome/src
 
-The GTK front-end's modules, one entry each. The pure seams here are the Linux counterparts of the ones in [`wolf-macos/Sources/WolfKeyMap/`](../../wolf-macos/Sources/WolfKeyMap/README.md). Each file's module doc carries its own rules and their reasons; an entry here keeps what a reader of one file would miss.
+The GTK front-end's modules, one entry each. The pure seams here are the Linux counterparts of the ones in [`wolf-macos/Sources/WolfKeyMap/`](../../wolf-macos/Sources/WolfKeyMap/README.md). Each file's module doc carries its own rules, their reasons and its pure seams; an entry here keeps what a reader of one file would miss.
 
 **Read [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md) first**, with the topic files it links: they own every constraint that spans more than one file here, and most of this directory's rules exist because of one.
 
@@ -8,11 +8,11 @@ The GTK front-end's modules, one entry each. The pure seams here are the Linux c
 
 #### `about.rs`
 
-Purpose: the About dialog: a pure text seam over the bundled fonts' and linked libraries' licence notices, and the toplevel window that shows it. It discharges their attribution obligations, so its content has legal weight. Its pure seam is `about_text`.
+Purpose: the About dialog: a pure text seam over the bundled fonts' and linked libraries' licence notices, and the toplevel window that shows it. It discharges their attribution obligations, so its content has legal weight.
 
 #### `actions.rs`
 
-Purpose: the action namespace as data, one row per `gio` action, with the chord matcher `action_for_key` and the invariant checker. `ACTION_TABLE` and `MENU_SECTIONS` are the one table the menu, the accelerators and the command dispatch read ([The accelerator namespace](../../../notes/wolf-gnome/the-accelerator-namespace.md)). Its other pure seams are `parse_accel`, `ctrl_fold` and `forbidden_reason`.
+Purpose: the action namespace as data, one row per `gio` action, with the chord matcher `action_for_key` and the invariant checker. `ACTION_TABLE` and `MENU_SECTIONS` are the one table the menu, the accelerators and the command dispatch read ([The accelerator namespace](../../../notes/wolf-gnome/the-accelerator-namespace.md)).
 
 **Decisions**
 
@@ -50,7 +50,7 @@ Purpose: what a configured `appearance` resolves to against the desktop's prefer
 
 #### `buffer_picker.rs`
 
-Purpose: the buffer-picker overlay, a search entry over the selected tab's listed buffers ranked by `wolf_core::rank_buffers`; a row switches the active window to its buffer. The pure seams are `open_decision`, `initial_selection`, `switch_target` and `row_label`.
+Purpose: the buffer-picker overlay, a search entry over the selected tab's listed buffers ranked by `wolf_core::rank_buffers`; a row switches the active window to its buffer.
 
 **Decisions**
 
@@ -92,7 +92,7 @@ Purpose: the pure configuration seam, every rule about consuming a `wolf_core::W
 
 #### `coordinator.rs`
 
-Purpose: the process-scoped layer above the windows, and their ordered registry. [Its note](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md) owns what lives there, why, and the state protocol. Its pure seam is `next_free_id`.
+Purpose: the process-scoped layer above the windows, and their ordered registry. [Its note](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md) owns what lives there, why, and the state protocol.
 
 **Decisions**
 
@@ -119,7 +119,7 @@ Purpose: pure cursor geometry and colour: `cursor_rect`, whose `cell_percentage`
 
 #### `drawer.rs`
 
-Purpose: the terminal drawer's pure rulebook: its share of the pane area (`DrawerShare`, one per tab, which a drawer's close or a restart keeps), and which pane `<C-w>h/j/k/l` focuses once a drawer exists (`focus_target`). Its other pure seams are `bottom_most_leaf`, `drawer_up_target` and `DrawerState`. Why the drawer sits outside the pane tree is in [Window structure](../../../notes/wolf-gnome/window-structure.md).
+Purpose: the terminal drawer's pure rulebook: its share of the pane area (`DrawerShare`, one per tab, which a drawer's close or a restart keeps), and which pane `<C-w>h/j/k/l` focuses once a drawer exists (`focus_target`). Why the drawer sits outside the pane tree is in [Window structure](../../../notes/wolf-gnome/window-structure.md).
 
 **Decisions**
 
@@ -128,7 +128,7 @@ Purpose: the terminal drawer's pure rulebook: its share of the pane area (`Drawe
 
 #### `editor_inset.rs`
 
-Purpose: a pane's chrome as arithmetic, which every pixel-to-grid conversion routes through: the rectangle its grid paints into (`grid_rect`), the content-width cap and its centring (`ColumnCap`, and `column_cap`, where `b:wolf_full_width` becomes geometry), the grid size left (`grid_size_for_pane`), and a pane's content floor (`min_pane_size`). Its other pure seam is `grid_local`.
+Purpose: a pane's chrome as arithmetic, which every pixel-to-grid conversion routes through: the rectangle its grid paints into (`grid_rect`), the content-width cap and its centring (`ColumnCap`, and `column_cap`, where `b:wolf_full_width` becomes geometry), the grid size left (`grid_size_for_pane`), and a pane's content floor (`min_pane_size`).
 
 **Decisions**
 
@@ -141,11 +141,11 @@ Purpose: the process-global glue behind [`frame_stats.rs`](#frame_statsrs): the 
 
 #### `frame_stats.rs`
 
-Purpose: the pure frame-time seam: the `Bucket` set, accumulation, percentiles, report formatting, the `WOLF_FRAME_STATS*` parsers and the interval decision. Its pure seams are `FrameStats`, `Report`, `BucketSummary`, `percentile`, `format_report`, `is_enabled`, `report_interval`, `report_file_path` and `interval_elapsed`. It reads no clock or environment and holds nothing process-global, so it runs in a parallel `cargo test`; [`frame_metrics.rs`](#frame_metricsrs) owns all three.
+Purpose: the pure frame-time seam: the `Bucket` set, accumulation, percentiles, report formatting, the `WOLF_FRAME_STATS*` parsers and the interval decision. It reads no clock or environment and holds nothing process-global, so it runs in a parallel `cargo test`; [`frame_metrics.rs`](#frame_metricsrs) owns all three.
 
 #### `geometry.rs`
 
-Purpose: the pure pixel conversions behind every resize, pointer event and divider position. `cell_at` takes grid-local coordinates and answers `(row, col)`, `wolf_core::MouseEvent`'s order; `grid_size_for` never answers below one cell. Its other pure seams are `divider_position` and `divider_span_fraction`.
+Purpose: the pure pixel conversions behind every resize, pointer event and divider position. `cell_at` takes grid-local coordinates and answers `(row, col)`, `wolf_core::MouseEvent`'s order; `grid_size_for` never answers below one cell.
 
 **Decisions**
 
@@ -182,7 +182,7 @@ Purpose: where the captive `runtime/nvim/init.lua` lives, as a function of injec
 
 #### `layout.rs`
 
-Purpose: the pure n-ary pane-layout tree behind split panes, mirroring Neovim's frame model. The pure seams are `PaneTree` and `Orientation`. `split` is a no-op on a non-leaf, and `remove` on the last pane, so the tree is never empty; `split_root_left` is [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane)'s whole-tab split. A divider's fraction is its child's share of the remainder ([Pane weights and dividers](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
+Purpose: the pure n-ary pane-layout tree behind split panes, mirroring Neovim's frame model. `split` is a no-op on a non-leaf, and `remove` on the last pane, so the tree is never empty; `split_root_left` is [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane)'s whole-tab split. A divider's fraction is its child's share of the remainder ([Pane weights and dividers](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
 
 **Decisions**
 
@@ -253,7 +253,7 @@ Purpose: the shared look of the transient overlays ([`picker.rs`](#pickerrs), [`
 
 #### `palette.rs`
 
-Purpose: the command-palette overlay: registry commands, an Open Recent row per usable recent directory, and a Switch to Window row per other window, whose `PaletteAction::SwitchWindow` carries the coordinator's window id. The pure seams are `open_recent_candidates`, `palette_rows` and `palette_action_for`.
+Purpose: the command-palette overlay: registry commands, an Open Recent row per usable recent directory, and a Switch to Window row per other window, whose `PaletteAction::SwitchWindow` carries the coordinator's window id.
 
 **Decisions**
 
@@ -262,7 +262,7 @@ Purpose: the command-palette overlay: registry commands, an Open Recent row per 
 
 #### `pane_layout.rs`
 
-Purpose: the pure codec between the live pane tree and the saved `wolf_core::app_state::Node`: `resolve_leaves`, all-or-nothing, `encode_with_views`, `saved_views`, `pane_ref`, `leaf_index`, `decode`, and the `MAX_RESTORE_LEAVES` and `MAX_RESTORE_DEPTH` caps, which are restore policy rather than a tree limit. Its other pure seams are `encode`, `is_empty_leaf`, `leaf_count`, `leaf_paths_dfs`, `WinContent`, `PaneView` and `LayoutGather`.
+Purpose: the pure codec between the live pane tree and the saved `wolf_core::app_state::Node`: `resolve_leaves`, all-or-nothing, `encode_with_views`, `saved_views`, `pane_ref`, `leaf_index`, `decode`, and the `MAX_RESTORE_LEAVES` and `MAX_RESTORE_DEPTH` caps, which are restore policy rather than a tree limit.
 
 #### `pane_view.rs`
 
@@ -291,7 +291,7 @@ Purpose: the tree as a right-leaning chain of `gtk::Paned` over the pane hosts (
 
 #### `pane_view_initial.rs`
 
-Purpose: binds the tab's first pane to Neovim's active window, once a flush reports that window's visible grid, and to no other window (`ensure_initial_pane`). Its pure seam is `pick_initial_window`.
+Purpose: binds the tab's first pane to Neovim's active window, once a flush reports that window's visible grid, and to no other window (`ensure_initial_pane`).
 
 #### `pane_view_pointer.rs`
 
@@ -305,15 +305,13 @@ Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neov
 
 Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
 
-Its pure seams are `head_offset`, `body_inner`, `preview_swap_payload` and `preview_swap_script`.
-
 #### `pane_view_statusbar_font.rs`
 
-Purpose: the statusbar strip's fonts: the desktop UI family a `gtk-font-name` names and nothing else of it (`ui_font_family`), and each line's description at an absolute pixel size (`strip_font`). Both are its pure seams.
+Purpose: the statusbar strip's fonts: the desktop UI family a `gtk-font-name` names and nothing else of it (`ui_font_family`), and each line's description at an absolute pixel size (`strip_font`).
 
 #### `pane_zoom.rs`
 
-Purpose: the pure Zoom Pane rules: which pane each event leaves zoomed (`zoomed_after`), and where focus (`focus_origin`), a restore (`restore_targets`) and the other-pane commands (`other_pane_target`) go while zoomed. `zoomed_after`'s `panes` must be the tree's leaves plus the open drawer, or the drawer cannot zoom. Its other pure seam is `ZoomEvent`.
+Purpose: the pure Zoom Pane rules: which pane each event leaves zoomed (`zoomed_after`), and where focus (`focus_origin`), a restore (`restore_targets`) and the other-pane commands (`other_pane_target`) go while zoomed. `zoomed_after`'s `panes` must be the tree's leaves plus the open drawer, or the drawer cannot zoom.
 
 **Decisions**
 
@@ -361,15 +359,13 @@ Purpose: the pure URI rulebook for a link clicked in the preview: what it means 
 
 Purpose: the pure rulebook for the preview pane: its gates (`preview_press`, `edit_press`, `may_render`, `preview_file_press`, `browser_press`), how a document reaches the view (`document_update`, `needs_reload`), the pane's status (`preview_status`), and the page's scroll report ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)). A search result's repoint is [`search_panel.rs`](#search_panelrs)'s gate.
 
-Its other pure seams are `reported_scroll`, `scroll_to_fraction_js`, `browser_url` and `PreviewLoad`.
-
 #### `preview_width.rs`
 
 Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../notes/wolf-gnome-decisions.md#the-previews-content-width) says why the page caps; [`pane_view_preview.rs`](#pane_view_previewrs) is the glue.
 
 #### `ready_seam.rs`
 
-Purpose: the pure predicate behind the test-only readiness file (`launch_readiness`), over per-window readings from each selected tab. Its other pure seams are `PaneReadiness`, `WindowReadiness`, `Blocker`, `grid_settled`, `ready_file_path`, `ready_file_contents`, `next_step` and `ReadyStep`. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why each condition is there; `READY_FILE_ENV` and `LINE_PREFIX` are the contract with the harness's `wait_ready`.
+Purpose: the pure predicate behind the test-only readiness file (`launch_readiness`), over per-window readings from each selected tab. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why each condition is there; `READY_FILE_ENV` and `LINE_PREFIX` are the contract with the harness's `wait_ready`.
 
 #### `refresh_coalescer.rs`
 
@@ -408,7 +404,7 @@ Purpose: a Neovim window's `win_viewport` projected onto a pane-local thumb (`sc
 
 #### `search_panel.rs`
 
-Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles over streaming ripgrep matches grouped by file. Its pure seams, among them `SearchToggles`, `search_options_for`, `enter_action`, `activation_route` and `search_status`, are in the module doc.
+Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles over streaming ripgrep matches grouped by file.
 
 **Decisions**
 
@@ -468,8 +464,6 @@ Purpose: the pure window stacking order and per-window tab recency (`TabRecency`
 #### `state_seam.rs`
 
 Purpose: the pure application-state seam: what to restore at launch (`restore_plans`, never an empty vec), and the write side, what each tab and window contributes to the saved state and whether a commit or a close writes anything (`tab_entry`, `seeded_tab`, `sidebar_entry`, `ordered_tab_states`, `window_entry`, `window_state`, `close_commit`). [Application state](../../../notes/wolf-gnome/application-state.md) owns the rules.
-
-Its other pure seams are `TabPlan`, `present_after`, `new_window_size`, `active_size`, `restored_window_size`, `sidebar_is_shown`, `snapshot_cwd`, `may_snapshot`, `restored_sidebar`, `restore_runs_search` and `may_capture_cursor`.
 
 **Decisions**
 

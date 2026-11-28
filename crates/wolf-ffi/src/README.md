@@ -219,7 +219,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 
 ### Preview
 
-- `is_markdown_active(&self) -> bool` — Gates View > Preview and its palette row.
+- `is_markdown_active(&self) -> bool` — Gates View > Preview and its palette row. It is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`, so it never shows that a file opened: wait on `current_file()` for that.
 - `is_preview_active(&self) -> bool` — Gates View > Edit.
 - `open_preview(&self) -> i64` — Previews the active markdown buffer in place: the active pane's buffer is replaced with the preview scratch. Returns the scratch bufnr, or 0 when the active buffer is not markdown.
 - `edit_source(&self) -> i64` — The inverse: replaces the active pane's preview with its source, in place. Returns the source bufnr, or 0 off a preview pane.

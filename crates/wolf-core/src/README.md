@@ -16,13 +16,11 @@ Crate root. Declares every module and flattens the public surface into root re-e
 
 **Public API**
 
-- `CoreConfig.cwd` is nvim's launch directory and the search/MRU root until `live_cwd` arrives.
-- `SnapshotReadGuard` owns an `Arc` of the lock; hold it for one paint.
 - Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel: `split_pane` splits the window an earlier `focus_win` made current, `set_window_cursor(win, view)` re-applies a view after a resize ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)), and `wait_on(path, wait)` registers after the `Open` that placed `path`.
+- A blocking call, `open_terminal`, `bind_terminal` or `rebuild_layout` (the FFI's `rebuild_tab`), reaches Neovim ahead of input queued before it, such as `InputEvent::Open` and `InputEvent::Chdir` (the FFI's `open` and `chdir`). So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([spec](../../../specs/terminal-panes.md#when-neovim-dies)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
 - `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` the snapshot, intents, history and waits start over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 - `start` ignores `SIGPIPE` process-wide ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
-- `recent_dirs` stats on the calling thread, omits non-directories and never prunes, so a returning folder reappears.
 
 **Decisions**
 

@@ -136,7 +136,7 @@ The [§7](../../../../specs/application-state.md#7-new-windows-and-tabs) smokes 
 
 #### `packaged.rs`
 
-The `#[ignore]`d packaged smokes, which drive the store binary `nix build .#wolf-gnome` installs, scrubbing every devShell export the artifact supplies itself: a clean OCR launch, an A/B against the checkout binary over the two vendored Lua trees, a preview pane, and a terminal pane whose shell gets `TERM=xterm-ghostty` and the package's `TERMINFO`, with `infocmp -x xterm-ghostty` succeeding there. The A/B reads Lighthouse's colours through [`lighthouse.rs`](#lighthousers). They run only through `./tools/wolf-package-smoke.sh`, which selects them with the filter `packaged::`.
+The `#[ignore]`d packaged smokes, which drive the store binary `nix build .#wolf-gnome` installs, scrubbing every devShell export the artifact supplies itself: a clean OCR launch, an A/B against the checkout binary over the two vendored Lua trees, a preview pane, and a terminal pane whose shell gets `TERM=xterm-ghostty` and the package's `TERMINFO`, with `infocmp -x xterm-ghostty` succeeding there. The A/B reads Lighthouse's colours through [`lighthouse.rs`](#lighthousers). They run only through `./tools/wolf-package-smoke.sh`, which selects them with the filter `packaged::`. The preview smoke, `the_packaged_binary_opens_a_preview_under_cage`, fails on regina's Linux worker whatever the change, with none of its document band the preview's background; the cause is unmeasured.
 
 #### `panes.rs`
 
@@ -252,6 +252,8 @@ Every observable is a Neovim `winwidth` or `winheight` readback, the grid size o
 
 The cage slots and private runtime directories, the per-cage session bus that activates nothing, the pinned GTK settings, the single-shell-command shape, and the single environment helper are in [wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md).
 
+**A launch with no saved state starts on `<cwd>/Untitled.md`, with the sidebar on its Files page.** The `VimEnter` [naming](../../../../runtime/nvim/README.md#wolf_name_untitled_currentextra_collision) gives the buffer a Markdown filetype, so a name readback before any `:e` is `Untitled.md`, never empty; compare it against `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`. The [sidebar](../../src/README.md#sidebarrs) builds on its Files page, so a smoke shows the Search page with Ctrl+Shift+F, as `search_toggles.rs`'s `st_field` does, before it clicks inside it.
+
 **A fixture must not be named after the term its smoke asserts on.** The sidebar renders every file in the working directory by name and nvim's `:e` echoes the filename, so a fixture carrying the asserted word satisfies the assertion whether or not the feature did anything — a permanent silent pass, not a flake. Fixture names and asserted terms are therefore deliberately unlike: a heading lives only in a file's content. The exceptions are the smokes whose subject is a tree row, such as the sidebar-population and launch-reveal smokes, where the rendered row is the feature under test; [`fixture_guards.rs`](#fixture_guardsrs) lists each such term.
 
 That rule has mechanical guards, because the fixture and the assertion it can disarm sit in different files: one over the sidebar filler names, one over the temp working directory's fixed path components, which the header bar renders as page text, and one over the smoke-owned relaunch fixtures.
@@ -266,6 +268,10 @@ That rule has mechanical guards, because the fixture and the assertion it can di
 
 Exact readings stay out of a leg table for the same reason: a smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion that reads it. A floor or ceiling keeps its argument in its constant's doc.
 
+**Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence, because a later failure also exits non-zero and the status assertion would hide the file. `restore.rs`'s `three_tabs_survive_a_relaunch_under_cage` reads run 1's frozen copy first, since a save that drops tabs also exits 24.
+
+**Run 2 reads the restored state live.** A relaunch smoke reads what it restored from Neovim or the page, as `extras.rs`'s `pane_cursors_are_captured_and_restored_under_cage` reads `line('w0')` in run 2. The save run 2 writes is never enough alone, because a view still waiting to apply [keeps its seed](../../../../notes/wolf-gnome/application-state.md#restoring-the-extras).
+
 **Exit codes carry meaning, and folding two causes into one code destroys evidence.** A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive"; likewise "the app died with its Neovim", "not exactly one live child", and "the killed child never left the process table" are each distinct.
 
 A scenario's band is declared in `main.rs`'s `exit_bands!` table, and `exit_bands_do_not_overlap` fails when two bands share a code. A code outside every band, such as `wait_ready`'s 40, may repeat across scenarios.
@@ -275,6 +281,8 @@ A scenario's band is declared in `main.rs`'s `exit_bands!` table, and `exit_band
 **A smoke closes a tab by its close button or a middle-click only once the tab is unmodified.** The close asks the tab's Neovim, which refuses while any of its buffers is modified, so `panes.rs`'s native-tabs smoke and `titlebar_tabs.rs`'s `tabs_join_the_header_bar_from_the_second_tab_under_cage` type `:set nomodified` in the closing tab first.
 
 **A message smoke may press no key after the one that produced the message.** Any `Key`, `Mouse` or `Scroll` is dismissing input for a non-prompt toast in `wolf_core`, and so are the drawer toggle, a focus move into a terminal pane and input to one, so a stray keystroke or chord between the command and the capture clears the surface the smoke exists to read. The completion popup has the same shape for a different reason: the next key closes it.
+
+**A focus chord is an intent, so a smoke clicks a pane before typing into it.** `<C-w>h/j/k/l` reach the shell as a `FocusDir` [intent](../../../wolf-core/src/README.md#layoutrs) that it applies on a later wake, so a key typed straight after the chord can reach the pane it leaves. A click's `focus_win` rides the ordered input channel ahead of the keys that follow it, as in `restore.rs`'s divider relaunch smoke, which clicks and then types `0`.
 
 **No scenario sends input before `wait_ready`.** The environment helper prepends one shell prelude to every scenario and sets `WOLF_READY_FILE`, and the prelude ends by priming the seat's keyboard with a key-free `wtype ""` before the scenario's first command can map a window ([wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why). After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, which returns once the file holds that pid, written when the app's windows accept keystrokes. A dead app exits with the scenario's own died-early code, and a launch that never gets ready exits 40 after 30 s; the app's `wolf-ready:` stderr lines then name the condition it was stuck on.
 
@@ -298,6 +306,8 @@ The other two preview queries carry no such dependency: `prvan` and `ednap` each
 
 **The block cursor corrupts the cell it covers, and the default page-segmentation mode reads nothing here.** A new scenario parks the cursor off the asserted row with a normal-mode `o` then Escape, because the inverted block turns the glyph beneath it into noise, and keeps the sparse-text segmentation the helpers pass, because the default mode reads nothing at all on the light-on-dark grid.
 
+**When a drawn word misreads, a smoke asserts another word, or a fragment of one, that reads.** `CONFIRM_OCR_OPTIONS` (`ancel`) and `ST_OCR_RG_EXITED` (`exited`) do so; a smoke never adds a reader or restyles the text. Measure a term on a kept capture or band crop with `tesseract <png> stdout --psm 11`, the reader's own command, in the `regina on linux` command that ran the smoke. A `pango-view` render is no measure: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
+
 **A terminal marker must not share a row with the shell prompt.** Resizing a pane, whether by a drawer opening below it or a split halving it, makes readline redraw its prompt row from column 0 and clear it, erasing a marker printed there. End the marker's line, as `; echo` does, so it sits on a row of its own.
 
 **A colour claim needs pixels, not OCR.** `tesseract` cannot tell light-on-dark from dark-on-light, so no OCR assertion is evidence about a colour whatever its page says. A colour smoke decodes its own `grim` capture with `cairo::ImageSurface::create_from_png`.
@@ -318,6 +328,12 @@ The [`pointer.rs`](#pointerrs) divider smokes bisect instead. Their model starts
 
 **Under `ext_multigrid`, a width readback must use `winwidth()`.** Resizing a grid changes the window's grid width, which `winwidth()` reports, and leaves its layout width, which `nvim_win_get_width()` reports, untouched. A readback built on the latter is blind to a divider drag, and it drifts on its own across a relaunch.
 
+**`winnr` order is not screen order.** `init.lua`'s `do_split` keeps Neovim's default split sides, so a split's new window comes first in `winnr` order, left of or above its origin in Neovim's layout, while `PaneTree::split` draws the new pane right of or below its origin. So a smoke measures `<C-w>w`'s target rather than deriving it from the screen.
+
+**`&lines` depends on the drawer.** At one window size, a readback with the drawer closed need not match one with it open, so a smoke compares the outer grid only between readbacks in the same drawer state. `drawer_divider.rs` compares its open-drawer readbacks with G, not L.
+
+**An Ex command that an autocommand runs fires autocommands of its own only under `++nested`.** A `:cd` in a `FocusLost` autocommand without `++nested` fires no `DirChanged`, so `wolf_cwd` never reports it. A cwd readback proves that Wolf heard the change only when a `DirChanged` autocommand writes it.
+
 **Where the smokes' durable state and configuration go is asserted, not assumed.** The environment helper redirects both directories, and the relaunch smoke checks each in the same four parts: that the test process has no such variable of its own, that the smoke's own directory holds the file, that neither home-derived fallback directory does, and that the developer's real file is byte-identical across the run — including the normal case where it does not exist and must still not exist afterwards, which carries the most weight for the config, since `load_or_create` creates the file it does not find.
 
 **Every smoke is given its own `WOLF_CONFIG_DIR`, and it is the loudest of those redirects.** Without it a smoke would have a `wolf-config.yaml` written for it in the smoke home, carrying a family the pinned fontconfig resolves, and every glyph in every smoke would change at once; `smoke_config_dir` says why, and why the seeded file pins what it does. The directory is a sibling of the working directory rather than a child, for the same reason the state directory is. The one smoke that must let the config decide the font size removes `WOLF_FONT_PT` from its own command after the helper has built it.
@@ -333,6 +349,8 @@ A smoke pins `native` through `main.rs`'s `titlebar_pinned_config_dir` when, wit
 **Readings lines.** `-- --nocapture` shows each smoke's `<smoke> readings:` lines on a green run, so a reading needs neither a red run nor a kept capture. When a code-block smoke's run count is wrong, its failure also lists each row's exact-colour hits against the majority threshold.
 
 **`WOLF_SMOKE_CAGE_LOG_LINES`** sets how much of a failing smoke's `cage.log` is printed. Unset, it is `CAGE_LOG_TAIL_LINES`; it also takes a whole number of at least 1, or `all`. An unusable value fails each cage smoke as it starts, and `cage_log_tail_lines_follow_their_variable` guards the parse.
+
+**A kept runtime directory does not outlive its `regina on linux` command.** It sits under the command's `TMPDIR`, a `/tmp/nix-shell.*` inside a container that ends with the command ([why](../../../../notes/gates.sh.md#temporary-directory)). Read the captures and `cage.log` in the same command that ran the smoke.
 
 **`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends, green or red. The line format is [`window.rs`](../../src/README.md#windowrs)'s.
 

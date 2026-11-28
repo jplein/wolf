@@ -42,7 +42,7 @@ The gtk-rs crates form one coherent release set: `gtk4` 0.11.x, `gdk4` 0.11.x, `
 
 The crate is both a library and a binary, and the split is the most important structural fact about it. The binary is the window; the library holds every decision expressible as a function of values, so it can be unit-tested with no display server, no widget, and no Neovim.
 
-Every seam is a free function or a plain value type, and [`src/README.md`](../crates/wolf-gnome/src/README.md) names them file by file rather than repeating the inventory here.
+Every seam is a free function or a plain value type. Each module's `//!` doc names its own pure seams, so the inventory sits beside the code and no cut to [`src/README.md`](../crates/wolf-gnome/src/README.md) can remove it.
 
 The consequence is this crate's testing posture. Widget construction cannot be unit-tested at all, and is covered only by the smokes below. When you add behavior, put the decision in a seam and test it there: a rule left inside a widget closure is a rule the fast suite cannot execute, and on this platform that has repeatedly meant a rule nothing verified.
 

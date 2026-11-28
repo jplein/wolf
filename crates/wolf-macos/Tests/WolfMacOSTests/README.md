@@ -95,7 +95,7 @@ Purpose: A `PaneContainerView` over a [`LiveCore`](#livecoreswift), hosted offsc
 
 **Decisions** — the mark is a highlight group of its own, not `Normal`, because core pushes Neovim's default colours into every session, so a `Normal` mark would also match a terminal view.
 
-**Gotchas** — `edit(_:)` waits on the file, because the startup buffer is the markdown-named `Untitled.md`, so a Markdown buffer being active proves nothing.
+**Gotchas** — `edit(_:)` waits on the file, because [a Markdown buffer being active](../../../wolf-ffi/src/README.md#preview) proves nothing.
 
 #### `PreviewViewFixture.swift`
 
@@ -151,7 +151,7 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 **Covers** — `TabCore.wolfTabId` over real cores started through `TabCore.start`: two tabs get distinct, lowercase version-4 IDs, and a session each starts prints its own tab's `WOLF_TAB_ID`. After a SIGKILL and the automatic restart, the ID is unchanged and a new session prints it.
 
-**Gotchas** — the restart reopens the tab's files as queued input, which a blocking `open_terminal` would overtake, its session then replaced. So the restart test opens a file of its own, queued behind the restore, and starts its session only once that file shows. No wake callback is installed, so the restart test drives `onWake()` itself, as [`TabCoreTests.swift`](#tabcoretestsswift) does.
+**Gotchas** — the restart reopens the tab's files as queued input, which [a blocking `open_terminal`](../../../wolf-core/src/README.md#apirs) would overtake, its session then replaced. So the restart test opens a file of its own, queued behind the restore, and starts its session only once that file shows. No wake callback is installed, so the restart test drives `onWake()` itself, as [`TabCoreTests.swift`](#tabcoretestsswift) does.
 
 #### `TerminalClosePaneTests.swift`
 
