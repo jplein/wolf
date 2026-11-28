@@ -16,9 +16,16 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 
 The macOS worker has no GUI session and no screen, so XCUITest, which needs a UI-test runner app and a display session, is unavailable. AppKit still works offscreen: a window that is never ordered front lays out its views, and `cacheDisplay(in:to:)` renders their glyphs with no window server. A test can set the window's first responder and call a responder's or the main menu's `performKeyEquivalent(with:)` itself, but AppKit routes no event there, real focus is not reachable, and key-window behaviour only as `isKeyWindow`, which [`OffscreenWindow.reportsKey`](#offscreenrendererswift) sets.
 
+Offscreen differs from a shown window where the tests have met it:
+
+- **No screen.** `NSScreen.screens` is empty, so `cascadeTopLeft(from:)` squeezes a window to 1 pt wide with its top-left at (0, 0) and answers (29, −29). `setFrame(_:display:)` and `setFrameTopLeftPoint(_:)` keep what they are given. See [`NewWindowPlacementTests.swift`](#newwindowplacementtestsswift).
+- **No key window.** A table never emphasizes its selection by itself ([`OffscreenRenderer.swift`](#offscreenrendererswift)), and the titlebar's active and inactive colours are manual-smoke ([`TitlebarColourTests.swift`](#titlebarcolourtestsswift)).
+- **A layer-backed view's own `needsDisplay` stays true** in a window never ordered front, so a test reads its layer's `needsDisplay()` ([`TerminalCursorFocusTests.swift`](#terminalcursorfocustestsswift)).
+- **A change reaches a capture only after `displayIfNeeded()`** ([`OffscreenRenderer.swift`](#offscreenrendererswift)).
+
 **No page loads in a `WKWebView`.** One can be hosted and its responder methods called, but inside the worker's Seatbelt profile WebKit cannot issue the sandbox extensions its WebContent process needs, so no page loads and no script runs. A test must not wait on a page; [`PreviewViewFixture.swift`](#previewviewfixtureswift) never does.
 
-**A live test's own fixture files go under `TEST_TMPDIR`**, as `LiveCore.swift` and `LighthouseColours.swift` place theirs, falling back to `NSTemporaryDirectory()`. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
+**A live test's own fixture files go in a `LiveCore.scratchDirectory()`**, which is under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
 
 **Do not drop the target's `CFProcessPath` env.** rules_swift places the test binary at `WolfMacOSTests.xctest/Contents/MacOS/`, where AppKit treats it as a bundled app and aborts, with no message, when it cannot check in with LaunchServices, which Seatbelt denies. A flat process path needs no check-in.
 
@@ -53,7 +60,7 @@ Purpose: Hosts a view for view tests, renders it and samples what it drew, asser
 
 #### `LiveCore.swift`
 
-Purpose: Starts a real core over the staged Neovim for the view tests that need one. It asserts nothing.
+Purpose: Starts a real core over the staged Neovim for the tests that need one. It asserts nothing.
 
 **Public API**
 
@@ -62,12 +69,13 @@ Purpose: Starts a real core over the staged Neovim for the view tests that need 
 - `stageFonts()` — registers the fonts for a coreless test.
 - `runfile(_:)` — the existing path a runfiles-relative variable names; `nil` when unset or missing.
 - `openTerminal(_:)` — a session in Neovim's current window, as the bridge's `open_terminal` runs a command.
-- `waitFor(timeout:_:)` — spins the main run loop, so wakes reach the main queue while the test waits. `spin(timeout:until:)` and `scratchDirectory()` serve a test whose cores `TabCore.start` makes.
+- `waitFor(timeout:_:)` — spins the main run loop, so wakes reach the main queue while the test waits. `spin(timeout:until:)` is the same wait without a `LiveCore`, as `TabCore` tests need.
+- `scratchDirectory()` — a fresh canonical directory for a test's files.
 - `shutdown()` — for the end of every test.
 
 **Decisions**
 
-- The environment is prepared once per process, before any core or config read: `WOLF_NVIM_BIN` from the staged tree, `WOLF_INIT_LUA` from the staged `init.lua`, fresh `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR`, so no test touches the user's state or preferences, `SHELL=/bin/sh`, so the drawer and a typed `:terminal` run a known shell, and the staged fonts registered. Once, because `setenv` races a concurrent `getenv`.
+- The environment is prepared once per process, before any core or config read: fresh `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR`, so no test touches the user's state or preferences, `SHELL=/bin/sh`, so the drawer and a typed `:terminal` run a known shell, and the staged fonts registered. Once, because `setenv` races a concurrent `getenv`.
 - A staged tree that does not resolve fails the test, naming the variable, rather than skipping: this target always stages Neovim and the fonts.
 
 #### `TerminalViewFixture.swift`
@@ -79,11 +87,15 @@ Purpose: A `PaneContainerView` over a [`LiveCore`](#livecoreswift), hosted offsc
 - `TerminalViewFixture(initLua:)` — passes `initLua` to `LiveCore.start(initLua:)`.
 - `wake(until:)` — runs render wakes until the condition holds or `timeout` passes; `wake(_:until:)` wakes another container.
 - `view(showing:)`, `window(showing:)`, `text(of:)` — a session's terminal view, placeholder window and frame text. `terminalViews(in:)` and `view(showing:in:)` read another container.
-- `isInDrawerStrip(_:)` — whether a view lies in the container's lower half. The drawer's rect is private, and at `windowSize` its strip, a third of the height, lies wholly there.
+- `isInDrawerStrip(_:)` — whether a view lies in the container's lower half, which at `windowSize` holds the drawer's strip.
 - `runLine`, `terminalChord`, `neovimChord`, `typeEx` — input to a session or to Neovim.
+- `edit(_:)` — types `:edit` and waits until `current_file()` is the path, which must be given canonical; `false` with the test failed otherwise.
+- `mouseEvent(_:at:)` — a left-button event at a point in the container's coordinates, for calling the container's mouse handlers; `nil` with the test failed when AppKit makes none.
 - `markEditor()` — fills Neovim's current buffer with rows whose `line_hl_group` paints `mark` across the window's grid. `markedPixels(in:of:_:)` counts those pixels in a rect, and `markThreshold` is four cells' area.
 
 **Decisions** — the mark is a highlight group of its own, not `Normal`, because core pushes Neovim's default colours into every session, so a `Normal` mark would also match a terminal view.
+
+**Gotchas** — `edit(_:)` waits on the file, because the startup buffer is the markdown-named `Untitled.md`, so a Markdown buffer being active proves nothing.
 
 #### `PreviewViewFixture.swift`
 
@@ -94,7 +106,7 @@ Purpose: A [`TerminalViewFixture`](#terminalviewfixtureswift) whose container sh
 **Gotchas**
 
 - The page never loads, for the reason [What renders under `bazel test`](#what-renders-under-bazel-test) gives, so a test may use the web view's responder chain but nothing the page would draw or answer.
-- After `:edit` it waits for `current_file()` to be the probe's path, not for a Markdown buffer. The starting buffer is already Markdown, and Neovim answers the `open_preview()` request ahead of typed keys still queued, so a wait on Markdown alone previews the starting buffer, which the late `:edit` then replaces.
+- It opens the probe through [`edit(_:)`](#terminalviewfixtureswift) before `open_preview()`, which Neovim answers ahead of typed keys still queued. Without that wait the preview would show the startup buffer, which the late `:edit` then replaces.
 
 #### `LighthouseColours.swift`
 
@@ -104,13 +116,24 @@ Purpose: The vendored Lighthouse's expected colours, for the tests that render u
 
 - `LighthouseColours(tree:)` — reads the pinned `colors/lighthouse.lua`. `colour(_:_:)` is one palette key's colour and `ansi(_:)` the 16 ANSI colours, packed `0x00RRGGBB`.
 - `normal(_:)` — `Normal`'s foreground and background for a `LighthouseBackground`.
-- `stageLighthouse()` — `init.lua` copied beside `lighthouse/colors/lighthouse.lua` in a fresh directory, since `init.lua` self-locates the colorscheme, and the colours; `nil` with the test failed when `WOLF_TEST_LIGHTHOUSE_DIR` or `init.lua` does not resolve.
+- `stageLighthouse()` — `init.lua` copied beside `lighthouse/colors/lighthouse.lua` in a [`LiveCore.scratchDirectory()`](#livecoreswift), since `init.lua` self-locates the colorscheme, and the colours; `nil` with the test failed when `WOLF_TEST_LIGHTHOUSE_DIR` or `init.lua` does not resolve.
 - `srgbColour`, `hex`, `meanColour`, `describeColour` — conversions for assertions and the printed tables.
 
 **Decisions**
 
 - The reader parses the file as [wolf-test-support's Rust oracle](../../../wolf-test-support/src/README.md#lighthousers) does, so a pin bump needs no constant.
 - `normal(_:)` throws, naming the line, unless the file sets `Normal` to the palette's `foreground` on its `background`, so a pin that rewires `Normal` fails as a broken premise rather than as a wrong colour.
+
+#### `MainWindowFixture.swift`
+
+Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoreswift), holding a `PaneContainerView` and a real sidebar, for [`SidebarToolbarTests.swift`](#sidebartoolbartestsswift) and [`TitlebarColourTests.swift`](#titlebarcolourtestsswift). It asserts nothing.
+
+**Public API** — `MainWindowFixture(initLua:)`, `nil` with the test failed when the core does not start; `live`, `handle`, `container`, `sidebar`, `window`; `shutdown()`.
+
+**Decisions**
+
+- The window is not pinned to Aqua, unlike `OffscreenRenderer`'s: the container paints explicit sRGB, and a window that set its own `appearance` would hide whether it inherits the one `AppDelegate` forces on `NSApp`.
+- It waits for nothing once the core has attached, so a caller that needs the first pane bound wakes the container itself.
 
 #### `OffscreenRendererTests.swift`
 
@@ -200,7 +223,7 @@ Purpose: The vendored Lighthouse's expected colours, for the tests that render u
 **Gotchas**
 
 - Each test repeats `WolfWindowController`'s composition, target then bridge call then wake, over a [`TerminalViewFixture`](#terminalviewfixtureswift), because AppKit routes no event to an offscreen window; the controller itself reaches no test here. No page loads, and nothing waits on one.
-- A wait for an opened file checks the file the window shows: the startup buffer is the markdown-named `Untitled.md`, so a Markdown buffer being active proves nothing. `otherPaneTarget` resolves from the container's active pane, which follows Neovim only on a wake, so each read first waits for `container.activeWin` to match.
+- `otherPaneTarget` resolves from the container's active pane, which follows Neovim only on a wake, so each read first waits for `container.activeWin` to match.
 
 #### `TerminalDrawerLastPaneTests.swift`
 
@@ -212,7 +235,7 @@ Purpose: The vendored Lighthouse's expected colours, for the tests that render u
 
 **Gotchas**
 
-- The tests call `PaneContainerView`'s `mouseDown`, `mouseDragged` and `mouseUp` with synthesized events, so AppKit's own hit-testing and the cursor rects reach no assertion.
+- The tests call `PaneContainerView`'s `mouseDown`, `mouseDragged` and `mouseUp` with events from [`TerminalViewFixture.mouseEvent(_:at:)`](#terminalviewfixtureswift), so AppKit's own hit-testing and the cursor rects reach no assertion.
 - The press point comes from `DrawerLayout.defaultWeight` at the fixture's `windowSize`, since the container's share is private, so each test drags once, from the opening share.
 - After a drag, compare `frame.minY` rather than call `isInDrawerStrip`: the dragged view may start above the midline.
 
@@ -285,7 +308,7 @@ A `wolf --wait` popped into `Request(owning:)` exits `0` at `:q` in its pane.
 
 **Decisions**
 
-- A recording `NSWindow` subclass stands in for `cascadeTopLeft(from:)`, with unequal offsets so a swapped axis shows. The worker has no screen, and AppKit's own call then squeezes the window to 1 pt wide and pins its top-left at (0, 0). AppKit's own offset and its clamping to a real screen are a person check.
+- A recording `NSWindow` subclass stands in for `cascadeTopLeft(from:)`, with unequal offsets so a swapped axis shows, because AppKit's own call misplaces the window on the worker, which has [no screen](#what-renders-under-bazel-test). AppKit's own offset and its clamping to a real screen are a person check.
 
 #### `CloseTabDispatchTests.swift`
 
@@ -376,7 +399,7 @@ Purpose: Checks that a pane's statusbar strip paints Lighthouse's `Normal` backg
 
 #### `TitlebarColourTests.swift`
 
-Purpose: Checks the titlebar of a real `MainWindow`, never shown, hosting a `PaneContainerView` over [`LighthouseColours.swift`](#lighthousecoloursswift)'s staged `init.lua`. The window's `backgroundColor` is what shows through the transparent titlebar.
+Purpose: Checks the titlebar of a [`MainWindowFixture`](#mainwindowfixtureswift)'s window over [`LighthouseColours.swift`](#lighthousecoloursswift)'s staged `init.lua`. The window's `backgroundColor` is what shows through the transparent titlebar.
 
 **Covers**
 
@@ -387,13 +410,13 @@ Purpose: Checks the titlebar of a real `MainWindow`, never shown, hosting a `Pan
 
 **Gotchas**
 
-- The window is deliberately not pinned to Aqua, unlike `OffscreenRenderer`'s, so the appearance test sees what it inherits from `NSApp`.
+- The window is not pinned to Aqua, for the reason [`MainWindowFixture.swift`](#mainwindowfixtureswift) gives, so the appearance test sees what it inherits from `NSApp`.
 - The appearance test sets `NSApp.appearance` and restores it on exit. The window is never key, so the active and inactive title colours are manual-smoke.
 - Each background stage prints a table row of the computed `TitlebarBackground`, the window colour and the grid's mean and share. The appearance test prints the host appearance and each mode's resolved `windowFrameTextColor`.
 
 #### `SidebarToolbarTests.swift`
 
-Purpose: Checks the toolbar's sidebar control in a production `MainWindow`, never shown, over a [`LiveCore`](#livecoreswift). The core is real because a search click seeds the search toggles from Neovim's `ignorecase`.
+Purpose: Checks the toolbar's sidebar control in a [`MainWindowFixture`](#mainwindowfixtureswift)'s window. The core is real because a search click seeds the search toggles from Neovim's `ignorecase`.
 
 **Covers**
 
@@ -413,7 +436,7 @@ Purpose: Checks the toolbar's sidebar control in a production `MainWindow`, neve
 
 #### `FileTreeViewTests.swift`
 
-Purpose: Checks that a sidebar row draws for its present state only, over the production `TreeCellView.make()`, `FileTreeView.configureOutline(_:)` and `FileTreeView.restyleRows(in:isCurrent:)` and four test files. No Neovim: the core reaches these cells only as the `isCurrent` bit.
+Purpose: Checks that a sidebar row draws for its present state only, over the production `FileTreeView.cell(in:for:owner:isCurrent:)`, `FileTreeView.configureOutline(_:)` and `FileTreeView.restyleRows(in:isCurrent:)` and four test files. No Neovim: the core reaches these cells only as the `isCurrent` bit.
 
 **Covers**
 
