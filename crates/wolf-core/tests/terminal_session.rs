@@ -40,8 +40,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{
-    active_window, frame_of, frame_text, grid_of_win, interactive_sh, open_session, poll_frame,
-    poll_until, probe_values, run_line, send_ex, settle_for, sh_script, start_core_at,
+    active_window, ex_command, frame_of, frame_text, grid_of_win, interactive_sh, open_session,
+    poll_frame, poll_until, probe_values, run_line, settle_for, sh_script, start_core_at,
     start_core_recording, term_key, terminal_windows, wait_for_text, FlushWaiter, POLL_INTERVAL,
 };
 use wolf_core::{
@@ -67,7 +67,7 @@ fn start_core() -> (WolfCore, FlushWaiter, PathBuf) {
 
 /// Raises `updatetime` so no `CursorHold` autocmd redraws while a test measures wakes and `seq`.
 fn quiet_neovim(core: &WolfCore, waiter: &FlushWaiter) {
-    send_ex(core, "set updatetime=600000");
+    ex_command(core, "set updatetime=600000");
     settle_for(waiter, QUIET_SETTLE);
 }
 
@@ -508,7 +508,7 @@ fn typed_terminal_words_open_a_session_here() {
             .get(&win)
             .map(|buffer| buffer.bufnr);
 
-        send_ex(&core, word);
+        ex_command(&core, word);
         poll_until(
             &waiter,
             &format!("typed `:{word}` to change window {win}'s buffer"),
@@ -854,7 +854,7 @@ fn colours_follow_the_editor_theme() {
         g: 0x05,
         b: 0x06,
     };
-    send_ex(&core, "hi Normal guifg=#010203 guibg=#040506");
+    ex_command(&core, "hi Normal guifg=#010203 guibg=#040506");
     poll_frame(
         &core,
         &waiter,
@@ -875,8 +875,8 @@ fn colours_follow_the_editor_theme() {
         Some(ansi_red),
         "precondition: the SGR 31 cell must not already have the test colour."
     );
-    send_ex(&core, "let g:terminal_color_1 = '#123456'");
-    send_ex(&core, "doautocmd ColorScheme");
+    ex_command(&core, "let g:terminal_color_1 = '#123456'");
+    ex_command(&core, "doautocmd ColorScheme");
     poll_until(
         &waiter,
         "the SGR 31 cell's foreground to become g:terminal_color_1 (#123456); unchanged means \
@@ -890,8 +890,8 @@ fn colours_follow_the_editor_theme() {
         g: 0x0b,
         b: 0x0c,
     };
-    send_ex(&core, "hi WolfCursor guibg=#0a0b0c");
-    send_ex(&core, "doautocmd ColorScheme");
+    ex_command(&core, "hi WolfCursor guibg=#0a0b0c");
+    ex_command(&core, "doautocmd ColorScheme");
     poll_frame(
         &core,
         &waiter,

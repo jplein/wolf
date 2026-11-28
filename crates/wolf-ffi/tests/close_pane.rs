@@ -39,7 +39,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
+use common::{live_window_count, send_ex_command};
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each pane-layout
 /// change (split/close) to settle. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
@@ -49,72 +50,11 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// `panes.rs`'s `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 // -- Window grids -------------------------------------------------------------
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid / cmdline
-/// strip; editor windows are >= 2 under `ext_multigrid`).
-const WINDOW_GRID_MIN: u64 = 2;
-
 /// Expected live editor window grids at startup and after `close_pane()`.
 const ONE_WINDOW: usize = 1;
 /// Expected live editor window grids after a `:vsplit`.
 const TWO_WINDOWS: usize = 2;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`). Same as `panes.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false. Same as
-/// `panes.rs`.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter, through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` must include
-/// the leading `:` (a printable char), e.g. `":vsplit"`. Copy of `panes.rs`'s
-/// `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The number of live editor WINDOW grids from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden. `windows()` returns ALL windows (the
-/// Swift side filters), so this applies the same filter the pane container uses to
-/// count live panes. Copy of `panes.rs`'s `live_windows`, reduced to a count.
-fn live_window_count(handle: &wolf_ffi::WolfCoreHandle) -> usize {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .count()
-}
 
 #[test]
 fn close_pane_drops_one_split() {

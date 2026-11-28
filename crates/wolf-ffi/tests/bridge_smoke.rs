@@ -25,15 +25,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiFrame, FfiKeyEvent};
-
-/// `FfiKeyEvent.kind` discriminant for a printable Char.
-///
-/// Must match the Rust `FfiKeyEvent` kind scheme (`mod kind` in `src/lib.rs`) and
-/// the Swift `KeyMapTests` `Kind.char` (both mirror `wolf_core::Key` variant order,
-/// where `Char` is first). If the bridge numbers kinds differently, update this
-/// constant and the Swift `Kind` enum together.
-const KIND_CHAR: u8 = 0;
+use common::char_key;
+use wolf_ffi::{wolf_ffi_start, FfiFrame};
 
 /// Generous overall timeout for nvim `--embed` startup + redraw processing,
 /// matching the wolf-core suite's `FLUSH_TIMEOUT`.
@@ -52,20 +45,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// unambiguous).
 const RESIZE_COLS: u16 = 100;
 const RESIZE_ROWS: u16 = 40;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the Shift contract: the already-resolved glyph rides in `ch`).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
 
 /// Flattens the current frame's cell texts (row-major) into one string, for a
 /// robust "did anything change / did 'x' appear" comparison that does not pin

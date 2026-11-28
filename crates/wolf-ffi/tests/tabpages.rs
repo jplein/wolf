@@ -43,7 +43,8 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
+use common::{live_windows, send_ex_command};
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect
 /// (tabpage create/switch/close redraw) to settle. Mirrors the sibling tests.
@@ -52,17 +53,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 // -- Window grids -------------------------------------------------------------
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid / cmdline
-/// strip; editor windows are >= 2 under `ext_multigrid`).
-const WINDOW_GRID_MIN: u64 = 2;
-
 /// Expected live editor window grids on a single-window tabpage.
 const ONE_WINDOW: usize = 1;
 /// Expected live editor window grids after a `:vsplit`.
@@ -70,52 +61,6 @@ const TWO_WINDOWS: usize = 2;
 
 /// A neutral / "core is gone" tabpage handle or grid id.
 const NEUTRAL: i64 = 0;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`. Same as `panes.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter). Same as `panes.rs`.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter. `cmd` must include the leading
-/// `:`. Same as `panes.rs`'s `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden. Copy of `panes.rs`'s `live_windows`.
-fn live_windows(handle: &wolf_ffi::WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
 
 /// Polls `pred` until it returns `true` or [`FLUSH_TIMEOUT`] elapses; panics with
 /// `desc` on timeout. Mirrors the sibling tests' inline poll loops.

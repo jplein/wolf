@@ -46,7 +46,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, key, poll_until, probe_values, temp_md, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+    ch, ex_command, key, poll_until, probe_values, self_sigkill, temp_md, type_str, FlushWaiter,
+    FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{InputEvent, Key, LayoutIntent, Liveness, WinBuffer, WolfCore};
 
@@ -184,22 +185,13 @@ fn is_named_scripted_terminal(b: &WinBuffer) -> bool {
             .is_some_and(|s| s.starts_with(TERMINAL_SCHEME))
 }
 
-/// Types an Ex command `:<cmd><CR>` one key at a time.
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
-
-/// SIGKILLs the captive nvim's own pid via the input pump (a crash).
-fn self_sigkill(core: &WolfCore) {
-    ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
-}
-
 /// SIGKILLs the captive nvim 300 ms after the `:lua` command that schedules it has finished.
 ///
-/// Unlike [`self_sigkill`], nvim dies after its `cmdline_hide` flush, so the snapshot's
-/// `cmdline` is not left `active`.
+/// That command line's `cmdline_hide` lands before nvim dies, which
+/// [`typing_queued_before_restart_never_reaches_the_fresh_nvim`] asserts as its precondition.
+/// [`common::self_sigkill`] promises nothing about the command line: nvim dies inside its own
+/// `:lua` command, and what the snapshot shows then rests on Neovim's flush order, which nothing
+/// pins, and on frames a dying nvim may never deliver.
 fn deferred_sigkill(core: &WolfCore) {
     ex_command(
         core,
@@ -713,9 +705,10 @@ fn restart_on_live_core_is_a_noop_ok_false() {
 ///
 /// ## Why the kill is deferred
 ///
-/// [`self_sigkill`] kills nvim inside its own `:lua` command, before the `cmdline_hide`
-/// flush, so the dead nvim's command line is still open when it dies. [`deferred_sigkill`]
-/// lets the command finish first, and the test asserts that precondition. The command-line
+/// [`common::self_sigkill`] kills nvim inside its own `:lua` command, so whether the dead nvim's
+/// command line is still open in the snapshot rests on Neovim's flush order, which nothing pins,
+/// and on frames a dying nvim may never deliver. [`deferred_sigkill`] lets the command finish
+/// first, so its `cmdline_hide` lands, and the test asserts that precondition. The command-line
 /// assertion after the restart then depends only on the queued input, not on the restart
 /// clearing the dead nvim's command line, which
 /// [`restart_drops_the_dead_nvims_windows_and_command_line`] pins.

@@ -40,7 +40,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
+use common::{live_windows, send_ex_command};
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each layout change to
 /// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
@@ -49,66 +50,8 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for a change to surface. Mirrors `panes.rs`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 /// `intent_kind::DRAWER_OPEN`, the open path's intent naming the drawer window.
 const INTENT_DRAWER_OPEN: u8 = 2;
-
-// -- Window grids -------------------------------------------------------------
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid / cmdline
-/// strip; editor windows are >= 2 under `ext_multigrid`).
-const WINDOW_GRID_MIN: u64 = 2;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter. `cmd` must include the leading
-/// `:` (a printable char), e.g. `":vsplit"`. Mirrors `panes.rs::send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden (mirrors `panes.rs::live_windows`).
-fn live_windows(handle: &wolf_ffi::WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
 
 #[test]
 fn pane_status_reports_filename_and_path_per_grid() {

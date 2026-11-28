@@ -206,7 +206,7 @@ fn erroring_user_file_warns_but_startup_succeeds() {
 
     // Warning half: the probe command above was itself a toast-dismissing input, so a match here
     // proves :messages repopulated the toast from the startup vim.notify(WARN) history.
-    common::send_ex(&core, "messages");
+    common::ex_command(&core, "messages");
     poll_until(
         &waiter,
         "the init_user.lua warning to surface via :messages (its absence means the \

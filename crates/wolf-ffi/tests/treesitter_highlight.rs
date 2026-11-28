@@ -92,7 +92,8 @@ use std::process::{Command, Stdio};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
+use common::send_ex_command;
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus opening the markdown
 /// buffer, parsing, and flushing the sentinel file. Mirrors the sibling tests'
@@ -103,54 +104,11 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// tests' `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 /// The two sentinel lines the `:lua` command writes: `[highlighter_active,
 /// injected_go_langtree]`.
 const EXPECTED_SENTINEL_LINES: usize = 2;
 /// The marker the `:lua` command writes for a satisfied condition.
 const MARK_OK: &str = "OK";
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter: each char goes through the same
-/// `send_key` / `FfiKeyEvent` path the generated Swift glue uses, then a final
-/// `<CR>` executes it. `cmd` must include the leading `:`. Mirrors `panes.rs`.
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
 
 #[test]
 fn markdown_treesitter_highlight_and_go_injection_active() {

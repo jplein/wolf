@@ -59,6 +59,7 @@ use std::ops::RangeInclusive;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::send_ex_command;
 use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
 
 /// Generous overall timeout for nvim `--embed` startup / attach.
@@ -72,7 +73,6 @@ const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
 const KIND_CHAR: u8 = 0;
-const KIND_ENTER: u8 = 1;
 const KIND_ESC: u8 = 2;
 
 fn key(kind: u8, ch: u32, ctrl: bool) -> FfiKeyEvent {
@@ -91,11 +91,6 @@ fn send_chars(handle: &WolfCoreHandle, s: &str) {
     for c in s.chars() {
         handle.send_key(key(KIND_CHAR, c as u32, false));
     }
-}
-
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    send_chars(handle, cmd);
-    handle.send_key(key(KIND_ENTER, 0, false));
 }
 
 fn send_esc(handle: &WolfCoreHandle) {

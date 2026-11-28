@@ -68,7 +68,7 @@ fn spell_enables_for_text_and_gitcommit() {
 
     // The files need not exist: filetype detection is by name, and the startup
     // buffer is unmodified so `:e` abandons it freely.
-    common::send_ex(&core, "e notes.txt");
+    common::ex_command(&core, "e notes.txt");
     let vals = common::probe_values(
         &core,
         &["string(&l:spell)", "&filetype"],
@@ -85,7 +85,7 @@ fn spell_enables_for_text_and_gitcommit() {
          WolfSpell prose set)"
     );
 
-    common::send_ex(&core, "e COMMIT_EDITMSG");
+    common::ex_command(&core, "e COMMIT_EDITMSG");
     let vals = common::probe_values(
         &core,
         &["string(&l:spell)", "&filetype"],
@@ -132,7 +132,7 @@ fn spell_disabled_for_non_prose_after_prose() {
          to a non-prose file"
     );
 
-    common::send_ex(&core, "e main.lua");
+    common::ex_command(&core, "e main.lua");
     let vals = common::probe_values(
         &core,
         &["string(&l:spell)", "&filetype"],

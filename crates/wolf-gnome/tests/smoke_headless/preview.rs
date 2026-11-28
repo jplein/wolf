@@ -7,6 +7,7 @@ use super::config::{APPEARANCE_FORCED_DARK, APPEARANCE_FORCED_LIGHT};
 use super::frame_stats::{
     parse_frame_stats_blocks, sum_frame_stats_counts, FRAME_STATS_INTERVAL_SECS,
 };
+use super::ink::channel_distance;
 use super::preview_render::{
     PICKOVER_CONTROL_MIN_DARK_FRACTION, PICKOVER_CONTROL_MIN_INK_PX, PICKOVER_HEADING_INK,
     PICKOVER_OTHER_FILE, PICKOVER_OTHER_HEADING, PICKOVER_SOURCE_FILE, PICKOVER_SOURCE_HEADING,
@@ -4286,13 +4287,6 @@ fn strip_bands() -> StripBands {
         );
     }
     StripBands { editor, preview }
-}
-
-/// The largest per-channel distance between two colours.
-fn channel_distance(a: Rgb8, b: Rgb8) -> u8 {
-    a.0.abs_diff(b.0)
-        .max(a.1.abs_diff(b.1))
-        .max(a.2.abs_diff(b.2))
 }
 
 /// Reads `rect` of `capture` as a strip line: its dominant colour and its ink.

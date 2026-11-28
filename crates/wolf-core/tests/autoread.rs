@@ -325,7 +325,7 @@ fn a_save_in_one_core_reloads_in_another_after_the_focus_trigger() {
         waiter.wait_for_flush(core, FLUSH_TIMEOUT);
         wait_for_row0_contains(core, waiter, "# Original");
     }
-    common::send_ex(&core_b, "set updatetime=3600000");
+    common::ex_command(&core_b, "set updatetime=3600000");
 
     // A coarse mtime clock must still see A's write; the new length trips the size check too.
     std::thread::sleep(PRE_REWRITE_SLEEP);

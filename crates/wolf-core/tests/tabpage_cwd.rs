@@ -43,7 +43,7 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{ch, key, poll_until, type_str, FlushWaiter};
+use common::{ch, ex_command, key, poll_until, type_str, FlushWaiter};
 use wolf_core::{Key, WolfCore};
 
 /// The finite nvim wedge sleep, in milliseconds. Long enough that nvim is still
@@ -65,14 +65,6 @@ const PROMPT_BOUND: Duration = Duration::from_millis(500);
 /// `/private/var`). `cwd_for_tabpage` is already canonical core-side.
 fn canon(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).expect("path should exist and canonicalize")
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time (mirrors
-/// `tabpages.rs::ex_command`).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
 }
 
 /// Waits for the initial editor window after attach, then returns the first

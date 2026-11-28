@@ -26,10 +26,12 @@
 //! Both provocations are fed through the ORDERED INPUT PUMP as `:lua …<CR>`, the
 //! same seam the front-end uses, so the tests exercise the real path:
 //!
-//!   * CRASH: `:lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)<CR>` — a
-//!     SIGKILL of nvim's OWN pid. SIGKILL (not `qa!`) simulates a CRASH: the io
-//!     loop sees stdout EOF WITHOUT `shutting_down` set, so the supervisor reports
-//!     `Dead` (a clean `qa!` would be suppressed).
+//!   * CRASH: `common::self_sigkill`, a SIGKILL of nvim's OWN pid. The io loop
+//!     sees stdout EOF WITHOUT `shutting_down` set, so the supervisor reports
+//!     `Dead`, as it does for any exit Wolf did not start, a scripted
+//!     `vim.cmd('qa!')` included. A typed `:qa!` cannot provoke it: `init.lua`
+//!     makes it `:WolfQuitAll!`, whose `do_quit` notifies `close_tab` and leaves
+//!     Neovim running.
 //!   * STALL: `:lua (vim.uv or vim.loop).sleep(<ms>)<CR>` wedges nvim's main loop
 //!     so a subsequent synchronous `block_on_rpc` call elapses to `Timeout`, which
 //!     escalates to `NotResponding`. The wedge is finite and TEARDOWN force-kills
@@ -43,7 +45,7 @@ use std::sync::Arc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::{ch, key, type_str, DiskConflict, FLUSH_TIMEOUT, POLL_INTERVAL};
+use common::{ch, ex_command, key, self_sigkill, DiskConflict, FLUSH_TIMEOUT, POLL_INTERVAL};
 use wolf_core::{liveness, InputEvent, Key, Liveness, WakeFn, WolfCore};
 
 /// A small, deterministic RPC timeout (ms) for the STALL core, so a single wedged
@@ -81,19 +83,6 @@ const STALL_WAKE_WINDOW: Duration = Duration::from_millis(500);
 /// RPC lands.
 const WEDGE_SETTLE: Duration = Duration::from_millis(200);
 
-/// Types an Ex command `:<cmd><CR>` one key at a time (the front-end input seam).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
-
-/// Feeds the captive nvim a SIGKILL of its own pid via the input pump — a crash,
-/// distinct from a clean `qa!`.
-fn self_sigkill(core: &WolfCore) {
-    ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
-}
-
 /// Polls `pred` until `true` or panics after [`FLUSH_TIMEOUT`], SLEEPING between
 /// polls WITHOUT draining wakes. `desc` names the awaited condition.
 ///
@@ -112,8 +101,8 @@ fn poll_without_draining(desc: &str, mut pred: impl FnMut() -> bool) {
     }
 }
 
-/// CRASH → `Dead`: a SIGKILL of the captive nvim (an unexpected death, NOT a clean
-/// `qa!`) must flip `liveness()` to `Dead` and fire the front-end wake so the
+/// CRASH → `Dead`: a SIGKILL of the captive nvim (a death Wolf did not start)
+/// must flip `liveness()` to `Dead` and fire the front-end wake so the
 /// frozen window is signalled to notify + restart.
 #[test]
 fn crash_marks_dead() {

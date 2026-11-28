@@ -162,24 +162,42 @@ pub fn nvim_bin_or_skip() -> Option<PathBuf> {
     None
 }
 
-/// Resolves the pinned `rg` to an absolute path and publishes it in `WOLF_RG_BIN`, or prints a
-/// loud skip banner and returns `None`.
+/// Caches the pinned-rg resolution for the whole test binary, so `WOLF_RG_BIN` is written at most
+/// once and every reader is ordered after that write, for the reason given at [`NVIM_BIN`].
+static RG_BIN: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+/// Resolves the pinned rg and publishes it in `WOLF_RG_BIN`. Runs exactly once per test binary,
+/// behind [`RG_BIN`].
+///
+/// Returns `None` when `WOLF_RG_BIN` is unset or blank, or when nothing resolves. It writes only
+/// when the resolved path differs from the variable, so on the cargo / devShell path, where the
+/// value is already absolute, nothing is written at all.
+fn resolve_and_publish_rg_bin() -> Option<PathBuf> {
+    let raw = std::env::var("WOLF_RG_BIN").ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let bin = resolve_runfile_value(trimmed)?;
+    if std::env::var_os("WOLF_RG_BIN").as_deref() != Some(bin.as_os_str()) {
+        std::env::set_var("WOLF_RG_BIN", &bin);
+    }
+    Some(bin)
+}
+
+/// Returns the pinned `rg` as an absolute path, published once per binary in `WOLF_RG_BIN`, or
+/// `None` after printing a loud skip banner to stderr.
 ///
 /// `WOLF_RG_BIN` is absolute on the cargo / Nix devShell path, where the flake exports
 /// `pkgs.ripgrep`, and runfiles-relative under the Bazel `rust_test`, which sets it to
 /// `$(rootpath //bazel/rg:rg_tree)/rg/rg`. Either goes through [`resolve_runfile_value`]. The
-/// publish makes the core spawn the right binary whatever its cwd. A caller that gets `None`
-/// must `return` (a no-op pass), as with [`nvim_bin_or_skip`].
+/// publish makes the core spawn the right binary whatever its cwd. The variable is read once per
+/// binary, so a later change to it goes unseen. A caller that gets `None` must `return` (a no-op
+/// pass), as with [`nvim_bin_or_skip`], and the banner is printed on every skipping call.
 #[must_use]
 pub fn rg_bin_or_skip() -> Option<PathBuf> {
-    if let Ok(raw) = std::env::var("WOLF_RG_BIN") {
-        let trimmed = raw.trim();
-        if !trimmed.is_empty() {
-            if let Some(bin) = resolve_runfile_value(trimmed) {
-                std::env::set_var("WOLF_RG_BIN", &bin);
-                return Some(bin);
-            }
-        }
+    if let Some(bin) = RG_BIN.get_or_init(resolve_and_publish_rg_bin) {
+        return Some(bin.clone());
     }
     eprintln!(
         "\n========================================================================\n\

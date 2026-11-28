@@ -29,7 +29,7 @@ mod common;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use common::{ch, ctrl, key, poll_until, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
+use common::{ch, ctrl, ex_command, key, poll_until, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
 use wolf_core::{FocusDir, InputEvent, Key, LayoutIntent, Snapshot, SplitOrientation, WolfCore};
 
 /// The outer/global grid id. Window content lives on grids `>= 2`; grid 1 is
@@ -74,15 +74,6 @@ fn drain_until_intent(core: &WolfCore, timeout: Duration, desc: &str) -> Vec<Lay
 fn ctrl_w_then(core: &WolfCore, c: char) {
     core.send_input(ctrl(Key::Char('w')));
     core.send_input(ch(c));
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time (the `cnoreabbrev` path).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    for c in cmd.chars() {
-        core.send_input(ch(c));
-    }
-    core.send_input(key(Key::Enter));
 }
 
 /// Waits until a single editor window grid (`>= 2`) exists and returns the

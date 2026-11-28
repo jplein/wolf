@@ -32,7 +32,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::{
-    active_window, interactive_sh, key, open_session, poll_until, run_line, send_ex, settle_for,
+    active_window, ex_command, interactive_sh, key, open_session, poll_until, run_line, settle_for,
     start_core_at, start_core_recording, term_key, terminal_windows, wait_for_text, FlushWaiter,
 };
 use wolf_core::{
@@ -141,7 +141,7 @@ impl ToastSeen {
 /// Echoes `marker` in Neovim, waits for the toast to show it, then watches it for
 /// [`CONTROL_SETTLE`] and fails if anything but the case's own input took it down.
 fn show_toast(core: &WolfCore, waiter: &FlushWaiter, marker: &str) {
-    send_ex(core, &format!("echo \"{marker}\""));
+    ex_command(core, &format!("echo \"{marker}\""));
     poll_until(
         waiter,
         &format!("premise: the :echo to show {marker:?} in Snapshot.toast"),
@@ -416,7 +416,7 @@ fn a_confirm_prompt_survives_terminal_input_and_the_drawer_toggle() {
     let (core, waiter) = start_core();
     let id = open_shell(&core, &waiter);
 
-    send_ex(&core, CONFIRM_CALL);
+    ex_command(&core, CONFIRM_CALL);
     poll_until(
         &waiter,
         "premise: the confirm() dialog to show as a prompt toast (kind `confirm`)",
@@ -452,7 +452,7 @@ fn a_confirm_prompt_survives_terminal_input_and_the_drawer_toggle() {
 fn a_dismissal_by_terminal_input_wakes_the_front_end_and_none_without_a_toast() {
     const MARKER: &str = "wake toast xray";
     let (core, waiter, wakes) = start_core_recording(fresh_canonical_cwd());
-    send_ex(&core, "set updatetime=600000");
+    ex_command(&core, "set updatetime=600000");
     let id = open_shell(&core, &waiter);
     settle_for(&waiter, QUIET_SETTLE);
     let right_press = mouse(TerminalMouseKind::Press, Some(MouseButton::Right));

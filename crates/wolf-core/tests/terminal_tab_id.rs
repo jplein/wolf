@@ -20,7 +20,7 @@ use std::sync::Once;
 use std::time::Duration;
 
 use common::{
-    frame_text, fresh_cwd, open_session, pin_default_shell, poll_until, run_line, send_ex,
+    ex_command, frame_text, fresh_cwd, open_session, pin_default_shell, poll_until, run_line,
     settle_for, sh_script, start_core_at, wait_for_text, FlushWaiter,
 };
 use wolf_core::{Liveness, TabId, TerminalId, TerminalTarget, WolfCore};
@@ -127,7 +127,7 @@ fn the_tab_id_survives_a_neovim_restart() {
     let tab = TabId::random();
     core.set_tab_id(tab);
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     poll_until(
         &waiter,
         "the core to report Neovim dead after its SIGKILL",

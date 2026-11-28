@@ -29,7 +29,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiBufferRow, FfiKeyEvent, FfiPreview};
+use common::{char_key, live_window_count, send_ex_command, wait_for_attach, wait_for_previews};
+use wolf_ffi::{wolf_ffi_start, FfiBufferRow};
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect
 /// (buffer creation, the ordered `switch_buffer` RPC, the winsaveview/winrestview
@@ -46,50 +47,6 @@ const RANKED_MAX: usize = 100;
 /// Line count for each generated temp buffer — comfortably larger than the 24-row
 /// grid so a `G` (jump to last line) forces a NONZERO topline.
 const LINE_COUNT: usize = 200;
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract). Same
-/// as `panes.rs` / `commands.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter, through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` must include
-/// the leading `:`. Copy of `panes.rs`'s `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
 
 /// Writes a temp buffer file of [`LINE_COUNT`] numbered lines under `dir`, named
 /// `name`, and returns its absolute path as a string.
@@ -319,41 +276,8 @@ fn buffer_picker_lists_switches_and_restores_view() {
     drop(tmp);
 }
 
-/// The lowest real WINDOW grid id (grid 1 is the outer/global grid; editor windows
-/// are `>= 2` under `ext_multigrid`). Mirrors `preview.rs`.
-const WINDOW_GRID_MIN: u64 = 2;
-
 /// The two-pane window count reached after a typed `:vsplit`.
 const TWO_PANES: usize = 2;
-
-/// The live editor WINDOW grids (grids `>= WINDOW_GRID_MIN` that are not hidden).
-/// Mirrors `preview.rs::live_window_count`.
-fn live_window_count(handle: &wolf_ffi::WolfCoreHandle) -> usize {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .count()
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the attached active frame reports a
-/// non-empty grid (`cols > 0`), the sibling tests' attach handshake.
-fn wait_for_attach(handle: &wolf_ffi::WolfCoreHandle) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
-}
 
 /// Blocks until exactly `n` live editor window grids exist, then asserts it.
 /// Mirrors `preview.rs`.
@@ -368,24 +292,6 @@ fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str
         sleep(POLL_INTERVAL);
     }
     assert_eq!(count, n, "there should be {n} live window grids ({desc})");
-}
-
-/// Blocks until `predicate(&previews)` holds on a fresh `previews()` snapshot,
-/// returning that snapshot. Panics with `desc` on timeout. Mirrors `preview.rs`.
-fn wait_for_previews(
-    handle: &wolf_ffi::WolfCoreHandle,
-    desc: &str,
-    predicate: impl Fn(&[FfiPreview]) -> bool,
-) -> Vec<FfiPreview> {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let previews = handle.previews();
-        if predicate(&previews) {
-            return previews;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for previews() ({desc})");
 }
 
 /// The number of ranked rows whose `display()` ends with `suffix`.

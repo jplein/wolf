@@ -28,6 +28,7 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::{char_key, deescape, send_ex_command};
 use wolf_ffi::{wolf_ffi_start, FfiColor, FfiKeyEvent, WolfCoreHandle};
 
 /// Generous overall timeout for nvim `--embed` startup plus each cmdline / pum /
@@ -39,10 +40,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
 /// The Esc key (aborts the command line).
 const KIND_ESC: u8 = 2;
 /// The Tab key (triggers cmdline completion).
@@ -71,20 +68,6 @@ const LIST_CMD_KIND: &str = "list_cmd";
 /// `ErrorMsg` highlight — so its resolved fg differs from an unstyled echo.
 const BOGUS_EX_COMMAND: &str = "Zzzboguscommand";
 
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
 /// Builds a modifier-less `FfiKeyEvent` for a non-character key `kind`.
 fn plain_key(kind: u8) -> FfiKeyEvent {
     FfiKeyEvent {
@@ -105,19 +88,6 @@ fn type_str(handle: &WolfCoreHandle, s: &str) {
     for c in s.chars() {
         handle.send_key(char_key(c));
     }
-}
-
-/// Types `cmd` as an Ex command and presses Enter. `cmd` must include the leading
-/// `:`. Mirrors `panes.rs`.
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    type_str(handle, cmd);
-    handle.send_key(plain_key(KIND_ENTER));
-}
-
-/// Strips backslash escapes from a completion word so a space-containing filename
-/// compares the same whether Neovim reports it raw or shell-escaped.
-fn deescape(s: &str) -> String {
-    s.chars().filter(|&c| c != '\\').collect()
 }
 
 /// The flattened toast content: each line's chunk texts concatenated, lines joined

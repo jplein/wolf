@@ -44,7 +44,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
+use common::{live_windows, send_ex_command};
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each pane-layout
 /// change (split/resize/focus/close) to settle. Mirrors the sibling tests'
@@ -54,12 +55,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for a pane-layout change to surface. Mirrors the
 /// sibling tests' `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
 
 // -- Layout-intent discriminants (mirror `mod intent_kind`) -------------------
 /// `FfiLayoutIntent::kind()` for a window SPLIT.
@@ -80,58 +75,6 @@ const OUTER_GRID: u64 = 1;
 const RESIZE_COLS: u16 = 40;
 /// New-pane resize height.
 const RESIZE_ROWS: u16 = 20;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter: each char goes through the
-/// same `send_key`/`FfiKeyEvent` path the generated Swift glue uses, then a final
-/// `<CR>` executes it. `cmd` must include the leading `:` (a printable char), e.g.
-/// `":vsplit"`. The Ex-command path emits the same layout intent as the `<C-w>`
-/// chords but is more deterministic headless.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden. `windows()` returns ALL windows (the
-/// Swift side filters), so this test applies the same filter the pane container
-/// uses to count live panes.
-fn live_windows(handle: &wolf_ffi::WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
 
 #[test]
 fn panes_split_resize_focus_close() {

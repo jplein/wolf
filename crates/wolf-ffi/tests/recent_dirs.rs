@@ -19,10 +19,8 @@
 //! Neovim starts in the folder, puts the launch cwd, which no `chdir` recorded, at rank 0.
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
-//! project testing policy. It is modeled on `tests/file_actions.rs` (chdir +
-//! poll-`cwd()`) and `tests/state.rs` (staging `WOLF_STATE_DIR` to a tempdir
-//! BEFORE start), reusing `tests/common/mod.rs` and the same "poll `read_frame()`
-//! until attached" pattern.
+//! project testing policy. It stages `WOLF_STATE_DIR` to a tempdir BEFORE start,
+//! reuses `tests/common/mod.rs`, and polls `read_frame()` until attached.
 //!
 //! The `//crates/wolf-ffi:recent_dirs` `rust_test` target runs this file under
 //! Bazel.
@@ -38,8 +36,7 @@
 //! The whole flow lives in ONE `#[test]` because it mutates the process-global
 //! `WOLF_STATE_DIR` env var (the `state_dir()` determinism hook, where the store
 //! opens `wolf.sqlite` once at core start): with a single test in this
-//! binary there is nothing to race, so no env lock is needed (the precedent is
-//! `tests/state.rs`).
+//! binary there is nothing to race, so no env lock is needed.
 
 mod common;
 
@@ -59,7 +56,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Canonicalizes a path string, falling back to the raw path when it cannot be
 /// resolved on disk. Robust to macOS `/var` -> `/private/var` symlinking, exactly
-/// like the canonicalize-compare idiom in `file_actions.rs` / `state.rs`.
+/// like the canonicalize-compare idiom in `file_actions.rs`.
 fn canonicalize(path: &str) -> PathBuf {
     Path::new(path)
         .canonicalize()

@@ -32,6 +32,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::live_windows;
 use wolf_ffi::{
     wolf_ffi_app_state_add_tab, wolf_ffi_app_state_add_window, wolf_ffi_app_state_begin,
     wolf_ffi_app_state_commit, wolf_ffi_app_state_commit_root, wolf_ffi_app_state_flush,
@@ -45,8 +46,6 @@ const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for an effect to surface.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid).
-const WINDOW_GRID_MIN: u64 = 2;
 /// Live editor windows at startup, before the rebuild.
 const ONE_WINDOW: usize = 1;
 
@@ -74,17 +73,6 @@ const TERMINAL_DIR_NAME: &str = "term-dir";
 
 /// The saved geometry of the one window each commit submits (the rebuild never reads it).
 const WIN_FRAME: (f64, f64, f64, f64) = (100.0, 200.0, 800.0, 600.0);
-
-/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden. Copy of `panes.rs`'s `live_windows`.
-fn live_windows(handle: &WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
 
 /// Polls `pred` until it returns `true` or [`SETTLE_TIMEOUT`] elapses; panics with `desc` on
 /// timeout.

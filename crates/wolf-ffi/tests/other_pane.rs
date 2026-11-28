@@ -38,7 +38,11 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiBufferRow, FfiKeyEvent, FfiPreview};
+use common::{
+    live_window_count, live_windows, seed_markdown_cwd, send_ex_command, start_attached,
+    wait_for_active_win, wait_for_current_file, wait_for_markdown_active, wait_for_previews,
+};
+use wolf_ffi::{FfiBufferRow, FfiPreview};
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect
 /// (filetype detection, the split+bind, the out-of-band `wolf_preview` /
@@ -52,10 +56,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// Generous, so a late out-of-band Split intent cannot sneak past the NEGATIVE
 /// assertion. Mirrors `preview.rs`'s `NEGATIVE_SETTLE`.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(1500);
-
-/// The lowest real WINDOW grid id (grid 1 is the outer/global grid; editor windows
-/// are `>= 2` under `ext_multigrid`). Mirrors `preview.rs`.
-const WINDOW_GRID_MIN: u64 = 2;
 
 /// The single-pane window count (the gate no-op cases must stay here).
 const ONE_PANE: usize = 1;
@@ -74,12 +74,6 @@ const RANKED_MAX: usize = 100;
 /// `terminal_target::SPLIT_VERTICAL`: show a session in a vertical split of the window.
 const TARGET_SPLIT_VERTICAL: u8 = 2;
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 // -- Layout-intent discriminants (mirror `panes.rs` / `mod intent_kind`) -------
 /// `FfiLayoutIntent::kind()` for a window SPLIT.
 const INTENT_KIND_SPLIT: u8 = 0;
@@ -90,95 +84,6 @@ const ORIENTATION_VERTICAL: u8 = 1;
 /// `mod intent_kind`): the `wolf_toggle_terminal` open path names the drawer
 /// window through this intent.
 const INTENT_KIND_DRAWER_OPEN: u8 = 2;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false. Same as the sibling tests.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter, through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` must include
-/// the leading `:`. Copy of the siblings' `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The live editor WINDOW grids `(grid, win)` (grids `>= WINDOW_GRID_MIN` that are
-/// not hidden). Mirrors `panes.rs::live_windows`.
-fn live_windows(handle: &wolf_ffi::WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
-
-/// The number of live editor window grids. Mirrors `preview.rs`.
-fn live_window_count(handle: &wolf_ffi::WolfCoreHandle) -> usize {
-    live_windows(handle).len()
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the attached active frame reports a
-/// non-empty grid (`cols > 0`), the sibling tests' attach handshake.
-fn wait_for_attach(handle: &wolf_ffi::WolfCoreHandle) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
-}
-
-/// Blocks until `handle.is_markdown_active()` equals `target`, then asserts it.
-fn wait_for_markdown_active(handle: &wolf_ffi::WolfCoreHandle, target: bool, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = handle.is_markdown_active();
-    while Instant::now() < deadline {
-        got = handle.is_markdown_active();
-        if got == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        got, target,
-        "is_markdown_active() should be {target} ({desc})"
-    );
-}
 
 /// Blocks until `handle.is_preview_active()` equals `target`, then asserts it.
 fn wait_for_preview_active(handle: &wolf_ffi::WolfCoreHandle, target: bool, desc: &str) {
@@ -197,26 +102,6 @@ fn wait_for_preview_active(handle: &wolf_ffi::WolfCoreHandle, target: bool, desc
     );
 }
 
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the core's `current_file()` ends
-/// with `suffix` (a BASENAME match, robust to absolute-vs-cwd-relative display and
-/// to `/var`<->`/private/var` symlinking), deterministically confirming that file
-/// is the ACTIVE buffer. Copy of `preview.rs`'s helper.
-fn wait_for_current_file(handle: &wolf_ffi::WolfCoreHandle, suffix: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if current.ends_with(suffix) {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!(
-        "timed out after {FLUSH_TIMEOUT:?} waiting for current_file() to end with \
-         {suffix} (got {current})"
-    );
-}
-
 /// Blocks until exactly `n` live editor window grids exist, then asserts it.
 fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str) {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
@@ -229,22 +114,6 @@ fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str
         sleep(POLL_INTERVAL);
     }
     assert_eq!(count, n, "there should be {n} live window grids ({desc})");
-}
-
-/// Blocks until `handle.active_win()` equals `target`, then asserts it. Focus
-/// rides the async notification path, so a synchronous read right after a
-/// split+bind can be stale. Copy of `edit.rs`'s helper.
-fn wait_for_active_win(handle: &wolf_ffi::WolfCoreHandle, target: i64, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = handle.active_win();
-    while Instant::now() < deadline {
-        got = handle.active_win();
-        if got == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(got, target, "active_win() should be {target} ({desc})");
 }
 
 /// Blocks until `handle.active_win()` is nonzero, returning it.
@@ -260,28 +129,9 @@ fn wait_for_some_active_win(handle: &wolf_ffi::WolfCoreHandle) -> i64 {
     panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a nonzero active_win()");
 }
 
-/// Blocks until `predicate(&previews)` holds on a fresh `previews()` snapshot,
-/// returning that snapshot. Panics with `desc` on timeout. Same as `preview.rs`.
-fn wait_for_previews(
-    handle: &wolf_ffi::WolfCoreHandle,
-    desc: &str,
-    predicate: impl Fn(&[FfiPreview]) -> bool,
-) -> Vec<FfiPreview> {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let previews = handle.previews();
-        if predicate(&previews) {
-            return previews;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for previews() ({desc})");
-}
-
 /// Polls `drain_intents()` until a SPLIT intent appears, returning its
 /// `(orientation, from, win)` scalars. Draining accumulates across polls (each
-/// call empties the queue). Copy of `panes.rs`'s drain idiom. Panics with `desc`
-/// on timeout.
+/// call empties the queue). Panics with `desc` on timeout.
 fn poll_for_split_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> (u8, i64, i64) {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     let mut split: Option<(u8, i64, i64)> = None;
@@ -300,8 +150,8 @@ fn poll_for_split_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> (u8, 
 }
 
 /// Polls `drain_intents()` until a DRAWER_OPEN intent appears, returning its
-/// `win()` (the drawer window handle). Copy of `terminal.rs`'s drain idiom.
-/// Panics with `desc` on timeout.
+/// `win()` (the drawer window handle). Draining accumulates across polls. Panics
+/// with `desc` on timeout.
 fn poll_for_drawer_open_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> i64 {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     let mut drawer_win: Option<i64> = None;
@@ -370,33 +220,6 @@ fn assert_no_split_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) {
         }
         sleep(POLL_INTERVAL);
     }
-}
-
-/// Seeds a fresh temp cwd with a single real Markdown file `alpha.md`. Returns the
-/// live `TempDir` (kept alive until after `shutdown()`). Copy of `edit.rs`.
-fn seed_markdown_cwd() -> tempfile::TempDir {
-    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    std::fs::write(
-        tmp.path().join("alpha.md"),
-        "# Alpha Heading\n\nSome paragraph text.\n",
-    )
-    .expect("failed to write alpha.md");
-    tmp
-}
-
-/// Starts a core against `tmp` and blocks until attached. Argument order mirrors
-/// the sibling tests exactly: (init_lua, cwd, cols, rows). Copy of `edit.rs`.
-fn start_attached(tmp: &tempfile::TempDir) -> wolf_ffi::WolfCoreHandle {
-    let init_lua = common::init_lua_path();
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    wait_for_attach(&handle);
-    handle
 }
 
 /// Opens `alpha.md` as the deterministically-active buffer (the real-switch

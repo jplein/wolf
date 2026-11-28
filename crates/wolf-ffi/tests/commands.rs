@@ -38,8 +38,9 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::send_ex_command;
 use wolf_core::COMMAND_SPECS;
-use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_start, FfiKeyEvent};
+use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_start};
 
 /// Generous overall timeout for nvim `--embed` startup plus each command to
 /// surface on the drain queue. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
@@ -47,51 +48,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Poll cadence while waiting for a command to surface. Mirrors `panes.rs`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`). Same as `panes.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false. Same as
-/// `panes.rs`.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter, through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` must include
-/// the leading `:` (a printable char), e.g. `":WolfCloseWindow"`. Copy of
-/// `panes.rs`'s `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
 
 /// Polls `handle.drain_commands()` until a command drains, and returns the first one's
 /// `kind()`, or panics after [`FLUSH_TIMEOUT`]. Returning the first kind, rather than

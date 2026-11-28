@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{
-    frame_of, frame_text, poll_frame, poll_until, probe_values, run_line, send_ex, settle_for,
+    ex_command, frame_of, frame_text, poll_frame, poll_until, probe_values, run_line, settle_for,
     start_core_at, term_ctrl, term_key, terminal_windows, wait_for_text, FlushWaiter,
     FLUSH_TIMEOUT, POLL_INTERVAL,
 };
@@ -442,7 +442,7 @@ fn the_drawer_survives_a_restart_and_reopens() {
     run_line(&core, id, "echo before-$((1+8))");
     wait_for_text(&core, &waiter, id, "before-9");
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     poll_until(
         &waiter,
         "the core to report Neovim dead after its SIGKILL",

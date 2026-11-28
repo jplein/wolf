@@ -28,7 +28,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
+use common::send_ex_command;
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus applying the highlight
 /// and repainting the grid. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
@@ -37,12 +38,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for attach / the styled repaint. Mirrors the sibling
 /// tests' `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
 
 // -- Style-flag bit layout, copied verbatim from `src/lib.rs`'s `mod flag` (the
 // single source of truth the test asserts against — do not diverge). --
@@ -59,43 +54,6 @@ const EXPECTED_SPECIAL: u32 = 0x0000_FF00;
 
 /// The single known glyph the highlight is applied to.
 const MARKED_CHAR: &str = "X";
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter: each char goes through the same
-/// `send_key` / `FfiKeyEvent` path the generated Swift glue uses, then a final
-/// `<CR>` executes it. `cmd` must include the leading `:`. Mirrors `panes.rs`.
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
 
 #[test]
 fn attribute_highlight_flags_and_special_cross_ffi() {

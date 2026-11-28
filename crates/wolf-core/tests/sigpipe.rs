@@ -29,7 +29,7 @@
 
 mod common;
 
-use common::{ch, poll_until, send_ex};
+use common::{ch, ex_command, poll_until};
 use wolf_core::Liveness;
 
 /// A host with `SIGPIPE` at its default survives input sent after Neovim crashed, still reports
@@ -47,7 +47,7 @@ fn input_after_a_crash_does_not_kill_a_host_with_default_sigpipe() {
          and the crash below proves nothing"
     );
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     poll_until(
         &waiter,
         "liveness() to become Dead after Neovim's SIGKILL",

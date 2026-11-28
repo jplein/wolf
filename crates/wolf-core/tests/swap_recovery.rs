@@ -90,7 +90,8 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL, SWAP_NAME_MAX,
+    ch, ex_command, key, poll_until, self_sigkill, type_str, FlushWaiter, FLUSH_TIMEOUT,
+    POLL_INTERVAL, SWAP_NAME_MAX,
 };
 use wolf_core::{InputEvent, Key, Liveness, WolfCore};
 
@@ -143,19 +144,6 @@ struct SwapState {
     swapname: String,
     /// `&l:swapfile`: `"1"` or `"0"`.
     swapfile: String,
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time.
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
-
-/// SIGKILLs the captive nvim's own pid via the input pump (a crash: SIGKILL, NOT a
-/// clean `qa!`), so the swap owner dies WITHOUT cleaning up its swap file.
-fn self_sigkill(core: &WolfCore) {
-    ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
 }
 
 /// Inserts [`EDIT_MARKER`] at the buffer head (an in-memory edit differing from

@@ -29,8 +29,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, key, poll_until, probe_values, settle_for, type_str, FlushWaiter, FLUSH_TIMEOUT,
-    POLL_INTERVAL,
+    ch, ex_command, key, poll_until, probe_values, settle_for, type_str, FlushWaiter,
+    FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{
     CloseTabAnswer, Command, InputEvent, Key, Liveness, MenuGroup, UnsavedAnswer, WolfCore,
@@ -78,18 +78,6 @@ fn drain_until_command(core: &WolfCore, timeout: Duration, desc: &str) -> Vec<Co
         }
         std::thread::sleep(POLL_INTERVAL);
     }
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time — the exact mechanism
-/// `layout_intents.rs` uses to send `:vsplit`. Used here to drive both the
-/// `:Wolf<Pascal>` Ex-command face and the `:lua require('wolf').<snake>()` Lua
-/// face (both are just typed command-line input).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    for c in cmd.chars() {
-        core.send_input(ch(c));
-    }
-    core.send_input(key(Key::Enter));
 }
 
 /// Waits until a single editor window grid (`>= 2`) exists (the per-test

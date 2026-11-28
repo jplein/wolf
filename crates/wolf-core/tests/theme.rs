@@ -26,8 +26,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{ch, key, type_str, FlushWaiter, FLUSH_TIMEOUT};
-use wolf_core::{Key, Rgb, ThemeColors, ThemeGroup, WolfCore};
+use common::{ex_command, FlushWaiter, FLUSH_TIMEOUT};
+use wolf_core::{Rgb, ThemeColors, ThemeGroup, WolfCore};
 
 /// How long to poll for `Snapshot.theme` to reach an expected value before
 /// failing. The `wolf_theme` notification arrives independently of redraw
@@ -40,8 +40,7 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 
 /// How long to let the initial emit-once settle before asserting that a core
 /// with no Wolf groups defined reports an all-`None` theme. Generous so a late
-/// emit can't sneak a stale `Some(..)` past the assertion. Mirrors
-/// `current_file.rs`'s `UNNAMED_SETTLE`.
+/// emit can't sneak a stale `Some(..)` past the assertion.
 const STARTUP_SETTLE: Duration = Duration::from_secs(2);
 
 // -- The runtime-`:hi` fixture colors (test 2 / test 4) -----------------------
@@ -51,14 +50,6 @@ const CURSOR_FG: u32 = 0x0011_2233;
 const CURSOR_BG: u32 = 0x0044_5566;
 /// `WolfTitlebar guibg` used by the runtime-change tests (fg left unset).
 const TITLEBAR_BG: u32 = 0x000A_0B0C;
-
-/// Types `:{cmd}<CR>` as keystrokes: ':' enters command-line mode, `cmd` is
-/// typed literally, Enter executes it. `cmd` must NOT include the leading ':'.
-fn send_ex(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
 
 /// Polls `core.read_snapshot().theme` until `pred` holds, or panics after
 /// [`THEME_TIMEOUT`] with `desc` and the last observed value. Drains pending
@@ -102,9 +93,9 @@ fn expected_runtime_theme() -> ThemeColors {
 /// Defines the two Wolf groups via `:hi` and fires `ColorScheme` so the tracker
 /// re-reads them (plain `:hi` does not fire the autocmd — see module docs).
 fn define_runtime_groups(core: &WolfCore) {
-    send_ex(core, "hi WolfCursor guifg=#112233 guibg=#445566");
-    send_ex(core, "hi WolfTitlebar guibg=#0a0b0c");
-    send_ex(core, "doautocmd ColorScheme");
+    ex_command(core, "hi WolfCursor guifg=#112233 guibg=#445566");
+    ex_command(core, "hi WolfTitlebar guibg=#0a0b0c");
+    ex_command(core, "doautocmd ColorScheme");
 }
 
 /// A core started with the plain repo `init.lua` (no lighthouse, no Wolf groups
@@ -161,9 +152,9 @@ fn runtime_hi_change_updates_theme_on_colorscheme_autocmd() {
 fn linked_wolf_cursor_resolves_to_effective_attributes() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
-    send_ex(&core, "hi link WolfCursor Visual");
+    ex_command(&core, "hi link WolfCursor Visual");
     // Plain `:hi link` does not fire ColorScheme either — fire it explicitly.
-    send_ex(&core, "doautocmd ColorScheme");
+    ex_command(&core, "doautocmd ColorScheme");
 
     wait_for_theme(
         &core,
@@ -192,9 +183,9 @@ fn cleared_groups_fall_back_to_all_none() {
 
     // Act: clear both groups. `:hi clear <group>` does not fire ColorScheme, so
     // fire it explicitly (required by design — see module docs).
-    send_ex(&core, "hi clear WolfCursor");
-    send_ex(&core, "hi clear WolfTitlebar");
-    send_ex(&core, "doautocmd ColorScheme");
+    ex_command(&core, "hi clear WolfCursor");
+    ex_command(&core, "hi clear WolfTitlebar");
+    ex_command(&core, "doautocmd ColorScheme");
 
     // Assert: back to the all-None default.
     wait_for_theme(

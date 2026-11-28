@@ -25,8 +25,8 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use common::{ch, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
-use wolf_core::{InputEvent, Key, WolfCore, NO_NAME};
+use common::{ex_command, poll_until, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
+use wolf_core::{InputEvent, WolfCore, NO_NAME};
 
 /// Placeholder content for the temp markdown files opened by these tests.
 const DOC: &str = "# Pane Buffers\nbody\n";
@@ -37,7 +37,7 @@ const GLOBAL_GRID: u64 = 1;
 
 /// How long to let the initial `wolf_buffers` emit settle before asserting that an
 /// unnamed buffer reports `[No Name]`. Generous so a late emit can't sneak a false
-/// positive past the assertion (mirrors `current_file.rs`'s `UNNAMED_SETTLE`).
+/// positive past the assertion.
 const UNNAMED_SETTLE: Duration = Duration::from_secs(2);
 
 /// Starts a `WolfCore` rooted at an explicit `cwd` (so files opened inside it have
@@ -160,13 +160,6 @@ fn wait_for_win_handle(core: &WolfCore, waiter: &FlushWaiter, grid: u64) -> i64 
         .get(&grid)
         .map(|w| w.win)
         .expect("the grid must carry a window handle")
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time (mirrors `redraw_multigrid.rs`).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
 }
 
 /// The cwd-relative form `pane_status` should produce for `file`

@@ -168,6 +168,7 @@ mod file_open;
 mod fixture_guards;
 mod frame_stats;
 mod header_bar;
+mod ink;
 mod lighthouse;
 mod new_tab;
 mod open_folder;

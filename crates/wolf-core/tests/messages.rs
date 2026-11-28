@@ -19,7 +19,7 @@ mod common;
 use std::thread::sleep;
 use std::time::Duration;
 
-use common::{ch, key, poll_until, type_str};
+use common::{ch, ex_command, key, poll_until, type_str};
 use wolf_core::{Key, WolfCore};
 
 /// How long to let message activity settle before asserting a NEGATIVE property
@@ -38,14 +38,6 @@ const LIST_CMD_KIND: &str = "list_cmd";
 /// `ext_messages` (documented in `:help ui-messages`). `Toast::is_prompt()` keys
 /// on this kind to keep the toast from being dismissed by a passing input.
 const CONFIRM_KIND: &str = "confirm";
-
-/// Types `:{cmd}<CR>` as keystrokes: `:` enters command-line mode, `cmd` is typed
-/// literally, Enter executes it. `cmd` must NOT include the leading `:`.
-fn send_ex(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
 
 /// Flattens the current toast into one newline-joined string: each line is the
 /// concatenation of its chunk texts, and lines are joined with `\n`. Used for
@@ -69,7 +61,7 @@ fn multiline_echo_populates_toast_with_kind() {
 
     // A two-line nvim_echo with a `kind`: the Lua `\n` becomes a real newline that the fold splits
     // into two toast lines.
-    send_ex(
+    ex_command(
         &core,
         r#"lua vim.api.nvim_echo({{"line one\n"},{"line two"}}, false, { kind = "list_cmd" })"#,
     );
@@ -113,7 +105,7 @@ fn messages_command_populates_toast_from_history() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
     // `:echomsg` both shows the message AND records it in history.
-    send_ex(&core, &format!("echomsg \"{MARKER}\""));
+    ex_command(&core, &format!("echomsg \"{MARKER}\""));
     poll_until(
         &waiter,
         "the :echomsg to surface in the toast",
@@ -126,7 +118,7 @@ fn messages_command_populates_toast_from_history() {
 
     // Typing `:` is itself a dismissing key, so a match proves `:messages` (`msg_history_show`)
     // repopulated the toast from history rather than leaving the earlier echomsg up.
-    send_ex(&core, "messages");
+    ex_command(&core, "messages");
     poll_until(
         &waiter,
         "`:messages` to repopulate the toast from history",
@@ -154,7 +146,7 @@ fn toast_clears_on_next_input() {
 
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
-    send_ex(&core, &format!("echomsg \"{MARKER}\""));
+    ex_command(&core, &format!("echomsg \"{MARKER}\""));
     poll_until(
         &waiter,
         "the message to become visible before dismissing",
@@ -199,7 +191,7 @@ fn consecutive_messages_do_not_accumulate() {
 
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
-    send_ex(&core, &format!("echomsg \"{FIRST}\""));
+    ex_command(&core, &format!("echomsg \"{FIRST}\""));
     poll_until(
         &waiter,
         "the first message to become visible",
@@ -210,7 +202,7 @@ fn consecutive_messages_do_not_accumulate() {
         |&ok| ok,
     );
 
-    send_ex(&core, &format!("echomsg \"{SECOND}\""));
+    ex_command(&core, &format!("echomsg \"{SECOND}\""));
     poll_until(
         &waiter,
         "the toast to show the second message without the first",
@@ -252,7 +244,7 @@ fn confirm_prompt_is_not_dismissed_by_input() {
 
     // Drive a confirm() dialog: it surfaces as a `msg_show` kind "confirm" and
     // then blocks awaiting an answer key.
-    send_ex(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
+    ex_command(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
 
     poll_until(
         &waiter,
@@ -320,7 +312,7 @@ fn confirm_prompt_cleared_when_answered() {
 
     // confirm() surfaces as a `msg_show` of kind "confirm" and blocks for an answer; `&yes`/`&no`
     // define the accelerators `y`/`n`.
-    send_ex(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
+    ex_command(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
 
     poll_until(
         &waiter,
@@ -393,7 +385,7 @@ fn confirm_answer_then_message_does_not_resurrect_prompt() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
     // Drive and answer a confirm() dialog with the valid accelerator `y`.
-    send_ex(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
+    ex_command(&core, r#"call confirm("Really do it?", "&yes\n&no")"#);
     poll_until(
         &waiter,
         "the confirm() dialog to surface as a prompt toast (kind `confirm`)",
@@ -413,7 +405,7 @@ fn confirm_answer_then_message_does_not_resurrect_prompt() {
 
     // A fresh, unrelated message must supersede any stashed confirm, not
     // resurrect it.
-    send_ex(&core, &format!("echomsg \"{AFTER}\""));
+    ex_command(&core, &format!("echomsg \"{AFTER}\""));
     poll_until(
         &waiter,
         "the new message to surface without resurrecting the confirm prompt",
@@ -454,7 +446,7 @@ fn search_count_is_suppressed() {
         common::start_core_with_temp_md("alpha beta\nalpha beta\nalpha beta\n");
 
     // Ensure the search-count indicator is enabled (it rides `shortmess` flag S).
-    send_ex(&core, "set shortmess-=S");
+    ex_command(&core, "set shortmess-=S");
 
     // Run a search that has multiple matches: `/alpha<CR>`. If nvim emits a
     // search-count message it will carry kind `search_count`, which the fold drops.

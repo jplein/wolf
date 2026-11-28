@@ -42,7 +42,8 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_set_wake, wolf_ffi_start, FfiFrame, FfiKeyEvent};
+use common::char_key;
+use wolf_ffi::{wolf_ffi_set_wake, wolf_ffi_start, FfiFrame};
 
 /// Generous overall timeout for two nvim `--embed` startups plus each async
 /// effect (input redraw, wake) to settle. Mirrors the sibling tests'
@@ -58,10 +59,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// capture them (so an idle window B's late startup wake is not mistaken for a
 /// clobbered route). Ten poll intervals (~0.5s).
 const SETTLE: Duration = Duration::from_millis(500);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
 
 /// A distinctive marker typed into window A's buffer; unlikely to appear in an
 /// empty window B, so it proves the two snapshots are independent.
@@ -90,20 +87,6 @@ fn wake_count(token: u64) -> u32 {
         .as_ref()
         .and_then(|m| m.get(&token).copied())
         .unwrap_or(0)
-}
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false. Mirrors `state.rs::char_key`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
 }
 
 /// Types `text` into `handle` in insert mode: an `i` to enter insert, then each

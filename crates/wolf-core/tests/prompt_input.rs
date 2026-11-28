@@ -31,7 +31,7 @@ mod common;
 use std::path::Path;
 use std::time::Duration;
 
-use common::{ch, ctrl, key, poll_until, probe_values, send_ex, type_str, DiskConflict};
+use common::{ch, ctrl, ex_command, key, poll_until, probe_values, type_str, DiskConflict};
 use common::{CONFLICT_DISK, CONFLICT_EDIT, CONFLICT_ORIGINAL, FLUSH_TIMEOUT};
 use wolf_core::{InputEvent, Key, Snapshot, WolfCore};
 
@@ -374,7 +374,7 @@ fn typing_behind_a_busy_call_waits_for_it() {
         |row0| row0.contains("alpha line"),
     );
 
-    send_ex(&core, &format!("lua vim.uv.sleep({BUSY_SLEEP_MS})"));
+    ex_command(&core, &format!("lua vim.uv.sleep({BUSY_SLEEP_MS})"));
     std::thread::sleep(BUSY_STEP_GAP);
     core.send_input(InputEvent::Open { path: b.clone() });
     std::thread::sleep(BUSY_STEP_GAP);

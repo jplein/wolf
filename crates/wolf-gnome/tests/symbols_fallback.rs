@@ -44,6 +44,8 @@
 //! distance is printed and never asserted.
 
 mod common;
+#[path = "smoke_headless/ink.rs"]
+mod ink;
 
 use cairo::{Context, Format, ImageSurface};
 
@@ -59,6 +61,7 @@ use wolf_gnome::{paint, CellMetrics};
 use common::{
     open_session, sh_script, start_core_sized, wait_for_text, DEFAULT_COLS, DEFAULT_ROWS,
 };
+use ink::{channel_distance, ink_distance, ink_xor, Mask, Pixels, Rgb8, Window};
 
 // --- Families and code points ------------------------------------------------
 
@@ -138,9 +141,6 @@ const ORIGIN: f64 = 8.0;
 /// Surface margin to the right of and below the terminal rect.
 const MARGIN: f64 = 8.0;
 
-/// A pixel's `(r, g, b)`.
-type Rgb8 = (u8, u8, u8);
-
 fn rgb8(colour: Rgb) -> Rgb8 {
     (colour.r, colour.g, colour.b)
 }
@@ -215,21 +215,14 @@ impl Image {
             height,
         }
     }
+}
 
+impl Pixels for Image {
     /// The `(r, g, b)` at `(x, y)`; ARGB32 is `B, G, R, A` in memory on little-endian hosts.
-    fn pixel(&self, x: usize, y: usize) -> Rgb8 {
+    fn rgb(&self, x: usize, y: usize) -> Rgb8 {
         let i = y * self.stride + x * 4;
         (self.data[i + 2], self.data[i + 1], self.data[i])
     }
-}
-
-/// A half-open rectangle of surface pixels: `x0 <= x < x1`, `y0 <= y < y1`.
-#[derive(Clone, Copy, Debug)]
-struct Window {
-    x0: usize,
-    x1: usize,
-    y0: usize,
-    y1: usize,
 }
 
 /// `cells` cells from `(col, row)` on a grid whose origin is `origin`, inset one pixel.
@@ -255,103 +248,21 @@ fn window(
     window
 }
 
-/// Which pixels of a window are ink.
-struct Mask {
-    w: usize,
-    h: usize,
-    ink: Vec<bool>,
-}
-
-impl Mask {
-    /// `window` of `image`: a pixel is ink when its largest channel distance from the background is
-    /// more than half the background's largest channel distance from the foreground.
-    fn of(image: &Image, window: Window, colours: Colours) -> Self {
-        assert!(
-            window.x1 <= image.width && window.y1 <= image.height,
-            "premise: window {window:?} reaches outside the {}x{} image",
-            image.width,
-            image.height
-        );
-        let distance = |a: Rgb8, b: Rgb8| {
-            a.0.abs_diff(b.0)
-                .max(a.1.abs_diff(b.1))
-                .max(a.2.abs_diff(b.2))
-        };
-        let threshold = f64::from(distance(colours.fg, colours.bg)) / 2.0;
-        assert!(
-            threshold > 0.0,
-            "premise: the foreground and background are both {:?}, so no pixel can be ink",
-            colours.bg
-        );
-        let mut ink = Vec::new();
-        for y in window.y0..window.y1 {
-            for x in window.x0..window.x1 {
-                ink.push(f64::from(distance(image.pixel(x, y), colours.bg)) > threshold);
-            }
-        }
-        Self {
-            w: window.x1 - window.x0,
-            h: window.y1 - window.y0,
-            ink,
-        }
-    }
-
-    fn count(&self) -> usize {
-        self.ink.iter().filter(|&&ink| ink).count()
-    }
-
-    fn at(&self, x: usize, y: usize) -> bool {
-        self.ink[y * self.w + x]
-    }
-
-    /// Whether any pixel within one pixel of `(x, y)`, Chebyshev distance, is ink.
-    fn near(&self, x: usize, y: usize) -> bool {
-        (x.saturating_sub(1)..=(x + 1).min(self.w - 1))
-            .any(|nx| (y.saturating_sub(1)..=(y + 1).min(self.h - 1)).any(|ny| self.at(nx, ny)))
-    }
-}
-
-/// The ink of `a` with no ink of `b` within one pixel, plus the same the other way, over the ink
-/// of both: 0.0 for the same glyph in the same place, near 1.0 for glyphs that share no stroke.
-/// Two empty windows are 0.0, so every case also checks that its reference holds ink.
-fn ink_distance(a: &Mask, b: &Mask) -> f64 {
+/// [`Mask::of`] with the two premises the pixel cases rest on: `window` lies inside `image`, and
+/// the foreground differs from the background, without which no pixel can be ink.
+fn ink_mask(image: &Image, window: Window, colours: Colours) -> Mask {
     assert!(
-        a.w == b.w && a.h == b.h,
-        "two windows of different sizes compared"
+        window.x1 <= image.width && window.y1 <= image.height,
+        "premise: window {window:?} reaches outside the {}x{} image",
+        image.width,
+        image.height
     );
-    let stray = |p: &Mask, q: &Mask| {
-        (0..p.h)
-            .flat_map(|y| (0..p.w).map(move |x| (x, y)))
-            .filter(|&(x, y)| p.at(x, y) && !q.near(x, y))
-            .count()
-    };
-    let total = a.count() + b.count();
-    if total == 0 {
-        return 0.0;
-    }
-    (stray(a, b) + stray(b, a)) as f64 / total as f64
-}
-
-/// The pixels that are ink in exactly one of `a` and `b`, over the pixels that are ink in either:
-/// the measure for "differs". It has no tolerance, so a glyph drawn inside a solid one, as the hex
-/// box sits inside U+F07B, still counts as different where [`ink_distance`] reads them as near. It
-/// is never below [`ink_distance`] for the same pair. Two empty windows are 0.0.
-fn ink_xor(a: &Mask, b: &Mask) -> f64 {
     assert!(
-        a.w == b.w && a.h == b.h,
-        "two windows of different sizes compared"
+        f64::from(channel_distance(colours.fg, colours.bg)) / 2.0 > 0.0,
+        "premise: the foreground and background are both {:?}, so no pixel can be ink",
+        colours.bg
     );
-    let (one, either) = a
-        .ink
-        .iter()
-        .zip(&b.ink)
-        .fold((0usize, 0usize), |(one, either), (&p, &q)| {
-            (one + usize::from(p != q), either + usize::from(p || q))
-        });
-    if either == 0 {
-        return 0.0;
-    }
-    one as f64 / either as f64
+    Mask::of(image, window, colours.fg, colours.bg)
 }
 
 // --- Painting -------------------------------------------------------------------
@@ -685,7 +596,7 @@ fn the_grid_paints_nerd_glyphs_from_the_symbols_face() {
                     GRID_COLOURS,
                 );
                 let mask = |image: &Image, col: usize, cells: usize| {
-                    Mask::of(
+                    ink_mask(
                         image,
                         window(&metrics, (0.0, 0.0), col, 0, cells),
                         GRID_COLOURS,
@@ -854,7 +765,7 @@ fn a_configured_face_keeps_its_own_glyphs() {
         let metrics = probe_metrics(family, SMOKE_SIZE_PT, LINE_HEIGHT_PERCENT);
         let snap = row_snapshot(&[text, " ", " "], Face::Regular);
         let mask = |m: &CellMetrics| {
-            Mask::of(
+            ink_mask(
                 &paint_grid(&snap, m),
                 window(&metrics, (0.0, 0.0), 0, 0, 2),
                 GRID_COLOURS,
@@ -1049,7 +960,7 @@ fn a_terminal_pane_paints_nerd_glyphs_from_the_symbols_face() {
                 r.colours,
             );
             let mask = |image: &Image, col: usize| {
-                Mask::of(
+                ink_mask(
                     image,
                     window(&metrics, (ORIGIN, ORIGIN), col, usize::from(r.row), 2),
                     r.colours,

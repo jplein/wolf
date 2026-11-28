@@ -39,7 +39,8 @@ use std::collections::HashSet;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiHistoryEntry, FfiKeyEvent};
+use common::{send_ex_command, wait_for_attach, wait_for_current_file};
+use wolf_ffi::{wolf_ffi_start, FfiHistoryEntry};
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect
 /// (the `wolf_buffers` emit, the history fold) to settle. Mirrors the siblings.
@@ -56,84 +57,6 @@ const UNKNOWN_WIN: i64 = 987_654;
 
 /// A stack index far past any real history, for the out-of-range contract.
 const OUT_OF_RANGE_INDEX: u32 = 9_999;
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter).
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter. `cmd` must include the `:`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the attached active frame reports a
-/// non-empty grid (`cols > 0`), the sibling tests' attach handshake.
-fn wait_for_attach(handle: &wolf_ffi::WolfCoreHandle) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
-}
-
-/// Blocks until `current_file()` ends with `suffix` (a BASENAME match, robust to
-/// `/var` <-> `/private/var` symlinking), deterministically confirming that file is
-/// the ACTIVE buffer.
-fn wait_for_current_file(handle: &wolf_ffi::WolfCoreHandle, suffix: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if current.ends_with(suffix) {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!(
-        "timed out after {FLUSH_TIMEOUT:?} waiting for current_file() to end with \
-         {suffix} (got {current})"
-    );
-}
 
 /// The `display()` strings of `rows`, in row order (newest-first).
 fn displays(rows: &[FfiHistoryEntry]) -> Vec<String> {

@@ -65,7 +65,7 @@ fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
 }
 
 /// The window handles of the live editor grids, from `windows()`. Same filter as
-/// `tabpages.rs`'s `live_windows`.
+/// [`common::live_windows`].
 fn live_wins(handle: &WolfCoreHandle) -> Vec<i64> {
     handle
         .windows()

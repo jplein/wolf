@@ -20,8 +20,8 @@ mod common;
 
 use std::collections::HashSet;
 
-use common::{ch, ctrl, key, poll_until, type_str};
-use wolf_core::{Key, Snapshot, WolfCore};
+use common::{ch, ctrl, ex_command, key, poll_until, type_str};
+use wolf_core::{Key, Snapshot};
 
 /// The outer/global grid id. Per the multigrid model grid 1 always exists (nvim
 /// resizes it; cmdline/messages live there) but window content lives on grids
@@ -33,16 +33,6 @@ const GLOBAL_GRID: u64 = 1;
 /// global grid dims and a freshly-split window grid's dims.
 const RESIZE_GRID_COLS: u16 = 50;
 const RESIZE_GRID_ROWS: u16 = 15;
-
-/// Types an Ex command `:<cmd><CR>` one key at a time. init.lua's `cnoreabbrev`
-/// overrides route `:split`/`:close` through `wolf_do_split`/`wolf_do_close`,
-/// which still run the REAL nvim window ops, so they create/destroy windows +
-/// grids and emit win_pos/win_close.
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
 
 /// Collects the set of grid ids that currently have an associated window (i.e.
 /// the keys of `Snapshot.windows`). Order-independent by construction.

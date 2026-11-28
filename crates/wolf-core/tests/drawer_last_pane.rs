@@ -9,7 +9,7 @@
 //! (`specs/terminal-panes.md`, "The drawer"), so a close that counts Neovim's windows sees two
 //! where the tab has one pane. Every drawer case opens the drawer with `toggle_terminal`, then
 //! makes the editor window current with `focus_win`, as a front-end's focus move does. Ex
-//! commands are typed with `send_ex`, so `init.lua`'s whole-word abbreviations fire as they do
+//! commands are typed with `ex_command`, so `init.lua`'s whole-word abbreviations fire as they do
 //! for a user. The drawer runs the default shell, so every case pins `SHELL=/bin/sh` first
 //! ([`common::pin_default_shell`]).
 //!
@@ -43,7 +43,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, ctrl, key, poll_until, probe_values, send_ex, settle_for, start_core_at, term_ctrl,
+    ch, ctrl, ex_command, key, poll_until, probe_values, settle_for, start_core_at, term_ctrl,
     term_key, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{Command, InputEvent, Key, TerminalId, WolfCore};
@@ -108,7 +108,7 @@ impl Fixture {
 
     /// Edits `name` in the current window and returns its buffer number.
     fn edit(&self, name: &str) -> String {
-        send_ex(&self.core, &format!("e {name}"));
+        ex_command(&self.core, &format!("e {name}"));
         let values = self.probe(&["bufnr()".to_owned(), "expand('%:t')".to_owned()]);
         assert_eq!(
             values[1], name,
@@ -249,7 +249,7 @@ fn delete_beside_the_drawer(cmd: &str) -> (Fixture, String) {
     let (editor, first, second) = f.edit_both();
     let (drawer, id) = f.open_drawer_beside(editor);
 
-    send_ex(&f.core, cmd);
+    ex_command(&f.core, cmd);
     let values = f.probe(&[
         format!("win_id2win({editor}) > 0"),
         format!("winbufnr({editor})"),
@@ -313,7 +313,7 @@ fn bd_of_the_only_listed_buffer_beside_the_drawer_shows_a_new_empty_buffer() {
     let editor: i64 = editor.parse().expect("win_getid() is a window id");
     let (drawer, _id) = f.open_drawer_beside(editor);
 
-    send_ex(&f.core, "bd");
+    ex_command(&f.core, "bd");
     let shown = format!("winbufnr({editor})");
     let values = f.probe(&[
         format!("win_id2win({editor}) > 0"),
@@ -468,7 +468,7 @@ fn bd_after_jumps(beside: bool) -> JumpPick {
          so the index moves back more than once; the list reads {jumps:?}"
     );
 
-    send_ex(&f.core, "bd");
+    ex_command(&f.core, "bd");
     let values = f.probe(&[
         format!("win_id2win({editor}) > 0"),
         "win_getid()".to_owned(),
@@ -531,7 +531,7 @@ fn bd_on_two_windows_of_one_buffer_beside_the_drawer_keeps_one() {
     );
     let (drawer, _id) = f.open_drawer_beside(right);
 
-    send_ex(&f.core, "bd");
+    ex_command(&f.core, "bd");
     let not_drawer = "{_, w -> !getwinvar(w.winid, 'wolf_drawer', 0)}";
     let values = f.probe(&[
         format!("len(filter(getwininfo(), {not_drawer}))"),
@@ -569,7 +569,7 @@ fn bd_without_the_drawer_keeps_the_window_on_the_previous_file() {
     let f = Fixture::start();
     let (editor, first, second) = f.edit_both();
 
-    send_ex(&f.core, "bd");
+    ex_command(&f.core, "bd");
     let values = f.probe(&[
         "win_getid()".to_owned(),
         format!("winbufnr({editor})"),
@@ -601,7 +601,7 @@ fn bd_of_a_hidden_buffer_by_number_deletes_that_buffer() {
     let f = Fixture::start();
     let (editor, first, second) = f.edit_both();
 
-    send_ex(&f.core, &format!("bd {first}"));
+    ex_command(&f.core, &format!("bd {first}"));
     let values = f.probe(&[
         format!("buflisted({first})"),
         "win_getid()".to_owned(),
@@ -626,7 +626,7 @@ fn bd_of_a_modified_buffer_beside_the_drawer_is_refused_with_e89() {
     f.modify();
     let (drawer, _id) = f.open_drawer_beside(editor);
 
-    send_ex(&f.core, "bd");
+    ex_command(&f.core, "bd");
     poll_until(
         &f.waiter,
         "the toast to show E89 after `:bd` of a modified buffer beside the drawer; none means \
@@ -716,7 +716,7 @@ fn q_beside_the_drawer_closes_the_tab() {
         name: "`:q`",
         modify: false,
         writes: false,
-        send: |core| send_ex(core, "q"),
+        send: |core| ex_command(core, "q"),
     });
 }
 
@@ -727,7 +727,7 @@ fn wq_beside_the_drawer_writes_and_closes_the_tab() {
         name: "`:wq`",
         modify: true,
         writes: true,
-        send: |core| send_ex(core, "wq"),
+        send: |core| ex_command(core, "wq"),
     });
 }
 
@@ -738,7 +738,7 @@ fn x_beside_the_drawer_writes_and_closes_the_tab() {
         name: "`:x`",
         modify: true,
         writes: true,
-        send: |core| send_ex(core, "x"),
+        send: |core| ex_command(core, "x"),
     });
 }
 
@@ -799,7 +799,7 @@ fn close_refused_beside_the_drawer(name: &str, send: impl Fn(&WolfCore)) {
 /// C13: a typed `:close` on the last pane beside the drawer is refused.
 #[test]
 fn close_beside_the_drawer_is_refused() {
-    close_refused_beside_the_drawer("`:close`", |core| send_ex(core, "close"));
+    close_refused_beside_the_drawer("`:close`", |core| ex_command(core, "close"));
 }
 
 /// C14: normal-mode `<C-w>c` on the last pane beside the drawer is refused.
@@ -889,7 +889,7 @@ fn close_pane_on_the_drawer_closes_only_the_drawer() {
 fn ctrl_w_c_on_a_lone_terminal_pane_beside_the_drawer_is_refused() {
     let f = Fixture::start();
     let pane = f.current_win();
-    send_ex(&f.core, "terminal");
+    ex_command(&f.core, "terminal");
     let session = poll_until(
         &f.waiter,
         "a typed `:terminal` to bind a session in the only window (premise)",
@@ -926,7 +926,7 @@ fn ctrl_w_c_on_a_lone_terminal_pane_beside_the_drawer_is_refused() {
 fn close_pane_on_a_lone_terminal_pane_beside_the_drawer_closes_the_tab() {
     let f = Fixture::start();
     let pane = f.current_win();
-    send_ex(&f.core, "terminal");
+    ex_command(&f.core, "terminal");
     let session = poll_until(
         &f.waiter,
         "a typed `:terminal` to bind a session in the only window (premise)",

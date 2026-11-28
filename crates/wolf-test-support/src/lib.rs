@@ -4,13 +4,15 @@
 //! The tests drive a real, hermetic Neovim process (no mocks). This crate resolves the pinned
 //! nvim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the process a
 //! throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, waits on the wake channel, and opens and
-//! reads terminal sessions.
+//! reads terminal sessions. It also holds the re-exec harness of the state-isolation guards,
+//! which re-run a test binary under a scratch `HOME`.
 //!
 //! Each consumer re-exports what its tests use through its own `tests/common/mod.rs`, and keeps
 //! its crate-specific helpers there. It is a dev-dependency only, never a normal dependency of a
 //! shipped crate.
 
 mod core_config;
+mod reexec;
 mod resolve;
 mod terminal;
 mod wake;
@@ -18,6 +20,10 @@ mod wake;
 use std::time::Duration;
 
 pub use core_config::{config, config_in, fresh_cwd, hermetic_state_dir, unique_temp_dir};
+pub use reexec::{
+    assert_child_passed, list_tree, plant_home, planted_home_or_return, run_child, ScratchDir,
+    PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,
+};
 pub use resolve::{
     init_lua_path, nvim_bin_or_skip, require_nvim_bin, resolve_runfile_value, resolve_test_runfile,
     rg_bin_or_skip,
@@ -42,3 +48,11 @@ pub const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Gap between two tries of a polling helper, such as [`poll_frame`].
 pub const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// Strips backslash escapes from a completion word, so a space-containing filename compares the
+/// same whether Neovim reports it raw (`File A.md`) or shell-escaped (`File\ A.md`). Which form a
+/// popupmenu item carries depends on the environment, so assertions normalize first.
+#[must_use]
+pub fn deescape(s: &str) -> String {
+    s.chars().filter(|&c| c != '\\').collect()
+}

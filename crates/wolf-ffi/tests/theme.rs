@@ -44,7 +44,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
+use common::send_ex_command;
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each theme change to
 /// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
@@ -59,12 +60,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// is not read mid-startup.
 const BASELINE_SETTLE: Duration = Duration::from_millis(500);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
 // -- The themed fixture colors (0x00RRGGBB packing, like default_fg/bg) --------
 /// `WolfCursor guifg=#000000` — the themed cursor GLYPH color.
 const CURSOR_GLYPH: u32 = 0x0000_0000;
@@ -74,44 +69,6 @@ const CURSOR_FILL: u32 = 0x0000_9FCE;
 const TITLEBAR_FG: u32 = 0x00F1_F1F1;
 /// `WolfTitlebar guibg=#101010`.
 const TITLEBAR_BG: u32 = 0x0010_1010;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter: each char goes through the
-/// same `send_key` / `FfiKeyEvent` path the generated Swift glue uses, then a
-/// final `<CR>` executes it. `cmd` must include the leading `:`. Mirrors
-/// `panes.rs`.
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
 
 #[test]
 fn theme_titlebar_and_cursor_follow_wolf_groups() {

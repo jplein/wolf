@@ -22,7 +22,7 @@ use wolf_core::{Key, RecentDirs, WolfCore};
 
 /// The cwd record rides the async `wolf_cwd` notification through `apply_cwd`, so
 /// the recorded row trails the visible redraw flush slightly. Poll rather than
-/// guess a sleep. Mirrors `state_save.rs`'s poll budget.
+/// guess a sleep.
 const RECENT_POLL_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for the recent-dirs MRU to reflect a `:cd`.
 const RECENT_POLL_INTERVAL: Duration = Duration::from_millis(50);
@@ -128,7 +128,7 @@ fn wait_for_recent_top(core: &WolfCore, state_dir: &Path, want: &Path) {
 }
 
 /// Compares two paths by their canonical form when resolvable, else raw
-/// equality. Mirrors `state_save.rs::paths_equal`.
+/// equality.
 fn paths_equal(a: &Path, b: &Path) -> bool {
     match (fs::canonicalize(a), fs::canonicalize(b)) {
         (Ok(ca), Ok(cb)) => ca == cb,
@@ -137,8 +137,7 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
 }
 
 /// Creates a fresh temp dir to serve as a core `cwd`, returning both the guard
-/// (kept alive by the caller) and the CANONICAL path. Mirrors
-/// `state_save.rs::temp_cwd`: temp dirs can sit behind symlinks (macOS
+/// (kept alive by the caller) and the CANONICAL path. Temp dirs can sit behind symlinks (macOS
 /// `/tmp -> /private/tmp`) and nvim reports resolved paths, so comparing against
 /// an already-canonical cwd keeps the assertions stable.
 fn temp_cwd() -> (tempfile::TempDir, PathBuf) {

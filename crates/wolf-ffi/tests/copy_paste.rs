@@ -25,6 +25,7 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::char_key;
 use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
 
 /// Generous overall timeout for nvim `--embed` startup plus each observable change
@@ -36,8 +37,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
 /// The Escape key (leaves insert / visual mode).
 const KIND_ESC: u8 = 2;
 
@@ -47,20 +46,6 @@ const SELECT_WORD: &str = "WOLF";
 
 /// A single distinctive glyph pasted into the buffer; it must surface in the grid.
 const PASTE_GLYPH: char = 'Z';
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`). Same as `close_pane.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
 
 /// Builds an Escape `FfiKeyEvent` (kind=Esc), all modifiers false.
 fn esc_key() -> FfiKeyEvent {
@@ -95,7 +80,7 @@ fn frame_text(handle: &wolf_ffi::WolfCoreHandle) -> String {
 }
 
 /// Polls `pred` until it returns true or [`FLUSH_TIMEOUT`] elapses; returns the
-/// last observed value. Copy of the poll pattern used across the ffi suite.
+/// last observed value.
 fn poll_until(mut pred: impl FnMut() -> bool) -> bool {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     let mut ok = pred();

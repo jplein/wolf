@@ -2,6 +2,7 @@
 //! Symbols Nerd Font Mono, in an editor pane and in a terminal pane, while ASCII still paints from
 //! the configured face.
 
+use super::ink::{channel_distance, ink_distance, ink_xor, Mask, Pixels, Window};
 use super::*;
 
 use cairo::{Content, RecordingSurface};
@@ -31,12 +32,12 @@ const SY_TERMINAL_ROW: usize = 0;
 /// The line's code points, as the readback reports `str2list(getline(2))`.
 const SY_LINE_CODE_POINTS: &str = "77 32 32 61563 32 32 57504 32 32 62465 32 32";
 
-/// The largest [`sy_distance`] that counts as a match in a capture.
+/// The largest [`ink_distance`] that counts as a match in a capture.
 const SY_MATCH_MAX: f64 = 0.10;
-/// The smallest [`sy_xor`] that counts as a difference in a capture.
+/// The smallest [`ink_xor`] that counts as a difference in a capture.
 const SY_DIFFER_MIN: f64 = 0.25;
-/// How many times farther, by [`sy_xor`], a capture must be from every other reference than it is,
-/// by [`sy_distance`], from its own.
+/// How many times farther, by [`ink_xor`], a capture must be from every other reference than it is,
+/// by [`ink_distance`], from its own.
 const SY_MIN_RATIO: f64 = 2.0;
 
 /// The cell [`cell_metrics_for_smoke`] must give, as `paint_golden.rs` measured it. Literals.
@@ -155,21 +156,12 @@ fn sy_grid_origin() -> (f64, f64) {
     )
 }
 
-/// A half-open rectangle of pixels in one image's own coordinates.
-#[derive(Clone, Copy, Debug)]
-struct SyWindow {
-    x0: usize,
-    x1: usize,
-    y0: usize,
-    y1: usize,
-}
-
 /// `cells` cells from `(col, row)` of a grid whose origin is at `origin`, inset one pixel.
-fn sy_window(origin: (f64, f64), col: usize, row: usize, cells: usize) -> SyWindow {
+fn sy_window(origin: (f64, f64), col: usize, row: usize, cells: usize) -> Window {
     let cell = cell_metrics_for_smoke();
     let left = origin.0 + col as f64 * cell.cell_w;
     let top = origin.1 + row as f64 * cell.cell_h;
-    SyWindow {
+    Window {
         x0: pixel_index(left.ceil() + 1.0, "a window's left edge"),
         x1: pixel_index(
             (left + cells as f64 * cell.cell_w).floor() - 1.0,
@@ -180,12 +172,7 @@ fn sy_window(origin: (f64, f64), col: usize, row: usize, cells: usize) -> SyWind
     }
 }
 
-/// Anything whose pixels can be read: a capture, or a reference painted here.
-trait SyPixels {
-    fn rgb(&self, x: usize, y: usize) -> Rgb8;
-}
-
-impl SyPixels for Capture {
+impl Pixels for Capture {
     fn rgb(&self, x: usize, y: usize) -> Rgb8 {
         self.pixel(x, y)
     }
@@ -197,92 +184,11 @@ struct SyImage {
     stride: usize,
 }
 
-impl SyPixels for SyImage {
+impl Pixels for SyImage {
     fn rgb(&self, x: usize, y: usize) -> Rgb8 {
         let i = y * self.stride + x * 4;
         (self.data[i + 2], self.data[i + 1], self.data[i])
     }
-}
-
-/// Which pixels of a window are ink.
-struct SyMask {
-    w: usize,
-    h: usize,
-    ink: Vec<bool>,
-}
-
-fn sy_channel_distance(a: Rgb8, b: Rgb8) -> u8 {
-    a.0.abs_diff(b.0)
-        .max(a.1.abs_diff(b.1))
-        .max(a.2.abs_diff(b.2))
-}
-
-impl SyMask {
-    /// A pixel is ink when its largest channel distance from `bg` is more than half `fg`'s.
-    fn of(image: &dyn SyPixels, window: SyWindow, fg: Rgb8, bg: Rgb8) -> Self {
-        let threshold = f64::from(sy_channel_distance(fg, bg)) / 2.0;
-        let mut ink = Vec::new();
-        for y in window.y0..window.y1 {
-            for x in window.x0..window.x1 {
-                ink.push(f64::from(sy_channel_distance(image.rgb(x, y), bg)) > threshold);
-            }
-        }
-        Self {
-            w: window.x1 - window.x0,
-            h: window.y1 - window.y0,
-            ink,
-        }
-    }
-
-    fn count(&self) -> usize {
-        self.ink.iter().filter(|&&ink| ink).count()
-    }
-
-    fn at(&self, x: usize, y: usize) -> bool {
-        self.ink[y * self.w + x]
-    }
-
-    fn near(&self, x: usize, y: usize) -> bool {
-        (x.saturating_sub(1)..=(x + 1).min(self.w - 1))
-            .any(|nx| (y.saturating_sub(1)..=(y + 1).min(self.h - 1)).any(|ny| self.at(nx, ny)))
-    }
-}
-
-/// The ink of `a` with no ink of `b` within one pixel (Chebyshev), plus the same the other way,
-/// over the ink of both: the measure for matches, which `tests/symbols_fallback.rs` uses too.
-fn sy_distance(a: &SyMask, b: &SyMask) -> f64 {
-    let stray = |p: &SyMask, q: &SyMask| {
-        (0..p.h)
-            .flat_map(|y| (0..p.w).map(move |x| (x, y)))
-            .filter(|&(x, y)| p.at(x, y) && !q.near(x, y))
-            .count()
-    };
-    let total = a.count() + b.count();
-    if total == 0 {
-        return 0.0;
-    }
-    (stray(a, b) + stray(b, a)) as f64 / total as f64
-}
-
-/// The pixels that are ink in exactly one of `a` and `b`, over the pixels that are ink in either:
-/// the measure for differences, as `ink_xor` in `tests/symbols_fallback.rs`. It has no tolerance,
-/// so a hex box drawn inside a solid glyph still counts as different.
-fn sy_xor(a: &SyMask, b: &SyMask) -> f64 {
-    assert!(
-        a.w == b.w && a.h == b.h,
-        "two windows of different sizes compared"
-    );
-    let (one, either) = a
-        .ink
-        .iter()
-        .zip(&b.ink)
-        .fold((0usize, 0usize), |(one, either), (&p, &q)| {
-            (one + usize::from(p != q), either + usize::from(p || q))
-        });
-    if either == 0 {
-        return 0.0;
-    }
-    one as f64 / either as f64
 }
 
 /// How a reference is rasterized, matching the surface the capture's pane painted on.
@@ -449,10 +355,10 @@ fn sy_assert_capture(
     let fg = (m_cell.y0..m_cell.y1)
         .flat_map(|y| (m_cell.x0..m_cell.x1).map(move |x| (x, y)))
         .map(|(x, y)| capture.pixel(x, y))
-        .max_by_key(|&p| sy_channel_distance(p, bg))
+        .max_by_key(|&p| channel_distance(p, bg))
         .expect("a non-empty M cell");
     assert!(
-        sy_channel_distance(fg, bg) >= 64,
+        channel_distance(fg, bg) >= 64,
         "{smoke}: precondition: in the {label} capture the M cell's farthest pixel {fg:?} is \
          within 64 of the background {bg:?}, so the line is not on grid row {row} where the \
          derived geometry puts it, or nothing painted it. PNG kept at {}.",
@@ -460,10 +366,9 @@ fn sy_assert_capture(
     );
 
     let refs = sy_references(kind, origin, row, fg, bg);
-    let mask_capture = |col: usize| SyMask::of(&capture, sy_window(origin, col, row, 2), fg, bg);
-    let mask_ref = |image: &SyImage, col: usize| {
-        SyMask::of(image, sy_window(refs.origin, col, row, 2), fg, bg)
-    };
+    let mask_capture = |col: usize| Mask::of(&capture, sy_window(origin, col, row, 2), fg, bg);
+    let mask_ref =
+        |image: &SyImage, col: usize| Mask::of(image, sy_window(refs.origin, col, row, 2), fg, bg);
 
     let cases = [
         SyCase {
@@ -509,7 +414,7 @@ fn sy_assert_capture(
     {
         let got = mask_capture(*col);
         let own_mask = mask_ref(own, *col);
-        let d_own = sy_distance(&got, &own_mask);
+        let d_own = ink_distance(&got, &own_mask);
         table.push_str(&format!("{name:<7} capture~own {d_own:.3}"));
         assert!(
             own_mask.count() > 0,
@@ -517,15 +422,15 @@ fn sy_assert_capture(
              it.\n{table}"
         );
         if *col == SY_POWERLINE_COL {
-            let d_fc = sy_distance(&got, &mask_ref(&refs.configured, *col));
+            let d_fc = ink_distance(&got, &mask_ref(&refs.configured, *col));
             table.push_str(&format!(
                 "  capture~DejaVu Sans Mono alone {d_fc:.3} (printed only)"
             ));
         }
         for (other_name, other) in others {
             let other_mask = mask_ref(other, *col);
-            let d_other = sy_xor(&got, &other_mask);
-            let premise = sy_xor(&own_mask, &other_mask);
+            let d_other = ink_xor(&got, &other_mask);
+            let premise = ink_xor(&own_mask, &other_mask);
             table.push_str(&format!(
                 "  capture^{other_name} {d_other:.3} (own^{other_name} {premise:.3})"
             ));
@@ -587,8 +492,8 @@ fn sy_assert_capture(
 /// | 6 | each icon matches symbols direct and differs from the hex box | discriminator | C6a, for U+F401 |
 /// | 7 | U+F401 differs from DejaVu Sans Mono alone | discriminator | C6a: `family_list` returns `configured.to_owned()` |
 ///
-/// A match is [`sy_distance`] at most [`SY_MATCH_MAX`]; a difference is [`sy_xor`] at least
-/// [`SY_DIFFER_MIN`] and at least [`SY_MIN_RATIO`] times the capture's [`sy_distance`] to the
+/// A match is [`ink_distance`] at most [`SY_MATCH_MAX`]; a difference is [`ink_xor`] at least
+/// [`SY_DIFFER_MIN`] and at least [`SY_MIN_RATIO`] times the capture's [`ink_distance`] to the
 /// matching reference. The one-pixel tolerance keeps a match robust to anti-aliasing, but it would
 /// read a hex box drawn inside a solid glyph as nearly the same, so a difference is exact. U+E0A0's
 /// distance to DejaVu Sans Mono alone is printed only.

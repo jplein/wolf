@@ -64,7 +64,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use common::{ch, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL};
+use common::{
+    ch, ex_command, key, poll_until, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+};
 use wolf_core::{InputEvent, Key, MenuRow, Snapshot, WolfCore};
 
 /// Placeholder content for the temp markdown files opened by these tests.
@@ -290,13 +292,6 @@ fn win_handles(core: &WolfCore) -> HashSet<i64> {
         .collect()
 }
 
-/// Types an Ex command `:<cmd><CR>` one key at a time.
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
-
 /// Seeds `cwd` with `a.md` / `b.md` / `c.md`.
 fn seed_three_markdown_files(cwd: &Path) {
     for name in ["a.md", "b.md", "c.md"] {
@@ -362,7 +357,7 @@ fn poll_cursor_line(core: &WolfCore, waiter: &FlushWaiter, grid: u64, line: u64)
 /// focused window's buffer MODIFIED but never written to disk.
 ///
 /// The trailing `<Esc>` matters: every caller sends further Ex commands through
-/// [`ex_command`], which needs the cmdline, not an insert-mode `:`.
+/// [`common::ex_command`], which needs the cmdline, not an insert-mode `:`.
 fn type_into_buffer(core: &WolfCore, text: &str) {
     core.send_input(ch('i'));
     type_str(core, text);

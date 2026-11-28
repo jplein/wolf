@@ -33,8 +33,8 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{
-    active_window, interactive_sh, open_session, poll_frame, poll_until, probe_values, run_line,
-    send_ex, settle_for, start_core_at, start_core_with_temp_md, wait_for_text, win_terminal,
+    active_window, ex_command, interactive_sh, open_session, poll_frame, poll_until, probe_values,
+    run_line, settle_for, start_core_at, start_core_with_temp_md, wait_for_text, win_terminal,
     FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{LayoutIntent, SplitOrientation, TerminalId, TerminalTarget, WolfCore};
@@ -429,8 +429,8 @@ fn open_split_left_puts_the_file_in_a_new_leftmost_window() {
     std::fs::write(&file, "split left target\n").expect("failed to write the target file");
     let probe = cwd.join("split-left-probe.txt");
 
-    send_ex(&core, "vsplit");
-    send_ex(&core, "wincmd l");
+    ex_command(&core, "vsplit");
+    ex_command(&core, "wincmd l");
     let before = probe_values(
         &core,
         &[

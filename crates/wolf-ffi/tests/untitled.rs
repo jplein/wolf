@@ -49,7 +49,8 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent};
+use common::{send_ex_command, wait_for_attach, wait_for_current_file, wait_for_markdown_active};
+use wolf_ffi::wolf_ffi_start;
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect (the
 /// naming notification round-trip) to settle. Mirrors the sibling tests.
@@ -67,49 +68,6 @@ const UNTITLED_3: &str = "Untitled 3.md";
 /// The name that must NEVER be generated (index 1 is un-numbered).
 const UNTITLED_1_NUMBERED: &str = "Untitled 1.md";
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false. Same as the sibling tests.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter, through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` must include
-/// the leading `:`. Copy of the siblings' `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
 /// Starts a real nvim-backed core rooted at `cwd`, mirroring the sibling tests'
 /// argument order exactly: (init_lua, cwd, cols, rows).
 fn start_core(cwd: &Path) -> wolf_ffi::WolfCoreHandle {
@@ -121,60 +79,6 @@ fn start_core(cwd: &Path) -> wolf_ffi::WolfCoreHandle {
         common::DEFAULT_ROWS,
     )
     .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)")
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the attached active frame reports a
-/// non-empty grid (`cols > 0`), the sibling tests' attach handshake.
-fn wait_for_attach(handle: &wolf_ffi::WolfCoreHandle) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the core's `current_file()` ends with
-/// `suffix` (a BASENAME match, robust to absolute-vs-cwd-relative display and to
-/// `/var`<->`/private/var` symlinking). Panics with `suffix` on timeout. Mirrors
-/// `preview.rs::wait_for_current_file`.
-fn wait_for_current_file(handle: &wolf_ffi::WolfCoreHandle, suffix: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if current.ends_with(suffix) {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!(
-        "timed out after {FLUSH_TIMEOUT:?} waiting for current_file() to end with \
-         {suffix:?} (got {current:?})"
-    );
-}
-
-/// Blocks until `handle.is_markdown_active()` is true, then asserts it. Mirrors
-/// `preview.rs::wait_for_markdown_active` (specialized to the true case).
-fn wait_for_markdown_active(handle: &wolf_ffi::WolfCoreHandle, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = handle.is_markdown_active();
-    while Instant::now() < deadline {
-        got = handle.is_markdown_active();
-        if got {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(got, "is_markdown_active() should be true ({desc})");
 }
 
 /// Blocks until `handle.cwd()` canonicalizes to `target`, then asserts it. Mirrors
@@ -230,7 +134,7 @@ fn startup_names_untitled_markdown_no_auto_write() {
 
     // The startup buffer is named Untitled.md and is markdown-typed.
     wait_for_current_file(&handle, UNTITLED_1);
-    wait_for_markdown_active(&handle, "startup anonymous Untitled.md buffer");
+    wait_for_markdown_active(&handle, true, "startup anonymous Untitled.md buffer");
 
     // ...but naming did NOT write the file to disk.
     assert!(
@@ -293,7 +197,11 @@ fn on_disk_collision_skips_to_untitled_2() {
 
     // The on-disk Untitled.md is a collision, so the anonymous buffer is Untitled 2.md.
     wait_for_current_file(&handle, UNTITLED_2);
-    wait_for_markdown_active(&handle, "startup Untitled 2.md buffer (disk collision)");
+    wait_for_markdown_active(
+        &handle,
+        true,
+        "startup Untitled 2.md buffer (disk collision)",
+    );
 
     handle.shutdown();
     drop(tmp);

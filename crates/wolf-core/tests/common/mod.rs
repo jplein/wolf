@@ -8,8 +8,9 @@
 //! resolves, because these test bodies handle no skip.
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
-//! `.md` files and the `start_core_with_*` starters, the input constructors, [`send_ex`] and
-//! [`probe_values`], and the terminal extras built on the shared session helpers.
+//! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
+//! [`self_sigkill`] and [`probe_values`], and the terminal extras built on the shared session
+//! helpers.
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
@@ -23,10 +24,11 @@ use wolf_core::{
 };
 
 pub use wolf_test_support::{
-    config, config_in, frame_of, frame_text, fresh_cwd, hermetic_state_dir, init_lua_path,
-    open_session, pin_default_shell, poll_frame, recording_wake_channel, require_nvim_bin,
-    resolve_test_runfile, rg_bin_or_skip, sh_script, start_core_sized, wait_for_text, wake_channel,
-    FlushWaiter, WakeLog, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
+    config, config_in, deescape, frame_of, frame_text, fresh_cwd, hermetic_state_dir,
+    init_lua_path, open_session, pin_default_shell, poll_frame, recording_wake_channel,
+    require_nvim_bin, resolve_test_runfile, rg_bin_or_skip, sh_script, start_core_sized,
+    wait_for_text, wake_channel, FlushWaiter, WakeLog, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
+    POLL_INTERVAL,
 };
 
 /// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, and returns
@@ -285,7 +287,7 @@ pub fn start_core_with_disk_conflict() -> DiskConflict {
         .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
-    send_ex(&core, "set updatetime=600000");
+    ex_command(&core, "set updatetime=600000");
 
     core.send_input(InputEvent::Open { path: file.clone() });
     let original = CONFLICT_ORIGINAL.trim_end();
@@ -360,16 +362,32 @@ pub fn type_str(core: &WolfCore, s: &str) {
 
 // --- Ex-command + file-probe observation channel ---------------------------
 
-/// Types `:{cmd}<CR>` as keystrokes: `:` enters command-line mode, `cmd` is
-/// typed literally, Enter executes it. `cmd` must NOT include the leading `:`.
+/// Types `:{cmd}<CR>` through the input pump: `:` enters command-line mode, `cmd` is typed
+/// literally, Enter executes it. `cmd` must not include the leading `:`.
 ///
-/// Promoted from the identical local helper in `messages.rs` (`swap_recovery.rs`
-/// carries the same shape as `ex_command`), so probe-driven tests share one
-/// definition.
-pub fn send_ex(core: &WolfCore, cmd: &str) {
+/// A command typed through it goes through `runtime/nvim/init.lua`'s whole-word abbreviations,
+/// as a user's would. So `:q`, `:wq`, `:qa!` and the rest of the quit families are Wolf's quits
+/// (`:WolfQuit`, `:WolfQuitAll!` …), not Vim's: they close a pane or notify `wolf_command`
+/// `close_tab`, and Neovim keeps running. `:split`, `:vsplit`, `:close`, `:terminal`, `:bd` and
+/// `:cq` are Wolf's too.
+///
+/// A command that must reach Vim's own, a real quit among them, is typed as
+/// `lua vim.cmd('qa!')`: the abbreviations match only a whole command line, and `vim.cmd` takes
+/// none. See runtime/nvim/README.md#decisions
+pub fn ex_command(core: &WolfCore, cmd: &str) {
     core.send_input(ch(':'));
     type_str(core, cmd);
     core.send_input(key(Key::Enter));
+}
+
+/// SIGKILLs the captive nvim's own pid through [`ex_command`]: a crash. nvim deletes none of
+/// its swap files, and the supervisor marks the core `Dead`.
+///
+/// nvim dies inside its own `:lua` command, so what the snapshot's command line shows afterwards
+/// is not pinned: a dying nvim's last frames may never land.
+/// See notes/wolf-core-decisions.md#threading-and-locking
+pub fn self_sigkill(core: &WolfCore) {
+    ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
 }
 
 /// Gap between polls of the probe file [`probe_values`] waits on.
@@ -379,7 +397,7 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// one per expression, in order.
 ///
 /// The observation channel is a file probe: core exposes no eval RPC, so this
-/// types `:call writefile([<exprs>], '<probe>')` through the input pump and
+/// types `:call writefile([<exprs>], '<probe>')` through [`ex_command`] and
 /// polls `probe` until it holds exactly one line per expression (50 ms cadence,
 /// [`FLUSH_TIMEOUT`] budget). Because the writefile command is queued BEHIND any
 /// keys the caller sent earlier, the values observe nvim's state AFTER those
@@ -390,7 +408,8 @@ const PROBE_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// a double-quoted `luaeval("…")` may carry single quotes inside). `probe` is
 /// single-quoted, so its path must not contain a single quote (temp paths do
 /// not). A timeout means the command never wrote the file — usually because one
-/// expression raised — and the panic names the exact command.
+/// expression raised — and the panic names the exact command, and the active window and
+/// its `win_buffers` entry as the snapshot holds them then.
 pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String> {
     // A stale probe from an earlier call at the same path would satisfy the poll
     // with old values; remove it first so only THIS command's write can.
@@ -400,7 +419,7 @@ pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String
         exprs.join(", "),
         probe.display()
     );
-    send_ex(core, &cmd);
+    ex_command(core, &cmd);
 
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     loop {
@@ -412,10 +431,19 @@ pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String
             }
         }
         if Instant::now() >= deadline {
+            let (active, buffer) = {
+                let snap = core.read_snapshot();
+                let active = snap.active_win;
+                (
+                    active,
+                    active.and_then(|w| snap.win_buffers.get(&w).cloned()),
+                )
+            };
             panic!(
                 "timed out after {FLUSH_TIMEOUT:?} waiting for nvim to write the probe file {} \
                  (command `:{cmd}`) — a timeout usually means one of the probed expressions \
-                 raised, so writefile never ran",
+                 raised, so writefile never ran. At the timeout the active window was {active:?}, \
+                 showing {buffer:?}",
                 probe.display()
             );
         }

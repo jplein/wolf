@@ -151,7 +151,7 @@ fn comma_state_dir_swap_and_spellfile_escaped() {
     type_str(&core, "WOLFEDIT ");
     core.send_input(key(Key::Esc));
     waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
-    common::send_ex(&core, "preserve");
+    common::ex_command(&core, "preserve");
 
     let swap_dir = wolf_core::state::swap_dir_for(&cwd)
         .expect("swap_dir_for should resolve under the comma'd WOLF_STATE_DIR");

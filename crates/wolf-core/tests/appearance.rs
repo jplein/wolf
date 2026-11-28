@@ -35,8 +35,8 @@ mod common;
 
 use std::time::{Duration, Instant};
 
-use common::{ch, key, type_str, FlushWaiter, FLUSH_TIMEOUT};
-use wolf_core::{Key, Rgb, WolfCore};
+use common::{ex_command, FlushWaiter, FLUSH_TIMEOUT};
+use wolf_core::{Rgb, WolfCore};
 
 /// How long to poll for `Snapshot.theme` to reach an expected value before
 /// failing. The `wolf_theme` notification arrives independently of redraw flushes
@@ -51,15 +51,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(25);
 const LIGHT_MARKER_BG: u32 = 0x0011_FF11;
 /// `WolfCursor guibg` marker written when the live `&background` is `dark`.
 const DARK_MARKER_BG: u32 = 0x00FF_1111;
-
-/// Types `:{cmd}<CR>` as keystrokes: ':' enters command-line mode, `cmd` is typed
-/// literally, Enter executes it. `cmd` must NOT include the leading ':'. Copied
-/// from `theme.rs` (the two test files observe nvim the same way).
-fn send_ex(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
-}
 
 /// Polls `core.read_snapshot().theme.cursor.bg` until it equals `Some(want)`, or
 /// panics after [`THEME_TIMEOUT`]. Drains pending wakes each iteration so the wake
@@ -91,14 +82,14 @@ fn wait_for_cursor_bg(core: &WolfCore, waiter: &FlushWaiter, want: u32, desc: &s
 fn assert_background_is(core: &WolfCore, waiter: &FlushWaiter, want_light: bool) {
     // `:execute` runs legacy Vimscript, so the `?:` ternary picks the marker from the live
     // `&background`: this is the load-bearing read of the option.
-    send_ex(
+    ex_command(
         core,
         "execute 'hi WolfCursor guibg=' .. \
          (&background ==# 'light' ? '#11ff11' : '#ff1111')",
     );
     // A plain `:hi`/`:execute hi` does not fire ColorScheme, so fire it explicitly
     // to make the tracker re-emit `wolf_theme` (see module docs / `theme.rs`).
-    send_ex(core, "doautocmd ColorScheme");
+    ex_command(core, "doautocmd ColorScheme");
 
     let (want, desc) = if want_light {
         (LIGHT_MARKER_BG, "&background to be light")

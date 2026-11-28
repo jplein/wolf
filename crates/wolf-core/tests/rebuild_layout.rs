@@ -493,7 +493,7 @@ fn rebuild_reports_every_leaf_window_on_return() {
         })
         .collect();
 
-    common::send_ex(
+    common::ex_command(
         &core,
         &format!(
             "lua vim.api.nvim_create_autocmd('WinLeave', {{ once = true, callback = function() \

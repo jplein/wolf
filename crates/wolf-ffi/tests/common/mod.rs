@@ -3,25 +3,254 @@
 //! These tests drive a real, hermetic Neovim process (no mocks). The helpers the wolf-core and
 //! wolf-gnome tests share live in the `wolf_test_support` crate and are re-exported here. Where
 //! the wolf-core suite panics when it finds no nvim, the wolf-ffi suite loudly skips:
-//! [`nvim_bin_or_skip`] returns `None` only on a host with neither the Bazel-staged
-//! `//bazel/nvim:nvim_tree` nor a `WOLF_NVIM_BIN`, and every test in the suite then returns as
-//! a no-op pass. It is also the state-dir funnel, so every test calls it before
+//! [`nvim_bin_or_skip`] returns `None` only when neither an absolute, existing `WOLF_NVIM_BIN`
+//! nor the Bazel-staged tree (`WOLF_TEST_NVIM_DIR` → `//bazel/nvim:nvim_tree`) resolves, and
+//! every test in the suite then returns as a no-op pass. A relative or missing `WOLF_NVIM_BIN`
+//! falls through to the staged tree. It is also the state-dir funnel, so every test calls it before
 //! `wolf_ffi_start`.
 //!
-//! The helpers defined below are wolf-ffi's own: the vendored-tree resolvers, which read their
-//! variables through `wolf_test_support::resolve_test_runfile`, [`copy_dir_recursive`], and
-//! [`Lighthouse`], the oracle that reads expected colours from the pinned `lighthouse.lua`.
+//! The helpers defined below are wolf-ffi's own: the key constructors [`char_key`] and
+//! [`enter_key`], [`send_ex_command`], the window readers [`live_windows`] and
+//! [`live_window_count`], the waits ([`wait_for_attach`], [`wait_for_current_file`],
+//! [`wait_for_markdown_active`], [`wait_for_active_win`], [`wait_for_previews`]) and
+//! [`focus_markdown_source`], the starters [`seed_markdown_cwd`] and [`start_attached`], the
+//! vendored-tree resolvers, which read their variables through
+//! `wolf_test_support::resolve_test_runfile`, [`copy_dir_recursive`], and [`Lighthouse`], the
+//! oracle that reads expected colours from the pinned `lighthouse.lua`.
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
 use std::path::{Path, PathBuf};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
-use wolf_test_support::resolve_test_runfile;
+use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, FfiPreview, WolfCoreHandle};
+use wolf_test_support::{resolve_test_runfile, FLUSH_TIMEOUT, POLL_INTERVAL};
 
 pub use wolf_test_support::{
-    fresh_cwd, init_lua_path, nvim_bin_or_skip, pin_default_shell, rg_bin_or_skip, DEFAULT_COLS,
-    DEFAULT_ROWS,
+    assert_child_passed, deescape, fresh_cwd, init_lua_path, list_tree, nvim_bin_or_skip,
+    pin_default_shell, plant_home, planted_home_or_return, rg_bin_or_skip, run_child, ScratchDir,
+    DEFAULT_COLS, DEFAULT_ROWS, PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,
 };
+
+// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
+/// A printable character (`ch` carries the Unicode scalar).
+pub const KIND_CHAR: u8 = 0;
+/// The Enter / Return key (executes the typed Ex command).
+pub const KIND_ENTER: u8 = 1;
+
+/// The lowest real WINDOW grid id (grid 1 is the outer/global grid; editor windows
+/// are `>= 2` under `ext_multigrid`).
+pub const WINDOW_GRID_MIN: u64 = 2;
+
+/// A short settle between window-cycling `:wincmd w` attempts, long enough for the
+/// `WinEnter`/`BufEnter` autocmd to re-emit `wolf_current_file` (so
+/// `is_markdown_active()` reflects the newly-focused window).
+pub const CYCLE_SETTLE: Duration = Duration::from_millis(150);
+
+/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
+/// false.
+pub fn char_key(c: char) -> FfiKeyEvent {
+    FfiKeyEvent {
+        kind: KIND_CHAR,
+        ch: c as u32,
+        fnum: 0,
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    }
+}
+
+/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
+pub fn enter_key() -> FfiKeyEvent {
+    FfiKeyEvent {
+        kind: KIND_ENTER,
+        ch: 0,
+        fnum: 0,
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    }
+}
+
+/// Types `cmd` as an Ex command and presses Enter, through the same
+/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` includes
+/// the leading `:`, e.g. `":vsplit"`.
+///
+/// A command typed through it goes through `runtime/nvim/init.lua`'s whole-word
+/// abbreviations, as a user's would, so `:q` and `:qa!` are Wolf's quits, which close a
+/// pane or notify `close_tab` and leave Neovim running, not Vim's.
+/// See runtime/nvim/README.md#decisions
+pub fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
+    for c in cmd.chars() {
+        handle.send_key(char_key(c));
+    }
+    handle.send_key(enter_key());
+}
+
+/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
+/// [`WINDOW_GRID_MIN`] that are not hidden. `windows()` returns ALL windows (the
+/// Swift side filters), so this applies the same filter the pane container
+/// uses to count live panes.
+pub fn live_windows(handle: &WolfCoreHandle) -> Vec<(u64, i64)> {
+    handle
+        .windows()
+        .iter()
+        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
+        .map(|w| (w.grid(), w.win()))
+        .collect()
+}
+
+/// How many [`live_windows`] there are.
+pub fn live_window_count(handle: &WolfCoreHandle) -> usize {
+    handle
+        .windows()
+        .iter()
+        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
+        .count()
+}
+
+/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the attached active frame reports a
+/// non-empty grid (`cols > 0`), the attach handshake.
+pub fn wait_for_attach(handle: &WolfCoreHandle) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let mut frame = handle.read_frame();
+    while Instant::now() < deadline {
+        frame = handle.read_frame();
+        if frame.cols() > 0 {
+            break;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert!(
+        frame.cols() > 0,
+        "core should attach and report a non-empty active frame (cols, got {})",
+        frame.cols()
+    );
+}
+
+/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the core's `current_file()` ends
+/// with `suffix` (a BASENAME match, robust to absolute-vs-cwd-relative display and
+/// to `/var`↔`/private/var` symlinking), deterministically confirming that file is
+/// the ACTIVE buffer. Unlike `is_markdown_active` — which stays true across a
+/// markdown→markdown `:e` and so cannot witness the switch — this only flips once
+/// the `wolf_current_file` notification for the new buffer has landed. Panics with
+/// `suffix` on timeout.
+pub fn wait_for_current_file(handle: &WolfCoreHandle, suffix: &str) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let mut current = handle.current_file();
+    while Instant::now() < deadline {
+        current = handle.current_file();
+        if current.ends_with(suffix) {
+            return;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    panic!(
+        "timed out after {FLUSH_TIMEOUT:?} waiting for current_file() to end with \
+         {suffix} (got {current})"
+    );
+}
+
+/// Blocks until `handle.is_markdown_active()` equals `target`, then asserts it.
+pub fn wait_for_markdown_active(handle: &WolfCoreHandle, target: bool, desc: &str) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let mut got = handle.is_markdown_active();
+    while Instant::now() < deadline {
+        got = handle.is_markdown_active();
+        if got == target {
+            return;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert_eq!(
+        got, target,
+        "is_markdown_active() should be {target} ({desc})"
+    );
+}
+
+/// Blocks until `handle.active_win()` equals `target`, then asserts it. Focus and
+/// window identity ride the async notification path, so a synchronous read right
+/// after a typed `:vsplit` or an in-place bind can be stale.
+pub fn wait_for_active_win(handle: &WolfCoreHandle, target: i64, desc: &str) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let mut got = handle.active_win();
+    while Instant::now() < deadline {
+        got = handle.active_win();
+        if got == target {
+            return;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    assert_eq!(got, target, "active_win() should be {target} ({desc})");
+}
+
+/// Blocks until `predicate(&previews)` holds on a fresh `previews()` snapshot,
+/// returning that snapshot. Panics with `desc` on timeout.
+pub fn wait_for_previews(
+    handle: &WolfCoreHandle,
+    desc: &str,
+    predicate: impl Fn(&[FfiPreview]) -> bool,
+) -> Vec<FfiPreview> {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    while Instant::now() < deadline {
+        let previews = handle.previews();
+        if predicate(&previews) {
+            return previews;
+        }
+        sleep(POLL_INTERVAL);
+    }
+    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for previews() ({desc})");
+}
+
+/// Cycles editor windows with `:wincmd w` until the active window reports a
+/// markdown buffer (`is_markdown_active()`), so a subsequent edit lands on the
+/// SOURCE pane rather than the (non-markdown) preview scratch pane. With exactly
+/// two panes this needs at most one cycle.
+pub fn focus_markdown_source(handle: &WolfCoreHandle) {
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    loop {
+        if handle.is_markdown_active() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out cycling windows to focus the markdown source pane"
+        );
+        send_ex_command(handle, ":wincmd w");
+        sleep(CYCLE_SETTLE);
+    }
+}
+
+/// Seeds a fresh temp cwd with a single real Markdown file `alpha.md`. Returns the
+/// live `TempDir` (kept alive until after `shutdown()`) so it outlives the core as
+/// nvim's working dir + search root.
+pub fn seed_markdown_cwd() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(
+        tmp.path().join("alpha.md"),
+        "# Alpha Heading\n\nSome paragraph text.\n",
+    )
+    .expect("failed to write alpha.md");
+    tmp
+}
+
+/// Starts a core against `tmp` and blocks until attached. Argument order mirrors
+/// `wolf_ffi_start`'s: (init_lua, cwd, cols, rows).
+pub fn start_attached(tmp: &tempfile::TempDir) -> WolfCoreHandle {
+    let init_lua = init_lua_path();
+    let handle = wolf_ffi_start(
+        init_lua.to_string_lossy().into_owned(),
+        tmp.path().to_string_lossy().into_owned(),
+        DEFAULT_COLS,
+        DEFAULT_ROWS,
+    )
+    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    wait_for_attach(&handle);
+    handle
+}
 
 /// Resolves the vendored orlando plugin tree from `WOLF_TEST_ORLANDO_DIR`, whose
 /// inner content is `orlando/` (i.e. `<dir>/orlando/plugin/orlando.lua`). BOTH

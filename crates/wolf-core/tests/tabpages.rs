@@ -46,8 +46,8 @@ mod common;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use common::{ch, key, poll_until, type_str, FlushWaiter};
-use wolf_core::{InputEvent, Key, Snapshot, WolfCore};
+use common::{ex_command, poll_until, FlushWaiter};
+use wolf_core::{InputEvent, Snapshot, WolfCore};
 
 /// The outer/global grid id (never carries window content; always present).
 const GLOBAL_GRID: u64 = 1;
@@ -150,14 +150,6 @@ fn win_buffer_tail(snap: &Snapshot, win: i64) -> Option<String> {
         .and_then(|p| p.file_name())
         .and_then(|f| f.to_str())
         .map(str::to_owned)
-}
-
-/// Types an Ex command `:<cmd><CR>` one key at a time. Used here for `:vsplit` and
-/// `:tcd <path>` (NOT a `:tab*` command — those are locked out).
-fn ex_command(core: &WolfCore, cmd: &str) {
-    core.send_input(ch(':'));
-    type_str(core, cmd);
-    core.send_input(key(Key::Enter));
 }
 
 /// Canonicalizes `p` for a symlink-robust comparison (macOS `/var` -> `/private/var`).

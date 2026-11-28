@@ -4,8 +4,8 @@
 //! Each test acts as the front-end. It binds a listener, starts a core in its case's `work`
 //! directory, runs `wolf --wait <file>` (or `git commit` with `wolf --wait` as its editor), drains
 //! the wait with `drain_taken`, sends `InputEvent::Open` for the request's `OpenTarget::File` path
-//! and hands the wait to `WolfCore::wait_on`. Keys are typed with `send_ex` and `type_str`. A test
-//! that closes the tab's last pane, or asks for Close Tab with `request_close_tab()` and is
+//! and hands the wait to `WolfCore::wait_on`. Keys are typed with `ex_command` and `type_str`.
+//! A test that closes the tab's last pane, or asks for Close Tab with `request_close_tab()` and is
 //! answered `Closing`, shuts the core down as soon as `Command::CloseTab` drains, as a front-end
 //! closing the tab would.
 //!
@@ -45,8 +45,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use common::{
-    key, probe_values, require_nvim_bin, resolve_test_runfile, send_ex, settle_for, start_core_at,
-    type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+    ex_command, key, probe_values, require_nvim_bin, resolve_test_runfile, settle_for,
+    start_core_at, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{
     CloseTabAnswer, Command as CoreCommand, InputEvent, Key, Liveness, OpenListener, OpenTarget,
@@ -500,7 +500,7 @@ fn q_closing_the_waited_split_exits_0() {
     let case = new_case();
     let file = case.write("msgone.md", "# one\n");
     let (core, _waiter) = case.start_core();
-    send_ex(&core, "vsplit");
+    ex_command(&core, "vsplit");
     let mut wolf = case.spawn_wait("msgone.md");
     let path = case.open_waited(&core, &mut wolf);
     assert_eq!(
@@ -514,7 +514,7 @@ fn q_closing_the_waited_split_exits_0() {
         "premise: msgone.md must show in the current window of two"
     );
 
-    send_ex(&core, "q");
+    ex_command(&core, "q");
     wolf.assert_exits(
         0,
         ":q closed the waited buffer's last window",
@@ -541,7 +541,7 @@ fn wq_on_the_last_pane_exits_0_before_the_tab_closes() {
     );
 
     type_first_line(&core, TEXT);
-    send_ex(&core, "wq");
+    ex_command(&core, "wq");
     shut_down_on_close_tab(core, ":wq");
     wolf.assert_exits(
         0,
@@ -571,7 +571,7 @@ fn bd_exits_0() {
         "premise: msgthree.md must be current"
     );
 
-    send_ex(&core, "bd");
+    ex_command(&core, "bd");
     wolf.assert_exits(
         0,
         ":bd deleted the waited buffer",
@@ -595,7 +595,7 @@ fn bw_exits_0() {
         "premise: msgfour.md must be current"
     );
 
-    send_ex(&core, "bw");
+    ex_command(&core, "bw");
     wolf.assert_exits(
         0,
         ":bw wiped the waited buffer",
@@ -620,7 +620,7 @@ fn cq_in_the_waited_window_exits_1_and_keeps_nvim() {
         "premise: msgfive.md must be current"
     );
 
-    send_ex(&core, "cq");
+    ex_command(&core, "cq");
     wolf.assert_exits(
         1,
         ":cq in the waited buffer's window",
@@ -653,7 +653,7 @@ fn cq_elsewhere_quits_nvim_and_exits_1() {
     let (core, _waiter) = case.start_core();
     let mut wolf = case.spawn_wait("msgsix.md");
     case.open_waited(&core, &mut wolf);
-    send_ex(&core, "e plaina.md");
+    ex_command(&core, "e plaina.md");
     let (shown, _, _) = case.current(&core);
     assert_eq!(
         shown,
@@ -661,7 +661,7 @@ fn cq_elsewhere_quits_nvim_and_exits_1() {
         "premise: :e plaina.md must replace msgsix.md in the window"
     );
 
-    send_ex(&core, "cq");
+    ex_command(&core, "cq");
     wait_for_liveness(
         &core,
         Liveness::Dead,
@@ -693,7 +693,7 @@ fn hiding_the_buffer_keeps_waiting_with_a_toast() {
         "premise: msgseven.md must be current"
     );
 
-    send_ex(&core, "e plainb.md");
+    ex_command(&core, "e plainb.md");
     let seen = still_waiting_lines_over_settle(&core, &waiter);
     if let Some((status, stderr)) = wolf.exited() {
         panic!(
@@ -713,7 +713,7 @@ fn hiding_the_buffer_keeps_waiting_with_a_toast() {
         other.display()
     );
 
-    send_ex(&core, &format!("bd {buf}"));
+    ex_command(&core, &format!("bd {buf}"));
     wolf.assert_exits(
         0,
         ":bd of the hidden waited buffer",
@@ -772,7 +772,7 @@ fn a_crash_exits_1() {
         "premise: msgnine.md must be current"
     );
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     wait_for_liveness(
         &core,
         Liveness::Dead,
@@ -802,7 +802,7 @@ fn restarting_a_stalled_nvim_exits_1() {
         "premise: msgten.md must be current"
     );
 
-    send_ex(
+    ex_command(
         &core,
         &format!("lua (vim.uv or vim.loop).sleep({WEDGE_SLEEP_MS})"),
     );
@@ -838,8 +838,8 @@ fn a_file_already_shown_is_waited_on_its_buffer() {
     let other = case.write("plainc.md", "# plain c\n");
     let (core, waiter) = case.start_core();
     core.send_input(InputEvent::Open { path: file.clone() });
-    send_ex(&core, "vsplit");
-    send_ex(&core, "e plainc.md");
+    ex_command(&core, "vsplit");
+    ex_command(&core, "e plainc.md");
     let shown = case.probe(&core, &["expand('%:p')", "winnr('$')"]);
     assert_eq!(
         shown,
@@ -852,7 +852,7 @@ fn a_file_already_shown_is_waited_on_its_buffer() {
     assert_eq!(path, file, "premise: the request must name msgeleven.md");
     core.wait_on(&path, wait);
 
-    send_ex(&core, "q");
+    ex_command(&core, "q");
     wolf.assert_waiting(
         &waiter,
         ":q closed the window on plainc.md",
@@ -864,7 +864,7 @@ fn a_file_already_shown_is_waited_on_its_buffer() {
         file.display().to_string(),
         "premise: msgeleven.md's window must be current once the other closed"
     );
-    send_ex(&core, "q");
+    ex_command(&core, "q");
     wolf.assert_exits(
         0,
         ":q on msgeleven.md's window",
@@ -909,7 +909,7 @@ fn a_command_that_hangs_up_ends_only_its_wait() {
         fox_path.display().to_string(),
         "premise: msgfox.md must be current"
     );
-    send_ex(&core, "vsplit");
+    ex_command(&core, "vsplit");
     let mut golf = case.spawn_wait("msggolf.md");
     let golf_path = case.open_waited(&core, &mut golf);
     let (shown, golf_buf, golf_win) = case.current(&core);
@@ -922,7 +922,7 @@ fn a_command_that_hangs_up_ends_only_its_wait() {
     fox.child.kill().expect("failed to kill msgfox.md's wolf");
     fox.child.wait().expect("failed to reap msgfox.md's wolf");
     core.focus_win(fox_win.parse().expect("win_getid() is a number"));
-    send_ex(&core, "e plaind.md");
+    ex_command(&core, "e plaind.md");
     let seen = still_waiting_lines_over_settle(&core, &waiter);
     assert!(
         seen.iter().all(|line| !line.contains("msgfox.md")),
@@ -937,15 +937,15 @@ fn a_command_that_hangs_up_ends_only_its_wait() {
     );
 
     core.focus_win(golf_win.parse().expect("win_getid() is a number"));
-    send_ex(&core, "e plaine.md");
+    ex_command(&core, "e plaine.md");
     let line = poll_still_waiting(&core, &waiter);
     assert!(
         line.contains("msggolf.md"),
         "control: hiding msggolf.md, whose command still waits, must toast it; the line reads \
          {line:?}"
     );
-    send_ex(&core, &format!("b {golf_buf}"));
-    send_ex(&core, "q");
+    ex_command(&core, &format!("b {golf_buf}"));
+    ex_command(&core, "q");
     golf.assert_exits(
         0,
         ":q closed msggolf.md's last window",
@@ -972,7 +972,7 @@ fn git_commit_lands_the_typed_message() {
     );
 
     type_first_line(&core, MESSAGE);
-    send_ex(&core, "wq");
+    ex_command(&core, "wq");
     shut_down_on_close_tab(core, ":wq");
     let (status, stderr) = commit.exit_within(":wq on the message file");
     assert!(
@@ -1005,14 +1005,14 @@ fn git_commit_aborted_with_cq_makes_no_commit() {
     );
 
     type_first_line(&core, MESSAGE);
-    send_ex(&core, "w");
+    ex_command(&core, "w");
     common::poll_until(
         &waiter,
         "premise: :w must write the typed message, so only the exit status stops the commit",
         || std::fs::read_to_string(&path).unwrap_or_default(),
         |text| text.starts_with(MESSAGE),
     );
-    send_ex(&core, "cq");
+    ex_command(&core, "cq");
     let (status, stderr) = commit.exit_within(":cq on the message file");
     assert!(
         !status.success(),
@@ -1119,7 +1119,7 @@ fn bd_beside_the_drawer_exits_0_and_keeps_the_pane() {
     let editor: i64 = editor.parse().expect("win_getid() is a window id");
     let drawer = open_drawer_beside(&core, &waiter, editor);
 
-    send_ex(&core, "bd");
+    ex_command(&core, "bd");
     wolf.assert_exits(
         0,
         ":bd deleted the waited buffer beside the drawer",
@@ -1155,7 +1155,7 @@ fn cq_beside_the_drawer_exits_1_and_keeps_the_pane() {
     let editor: i64 = editor.parse().expect("win_getid() is a window id");
     let drawer = open_drawer_beside(&core, &waiter, editor);
 
-    send_ex(&core, "cq");
+    ex_command(&core, "cq");
     wolf.assert_exits(
         1,
         ":cq in the waited window beside the drawer",
@@ -1204,7 +1204,7 @@ fn q_on_the_last_pane_ends_a_hidden_buffers_wait_with_0() {
         "premise: msgtwenty.md must be current"
     );
 
-    send_ex(&core, "e plaint.md");
+    ex_command(&core, "e plaint.md");
     let line = poll_still_waiting(&core, &waiter);
     assert!(
         line.contains("msgtwenty.md"),
@@ -1219,7 +1219,7 @@ fn q_on_the_last_pane_ends_a_hidden_buffers_wait_with_0() {
         );
     }
 
-    send_ex(&core, "q");
+    ex_command(&core, "q");
     shut_down_on_close_tab(core, ":q");
     wolf.assert_exits(
         0,

@@ -39,7 +39,8 @@ mod common;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent};
+use common::{live_windows, send_ex_command};
+use wolf_ffi::{wolf_ffi_start, FfiMouseEvent, FfiScrollEvent};
 
 /// Generous overall timeout for nvim `--embed` startup plus each input round-trip
 /// (put/cursor-move/scroll) to settle. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
@@ -48,12 +49,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for an input effect to surface. Mirrors `panes.rs`'s
 /// `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
 
 // -- Mouse/scroll discriminants: mirror `mod mouse_button` / `mouse_action` / `scroll_dir` in
 // `crates/wolf-ffi/src/lib.rs`, in `wolf_core` variant order.
@@ -94,55 +89,6 @@ const DRAG_COL: u32 = 4;
 /// How many discrete wheel events to send per scroll direction. A handful guarantees
 /// `topline` moves past the few-line nudge nvim applies per `wheel` event.
 const SCROLL_BURST: usize = 5;
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all modifiers
-/// false (the already-resolved glyph rides in `ch`, per the Shift contract).
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Builds an Enter `FfiKeyEvent` (kind=Enter), all modifiers false.
-fn enter_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ENTER,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types `cmd` as an Ex command and presses Enter: each char goes through the same
-/// `send_key`/`FfiKeyEvent` path the generated Swift glue uses, then a final `<CR>`
-/// executes it. `cmd` must include the leading `:` (a printable char), e.g.
-/// `":put =range(1,80)"`. Mirrors `panes.rs`'s `send_ex_command`.
-fn send_ex_command(handle: &wolf_ffi::WolfCoreHandle, cmd: &str) {
-    for c in cmd.chars() {
-        handle.send_key(char_key(c));
-    }
-    handle.send_key(enter_key());
-}
-
-/// The live editor WINDOW grids (id + win handle) from `windows()`: grids >=
-/// `WINDOW_GRID_MIN` that are not hidden. Mirrors `panes.rs`'s `live_windows`.
-fn live_windows(handle: &wolf_ffi::WolfCoreHandle) -> Vec<(u64, i64)> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| (w.grid(), w.win()))
-        .collect()
-}
 
 /// Clamps a grid-local `(row, col)` into the live grid `[0, rows-1] x [0, cols-1]`
 /// so a fixture cell never lands outside the (possibly smaller-than-default) grid.

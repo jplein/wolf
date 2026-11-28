@@ -17,7 +17,7 @@ mod common;
 use std::fs;
 use std::path::Path;
 
-use common::{ch, key, poll_until, type_str, wake_channel, FlushWaiter, FLUSH_TIMEOUT};
+use common::{ch, deescape, key, poll_until, type_str, wake_channel, FlushWaiter, FLUSH_TIMEOUT};
 use wolf_core::{Key, WolfCore};
 
 /// The command-line-mode prefix Neovim reports in `cmdline_show.firstc` for an
@@ -66,14 +66,6 @@ fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
     // the absolute threshold (an advance-based wait would hang).
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
     (core, waiter)
-}
-
-/// Strips backslash escapes from a completion word so a space-containing filename
-/// compares the same whether Neovim reports it raw (`File A.md`) or shell-escaped
-/// (`File\ A.md`). Which form the popupmenu item carries is environment-dependent,
-/// so the assertions normalize first.
-fn deescape(s: &str) -> String {
-    s.chars().filter(|&c| c != '\\').collect()
 }
 
 /// Native command line + Tab-triggered completion popup, end to end:

@@ -19,7 +19,7 @@
 //!   `<home>/.local/state/wolf/runtime_user/init_user.lua` that sets `ignorecase`;
 //! - `WOLF_STATE_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME` removed, so the default
 //!   under `HOME` is the only place Wolf can look;
-//! - [`PLANT_ENV`] naming the scratch home. A payload without it returns at once, so
+//! - [`common::PLANT_ENV`] naming the scratch home. A payload without it returns at once, so
 //!   `cargo test -- --include-ignored` never runs one against the real `HOME`.
 //!
 //! [`isolated_payload`] proves the harness moves `state_dir()` off the plant, that the
@@ -36,9 +36,6 @@
 //!
 //! - Linux only, and no skip: like every real-nvim test in this crate, the parent
 //!   panics through `common::require_nvim_bin` when `WOLF_NVIM_BIN` is unset.
-//! - The scratch home is made with `std` (`common::unique_temp_dir`) rather than
-//!   `tempfile`: a new dev-dependency would move `Cargo.lock`, the repin obligation
-//!   explained in `release_profile.rs`'s header.
 //! - It drives `wolf_core::WolfCore` directly, through `common::config`.
 //!
 //! ## Premises, each measured rather than assumed
@@ -52,129 +49,19 @@
 mod common;
 
 use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
 
+use common::{
+    assert_child_passed, list_tree, plant_home, planted_home_or_return, run_child, PLANT_BODY,
+    PLATFORM_STATE_REL,
+};
 use wolf_core::{state_dir, WolfCore};
-
-/// Names the scratch `HOME` a payload runs under. Its presence is what marks a process
-/// as a child of [`a_planted_user_init_lua_never_reaches_a_test_core`].
-const PLANT_ENV: &str = "WOLF_TEST_PLANTED_HOME";
 
 /// The exact test name of the payload run without a `WOLF_STATE_DIR`.
 const ISOLATED_PAYLOAD: &str = "isolated_payload";
 
 /// The exact test name of the payload run with `WOLF_STATE_DIR` aimed at the plant.
 const CONTROL_PAYLOAD: &str = "control_payload";
-
-/// The planted `init_user.lua`. `ignorecase` is off in nvim's defaults and in the
-/// captive `init.lua`, so reading it back on is proof the plant was sourced.
-const PLANT_BODY: &str = "vim.o.ignorecase = true\n";
-
-/// Wolf's default state dir relative to `$HOME`, as `wolf_core::state_dir` resolves it
-/// with no override: `dirs::state_dir()/wolf`, i.e. `$HOME/.local/state/wolf` once
-/// `XDG_STATE_HOME` is removed.
-const PLATFORM_STATE_REL: &str = ".local/state/wolf";
-
-/// A scratch directory removed, with everything under it, when dropped.
-struct ScratchDir(PathBuf);
-
-impl ScratchDir {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for ScratchDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-/// Creates a scratch home holding `<home>/<PLATFORM_STATE_REL>/runtime_user/init_user.lua`
-/// with [`PLANT_BODY`]. Returns the home (deleted on drop) and the planted state root.
-/// Never touches the real `HOME`.
-fn plant_home() -> (ScratchDir, PathBuf) {
-    let home = ScratchDir(common::unique_temp_dir("wolf-gnome-test-home"));
-    let root = home.path().join(PLATFORM_STATE_REL);
-    let runtime_user = root.join("runtime_user");
-    std::fs::create_dir_all(&runtime_user).expect("failed to create the planted runtime_user/");
-    std::fs::write(runtime_user.join("init_user.lua"), PLANT_BODY)
-        .expect("failed to write the planted init_user.lua");
-    (home, root)
-}
-
-/// Re-executes this test binary to run exactly the ignored payload `name`, under `home`
-/// and with every variable that could redirect Wolf's state dir removed.
-fn run_child(name: &str, home: &Path, extra_env: Option<(&str, &Path)>) -> Output {
-    let exe = std::env::current_exe().expect("failed to resolve this test binary's path");
-    let mut cmd = Command::new(exe);
-    cmd.args([
-        name,
-        "--exact",
-        "--ignored",
-        "--nocapture",
-        "--test-threads=1",
-    ])
-    .env("HOME", home)
-    .env(PLANT_ENV, home)
-    .env_remove("WOLF_STATE_DIR")
-    .env_remove("XDG_STATE_HOME")
-    .env_remove("XDG_DATA_HOME");
-    if let Some((key, value)) = extra_env {
-        cmd.env(key, value);
-    }
-    cmd.output()
-        .unwrap_or_else(|e| panic!("failed to re-execute the test binary for {name}: {e}"))
-}
-
-/// Panics, with the child's full output, unless it exited successfully having run and
-/// passed exactly one test.
-fn assert_child_passed(name: &str, out: &Output) {
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    let ran_one = stdout.contains("test result: ok. 1 passed;");
-    assert!(
-        out.status.success() && ran_one,
-        "child payload `{name}` did not pass (status {status}, exactly one test passed: \
-         {ran_one}). A failed status is the payload's own assertion, quoted below; a success \
-         that ran no test means `{name}` no longer names an ignored test in this file, so \
-         nothing was checked.\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}",
-        status = out.status,
-    );
-}
-
-/// Lists every path under `root`, relative to it, recursively and sorted.
-fn list_tree(root: &Path) -> BTreeSet<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut BTreeSet<String>) {
-        let entries = std::fs::read_dir(dir)
-            .unwrap_or_else(|e| panic!("failed to list {}: {e}", dir.display()));
-        for entry in entries {
-            let path = entry.expect("failed to read a directory entry").path();
-            let rel = path.strip_prefix(root).expect("entry outside its root");
-            out.insert(rel.to_string_lossy().into_owned());
-            if path.is_dir() {
-                walk(root, &path, out);
-            }
-        }
-    }
-    let mut out = BTreeSet::new();
-    walk(root, root, &mut out);
-    out
-}
-
-/// The scratch home a payload must check, or `None` when this process is not a child
-/// of the parent test (the payload then returns without checking anything).
-fn planted_home_or_return(name: &str) -> Option<PathBuf> {
-    let Some(home) = std::env::var_os(PLANT_ENV) else {
-        eprintln!(
-            "{name}: {PLANT_ENV} is unset, so this is not a child of \
-             a_planted_user_init_lua_never_reaches_a_test_core; nothing to check."
-        );
-        return None;
-    };
-    Some(PathBuf::from(home))
-}
 
 /// Starts a real core from `cfg`, waits for its first flush, and returns the captive
 /// nvim's `ignorecase` before shutting the core down.

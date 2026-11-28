@@ -22,6 +22,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use common::{char_key, send_ex_command};
 use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
 
 /// Generous overall timeout for nvim `--embed` startup plus the streaming
@@ -34,10 +35,6 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
-/// A printable character (`ch` carries the Unicode scalar).
-const KIND_CHAR: u8 = 0;
-/// The Enter / Return key (executes the typed Ex command).
-const KIND_ENTER: u8 = 1;
 /// The Esc key (leaves insert mode).
 const KIND_ESC: u8 = 2;
 
@@ -47,20 +44,6 @@ const FILE_INTRO: &str = "docs/intro.md";
 const FILE_README: &str = "README.md";
 /// The file created THROUGH nvim after the baseline settles, then deleted.
 const FILE_FRESH: &str = "fresh.md";
-
-/// Builds a printable-character `FfiKeyEvent` (kind=Char) for `c`, all
-/// modifiers false. Mirrors `cmdline_ui.rs`.
-fn char_key(c: char) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_CHAR,
-        ch: c as u32,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
 
 /// Builds a modifier-less `FfiKeyEvent` for a non-character key `kind`.
 fn plain_key(kind: u8) -> FfiKeyEvent {
@@ -81,13 +64,6 @@ fn type_str(handle: &WolfCoreHandle, s: &str) {
     for c in s.chars() {
         handle.send_key(char_key(c));
     }
-}
-
-/// Types `cmd` as an Ex command and presses Enter. `cmd` must include the
-/// leading `:`. Mirrors `cmdline_ui.rs::send_ex_command`.
-fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
-    type_str(handle, cmd);
-    handle.send_key(plain_key(KIND_ENTER));
 }
 
 #[test]

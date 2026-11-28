@@ -25,8 +25,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    active_window, frame_of, frame_text, interactive_sh, open_session, pid_alive, poll_frame,
-    poll_until, run_line, send_ex, settle_for, sh_script, start_core_at, temp_md, term_key,
+    active_window, ex_command, frame_of, frame_text, interactive_sh, open_session, pid_alive,
+    poll_frame, poll_until, run_line, settle_for, sh_script, start_core_at, temp_md, term_key,
     terminal_windows, wait_for_pid, wait_for_pid_gone, wait_for_text, win_terminal, FlushWaiter,
 };
 use wolf_core::{
@@ -89,7 +89,7 @@ fn the_shell_exiting_is_reported_and_closes_its_pane() {
     );
     wait_for_text(&core, &waiter, id, "ready");
 
-    send_ex(
+    ex_command(
         &core,
         &format!("lua (vim.uv or vim.loop).sleep({})", WEDGE.as_millis()),
     );
@@ -191,7 +191,7 @@ fn closing_the_placeholder_from_neovim_hangs_the_session_up() {
     let (id, win) = open_in_split(&core, &waiter, sh_script("echo PID=$$; exec sleep 1000"));
     let pid = wait_for_pid(&core, &waiter, id);
 
-    send_ex(&core, "close");
+    ex_command(&core, "close");
     poll_until(
         &waiter,
         "`:close` to close the placeholder window",
@@ -273,7 +273,7 @@ fn a_session_survives_a_neovim_restart() {
     run_line(&core, id, "echo before-$((1+2))");
     wait_for_text(&core, &waiter, id, "before-3");
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     poll_until(
         &waiter,
         "the core to report Neovim dead after its SIGKILL",
@@ -349,7 +349,7 @@ fn queue_bind_terminal_lands_behind_earlier_input() {
     run_line(&core, id, "echo kept-$((5+6))");
     wait_for_text(&core, &waiter, id, "kept-11");
 
-    send_ex(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
+    ex_command(&core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
     poll_until(
         &waiter,
         "the core to report Neovim dead after its SIGKILL",
