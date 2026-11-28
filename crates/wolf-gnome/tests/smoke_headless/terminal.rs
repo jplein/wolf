@@ -681,8 +681,7 @@ exit 0
 /// never appears, and its exit code and stderr name it.
 ///
 /// The exit status is asserted first, before the band, the saved state or any readback
-/// value, so an edit can go red at an earlier or later leg than its row's; the red
-/// column records where each one was measured.
+/// value, so a defect can go red at an earlier or later leg than the one it targets.
 #[test]
 fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
     const SMOKE: &str = "terminal_drawer_opens_and_is_not_persisted_under_cage";

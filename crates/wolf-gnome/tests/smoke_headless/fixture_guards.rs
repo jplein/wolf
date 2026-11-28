@@ -1590,8 +1590,7 @@ fn temp_cwd_name_cannot_satisfy_any_smoke_assertion() {
 /// `SIDEBARTOGGLE_FILE = "zzmikeleaf.md" no longer contains SIDEBARTOGGLE_OCR_ABSENT
 /// = "sbtangoleaf"`, naming the consequence — capture A would be VACUOUS, so the
 /// smoke's must-not-contain discriminator would hold permanently while proving
-/// nothing. Recorded here because this guard has no `measured` table of its own, and
-/// evidence that lives only in a run log is evidence that is about to be lost.
+/// nothing.
 ///
 /// PURE, like the other fixture guards: no compositor, no `require_smoke_env`, no
 /// cage slot, no subprocess.

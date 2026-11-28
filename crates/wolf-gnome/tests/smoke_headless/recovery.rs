@@ -1365,8 +1365,8 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// reset. A restart that left the pane view at the config's initial cols and rows keeps all
 /// three OCR terms, because no `::resize` fires on an unchanged allocation.
 ///
-/// `unsavedburst`, present after the restart and absent in the control, discriminates no
-/// build on its own: a lost restart or a reversed reopen order fails it alongside everything
+/// `unsavedburst`, present after the restart and absent in the control, discriminates neither
+/// a lost restart nor a reversed reopen order, because each fails it alongside everything
 /// else. What it reads is that the reopened buffer is the SWAP-RECOVERED one rather than a
 /// clean re-read from disk: `bounceback` is on disk and renders under either, `unsavedburst`
 /// exists only in the dead Neovim's swap file. A reopen into a fresh swap directory, or a
