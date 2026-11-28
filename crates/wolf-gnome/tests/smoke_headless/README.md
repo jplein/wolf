@@ -264,7 +264,7 @@ That rule has mechanical guards, because the fixture and the assertion it can di
 
 **A scenario ends at its first failed readback, so a red is measured, never predicted.** A scenario exits as soon as a readback it waits for fails to appear, and the Rust side stops at its first failing assertion, so an edit aimed at one leg can go red at an earlier one. A leg table therefore names each row's ID, assertion and kind, and nothing a run decides. The disabling edit and its red belong to the plan and the coder's report, keyed by the row's ID, because in the source both go stale on the next change.
 
-Exact readings stay out of the source for the same reason: a smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion that reads it. A floor or ceiling keeps its argument in its constant's doc.
+Exact readings stay out of a leg table for the same reason: a smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion that reads it. A floor or ceiling keeps its argument in its constant's doc.
 
 **Exit codes carry meaning, and folding two causes into one code destroys evidence.** A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive"; likewise "the app died with its Neovim", "not exactly one live child", and "the killed child never left the process table" are each distinct.
 
