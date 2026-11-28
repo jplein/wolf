@@ -28,6 +28,16 @@ Purpose: the re-exec harness of the state-isolation guards in wolf-ffi and wolf-
 - `assert_child_passed` requires exactly one passed test, so a renamed payload fails rather than passing on zero.
 - A payload returns at once without `PLANT_ENV`, so `--include-ignored` never runs one against the real `HOME`.
 
+#### `lighthouse.rs`
+
+Purpose: the Lighthouse colour oracle. `Lighthouse` reads a test's expected colours from the pinned `colors/lighthouse.lua`, so a pin bump needs no colour constant: `colour(background, key)` for a palette key and `ansi(background)` for `g:terminal_color_0` to `_15`, packed `0x00RRGGBB`.
+
+**Public API**
+
+- `from_env(caller)` reads the tree `LIGHTHOUSE_DIR_ENV` names and panics when it is unset, as the GNOME smokes want inside the devShell. wolf-ffi resolves the tree through its `lighthouse_dir_or_none()` and skips, then calls `load`.
+- `load(tree)` takes Bazel's TreeArtifact, with its inner `lighthouse/`, and the devShell's flat tree.
+- It parses the shapes [`//bazel/lighthouse`](../../../bazel/lighthouse/README.md#the-pin) lists, and panics naming the missing one.
+
 #### `resolve.rs`
 
 Purpose: resolves the pinned `nvim` and `rg`, the captive `init.lua`, and Bazel runfiles to absolute paths.

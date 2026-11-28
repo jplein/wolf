@@ -1,6 +1,6 @@
 # wolf-test-support
 
-The real-`WolfCore` test harness shared by the integration tests of [`wolf-core`](../wolf-core/tests/README.md), [`wolf-ffi`](../wolf-ffi/tests/README.md) and [`wolf-gnome`](../wolf-gnome/tests/README.md). It resolves the pinned Neovim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the test binary a throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, waits on the wake channel, and opens and reads terminal sessions. It also holds the state-isolation guards' re-exec harness.
+The real-`WolfCore` test harness shared by the integration tests of [`wolf-core`](../wolf-core/tests/README.md), [`wolf-ffi`](../wolf-ffi/tests/README.md) and [`wolf-gnome`](../wolf-gnome/tests/README.md). It resolves the pinned Neovim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the test binary a throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, waits on the wake channel, and opens and reads terminal sessions. It also holds the state-isolation guards' re-exec harness and the Lighthouse colour oracle, which reads a test's expected colours from the pinned `lighthouse.lua`.
 
 Each consumer's `tests/common/mod.rs` re-exports what its tests use and keeps that crate's own helpers, which its tests README describes.
 
@@ -29,6 +29,7 @@ Everything is at the crate root as `wolf_test_support::…`. [`src/README.md`](s
 | `core_config.rs` | `config`, `config_in`, `fresh_cwd`, `unique_temp_dir`, `hermetic_state_dir`                                                                            |
 | `wake.rs`        | `FlushWaiter`, `wake_channel`, `recording_wake_channel`, `WakeLog`, `start_core_sized`                                                                 |
 | `terminal.rs`    | `pin_default_shell`, `sh_script`, `open_session`, `frame_of`, `frame_text`, `poll_frame`, `wait_for_text`                                              |
+| `lighthouse.rs`  | `Lighthouse`, `Background`, `rgb8`, `LIGHTHOUSE_DIR_ENV`                                                                                               |
 
 ## Declaring a real-Neovim test
 

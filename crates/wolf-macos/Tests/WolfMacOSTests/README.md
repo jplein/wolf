@@ -109,7 +109,7 @@ Purpose: The vendored Lighthouse's expected colours, for the tests that render u
 
 **Decisions**
 
-- The reader parses the file as `crates/wolf-ffi/tests/common/mod.rs` does, so a pin bump needs no constant.
+- The reader parses the file as [wolf-test-support's Rust oracle](../../../wolf-test-support/src/README.md#lighthousers) does, so a pin bump needs no constant.
 - `normal(_:)` throws, naming the line, unless the file sets `Normal` to the palette's `foreground` on its `background`, so a pin that rewires `Normal` fails as a broken premise rather than as a wrong colour.
 
 #### `OffscreenRendererTests.swift`

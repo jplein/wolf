@@ -18,7 +18,7 @@ Some targets pass the macro more to stage: `search` adds `//bazel/rg:rg_tree` an
 
 ## The shared harness — `common/mod.rs`
 
-The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `deescape()`, `DEFAULT_COLS` and `DEFAULT_ROWS`, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses.
+The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `deescape()`, `DEFAULT_COLS` and `DEFAULT_ROWS`, the [Lighthouse oracle](../../wolf-test-support/src/README.md#lighthousers) `Lighthouse` and its `Background`, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses.
 
 Where the wolf-core suite panics without a real nvim, these tests skip loudly through `nvim_bin_or_skip()`, so a host that cannot provision the pinned Neovim is a no-op pass rather than a failure. That helper is also the state-dir funnel, so every test calls it before `wolf_ffi_start`; [`state_isolation.rs`](#state_isolationrs) is the guard.
 
@@ -28,7 +28,6 @@ Where the wolf-core suite panics without a real nvim, these tests skip loudly th
 - The treesitter resolvers' `WOLF_TEST_*`-first order is load-bearing, as their doc comments explain, and untested: each host sets only one of the two variables, so no run reaches both arms. That gap is accepted rather than closed.
 - Deleting either `shellHook` export reddens nothing in this suite — the tests over that tree would skip and pass — so `crates/wolf-gnome/tests/flake_exports.rs` carries a guard asserting both lines are still in `flake.nix`.
 - `copy_dir_recursive()` — stages a sibling tree next to a temp `init.lua` for the tests whose Lua self-locates its siblings. It classifies entries with `std::fs::metadata`, which follows symlinks, because Bazel runfiles entries are symlinks that `DirEntry::file_type` would skip.
-- `Lighthouse` — the oracle that reads expected colours from the pinned `colors/lighthouse.lua` of a staged tree: `colour(background, key)` for a palette key and `ansi(background)` for `g:terminal_color_0` to `_15`, packed `0x00RRGGBB`. It parses the shapes [`//bazel/lighthouse`](../../../bazel/lighthouse/README.md#the-pin) lists and panics naming the missing one, so a pin bump needs no test constant.
 
 ## Files
 

@@ -8,8 +8,8 @@ The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. I
 
 **Covers**
 
-- The binary's shared harness. Its smokes launch the built application under `cage` and assert on OCR, pixels, readbacks, files or the exit status. Its helpers, `RESIZE_OUTPUT_FRAGMENT` and the prelude's `quit_app` among them, carry the [Smoke conventions](#smoke-conventions).
-- The harness guards: `cage` spawns only through `cage_command`, each cage is isolated from the host session, the slots bound concurrency, every launch waits for readiness, the appearance pin holds, and the column cap cannot bind at the OCR geometry.
+- The binary's shared harness. Its smokes launch the built application under `cage` and assert on OCR, pixels, readbacks, files or the exit status. Its helpers, `RESIZE_OUTPUT_FRAGMENT`, the prelude's `quit_app` and `smoke_strip_layout`, the pane strip's layout as the app measures it, among them, carry the [Smoke conventions](#smoke-conventions).
+- The harness guards: `cage` spawns only through `cage_command`, each cage is isolated from the host session, the slots bound concurrency, every launch waits for readiness, the appearance pin holds, the column cap cannot bind at the OCR geometry, and no two scenario exit bands overlap.
 
 **Decisions**
 
@@ -79,6 +79,8 @@ The per-tab and per-pane extras' smokes, each over the saved state frozen at its
 - `a_zoomed_focused_drawer_restores_under_cage`: a drawer saved open, zoomed and focused reopening that way with a shell in the project, at its saved share once unzoomed.
 - `a_restored_top_line_survives_its_grid_resize_under_cage`: a top line restored with the cursor below the top row surviving the grid resize that lays out its pane.
 
+Each smoke's legs require their evidence through `Evidence::require`, which also fails a run that exited non-zero once all of its evidence exists, so a quit that hangs or crashes after the last readback fails.
+
 #### `file_open.rs`
 
 The `wolf` command's smokes, each over a planted state. They run the `wolf` beside the app binary, and fail when it is absent ([Building and testing](../../../../build.md#building-and-testing)). `wolf D` from the empty state fills the empty current tab with `D`, adding no Neovim. `wolf FILE` lands by each [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule, one tab per rule: the active editor pane, on a missing file left off disk; the larger leftmost editor pane; a preview made an editor; the pane already on the file focused; and a zoomed tab unzoomed first.
@@ -89,7 +91,11 @@ A terminal pane's shell sees its tab's `WOLF_TAB_ID`, distinct per tab, and its 
 
 #### `fixture_guards.rs`
 
-The guards behind the fixture-naming rule in [Smoke conventions](#smoke-conventions). A smoke that OCRs a capture registers each term it asserts on in `ASSERTED_OCR_TERMS`, which the guards check every fixture against; a smoke that OCRs nothing registers none.
+The guards behind the fixture-naming rule in [Smoke conventions](#smoke-conventions). A smoke that OCRs a capture registers each term it asserts on in `ASSERTED_OCR_TERMS`, which the guards check every fixture against.
+
+`RELAUNCH_FIXTURE_NAMES`, built with `fixture_rows!` from the consts themselves, lists every fixture and readback such a smoke puts in its cwd, because the tree sidebar draws each by name. A smoke that owns no `ASSERTED_OCR_TERMS` row registers nothing in either table. `EXEMPT_FIXTURE_NAMES` holds the fixtures named for their own smoke's term, each under its exemption in `restore_fixture_names_cannot_satisfy_their_own_assertions`.
+
+`main.rs`'s `write_relaunch_fixtures` checks each name it writes through `assert_fixture_registered`, so a missing row fails that smoke before its cage starts. A fixture written any other way is not checked.
 
 #### `frame_stats.rs`
 
@@ -110,7 +116,7 @@ The ink mask the symbols tests measure glyphs with: which pixels of a window are
 
 #### `lighthouse.rs`
 
-Not a smoke: the oracle that reads expected colours from the pinned `colors/lighthouse.lua` in the tree `WOLF_TEST_LIGHTHOUSE_DIR` names, a copy of wolf-ffi's `common::Lighthouse` that parses the same shapes ([`//bazel/lighthouse`](../../../../bazel/lighthouse/README.md#the-pin)). It is read in the test process only: the packaged smokes scrub the variable from the cage. Its `stage_init_lua` stages the checkout's `init.lua` beside a copy of the pinned colorscheme, for a smoke that runs the real Lighthouse.
+Not a smoke: it re-exports [wolf-test-support's Lighthouse oracle](../../../wolf-test-support/src/README.md#lighthousers), read in the test process only, which is why the packaged smokes scrub its variable from the cage. Its `stage_init_lua` stages the checkout's `init.lua` beside a copy of the pinned colorscheme, for a smoke that runs the real Lighthouse.
 
 #### `new_tab.rs`
 
@@ -255,6 +261,8 @@ That rule has mechanical guards, because the fixture and the assertion it can di
 **A scenario ends at its first failed readback, so a falsifier's red leg is measured, not predicted.** A scenario exits as soon as a readback it waits for fails to appear, and the Rust side stops at its first failing assertion, so later legs are never evaluated and an edit aimed at one leg can go red at an earlier one. A falsifier's leg table therefore names the disabling edit, and the coder records which leg went red after running it.
 
 **Exit codes carry meaning, and folding two causes into one code destroys evidence.** A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive"; likewise "the app died with its Neovim", "not exactly one live child", and "the killed child never left the process table" are each distinct.
+
+A scenario's band is declared in `main.rs`'s `exit_bands!` table, and `exit_bands_do_not_overlap` fails when two bands share a code. A code outside every band, such as `wait_ready`'s 40, may repeat across scenarios.
 
 **A scenario whose quit only ends its run calls `quit_app "<label>"`.** Quit refuses while a tab holds a modified buffer ([§9](../../../../specs/application-state.md#9-closing-a-window-and-quitting)) and `:qa` closes one tab, so the helper clears `modified` on every buffer of the Neovim the keys reach and types `:WolfQuitApplication`; another tab's modified buffer still refuses it. It exits 241 when the app outlives its wait and 242 on a non-zero exit, and its stderr label names the launch. A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may use it.
 
