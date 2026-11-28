@@ -270,7 +270,7 @@ Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane stat
 
 **Decisions**
 
-- The `pane_view_*.rs` files are its `#[path]` child modules: they read `PaneInner`'s private fields, which a module in `lib.rs` could only with every field `pub(crate)`, and stay in this README, unlike `src/pane_view/`.
+- The `pane_view_*.rs` files are its `#[path]` child modules, so they read `PaneInner`'s private fields, which a module declared in `lib.rs` could do only if every field were `pub(crate)`. Flat in `src/`, they are documented in this README, which files under a `src/pane_view/` directory would not be.
 - `request_layout_rebuild` applies the [extras](../../../notes/wolf-gnome/application-state.md#restoring-the-extras) once a wake brings a grid; views are captured only at [§4's moments](../../../notes/wolf-gnome/application-state.md#capture-moments).
 - An area's pointer input is one all-button `gtk::GestureDrag` ([why](../../../notes/crates/wolf-gnome/src/pane_view.rs.md#one-drag-gesture)).
 - Each pane's status and `b:wolf_full_width` cache per wake: a use-time read re-enters `draw_pane`'s guard, and paint, pointer and resize must agree.
@@ -295,7 +295,7 @@ Purpose: binds the tab's first pane to Neovim's active window, once a flush repo
 
 #### `pane_view_pointer.rs`
 
-Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neovim at the cell under the grid-local point, or to a terminal pane's session at its cell pixels; the press focuses first, and a scroll never moves focus.
+Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neovim at the cell under the grid-local point, or to a terminal pane's session at its cell pixels; a primary press focuses first, and a scroll never moves focus.
 
 **Decisions**
 
