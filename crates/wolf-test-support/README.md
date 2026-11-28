@@ -7,7 +7,7 @@ Each consumer's `tests/common/mod.rs` re-exports what its tests use and keeps th
 ## How a consumer reaches it
 
 - Cargo: a `[dev-dependencies]` path entry in the consumer's `Cargo.toml`. wolf-gnome has no Bazel target, so this is its only route.
-- Bazel: `//crates/wolf-test-support:wolf_test_support`, a `testonly` `rust_library`. Every `rust_test` whose `srcs` lists `tests/common/mod.rs` names it in `deps` by hand, because `all_crate_deps` never lists a workspace member.
+- Bazel: `//crates/wolf-test-support:wolf_test_support`, a `testonly` `rust_library`. A real-Neovim target is a [`wolf_nvim_test`](#defsbzl), which names it. A plain `rust_test` using the harness without Neovim, such as wolf-core's `wolf_command`, names it in `deps` itself, because `all_crate_deps` never lists a workspace member.
 
 It is never a normal dependency of a shipped crate. Bazel enforces that through `testonly`; Cargo enforces nothing, so it is a rule to keep.
 
@@ -29,6 +29,26 @@ Everything is at the crate root as `wolf_test_support::…`. [`src/README.md`](s
 | `core_config.rs` | `config`, `config_in`, `fresh_cwd`, `unique_temp_dir`, `hermetic_state_dir`                                                                            |
 | `wake.rs`        | `FlushWaiter`, `wake_channel`, `recording_wake_channel`, `WakeLog`, `start_core_sized`                                                                 |
 | `terminal.rs`    | `pin_default_shell`, `sh_script`, `open_session`, `frame_of`, `frame_text`, `poll_frame`, `wait_for_text`                                              |
+
+## Declaring a real-Neovim test
+
+#### `defs.bzl`
+
+Purpose: `wolf_nvim_test`, which declares each real-Neovim integration test of wolf-core and wolf-ffi.
+
+**Public API** — `wolf_nvim_test(name, size = "small", data = [], env = {}, deps = [], **kwargs)` declares a `no-sandbox` `rust_test` over `tests/common/mod.rs` and `tests/<name>.rs`. It stages `//bazel/nvim:nvim_tree` and `//runtime/nvim:init.lua`, names them in `WOLF_NVIM_BIN`, `WOLF_TEST_NVIM_DIR` and `WOLF_TEST_INIT_LUA`, and links the package's library, this crate and the normal and dev crate deps. `data`, `env` and `deps` add to that set; `**kwargs` goes to `rust_test`.
+
+**Decisions**
+
+- `no-sandbox`, not `local`: nvim cannot spawn under the macOS build sandbox, and `no-sandbox` keeps result caching.
+- Normal plus dev deps, as Cargo gives them: the dev map alone omits tempfile, a normal and a dev dep of wolf-core.
+- The relative `WOLF_NVIM_BIN` is ignored by the harness ([why](src/README.md#resolvers)).
+
+**Gotchas**
+
+- An extra `data` entry and the `env` value naming it go together: `$(rootpath)` accepts only a label in `data`.
+- The package's library must be named for its directory, `-` as `_`, as `:wolf_core` is, or analysis fails.
+- A headless test stays a plain `rust_test`.
 
 ## Building and testing
 

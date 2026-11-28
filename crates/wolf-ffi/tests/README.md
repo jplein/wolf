@@ -9,12 +9,12 @@ bazel test //crates/wolf-ffi:bridge_smoke  # one target, on the macOS Bazel host
 
 ## Adding a test file
 
-Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching `rust_test` target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Mirror an existing sibling of the same kind:
+Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
-- **Real-nvim** — stages `//bazel/nvim:nvim_tree` and `//runtime/nvim:init.lua` as `data`, wires `WOLF_TEST_NVIM_DIR` / `WOLF_TEST_INIT_LUA` via `$(rootpath)`, lists `tests/common/mod.rs` in `srcs` and `//crates/wolf-test-support:wolf_test_support` in `deps`, and carries `tags = ["no-sandbox"]` because spawning a child nvim does not work under the macOS build sandbox. Results are still cached.
-- **Headless** — none of that: no `data`, no env, no tag, no `common/`.
+- **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#defsbzl) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `deps`.
+- **Headless** — a plain `rust_test`: no `data`, no env, no tag, no `common/`.
 
-Some targets stage more: `search` adds `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`; `orlando_load`, `lighthouse_load` and `terminal_lighthouse` add their vendored plugin trees; `terminal_terminfo` adds `//bazel/ghostty-vt:ghostty_terminfo` as `WOLF_TEST_TERMINFO_DIR`; the `treesitter_*` targets add the parser and `nvim-treesitter` trees. Each entry below says which kind it is and what it needs.
+Some targets pass the macro more to stage: `search` adds `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`; `orlando_load`, `lighthouse_load` and `terminal_lighthouse` add their vendored plugin trees; `terminal_terminfo` adds `//bazel/ghostty-vt:ghostty_terminfo` as `WOLF_TEST_TERMINFO_DIR`; the `treesitter_*` targets add the parser and `nvim-treesitter` trees. Each entry below says which kind it is and what it needs.
 
 ## The shared harness — `common/mod.rs`
 
