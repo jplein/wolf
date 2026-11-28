@@ -93,7 +93,7 @@ A terminal pane's shell sees its tab's `WOLF_TAB_ID`, distinct per tab, and its 
 
 The guards behind the fixture-naming rule in [Smoke conventions](#smoke-conventions). A smoke that OCRs a capture registers each term it asserts on in `ASSERTED_OCR_TERMS`, which the guards check every fixture against.
 
-`RELAUNCH_FIXTURE_NAMES`, built with `fixture_rows!` from the consts themselves, lists every fixture and readback such a smoke puts in its cwd, because the tree sidebar draws each by name. A smoke that owns no `ASSERTED_OCR_TERMS` row registers nothing in either table. `EXEMPT_FIXTURE_NAMES` holds the fixtures named for their own smoke's term, each under its exemption in `restore_fixture_names_cannot_satisfy_their_own_assertions`.
+`RELAUNCH_FIXTURE_NAMES`, built with `fixture_rows!` from the consts themselves, lists every fixture and readback a smoke that owns an `ASSERTED_OCR_TERMS` row puts in its cwd, because the tree sidebar draws each by name. A smoke that OCRs nothing registers nothing in either table, and one that OCRs only another smoke's terms keeps the rows it has, unchecked. `EXEMPT_FIXTURE_NAMES` holds the fixtures named for their own smoke's term that `write_relaunch_fixtures` writes, each under its exemption in `restore_fixture_names_cannot_satisfy_their_own_assertions`.
 
 `main.rs`'s `write_relaunch_fixtures` checks each name it writes through `assert_fixture_registered`, so a missing row fails that smoke before its cage starts. A fixture written any other way is not checked.
 
