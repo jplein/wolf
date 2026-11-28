@@ -19,8 +19,8 @@ enum LighthouseBackground: String {
 }
 
 /// The expected colours of the pinned Lighthouse, read from its `colors/lighthouse.lua` as the
-/// Rust oracle in `crates/wolf-ffi/tests/common/mod.rs` reads them: each palette is the
-/// `local dark = {` or `local light = {` table of `key = "#rrggbb",` lines closed by a line
+/// Rust oracle in `crates/wolf-test-support/src/lighthouse.rs` reads them: each palette is
+/// the `local dark = {` or `local light = {` table of `key = "#rrggbb",` lines closed by a line
 /// that is exactly `}`, and the ANSI order is the `local ansi = {` list of `[0] = p.<key>,`
 /// then fifteen `p.<key>,` lines. Colours are packed `0x00RRGGBB`.
 struct LighthouseColours {

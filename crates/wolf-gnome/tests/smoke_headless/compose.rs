@@ -46,14 +46,13 @@ const COMPOSE_UNCOMPOSED_READING: &str = "eaess";
 /// all when the compose sequences were driven.
 ///
 /// Under `XDG_RUNTIME_DIR` rather than in the temp cwd, so no new sidebar row and no
-/// new picker candidate appears mid-run. Registered in `RELAUNCH_FIXTURE_NAMES`
-/// anyway, for `CD_READBACK_NAME`'s reason: its ABSOLUTE path is echoed into the
-/// typed `:call writefile(...)` command line.
+/// new picker candidate appears mid-run. The smoke OCRs nothing, so the name has no
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const COMPOSE_BEFORE_NAME: &str = "wolf_gnome_compose_before.txt";
 
 /// COMPOSE smoke: the file the captive Neovim writes the composed LINE into. The
 /// discriminator's only observable. Under `XDG_RUNTIME_DIR` for
-/// [`COMPOSE_BEFORE_NAME`]'s reason, and registered for the same one.
+/// [`COMPOSE_BEFORE_NAME`]'s reason.
 pub(crate) const COMPOSE_READBACK_NAME: &str = "wolf_gnome_compose_line.txt";
 
 /// The COMPOSED-TEXT scenario, run as a single `sh -c` string inside `cage` (the
@@ -409,14 +408,12 @@ const IMCHORD_FIXTURE_HEADING: &str = "# IMCHORDFIXTUREHEAD";
 /// keystroke that never arrived.
 ///
 /// Under `XDG_RUNTIME_DIR` rather than in the temp cwd, so no new sidebar row and no
-/// new picker candidate appears mid-run. Registered in `RELAUNCH_FIXTURE_NAMES`
-/// anyway, for `CD_READBACK_NAME`'s reason: its ABSOLUTE path is echoed into the
-/// typed `:call writefile(...)` command line.
+/// new picker candidate appears mid-run. The smoke OCRs nothing, so the name has no
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const IMCHORD_BEFORE_NAME: &str = "wolf_gnome_imchord_bufname.txt";
 
 /// COMPOSED-CHORD smoke: `winnr('$')` BEFORE either arm — the launch's own window
-/// count. Under `XDG_RUNTIME_DIR` for [`IMCHORD_BEFORE_NAME`]'s reason, and
-/// registered for the same one.
+/// count. Under `XDG_RUNTIME_DIR` for [`IMCHORD_BEFORE_NAME`]'s reason.
 ///
 /// It is what makes the control arm's reading a CHANGE rather than an absolute: two
 /// windows after the chord says nothing on its own if the launch already had two.
@@ -676,9 +673,8 @@ exit 0
 /// The sibling non-OCR smokes open with a precondition that the fixture on disk does
 /// not already carry the evidence. There is no such assertion here and no gap either:
 /// the observable is an integer the captive Neovim computes about its own window
-/// layout, which no file in the working directory can pre-satisfy. What the fixture
-/// still owes is the ordinary name rule, and `RELAUNCH_FIXTURE_NAMES` is what
-/// enforces it.
+/// layout, which no file in the working directory can pre-satisfy. The smoke OCRs
+/// nothing, so its names have no `RELAUNCH_FIXTURE_NAMES` row.
 ///
 /// ## Assertions, classified
 ///

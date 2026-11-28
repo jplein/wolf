@@ -2231,7 +2231,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
 }
 
 // Per-tab crash smoke: killing a background tab's Neovim restarts that tab alone.
-// No capture is taken; the fixtures are in `RELAUNCH_FIXTURE_NAMES` for the generic loop.
+// No capture is taken, so the fixtures have no `RELAUNCH_FIXTURE_NAMES` row.
 
 /// The file the FIRST tab opens: the tab whose Neovim is killed while it is in the background.
 pub(crate) const TABCRASH_FILE_A: &str = "crmike.md";

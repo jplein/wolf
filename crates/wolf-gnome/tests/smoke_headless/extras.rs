@@ -5,8 +5,7 @@
 //!
 //! Every observable is a readback the captive Neovim or a drawer's shell writes, the frozen
 //! window state, or the sidebar band's raw pixels as a precondition. Nothing is OCRed, so no
-//! fixture name can satisfy an assertion; the fixtures are registered in
-//! `fixture_guards.rs`'s `RELAUNCH_FIXTURE_NAMES` for the generic loop's sake.
+//! fixture name can satisfy an assertion, and the fixtures have no `RELAUNCH_FIXTURE_NAMES` row.
 //!
 //! The two-launch smokes reuse [`POINTER_PREAMBLE`] for their first launch: its helper outlives
 //! that app, and the body quits the app, reaps it and launches the second run itself.
@@ -99,19 +98,56 @@ pub(crate) fn plant_window_state(smoke: &str, cwd: &Path, planted: &WindowState)
     );
 }
 
-/// Ends the run when any of `paths` is missing, so the leg that needs them is never asserted
-/// on evidence the scenario did not reach. `codes` names what each exit code means.
-pub(crate) fn require(smoke: &str, status: ExitStatus, paths: &[&PathBuf], leg: &str, codes: &str) {
-    let missing: Vec<String> = paths
-        .iter()
-        .filter(|path| !path.exists())
-        .map(|path| path.display().to_string())
-        .collect();
-    assert!(
-        missing.is_empty(),
-        "{smoke}: leg {leg}'s evidence {missing:?} does not exist, and the scenario exited \
-         {status}. {codes} An exit 0 with a file missing means it was written somewhere else."
-    );
+/// A scenario's exit status and every evidence file it writes, which its legs require in turn.
+///
+/// `files` lists every path any leg requires, so that once all of them exist the run's own
+/// status is the last thing left to read: a scenario that wrote all of its evidence and then
+/// exited non-zero hung or crashed in its quit, which no leg's assertion would see.
+pub(crate) struct Evidence<'a> {
+    pub(crate) smoke: &'a str,
+    pub(crate) status: ExitStatus,
+    pub(crate) files: &'a [&'a PathBuf],
+    /// What each exit code means, for the failure message.
+    pub(crate) codes: &'a str,
+}
+
+impl Evidence<'_> {
+    /// Ends the run when any of `paths` is missing, so the leg that needs them is never
+    /// asserted on evidence the scenario did not reach, and when every one of `files` exists
+    /// but the scenario exited non-zero.
+    pub(crate) fn require(&self, paths: &[&PathBuf], leg: &str) {
+        let Self {
+            smoke,
+            status,
+            files,
+            codes,
+        } = self;
+        for path in paths {
+            assert!(
+                files.contains(path),
+                "{smoke}: harness error: leg {leg} requires {}, which is not among the \
+                 `Evidence`'s files {files:?}. Add it there, or the clean-exit check below runs \
+                 before the scenario's last evidence is read.",
+                path.display()
+            );
+        }
+        let missing: Vec<String> = paths
+            .iter()
+            .filter(|path| !path.exists())
+            .map(|path| path.display().to_string())
+            .collect();
+        assert!(
+            missing.is_empty(),
+            "{smoke}: leg {leg}'s evidence {missing:?} does not exist, and the scenario exited \
+             {status}. {codes} An exit 0 with a file missing means it was written somewhere else."
+        );
+        assert!(
+            !files.iter().all(|path| path.exists()) || status.success(),
+            "{smoke}: at leg {leg}, the scenario exited {status} after writing all of its \
+             evidence {files:?}, so its quit hung or crashed after the last readback, or a step \
+             after it failed. {codes}"
+        );
+    }
 }
 
 /// The file name, cursor and top line of every pane under the tab's root, depth-first.
@@ -232,9 +268,6 @@ fn cv_body() -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-
-/// The inclusive band of exit codes [`CV_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
-const CV_EXITS: std::ops::RangeInclusive<i32> = 110..=119;
 
 /// What each of [`CV_BODY`]'s exit codes means, for failure messages.
 const CV_CODES: &str = "Exit 110: Neovim did not answer in cva.md before M1. 111: no \
@@ -430,11 +463,19 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
     if !status.code().is_some_and(|code| CV_EXITS.contains(&code)) {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[
+            &read_m1, &state_m1, &read_m2, &state_m2, &state_q, &read_r1, &read_r0,
+        ],
+        codes: CV_CODES,
+    };
     let extents = read_output_extents(&cwd, SMOKE);
     assert_inside_extents(SMOKE, "tab 0's centre", (tab0_x, tab_y), extents);
 
     // --- Precondition: Neovim's own cursor in cva before M1 ---------------------------------
-    require(SMOKE, status, &[&read_m1], "M1's readback", CV_CODES);
+    evidence.require(&[&read_m1], "M1's readback");
     let (m1_file, m1) = read_named(&read_m1, 4, SMOKE);
     assert_eq!(
         (m1_file.as_str(), m1[0], m1[1], m1[2]),
@@ -449,7 +490,7 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
     );
 
     // --- E16a: the focus moves captured the panes they left -----------------------------
-    require(SMOKE, status, &[&state_m1], "M1", CV_CODES);
+    evidence.require(&[&state_m1], "M1");
     let saved = frozen_window_state(&state_m1, SMOKE, "M1, frozen after the focus moves");
     let window = only_window(&saved, SMOKE, "M1", &state_m1);
     let views = edit_views(&window.tabs[0]);
@@ -472,7 +513,7 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
     );
 
     // --- E16b and E16f: the switch away from tab 0 captured its panes -------------------
-    require(SMOKE, status, &[&read_m2, &state_m2], "M2", CV_CODES);
+    evidence.require(&[&read_m2, &state_m2], "M2");
     let m2 = read_ints(&read_m2, 2, SMOKE);
     assert!(
         m2[0] != m1[3] && m2[1] == 1,
@@ -502,7 +543,7 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
     );
 
     // --- E16c and E16e: the quit captured tab 1, and tab 0 kept its focus -----------------
-    require(SMOKE, status, &[&state_q], "Q", CV_CODES);
+    evidence.require(&[&state_q], "Q");
     let saved = frozen_window_state(&state_q, SMOKE, "Q, frozen after the quit");
     let window = only_window(&saved, SMOKE, "Q", &state_q);
     assert!(
@@ -537,7 +578,7 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
     );
 
     // --- E16g: run 2 restores each tab's cursor, top line and focus ---------------------
-    require(SMOKE, status, &[&read_r1], "R1", CV_CODES);
+    evidence.require(&[&read_r1], "R1");
     let (r1_file, r1) = read_named(&read_r1, 2, SMOKE);
     assert_eq!(
         (r1_file.as_str(), r1[0]),
@@ -547,7 +588,7 @@ fn pane_cursors_are_captured_and_restored_under_cage() {
          the saved active tab was not selected.",
         r1[0]
     );
-    require(SMOKE, status, &[&read_r0], "R0", CV_CODES);
+    evidence.require(&[&read_r0], "R0");
     let (r0_file, r0) = read_named(&read_r0, 4, SMOKE);
     assert!(
         r0[3] != r1[1],
@@ -607,9 +648,6 @@ fn ps_body() -> String {
         .collect::<Vec<_>>()
         .join("\n\n")
 }
-
-/// The inclusive band of exit codes [`PS_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
-const PS_EXITS: std::ops::RangeInclusive<i32> = 120..=129;
 
 /// What each of [`PS_BODY`]'s exit codes means, for failure messages.
 const PS_CODES: &str = "Exit 120: Neovim did not answer after the wheel, so keys went to the \
@@ -782,9 +820,15 @@ fn preview_scroll_survives_a_close_and_relaunch_under_cage() {
     if !status.code().is_some_and(|code| PS_EXITS.contains(&code)) {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&read_c, &state_c, &read_q, &state_q],
+        codes: PS_CODES,
+    };
 
     // --- E17a and E17b: the close saved the reported scroll ----------------------------
-    require(SMOKE, status, &[&read_c, &state_c], "C", PS_CODES);
+    evidence.require(&[&read_c, &state_c], "C");
     let s1 = saved_preview_scroll(
         SMOKE,
         &state_c,
@@ -814,7 +858,7 @@ fn preview_scroll_survives_a_close_and_relaunch_under_cage() {
          page's end and Q could not tell a restored scroll from a clamped one. Lengthen \
          {PS_FILE} or wheel fewer detents."
     );
-    require(SMOKE, status, &[&read_q, &state_q], "Q", PS_CODES);
+    evidence.require(&[&read_q, &state_q], "Q");
     let s2 = saved_preview_scroll(SMOKE, &state_q, "Q, frozen after run 2's quit", PS_FILE);
     assert!(
         s2.is_some_and(|s| (s - want).abs() <= slack),
@@ -840,9 +884,6 @@ const SB_QUERY_ONE: &str = "sbpbravo";
 /// The fewest sidebar-band pixels the Files toggle's click must change: the Search page's field
 /// and toggles against the tree's rows cover far more, and a stray antialiased pixel far less.
 const SB_MIN_CHANGED_PIXELS: usize = 40;
-
-/// The inclusive band of exit codes [`SB_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
-const SB_EXITS: std::ops::RangeInclusive<i32> = 133..=133;
 
 /// Body of [`each_tab_keeps_its_sidebar_page_under_cage`], appended to [`POINTER_PREAMBLE`] and
 /// [`EXTRAS_HELPERS`].
@@ -996,7 +1037,13 @@ fn each_tab_keeps_its_sidebar_page_under_cage() {
     // --- E18a and E18b: each tab saved its own page ---------------------------------------
     let q_codes = "Exit 133: the app left no wolf.sqlite. An exit 241 from `quit_app` means the \
                    keys after the tab click reached no Neovim.";
-    require(SMOKE, status, &[&state_q], "Q", q_codes);
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&state_q],
+        codes: q_codes,
+    };
+    evidence.require(&[&state_q], "Q");
     let saved = frozen_window_state(&state_q, SMOKE, "Q, frozen after the quit");
     let window = only_window(&saved, SMOKE, "Q", &state_q);
     assert!(
@@ -1217,9 +1264,15 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
                  so no drawer was open and focused. 135: no shell answered while zoomed. 136: no \
                  wolf.sqlite at M. 137: no shell answered after the palette's Zoom Pane, so \
                  focus left the drawer. 138 or 139: the quit hung or was not clean.";
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&read_pwd, &read_z, &state_m, &read_u],
+        codes,
+    };
 
     // --- Premise: the fresh shell starts in the tab's directory -----------------------
-    require(SMOKE, status, &[&read_pwd], "PWD", codes);
+    evidence.require(&[&read_pwd], "PWD");
     let pwd = read_trimmed(&read_pwd, SMOKE);
     assert_eq!(
         std::fs::canonicalize(&pwd).ok(),
@@ -1230,7 +1283,7 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
     );
 
     // --- E20c, E20d and E20e: the save of the restored drawer --------------------------
-    require(SMOKE, status, &[&read_z, &state_m], "M", codes);
+    evidence.require(&[&read_z, &state_m], "M");
     let saved = frozen_window_state(&state_m, SMOKE, "M, frozen with the drawer zoomed");
     let window = only_window(&saved, SMOKE, "M", &state_m);
     let content = &window.tabs[0].content;
@@ -1263,7 +1316,7 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
     );
 
     // --- E20b: the drawer restored zoomed --------------------------------------------
-    require(SMOKE, status, &[&read_u], "U", codes);
+    evidence.require(&[&read_u], "U");
     let z = read_ints(&read_z, 2, SMOKE);
     let u = read_ints(&read_u, 2, SMOKE);
     assert!(
@@ -1321,8 +1374,8 @@ const RV_FONT_PT: &str = "10";
 /// | code | meaning |
 /// | --- | --- |
 /// | `40` | the app never reported ready |
-/// | `150` | the app died before it was ready for input |
-/// | `151` | Neovim did not answer after the launch |
+/// | `154` | the app died before it was ready for input |
+/// | `155` | Neovim did not answer after the launch |
 ///
 /// The prelude's `quit_app` ends the run, with its own 241 and 242.
 const RV_SCENARIO: &str = r#"
@@ -1360,13 +1413,13 @@ wait_file() {
 const RV_STEPS: &str = r#"
 "$WOLF_BIN" &
 app_pid=$!
-wait_ready "$app_pid" 150 "wolf-gnome restored view smoke"
+wait_ready "$app_pid" 154 "wolf-gnome restored view smoke"
 # Lets every grid resize of the launch land, so one that re-scrolls the pane late shows.
 sleep "$RESTORE_SETTLE"
 
 wtype -- ":call writefile([printf('%s %d %d %d %d', expand('%:t'), line('w0'), line('.'), col('.'), winheight(0))], '$READ_V')"
 wtype -k Return
-wait_file "$READ_V" || exit 151
+wait_file "$READ_V" || exit 155
 
 quit_app "wolf-gnome restored view smoke"
 exit 0
@@ -1457,11 +1510,17 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
         .status()
         .expect("failed to spawn `cage` for the headless restored view scenario");
     let codes = format!(
-        "Exit 40: the app never reported ready. 150: it died before it was ready. 151: no \
+        "Exit 40: the app never reported ready. 154: it died before it was ready. 155: no \
          Neovim answered after the launch. {QUIT_APP_EXITS}"
     );
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&read_v],
+        codes: &codes,
+    };
 
-    require(SMOKE, status, &[&read_v], "V", &codes);
+    evidence.require(&[&read_v], "V");
     let (file, v) = read_named(&read_v, 4, SMOKE);
     let (w0, line, col, height) = (v[0], v[1], v[2], v[3]);
 
@@ -1495,10 +1554,5 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
          all.",
         RV_CURSOR.line,
         RV_CURSOR.col + 1
-    );
-    assert!(
-        status.success(),
-        "{SMOKE}: the view read back as planted, but the scenario exited {status}, so the run \
-         did not end cleanly after the readback. {codes}"
     );
 }

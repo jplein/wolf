@@ -24,10 +24,6 @@ const MIN_DRAG_ROWS: i64 = 2;
 /// position GTK computes is negative and only the editor's floor can stop it.
 const LIMIT_OVERSHOOT_PX: f64 = 20.0;
 
-/// The inclusive band of exit codes [`DRAWER_DIVIDER_BODY`] adds to
-/// [`POINTER_PREAMBLE`]'s 11-15 and 40.
-const OWN_EXITS: std::ops::RangeInclusive<i32> = 71..=81;
-
 /// Body of [`drawer_divider_drag_resizes_and_is_remembered_under_cage`], appended to
 /// [`POINTER_PREAMBLE`] and [`DRAWER_DIVIDER_HELPERS`].
 ///
@@ -269,7 +265,7 @@ fn drawer_divider_drag_resizes_and_is_remembered_under_cage() {
         .expect("failed to spawn `cage` for the headless drawer-divider scenario");
 
     // The harness's own failures first: after one, no readback is evidence of anything.
-    if !status.code().is_some_and(|code| OWN_EXITS.contains(&code)) {
+    if !status.code().is_some_and(|code| DD_EXITS.contains(&code)) {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
 
@@ -477,10 +473,6 @@ const SHRUNK_OUTPUT_H: i64 = 500;
 /// a few pixels off its target still leaves a row between them.
 const MIN_CLAMP_ROW_GAP: i64 = 2;
 
-/// The inclusive band of exit codes [`DRAWER_RESIZE_BODY`] adds to [`POINTER_PREAMBLE`]'s
-/// 11-15 and 40, [`RESIZE_OUTPUT_FRAGMENT`]'s two included.
-const RESIZE_OWN_EXITS: std::ops::RangeInclusive<i32> = 95..=101;
-
 /// Body of [`a_dragged_share_survives_a_window_shrink_and_grow_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`DRAWER_DIVIDER_HELPERS`] and [`RESIZE_OUTPUT_FRAGMENT`].
 ///
@@ -492,13 +484,13 @@ const RESIZE_OWN_EXITS: std::ops::RangeInclusive<i32> = 95..=101;
 ///
 /// | code | readback | meaning |
 /// | --- | --- | --- |
-/// | `95` | L | Neovim did not answer at launch |
-/// | `96` | O | Neovim did not answer after Ctrl+` and `<C-w>k` out of the drawer |
-/// | `97` | G | Neovim did not answer after the drag: keyboard focus left the editor |
-/// | `98` | S | Neovim did not answer after the shrink |
-/// | `99` | B | Neovim did not answer after the grow back |
-/// | `100` | S or B | `wlr-randr` listed no output or refused the mode |
-/// | `101` | S or B | the output never reported the mode as current |
+/// | `224` | L | Neovim did not answer at launch |
+/// | `225` | O | Neovim did not answer after Ctrl+` and `<C-w>k` out of the drawer |
+/// | `226` | G | Neovim did not answer after the drag: keyboard focus left the editor |
+/// | `227` | S | Neovim did not answer after the shrink |
+/// | `228` | B | Neovim did not answer after the grow back |
+/// | `229` | S or B | `wlr-randr` listed no output or refused the mode |
+/// | `230` | S or B | the output never reported the mode as current |
 const DRAWER_RESIZE_BODY: &str = r#"
 # $1 is the readback file, $2 the exit code.
 nvim_sizes() {
@@ -508,27 +500,27 @@ nvim_sizes() {
 }
 
 # --- L: the editor alone, at launch -------------------------------------------
-nvim_sizes "$READ_L" 95
+nvim_sizes "$READ_L" 224
 
 # --- O: the drawer opens at a new window's share --------------------------------
 toggle_drawer
 chord_w k
-nvim_sizes "$READ_O" 96
+nvim_sizes "$READ_O" 225
 
 # --- G: drag the handle to just above the editor's floor -------------------------
 drag_handle "$HANDLE_Y" "$TARGET_Y"
 # Post-mortem only: no assertion reads a pixel here.
 grim "$OUT_PNG"
-nvim_sizes "$READ_G" 97
+nvim_sizes "$READ_G" 226
 
 # --- S: shrink the output; no pointer event follows ------------------------------
-resize_output "$LAUNCH_W" "$SHRUNK_H" 100 101
+resize_output "$LAUNCH_W" "$SHRUNK_H" 229 230
 grim "$SHRUNK_PNG"
-nvim_sizes "$READ_S" 98
+nvim_sizes "$READ_S" 227
 
 # --- B: grow it back to the launch size -----------------------------------------
-resize_output "$LAUNCH_W" "$LAUNCH_H" 100 101
-nvim_sizes "$READ_B" 99
+resize_output "$LAUNCH_W" "$LAUNCH_H" 229 230
+nvim_sizes "$READ_B" 228
 
 hsend quit
 exit 0
@@ -723,7 +715,7 @@ fn a_dragged_share_survives_a_window_shrink_and_grow_under_cage() {
     // The harness's own failures first: after one, no readback is evidence of anything.
     if !status
         .code()
-        .is_some_and(|code| RESIZE_OWN_EXITS.contains(&code))
+        .is_some_and(|code| DD_RESIZE_EXITS.contains(&code))
     {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
@@ -877,17 +869,13 @@ fn require_resize_leg(smoke: &str, status: ExitStatus, paths: &[&Path], leg: &st
         missing.is_empty(),
         "{smoke}: leg {leg}'s readbacks {missing:?} do not exist, and the scenario exited \
          {status}. Every readback is a Neovim one, so a missing one means the keys went \
-         elsewhere, such as into the drawer's shell. 95 L, 96 O (`<C-w>k` out of the drawer \
-         reached no editor), 97 G (the drag left keyboard focus off the editor), 98 S, 99 B, \
-         100 (`wlr-randr` listed no output or refused the mode; the cage log has its listing), \
-         101 (the output never reported the mode as current). An exit 0 with a file missing \
+         elsewhere, such as into the drawer's shell. 224 L, 225 O (`<C-w>k` out of the drawer \
+         reached no editor), 226 G (the drag left keyboard focus off the editor), 227 S, 228 B, \
+         229 (`wlr-randr` listed no output or refused the mode; the cage log has its listing), \
+         230 (the output never reported the mode as current). An exit 0 with a file missing \
          means it was written somewhere else."
     );
 }
-
-/// The inclusive band of exit codes [`TAB_SHARES_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15
-/// and 40.
-const TAB_SHARES_EXITS: std::ops::RangeInclusive<i32> = 140..=149;
 
 /// How far the saved share of a tab whose drawer was never dragged may be from a third.
 const UNDRAGGED_SHARE_EPS: f64 = 0.01;
@@ -1052,7 +1040,7 @@ fn each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage() {
         .expect("failed to spawn `cage` for the headless tab drawer share scenario");
     if !status
         .code()
-        .is_some_and(|code| TAB_SHARES_EXITS.contains(&code))
+        .is_some_and(|code| DD_TAB_SHARES_EXITS.contains(&code))
     {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }

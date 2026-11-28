@@ -3,11 +3,11 @@
 //! wheel over the side margin scrolls the page.
 //!
 //! Every observable is raw pixels of three captures, and the scroll the frozen window state
-//! saved. Nothing is OCRed, so no fixture name can satisfy an assertion; the fixture is
-//! registered in `fixture_guards.rs`'s `RELAUNCH_FIXTURE_NAMES` for the generic loop's sake.
+//! saved. Nothing is OCRed, so no fixture name can satisfy an assertion, and the fixture has no
+//! `RELAUNCH_FIXTURE_NAMES` row.
 
 use super::config::FULLWIDTH_SMOKE_FONT_PT;
-use super::extras::{require, saved_preview_scroll, EXTRAS_HELPERS};
+use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
 use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG};
 use super::preview_render::CODEHL_PRE_BG;
@@ -73,9 +73,6 @@ const PM_RIGHT_EDGE_TOLERANCE_PX: usize = 16;
 /// the content right by under one pixel, and WebKit snaps the box's edges to whole pixels,
 /// half a pixel either way at most.
 const PM_PRE_EDGE_TOLERANCE_PX: f64 = 1.5;
-
-/// The inclusive band of exit codes [`PM_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
-const PM_EXITS: std::ops::RangeInclusive<i32> = 150..=153;
 
 /// What each of [`PM_BODY`]'s exit codes means, for failure messages.
 const PM_CODES: &str = "Exit 150: Neovim did not answer after the wheel, so keys went to the \
@@ -176,12 +173,7 @@ struct PmGeometry {
 impl PmGeometry {
     fn derive() -> Self {
         let cell = pm_cell();
-        let layout = wolf_gnome::statusbar_layout::statusbar_layout(
-            cell.size_px,
-            wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-            wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-            wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-        );
+        let layout = smoke_strip_layout(&cell);
         let area = preview_theme_pane_area();
         let (_, _, w, h) = area;
         let rect = |full_width| {
@@ -357,14 +349,15 @@ fn preview_margins_frame_and_scroll_the_page_under_cage() {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &png_a);
     }
 
-    // --- Preconditions ----------------------------------------------------------------
-    require(
-        SMOKE,
+    let evidence = Evidence {
+        smoke: SMOKE,
         status,
-        &[&png_a, &png_c, &png_d, &read, &state],
-        "A to the quit",
-        PM_CODES,
-    );
+        files: &[&png_a, &png_c, &png_d, &read, &state],
+        codes: PM_CODES,
+    };
+
+    // --- Preconditions ----------------------------------------------------------------
+    evidence.require(&[&png_a, &png_c, &png_d, &read, &state], "A to the quit");
     let extents = read_output_extents(&cwd, SMOKE);
     assert_inside_extents(SMOKE, "the side-margin probe", (probe_x, probe_y), extents);
     let (area_x, _, area_w, _) = geometry.area;

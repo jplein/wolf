@@ -22,7 +22,7 @@
 //! titles; and a new tab `:cd`ed out of its empty state shows the sidebar its origin showed
 //! (`specs/application-state.md` §7), so its pane has the one-tab x origin.
 
-use super::extras::{require, EXTRAS_HELPERS};
+use super::extras::{Evidence, EXTRAS_HELPERS};
 use super::open_folder::make_dir;
 use super::panes::POINTER_BUTTON_MIDDLE;
 use super::pointer::assert_fixture_fits;
@@ -81,9 +81,6 @@ const HT_CLICK_DX: i64 = 3;
 
 /// Rows the delta click moves DOWN from the second tab's probe cell.
 const HT_CLICK_DY: i64 = 2;
-
-/// The exit codes [`HT_BODY`] and [`HN_BODY`] add to [`POINTER_PREAMBLE`]'s.
-const HT_EXITS: std::ops::RangeInclusive<i32> = 170..=175;
 
 /// What each of the exit codes in [`HT_EXITS`] means, for failure messages.
 const HT_CODES: &str = "Exit 170: the launch did not run exactly one Neovim. 171: a readback \
@@ -236,12 +233,7 @@ fn ht_grid_band(pane_top: f64) -> SampleRect {
     let width = ht_width();
     let height = exact_f64(CAGE_OUTPUT_H_EXPECTED, "CAGE_OUTPUT_H_EXPECTED");
     let cell = cell_metrics_for_smoke();
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
     let rect = wolf_gnome::editor_inset::grid_rect(
         width - OVERLAY_ORIGIN_X_EXPECTED,
         height - pane_top,
@@ -425,13 +417,13 @@ fn tabs_join_the_header_bar_from_the_second_tab_under_cage() {
         .status()
         .expect("failed to spawn `cage` for the headless titlebar-tabs scenario");
 
-    require(
-        SMOKE,
+    let evidence = Evidence {
+        smoke: SMOKE,
         status,
-        &[&d0, &p1, &s1, &d1, &s2, &p2, &p3],
-        "1 and 2",
-        HT_CODES,
-    );
+        files: &[&d0, &p1, &s1, &d1, &s2, &p2, &p3, &after, &s3],
+        codes: HT_CODES,
+    };
+    evidence.require(&[&d0, &p1, &s1, &d1, &s2, &p2, &p3], "1 and 2");
     ht_assert_default_style(SMOKE, &cwd);
     let extents = read_output_extents(rt, SMOKE);
     for (label, point) in [

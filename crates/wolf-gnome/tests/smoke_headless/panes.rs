@@ -2716,8 +2716,8 @@ fn native_tabs_open_switch_and_close_under_cage() {
 
 /// Reload smoke: the one file both tabs' Neovims open.
 ///
-/// No capture is taken, so no name here can satisfy an OCR term; it is registered in
-/// `RELAUNCH_FIXTURE_NAMES` for the generic loop all the same, since the sidebar draws it.
+/// No capture is taken, so no name here can satisfy an OCR term, and it has no
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const RELOAD_FILE: &str = "arkilo.md";
 
 /// Line 1 of [`RELOAD_FILE`] on disk at launch, and what tab 1's buffer holds until it reloads.
@@ -2995,7 +2995,7 @@ fn a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage() {
 }
 
 // Own-tab quit smoke: `:q` and `:qa` close the tab they are typed in, and not its window.
-// No capture is taken; the fixtures are in `RELAUNCH_FIXTURE_NAMES` for the generic loop.
+// No capture is taken, so the fixtures have no `RELAUNCH_FIXTURE_NAMES` row.
 
 /// The file tab 1 opens: the tab that must survive both quits.
 pub(crate) const OWNQUIT_FIRST_FILE: &str = "qolima.md";

@@ -6,7 +6,8 @@ use super::config::{APPEARANCE_FORCED_DARK, APPEARANCE_FORCED_LIGHT};
 use super::preview::{
     preview_theme_band_rows, preview_theme_editor_columns, preview_theme_pane_area,
     preview_theme_preview_columns, preview_theme_scan_rows, PREVIEW_DARK_BG, PREVIEW_LIGHT_BG,
-    PREVIEW_OTHER_PANE_QUERY, PREVIEW_QUERY, PREVIEW_READBACK_PREFIX, PREVIEW_THEME_SCENARIO,
+    PREVIEW_OTHER_PANE_QUERY, PREVIEW_QUERY, PREVIEW_READBACK_PREFIX, PREVIEW_THEME_EXITS,
+    PREVIEW_THEME_SCENARIO,
 };
 use super::*;
 
@@ -1319,10 +1320,9 @@ fn preview_code_block_background_follows_the_configured_appearance_under_cage() 
     assert!(
         status.success(),
         "{SMOKE}: the cage scenario, PREVIEW_THEME_SCENARIO run verbatim, exited unsuccessfully \
-         ({status}); its stderr labels this smoke's launches \"preview-appearance\". Exit 11: run \
-         1's app (`appearance: {APPEARANCE_FORCED_DARK}`) died before it was ready for input. \
-         Exit 14: run 1's window-list readback never appeared at {}. Exit 15/18: the same two \
-         for run 2 (`appearance: {APPEARANCE_FORCED_LIGHT}`), whose readback is at {}. \
+         ({status}); its stderr labels this smoke's launches \"preview-appearance\". \
+         {PREVIEW_THEME_EXITS} Run 1 (`appearance: {APPEARANCE_FORCED_DARK}`) writes its \
+         readback at {}, run 2 (`appearance: {APPEARANCE_FORCED_LIGHT}`) at {}. \
          {QUIT_APP_EXITS} Any other \
          status is `grim` or `wtype` failing under `set -eu`. This assertion says nothing about \
          whether a preview opened or what it painted.",
@@ -2306,11 +2306,8 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
 /// constraints, and sharing one file would let a change made for OCR legibility move
 /// a pixel floor a thousand lines away with nothing naming the connection.
 ///
-/// Registered in `RELAUNCH_FIXTURE_NAMES` — not because a sidebar row could satisfy
-/// an assertion here (this smoke asserts no OCR term at all) but because that table's
-/// generic loop is what stops a later rename turning this name into page text that
-/// breaks somebody ELSE's smoke. `LINK_SOURCE_FILE` is registered for exactly that
-/// reason.
+/// This smoke asserts no OCR term at all, so the name has no `RELAUNCH_FIXTURE_NAMES`
+/// row.
 pub(crate) const PICKOVER_SOURCE_FILE: &str = "pvovsrc.md";
 
 /// Heading written into [`PICKOVER_SOURCE_FILE`], and the ONLY source of white pixels
@@ -2372,11 +2369,10 @@ const PICKOVER_QUERY: &str = "pvovsrc";
 /// two captures would change the page both are read from, and the picker's row count
 /// is exactly what [`PICKOVER_QUERY`] is chosen to control.
 ///
-/// Registered in `RELAUNCH_FIXTURE_NAMES` all the same, for the reason the terminal
-/// drawer's runtime-dir readbacks are: its ABSOLUTE path is echoed in the typed
-/// `:call writefile(...)` command line, which the cmdline strip draws in the very
-/// capture below. That strip sits outside every rectangle this smoke reads, so the
-/// registration is a tripwire rather than a live hazard.
+/// Its ABSOLUTE path is echoed in the typed `:call writefile(...)` command line, which the
+/// cmdline strip draws in the very capture below. That strip sits outside every rectangle
+/// this smoke reads, and the smoke OCRs nothing, so the name has no
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const PICKOVER_WINS_NAME: &str = "wolf_gnome_pickover_wins.txt";
 
 /// The CONTROL capture — the preview live, no overlay open.
@@ -3165,12 +3161,8 @@ exit 0
 /// the compositor is spawned; a config directory of its own pinning the appearance the
 /// two theme colours are measured at; and two exit codes naming two causes.
 ///
-/// It asserts no OCR term, so it contributes no row to `ASSERTED_OCR_TERMS`. Its
-/// three files ARE registered in `RELAUNCH_FIXTURE_NAMES`, which is the
-/// `LINK_SOURCE_FILE` precedent rather than the `PREVIEW_THEME_SOURCE_FILE` one:
-/// nothing here can be satisfied by a sidebar row, but the generic loop is what stops
-/// a later rename turning one of these names into page text that breaks somebody
-/// else's smoke.
+/// It asserts no OCR term, so it contributes no row to `ASSERTED_OCR_TERMS`, and its
+/// three files have no `RELAUNCH_FIXTURE_NAMES` row.
 #[test]
 fn file_picker_covers_the_live_preview_under_cage() {
     const SMOKE: &str = "file_picker_covers_the_live_preview_under_cage";

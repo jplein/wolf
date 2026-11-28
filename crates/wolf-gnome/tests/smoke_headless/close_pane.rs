@@ -23,9 +23,6 @@ const CP_FILE_A: &str = "cpheron.md";
 /// readbacks report.
 const CP_FILE_B: &str = "cplark.md";
 
-/// The exit codes [`CLOSE_PANE_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const CP_EXITS: std::ops::RangeInclusive<i32> = 190..=199;
-
 /// What each of the exit codes in [`CP_EXITS`] means, for the failure message.
 const CP_CODES: &str = "Exit 190: the launch did not restore exactly two Neovims, so the planted \
      window was not restored as two tabs.\n\

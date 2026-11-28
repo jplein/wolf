@@ -65,9 +65,6 @@ const CW_FILE_A: &str = "cwplover.md";
 /// readbacks report.
 const CW_FILE_B: &str = "cwstilt.md";
 
-/// The exit codes [`CLOSE_WINDOW_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const CW_EXITS: std::ops::RangeInclusive<i32> = 200..=209;
-
 /// What each of the exit codes in [`CW_EXITS`] means, for the failure message.
 const CW_CODES: &str = "Exit 200: the launch did not restore exactly two Neovims, so the planted \
      window was not restored as two tabs.\n\
@@ -305,9 +302,6 @@ const Q_FILE_B: &str = "qgannet.md";
 /// `wolf_next_untitled` gives at index 1 in the new window's fresh Neovim. The production
 /// const's doc keeps it equal to that name.
 const Q_W2_BUFFER: &str = wolf_gnome::save_ui::UNTITLED_SAVE_NAME;
-
-/// The exit codes [`QUIT_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const Q_EXITS: std::ops::RangeInclusive<i32> = 210..=219;
 
 /// What each of the exit codes in [`Q_EXITS`] means, for the failure message.
 const Q_CODES: &str = "Exit 210: the launch did not restore exactly two Neovims, so the planted \

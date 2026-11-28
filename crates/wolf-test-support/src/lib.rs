@@ -5,13 +5,15 @@
 //! nvim, the captive `init.lua` and Bazel runfiles, gives each core a temp cwd and the process a
 //! throwaway `WOLF_STATE_DIR`, builds `CoreConfig`s, waits on the wake channel, and opens and
 //! reads terminal sessions. It also holds the re-exec harness of the state-isolation guards,
-//! which re-run a test binary under a scratch `HOME`.
+//! which re-run a test binary under a scratch `HOME`, and the Lighthouse colour oracle, which
+//! reads a test's expected colours from the pinned `lighthouse.lua`.
 //!
 //! Each consumer re-exports what its tests use through its own `tests/common/mod.rs`, and keeps
 //! its crate-specific helpers there. It is a dev-dependency only, never a normal dependency of a
 //! shipped crate.
 
 mod core_config;
+mod lighthouse;
 mod reexec;
 mod resolve;
 mod terminal;
@@ -20,6 +22,7 @@ mod wake;
 use std::time::Duration;
 
 pub use core_config::{config, config_in, fresh_cwd, hermetic_state_dir, unique_temp_dir};
+pub use lighthouse::{rgb8, Background, Lighthouse, LIGHTHOUSE_DIR_ENV};
 pub use reexec::{
     assert_child_passed, list_tree, plant_home, planted_home_or_return, run_child, ScratchDir,
     PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,

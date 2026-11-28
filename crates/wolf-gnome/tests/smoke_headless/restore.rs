@@ -338,8 +338,8 @@ grim "$OUT_PNG"
 exit 0
 "#;
 
-// S5 fixtures: three tabs. No OCR runs, so names may match the compared strings; the fixture
-// guard's exemption block says why. They stay in `RELAUNCH_FIXTURE_NAMES` all the same.
+// S5 fixtures: three tabs. No OCR runs, so names may match the compared strings and have no
+// `RELAUNCH_FIXTURE_NAMES` row; the fixture guard's exemption block says why.
 
 /// The file opened in TAB 0 — the tab the relaunch selects.
 pub(crate) const TABS_RESTORE_FILE_ONE: &str = "talfa.md";
@@ -1078,8 +1078,9 @@ const TWOWIN_FIXTURES: [(&str, &str); 5] = [
 pub(crate) const TWOWIN_NEW_WINDOW_QUERY: &str = "new window";
 
 /// Name of the file window B's Neovim writes two lines into, BEFORE the `:cd`:
-/// `getcwd()` and then the tail of `bufname('%')`. It lands in the temp cwd, so the
-/// tree sidebar draws it — hence its registration in `RELAUNCH_FIXTURE_NAMES`.
+/// `getcwd()` and then the tail of `bufname('%')`. It lands in the temp cwd, where the
+/// tree sidebar draws it, but the smoke OCRs nothing, so it has no
+/// `RELAUNCH_FIXTURE_NAMES` row.
 ///
 /// The first line is the smoke's no-inheritance evidence: a window opened by New
 /// Window starts at `$HOME` with no project and must not inherit the invoking

@@ -3,12 +3,12 @@
 //!
 //! Every smoke that OCRs a capture registers each term it asserts on in
 //! [`ASSERTED_OCR_TERMS`], and a smoke that OCRs nothing registers none.
+//!
+//! A smoke that owns an [`ASSERTED_OCR_TERMS`] row registers every fixture and readback in its
+//! cwd in [`RELAUNCH_FIXTURE_NAMES`], and a smoke that owns none registers nothing there.
+//! [`assert_fixture_registered`] holds an owner to that for each fixture it writes through
+//! `write_relaunch_fixtures`.
 
-use super::compose::{
-    COMPOSE_BEFORE_NAME, COMPOSE_FIXTURE_FILE, COMPOSE_READBACK_NAME, IMCHORD_AFTER_NAME,
-    IMCHORD_BEFORE_NAME, IMCHORD_FIXTURE_FILE, IMCHORD_ONE_NAME, IMCHORD_SPLIT_NAME,
-    IMCHORD_START_NAME,
-};
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
     BUFPICK_OCR_CURRENT, BUFPICK_OCR_PRESENT, BUFPICK_READBACK_NAME, CONFIRM_OCR_OPTIONS,
@@ -16,22 +16,12 @@ use super::editor::{
     NAVBACK_FILE_SECOND, NAVBACK_OCR_ABSENT, NAVBACK_OCR_PRESENT, NAVBACK_READBACK_AFTER,
     NAVBACK_READBACK_BEFORE, NEWBUF_OCR_ABSENT, NEWBUF_OCR_PRESENT, OCR_WORD, PALETTE_FILE,
     PALETTE_OCR_ABSENT, PALETTE_OCR_PRESENT, PICKER_NAV_OCR_ABSENT, PICKER_NAV_OCR_PRESENT,
-    PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2, SAVEAS_READBACK_NAMELESS_NAME, SAVEAS_TYPED_NAME,
-    SAVE_FIXTURE_FILE, SAVE_READBACK_BEFORE_NAME,
-};
-use super::extras::{CV_A_FILE, CV_B_FILE, CV_C_FILE, DZ_FILE, PS_FILE, RV_A_FILE, RV_B_FILE};
-use super::header_bar::{HB_READ_NAME, HB_TARGET_FILE};
-use super::open_folder::{
-    OF_FILL_LEFT_FILE, OF_FILL_READBACK_NAME, OF_FILL_RIGHT_FILE, OF_NEW_BASE_FILE,
-    OF_NEW_LEFT_FILE, OF_NEW_READBACK_NAME, OF_NEW_RIGHT_FILE, OF_RECENT_READBACK_NAME,
-    OF_SIZE_NEW_READBACK_NAME,
+    PICKER_OCR, PUM_OCR_ITEM, PUM_OCR_ITEM2,
 };
 use super::panes::{
     CHORD_CLOSE_OCR_GONE, CHORD_CLOSE_OCR_KEEP, CLOSE_OCR_GONE, CLOSE_OCR_KEEP, FOCUS_OCR_LEFT,
-    FOCUS_OCR_MARKER, FOCUS_OCR_RIGHT, HSPLIT_OCR_BOTTOM, HSPLIT_OCR_TOP, OWNQUIT_FIRST_FILE,
-    OWNQUIT_READ_QA_NAME, OWNQUIT_READ_Q_NAME, OWNQUIT_READ_WINS_NAME, OWNQUIT_SECOND_FILE,
-    QUIT_OCR_GONE, QUIT_OCR_KEEP, RELOAD_FILE, RELOAD_PID_ONE_NAME, RELOAD_PID_TWO_NAME,
-    RELOAD_READ_NAME, STATUS_FILE_A, STATUS_FILE_B, STATUS_FIXTURE_BODY, STATUS_FIXTURE_DIR,
+    FOCUS_OCR_MARKER, FOCUS_OCR_RIGHT, HSPLIT_OCR_BOTTOM, HSPLIT_OCR_TOP, QUIT_OCR_GONE,
+    QUIT_OCR_KEEP, STATUS_FILE_A, STATUS_FILE_B, STATUS_FIXTURE_BODY, STATUS_FIXTURE_DIR,
     STATUS_OCR_A, STATUS_OCR_B, STATUS_OCR_MARKER, STATUS_READBACK_NAME, TABS_FIRST_FILE,
     TABS_FIRST_HEADING, TABS_OCR_FIRST, TABS_OCR_SECOND, TABS_READ_A_NAME, TABS_READ_C_NAME,
     TABS_READ_E_NAME, TABS_READ_F_NAME, TABS_SECOND_FILE, TABS_SECOND_HEADING, TABS_SECOND_NAME,
@@ -39,35 +29,24 @@ use super::panes::{
 };
 use super::pointer::{WEDGE_OCR_CLICK, WEDGE_OCR_STAY};
 use super::preview::{
-    KC_CUR_CLICKED_NAME, KC_CUR_FOCUSED_NAME, KC_SOURCE_FILE, KC_WINS_AFTER_NAME,
-    KC_WINS_BEFORE_NAME, LINK_CUR_AFTER_NAME, LINK_CUR_BEFORE_NAME, LINK_READBACK_AFTER_NAME,
-    LINK_READBACK_BEFORE_NAME, LINK_SOURCE_FILE, LINK_TARGET_FILE, NEWVIEW_WINS_AFTER_NAME,
-    NEWVIEW_WINS_ALONE_NAME, NEWVIEW_WINS_BEFORE_NAME, OED_FIRST_FILE, OED_SECOND_FILE,
-    OED_WINS_1_NAME, OED_WINS_2_NAME, OPR_FIRST_FILE, OPR_SECOND_FILE, OPR_WINS_1_NAME,
-    OPR_WINS_2_NAME, OPR_WINS_3_NAME, PCA_CUR_AFTER_NAME, PCA_CUR_BEFORE_NAME, PCA_SOURCE_FILE,
     PREVIEW_LIVE_MARKER, PREVIEW_OCR_BODY, PREVIEW_OCR_LIVE, PREVIEW_OCR_OTHER, PREVIEW_OCR_STATUS,
     PREVIEW_OTHER_FILE, PREVIEW_OTHER_HEADING, PREVIEW_READBACK_A_NAME, PREVIEW_READBACK_B_NAME,
     PREVIEW_SOURCE_FILE, PREVIEW_SOURCE_HEADING, PREVIEW_SOURCE_PARAGRAPH, UNSAVED_BUFFER_NAME,
     UNSAVED_COVER_FILE, UNSAVED_COVER_HEADING, UNSAVED_MARKER, UNSAVED_OCR_COVER,
     UNSAVED_OCR_MARKER, UNSAVED_READBACK_NAME,
 };
-use super::preview_margins::PM_FILE;
-use super::preview_render::{PICKOVER_OTHER_FILE, PICKOVER_SOURCE_FILE, PICKOVER_WINS_NAME};
 use super::recovery::{
     RESTART_OCR_BANNER, RESTART_OCR_HEADING, RESTART_OCR_OVERLAY, RESTART_OCR_UNSAVED, STALL_FILE,
-    STALL_OCR_ABSENT, STALL_OCR_PRESENT, TABCRASH_FILE_A, TABCRASH_FILE_B, TABCRASH_READ_NAME,
+    STALL_OCR_ABSENT, STALL_OCR_PRESENT,
 };
 use super::restore::{
     divider_right_fixture_body, DIVIDER_BODY_LINE_COUNT, DIVIDER_FILE_LEFT, DIVIDER_FILE_RIGHT,
     DIVIDER_HEADING_RIGHT, DIVIDER_OCR_LEFT, DIVIDER_OCR_RIGHT, DIVIDER_W0_NAME, DIVIDER_W1_NAME,
     DIVIDER_W2_NAME, RESTORE_FILE_LEFT, RESTORE_FILE_MID, RESTORE_FILE_RIGHT, RESTORE_OCR_ALFA,
     RESTORE_OCR_BRAVO, RESTORE_OCR_CHARLIE, RESTORE_READBACK_NAME, SOLO_DECOY_FILE, SOLO_FILE,
-    SOLO_OCR_ABSENT, SOLO_OCR_PRESENT, SOLO_READBACK_NAME, STALE_STATE_FILE,
-    STALE_STATE_READBACK_NAME, TABS_RESTORE_FILES, TABS_RESTORE_FILE_ONE, TABS_RESTORE_FILE_THREE,
-    TABS_RESTORE_FILE_TWO, TABS_RESTORE_READBACK_NAME, THREEWIN_A_FILE, THREEWIN_B_FILE,
-    THREEWIN_C_FILE, TWOWIN_A_FIRST_FILE, TWOWIN_A_LEFT_FILE, TWOWIN_A_ZOOMED_FILE,
-    TWOWIN_B_ACTIVE_FILE, TWOWIN_B_FIRST_FILE, TWOWIN_NEW_WINDOW_QUERY, TWOWIN_READBACK_B_NAME,
-    TWOWIN_READBACK_R2_NAME,
+    SOLO_OCR_ABSENT, SOLO_OCR_PRESENT, SOLO_READBACK_NAME, TABS_RESTORE_FILES, TWOWIN_A_FIRST_FILE,
+    TWOWIN_A_LEFT_FILE, TWOWIN_A_ZOOMED_FILE, TWOWIN_B_ACTIVE_FILE, TWOWIN_B_FIRST_FILE,
+    TWOWIN_NEW_WINDOW_QUERY,
 };
 use super::search_toggles::{
     ST_ALL_MD_FILE, ST_ALL_TXT_FILE, ST_CASE_LOWER_FILE, ST_CASE_UPPER_FILE, ST_OCR_ALL_MD,
@@ -95,22 +74,15 @@ use super::tab_bar::{
     TB_READ_C_NAME,
 };
 use super::terminal::{
-    drawer_fixture_body, near_fixture_body, BDDRAWER_AFTER_NAME, BDDRAWER_BEFORE_NAME,
-    BDDRAWER_EARLIER_FILE, BDDRAWER_LATER_FILE, BDDRAWER_PID_BACK_NAME, BDDRAWER_PID_NAME,
-    BDDRAWER_REFOCUS_NAME, DRAWER_DOWN_NAME, DRAWER_FIXTURE_FILE, DRAWER_FIXTURE_LINE_COUNT,
-    DRAWER_FOCUS_NAME, DRAWER_FOCUS_PRE_NAME, DRAWER_GEOMETRY_READBACK_NAME, DRAWER_HIDDEN_NAME,
+    drawer_fixture_body, near_fixture_body, DRAWER_DOWN_NAME, DRAWER_FIXTURE_FILE,
+    DRAWER_FIXTURE_LINE_COUNT, DRAWER_FOCUS_NAME, DRAWER_FOCUS_PRE_NAME, DRAWER_HIDDEN_NAME,
     DRAWER_MARKER, DRAWER_OCR_EDITOR_ABSENT, DRAWER_OCR_MARKER, DRAWER_REOPEN_NAME,
-    DRAWER_SESSION_SIZE_NAME, DRAWER_SPLITCHORD_NAME, DRAWER_SPLITCHORD_STAY_NAME, DRAWER_UP_NAME,
-    DRAWER_VSPLIT_NAME, DRAWER_VSPLIT_WINS_NAME, NEAR_FIXTURE_FILE, NEAR_FIXTURE_LINE_COUNT,
-    NEAR_G1_PID_NAME, NEAR_G2_NVIM_NAME, NEAR_G3_PID_NAME, NEAR_G4_NVIM_NAME, NEAR_G5_PID_NAME,
-    NEAR_G5_TAB_NAME, NEAR_G6_NVIM_NAME, NEAR_G7_NVIM_NAME, NEAR_G7_PID_NAME, NEAR_OCR_FILL,
-    OPN_BASE_FILE, OPN_PICKED_NAME, OPN_PICK_FILE, OPN_PID_BACK_NAME, OPN_PID_NAME,
-    OPN_SEARCHED_NAME, OPN_SEARCH_FILE, TERMCLOSE_NVIM_DRAWER_NAME, TERMCLOSE_NVIM_SPLIT_NAME,
-    TERMCLOSE_PID_DRAWER_NAME, TERMCLOSE_PID_REOPEN_NAME, TERMCLOSE_PID_SPLIT_NAME,
-    TERMFLOW_NVIM_NAME, TERMFLOW_PID_BACK_NAME, TERMFLOW_PID_OPENED_NAME, TERMFLOW_PID_SPLIT_NAME,
-    TERMRESTART_OCR_DRAWER, TERMRESTART_OCR_PANE, TERMRESTART_PID_AFTER_NAME,
-    TERMRESTART_PID_DRAWER_NAME, TERMRESTART_PID_SPLIT_NAME, TOAST_OCR_TERM, TOAST_PROBE_NAME,
-    TP_OCR_WORD,
+    DRAWER_SPLITCHORD_NAME, DRAWER_SPLITCHORD_STAY_NAME, DRAWER_UP_NAME, DRAWER_VSPLIT_NAME,
+    DRAWER_VSPLIT_WINS_NAME, NEAR_FIXTURE_FILE, NEAR_FIXTURE_LINE_COUNT, NEAR_G1_PID_NAME,
+    NEAR_G2_NVIM_NAME, NEAR_G3_PID_NAME, NEAR_G4_NVIM_NAME, NEAR_G5_PID_NAME, NEAR_G5_TAB_NAME,
+    NEAR_G6_NVIM_NAME, NEAR_G7_NVIM_NAME, NEAR_G7_PID_NAME, NEAR_OCR_FILL, TERMRESTART_OCR_DRAWER,
+    TERMRESTART_OCR_PANE, TERMRESTART_PID_AFTER_NAME, TERMRESTART_PID_DRAWER_NAME,
+    TERMRESTART_PID_SPLIT_NAME, TOAST_OCR_TERM, TOAST_PROBE_NAME, TP_OCR_WORD,
 };
 use super::titlebar::TB_READ_NAME;
 use super::titlebar_tabs::{HT_DIR, HT_OCR_DIR};
@@ -216,9 +188,12 @@ use super::*;
 /// smoke that OCRs nothing registers none;
 /// `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage` is covered
 /// through the rows of `search_panel_streams_results_and_opens_the_match_under_cage`, since it
-/// asserts on the same terms. The smokes that
-/// contribute no rows do so on purpose, and it is worth being explicit about which
-/// and why:
+/// asserts on the same terms.
+///
+/// Owning a row here is also what puts a smoke's fixtures in [`RELAUNCH_FIXTURE_NAMES`]: a
+/// smoke that owns a row registers every fixture and readback in its cwd there, and a smoke
+/// that owns none registers nothing. The smokes that contribute no rows do so on purpose, and
+/// it is worth being explicit about which and why:
 ///
 /// * `colon_qa_closes_the_window_under_cage` captures no PNG and asserts only that
 ///   the app process is gone, so it has no OCR term a fixture filename could satisfy.
@@ -228,32 +203,26 @@ use super::*;
 ///   the count of live `nvim` children of the app pid, the two windows in a frozen
 ///   state database, and `getcwd()` / `bufname('%')` strings the captive
 ///   Neovims write about themselves — none of which a rendered row can move. Its
-///   fixtures are registered in [`RELAUNCH_FIXTURE_NAMES`] all the same, and carry
-///   an exemption that goes the other way; see the two-window block of
+///   fixtures carry an exemption that goes the other way; see the two-window block of
 ///   [`restore_fixture_names_cannot_satisfy_their_own_assertions`].
 /// * `three_tabs_survive_a_relaunch_under_cage` captures no PNG and could not use
 ///   one: a background tab's pane view is never drawn at all, and a tab TITLE is the
 ///   tab's working directory, which all three of its tabs share, so no term could
 ///   discriminate one. Its observables are two frozen
 ///   state databases and a map of the restored Neovims to the swap files they
-///   hold open. Its fixtures are registered in [`RELAUNCH_FIXTURE_NAMES`] all the
-///   same, for the generic loop's sake.
+///   hold open.
 /// * `a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage` and
 ///   `one_tabs_neovim_crash_restarts_only_that_tab_under_cage` capture nothing: their
 ///   observables are readbacks the tabs' Neovims write about themselves, live pids
-///   and, for the second, a frozen state database. Their fixtures and readbacks are
-///   registered in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   and, for the second, a frozen state database.
 /// * `a_stale_state_json_is_deleted_at_launch_under_cage` captures nothing: its
 ///   observables are whether two planted files survive the launch, a readback the
-///   Neovim writes about itself and a frozen state database. Its fixture and readback
-///   are registered in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   Neovim writes about itself and a frozen state database.
 /// * `three_windows_restore_in_their_stacking_order_under_cage` captures nothing: its
-///   observables are the count of live `nvim` children and a frozen state database. Its
-///   fixtures are registered in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   observables are the count of live `nvim` children and a frozen state database.
 /// * The Open Folder and New Window smokes in `open_folder.rs` capture nothing: their
 ///   observables are `getcwd()` and `winnr('$')` readbacks the captive Neovims write, the
-///   command MRU and a frozen state database. Their fixtures and readbacks are registered in
-///   [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   command MRU and a frozen state database.
 /// * `config_font_size_changes_the_grid_under_cage` likewise captures no PNG: its
 ///   two observables are the `winwidth(0)` integers the captive Neovim writes about
 ///   its own grid, so no fixture filename can help or hurt it.
@@ -307,20 +276,17 @@ use super::*;
 /// * `file_picker_covers_the_live_preview_under_cage` is another: two captures,
 ///   OCRed neither. Its observables are pixel counts inside one self-located
 ///   rectangle, read once with the picker closed and once with it open, and the
-///   discriminating half is a pair of EXACT ZEROS. Its rows in
-///   [`RELAUNCH_FIXTURE_NAMES`] exist for the generic loop's sake alone: the picker
-///   draws its candidates as filenames and so does the tree sidebar, which is exactly
-///   why "the picker's rows are on screen" is not an assertion this smoke could make
-///   — that sentence is true with the picker CLOSED.
+///   discriminating half is a pair of EXACT ZEROS. The picker draws its candidates as
+///   filenames and so does the tree sidebar, which is exactly why "the picker's rows are on
+///   screen" is not an assertion this smoke could make — that sentence is true with the
+///   picker CLOSED.
 /// * `preview_created_after_launch_renders_without_a_portal_under_cage` is
 ///   another: two captures, OCRed neither, and its observables are the preview's
-///   background and heading-ink counts inside that background's extent on each frame. It reuses the picker smoke's fixtures
-///   and registers only its readbacks, whose paths the cmdline strip echoes.
+///   background and heading-ink counts inside that background's extent on each frame.
 /// * `preview_in_another_pane_reuses_the_other_pane_under_cage` and
 ///   `edit_in_another_pane_reuses_the_other_pane_under_cage` capture nothing: their
 ///   observables are the window handles and buffer names the captive Neovim writes
-///   about its own windows. Their fixtures and readbacks are registered in
-///   [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   about its own windows.
 /// * `terminal_drawer_defaults_to_full_width_under_cage` and
 ///   `terminal_pane_splits_and_focus_under_cage` capture no image at all: the first
 ///   reads integers its shell and Neovim write, the second the pids and marks each
@@ -332,33 +298,28 @@ use super::*;
 /// * `ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage` and
 ///   `the_save_dialog_writes_a_named_file_under_cage` capture nothing either: each
 ///   asserts on the BYTES its chord put in a file, read by the Rust side. A sidebar
-///   row cannot write a file, so no fixture filename can reach either half — though
-///   their names ARE registered in [`RELAUNCH_FIXTURE_NAMES`], which is the
-///   table that keeps them clear of everybody else's terms.
+///   row cannot write a file, so no fixture filename can reach either half.
 /// * `composed_text_reaches_neovim_under_cage` the same way, and it could not use
 ///   OCR even if it wanted to: its claim is an EQUALITY over three composed glyphs,
 ///   where `tesseract`'s output is a `contains` on a lowercased page — which could
 ///   not tell a doubled or reordered line from a correct one, and reads `é` against
-///   `e` worst of all. Its names are registered in
-///   [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   `e` worst of all.
 /// * `a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage`
 ///   likewise: its observables are `winnr('$')` counts the captive Neovim writes
 ///   about its own window layout, one per arm, and a rendered row cannot add or
 ///   remove a window. It reads no buffer text on purpose — see its scenario — so
-///   there is not even a page for a term to sit on. Its names are registered in
-///   [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   there is not even a page for a term to sit on.
 /// * `header_bar_and_tab_bar_take_the_editor_background_dark_under_cage` and its light
 ///   twin capture four PNGs each and OCR none: their observables are exact-colour shares
-///   and ink counts in bands derived from the geometry constants. Their readback is
-///   registered in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   and ink counts in bands derived from the geometry constants.
 /// * `an_empty_tabs_view_takes_its_neovims_normal_background_under_cage`, in the same module,
 ///   captures three PNGs and OCRs only [`EMPTY_STATE_OCR`], covered through its owner's row, as a
 ///   precondition that the empty view is up. Its observables are exact-colour shares, and its
-///   readback is the titlebar smokes' [`TB_READ_NAME`], registered under the dark smoke.
+///   readback is the titlebar smokes' [`TB_READ_NAME`], whose row is this smoke's: its OCRed
+///   capture echoes that path in the cmdline.
 /// * `header_start_holds_nav_and_toggles_alone_under_cage` captures one PNG and OCRs it
 ///   nowhere: its observables are ink columns in the header band, read against the bar's own
-///   background, and a Neovim readback of the buffer's name. Its fixture and readback are
-///   registered in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   background, and a Neovim readback of the buffer's name.
 /// * `frame_stats_report_covers_the_live_typing_path_under_cage` captures nothing
 ///   at all: its observable is the report file the running application appended to,
 ///   and its assertions are bucket LABELS matched as rows of that file —
@@ -368,14 +329,12 @@ use super::*;
 ///
 /// * The extras smokes in `extras.rs` capture nothing but two sidebar-band PNGs, compared as
 ///   raw pixels: their observables are readbacks Neovim and the drawer's shell write, and
-///   frozen state databases. Their fixtures are registered in [`RELAUNCH_FIXTURE_NAMES`] for
-///   the generic loop's sake. `each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage`
+///   frozen state databases. `each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage`
 ///   writes no fixture and reads only `stty size` readbacks and a frozen state.
 ///   `a_restored_search_sidebar_runs_its_query_under_cage` asserts on the case smoke's terms
 ///   over the case smoke's fixtures, so it is covered through that smoke's rows.
 /// * `preview_margins_frame_and_scroll_the_page_under_cage` captures three PNGs and OCRs none:
-///   its observables are colour extents and a frozen state's scroll. Its fixture is registered
-///   in [`RELAUNCH_FIXTURE_NAMES`] for the generic loop's sake.
+///   its observables are colour extents and a frozen state's scroll.
 /// * The New Tab smokes in `new_tab.rs` assert on [`EMPTY_STATE_OCR`] and
 ///   [`TG_OCR_TREE_ROW`], covered through their owners' rows, and on the empty tab's title,
 ///   `new_tab::NT_OCR_TITLE`, which has no row: [`TEMP_CWD_PREFIX`] spells it, so the
@@ -921,1029 +880,218 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
     ),
 ];
 
-/// Every fixture NAME a smoke creates inside its OWN working directory, as
-/// `(name, const name, the smoke that owns it)`.
+/// Turns `"owner" => [CONST, …]` groups into `(CONST, stringify!(CONST), "owner")` rows, so a
+/// row's name column is its const's own name and cannot drift from it.
+macro_rules! fixture_rows {
+    ($($owner:literal => [$($name:ident),+ $(,)?]),+ $(,)?) => {
+        &[$($(($name, stringify!($name), $owner)),+),+]
+    };
+}
+
+/// Every fixture NAME an OCR-reading smoke creates inside its OWN working directory, as
+/// `(name, const name, the smoke that owns it)`, one [`fixture_rows!`] group per owner.
 ///
 /// The tree sidebar renders every cwd entry BY NAME, so each of these is page text
 /// in its own smoke's capture — the same hazard [`SIDEBAR_FILLER_FILES`] carries,
 /// aimed at the smokes' own fixtures. The readback files are listed too: they land in the
 /// temp cwd alongside the markdown, so the sidebar draws them as well.
 ///
-/// The table is named for the state-persistence smokes, but it is not limited to
-/// them: any smoke whose own fixture could
-/// satisfy — or spuriously break — an [`ASSERTED_OCR_TERMS`] entry belongs in it,
-/// and the command-palette smoke's base file is registered here for exactly that
-/// reason. A smoke whose fixture is absent from this table is a smoke whose fixture
-/// nothing checks, which is precisely how
-/// `picker_opens_and_loads_selected_file_under_cage` once passed green while the
-/// picker never opened.
+/// The table is named for the state-persistence smokes, but it is not limited to them:
+/// every smoke that owns an [`ASSERTED_OCR_TERMS`] row registers each fixture and readback
+/// in its cwd here, and [`write_relaunch_fixtures`] fails such a smoke, through
+/// [`assert_fixture_registered`], when it writes a name with no row. A fixture absent from
+/// this table is a fixture nothing checks, which is precisely how
+/// `picker_opens_and_loads_selected_file_under_cage` once passed green while the picker never
+/// opened.
 ///
 /// The values are the CONSTS themselves, never re-typed literals, for the same
 /// reason [`ASSERTED_OCR_TERMS`] is.
-const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = &[
-    (
+const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
+    "pane_layout_survives_relaunch_under_cage" => [
         RESTORE_FILE_LEFT,
-        "RESTORE_FILE_LEFT",
-        "pane_layout_survives_relaunch_under_cage",
-    ),
-    (
         RESTORE_FILE_MID,
-        "RESTORE_FILE_MID",
-        "pane_layout_survives_relaunch_under_cage",
-    ),
-    (
         RESTORE_FILE_RIGHT,
-        "RESTORE_FILE_RIGHT",
-        "pane_layout_survives_relaunch_under_cage",
-    ),
-    (
         RESTORE_READBACK_NAME,
-        "RESTORE_READBACK_NAME",
-        "pane_layout_survives_relaunch_under_cage",
-    ),
-    (
+    ],
+    "single_pane_file_survives_relaunch_under_cage" => [
         SOLO_FILE,
-        "SOLO_FILE",
-        "single_pane_file_survives_relaunch_under_cage",
-    ),
-    (
         SOLO_DECOY_FILE,
-        "SOLO_DECOY_FILE",
-        "single_pane_file_survives_relaunch_under_cage",
-    ),
-    (
         SOLO_READBACK_NAME,
-        "SOLO_READBACK_NAME",
-        "single_pane_file_survives_relaunch_under_cage",
-    ),
-    (
+    ],
+    "dragged_divider_weights_survive_relaunch_under_cage" => [
         DIVIDER_FILE_LEFT,
-        "DIVIDER_FILE_LEFT",
-        "dragged_divider_weights_survive_relaunch_under_cage",
-    ),
-    (
         DIVIDER_FILE_RIGHT,
-        "DIVIDER_FILE_RIGHT",
-        "dragged_divider_weights_survive_relaunch_under_cage",
-    ),
-    (
         DIVIDER_W0_NAME,
-        "DIVIDER_W0_NAME",
-        "dragged_divider_weights_survive_relaunch_under_cage",
-    ),
-    (
         DIVIDER_W1_NAME,
-        "DIVIDER_W1_NAME",
-        "dragged_divider_weights_survive_relaunch_under_cage",
-    ),
-    (
         DIVIDER_W2_NAME,
-        "DIVIDER_W2_NAME",
-        "dragged_divider_weights_survive_relaunch_under_cage",
-    ),
-    // Two-window fixtures and readbacks: no OCR runs, so these rows serve the generic loop only.
-    (
-        TWOWIN_A_FIRST_FILE,
-        "TWOWIN_A_FIRST_FILE",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_A_LEFT_FILE,
-        "TWOWIN_A_LEFT_FILE",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_A_ZOOMED_FILE,
-        "TWOWIN_A_ZOOMED_FILE",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_B_FIRST_FILE,
-        "TWOWIN_B_FIRST_FILE",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_B_ACTIVE_FILE,
-        "TWOWIN_B_ACTIVE_FILE",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_READBACK_B_NAME,
-        "TWOWIN_READBACK_B_NAME",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    (
-        TWOWIN_READBACK_R2_NAME,
-        "TWOWIN_READBACK_R2_NAME",
-        "two_windows_two_neovims_and_two_saved_sessions_under_cage",
-    ),
-    // Stale-state fixture and readback: no OCR runs, so these rows serve the generic loop only.
-    (
-        STALE_STATE_FILE,
-        "STALE_STATE_FILE",
-        "a_stale_state_json_is_deleted_at_launch_under_cage",
-    ),
-    (
-        STALE_STATE_READBACK_NAME,
-        "STALE_STATE_READBACK_NAME",
-        "a_stale_state_json_is_deleted_at_launch_under_cage",
-    ),
-    // Three-window fixtures: no OCR runs, so these rows serve the generic loop only.
-    (
-        THREEWIN_A_FILE,
-        "THREEWIN_A_FILE",
-        "three_windows_restore_in_their_stacking_order_under_cage",
-    ),
-    (
-        THREEWIN_B_FILE,
-        "THREEWIN_B_FILE",
-        "three_windows_restore_in_their_stacking_order_under_cage",
-    ),
-    (
-        THREEWIN_C_FILE,
-        "THREEWIN_C_FILE",
-        "three_windows_restore_in_their_stacking_order_under_cage",
-    ),
-    // Open Folder fixtures and readbacks: no OCR runs, so these rows serve the generic loop only.
-    (
-        OF_FILL_LEFT_FILE,
-        "OF_FILL_LEFT_FILE",
-        "open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage",
-    ),
-    (
-        OF_FILL_RIGHT_FILE,
-        "OF_FILL_RIGHT_FILE",
-        "open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage",
-    ),
-    (
-        OF_FILL_READBACK_NAME,
-        "OF_FILL_READBACK_NAME",
-        "open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage",
-    ),
-    (
-        OF_NEW_BASE_FILE,
-        "OF_NEW_BASE_FILE",
-        "open_recent_from_a_folder_tab_opens_a_restored_window_under_cage",
-    ),
-    (
-        OF_NEW_LEFT_FILE,
-        "OF_NEW_LEFT_FILE",
-        "open_recent_from_a_folder_tab_opens_a_restored_window_under_cage",
-    ),
-    (
-        OF_NEW_RIGHT_FILE,
-        "OF_NEW_RIGHT_FILE",
-        "open_recent_from_a_folder_tab_opens_a_restored_window_under_cage",
-    ),
-    (
-        OF_NEW_READBACK_NAME,
-        "OF_NEW_READBACK_NAME",
-        "open_recent_from_a_folder_tab_opens_a_restored_window_under_cage",
-    ),
-    (
-        OF_SIZE_NEW_READBACK_NAME,
-        "OF_SIZE_NEW_READBACK_NAME",
-        "new_window_takes_the_active_windows_normal_size_under_cage",
-    ),
-    (
-        OF_RECENT_READBACK_NAME,
-        "OF_RECENT_READBACK_NAME",
-        "open_recent_without_a_project_state_opens_at_the_active_windows_size_under_cage",
-    ),
-    // Three-tab fixtures and readbacks: no OCR runs, so these rows serve the generic loop only; an
-    // exemption block in the guard covers their names.
-    (
-        TABS_RESTORE_FILE_ONE,
-        "TABS_RESTORE_FILE_ONE",
-        "three_tabs_survive_a_relaunch_under_cage",
-    ),
-    (
-        TABS_RESTORE_FILE_TWO,
-        "TABS_RESTORE_FILE_TWO",
-        "three_tabs_survive_a_relaunch_under_cage",
-    ),
-    (
-        TABS_RESTORE_FILE_THREE,
-        "TABS_RESTORE_FILE_THREE",
-        "three_tabs_survive_a_relaunch_under_cage",
-    ),
-    (
-        TABS_RESTORE_READBACK_NAME,
-        "TABS_RESTORE_READBACK_NAME",
-        "three_tabs_survive_a_relaunch_under_cage",
-    ),
-    (
+    ],
+    "command_palette_chord_runs_the_selected_command_under_cage" => [
         PALETTE_FILE,
-        "PALETTE_FILE",
-        "command_palette_chord_runs_the_selected_command_under_cage",
-    ),
-    (
+    ],
+    "open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage" => [
         OPENRECENT_START_FILE,
-        "OPENRECENT_START_FILE",
-        "open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage",
-    ),
-    (
         OPENRECENT_READBACK_NAME,
-        "OPENRECENT_READBACK_NAME",
-        "open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage",
-    ),
-    (
+    ],
+    "buffer_picker_chord_switches_to_the_queried_buffer_under_cage" => [
         BUFPICK_FILE_TARGET,
-        "BUFPICK_FILE_TARGET",
-        "buffer_picker_chord_switches_to_the_queried_buffer_under_cage",
-    ),
-    (
         BUFPICK_FILE_PRESELECT,
-        "BUFPICK_FILE_PRESELECT",
-        "buffer_picker_chord_switches_to_the_queried_buffer_under_cage",
-    ),
-    (
         BUFPICK_FILE_CURRENT,
-        "BUFPICK_FILE_CURRENT",
-        "buffer_picker_chord_switches_to_the_queried_buffer_under_cage",
-    ),
-    (
         BUFPICK_READBACK_NAME,
-        "BUFPICK_READBACK_NAME",
-        "buffer_picker_chord_switches_to_the_queried_buffer_under_cage",
-    ),
+    ],
     // PROJSEARCH_FILE_START is exempt: its name carries PROJSEARCH_OCR_TREE_ROW. An exemption
     // block in the guard covers it.
-    (
+    "search_panel_streams_results_and_opens_the_match_under_cage" => [
         PROJSEARCH_FILE_TARGET,
-        "PROJSEARCH_FILE_TARGET",
-        "search_panel_streams_results_and_opens_the_match_under_cage",
-    ),
-    (
         PROJSEARCH_READBACK_NAME,
-        "PROJSEARCH_READBACK_NAME",
-        "search_panel_streams_results_and_opens_the_match_under_cage",
-    ),
-    (
+    ],
+    "search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage" => [
         PROJSEARCH_ESCAPE_READBACK_NAME,
-        "PROJSEARCH_ESCAPE_READBACK_NAME",
-        "search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage",
-    ),
+    ],
     // TG_TREE_FILE is exempt: its name carries TG_OCR_TREE_ROW. An exemption block in the guard
     // covers it.
-    (
+    "toggle_clicks_show_switch_and_hide_the_sidebar_under_cage" => [
         TG_OPEN_FILE,
-        "TG_OPEN_FILE",
-        "toggle_clicks_show_switch_and_hide_the_sidebar_under_cage",
-    ),
-    (
+    ],
+    "case_toggle_sits_under_the_field_and_narrows_the_match_under_cage" => [
         ST_CASE_LOWER_FILE,
-        "ST_CASE_LOWER_FILE",
-        "case_toggle_sits_under_the_field_and_narrows_the_match_under_cage",
-    ),
-    (
         ST_CASE_UPPER_FILE,
-        "ST_CASE_UPPER_FILE",
-        "case_toggle_sits_under_the_field_and_narrows_the_match_under_cage",
-    ),
-    (
+    ],
+    "regex_toggle_switches_between_pattern_and_literal_under_cage" => [
         ST_REGEX_FILE,
-        "ST_REGEX_FILE",
-        "regex_toggle_switches_between_pattern_and_literal_under_cage",
-    ),
-    (
+    ],
+    "invalid_regex_fails_in_the_status_line_until_regex_is_off_under_cage" => [
         ST_PAREN_FILE,
-        "ST_PAREN_FILE",
-        "invalid_regex_fails_in_the_status_line_until_regex_is_off_under_cage",
-    ),
-    (
+    ],
+    "all_files_toggle_widens_a_markdown_only_search_under_cage" => [
         ST_ALL_MD_FILE,
-        "ST_ALL_MD_FILE",
-        "all_files_toggle_widens_a_markdown_only_search_under_cage",
-    ),
-    (
         ST_ALL_TXT_FILE,
-        "ST_ALL_TXT_FILE",
-        "all_files_toggle_widens_a_markdown_only_search_under_cage",
-    ),
-    (
+    ],
+    "stalled_nvim_raises_the_stall_overlay_under_cage" => [
         STALL_FILE,
-        "STALL_FILE",
-        "stalled_nvim_raises_the_stall_overlay_under_cage",
-    ),
-    (
+    ],
+    "alt_left_navigates_back_to_the_previous_file_under_cage" => [
         NAVBACK_FILE_FIRST,
-        "NAVBACK_FILE_FIRST",
-        "alt_left_navigates_back_to_the_previous_file_under_cage",
-    ),
-    (
         NAVBACK_FILE_SECOND,
-        "NAVBACK_FILE_SECOND",
-        "alt_left_navigates_back_to_the_previous_file_under_cage",
-    ),
-    (
         NAVBACK_READBACK_BEFORE,
-        "NAVBACK_READBACK_BEFORE",
-        "alt_left_navigates_back_to_the_previous_file_under_cage",
-    ),
-    (
         NAVBACK_READBACK_AFTER,
-        "NAVBACK_READBACK_AFTER",
-        "alt_left_navigates_back_to_the_previous_file_under_cage",
-    ),
+    ],
     // SIDEBARTOGGLE_FILE is absent: its name is its smoke's subject, so the loop below would reject it.
     // An exemption block in the guard asserts its crossed pair instead.
-    (
+    "sidebar_toggle_chord_hides_the_file_tree_under_cage" => [
         SIDEBARTOGGLE_OPEN_FILE,
-        "SIDEBARTOGGLE_OPEN_FILE",
-        "sidebar_toggle_chord_hides_the_file_tree_under_cage",
-    ),
+    ],
     // CD_TARGET_FILE and the `:cd` tree's directories are absent: the name is the asserted term and the
     // directories are not files. An exemption block in the guard covers them.
-    (
+    "typed_cd_reroots_the_sidebar_under_cage" => [
         CD_BASE_FILE,
-        "CD_BASE_FILE",
-        "typed_cd_reroots_the_sidebar_under_cage",
-    ),
-    // CD_READBACK_NAME is never a sidebar row, but its absolute path is echoed in the typed
-    // `:call writefile(...)` line in the cmdline strip, so it must not carry an asserted term.
-    (
+        // CD_READBACK_NAME is never a sidebar row, but its absolute path is echoed in the typed
+        // `:call writefile(...)` line in the cmdline strip, so it must not carry an asserted term.
         CD_READBACK_NAME,
-        "CD_READBACK_NAME",
-        "typed_cd_reroots_the_sidebar_under_cage",
-    ),
+    ],
     // STATUS_FILE_A and STATUS_FILE_B are absent: their names are the statusbar smoke's terms. An
     // exemption block in the guard covers them and STATUS_FIXTURE_DIR.
-    (
+    "pane_status_bar_shows_each_panes_filename_under_cage" => [
         STATUS_READBACK_NAME,
-        "STATUS_READBACK_NAME",
-        "pane_status_bar_shows_each_panes_filename_under_cage",
-    ),
-    (
+    ],
+    "preview_pane_renders_and_edit_source_returns_under_cage" => [
         PREVIEW_SOURCE_FILE,
-        "PREVIEW_SOURCE_FILE",
-        "preview_pane_renders_and_edit_source_returns_under_cage",
-    ),
-    (
         PREVIEW_OTHER_FILE,
-        "PREVIEW_OTHER_FILE",
-        "preview_pane_renders_and_edit_source_returns_under_cage",
-    ),
-    (
         PREVIEW_READBACK_A_NAME,
-        "PREVIEW_READBACK_A_NAME",
-        "preview_pane_renders_and_edit_source_returns_under_cage",
-    ),
-    (
         PREVIEW_READBACK_B_NAME,
-        "PREVIEW_READBACK_B_NAME",
-        "preview_pane_renders_and_edit_source_returns_under_cage",
-    ),
-    // Registered for the generic loop; this smoke reads no OCR term. `preview` is an asserted
-    // term, hence `lnk*`; the paths carry LINK_FIXTURE_DIR so the loop covers the directory too.
-    (
-        LINK_SOURCE_FILE,
-        "LINK_SOURCE_FILE",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    (
-        LINK_TARGET_FILE,
-        "LINK_TARGET_FILE",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    (
-        LINK_READBACK_BEFORE_NAME,
-        "LINK_READBACK_BEFORE_NAME",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    (
-        LINK_READBACK_AFTER_NAME,
-        "LINK_READBACK_AFTER_NAME",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    (
-        LINK_CUR_BEFORE_NAME,
-        "LINK_CUR_BEFORE_NAME",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    (
-        LINK_CUR_AFTER_NAME,
-        "LINK_CUR_AFTER_NAME",
-        "preview_link_click_repoints_the_pane_under_cage",
-    ),
-    // Registered for the generic loop; this smoke reads no OCR term. `preview` is an asserted
-    // term, hence `kc*`.
-    (
-        KC_SOURCE_FILE,
-        "KC_SOURCE_FILE",
-        "preview_click_keeps_window_chords_under_cage",
-    ),
-    (
-        KC_WINS_BEFORE_NAME,
-        "KC_WINS_BEFORE_NAME",
-        "preview_click_keeps_window_chords_under_cage",
-    ),
-    (
-        KC_CUR_FOCUSED_NAME,
-        "KC_CUR_FOCUSED_NAME",
-        "preview_click_keeps_window_chords_under_cage",
-    ),
-    (
-        KC_CUR_CLICKED_NAME,
-        "KC_CUR_CLICKED_NAME",
-        "preview_click_keeps_window_chords_under_cage",
-    ),
-    (
-        KC_WINS_AFTER_NAME,
-        "KC_WINS_AFTER_NAME",
-        "preview_click_keeps_window_chords_under_cage",
-    ),
-    // Registered for the generic loop; this smoke reads no OCR term. `preview` is an asserted
-    // term, hence `pca*`.
-    (
-        PCA_SOURCE_FILE,
-        "PCA_SOURCE_FILE",
-        "preview_page_click_activates_the_preview_under_cage",
-    ),
-    (
-        PCA_CUR_BEFORE_NAME,
-        "PCA_CUR_BEFORE_NAME",
-        "preview_page_click_activates_the_preview_under_cage",
-    ),
-    (
-        PCA_CUR_AFTER_NAME,
-        "PCA_CUR_AFTER_NAME",
-        "preview_page_click_activates_the_preview_under_cage",
-    ),
-    (
+    ],
+    "preview_of_an_unsaved_buffer_renders_under_cage" => [
         UNSAVED_COVER_FILE,
-        "UNSAVED_COVER_FILE",
-        "preview_of_an_unsaved_buffer_renders_under_cage",
-    ),
-    (
         UNSAVED_READBACK_NAME,
-        "UNSAVED_READBACK_NAME",
-        "preview_of_an_unsaved_buffer_renders_under_cage",
-    ),
-    // Registered for the generic loop; this smoke reads no OCR term. The readback lives under
-    // XDG_RUNTIME_DIR, but its path is echoed in the cmdline, as CD_READBACK_NAME's is.
-    (
-        PICKOVER_SOURCE_FILE,
-        "PICKOVER_SOURCE_FILE",
-        "file_picker_covers_the_live_preview_under_cage",
-    ),
-    (
-        PICKOVER_OTHER_FILE,
-        "PICKOVER_OTHER_FILE",
-        "file_picker_covers_the_live_preview_under_cage",
-    ),
-    (
-        PICKOVER_WINS_NAME,
-        "PICKOVER_WINS_NAME",
-        "file_picker_covers_the_live_preview_under_cage",
-    ),
-    // The new-view smoke reuses the PICKOVER fixtures above, so only its readbacks are new.
-    (
-        NEWVIEW_WINS_BEFORE_NAME,
-        "NEWVIEW_WINS_BEFORE_NAME",
-        "preview_created_after_launch_renders_without_a_portal_under_cage",
-    ),
-    (
-        NEWVIEW_WINS_AFTER_NAME,
-        "NEWVIEW_WINS_AFTER_NAME",
-        "preview_created_after_launch_renders_without_a_portal_under_cage",
-    ),
-    (
-        NEWVIEW_WINS_ALONE_NAME,
-        "NEWVIEW_WINS_ALONE_NAME",
-        "preview_created_after_launch_renders_without_a_portal_under_cage",
-    ),
-    // Registered for the generic loop; these smokes read no OCR term. The readbacks live under
-    // XDG_RUNTIME_DIR, but their paths are echoed in the cmdline, as the NEWVIEW ones are.
-    (
-        OPR_FIRST_FILE,
-        "OPR_FIRST_FILE",
-        "preview_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OPR_SECOND_FILE,
-        "OPR_SECOND_FILE",
-        "preview_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OPR_WINS_1_NAME,
-        "OPR_WINS_1_NAME",
-        "preview_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OPR_WINS_2_NAME,
-        "OPR_WINS_2_NAME",
-        "preview_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OPR_WINS_3_NAME,
-        "OPR_WINS_3_NAME",
-        "preview_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OED_FIRST_FILE,
-        "OED_FIRST_FILE",
-        "edit_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OED_SECOND_FILE,
-        "OED_SECOND_FILE",
-        "edit_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OED_WINS_1_NAME,
-        "OED_WINS_1_NAME",
-        "edit_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
-    (
-        OED_WINS_2_NAME,
-        "OED_WINS_2_NAME",
-        "edit_in_another_pane_reuses_the_other_pane_under_cage",
-    ),
+    ],
     // The drawer readbacks live under XDG_RUNTIME_DIR, but their paths are typed into the cmdline or
     // a shell. The capture precedes them, so this is a tripwire for a later whole-page assertion.
-    (
+    "terminal_drawer_opens_and_is_not_persisted_under_cage" => [
         DRAWER_FIXTURE_FILE,
-        "DRAWER_FIXTURE_FILE",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_UP_NAME,
-        "DRAWER_UP_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_DOWN_NAME,
-        "DRAWER_DOWN_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_FOCUS_PRE_NAME,
-        "DRAWER_FOCUS_PRE_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_FOCUS_NAME,
-        "DRAWER_FOCUS_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_HIDDEN_NAME,
-        "DRAWER_HIDDEN_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_REOPEN_NAME,
-        "DRAWER_REOPEN_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_VSPLIT_WINS_NAME,
-        "DRAWER_VSPLIT_WINS_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_VSPLIT_NAME,
-        "DRAWER_VSPLIT_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_SPLITCHORD_STAY_NAME,
-        "DRAWER_SPLITCHORD_STAY_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    (
         DRAWER_SPLITCHORD_NAME,
-        "DRAWER_SPLITCHORD_NAME",
-        "terminal_drawer_opens_and_is_not_persisted_under_cage",
-    ),
-    // The full-width and flow smokes capture no image; these rows serve the generic loop only.
-    (
-        DRAWER_GEOMETRY_READBACK_NAME,
-        "DRAWER_GEOMETRY_READBACK_NAME",
-        "terminal_drawer_defaults_to_full_width_under_cage",
-    ),
-    (
-        DRAWER_SESSION_SIZE_NAME,
-        "DRAWER_SESSION_SIZE_NAME",
-        "terminal_drawer_defaults_to_full_width_under_cage",
-    ),
-    (
-        TERMFLOW_PID_OPENED_NAME,
-        "TERMFLOW_PID_OPENED_NAME",
-        "terminal_pane_splits_and_focus_under_cage",
-    ),
-    (
-        TERMFLOW_NVIM_NAME,
-        "TERMFLOW_NVIM_NAME",
-        "terminal_pane_splits_and_focus_under_cage",
-    ),
-    (
-        TERMFLOW_PID_BACK_NAME,
-        "TERMFLOW_PID_BACK_NAME",
-        "terminal_pane_splits_and_focus_under_cage",
-    ),
-    (
-        TERMFLOW_PID_SPLIT_NAME,
-        "TERMFLOW_PID_SPLIT_NAME",
-        "terminal_pane_splits_and_focus_under_cage",
-    ),
-    (
-        TERMCLOSE_PID_DRAWER_NAME,
-        "TERMCLOSE_PID_DRAWER_NAME",
-        "terminal_close_chord_closes_the_drawer_and_a_split_under_cage",
-    ),
-    (
-        TERMCLOSE_NVIM_DRAWER_NAME,
-        "TERMCLOSE_NVIM_DRAWER_NAME",
-        "terminal_close_chord_closes_the_drawer_and_a_split_under_cage",
-    ),
-    (
-        TERMCLOSE_PID_SPLIT_NAME,
-        "TERMCLOSE_PID_SPLIT_NAME",
-        "terminal_close_chord_closes_the_drawer_and_a_split_under_cage",
-    ),
-    (
-        TERMCLOSE_NVIM_SPLIT_NAME,
-        "TERMCLOSE_NVIM_SPLIT_NAME",
-        "terminal_close_chord_closes_the_drawer_and_a_split_under_cage",
-    ),
-    (
-        TERMCLOSE_PID_REOPEN_NAME,
-        "TERMCLOSE_PID_REOPEN_NAME",
-        "terminal_close_chord_closes_the_drawer_and_a_split_under_cage",
-    ),
-    // The last-pane smokes capture no image; their rows serve the generic loop only.
-    (
-        BDDRAWER_EARLIER_FILE,
-        "BDDRAWER_EARLIER_FILE",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_LATER_FILE,
-        "BDDRAWER_LATER_FILE",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_PID_NAME,
-        "BDDRAWER_PID_NAME",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_BEFORE_NAME,
-        "BDDRAWER_BEFORE_NAME",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_AFTER_NAME,
-        "BDDRAWER_AFTER_NAME",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_PID_BACK_NAME,
-        "BDDRAWER_PID_BACK_NAME",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        BDDRAWER_REFOCUS_NAME,
-        "BDDRAWER_REFOCUS_NAME",
-        "bd_beside_the_drawer_keeps_the_pane_under_cage",
-    ),
-    (
-        OPN_BASE_FILE,
-        "OPN_BASE_FILE",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_PICK_FILE,
-        "OPN_PICK_FILE",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_SEARCH_FILE,
-        "OPN_SEARCH_FILE",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_PID_NAME,
-        "OPN_PID_NAME",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_PICKED_NAME,
-        "OPN_PICKED_NAME",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_PID_BACK_NAME,
-        "OPN_PID_BACK_NAME",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
-    (
-        OPN_SEARCHED_NAME,
-        "OPN_SEARCHED_NAME",
-        "files_opened_from_the_drawer_land_in_the_editor_pane_under_cage",
-    ),
+    ],
     // The restart smoke's pid readback paths are typed into shells the capture shows.
-    (
+    "terminals_survive_a_neovim_restart_under_cage" => [
         TERMRESTART_PID_SPLIT_NAME,
-        "TERMRESTART_PID_SPLIT_NAME",
-        "terminals_survive_a_neovim_restart_under_cage",
-    ),
-    (
         TERMRESTART_PID_DRAWER_NAME,
-        "TERMRESTART_PID_DRAWER_NAME",
-        "terminals_survive_a_neovim_restart_under_cage",
-    ),
-    (
         TERMRESTART_PID_AFTER_NAME,
-        "TERMRESTART_PID_AFTER_NAME",
-        "terminals_survive_a_neovim_restart_under_cage",
-    ),
+    ],
     // Native-tabs fixtures need no exemption, as every OCR term is content. TABS_SECOND_FILE is a path
     // so TABS_SUBDIR is in the loop; the readbacks are drawn as rows and echoed in the cmdline.
-    (
+    "native_tabs_open_switch_and_close_under_cage" => [
         TABS_FIRST_FILE,
-        "TABS_FIRST_FILE",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    (
         TABS_SECOND_FILE,
-        "TABS_SECOND_FILE",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    (
         TABS_READ_A_NAME,
-        "TABS_READ_A_NAME",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    (
         TABS_READ_C_NAME,
-        "TABS_READ_C_NAME",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    (
         TABS_READ_E_NAME,
-        "TABS_READ_E_NAME",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    (
         TABS_READ_F_NAME,
-        "TABS_READ_F_NAME",
-        "native_tabs_open_switch_and_close_under_cage",
-    ),
-    // The reload and per-tab crash smokes OCR nothing; these rows serve the generic loop, since
-    // the sidebar draws each name and the readbacks' paths are echoed in the cmdline.
-    (
-        RELOAD_FILE,
-        "RELOAD_FILE",
-        "a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage",
-    ),
-    (
-        RELOAD_PID_ONE_NAME,
-        "RELOAD_PID_ONE_NAME",
-        "a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage",
-    ),
-    (
-        RELOAD_PID_TWO_NAME,
-        "RELOAD_PID_TWO_NAME",
-        "a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage",
-    ),
-    (
-        RELOAD_READ_NAME,
-        "RELOAD_READ_NAME",
-        "a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage",
-    ),
-    (
-        TABCRASH_FILE_A,
-        "TABCRASH_FILE_A",
-        "one_tabs_neovim_crash_restarts_only_that_tab_under_cage",
-    ),
-    (
-        TABCRASH_FILE_B,
-        "TABCRASH_FILE_B",
-        "one_tabs_neovim_crash_restarts_only_that_tab_under_cage",
-    ),
-    (
-        TABCRASH_READ_NAME,
-        "TABCRASH_READ_NAME",
-        "one_tabs_neovim_crash_restarts_only_that_tab_under_cage",
-    ),
-    // The own-tab quit smoke OCRs nothing either; its rows serve the generic loop.
-    (
-        OWNQUIT_FIRST_FILE,
-        "OWNQUIT_FIRST_FILE",
-        "quit_closes_only_its_own_tab_under_cage",
-    ),
-    (
-        OWNQUIT_SECOND_FILE,
-        "OWNQUIT_SECOND_FILE",
-        "quit_closes_only_its_own_tab_under_cage",
-    ),
-    (
-        OWNQUIT_READ_Q_NAME,
-        "OWNQUIT_READ_Q_NAME",
-        "quit_closes_only_its_own_tab_under_cage",
-    ),
-    (
-        OWNQUIT_READ_QA_NAME,
-        "OWNQUIT_READ_QA_NAME",
-        "quit_closes_only_its_own_tab_under_cage",
-    ),
-    (
-        OWNQUIT_READ_WINS_NAME,
-        "OWNQUIT_READ_WINS_NAME",
-        "quit_closes_only_its_own_tab_under_cage",
-    ),
-    // The save smokes OCR nothing; these rows serve the generic loop. SAVEAS_PROPOSED_NAME is absent:
-    // it is asserted not to exist on disk, so registering it would say the opposite.
-    (
-        SAVE_FIXTURE_FILE,
-        "SAVE_FIXTURE_FILE",
-        "ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage",
-    ),
-    (
-        SAVE_READBACK_BEFORE_NAME,
-        "SAVE_READBACK_BEFORE_NAME",
-        "ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage",
-    ),
-    (
-        SAVEAS_TYPED_NAME,
-        "SAVEAS_TYPED_NAME",
-        "the_save_dialog_writes_a_named_file_under_cage",
-    ),
-    (
-        SAVEAS_READBACK_NAMELESS_NAME,
-        "SAVEAS_READBACK_NAMELESS_NAME",
-        "the_save_dialog_writes_a_named_file_under_cage",
-    ),
-    // The composed-text smoke OCRs nothing; these rows serve the generic loop. The readbacks live
-    // under XDG_RUNTIME_DIR, but their paths are echoed in the cmdline.
-    (
-        COMPOSE_FIXTURE_FILE,
-        "COMPOSE_FIXTURE_FILE",
-        "composed_text_reaches_neovim_under_cage",
-    ),
-    (
-        COMPOSE_BEFORE_NAME,
-        "COMPOSE_BEFORE_NAME",
-        "composed_text_reaches_neovim_under_cage",
-    ),
-    (
-        COMPOSE_READBACK_NAME,
-        "COMPOSE_READBACK_NAME",
-        "composed_text_reaches_neovim_under_cage",
-    ),
-    // The composed-chord smoke OCRs nothing; these rows serve the generic loop. The readbacks live
-    // under XDG_RUNTIME_DIR, but their paths are echoed in the cmdline.
-    (
-        IMCHORD_FIXTURE_FILE,
-        "IMCHORD_FIXTURE_FILE",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
-    (
-        IMCHORD_BEFORE_NAME,
-        "IMCHORD_BEFORE_NAME",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
-    (
-        IMCHORD_START_NAME,
-        "IMCHORD_START_NAME",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
-    (
-        IMCHORD_SPLIT_NAME,
-        "IMCHORD_SPLIT_NAME",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
-    (
-        IMCHORD_ONE_NAME,
-        "IMCHORD_ONE_NAME",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
-    (
-        IMCHORD_AFTER_NAME,
-        "IMCHORD_AFTER_NAME",
-        "a_control_chord_while_composing_is_claimed_by_the_input_method_under_cage",
-    ),
+    ],
     // The neighbour-pane readbacks live under XDG_RUNTIME_DIR, but their paths are typed on screen
     // before later captures, so they are checked like the fixture they sit beside.
-    (
+    "neovim_panes_stay_visible_beside_terminals_under_cage" => [
         NEAR_FIXTURE_FILE,
-        "NEAR_FIXTURE_FILE",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G1_PID_NAME,
-        "NEAR_G1_PID_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G2_NVIM_NAME,
-        "NEAR_G2_NVIM_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G3_PID_NAME,
-        "NEAR_G3_PID_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G4_NVIM_NAME,
-        "NEAR_G4_NVIM_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G5_TAB_NAME,
-        "NEAR_G5_TAB_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G5_PID_NAME,
-        "NEAR_G5_PID_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G6_NVIM_NAME,
-        "NEAR_G6_NVIM_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G7_PID_NAME,
-        "NEAR_G7_PID_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
-    (
         NEAR_G7_NVIM_NAME,
-        "NEAR_G7_NVIM_NAME",
-        "neovim_panes_stay_visible_beside_terminals_under_cage",
-    ),
+    ],
     // Under XDG_RUNTIME_DIR, but typed into the drawer's shell after both captures: a tripwire.
-    (
+    "terminal_drawer_hides_a_message_toast_under_cage" => [
         TOAST_PROBE_NAME,
-        "TOAST_PROBE_NAME",
-        "terminal_drawer_hides_a_message_toast_under_cage",
-    ),
-    // Registered for the generic loop; every titlebar.rs smoke writes it. It lives under
-    // XDG_RUNTIME_DIR, but its path is echoed in the cmdline.
-    (
+    ],
+    // Every titlebar.rs smoke writes it under XDG_RUNTIME_DIR, and its path is echoed in the
+    // cmdline of the empty-tab smoke's OCRed capture.
+    "an_empty_tabs_view_takes_its_neovims_normal_background_under_cage" => [
         TB_READ_NAME,
-        "TB_READ_NAME",
-        "header_bar_and_tab_bar_take_the_editor_background_dark_under_cage",
-    ),
-    // Registered for the generic loop; the header-bar smoke reads no OCR term. The fixture is the
-    // picker's target, and the readback's path is echoed in the cmdline.
-    (
-        HB_TARGET_FILE,
-        "HB_TARGET_FILE",
-        "header_start_holds_nav_and_toggles_alone_under_cage",
-    ),
-    (
-        HB_READ_NAME,
-        "HB_READ_NAME",
-        "header_start_holds_nav_and_toggles_alone_under_cage",
-    ),
-    (
-        CV_A_FILE,
-        "CV_A_FILE",
-        "pane_cursors_are_captured_and_restored_under_cage",
-    ),
-    (
-        CV_B_FILE,
-        "CV_B_FILE",
-        "pane_cursors_are_captured_and_restored_under_cage",
-    ),
-    (
-        CV_C_FILE,
-        "CV_C_FILE",
-        "pane_cursors_are_captured_and_restored_under_cage",
-    ),
-    (
-        PS_FILE,
-        "PS_FILE",
-        "preview_scroll_survives_a_close_and_relaunch_under_cage",
-    ),
-    (
-        PM_FILE,
-        "PM_FILE",
-        "preview_margins_frame_and_scroll_the_page_under_cage",
-    ),
-    (
-        DZ_FILE,
-        "DZ_FILE",
-        "a_zoomed_focused_drawer_restores_under_cage",
-    ),
-    (
-        RV_A_FILE,
-        "RV_A_FILE",
-        "a_restored_top_line_survives_its_grid_resize_under_cage",
-    ),
-    (
-        RV_B_FILE,
-        "RV_B_FILE",
-        "a_restored_top_line_survives_its_grid_resize_under_cage",
-    ),
-];
+    ],
+};
+
+/// The fixtures an OCR-reading smoke writes through [`write_relaunch_fixtures`] whose name is
+/// deliberately its own asserted term, so they have no [`RELAUNCH_FIXTURE_NAMES`] row. Each
+/// is covered by its exemption block in
+/// [`restore_fixture_names_cannot_satisfy_their_own_assertions`].
+const EXEMPT_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
+    "open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage" => [
+        OPENRECENT_TARGET_FILE,
+    ],
+};
+
+/// Fails `smoke` when it owns an [`ASSERTED_OCR_TERMS`] row and `name`, a fixture it is about to
+/// write into its cwd, has no [`RELAUNCH_FIXTURE_NAMES`] or [`EXEMPT_FIXTURE_NAMES`] row.
+///
+/// A smoke that owns no such row OCRs nothing a fixture name could satisfy, so it registers
+/// nothing and returns at once.
+pub(crate) fn assert_fixture_registered(smoke: &str, name: &str) {
+    if !ASSERTED_OCR_TERMS
+        .iter()
+        .any(|&(_, _, owner)| owner == smoke)
+    {
+        return;
+    }
+    assert!(
+        RELAUNCH_FIXTURE_NAMES
+            .iter()
+            .chain(EXEMPT_FIXTURE_NAMES)
+            .any(|&(registered, _, _)| registered == name),
+        "{smoke}: writes the fixture {name:?} into its cwd, but no RELAUNCH_FIXTURE_NAMES row \
+         names it. The smoke OCRs its captures and the tree sidebar draws every cwd entry by \
+         name, so nothing would check that this name cannot satisfy, or spuriously break, an \
+         asserted term. Add the fixture's const to RELAUNCH_FIXTURE_NAMES under `{smoke}`."
+    );
+}
 
 /// Mechanically enforces the naming invariant documented on [`SIDEBAR_FILLER_FILES`]:
 /// no filler filename may contain any substring a cage smoke asserts on.
@@ -2316,13 +1464,12 @@ fn temp_cwd_name_cannot_satisfy_any_smoke_assertion() {
 /// it invokes `grim` nowhere and `tesseract` nowhere — and what it compares are pane
 /// paths out of a frozen window state and `getcwd()` / `bufname('%')` strings the
 /// captive Neovim writes about itself. A sidebar row cannot write a saved pane and an
-/// `:e` toast cannot either, so the hazard the rule exists for has no route in. The
-/// names are registered in [`RELAUNCH_FIXTURE_NAMES`] regardless, so the generic loop
-/// still keeps them clear of every other smoke's terms; what the two-window block adds
-/// is the CROSSING — every fixture against every other — without which "each window and
-/// tab was saved and restored in its place" is satisfied by a window or tab standing in
-/// for another. The tab-persistence block, for `three_tabs_survive_a_relaunch_under_cage`,
-/// has the same shape.
+/// `:e` toast cannot either, so the hazard the rule exists for has no route in, and the
+/// smoke OCRs nothing, so its names have no [`RELAUNCH_FIXTURE_NAMES`] row. What the
+/// two-window block adds is the CROSSING — every fixture against every other — without
+/// which "each window and tab was saved and restored in its place" is satisfied by a
+/// window or tab standing in for another. The tab-persistence block, for
+/// `three_tabs_survive_a_relaunch_under_cage`, has the same shape.
 ///
 /// The project-search smokes, `search_panel_streams_results_and_opens_the_match_under_cage`
 /// and `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage`, need

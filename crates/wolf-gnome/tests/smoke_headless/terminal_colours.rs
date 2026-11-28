@@ -182,12 +182,7 @@ fn tc_cell_rect(col: usize, row: f64) -> SampleRect {
 /// The terminal canvas's origin in output pixels; see [`tc_cell_rect`].
 fn tc_grid_origin() -> (f64, f64) {
     let cell = cell_metrics_for_smoke();
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
     // The rect's x and y do not depend on the pane's height, so the area's full height serves.
     let pane_w =
         exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED") - OVERLAY_ORIGIN_X_EXPECTED;

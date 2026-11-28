@@ -3221,9 +3221,8 @@ const SAVE_SENTINEL: &str = "zzsavedelta";
 /// the chord rather than to a lost keystroke.
 ///
 /// It lands under `XDG_RUNTIME_DIR` rather than in the temp cwd, so no new sidebar row
-/// and no new picker candidate appears mid-run. Registered in
-/// `RELAUNCH_FIXTURE_NAMES` anyway, for `CD_READBACK_NAME`'s reason: its ABSOLUTE
-/// path is echoed in the typed `:call writefile(...)` command line.
+/// and no new picker candidate appears mid-run. The smoke OCRs nothing, so the name has
+/// no `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const SAVE_READBACK_BEFORE_NAME: &str = "wolf_gnome_save_before.txt";
 
 /// The SAVE scenario, run as a single `sh -c` string inside `cage` (the

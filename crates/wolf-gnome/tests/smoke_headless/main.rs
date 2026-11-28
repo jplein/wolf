@@ -13,9 +13,10 @@
 //!
 //! This file holds the shared harness: cage launch and [`CageSlots`], readiness, the
 //! temp, state, config and shader-cache directories, screenshots and capture decoding,
-//! the OCR helpers, Neovim readbacks, the pointer-injection harness and the shared
-//! geometry. Each feature's fixtures, scenarios, helpers and smokes live in a module of
-//! their own, declared below, and each smoke's own doc states its evidence.
+//! the OCR helpers, Neovim readbacks, the pointer-injection harness, the scenario exit
+//! bands and the shared geometry. Each feature's fixtures, scenarios, helpers and smokes
+//! live in a module of their own, declared below, and each smoke's own doc states its
+//! evidence.
 //!
 //! Every `*_under_cage` test is a cage smoke: it launches the real binary under `cage`,
 //! and it runs in the standard suite. Every other test is a compositor-free guard, which
@@ -2060,6 +2061,99 @@ const QUIT_APP_EXITS: &str = "Exit 241: the app was still alive after `quit_app`
      `:WolfQuitApplication`: no Neovim got the keys, or a modified buffer in a tab they did not \
      reach refused the quit. Exit 242: it exited non-zero after that quit; suspect a panic in \
      `Coordinator::quit` or in a window's close.";
+
+/// Declares each scenario's band of exit codes as a `const`, and lists them all in
+/// [`EXIT_BANDS`] for [`exit_bands_do_not_overlap`].
+macro_rules! exit_bands {
+    ($($(#[$doc:meta])* $name:ident = $band:expr;)+) => {
+        $($(#[$doc])* const $name: std::ops::RangeInclusive<i32> = $band;)+
+        /// Every band above, by name, for `exit_bands_do_not_overlap`.
+        const EXIT_BANDS: &[(&str, std::ops::RangeInclusive<i32>)] =
+            &[$((stringify!($name), $name)),+];
+    };
+}
+
+exit_bands! {
+    /// The exit codes `new_tab::NEW_TAB_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    NT_EXITS = 21..=28;
+    /// The exit codes `drawer_divider::DRAWER_DIVIDER_BODY` adds to [`POINTER_PREAMBLE`]'s
+    /// 11-15 and 40.
+    DD_EXITS = 71..=81;
+    /// The exit codes of `zoom_pane::ZOOM_LAYOUT`'s readbacks, which both Zoom Pane bodies run.
+    ZP_LAYOUT_EXITS = 82..=85;
+    /// The exit codes `zoom_pane::ZOOM_PANE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// past [`ZP_LAYOUT_EXITS`].
+    ZP_EXITS = 86..=95;
+    /// The exit codes `zoom_pane::ZOOM_RESIZE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
+    /// past [`ZP_LAYOUT_EXITS`]; [`RESIZE_OUTPUT_FRAGMENT`]'s two are 108 and 109.
+    ZP_RESIZE_EXITS = 102..=109;
+    /// The exit codes `extras::CV_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    CV_EXITS = 110..=119;
+    /// The exit codes `extras::PS_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    PS_EXITS = 120..=129;
+    /// The exit codes `extras::SB_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    SB_EXITS = 133..=133;
+    /// The exit codes of `extras::DZ_SCENARIO`, past its 11 and 40.
+    DZ_EXITS = 134..=139;
+    /// The exit codes `drawer_divider::TAB_SHARES_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
+    /// and 40.
+    DD_TAB_SHARES_EXITS = 140..=149;
+    /// The exit codes `preview_margins::PM_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    PM_EXITS = 150..=153;
+    /// The exit codes of `extras::RV_SCENARIO`, past its 40 and `quit_app`'s 241 and 242.
+    RV_EXITS = 154..=155;
+    /// The exit codes `tab_bar::TAB_BAR_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    TB_EXITS = 160..=163;
+    /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to
+    /// [`POINTER_PREAMBLE`]'s.
+    HT_EXITS = 170..=175;
+    /// The exit codes `close_tab::CLOSE_TAB_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    CT_EXITS = 180..=189;
+    /// The exit codes `close_pane::CLOSE_PANE_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    CP_EXITS = 190..=199;
+    /// The exit codes `close_window::CLOSE_WINDOW_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    CW_EXITS = 200..=209;
+    /// The exit codes `close_window::QUIT_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    Q_EXITS = 210..=219;
+    /// The exit codes `close_tab::CLOSE_TAB_NO_ANSWER_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    CTN_EXITS = 220..=223;
+    /// The exit codes `drawer_divider::DRAWER_RESIZE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
+    /// and 40, [`RESIZE_OUTPUT_FRAGMENT`]'s two included.
+    DD_RESIZE_EXITS = 224..=230;
+}
+
+/// No two scenario exit bands share a code, so an exit code names one scenario's leg.
+///
+/// A smoke reads its scenario's exit through its band: a code inside it is a leg that failed,
+/// and a code outside it is the harness's. Two bands sharing a code make that code ambiguous
+/// in every failure message that spells either band out.
+#[test]
+fn exit_bands_do_not_overlap() {
+    assert!(
+        EXIT_BANDS.len() >= 2,
+        "EXIT_BANDS lists {} band(s), so there is no pair to compare and this guard checks \
+         nothing. The `exit_bands!` invocation in main.rs lost its entries, or the macro stopped \
+         listing them.",
+        EXIT_BANDS.len()
+    );
+    for (name, band) in EXIT_BANDS {
+        assert!(
+            band.start() <= band.end(),
+            "{name} = {band:?} is empty: its start is past its end, so it contains no code and \
+             no overlap check can see it. Write the band as start..=end."
+        );
+    }
+    for (i, (a_name, a)) in EXIT_BANDS.iter().enumerate() {
+        for (b_name, b) in &EXIT_BANDS[i + 1..] {
+            assert!(
+                a.end() < b.start() || b.end() < a.start(),
+                "{a_name} = {a:?} and {b_name} = {b:?} share exit codes, so a failure message \
+                 cannot say which scenario's leg a shared code came from. Pick a free band for \
+                 one of them in main.rs's `exit_bands!` table and renumber its scenario."
+            );
+        }
+    }
+}
 
 /// Distinguishes the runtime directories of one test process's cages.
 static SMOKE_RUNTIME_SEQ: AtomicUsize = AtomicUsize::new(0);
@@ -4364,6 +4458,17 @@ fn cell_metrics_for_smoke() -> CellMetrics {
     metrics
 }
 
+/// The pane statusbar strip's layout for `cell`, measured as `pane_view::build` measures it:
+/// in device pixels, from `CellMetrics::size_px`.
+fn smoke_strip_layout(cell: &CellMetrics) -> wolf_gnome::statusbar_layout::StatusbarLayout {
+    wolf_gnome::statusbar_layout::statusbar_layout(
+        cell.size_px,
+        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
+        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
+        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
+    )
+}
+
 /// Absolute path of the file the scenario copies the helper's `ready …` line into.
 fn pointer_ready_path(cwd: &Path) -> PathBuf {
     cwd.join(POINTER_READY_NAME)
@@ -5011,10 +5116,13 @@ fn the_column_cap_cannot_bind_at_the_ocr_smokes_geometry() {
 }
 
 /// Writes the markdown fixtures a smoke owns into `cwd`, plus the
-/// [`SIDEBAR_FILLER_FILES`] page-density fixture. Most of those names are
-/// `RELAUNCH_FIXTURE_NAMES` rows; the ones deliberately absent from that table
-/// carry their exemption at their own const, so do not read this helper as a
-/// guarantee that every file it writes is registered there.
+/// [`SIDEBAR_FILLER_FILES`] page-density fixture.
+///
+/// Before writing any, it checks each of `files` through
+/// `fixture_guards::assert_fixture_registered`, so a smoke that OCRs its captures fails here,
+/// before its cage starts, when a fixture it writes has no `RELAUNCH_FIXTURE_NAMES` row. The
+/// fillers are not checked: `sidebar_filler_names_cannot_satisfy_any_smoke_assertion` guards
+/// them.
 ///
 /// Each `contents` is a whole file, newline-terminated here rather than by the
 /// caller. Most callers pass a bare heading; the divider smoke's right-hand fixture
@@ -5030,6 +5138,9 @@ fn the_column_cap_cannot_bind_at_the_ocr_smokes_geometry() {
 /// `sidebar_filler_names_cannot_satisfy_any_smoke_assertion` is what keeps one
 /// from satisfying an assertion by accident.
 fn write_relaunch_fixtures(smoke: &str, cwd: &Path, files: &[(&str, &str)]) {
+    for (name, _) in files {
+        fixture_guards::assert_fixture_registered(smoke, name);
+    }
     for (name, contents) in files {
         let path = cwd.join(name);
         std::fs::write(&path, format!("{contents}\n"))

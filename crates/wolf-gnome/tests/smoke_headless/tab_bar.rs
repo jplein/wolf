@@ -46,9 +46,6 @@ pub(crate) const TB_READ_C_NAME: &str = "tabbar_read_c.txt";
 /// The readback tab 0's Neovim writes after capture Z: its `getcwd()`, which must be `A`.
 pub(crate) const TB_READ_A_NAME: &str = "tabbar_read_a.txt";
 
-/// The exit codes [`TAB_BAR_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const TB_EXITS: std::ops::RangeInclusive<i32> = 160..=163;
-
 /// Body of [`each_tab_is_titled_by_its_own_directory_under_cage`], appended to
 /// [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and `recovery::with_nvim_pid_helper`'s helper.
 ///

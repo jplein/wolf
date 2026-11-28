@@ -401,12 +401,7 @@ fn tb_bands() -> TbBands {
     );
 
     let cell = cell_metrics_for_smoke();
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
     let pane_top = bar_top + TAB_BAR_HEIGHT_EXPECTED;
     let rect = wolf_gnome::editor_inset::grid_rect(
         width - OVERLAY_ORIGIN_X_EXPECTED,

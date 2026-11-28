@@ -56,9 +56,6 @@ pub(crate) const NT_D_HEADING: &str = "# NTLEAF";
 /// The size of S4's planted windows.
 const NT_PLANTED_SIZE: (f64, f64) = (900.0, 640.0);
 
-/// The exit codes [`NEW_TAB_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const NT_EXITS: std::ops::RangeInclusive<i32> = 21..=28;
-
 /// Body of every New Tab smoke, appended to [`POINTER_PREAMBLE`], [`EXTRAS_HELPERS`] and
 /// `recovery::with_nvim_pid_helper`'s helper. The steps a smoke does not take are switched off
 /// by an empty or `0` variable.

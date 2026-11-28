@@ -133,12 +133,7 @@ exit 0
 /// `the_column_cap_cannot_bind_at_the_ocr_smokes_geometry` makes equivalent to capped here.
 fn sy_grid_origin() -> (f64, f64) {
     let cell = cell_metrics_for_smoke();
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
     let pane_w =
         exact_f64(CAGE_OUTPUT_W_EXPECTED, "CAGE_OUTPUT_W_EXPECTED") - OVERLAY_ORIGIN_X_EXPECTED;
     let pane_h =

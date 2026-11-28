@@ -7,7 +7,7 @@ use super::titlebar::{TB_HEADER_BUTTON_CLEARANCE_PX, TB_MIN_EXACT_SHARE, TB_TITL
 use super::*;
 
 /// The one file in the smoke's working directory, which the picker opens. The smoke OCRs
-/// nothing; the name is registered in `RELAUNCH_FIXTURE_NAMES` for the generic loop's sake.
+/// nothing, so the name has no `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const HB_TARGET_FILE: &str = "hbgoal.md";
 
 /// The whole content of [`HB_TARGET_FILE`]. Nothing reads it.

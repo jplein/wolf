@@ -45,9 +45,6 @@ const CT_QUERY: &str = "close tab";
 /// resource `/org/gnome/Adwaita/styles/gtk.css`.
 const CT_CLOSE_BUTTON_INSET_PX: f64 = 17.0;
 
-/// The exit codes [`CLOSE_TAB_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const CT_EXITS: std::ops::RangeInclusive<i32> = 180..=189;
-
 /// What each of the exit codes in [`CT_EXITS`] means, for the failure message.
 const CT_CODES: &str = "Exit 180: the launch did not restore exactly two Neovims, so the planted \
      window was not restored as two tabs.\n\
@@ -73,9 +70,6 @@ const CT_CODES: &str = "Exit 180: the launch did not restore exactly two Neovims
      again instead of closing, or closed the wrong tab.\n\
      Exit 189: leg D: Close Tab on the last tab did not end the app within the wait, or the \
      app exited non-zero; the cage log says which.";
-
-/// The exit codes [`CLOSE_TAB_NO_ANSWER_BODY`] adds to [`POINTER_PREAMBLE`]'s.
-const CTN_EXITS: std::ops::RangeInclusive<i32> = 220..=223;
 
 /// What each of the exit codes in [`CTN_EXITS`] means, for the failure message.
 const CTN_CODES: &str = "Exit 220: the launch did not restore exactly one Neovim, so the planted \

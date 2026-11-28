@@ -45,16 +45,9 @@ const TREE_HANDLE_PX: i32 = 1;
 /// The fraction a two-leaf split's divider sits at before any drag: equal weights.
 const NEW_SPLIT_FRACTION: f64 = 0.5;
 
-/// The inclusive band of exit codes [`ZOOM_PANE_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15
-/// and 40.
-const OWN_EXITS: std::ops::RangeInclusive<i32> = 82..=95;
-
 /// What the drawer's shell writes into H's shell readback. Typed into Neovim instead, the
 /// `echo` is a run of Normal-mode keys, which writes no file.
 const ZOOM_SHELL_READBACK: &str = "in-zoom-drawer";
-
-/// The exit codes of [`ZOOM_LAYOUT`]'s readbacks, the first of [`OWN_EXITS`].
-const LAYOUT_EXITS: std::ops::RangeInclusive<i32> = 82..=85;
 
 /// The shell helpers and the layout both Zoom Pane pointer bodies build, placed after
 /// [`POINTER_PREAMBLE`] and before the body.
@@ -365,12 +358,7 @@ struct TreePaned {
 /// width, panicking when the two floors and the handle do not fit side by side.
 fn tree_paned_at(output_w: f64) -> TreePaned {
     let cell = cell_metrics_for_smoke();
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
     let (min_w, _) = wolf_gnome::editor_inset::min_pane_size(
         cell.cell_w,
         cell.cell_h,
@@ -758,7 +746,10 @@ fn zoom_pane_hides_restores_and_unzooms_under_cage() {
         .expect("failed to spawn `cage` for the headless zoom-pane scenario");
 
     // The harness's own failures first: after one, no readback is evidence of anything.
-    if !status.code().is_some_and(|code| OWN_EXITS.contains(&code)) {
+    if !status
+        .code()
+        .is_some_and(|code| ZP_LAYOUT_EXITS.contains(&code) || ZP_EXITS.contains(&code))
+    {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }
 
@@ -1096,10 +1087,6 @@ const _: () = assert!(
     "the zoom resize must shrink the output on both axes"
 );
 
-/// The exit codes [`ZOOM_RESIZE_BODY`] adds to [`POINTER_PREAMBLE`]'s 11-15 and 40, past
-/// [`ZOOM_LAYOUT`]'s 82-85; [`RESIZE_OUTPUT_FRAGMENT`]'s two are 108 and 109.
-const RESIZE_OWN_EXITS: std::ops::RangeInclusive<i32> = 102..=109;
-
 /// [`ZOOM_RESIZE_BODY`]'s exit codes past [`ZOOM_LAYOUT`]'s, for [`require_leg`].
 const ZOOM_RESIZE_EXITS: &str = "102 Z (the palette has no Zoom Pane row), 103 ZR, 104 U, \
      105 UB, 106 RR, 107 Z2, 108 (`wlr-randr` listed no output or refused the mode; the cage \
@@ -1331,7 +1318,7 @@ fn an_unzoom_after_a_window_resize_fits_the_new_size_under_cage() {
         .expect("failed to spawn `cage` for the headless zoom-resize scenario");
 
     // The harness's own failures first: after one, no readback is evidence of anything.
-    let own = |code: i32| LAYOUT_EXITS.contains(&code) || RESIZE_OWN_EXITS.contains(&code);
+    let own = |code: i32| ZP_LAYOUT_EXITS.contains(&code) || ZP_RESIZE_EXITS.contains(&code);
     if !status.code().is_some_and(own) {
         assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
     }

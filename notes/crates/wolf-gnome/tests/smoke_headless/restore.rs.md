@@ -34,7 +34,7 @@ Every tab is in the one project, B's after a typed `:cd`, so the project state i
 
 The three-window smoke plants its state so that the order the save is checked against comes from no code under test, and one launch suffices. The Rust side submits the window state through `AppStateStore` on the smoke's state directory, flushes and drops the store, and reads it back before the launch. Each planted tab's directory is the canonicalized project, so the launch cwd is taken as held and no window is added in front.
 
-The fixture names may be the strings the assertions compare, because no page is read: the strings come from the saved panes' paths and from the captive Neovim's own `getcwd()`, which no sidebar row or toast can write. The names are still in `RELAUNCH_FIXTURE_NAMES`, and the exemption block of `restore_fixture_names_cannot_satisfy_their_own_assertions` states the exemption and the crossing executably.
+The fixture names may be the strings the assertions compare, because no page is read: the strings come from the saved panes' paths and from the captive Neovim's own `getcwd()`, which no sidebar row or toast can write. The smoke OCRs nothing, so the names have no `RELAUNCH_FIXTURE_NAMES` row, and the exemption block of `restore_fixture_names_cannot_satisfy_their_own_assertions` states the exemption and the crossing executably.
 
 ## State dir isolation checks
 

@@ -2791,6 +2791,12 @@ run_launch "$CONFIG_DIR_LIGHT" "$STATE_DIR_LIGHT" "$OUT_PNG_LIGHT" "$WINS_LIGHT"
 exit 0
 "#;
 
+/// What [`PREVIEW_THEME_SCENARIO`]'s own exit codes mean, for a failure message. It names no
+/// path, so each caller prints the two window-list readbacks' paths itself.
+pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before it was ready for \
+     input. Exit 14: run 1's window-list readback never appeared. Exit 15 or 18: the same two for \
+     run 2.";
+
 /// The rendered preview document's background follows the `appearance` in
 /// `wolf-config.yaml`, and the document sits FLUSH against the top of the web view.
 ///
@@ -2995,12 +3001,11 @@ fn preview_document_follows_the_configured_appearance_under_cage() {
     assert!(
         status.success(),
         "{SMOKE}: the cage preview-appearance scenario exited unsuccessfully ({status}). Every \
-         code names ONE cause in ONE launch. Exit 11: run 1's app (`appearance: \
-         {APPEARANCE_FORCED_DARK}`) died before it was ready for input — `appearance::apply_at_launch` \
-         runs before any widget is built and takes the whole launch with it, so a panic there is \
-         the first thing to look at. Exit 14: run 1's window-list readback never appeared at {}. \
-         Exit 15/18: the same two for run 2 (`appearance: {APPEARANCE_FORCED_LIGHT}`), whose \
-         readback is at {}. {QUIT_APP_EXITS} The label on stderr names the run. Any \
+         code names ONE cause in ONE launch. {PREVIEW_THEME_EXITS} Run 1 (`appearance: \
+         {APPEARANCE_FORCED_DARK}`) writes its readback at {}, run 2 (`appearance: \
+         {APPEARANCE_FORCED_LIGHT}`) at {}. On an exit 11, look first at \
+         `appearance::apply_at_launch`: it runs before any widget is built and takes the whole \
+         launch with it. {QUIT_APP_EXITS} The label on stderr names the run. Any \
          OTHER status is `grim` or `wtype` failing under `set -eu`, and a grim failure has no code \
          of its own on purpose: a capture that did not happen is not a preview finding. Note this \
          assertion says nothing about whether a preview ever opened — the scenario exits 0 whatever \
@@ -3247,9 +3252,8 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
 /// New-view smoke: the window-list readback taken BEFORE the split, with the preview
 /// live in the right of two panes.
 ///
-/// Under `XDG_RUNTIME_DIR` for `PICKOVER_WINS_NAME`'s reason, and registered in
-/// `RELAUNCH_FIXTURE_NAMES` for the same one: the typed `:call writefile(...)` echoes
-/// its absolute path in the cmdline strip.
+/// Under `XDG_RUNTIME_DIR` for `PICKOVER_WINS_NAME`'s reason. The smoke OCRs nothing, so
+/// the name has no `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const NEWVIEW_WINS_BEFORE_NAME: &str = "wolf_gnome_newview_wins_a.txt";
 
 /// The same readback taken AFTER the split. See [`NEWVIEW_WINS_BEFORE_NAME`].
@@ -3537,8 +3541,8 @@ pub(crate) fn colour_extent(
 /// directory for the whole body; one `sh -c` string through [`cage_command`]; a config
 /// directory of its own pinning the dark appearance the two colours are measured at; and
 /// distinct exit codes for each readback and for the bus probe. It asserts no OCR term,
-/// so it contributes no `ASSERTED_OCR_TERMS` row; it reuses the picker smoke's two
-/// fixtures, already in `RELAUNCH_FIXTURE_NAMES`, and registers its three readbacks.
+/// so it contributes no `ASSERTED_OCR_TERMS` row and its names no
+/// `RELAUNCH_FIXTURE_NAMES` row; it reuses the picker smoke's two fixtures.
 #[test]
 fn preview_created_after_launch_renders_without_a_portal_under_cage() {
     const SMOKE: &str = "preview_created_after_launch_renders_without_a_portal_under_cage";
@@ -4229,23 +4233,12 @@ struct StripBands {
     preview: SampleRect,
 }
 
-/// The statusbar strip's layout at [`SMOKE_FONT_PT`], as `titlebar.rs` derives it.
-fn smoke_strip_layout() -> wolf_gnome::statusbar_layout::StatusbarLayout {
-    let cell = cell_metrics_for_smoke();
-    wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    )
-}
-
 /// Each pane's strip primary line: the rows `statusbar_layout` puts it at below the pane
 /// area's top, as `titlebar.rs` derives them, and that pane's half of
 /// [`preview_theme_pane_area`], [`LINK_SEARCH_INSET_X_PX`] clear of the window edge and the
 /// paned handle.
 fn strip_bands() -> StripBands {
-    let layout = smoke_strip_layout();
+    let layout = smoke_strip_layout(&cell_metrics_for_smoke());
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
     let top = area_y + layout.primary_line_top;
     let y0 = pixel_index(top, "the strip band's first row");
@@ -4495,7 +4488,7 @@ fn preview_page_click_activates_the_preview_under_cage() {
 /// output pixels: centred across the preview (right) pane, `EDITOR_PADDING_PX / 2` below its
 /// strip, in the top padding gutter and above any of the page's content.
 fn margin_click_point() -> (i64, i64) {
-    let layout = smoke_strip_layout();
+    let layout = smoke_strip_layout(&cell_metrics_for_smoke());
     let (area_x, area_y, area_w, _) = preview_theme_pane_area();
     let padding = wolf_gnome::editor_inset::EDITOR_PADDING_PX;
     (
@@ -4545,8 +4538,8 @@ pub(crate) const OPR_SECOND_FILE: &str = "oprtwo.md";
 
 /// Preview-reuse smoke: the readback after the first press.
 ///
-/// Under `XDG_RUNTIME_DIR` as [`NEWVIEW_WINS_BEFORE_NAME`] is, and registered in
-/// `RELAUNCH_FIXTURE_NAMES` for its reason: the typed `writefile` echoes its path.
+/// Under `XDG_RUNTIME_DIR` as [`NEWVIEW_WINS_BEFORE_NAME`] is. The smoke OCRs nothing, so
+/// the name has no `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const OPR_WINS_1_NAME: &str = "wolf_gnome_opr_wins_1.txt";
 
 /// Preview-reuse smoke: the readback after `:e` opens the second file.

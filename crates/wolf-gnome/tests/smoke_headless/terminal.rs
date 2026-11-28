@@ -301,12 +301,7 @@ pub(crate) fn drawer_paned_at(output_h: f64) -> DrawerPaned {
 
     // The per-pane statusbar strip, measured the way `pane_view::build` measures it:
     // in DEVICE PIXELS, from `CellMetrics::size_px`.
-    let statusbar = wolf_gnome::statusbar_layout::statusbar_layout(
-        cell.size_px,
-        wolf_gnome::statusbar_layout::secondary_font_size(cell.size_px),
-        wolf_gnome::statusbar_layout::STATUSBAR_VERTICAL_PADDING,
-        wolf_gnome::statusbar_layout::STATUSBAR_LINE_GAP,
-    );
+    let statusbar = smoke_strip_layout(&cell);
 
     let cmdline_strip_h = cell.cell_h + DRAWER_BAND_STRIP_EXTRA_PX;
     let pane_area_h = output_h - OVERLAY_ORIGIN_Y_EXPECTED - cmdline_strip_h;
@@ -2087,16 +2082,15 @@ fn terminal_close_chord_closes_the_drawer_and_a_split_under_cage() {
 
 /// S6: the file `:e`d first, which `:bd` of [`BDDRAWER_LATER_FILE`] must show again.
 ///
-/// Neither name carries an OCR term: this smoke reads no pixel, and both are registered in
-/// `RELAUNCH_FIXTURE_NAMES` for the generic loop's sake.
+/// Neither name carries an OCR term: this smoke reads no pixel, so neither has a
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const BDDRAWER_EARLIER_FILE: &str = "bdkearly.md";
 
 /// S6: the file `:e`d second, current when `:bd` runs. See [`BDDRAWER_EARLIER_FILE`].
 pub(crate) const BDDRAWER_LATER_FILE: &str = "bdklate.md";
 
 /// S6: the drawer's shell writes its pid here once Ctrl+` opened it. Every readback of this
-/// smoke lives under `XDG_RUNTIME_DIR`, out of the sidebar, and is registered in
-/// `RELAUNCH_FIXTURE_NAMES` because its absolute path is typed on screen.
+/// smoke lives under `XDG_RUNTIME_DIR`, out of the sidebar.
 pub(crate) const BDDRAWER_PID_NAME: &str = "wolf_gnome_bdk_pid.txt";
 
 /// S6: Neovim's readback after `Ctrl+W k` out of the drawer, before `:bd`. See
@@ -2333,8 +2327,8 @@ fn bd_beside_the_drawer_keeps_the_pane_under_cage() {
 
 /// S7: the file `:e`d into the editor pane before the drawer opens.
 ///
-/// No name of this smoke carries an OCR term: it reads no pixel, and each is registered in
-/// `RELAUNCH_FIXTURE_NAMES` for the generic loop's sake.
+/// No name of this smoke carries an OCR term: it reads no pixel, so none has a
+/// `RELAUNCH_FIXTURE_NAMES` row.
 pub(crate) const OPN_BASE_FILE: &str = "opnbase.md";
 
 /// S7: the file the picker opens, found by [`OPN_PICK_QUERY`]. See [`OPN_BASE_FILE`].
@@ -2368,8 +2362,7 @@ fn opn_search_body() -> String {
 }
 
 /// S7: the drawer's shell writes its pid here once Ctrl+` opened it. Every readback of this
-/// smoke lives under `XDG_RUNTIME_DIR`, out of the sidebar and out of the search's reach, and
-/// is registered in `RELAUNCH_FIXTURE_NAMES` because its absolute path is typed on screen.
+/// smoke lives under `XDG_RUNTIME_DIR`, out of the sidebar and out of the search's reach.
 pub(crate) const OPN_PID_NAME: &str = "wolf_gnome_opn_pid.txt";
 
 /// S7: Neovim's readback after the picker opened [`OPN_PICK_FILE`]. See [`OPN_PID_NAME`].
