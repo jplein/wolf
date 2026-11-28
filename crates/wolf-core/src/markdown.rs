@@ -3035,9 +3035,9 @@ mod tests {
     }
 
     /// A split lands INSIDE an inline element. Both the module docs and
-    /// `src/README.md` state that an interior anchor is placed within the rendered
-    /// inline flow — including inside `<em>` / `<strong>` / `<a>` text — and
-    /// nothing else in the suite pins it.
+    /// `notes/wolf-core-decisions.md#the-preview-position-marker-contract` state that an
+    /// interior anchor is placed within the rendered inline flow — including inside
+    /// `<em>` / `<strong>` / `<a>` text — and nothing else in the suite pins it.
     ///
     /// Fixture: `*{240 chars}end*` — one emphasized run spanning both stride
     /// columns. The trailing `end` matters: a closing `*` preceded by whitespace is

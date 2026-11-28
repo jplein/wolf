@@ -58,8 +58,7 @@ const LATIN_MODERN_TEXT: &str =
     include_str!("markdown/assets/latinmodern-math-GUST-FONT-LICENSE.txt");
 /// JetBrains Mono's licence text.
 const JETBRAINS_TEXT: &str = include_str!("licenses/jetbrains-mono-OFL.txt");
-/// iA Writer Mono S's licence text. The one file with **no trailing newline** —
-/// see the module docs.
+/// iA Writer Mono S's licence text, which ends with no trailing newline: see the module docs.
 const IA_WRITER_TEXT: &str = include_str!("licenses/ia-writer-mono-LICENSE.txt");
 /// Symbols Nerd Font Mono's licence text: the project's MIT licence followed by the
 /// release README's table of the icon sets it bundles and each set's licence.
