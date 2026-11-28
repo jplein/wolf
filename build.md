@@ -345,7 +345,7 @@ It is not a Bazel target and no gate runs it, because `bazel test //...` and a g
 
 **It takes over the desktop for a few minutes.** It needs an unlocked screen, opens Wolf windows and drives them, so type nothing into them until it exits.
 
-Its exit codes, and the run directory a failure keeps, are in the harness's module docstring, which [`tools/README.md`](tools/README.md) links.
+Its exit codes, and the run directory a failure keeps, are in the module docstring of `tools/wolf-macos-app-smoke.py`.
 
 ## Repinning a vendored asset
 

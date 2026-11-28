@@ -189,7 +189,7 @@ Purpose: Pure geometry for the terminal drawer, the full-width strip below the e
 **Decisions**
 
 - The drawer stays outside `PaneTree` for wolf-gnome parity, hence a seam of its own.
-- Each pane's `ResizeGrid` reconciles a dragged share with `defaultWeight`, as for a tree divider.
+- A drag replaces `defaultWeight`, and each pane's `ResizeGrid` then reconciles Neovim's windows with the dragged share, as for a tree divider.
 - One floor holds both sides, because a third of a short window is a focusable strip showing no text. The too-short cap uses no `ClosedRange`, which would trap.
 
 **Gotchas**
@@ -208,7 +208,7 @@ Purpose: Pure arithmetic for the per-pane text-grid inset: the pane-local rectan
 
 **Decisions**
 
-- A non-finite input collapses to zero because a non-finite value reaching `PaneGeometry` traps an `Int` conversion: a size at init, an origin in `cellAt`.
+- A non-finite input collapses `gridRect` and `textLeftInset` to zero because a non-finite value reaching `PaneGeometry` traps an `Int` conversion: a size at init, an origin in `cellAt`.
 - `Double` and the `Rect` from `PaneTree.swift` rather than `CGFloat` / `CGRect`, keeping the seam out of CoreGraphics and headlessly testable.
 
 **Gotchas**

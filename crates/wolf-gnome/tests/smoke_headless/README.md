@@ -9,7 +9,7 @@ The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. I
 **Covers**
 
 - The binary's shared harness. Its smokes launch the built application under `cage` and assert on OCR, pixels, readbacks, files or the exit status. Its helpers, `RESIZE_OUTPUT_FRAGMENT`, the prelude's `quit_app` and `smoke_strip_layout`, the pane strip's layout as the app measures it, among them, carry the [Smoke conventions](#smoke-conventions).
-- The harness guards: `cage` spawns only through `cage_command`, cages are isolated, slots bound concurrency, launches wait for readiness, and the appearance pin, the column cap and the exit bands hold.
+- The harness guards: `cage` spawns only through `cage_command`, cages are isolated, slots bound concurrency, launches wait for readiness, the appearance pin holds, the column cap cannot bind at the OCR geometry, and no two scenario exit bands overlap.
 
 **Decisions**
 
@@ -198,7 +198,7 @@ The empty-view smoke samples the view's two side bands under `appearance: dark`,
 
 #### `titlebar_tabs.rs`
 
-The `gtk-titlebar-style` smokes, as the module doc describes. Under `tabs` the probe click must find the one-tab pane origin with two tabs open, and the second tab must move the header's shade row by `TABS_HEADER_GROWTH_PX`; a middle-click on the second tab's header entry closes it. `titlebar_pins_parse_to_their_styles` is a compositor-free guard that the shared config and each pinned one parse to their style with the smoke font kept.
+The `gtk-titlebar-style` smokes, as the module doc describes. Under `tabs` the probe click must find the one-tab pane origin with two tabs open, and the second tab must leave the header's shade row at its one-tab row plus `TABS_HEADER_GROWTH_PX`, so a header that grew fails; a middle-click on the second tab's header entry closes it. `titlebar_pins_parse_to_their_styles` is a compositor-free guard that the shared config and each pinned one parse to their style with the smoke font kept.
 
 #### `tree_reveal.rs`
 
