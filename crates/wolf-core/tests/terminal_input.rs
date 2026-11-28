@@ -21,8 +21,7 @@
 //! - `printf '\033]7;file://%s\007' /abs/dir` emits an `OSC 7` for `/abs/dir` with an empty
 //!   host, which core decodes to `/abs/dir`.
 //! - Once a program sets mode 40, libghostty-vt resizes its grid to 80 columns on `ESC[?3l`
-//!   and to 132 on `ESC[?3h`, at the same rows, with no resize of the pty, erasing the display
-//!   and homing the cursor.
+//!   and to 132 on `ESC[?3h`, and homes the cursor.
 
 mod common;
 

@@ -291,7 +291,7 @@ The `.app` bundles its own pinned Neovim, the captive `init.lua`, the vendored p
 
 These are scoped deliberately, and each has a clear direction.
 
-- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which `wolf_do_split` in `runtime/nvim/init.lua` reports for every split Wolf makes, from the drawer's `drawer_open`, or from a window core hands back to the front-end that asked for it, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
+- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which `wolf_do_split` in `runtime/nvim/init.lua` reports, from the drawer's `drawer_open`, or from a window core hands back to the front-end that asked for it, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
 - **Floating and external windows are ignored**, so they never appear as panes.
 
 The lockout on Neovim-internal tabpage navigation is best-effort, because it lives in `runtime/nvim/init.lua`, so a determined user can still move a Neovim to a tabpage its front-end does not show ([`runtime/nvim/README.md`](../runtime/nvim/README.md)).
