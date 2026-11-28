@@ -20,7 +20,7 @@ The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. I
 - `--exact` takes `<module>::<name>`, as in `editor::window_renders_typed_text_under_cage`; the guards here keep bare names.
 - Every `*_under_cage` test is a cage smoke and every other test a compositor-free guard; `passed` counts both.
 - The source-scanning guards read the crate's test sources at run time: a `cage` spawned under `tests/` outside `cage_command` fails `cage_is_only_spawned_through_the_isolating_helper`, and a declared module left unread fails every source-scanning guard.
-- A failing smoke keeps its runtime directory, with its captures and `cage.log`, and prints its path and the log's tail.
+- A failing smoke keeps its runtime directory, with its captures and `cage.log`, and prints its path and the log's tail, whose length [Diagnosing a smoke](#diagnosing-a-smoke) sets.
 - Spell checking is off in every smoke, so OCR reads glyphs not undercurls; see `seed_smoke_spell_override`.
 
 #### `close_pane.rs`
@@ -100,6 +100,10 @@ The guards behind the fixture-naming rule in [Smoke conventions](#smoke-conventi
 #### `frame_stats.rs`
 
 The frame-time instrument's smoke: typing bursts with `WOLF_FRAME_STATS` armed, read from the report file the application appends to.
+
+#### `geometry_log.rs`
+
+The geometry-log smoke: two launches in one cage. The first, with `WOLF_GEOMETRY_LOG` removed, must log nothing. The second, with it on, must log lines that parse, no two consecutive ones identical, and the last before the app is idle must put the overlay at `OVERLAY_ORIGIN_X_EXPECTED`, `OVERLAY_ORIGIN_Y_EXPECTED` over the rest of the output. So a layout change that moves the pane area fails here, with the new bounds in its message.
 
 #### `header_bar.rs`
 
@@ -258,7 +262,9 @@ That rule has mechanical guards, because the fixture and the assertion it can di
 
 **A red-run demonstration is a deliverable, not a formality.** A check can be aimed at the right property and still look somewhere the defect cannot appear: a press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all; a wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop; and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
 
-**A scenario ends at its first failed readback, so a falsifier's red leg is measured, not predicted.** A scenario exits as soon as a readback it waits for fails to appear, and the Rust side stops at its first failing assertion, so later legs are never evaluated and an edit aimed at one leg can go red at an earlier one. A falsifier's leg table therefore names the disabling edit, and the coder records which leg went red after running it.
+**A scenario ends at its first failed readback, so a red is measured, never predicted.** A scenario exits as soon as a readback it waits for fails to appear, and the Rust side stops at its first failing assertion, so an edit aimed at one leg can go red at an earlier one. A leg table therefore names each row's ID, assertion and kind, and nothing a run decides. The disabling edit and its red belong to the plan and the coder's report, keyed by the row's ID, because in the source both go stale on the next change.
+
+Exact readings stay out of the source for the same reason: a smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion that reads it. A floor or ceiling keeps its argument in its constant's doc.
 
 **Exit codes carry meaning, and folding two causes into one code destroys evidence.** A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive"; likewise "the app died with its Neovim", "not exactly one live child", and "the killed child never left the process table" are each distinct.
 
@@ -321,6 +327,21 @@ The [`pointer.rs`](#pointerrs) divider smokes bisect instead. Their model starts
 **The seeded config carries no `gtk-titlebar-style`, so every smoke runs under the default `tabs` unless it pins `native`.** Under `tabs` a one-tab window is unchanged, and a window of two tabs or more keeps the one-tab pane origin, `PANE_ORIGIN_Y_EXPECTED`, which [`titlebar_tabs.rs`](#titlebar_tabsrs) checks. Under `native` a two-tab smoke's pane area starts at `OVERLAY_ORIGIN_Y_EXPECTED + TAB_BAR_HEIGHT_EXPECTED`.
 
 A smoke pins `native` through `main.rs`'s `titlebar_pinned_config_dir` when, with two tabs or more open, it clicks or reads the tab bar's row, or asserts a size or position that includes it, because `tabs` moves that row into the header bar. A multi-tab smoke that asserts on readbacks and saved state alone keeps `tabs`.
+
+## Diagnosing a smoke
+
+**Readings lines.** `-- --nocapture` shows each smoke's `<smoke> readings:` lines on a green run, so a reading needs neither a red run nor a kept capture. When a code-block smoke's run count is wrong, its failure also lists each row's exact-colour hits against the majority threshold.
+
+**`WOLF_SMOKE_CAGE_LOG_LINES`** sets how much of a failing smoke's `cage.log` is printed. Unset, it is `CAGE_LOG_TAIL_LINES`; it also takes a whole number of at least 1, or `all`. An unusable value fails each cage smoke as it starts, and `cage_log_tail_lines_follow_their_variable` guards the parse.
+
+**`WOLF_GEOMETRY_LOG=1`** in the test's environment reaches every cage's app, and each smoke then prints its cage log's `wolf-geometry:` lines as it ends, green or red. The line format is [`window.rs`](../../src/README.md#windowrs)'s.
+
+**`capture_row_hits`** reads a kept capture through `decode_capture`, the decoder every pixel smoke uses, so no scratch PNG decoder is needed. With `WOLF_CAPTURE_PNG` naming a capture at the pinned output size, `WOLF_CAPTURE_COLOUR` a colour as `rrggbb`, and optionally `WOLF_CAPTURE_RECT` a half-open `x0,y0,x1,y1`, it prints that colour's per-row hits. Without them, the guard checks the reader against a capture it paints itself.
+
+```sh
+WOLF_CAPTURE_PNG=<capture.png> WOLF_CAPTURE_COLOUR=252525 \
+  nix develop --command cargo test -p wolf-gnome --test smoke_headless -- --exact capture_row_hits --nocapture
+```
 
 ## Pointer injection
 

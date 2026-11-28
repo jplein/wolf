@@ -541,10 +541,21 @@ Purpose: the file-tree sidebar, a `gtk::ListView` over a `gtk::TreeListModel` an
 
 Purpose: one window and what is scoped to it, an `adw::ApplicationWindow` over its tabs ([`tab_view.rs`](#tab_viewrs)) and its overlays. [Window structure](../../../notes/wolf-gnome/window-structure.md) owns its widgets and stacking. `build` answers `None` when no planned tab's core starts, and a launch whose only window fails exits.
 
+**Public API**
+
+- `GEOMETRY_LOG_ENV`, `WOLF_GEOMETRY_LOG`, turns on the geometry log in `WOLF_FRAME_STATS`'s grammar, [`frame_stats.rs`](#frame_statsrs)'s `is_enabled`. `build` reads it once per window.
+- `GEOMETRY_LOG_PREFIX` starts each line, then `window=<id> header=<r> tab-bar=<r> overlay=<r>`, where each `<r>` is that widget's `compute_bounds` against the window as `x,y,w,h`, or `none`.
+
 **Decisions**
 
 - The close handler's order is load-bearing: its unsaved check comes first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and releasing the input method comes last.
 - Keys, commits and focus reach the selected tab ([terminal panes](../../../notes/wolf-gnome/terminal-panes.md)).
+- The geometry log is a tick callback, because bounds settle only after allocation, and it writes a line only when it differs from the window's last, so a diagnosis is not drowned in repeats.
+- It writes through `write_all`, never `eprintln!`, which panics on a failed stderr write.
+
+**Gotchas**
+
+- While the geometry log is on, its tick keeps the window's frame clock running every frame, so a `WOLF_FRAME_STATS` measurement taken with it on is not of the shipped app. [`geometry_log.rs`](../tests/smoke_headless/README.md#geometry_logrs) checks it off and on.
 
 #### `workspace.rs`
 

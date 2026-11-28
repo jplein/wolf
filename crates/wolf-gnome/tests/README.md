@@ -286,7 +286,7 @@ The other files below cover what a seam cannot reach: a real Neovim, a real wind
 
 #### `smoke_headless/`
 
-The `smoke_headless` test binary: the smokes that launch the built app under `cage`, their shared harness and the compositor-free guards over them, and the conventions a smoke keeps. Its files are described in [`smoke_headless/README.md`](smoke_headless/README.md).
+The `smoke_headless` test binary: the smokes that launch the built app under `cage`, their shared harness and the compositor-free guards over them, and the conventions a smoke keeps. Its files are described in [`smoke_headless/README.md`](smoke_headless/README.md). How to see what a smoke measured, through its readings lines, the cage-log tail and geometry-log variables and the capture reader, is its [Diagnosing a smoke](smoke_headless/README.md#diagnosing-a-smoke).
 
 #### `stacking.rs`
 

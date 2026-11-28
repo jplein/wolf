@@ -40,6 +40,8 @@ Running needs a Wayland or X11 session, or the headless compositor the smoke tes
 
 `WOLF_READY_FILE` and `WOLF_SMOKE_TERMINAL` belong to the smoke harness. The binary writes its pid to the first once its launch windows accept input ([wolf-gnome-decisions.md](../../notes/wolf-gnome-decisions.md#the-readiness-file)), and opens a terminal session running the program the second names in each window's first pane ([Terminal panes](../../notes/wolf-gnome/terminal-panes.md)).
 
+`WOLF_GEOMETRY_LOG=1` is a diagnostic that makes each window print its header bar's, tab bar's and overlay's bounds to stderr as they change ([`window.rs`](src/README.md#windowrs)).
+
 ## Packaging
 
 `nix build .#wolf-gnome` produces the installed Linux application: the release binary, wrapped so it supplies its own Neovim, ripgrep, treesitter trees and font configuration, beside a captive `init.lua` with the vendored `orlando` and `lighthouse` trees as siblings, Wolf's compiled `xterm-ghostty` terminfo entry, a desktop entry, the hicolor icon set, both editor font families, the Symbols Nerd Font Mono icon face, and the `wolf` command beside the app, which the desktop entry runs as `wolf %f` for Markdown files and folders. The commands, the output's layout, how a NixOS configuration consumes the flake and the one script that produces evidence about the artifact are all [`build.md`](../../build.md)'s.
