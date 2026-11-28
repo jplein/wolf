@@ -823,7 +823,7 @@ Real Neovim and real `/bin/sh` sessions in ptys (`//crates/wolf-core:terminal_in
 **Covers**
 
 - The `<C-w>` router: `s` and `v` split with a new session in the new window; `c` and `q` close the pane beside another and keep it in a tabpage's last window; `h j k l` and the arrows emit `FocusDir` from the placeholder window and send nothing; any other key follows the held `^W`; a lone `<C-w>` is sent after `TERMINAL_PREFIX_TIMEOUT` and not before; a `meta` chord never arrives.
-- Keys encoded from the program's modes, bracketed paste, mouse reports with tracking and Shift's bypass, a drag selecting without tracking, the wheel's three routes and the snap back on typing, and focus reports under mode 1004.
+- Keys encoded from the program's modes, bracketed paste, mouse reports with tracking and Shift's bypass, a drag selecting without tracking, up to the last column of a grid a program's `DECCOLM` narrowed and past the pty's width in one it widened, the wheel's three routes and the snap back on typing, and focus reports under mode 1004.
 - A router split starting in the origin shell's directory, and in an `OSC 7` report's directory when that exists.
 
 **Gotchas**

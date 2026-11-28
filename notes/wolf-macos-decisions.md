@@ -239,7 +239,7 @@ Arrow keys and space scroll the page through WebCore's own key handlers and neve
 
 A terminal pane's content is painted by its own [`TerminalPaneView`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/README.md#terminalpaneviewswift) subview, for the reason that entry gives, while the container still paints its statusbar and scrollbar and never reads its placeholder grid. Any drawing subview of `PaneContainerView` must clip to its bounds or fill only its bounds: under the SDK's default `clipsToBounds == false` a dirty-rect fill reaches past the view and covers the panes the container painted, so an unclipped terminal pane blanks every Neovim pane beside it.
 
-Input methods reach a terminal pane through `NSTextInputClient`, and only a terminal pane: Neovim panes keep `KeyComposer` unchanged, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift)'s rules. A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending.
+Input methods reach a terminal pane through `NSTextInputClient`, and only a terminal pane: Neovim panes keep `KeyComposer` unchanged, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift)'s rules. A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending. `syncTerminalSizes` resends a session's size while its frame shows another, by [Sizing a session](../specs/terminal-panes.md#sizing-a-session), so a program's `DECCOLM` grid lasts only until the next render wake.
 
 `syncTerminalFocus` sets each `TerminalPaneView`'s `focused`, which picks the cursor's shape under [the render contract](../specs/terminal-panes.md#the-render-contract). The painter decides rather than core, because focus belongs to a pane and a frame to a session, and the container knows its active pane at once, where core would learn it a wake late and publish a frame although no cell changed.
 
@@ -247,7 +247,7 @@ A terminal pane's focus loss is what makes core rescan the project ([The file-tr
 
 Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../runtime/nvim/README.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send `focus_win` for the active pane's window first, on core's ordered input channel, so they act on the pane the view shows active even while a focus move is in flight. A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
 
-The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the window, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer. After a crash-restart, `TabCore.respawnNeovim` hands the view its [`terminalRestore`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift) steps, which run once the view is ready ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#terminal-restore)).
+The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the tab's view, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer. After a crash-restart, `TabCore.respawnNeovim` hands the view its [`terminalRestore`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift) steps, which run once the view is ready ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#terminal-restore)).
 
 ## Zoom Pane
 
@@ -271,7 +271,7 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 
 ## Present limitations
 
-- Only windows opened via the overridden split commands (`<C-w>s`/`v`, `:split`/`:vsplit`, Split Horizontal and Split Vertical) become panes. Help, quickfix, preview, and `:diffsplit` windows do not, and floating or external windows are ignored.
+- Only windows Wolf opens itself become panes, as [Split panes — present limitations](../specs/architecture.md#split-panes--present-limitations) says.
 - Content is capped at `PaneContainerView.maxGridCols` columns and centered in a wider pane, with an editor's margins painted in the grid's own background and a preview's in the page's.
 - Scrollbar thumbs are non-interactive; thumb-drag is deferred.
 - Appearance flows one way only: the colorscheme reaches the cursor and the titlebar, but no OS colour reaches Neovim's highlight groups, and the OS reaches Neovim only as the resolved `background` ([Theming](../specs/architecture.md#theming)).

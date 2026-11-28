@@ -10,15 +10,16 @@ Purpose: the safe API. A `Terminal` feeds program output through libghostty-vt's
 
 **Public API**
 
-- `Terminal::screen()` returns the viewport's cells, cursor and colours, with `dirty` and `row_dirty(row)` saying what changed since the previous call. Reading consumes that change state, so the next call reports only later changes.
+- `Terminal::screen()` returns the viewport's cells, cursor and colours, with `dirty` and `row_dirty(row)` saying what changed since the previous call, a change state that reading consumes.
+- `size()` is the grid's, which a program's `DECCOLM` changes inside `feed` once mode 40 is set, and no `Effect` reports it.
 - A `Cell`'s `fg` and `bg` are `None` when it has no colour of its own, never a black `Rgb`, and are not swapped for `inverse`. `Screen.cursor` is `None` while the viewport is scrolled away from the cursor.
 - `set_palette(None)` and `set_cursor_color(None)` restore libghostty-vt's built-ins. Cells keep palette indices, so a palette change recolours text already on screen.
 - `pwd()` is the report as the program sent it, URI or path.
-- `encode_key` and `encode_mouse` read the terminal's modes on every call; the mouse encoder converts pixels with the cell size of the last `resize`. `paste_encode` and `focus_encode` are free functions.
+- `encode_key` and `encode_mouse` read the terminal's modes on every call; the mouse encoder converts pixels with the cell size of the last `resize`.
 
 **Decisions**
 
-- The C callbacks only push an `Effect` onto a queue the `Terminal` owns, whose address is the userdata, and the caller drains it with `take_effects` after a mutating call. A callback runs inside a library call, so it must not write to a pty or take a lock.
+- The C callbacks only push an `Effect` onto a queue the `Terminal` owns, and the caller drains it with `take_effects` after a mutating call. A callback runs inside a library call, so it must not write to a pty or take a lock.
 - Alt is the encoder's alt on every platform (`MACOS_OPTION_AS_ALT`), so alt+`x` sends `ESC x` on macOS as on Linux.
 
 #### `ffi.rs`

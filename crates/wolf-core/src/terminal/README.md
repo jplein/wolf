@@ -42,4 +42,5 @@ Purpose: one session: the emulator state under a `parking_lot::Mutex`, the publi
 - Every pty write goes through the writer's channel, the emulator's `WRITE_PTY` replies included, so a full pty cannot stall the reader or a caller.
 - The reader's sleep is capped at `EXIT_POLL_CAP`, because a background job holding the pty open hides the shell's exit from the read side, and `try_wait` is what notices it.
 - The master copy `resize` uses is closed under the lock `resize` takes, so `TIOCSWINSZ` never meets a closed or reused descriptor.
+- A program's `DECCOLM` resizes the grid, `vt.size()`, without the pty. So `resize` skips a request only when the grid and `TermState.size` both match it, letting the front-ends' [resend](../../../../specs/terminal-panes.md#sizing-a-session) undo such a grid, and a drag clamps its cell to the grid, because libghostty-vt refuses a point past it.
 - Frames are built on the reader thread alone, apart from the first at spawn, because `wolf_vt::Terminal::screen` consumes the dirty state the row versions come from.
