@@ -34,11 +34,11 @@ The colour comes from the colorscheme through highlight 0, so it is read from th
 
 The row is the probe's vertical midpoint, 213 at the pinned output, below the pane's statusbar strip, which is about 92 px tall at `SMOKE_FONT_PT` (two `STATUSBAR_LINE_FACTOR` line boxes, two paddings and a gap). `draw_pane` clips the strip vertically but not horizontally, so a long secondary line can reach the gutter. A reference taken off a glyph reddens the precondition rather than passing quietly, so check that first.
 
-## Per-pane statusbar reverts
+## Per-pane statusbar assertions
 
-Assertion 5's revert: in `draw_pane`, look the cached status up by `self.active_pane.get()` instead of by the `pane_id` being painted. Both strips then draw `statusbravo.md`, so assertion 5 goes red while 6 stays green, which makes it a test of per-pane-ness rather than presence.
+Assertion 5 reads the left pane's own strip. A `draw_pane` that drew every strip from the active pane's status would put `statusbravo.md` on both, so assertion 5 goes red while 6 stays green, which makes it a test of per-pane-ness rather than presence.
 
-Assertion 7's revert: delete the `- 2 * padding` term from `editor_inset::grid_rect`'s `h` (the pane keeps one more row) or the `statusbar_h` term (it keeps several). Either leaves every OCR assertion green, because the inset and the strip height cost whole rows and only a row count reads them exactly.
+Assertion 7 is the only exact reading of the editor inset and the strip height. A lost padding term or strip height leaves every OCR assertion green, because both cost whole rows and only a row count reads them exactly.
 
 ## Native tabs smoke
 

@@ -793,13 +793,17 @@ fn the_captive_config_turns_showtabline_off_at_one_tabpage() {
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | falsifying edit |
-/// | --- | --- | --- | --- |
-/// | 1 | probe ONE reports ONE tabpage | PREMISE — the baseline row count must be a one-tabpage reading | none |
-/// | 2 | probe TWO reports TWO tabpages | PREMISE — the artifact exists only at two, so the comparison is vacuous without it | none |
-/// | 3 | grid 1's row count is unchanged | PREMISE, no revert | none — see below |
-/// | 4 | the WINDOW grid's row count is unchanged | **discriminator** (the artifact itself) | delete `opt.showtabline = 0` from `runtime/nvim/init.lua` |
-/// | 5 | probe TWO reads `showtabline=0` | premise-guard for assertion 4 | the same edit, but **no red of its own**: assertion 4 is ordered ahead of it and that edit reddens there first. What it catches ALONE is `showtabline` back on with the rows NOT moving — a future nvim paying for the tabline somewhere else, which would leave assertion 4 green while the line was drawn |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | probe ONE reports ONE tabpage | PREMISE — the baseline row count must be a one-tabpage reading |
+/// | 2 | probe TWO reports TWO tabpages | PREMISE — the artifact exists only at two, so the comparison is vacuous without it |
+/// | 3 | grid 1's row count is unchanged | PREMISE, no revert |
+/// | 4 | the WINDOW grid's row count is unchanged | **discriminator** (the artifact itself) |
+/// | 5 | probe TWO reads `showtabline=0` | premise-guard for assertion 4 |
+///
+/// Assertion 5 is ordered after 4, so it fails alone only when `showtabline` is back on and
+/// the rows do NOT move: a future Neovim paying for the tabline somewhere else, which would
+/// leave assertion 4 green while the line was drawn.
 ///
 /// Assertion 3 is stated as a premise rather than sold as a discriminator, and the
 /// reason is worth writing down: grid 1 is sized by the UI attach and nvim does not
@@ -967,14 +971,14 @@ fn a_second_tabpage_draws_no_neovim_tabline() {
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | falsifying edit |
-/// | --- | --- | --- | --- |
-/// | 1 | `win_buffers[w1]` names the T1 fixture while T2 is current | **discriminator** — a BACKGROUND tabpage's window is in the map | `nvim_tabpage_list_wins(0)` for `nvim_list_wins()` in `emit_now` |
-/// | 2 | `win_buffers[w2]` names the T2 fixture | premise — a map FROZEN after T1's open would satisfy assertion 1 while describing nothing live | none |
-/// | 3 | `buffers[w1]` is the canonical T1 fixture path | the legacy map, which `pane_status` joins through, is keyed and scoped identically | the same edit; assertion 1 reddens first |
-/// | 4 | `windows` holds `w2` ALONE | **control** — without it assertions 1-3 are green on a build where nothing is tabpage-scoped, including one where the switch never happened | none |
-/// | 5 | `win_buffers`' key set is exactly `{w1, w2}` | the "every window of the instance" half, and the no-accumulation half | none for a MISSING key (assertion 1 owns it); an emit that MERGED rather than wholesale-replaced, for an EXTRA one |
-/// | 6-8 | the same three, mirrored after switching back to T1 | assertion 6 is the discriminator in the direction the gather reads most often (`w2` is the background window) | the same edit as assertion 1 |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `win_buffers[w1]` names the T1 fixture while T2 is current | **discriminator** — a BACKGROUND tabpage's window is in the map |
+/// | 2 | `win_buffers[w2]` names the T2 fixture | premise — a map FROZEN after T1's open would satisfy assertion 1 while describing nothing live |
+/// | 3 | `buffers[w1]` is the canonical T1 fixture path | the legacy map, which `pane_status` joins through, is keyed and scoped identically |
+/// | 4 | `windows` holds `w2` ALONE | **control** — without it assertions 1-3 are green on a build where nothing is tabpage-scoped, including one where the switch never happened |
+/// | 5 | `win_buffers`' key set is exactly `{w1, w2}` | the "every window of the instance" half, and the no-accumulation half |
+/// | 6-8 | the same three, mirrored after switching back to T1 | assertion 6 is the discriminator in the direction the gather reads most often (`w2` is the background window) |
 ///
 /// Assertion ORDER is deliberate: the discriminator is stated before its premise and
 /// its control, because the one falsifying edit that exists reddens assertion 1 and

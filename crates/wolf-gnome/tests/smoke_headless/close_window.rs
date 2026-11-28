@@ -213,13 +213,12 @@ fn plant_two_file_tabs(smoke: &str, cwd: &Path, project: &str, files: [(&str, &s
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1 | none | 200, 201 or 202 |
-/// | CW19 | leg A: two Neovims and a live app, the readback names [`CW_FILE_B`], tab 2's messages hold E37 | CW19a: `wire_close`'s handler skips the check | 203, the app exits |
-/// | CW19 | as above | CW19b: `TabsHandle::show_unsaved` echoes without selecting | 204, the readback names [`CW_FILE_A`] |
-/// | CW19 | leg B: one Neovim and a live app, the readback names [`CW_FILE_A`] | CW19c: `AppShell::close_tab` calls `self.close_window()` | 206, the app exits |
-/// | CW19 | leg C: the app exits 0 within the wait, and neither Neovim outlives it | CW19d: the handler returns `glib::Propagation::Stop` after `CloseAll` too | 209, the app stays alive |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1 |
+/// | CW19 | leg A: two Neovims and a live app, the readback names [`CW_FILE_B`], tab 2's messages hold E37 |
+/// | CW19 | leg B: one Neovim and a live app, the readback names [`CW_FILE_A`] |
+/// | CW19 | leg C: the app exits 0 within the wait, and neither Neovim outlives it |
 #[test]
 fn close_window_asks_every_tab_under_cage() {
     const SMOKE: &str = "close_window_asks_every_tab_under_cage";
@@ -410,12 +409,11 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1, then window 2 | none | 210 to 213 |
-/// | CW20 | leg A: three Neovims and a live app; leg B: the readback names [`Q_FILE_B`] and its messages hold E37 | CW20a: `Coordinator::quit` skips the check | 214, the app exits |
-/// | CW20 | as above | CW20b: `quit`'s refusal echoes without selecting the tab | 217, the readback names [`Q_FILE_A`] |
-/// | CW20 | leg C: the app exits 0 within the wait | CW20d: `quit` returns after its check whatever it decides | 219, the app stays alive |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1, then window 2 |
+/// | CW20 | leg A: three Neovims and a live app; leg B: the readback names [`Q_FILE_B`] and its messages hold E37 |
+/// | CW20 | leg C: the app exits 0 within the wait |
 #[test]
 fn quit_asks_every_window_under_cage() {
     const SMOKE: &str = "quit_asks_every_window_under_cage";

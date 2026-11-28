@@ -144,8 +144,8 @@ const PALETTE_MARKER: &str = "ZZPALRUN";
 
 /// Lowercased substring OCR MUST find: proof that the text typed after the palette
 /// closed reached a buffer at all. It does NOT prove focus was returned to the
-/// editor — that revert was measured green; see the revert table on
-/// [`command_palette_chord_runs_the_selected_command_under_cage`].
+/// editor, which is why [`command_palette_chord_runs_the_selected_command_under_cage`]
+/// classifies it a precondition.
 pub(crate) const PALETTE_OCR_PRESENT: &str = "zzpalrun";
 
 /// Typed into the palette's search entry. See the block comment above for why the
@@ -197,12 +197,12 @@ const BUFPICK_HEADING_PRESELECT: &str = "# BUFPICKBRAVO";
 /// The name records the direction the first smoke to use it asserts. In
 /// [`buffer_picker_chord_switches_to_the_queried_buffer_under_cage`] its
 /// contribution is naming WHICH wrong buffer was activated, not detecting that one
-/// was — with a single pane, two headings cannot both be on screen, so no revert
-/// reddens that assertion alone. In
+/// was — with a single pane, two headings cannot both be on screen, so that assertion
+/// never fails alone. In
 /// [`buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage`] the same
 /// term is the PRIMARY discriminator: with no query typed, this heading is on screen
 /// if and only if `buffer_picker::initial_selection`'s row-1 preselection reached the
-/// `ListBox` and `Enter` acted on it. See the revert tables on both.
+/// `ListBox` and `Enter` acted on it. See the assertion tables on both.
 pub(crate) const BUFPICK_OCR_ABSENT: &str = "bufpickbravo";
 
 /// Buffer-picker smoke: the file opened THIRD — the buffer showing when the chord
@@ -1595,18 +1595,13 @@ fn new_untitled_buffer_replaces_open_file_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none; do not invent one | n/a |
-/// | 3 | OCR lacks [`PALETTE_OCR_ABSENT`] | **discriminator** — the palette DISPATCHED something | in `palette.rs`'s `activate_selection`, delete the call that invokes the `on_activate` handler, keeping the `record` and the `close`. The chord still opens the palette and Enter still closes it, but no command is dispatched, so `pbase.md`'s heading is still drawn. Nothing else reads that closure, so this isolates the smoke. | RED. `OCR unexpectedly contained "palcmdbase" (the base file's heading), so the pane still shows pbase.md and NO command was dispatched`. The capture held both `palcmdbase` and `zzpalrun#`, i.e. the marker was typed into the still-open base file — so assertion 4 stayed green and this row failed alone, exactly as designed. |
-/// | 4 | OCR contains [`PALETTE_OCR_PRESENT`] | **precondition** — the marker reached the editor after the palette closed | none. Deleting `self.area.grab_focus()` from `PaletteInner::close` was run as the candidate revert and did NOT go red. | GREEN across three consecutive runs with the `grab_focus` deleted. That is the measurement; the mechanism behind it was not established, and no explanation should be recorded here without one. This row is therefore reclassified from discriminator to precondition — it says the keystrokes after the activation landed somewhere, not that focus was returned. Do not substitute a different revert to manufacture a discriminator, and do not read this as licence to delete a focus return elsewhere: the ones in `picker::close`, `rebuild_pane_area` and `on_pane_clicked` redden a smoke when removed. |
-/// | 5 | the command MRU holds [`PALETTE_MRU_KEY`] | **discriminator** — activation recorded the row's opaque key, and it is the registry id | delete the `CommandMru::record` call in `activate_selection`. | RED, three times out of three: `the command MRU at …/project-state/wolf.sqlite does not hold "new_buffer"; it holds []`. No flakiness observed — the store read back non-empty on every run with the `record` in place, so the WAL-recovery worry in `tests/README.md` did not materialize here. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | OCR lacks [`PALETTE_OCR_ABSENT`] | **discriminator** — the palette DISPATCHED something |
+/// | 4 | OCR contains [`PALETTE_OCR_PRESENT`] | **precondition** — the marker reached the editor after the palette closed |
+/// | 5 | the command MRU holds [`PALETTE_MRU_KEY`] | **discriminator** — activation recorded the row's opaque key, and it is the registry id |
 ///
 /// Assertion 3 is what separates "the palette ran a command" from "nothing happened",
 /// and its soundness rests on the fixture-naming rule: nvim's `:e` toast and the
@@ -1689,8 +1684,7 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
         out_png.display()
     );
 
-    // Assertion 4 (precondition): the marker reached a buffer. It does not test focus return; deleting
-    // `PaletteInner::close`'s `area.grab_focus()` stays green, so read the revert table first.
+    // Assertion 4 (precondition): the marker reached a buffer; it does not test focus return.
     assert!(
         ocr_text.contains(PALETTE_OCR_PRESENT),
         "{SMOKE}: OCR did not contain the marker {PALETTE_OCR_PRESENT:?} typed after the palette \
@@ -1758,23 +1752,13 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none; do not invent one | n/a |
-/// | 3 | the readback's MRU order puts the CURRENT file at index 0, the PRESELECT file at index 1, and the target at index 2 or later | **precondition**, loud and self-checking | none. It is a property of the SCENARIO's timing, not of any source line: its failure means the three `:e`s landed inside one `lastused` second, and the fix is to raise `MRU_GAP`. Without it, assertions 4 and 5 are vacuous — a picker that ignored the query would activate the preselected row, and under a collided order that row could be the target itself, so the smoke would pass forever with no filtering at all. | n/a |
-/// | 4 | OCR contains [`BUFPICK_OCR_PRESENT`] | **discriminator** — the activation really switched the buffer | in `buffer_picker.rs`'s `activate_selection`, delete the `WolfCore::switch_buffer` call and keep the `close()`. The chord still fires, the overlay still opens, the query still filters and Enter still closes it — but the pane still shows `bpxray.md`, so the target's heading is absent. Isolated: assertion 5 stays green. | RED. `OCR did not contain "bufpickalfa" — the HEADING of bpzulu.md, which only renders once the active window really has been switched to that buffer`. The only asserted term in the capture was `bufpickcharlie`, i.e. the pane never left `bpxray.md`; `bufpickbravo` was absent, so assertion 5's condition held. Restored, green. |
-/// | 5 | OCR lacks [`BUFPICK_OCR_ABSENT`] | **discriminator, with NO isolated red run** | in `buffer_picker.rs`'s `refresh`, rank against `""` instead of `self.entry.text()`. The list then holds every buffer MRU-first and Enter activates the PRESELECTED row, so `bpyankee.md`'s heading is what the capture shows. That reddens assertion 4 as well, and no revert reddens 5 alone: with one pane, two headings cannot both be on screen. Recorded honestly — assertion 5's contribution is naming WHICH wrong buffer was activated, not detecting that one was. | No isolated red run, by design. Under assertion 4's revert this row's own condition HELD (the capture carried no `bufpickbravo`) and assertion 4 panicked before it was reached. Green in every run in which assertion 4 was green. |
-///
-/// A third, coarser revert, for use only if the two above are inconclusive: delete
-/// `self.inner.buffers.open()` from `shell::perform`'s new arm. Nothing opens, the
-/// query is typed into `bpxray.md` as normal-mode keys, and assertions 4 and 5 both
-/// go red.
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | the readback's MRU order puts the CURRENT file at index 0, the PRESELECT file at index 1, and the target at index 2 or later | **precondition**, loud and self-checking |
+/// | 4 | OCR contains [`BUFPICK_OCR_PRESENT`] | **discriminator** — the activation really switched the buffer |
+/// | 5 | OCR lacks [`BUFPICK_OCR_ABSENT`] | **discriminator, with NO isolated red run** |
 ///
 /// ## Its sibling
 ///
@@ -1947,7 +1931,6 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
     );
 
     // Assertion 5 (discriminator, no isolated red run): names the wrong buffer if the query is ignored.
-    // See the revert table on this test.
     assert!(
         !ocr_text.contains(BUFPICK_OCR_ABSENT),
         "{SMOKE}: OCR unexpectedly contained {BUFPICK_OCR_ABSENT:?} — the heading of \
@@ -2020,18 +2003,13 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` and [`assert_png_present`] | precondition — the cage scenario ran to completion and grim produced an image | none; do not invent one | n/a |
-/// | 2 | the readback's MRU order puts the CURRENT file at index 0, the PRESELECT file at index 1, and the target at index 2 or later | **precondition**, loud and self-checking | none. It is a property of the SCENARIO's timing, not of any source line: its failure means the three `:e`s landed inside one `lastused` second, and the fix is to raise `MRU_GAP`. Without its index-1 clause, assertion 3 asserts on the wrong row's heading and the whole smoke measures nothing. | n/a |
-/// | 3 | OCR contains [`BUFPICK_OCR_ABSENT`] — the PRESELECT file's heading | **discriminator** — the row-1 preselection reached the `ListBox` and Enter acted on it | in `buffer_picker.rs`'s `refresh`, replace the `initial_open` branch's `initial_selection(new_len)` with `restored_index(reset_to_top, prev_index, new_len)`: delete the preselection and fall through to the rule the other two overlays share, which selects row 0. Enter then re-selects the buffer the user is already in, so this heading never appears. | RED. `OCR did not contain "bufpickbravo" — the HEADING of bpyankee.md, which renders only once the active window really has been switched to that buffer`. The capture carried `bufpickcharlie`, i.e. row 0 — the buffer already on screen — was what Enter activated. Restored, green. |
-/// | 4 | OCR lacks [`BUFPICK_OCR_CURRENT`] — the CURRENT file's heading | **discriminator** — a switch happened at all, rather than the picker closing on nothing | the same revert. With row 0 selected the "switch" is to the buffer already on screen, so this heading is still there afterwards. The two assertions go red together under it and that is the point: one says we did not arrive, the other says we never left. | Not reached: assertion 3 panics first under that revert. Its condition WAS violated in the same capture, which carried `bufpickcharlie`, so the pair does fail together — but only assertion 3's message is emitted. |
-/// | 5 | OCR lacks [`BUFPICK_OCR_PRESENT`] — the TARGET file's heading | **discriminator, NOT reddened by the revert above** | it discriminates the opposite error: a preselection that is too DEEP, e.g. `Some(2.min(n_rows - 1))`, which lands on the target and reddens 3 and 5 while leaving 4 green. Recorded honestly rather than dressed up — that revert also reddens the fast suite's `initial_selection_table`, so it is not an isolated front-end change. | Not reached: under `Some(2.min(n_rows - 1))` assertion 3 panicked first, again on `OCR did not contain "bufpickbravo"`. That capture carried `bufpickalfa` — this row's forbidden term — and no `bufpickcharlie`, so assertion 4 would have passed and this one would have failed. Recorded as observed, not as an isolated red run. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` and [`assert_png_present`] | precondition — the cage scenario ran to completion and grim produced an image |
+/// | 2 | the readback's MRU order puts the CURRENT file at index 0, the PRESELECT file at index 1, and the target at index 2 or later | **precondition**, loud and self-checking |
+/// | 3 | OCR contains [`BUFPICK_OCR_ABSENT`] — the PRESELECT file's heading | **discriminator** — the row-1 preselection reached the `ListBox` and Enter acted on it |
+/// | 4 | OCR lacks [`BUFPICK_OCR_CURRENT`] — the CURRENT file's heading | **discriminator** — a switch happened at all, rather than the picker closing on nothing |
+/// | 5 | OCR lacks [`BUFPICK_OCR_PRESENT`] — the TARGET file's heading | **discriminator** — the preselection is not past row 1 |
 #[test]
 fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
     const SMOKE: &str = "buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage";
@@ -2222,7 +2200,6 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
     );
 
     // Assertion 5 (discriminator): the preselection is not past row 1, the opposite error to 3 and 4.
-    // See the revert table on this test.
     assert!(
         !ocr_text.contains(BUFPICK_OCR_PRESENT),
         "{SMOKE}: OCR unexpectedly contained {BUFPICK_OCR_PRESENT:?} — the heading of \
@@ -2413,40 +2390,31 @@ exit 0
 /// to `ASSERTED_OCR_TERMS` either — the same treatment the divider-relayout and
 /// column-cap smokes get, and for the same reason.
 ///
-/// ## The four falsifiers, and how their DIAGNOSTICS differ
+/// ## Reading a one-occurrence failure
 ///
-/// All four produce ONE occurrence, so the panic text alone separates none of them.
-/// What separates them is everything around it. MEASURED — all four reverts were
-/// run, and the columns below are what each one actually produced:
+/// Every cause of ONE occurrence produces the same panic text, so what separates them
+/// is everything around it, read in two steps. **The stderr line says which HALF
+/// broke.** `wolf-gnome: clipboard read failed:` appears whenever the copy half wrote
+/// nothing at all, because an empty clipboard makes `read_text_async` resolve `Err`, not
+/// `Ok(None)`, and `shell::paste_clipboard` prints it rather than swallowing it. Its
+/// ABSENCE means the text reached the clipboard and the paste side dropped it. That the
+/// diagnostic exists at all is the "never swallow the `Err`" rule paying for itself.
 ///
-/// | revert | smoke | fast suite | app stderr |
-/// | --- | --- | --- | --- |
-/// | **A** delete `clipboard.set_text(text)` in `shell::copy_selection` | red | green | `wolf-gnome: clipboard read failed: No compatible transfer format found` |
-/// | **B** delete `core.paste(..)` in the async read callback | red | green | nothing extra |
-/// | **C** restore `Command::Copy => UiAction::Deferred(..)` | red | **red** at `command_action::ui_action_table` and `dispatched_commands_are_the_expected_set` | the same `clipboard read failed:` line |
-/// | **D** set `win.copy`'s `status` back to `Reserved` | red | **red** at `actions::action_for_key_table`, `bound_set_is_exactly_this_unit` and `menu_never_lists_a_reserved_action` | the same `clipboard read failed:` line |
-///
-/// Read them in two steps. **The stderr line says which HALF broke.** It appears
-/// whenever the copy half wrote nothing at all — A, C and D — because an empty
-/// clipboard makes `read_text_async` resolve `Err`, not `Ok(None)`, and
-/// `shell::paste_clipboard` prints it rather than swallowing it. Its ABSENCE is
-/// therefore B's signature, and B alone: the text reached the clipboard and the
-/// paste side dropped it. That the diagnostic exists at all is the "never swallow
-/// the `Err`" rule paying for itself.
-///
-/// **Then the fast suite says which of A, C and D.** A leaves it green; C and D
-/// redden it, at different tests, because each is a revert of a rule the fast suite
-/// pins directly. C and D produce identical stderr, so the reddened test names are
-/// the whole of what tells them apart.
+/// **Then the fast suite says which part of the copy half.** Green means
+/// `shell::copy_selection` wrote nothing to the clipboard. Red at
+/// `command_action::ui_action_table` means Copy is no longer an immediate UI action, and
+/// red at `actions::action_for_key_table` means `win.copy` is no longer bound. The two
+/// routing causes produce identical stderr, so the reddened test names are the whole of
+/// what tells them apart.
 ///
 /// One natural guess is wrong and is worth stating, because it would send a reader
-/// looking for a line that never comes: **C prints no `command Copy not dispatched:`
-/// line.** That line is emitted by `dispatch_command` alone, which is the drain and
+/// looking for a line that never comes: **a Copy that is not routed prints no
+/// `command Copy not dispatched:` line.** That line is emitted by `dispatch_command` alone, which is the drain and
 /// palette path. A chord takes `install_chord_controller` → `action_is_enabled`,
 /// which answers false for an action `install_actions` skipped, and returns
 /// `Propagation::Proceed` — forwarding the key and printing nothing.
 ///
-/// C and D do both end with the chord reaching Neovim as `<C-c>`, which is the
+/// Both routing causes end with the chord reaching Neovim as `<C-c>`, which is the
 /// accelerator invariant holding rather than failing: a broken build here is one
 /// where Ctrl+Shift+C interrupts rather than copies, never one where a Neovim key
 /// became unreachable.
@@ -2525,7 +2493,7 @@ fn copy_and_paste_round_trip_through_the_clipboard_under_cage() {
          could have been copied. Check that keys are reaching Neovim at all (the keyboard-only \
          smokes first), not the clipboard code.\n\
          ONE occurrence is the FEATURE failure, and it has four candidate causes this message \
-         cannot name on its own. The doc comment's MEASURED table separates them in two steps. \
+         cannot name on its own. The doc comment separates them in two steps. \
          FIRST, look on the app's stderr for `wolf-gnome: clipboard read failed:`. It appears \
          whenever the COPY half wrote nothing — an empty clipboard makes `read_text_async` resolve \
          Err, not Ok(None) — so its ABSENCE means the copy worked and the paste side dropped it: \
@@ -2580,19 +2548,14 @@ fn copy_and_paste_round_trip_through_the_clipboard_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a — no revert of its own. GREEN under row 4's revert, which is the designed behaviour: the scenario exits 0 whether or not the chord did anything, so the run got as far as assertion 4. |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none; do not invent one | n/a — no revert of its own. GREEN under row 4's revert; that run's panic message names the retained capture at `/run/user/1000/wolf_gnome_navback_smoke.png`. |
-/// | 3 | `$BEFORE` names [`NAVBACK_FILE_SECOND`] | **precondition, not a discriminator** — it proves the second `:e` took effect, so a failure of assertion 4 can be attributed to the navigation rather than to a keystroke that never landed | none | n/a — no revert of its own. GREEN under row 4's revert, and load-bearing there: assertion 4's message could say "the pane really was on `nbyankee.md` going in" only because this row had already passed. |
-/// | 4 | `$AFTER` names [`NAVBACK_FILE_FIRST`] | **the discriminator** | replace `shell::perform`'s `UiAction::HistoryBack` arm body with `{}`. The chord still resolves and the action still activates, but nothing navigates, so `bufname('%')` still reads `nbyankee.md`. Isolated: every headless test stays green. | RED, in 6.57 s, with that arm body replaced by `{}`: `after Alt+Left Neovim reported its current buffer as "nbyankee.md", not "nbxray.md". Assertion 3 passed, so the pane really was on "nbyankee.md" going in — the navigation is what did not happen.` — `left: "nbyankee.md"`, `right: "nbxray.md"`; `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 6.57s`. The isolation is measured rather than reasoned: `cargo test -p wolf-gnome --lib` under the SAME revert reported `test result: ok. 172 passed; 0 failed`, so this smoke is the only test in the tree that discriminates that arm. |
-/// | 5 | OCR contains [`NAVBACK_OCR_PRESENT`] | **aimed at a real property, but UNDISCRIMINATED by any executed revert** — it says the pane really REPAINTED the file it moved to, which the readback alone cannot show. The shape it would uniquely catch is a Neovim that moved while the GTK side never redrew, and that shape leaves assertion 4 GREEN. No revert producing it has been run, and none is invented here to manufacture one. | the same revert | NOT EVALUATED in the recorded red run: under row 4's revert the harness aborted at assertion 4, which is evaluated first and reddens under the same cause. Recorded as measured rather than dressed up as a red run of its own. What it independently discriminates — a Neovim that moved while the GTK side never redrew — leaves assertion 4 green, and no revert producing that shape has been run. |
-/// | 6 | OCR lacks [`NAVBACK_OCR_ABSENT`] | **discriminator with NO isolated red run** | the same `UiAction::HistoryBack` revert, which never reaches this assertion: the run aborts at assertion 4, ahead of BOTH OCR assertions, so neither 5 nor 6 has a red run of its own. Nor could anything redden this one alone — with a single pane two headings cannot both be on screen, so it is only ever reached once an earlier assertion has already failed. Its contribution is naming WHICH file is showing, not detecting that the wrong one is: the same shape as the bare-Enter buffer-picker smoke's must-not-contain assertion. | n/a, by design — recorded rather than invented. It was not evaluated in the recorded red run either: that run ended at assertion 4, ahead of both OCR assertions. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | `$BEFORE` names [`NAVBACK_FILE_SECOND`] | **precondition, not a discriminator** — it proves the second `:e` took effect, so a failure of assertion 4 can be attributed to the navigation rather than to a keystroke that never landed |
+/// | 4 | `$AFTER` names [`NAVBACK_FILE_FIRST`] | **the discriminator** |
+/// | 5 | OCR contains [`NAVBACK_OCR_PRESENT`] | **aimed at a real property, with NO isolated red run** — it says the pane really REPAINTED the file it moved to, which the readback alone cannot show. The shape it would uniquely catch is a Neovim that moved while the GTK side never redrew, and that shape leaves assertion 4 GREEN. |
+/// | 6 | OCR lacks [`NAVBACK_OCR_ABSENT`] | **discriminator with NO isolated red run** |
 #[test]
 fn alt_left_navigates_back_to_the_previous_file_under_cage() {
     const SMOKE: &str = "alt_left_navigates_back_to_the_previous_file_under_cage";
@@ -2716,7 +2679,7 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
     );
 
     // Assertion 6 (discriminator, no isolated red run): it names which file shows and is reached only
-    // after an earlier failure; under the recorded revert, assertion 4 aborts first.
+    // after an earlier failure; a navigation that does not happen aborts at assertion 4 first.
     assert!(
         !ocr_text.contains(NAVBACK_OCR_ABSENT),
         "{SMOKE}: OCR unexpectedly contained {NAVBACK_OCR_ABSENT:?} — the heading of \
@@ -3379,18 +3342,13 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column carries an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | the fixture on disk lacks [`SAVE_SENTINEL`] before the launch | precondition — the evidence is not pre-satisfied by the fixture | none | n/a |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | green under row 3's revert, as predicted: the scenario exits 0 whether or not anything saved, so the red arrives at row 3 |
-/// | 2 | `$BEFORE` names [`SAVE_FIXTURE_FILE`] | precondition — the `:e` took effect, so a failure of row 3 is the chord's | none | green under row 3's revert |
-/// | 3 | the fixture on disk CONTAINS [`SAVE_SENTINEL`] | **the discriminator** | replace `shell::perform`'s `UiAction::SaveBuffer` arm body with `{}`. The chord still resolves and the action still activates; nothing writes; the file still holds only its heading. | red: `after Ctrl+Shift+S the file …/svromeo.md does not contain "zzsavedelta", so the buffer was never written`, with `File contents were "# SVFIXTUREHEAD\n"` — the heading alone. NOT isolated: [`the_save_dialog_writes_a_named_file_under_cage`] reddens with it, since that smoke reaches the dialog through this same arm, and the run reads `test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 68 filtered out; finished in 13.69s`. The pair reddening together says the ARM was lost; this one alone would say the `Write` branch was |
-/// | 4 | the saved file still contains [`SAVE_FIXTURE_HEADING`] | corroboration — the file was written FROM THE BUFFER rather than replaced by something carrying only the sentinel | none | not reached under row 3's revert, which fires first. Green on every passing run, and its `File contents were` dump in row 3's red is what shows the heading surviving |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the fixture on disk lacks [`SAVE_SENTINEL`] before the launch | precondition — the evidence is not pre-satisfied by the fixture |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | `$BEFORE` names [`SAVE_FIXTURE_FILE`] | precondition — the `:e` took effect, so a failure of row 3 is the chord's |
+/// | 3 | the fixture on disk CONTAINS [`SAVE_SENTINEL`] | **the discriminator** |
+/// | 4 | the saved file still contains [`SAVE_FIXTURE_HEADING`] | corroboration — the file was written FROM THE BUFFER rather than replaced by something carrying only the sentinel |
 #[test]
 fn ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage() {
     const SMOKE: &str = "ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage";
@@ -3760,13 +3718,13 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | [`SAVE_AS_GDK_DEBUG`] is `"no-portals"` | tripwire on a PIN — no falsifier in `src/` by construction, the `the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes` shape | edit the const | n/a |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | green under row 3's revert: the scenario exits 0 whether or not a dialog ever opened |
-/// | 2 | the `:enew` buffer's `bufname('%')` is EMPTY | precondition, and the sharpest one — a NAMED buffer is answered `Write`, so the dialog would never open and rows 3 and 4 would be about a route that was never taken | none | green under row 3's revert, which is what makes that red attributable to the dialog rather than to the buffer having a name |
-/// | 3 | `<cwd>/`[`SAVEAS_TYPED_NAME`] exists and contains [`SAVEAS_SENTINEL`] | **the discriminator** | replace the `SavePress::Choose` branch of `shell::perform`'s `UiAction::SaveBuffer` arm with `{}`. No dialog opens, the typed name lands in the Neovim buffer instead, and no file appears. | red: `the save dialog did not produce …/svmike.md: No such file or directory (os error 2)`. ISOLATED: [`ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage`] stays green under it, because that smoke takes the `Write` branch — the two branches of one arm, told apart — and the run reads `test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 68 filtered out; finished in 13.68s` |
-/// | 4 | no file under [`SAVEAS_PROPOSED_NAME`] carries the sentinel | corroborating negative — the buffer did not ALSO reach disk under the name nobody typed. It is NOT what tells the select-all from an unedited entry; see [`SAVEAS_PROPOSED_NAME`] for why that case is vacuous here and row 3 for what does measure it | none of its own; it is reached only when row 3 passes | not reached under row 3's revert. Green on every passing run |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | [`SAVE_AS_GDK_DEBUG`] is `"no-portals"` | tripwire on a PIN — no falsifier in `src/` by construction, the `the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes` shape |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | the `:enew` buffer's `bufname('%')` is EMPTY | precondition, and the sharpest one — a NAMED buffer is answered `Write`, so the dialog would never open and rows 3 and 4 would be about a route that was never taken |
+/// | 3 | `<cwd>/`[`SAVEAS_TYPED_NAME`] exists and contains [`SAVEAS_SENTINEL`] | **the discriminator** |
+/// | 4 | no file under [`SAVEAS_PROPOSED_NAME`] carries the sentinel | corroborating negative — the buffer did not ALSO reach disk under the name nobody typed. It is NOT what tells the select-all from an unedited entry; see [`SAVEAS_PROPOSED_NAME`] for why that case is vacuous here and row 3 for what does measure it |
 #[test]
 fn the_save_dialog_writes_a_named_file_under_cage() {
     const SMOKE: &str = "the_save_dialog_writes_a_named_file_under_cage";

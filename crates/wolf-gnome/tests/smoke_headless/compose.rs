@@ -242,16 +242,13 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator
-/// this smoke does not have.
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | the fixture on disk carries none of [`COMPOSE_EXPECTED`]'s characters, and neither does its NAME | precondition — the evidence is not pre-satisfied by the fixture | none | n/a |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | RED under revert (b), and this is where that revert lands: `exit status: 24`, the `bufname('%')` readback never appearing at all |
-/// | 2 | `$BEFORE` names [`COMPOSE_FIXTURE_FILE`] | precondition — the `:e` took effect and ordinary keys were reaching Neovim | none | GREEN under revert (a), which is what makes (a)'s reading attributable to the input method rather than to a lost keystroke |
-/// | 3 | the readback line contains NO ASCII character | corroboration — any ASCII means at least one member of a sequence reached Neovim UNCOMPOSED, which tells a partly-working compose table from a wholly-broken one. It runs AHEAD of the equality, and that ordering is what makes it a check at all: behind the equality it could only ever inspect a line already proven equal to a wholly non-ASCII constant | (a) short-circuit the offer in `wire_keys`' press handler (`let filtered = false;` in place of the `current_event().is_some_and(…)` call), so every press goes straight to `Translate`: `gdk_key` answers None for `dead_acute` and `Multi_key`, so only the five ordinary letters survive and the line reads [`COMPOSE_UNCOMPOSED_READING`] | (a) RED HERE, in 5.32 s: `the composed line "eaess" contains an ASCII character, so at least one member of a compose sequence reached Neovim UNCOMPOSED — a base letter arriving as itself instead of the sequence's result`, with assertions 1 and 2 green. `"eaess"` is wholly ASCII, so revert (a) never reaches the equality below — this row is where the "was the key ever OFFERED" diagnosis is made |
-/// | 4 | the readback line EQUALS [`COMPOSE_EXPECTED`] | **the discriminator** — the readings assertion 3 cannot see: an EMPTY line, a doubled one, a reordered one | (b) replace the `connect_commit` handler's send loop with `{}`. (c) drop every non-ASCII character in `commit_keys` (`c.is_ascii() && !c.is_control()`), which leaves ordinary typing untouched and sends the composed characters nowhere | (c) RED HERE in isolation, in 5.32 s: `the composed line is "", not "éæß"`, `left: ""` against `right: "éæß"`, with assertions 1, 2 and 3 all green — an empty line carries no ASCII either, which is exactly why this row is not redundant with the one above. (b) RED one assertion EARLIER, at assertion 1, in 23.05 s: measurement 3 made visible, since a commit handler that sends nothing breaks ALL typing, the `:e` and the `writefile` command lines included, so no readback is ever written. Sending each committed event TWICE reads the same way — `exit status: 24` in 23.00 s — so the DOUBLED reading this row's message names is caught by assertion 1 rather than here, and no revert produces it in isolation |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the fixture on disk carries none of [`COMPOSE_EXPECTED`]'s characters, and neither does its NAME | precondition — the evidence is not pre-satisfied by the fixture |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | `$BEFORE` names [`COMPOSE_FIXTURE_FILE`] | precondition — the `:e` took effect and ordinary keys were reaching Neovim |
+/// | 3 | the readback line contains NO ASCII character | corroboration — any ASCII means at least one member of a sequence reached Neovim UNCOMPOSED, which tells a partly-working compose table from a wholly-broken one. It runs AHEAD of the equality, and that ordering is what makes it a check at all: behind the equality it could only ever inspect a line already proven equal to a wholly non-ASCII constant |
+/// | 4 | the readback line EQUALS [`COMPOSE_EXPECTED`] | **the discriminator** — the readings assertion 3 cannot see: an EMPTY line, a doubled one, a reordered one |
 ///
 /// Equality rather than `contains` in assertion 4 is load-bearing: it is what makes
 /// a doubled commit and a reordered one visible, which a containment check would
@@ -678,17 +675,14 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator
-/// this smoke does not have.
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | GREEN in three runs: two on the shipped glue (10.07 s and 9.42 s wall) and one under revert (a), which also reached `exit 0` and reddened row 6 alone. No code from the 11 / 24-28 vocabulary was taken in any of them. |
-/// | 2 | `$BUFNAME_OUT` names [`IMCHORD_FIXTURE_FILE`] | precondition — the `:e` took effect and ordinary keys were reaching Neovim | none | GREEN in all three: `imchordkilo.md`, on the shipped glue and under revert (a) alike. |
-/// | 3 | `$WINS_START` is [`IMCHORD_WINDOWS_ONE`] | precondition — the launch has ONE pane, so assertion 4 reads a change | none | GREEN in all three: `1`. |
-/// | 4 | `$WINS_SPLIT` is [`IMCHORD_WINDOWS_SPLIT`] | **the control arm** — not a discriminator of anything, and the thing that makes assertion 6 evidence | none | GREEN in all three: `2`, revert (a) included. The chord DOES split this window, in this launch, seconds before the subject arm drives the identical keys. |
-/// | 5 | `$WINS_ONE` is [`IMCHORD_WINDOWS_ONE`] | precondition — the subject arm starts from the layout the control arm started from | none | GREEN in all three: `1`. |
-/// | 6 | `$WINS_AFTER` is [`IMCHORD_WINDOWS_ONE`] | **the discriminator** | (a) short-circuit the offer in `window::wire_keys`' press handler (`let filtered = false;` in place of the `current_event().is_some_and(…)` call), so every press goes straight to `Translate`. PREDICTED: red HERE reading `2`, with assertions 1–5 green — `gdk_key` translates `Ctrl+w` and `v` perfectly well, and drops only the `dead_acute` it has no Unicode value for, so every readback still appears. (b) `im_ui::key_route`'s `Some(true) => Consumed` arm answering `Translate`, so a press the input method claimed is ALSO translated. PREDICTED: red EARLIER, at assertion 2 or as `exit status: 24` — that edit doubles every ordinary keystroke, so the typed `:e` line arrives as `::ee …` and no readback is written | GREEN on the shipped glue, reading `1`: **the claim reproduces.** With a `dead_acute` pending, the same `<C-w>v` that had just taken the window to two panes left it at one. Revert (a) was taken and went RED exactly where it was predicted to, in 10.07 s, with the message "after `dead_acute` and then the SAME `<C-w>v` the control arm split with, `winnr('$')` was 2, not 1." — `$WINS_AFTER` holding `2` while rows 1-5 stayed green (`imchordkilo.md`, `1`, `2`, `1`). So the offer to the input method, and nothing else in the press path, is what withholds the chord. Restored by sha256 and green again at `1` in 9.42 s. Revert (b) NOT run: (a) is isolated to this row, which is what (b) was there to fall back to. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | `$BUFNAME_OUT` names [`IMCHORD_FIXTURE_FILE`] | precondition — the `:e` took effect and ordinary keys were reaching Neovim |
+/// | 3 | `$WINS_START` is [`IMCHORD_WINDOWS_ONE`] | precondition — the launch has ONE pane, so assertion 4 reads a change |
+/// | 4 | `$WINS_SPLIT` is [`IMCHORD_WINDOWS_SPLIT`] | **the control arm** — not a discriminator of anything, and the thing that makes assertion 6 evidence |
+/// | 5 | `$WINS_ONE` is [`IMCHORD_WINDOWS_ONE`] | precondition — the subject arm starts from the layout the control arm started from |
+/// | 6 | `$WINS_AFTER` is [`IMCHORD_WINDOWS_ONE`] | **the discriminator** |
 ///
 /// ## What will change this smoke, and it is not a regression
 ///

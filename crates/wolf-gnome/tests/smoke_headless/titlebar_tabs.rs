@@ -53,7 +53,7 @@ const HT_OCR_PROJECT: &str = TEMP_CWD_BASENAME;
 /// `0.0` is the value the in-header stylesheet is designed to hold: the tab bar's tab box and
 /// its `box.box` lose their vertical padding, so the bar is a tab's own 34 px and the header
 /// pads it to its natural 47. The header's height at one and at two tabs, measured under `cage`
-/// with a temporary tick callback as [`OVERLAY_ORIGIN_X_EXPECTED`] records, confirms it.
+/// through the app's geometry log (`wolf_gnome::window::GEOMETRY_LOG_ENV`), confirms it.
 const TABS_HEADER_GROWTH_PX: f64 = 0.0;
 
 /// The column the shade row is scanned down: inside the header bar's 7 px start padding and
@@ -348,14 +348,14 @@ fn ht_assert_default_style(smoke: &str, cwd: &Path) {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the shared config has no key; S1's header spans and the grid share one colour, which is not [`ADW_DARK_HEADERBAR_BG`] | none | n/a |
-/// | B1 | S1's header band holds `project`; P1 passes `assert_probe_cell_and_pane_origin`; S1's shade row is `OVERLAY_ORIGIN_Y_EXPECTED − TB_HEADER_SHADE_PX` | C4a: `TabBarSlot`'s apply always takes the `InHeader` arm | S1's header lacks `project` |
-/// | B2 | S2's header band holds `project` and [`HT_OCR_DIR`]; D1's rows equal D0's; P2 passes the probe assertion against the one-tab origin moved by S2's shade row minus S1's; P3 is P2 moved by the click's cells | C4b: do not connect the `n-pages` notify | S2's header lacks `project`, or D1 is a row short |
-/// | B3 | S2's shade row is S1's plus [`TABS_HEADER_GROWTH_PX`] | C4c: skip installing the in-header stylesheet | S2's shade row about 13 px below S1's |
-/// | B4 | in S2, the band inside the first tab's entry is at least [`TB_MIN_EXACT_SHARE`] the grid's colour | C4d: in `TitlebarStyle::install`, delete `tab_bar.add_css_class(&class)` | the band reads [`ADW_DARK_HEADERBAR_BG`] |
-/// | B5 | S3's header band holds `project`; S3's shade row is S1's; readback A is P1's cell | C4e: the `BelowHeader` arm returns without moving the bar once it is in the header | S3's header lacks `project` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the shared config has no key; S1's header spans and the grid share one colour, which is not [`ADW_DARK_HEADERBAR_BG`] |
+/// | B1 | S1's header band holds `project`; P1 passes `assert_probe_cell_and_pane_origin`; S1's shade row is `OVERLAY_ORIGIN_Y_EXPECTED − TB_HEADER_SHADE_PX` |
+/// | B2 | S2's header band holds `project` and [`HT_OCR_DIR`]; D1's rows equal D0's; P2 passes the probe assertion against the one-tab origin moved by S2's shade row minus S1's; P3 is P2 moved by the click's cells |
+/// | B3 | S2's shade row is S1's plus [`TABS_HEADER_GROWTH_PX`] |
+/// | B4 | in S2, the band inside the first tab's entry is at least [`TB_MIN_EXACT_SHARE`] the grid's colour |
+/// | B5 | S3's header band holds `project`; S3's shade row is S1's; readback A is P1's cell |
 #[test]
 fn tabs_join_the_header_bar_from_the_second_tab_under_cage() {
     const SMOKE: &str = "tabs_join_the_header_bar_from_the_second_tab_under_cage";
@@ -655,9 +655,9 @@ fn tabs_join_the_header_bar_from_the_second_tab_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | B6 | N's header band holds [`HT_OCR_DIR`] and lacks `project`; the row band holds both; D1 has fewer rows than D0 | C5a: in `tab_bar_placement`, the `Native` arm answers as `Tabs` does | N's header holds `project` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | B6 | N's header band holds [`HT_OCR_DIR`] and lacks `project`; the row band holds both; D1 has fewer rows than D0 |
 #[test]
 fn native_keeps_the_tab_bar_row_under_cage() {
     const SMOKE: &str = "native_keeps_the_tab_bar_row_under_cage";
@@ -731,10 +731,10 @@ fn native_keeps_the_tab_bar_row_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | B7 | each file keeps [`SMOKE_FONT_FAMILY`] | C6a: `#[serde(rename = "classic")]` on `GtkTitlebarStyle::Native` | the `native` pin's font family is `iA Writer Mono S` |
-/// | B8 | each file parses to its style, the shared one to the default | C6b: `DEFAULT_GTK_TITLEBAR_STYLE` → `GtkTitlebarStyle::Native` | the shared seeded config parses to `Native` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | B7 | each file keeps [`SMOKE_FONT_FAMILY`] |
+/// | B8 | each file parses to its style, the shared one to the default |
 #[test]
 fn titlebar_pins_parse_to_their_styles() {
     const GUARD: &str = "titlebar_pins_parse_to_their_styles";

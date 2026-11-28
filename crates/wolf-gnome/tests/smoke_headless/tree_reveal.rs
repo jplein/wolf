@@ -468,16 +468,14 @@ fn top_of_tree_reading(text: &str) -> String {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit to `tree_view.rs` | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the scenario reached each capture | none | n/a |
-/// | A | capture A reads [`ABOVE_TERMS`] and [`CURRENT_TERM`] | `reveal` calls `scroll_to` at once (C1); the tick scrolls on its first frame (C3) | A |
-/// | B | capture B reads them and [`TRIGGER_TERM`] | `reveal_target` ignores `rebuilt` (C2) | B |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the scenario reached each capture |
+/// | A | capture A reads [`ABOVE_TERMS`] and [`CURRENT_TERM`] |
+/// | B | capture B reads them and [`TRIGGER_TERM`] |
 ///
 /// Nothing here observes the `map` re-arm, because the launch reveal runs with the list mapped:
 /// see `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`.
-///
-/// At the base commit leg A is red: that is the reproduction.
 #[test]
 fn restored_editor_reveal_draws_the_rows_above_the_current_file_under_cage() {
     const SMOKE: &str = "restored_editor_reveal_draws_the_rows_above_the_current_file_under_cage";

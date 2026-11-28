@@ -281,14 +281,13 @@ fn assert_close_tab_query_selects_close_tab(smoke: &str, project: &str) {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1 | none | 180, 181 or 182 |
-/// | G3 | leg A: two Neovims, the readback names [`CT_FILE_B`], tab 2's messages hold E37 | G3a: drop the selection in `on_close_page`'s ask | 184, the readback names [`CT_FILE_A`] |
-/// | G3 | as above | G3b: in `on_close_page`, close a page that is not selected without calling `close_page_now` | 183, one Neovim |
-/// | G1 | leg B: two Neovims, the readback names [`CT_FILE_B`], a fresh E37 | G1a: `AppShell::close_tab` confirms the selected tab before `TabsHandle::close` | 186, one Neovim |
-/// | G2 | leg C: one Neovim, the app alive, the readback names [`CT_FILE_A`] | G2a: `drain_and_dispatch_commands` no longer confirms a drained `CloseTab` | 188, the one-Neovim wait |
-/// | G4 | leg D: the app exits 0 within the wait | G4a: `tabs_ui::close_outcome` answers `CloseWindow` only for `live_pages == 0` | 189, the app stays alive |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: two Neovims at launch, tab 2 modified, keys reach tab 1 |
+/// | G3 | leg A: two Neovims, the readback names [`CT_FILE_B`], tab 2's messages hold E37 |
+/// | G1 | leg B: two Neovims, the readback names [`CT_FILE_B`], a fresh E37 |
+/// | G2 | leg C: one Neovim, the app alive, the readback names [`CT_FILE_A`] |
+/// | G4 | leg D: the app exits 0 within the wait |
 #[test]
 fn close_tab_asks_the_tabs_neovim_under_cage() {
     const SMOKE: &str = "close_tab_asks_the_tabs_neovim_under_cage";
@@ -399,10 +398,10 @@ fn close_tab_asks_the_tabs_neovim_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: one Neovim at launch, the tab modified, its `wolf_close_tab` answering a string | none | 220 or 221 |
-/// | CW22 | the app exits 0 within the wait | CW22a: delete the `confirm_close()` statement in `on_close_page`'s `CloseWindow` arm | 222, the app stays alive |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: one Neovim at launch, the tab modified, its `wolf_close_tab` answering a string |
+/// | CW22 | the app exits 0 within the wait |
 #[test]
 fn close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage() {
     const SMOKE: &str = "close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage";

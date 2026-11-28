@@ -686,20 +686,6 @@ fn assert_band_changed(
 /// 7. Capture 4 holds both result words: `All` is on, and the panel starts case-insensitive.
 /// 8. Capture 5 holds [`ST_OCR_CASE_LOWER`], lacks [`ST_OCR_CASE_UPPER`] and lacks
 ///    [`ST_OCR_STALE`]: the Enter re-ran the unchanged query with the case toggle on.
-///
-/// ## Falsifiers
-///
-/// Every edit is in `crates/wolf-gnome/src/search_panel.rs`.
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C6a | append the toggle row after the status label | 2: the click lands on the status line |
-/// | C6b | prepend the toggle row above the entry | 2: the click lands in the field, which changes nothing in the band |
-/// | C6c | toggle row `halign(gtk::Align::End)` | 2: the click lands left of both toggles |
-/// | C6d | `search_options_for` sets `case_sensitive: false` | 8 |
-/// | C6e | build the case toggle with `.active(true)` | 7 |
-/// | C20a | delete `toggle_row.append(&all_toggle)` | 4: the click lands right of the row |
-/// | C20b | append `all_toggle` before `regex_toggle` | 7: the click at `st_all_x` turns `.*` off, `All` stays off, and no `.txt` is found |
 #[test]
 fn case_toggle_sits_under_the_field_and_narrows_the_match_under_cage() {
     const SMOKE: &str = "case_toggle_sits_under_the_field_and_narrows_the_match_under_cage";
@@ -893,19 +879,6 @@ fn case_toggle_sits_under_the_field_and_narrows_the_match_under_cage() {
 /// Capture 1 still holds the result word because a toggle leaves the rows alone; only the status
 /// line says they no longer describe the toggles. Capture 2's no-matches line is what tells a
 /// literal re-run from the Enter opening the selected row, which would leave the row drawn.
-///
-/// ## Falsifiers
-///
-/// Every edit is in `crates/wolf-gnome/src/search_panel.rs`.
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C7a | build the regex toggle with `.active(false)` | capture 0 |
-/// | C7b | `search_options_for` sets `use_regex: true` | capture 2 |
-/// | C7c | `enter_action`'s rule 2 compares the query alone | capture 2: Enter opens a row instead |
-/// | C7d | delete `search_status`'s stale arm | capture 1 |
-/// | C7e | delete both `connect_toggled` handlers | capture 1 |
-/// | C22a | `PanelInner::toggles` sets `all_files: SearchToggles::INITIAL.all_files` | capture 0 |
 #[test]
 fn regex_toggle_switches_between_pattern_and_literal_under_cage() {
     const SMOKE: &str = "regex_toggle_switches_between_pattern_and_literal_under_cage";
@@ -994,7 +967,7 @@ fn regex_toggle_switches_between_pattern_and_literal_under_cage() {
 ///
 /// Step 0 turns `All` on, because the fixture is a `.txt` and the panel opens Markdown-only, and
 /// presses Ctrl+Shift+F again before the query. A toggle that takes focus on click then fails
-/// capture 1, where C8b expects it, not capture 0.
+/// capture 1, not capture 0.
 ///
 /// ## What each capture reads
 ///
@@ -1005,17 +978,6 @@ fn regex_toggle_switches_between_pattern_and_literal_under_cage() {
 ///
 /// The click in step 1 comes with the field focused, so the Enter after it reaches the field only
 /// if the toggle did not take focus on click.
-///
-/// ## Falsifiers
-///
-/// Every edit is in `crates/wolf-gnome/src/search_panel.rs`.
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C8a | move `search_status`'s error arm below its `total_matches == 0` arm | capture 0 |
-/// | C8b | delete `.focus_on_click(false)` from `search_toggle` | capture 1: Enter flips the focused toggle back |
-/// | C8c | `enter_action`'s rule 2 compares the query alone | capture 1: Enter does nothing over no rows |
-/// | C23a | `PanelInner::toggles` sets `all_files: SearchToggles::INITIAL.all_files` | capture 1 |
 #[test]
 fn invalid_regex_fails_in_the_status_line_until_regex_is_off_under_cage() {
     const SMOKE: &str = "invalid_regex_fails_in_the_status_line_until_regex_is_off_under_cage";
@@ -1107,17 +1069,6 @@ fn invalid_regex_fails_in_the_status_line_until_regex_is_off_under_cage() {
 /// Markdown word in it is what tells a search that ran from one that did not. Capture 1 shows a
 /// flip running nothing and only turning the status line stale; capture 2 shows Enter re-running
 /// over every file.
-///
-/// ## Falsifiers
-///
-/// Every edit is in `crates/wolf-gnome/src/search_panel.rs`.
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C21a | `search_options_for` sets `all_files: true` | capture 0 holds [`ST_OCR_ALL_TXT`] |
-/// | C21b | `search_options_for` sets `all_files: false` | capture 2 lacks [`ST_OCR_ALL_TXT`] |
-/// | C21c | the `connect_toggled` loop runs over `[&case_toggle, &regex_toggle]` only | capture 1 lacks [`ST_OCR_STALE`] |
-/// | C21d | build the `All` toggle with `.active(true)` | capture 0 holds [`ST_OCR_ALL_TXT`] |
 #[test]
 fn all_files_toggle_widens_a_markdown_only_search_under_cage() {
     const SMOKE: &str = "all_files_toggle_widens_a_markdown_only_search_under_cage";
@@ -1313,15 +1264,12 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | E19a | the band holds [`ST_OCR_CASE_LOWER`] | `window::build` passes `run: false` | the lower word is missing |
-/// | E19c | the same | `restore` leaves the All toggle unset | the lower word is missing |
-/// | E19d | the same | `apply_selected_tab` shows no page | the lower word is missing |
-/// | E19b | the band lacks [`ST_OCR_CASE_UPPER`] | `restore` leaves the case toggle unset | the upper word is present |
-/// | E19e | M's sidebar is the planted one | `restore` leaves the regex toggle unset | M: regex `Some(true)` |
-/// | E19f | the same | `restore` sets no field text | M: query `None` |
-/// | E19g | Q's sidebar is the planted one with the query [`ST_RESTORE_REPLACEMENT`] | `refresh_subtree` records no sidebar | Q: query [`ST_CASE_QUERY`] |
+/// | ID | assertion |
+/// | --- | --- |
+/// | E19a, E19c, E19d | the band holds [`ST_OCR_CASE_LOWER`] |
+/// | E19b | the band lacks [`ST_OCR_CASE_UPPER`] |
+/// | E19e, E19f | M's sidebar is the planted one |
+/// | E19g | Q's sidebar is the planted one with the query [`ST_RESTORE_REPLACEMENT`] |
 ///
 /// The regex toggle reaches no OCR, since the query is a literal either way, so M is what says
 /// it was restored.

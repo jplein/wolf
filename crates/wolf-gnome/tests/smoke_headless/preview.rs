@@ -1191,28 +1191,22 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-/// Rows marked unmeasured have not been run against a captured red.
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | both captures present | precondition — `grim` produced two images | none; do not invent one | n/a |
-/// | 3 | the command MRU holds both [`PREVIEW_MRU_KEYS`] | precondition — both palette rows were ACTIVATED (`record` runs before the dispatch) | none; the `record` call is `command_palette_chord_runs_the_selected_command_under_cage`'s discriminator | n/a |
-/// | 4 | capture A carries [`PREVIEW_OCR_OTHER`] | precondition — the window is drawing, and the preview took over exactly ONE of the two panes | none; do not invent one | n/a |
-/// | 5 | readback A is `{Preview: <source>, <other>}` | **discriminator** — Neovim really bound a preview scratch, of the right source, in one of two windows | restore the stub `perform` arm that classified `UiAction::OpenPreview` as unhandled. NOT isolated: assertion 7 fails under it as well, and goes unevaluated only because this one aborts first. Assertion 6 does NOT fail under it — measured twice, independently: a preview that never opens leaves the source's raw Markdown on screen, so [`PREVIEW_OCR_BODY`] is satisfied by the editor grid rather than by WebKit. That is why this assertion is ordered ahead of the two OCR ones: it states the same fact WITHOUT pixels. | RED, and it aborted FIRST, which is what the reordering exists for: `after the Preview leg the captive Neovim's windows hold ["pvoth.md", "pvsrc.md"], not ["Preview: pvsrc.md", "pvoth.md"]`, with `left: ["pvoth.md", "pvsrc.md"]` against `right: ["Preview: pvsrc.md", "pvoth.md"]`. Assertions 3 and 4 stayed green and 6 onward went unevaluated; the app printed `wolf-gnome: ui action not performed: markdown preview is not wired` once per leg. Assertion 6 was then checked directly, by OCRing the retained capture A: it CONTAINS `zzbodyoscar` and lacks `preview`, so 6 would have passed under this revert and 7 is the one that would have reported next. |
-/// | 6 | capture A carries [`PREVIEW_OCR_BODY`] | **discriminator** — the web view rendered the document | delete the `self.load_preview_document(id, &html);` call in `PaneInner::refresh_previews`, leaving the `loaded.set(..)` beneath it so nothing re-arms. The pane still becomes a preview and still gets a view; the view is simply never given a document. | RED, isolated: `capture A did not contain "zzbodyoscar" — the rendered heading of pvsrc.md`. Assertions 3, 4 and 5 stayed green, so the preview really was bound and only the DOCUMENT was missing; the OCR dump beside the failure still carries the `preview:` statusbar line, which is assertion 7 passing over an empty view. |
-/// | 7 | capture A carries [`PREVIEW_OCR_STATUS`] | **discriminator** — a preview pane's statusbar comes from `preview_ui::preview_status` | in `PaneInner::refresh_pane_state`'s `Some(info)` arm, use `core.pane_status(j.grid)` for a preview pane. Preview windows are omitted from `win_buffers`, so it answers `[No Name]`. NOT isolated: it empties `abs_path` too, so assertion 8 would also fail — but 7 is evaluated first. | RED: `capture A did not contain "preview", so no pane's statusbar named itself a preview`. Assertions 3 through 6 stayed green — the web view still rendered its document — so this reddened the statusbar alone, and assertion 8 went unevaluated exactly as the revert column predicts. |
-/// | 8 | the frozen save's two panes | **discriminator** — `layout_snapshot` persists the per-pane preview flag, against the SOURCE path | set `preview: false` unconditionally in `pane_view::layout_snapshot`'s `LeafContent`. Reddens this alone. | RED, and isolated as claimed: `the frozen state persisted leaves [(Some("pvoth.md"), Some(false)), (Some("pvsrc.md"), Some(false))], not [(Some("pvoth.md"), Some(false)), (Some("pvsrc.md"), Some(true))]`. Assertions 3 through 7 stayed green, so both panes were right on screen and only the PERSISTED flag was wrong — which is the whole reason this one is read from a frozen file rather than from pixels. |
-/// | 9 | readback B is `{Preview: <source>, <source>}` | **discriminator** — Edit-in-another-pane bound the source into the OTHER pane, over the other file, WITHOUT replacing the preview or splitting | in `AppShell::preview_in_other_pane` and `AppShell::edit_in_other_pane`, pass `0` instead of the resolved target: core then splits, and the readback holds three windows with [`PREVIEW_OTHER_FILE`] still among them. A second revert: point `shell::perform`'s `EditInOtherPane` arm at `AppShell::edit_source`, the in-place command; the source then replaces the preview it was fired from, and the readback loses the preview scratch. | unmeasured |
-/// | 10 | capture B carries [`PREVIEW_OCR_BODY`] | precondition — the preview still shows its document after the Edit leg, so a red assertion 11 is about the body swap and not a blank or lost pane | none; do not invent one | n/a |
-/// | 11 | capture B carries [`PREVIEW_OCR_LIVE`] | **discriminator** — the LIVE EDIT reached the DOM through the JSON body swap | in `pane_view::preview_swap_payload`, encode ONCE (`Ok(serde_json::to_string(body)?)` plus the two replacements). `JSON.parse` is then handed HTML, throws `Unrecognized token '<'` on every keystroke, and the preview keeps showing the document assertion 10 just found. **A SECOND revert reaches this assertion, and the paced burst is what admits it:** neuter the `RenderDecision::Arm` arm of `PaneInner::request_preview_render` so it arms nothing. The marker's characters then coalesce into a fire nobody ever runs, and the page carries at most the leading edge's `o`. The two reverts are distinguishable from the app's stderr — the single-encoding one prints `preview body swap failed` once per keystroke, the trailing-edge one prints nothing at all — and from assertion 12, which stays inside its budget under the first and reads a count with no trailing fire in it under the second. | RED, isolated, and with the predicted stderr: `capture B did not contain "zzlivekilo" — the marker typed into the SOURCE buffer while the preview pane was live`, beside five copies of `wolf-gnome: preview body swap failed: about:blank:1:68: SyntaxError: JSON Parse error: Unrecognized token '<'`. Assertion 10 stayed green, which is the frozen-stale-document half of the signature this row names. The trailing-edge revert: RED, isolated, and with the OTHER half of the signature — the same `capture B did not contain "zzlivekilo"` failure, and `preview body swap failed` printed NOT ONCE anywhere in the run, which is what tells the two reverts apart from stderr alone. Assertion 10 stayed green and the OCR dump beside the failure still carries the rendered heading and the `preview:` statusbar, so the pane was live and only the trailing edge was missing. Measured against the scenario INCLUDING step 9, whose burst lands after both captures and disturbs this leg not at all; the run's summed `prev.render` was 2, the cold open and the marker burst's leading edge with no trailing fire in it. |
-/// | 12 | the summed `prev.render` count in this run's own frame-stats report is at most [`PREVIEW_RENDER_BUDGET`] | **discriminator** — the bursts were COALESCED: the whole scenario paid a handful of blocking `render_preview` calls rather than one per keystroke | make `PaneInner::request_preview_render` call `run_preview_render_pass()` unconditionally, which is the uncoalesced per-wake render. Assertion 11 stays GREEN under it — every keystroke renders, so the marker certainly reaches the DOM — and that is exactly the point: only this row and row 13 can see the coalescing at all. | RED, isolated: `counts 61 blocking "prev.render" calls over all 14 report block(s), above the budget of 20`. Assertions 1 through 11 stayed green under it — assertion 11 included, which is this row's own claim, and the reason the row exists. Green runs of the same scenario read 7, 7 and 8, so the budget sits at least 12 above the coalesced reading and 41 below the uncoalesced one and needed no moving. |
-/// | 13 | the same sum is at least [`PREVIEW_CAP_RENDER_FLOOR`] | **discriminator** — the STALENESS CAP fired: step 9's ~2.4-second burst rendered several times DURING the typing, not only at its ends. Also row 12's non-vacuity half, since a build that renders nothing reads zero and no ceiling refuses that | drop the `min` against the cap's remainder in `PreviewCoalescer::request`, so the delay is always `PREVIEW_TRAILING_DELAY`. The sustained burst then renders at most twice — its leading edge and the trailing fire after its last key, since every arm inside it is superseded before it elapses — and measured, once. Rows 1 through 12 all stay green under it: the marker leg is shorter than the cap, so nothing else in this scenario can tell the difference. | RED, isolated: the run `counts 4 "prev.render" sample(s) over all 14 report block(s)`, under the floor. Rows 1 through 12 stayed green under it, the budget included, exactly as the revert column claims. Both ends measured: capped reads 7, 7 and 8 across three runs, cap-removed reads 4, and per block step 9's burst pays 4 renders capped against 1 with the cap gone. The floor was moved 7 to 6 on that evidence — two capped runs sat exactly ON seven, with no margin, and the third read 8 — and the derivation in [`PREVIEW_CAP_RENDER_FLOOR`] rewritten to the measured figures. |
-/// | 14 | the summed `pane.prev` count EXCEEDS the summed `pane.wake` count | **discriminator** — the coalescer's FIRE opens a preview-pass region of its own, so every `prev.render` sample has a parent and `frame_stats.rs`'s nesting table stays true | delete the `frame_metrics::scope(Bucket::PanePrev)` guard from the fire closure in `PaneInner::request_preview_render` (or bind it with `let _ =`, which drops it instantly). Rows 1 through 13 ALL stay green under it — the RPC is still timed, so every count they read is unchanged — which is why this row exists at all. Deliberately NOT `pane.prev` against `prev.render`: the pass runs on nearly every wake, so that comparison holds with the scope deleted and with the coalescer removed entirely. | RED, isolated: `counts 291 "pane.prev" region(s) against 291 "pane.wake", so no preview pass ran outside a pane wake`. Rows 1 through 13 stayed green under it, exactly as the revert column claims. Green reads +4 on three consecutive runs (298/294, 303/299, 309/305), which is the performing fires. **The comparison was written `>=` and the revert PASSED under it** — measured 299 against 299 — because the wakes-that-skip-the-pass term this scenario was assumed to have is zero: every pane wake reaches the pass. It was made STRICT on that evidence, and the 188-against-187 reading the row first carried predates step 9. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the scenario ran to completion |
+/// | 2 | both captures present | precondition — `grim` produced two images |
+/// | 3 | the command MRU holds both [`PREVIEW_MRU_KEYS`] | precondition — both palette rows were ACTIVATED (`record` runs before the dispatch) |
+/// | 4 | capture A carries [`PREVIEW_OCR_OTHER`] | precondition — the window is drawing, and the preview took over exactly ONE of the two panes |
+/// | 5 | readback A is `{Preview: <source>, <other>}` | **discriminator** — Neovim really bound a preview scratch, of the right source, in one of two windows |
+/// | 6 | capture A carries [`PREVIEW_OCR_BODY`] | **discriminator** — the web view rendered the document |
+/// | 7 | capture A carries [`PREVIEW_OCR_STATUS`] | **discriminator** — a preview pane's statusbar comes from `preview_ui::preview_status` |
+/// | 8 | the frozen save's two panes | **discriminator** — `layout_snapshot` persists the per-pane preview flag, against the SOURCE path |
+/// | 9 | readback B is `{Preview: <source>, <source>}` | **discriminator** — Edit-in-another-pane bound the source into the OTHER pane, over the other file, WITHOUT replacing the preview or splitting |
+/// | 10 | capture B carries [`PREVIEW_OCR_BODY`] | precondition — the preview still shows its document after the Edit leg, so a red assertion 11 is about the body swap and not a blank or lost pane |
+/// | 11 | capture B carries [`PREVIEW_OCR_LIVE`] | **discriminator** — the LIVE EDIT reached the DOM through the JSON body swap |
+/// | 12 | the summed `prev.render` count in this run's own frame-stats report is at most [`PREVIEW_RENDER_BUDGET`] | **discriminator** — the bursts were COALESCED: the whole scenario paid a handful of blocking `render_preview` calls rather than one per keystroke |
+/// | 13 | the same sum is at least [`PREVIEW_CAP_RENDER_FLOOR`] | **discriminator** — the STALENESS CAP fired: step 9's ~2.4-second burst rendered several times DURING the typing, not only at its ends. Also row 12's non-vacuity half, since a build that renders nothing reads zero and no ceiling refuses that |
+/// | 14 | the summed `pane.prev` count EXCEEDS the summed `pane.wake` count | **discriminator** — the coalescer's FIRE opens a preview-pass region of its own, so every `prev.render` sample has a parent and `frame_stats.rs`'s nesting table stays true |
 ///
 /// Assertion 11 is the highest-value assertion of the set and the reason the scenario
 /// has a second half at all: it is the ONLY one that reaches the body-swap branch, and
@@ -1554,6 +1548,16 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
     );
 
     let renders = sum_frame_stats_counts(&stats_blocks, PREVIEW_RENDER_LABEL, &stats_path, SMOKE);
+    let pane_prev =
+        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_PREV_LABEL, &stats_path, SMOKE);
+    let pane_wake =
+        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_WAKE_LABEL, &stats_path, SMOKE);
+    eprintln!(
+        "{SMOKE} readings: {} report block(s); {PREVIEW_RENDER_LABEL} {renders} (budget \
+         {PREVIEW_RENDER_BUDGET}, floor {PREVIEW_CAP_RENDER_FLOOR}); {PREVIEW_PANE_PREV_LABEL} \
+         {pane_prev}; {PREVIEW_PANE_WAKE_LABEL} {pane_wake}",
+        stats_blocks.len()
+    );
 
     assert!(
         renders <= PREVIEW_RENDER_BUDGET,
@@ -1601,10 +1605,6 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
 
     // Assertion 14 (discriminator): the fire opened its own `pane.prev` region, compared strictly.
     // See notes/crates/wolf-gnome/tests/smoke_headless/preview.rs.md#fire-scope-arithmetic
-    let pane_prev =
-        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_PREV_LABEL, &stats_path, SMOKE);
-    let pane_wake =
-        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_WAKE_LABEL, &stats_path, SMOKE);
     assert!(
         pane_prev > pane_wake,
         "{SMOKE}: the report at {} counts {pane_prev} {PREVIEW_PANE_PREV_LABEL:?} region(s) \
@@ -1675,7 +1675,7 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
          own LEADING edge and nothing coalesces. \
          `preview_pane_renders_and_edit_source_returns_under_cage` then stays green while its \
          assertion 11 proves only that a single render reached the DOM — the trailing edge stops \
-         being what puts the marker on screen, and its second revert (arming nothing) stops \
+         being what puts the marker on screen, and a coalescer that arms nothing stops \
          reddening anything. Restore the pace below the delay; do not widen this guard to admit \
          it, and if the coalescer's tuning is what moved, re-derive the pace from the new value."
     );
@@ -1779,19 +1779,14 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the pointer scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | both captures present, and the click point is inside the reported output | precondition — `grim` produced images and the injected point was not clamped | none; do not invent one | n/a |
-/// | 3 | capture A's blue cluster is ONE small rectangle and contains the click constant | **calibration** — the constant still names the rendered link | change `PREVIEW_SOURCE_HEADING`-style typography, the fixture's link text, or the output size. It is a TRIPWIRE rather than a feature revert, and a failure here says nothing about the click path. | No red run, and none was invented: a tripwire has no feature to revert. It is not idle, though — it runs BEFORE assertion 4 and passed in both of assertion 4's red runs, so the cluster still contained ([`LINK_CLICK_X`], [`LINK_CLICK_Y`]) in each and only the readback moved. Its constants come from the phase-A measurement recorded above. |
-/// | 4 | the readback goes from `Preview: <source>` to `Preview: <target>` | **discriminator** — the click reached WebKit AND the whole follow path ran | best: in `pane_view`'s `decide-policy` handler, return `false` for a `LinkClicked` navigation WITHOUT calling `ignore()`, letting WebKit navigate itself. The view then loads the target as a document of its own and the readback still names `Preview: <source>` — exactly the defect the answer-first rule prevents. Second: restore `view.load_html(html, None)`; WebKit then delivers the raw relative href, `classify` answers its schemeless row, and `filereadable` resolves it against the captive Neovim's cwd — a directory the target is NOT in, thanks to [`LINK_FIXTURE_DIR`] — so `preview_file` answers 0 and the readback is unchanged. | RED for BOTH reverts, each run alone. Identical comparison in each: left `["Preview: lnkdir/lnkfrom.md", "lnkdir/lnkfrom.md"]`, right `["Preview: lnkdir/lnkinto.md", "lnkdir/lnkfrom.md"]` — the pane never left the source. The app's stderr separated them exactly as the message predicts: the `ignore()` revert printed no refusal line at all, while the `None`-base revert printed `wolf-gnome: preview link not followed: the captive Neovim declined to preview "lnkinto.md" — it is unreadable, it is not Markdown, or the RPC failed`, naming the BARE filename, which is the base-URI signature. Each source restored and the smoke re-run green. |
-/// | 5 | before the click, the current window is the source | precondition — the editor was active when the click came | none; do not invent one | n/a |
-/// | 6 | after the click, the current window is `Preview: <target>` | **discriminator** — the click that followed the link also made the preview active | C2a | — |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the pointer scenario ran to completion |
+/// | 2 | both captures present, and the click point is inside the reported output | precondition — `grim` produced images and the injected point was not clamped |
+/// | 3 | capture A's blue cluster is ONE small rectangle and contains the click constant | **calibration** — the constant still names the rendered link |
+/// | 4 | the readback goes from `Preview: <source>` to `Preview: <target>` | **discriminator** — the click reached WebKit AND the whole follow path ran |
+/// | 5 | before the click, the current window is the source | precondition — the editor was active when the click came |
+/// | 6 | after the click, the current window is `Preview: <target>` | **discriminator** — the click that followed the link also made the preview active |
 #[test]
 fn preview_link_click_repoints_the_pane_under_cage() {
     const SMOKE: &str = "preview_link_click_repoints_the_pane_under_cage";
@@ -1875,8 +1870,8 @@ fn preview_link_click_repoints_the_pane_under_cage() {
          captive Neovim's WORKING DIRECTORY as well as against the source's own. That makes the \
          base URI invisible to this smoke: with `view.load_html(html, None)` restored WebKit \
          hands the handler the raw relative href, `classify` answers its schemeless row, and \
-         `filereadable` finds this file — so the follow succeeds and the named falsifier stays \
-         green. A SIDEBAR_FILLER_FILES entry or another smoke's fixture renamed to \
+         `filereadable` finds this file — so the follow succeeds and a build that drops the base \
+         URI stays green. A SIDEBAR_FILLER_FILES entry or another smoke's fixture renamed to \
          {LINK_TARGET_HREF:?} is the likely cause; rename that, do not move this smoke's \
          fixtures out of {LINK_FIXTURE_DIR:?}.",
         cwd_relative.display()
@@ -1958,6 +1953,17 @@ fn preview_link_click_repoints_the_pane_under_cage() {
             out_png_before.display()
         )
     });
+    eprintln!(
+        "{SMOKE} readings: link cluster {}x{} at x [{}, {}], y [{}, {}], {} pixels; click point \
+         ({LINK_CLICK_X}, {LINK_CLICK_Y})",
+        cluster.width(),
+        cluster.height(),
+        cluster.x0,
+        cluster.x1,
+        cluster.y0,
+        cluster.y1,
+        cluster.count
+    );
 
     assert!(
         cluster.width() <= LINK_CLUSTER_MAX_W_PX && cluster.height() <= LINK_CLUSTER_MAX_H_PX,
@@ -2121,15 +2127,13 @@ fn preview_link_click_repoints_the_pane_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert. The `measured` column is from an actual red run.
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | the capture is present | precondition — `grim` produced an image | none; do not invent one | n/a |
-/// | 3 | the readback is `{Preview: Untitled 2.md, Untitled 2.md}` | **discriminator** — the naming autocmd ran, the markdown filetype gate passed, and the preview BOUND, all three in one exact comparison | revert `_G.wolf_new_untitled` to a plain `:enew`. The buffer is then `[No Name]` with no markdown filetype, `wolf_open_preview` returns 0 and no preview window exists — so `fnamemodify(bufname(b), ':t')` is the empty string and `read_window_buffer_names` reports it one step earlier, as "a window is bound to an unnamed buffer". Same finding, said by the harness rather than by the comparison. | RED, exactly where the revert column predicts — in [`read_window_buffer_names`] rather than in the comparison: `the window-buffer readback <tmp>/project/unwins.txt holds an EMPTY name among [""]. Raw contents were "\n". An empty entry means a window is bound to an unnamed buffer, or that the typed writefile produced no list at all.` ONE entry, not two, so no preview window existed at all, and the app's stderr carried `wolf-gnome: preview not opened: the buffer being edited is not Markdown, and wolf_open_preview no-ops on anything else, so the blocking RPC would be spent to be told nothing happened`. `runtime/nvim/init.lua` restored and the smoke re-run green. |
-/// | 4 | OCR carries [`UNSAVED_OCR_COVER`] | precondition — the window is drawing AND the `:e` landed, so the marker's raw text is off screen and only the web view can be drawing it | none; do not invent one | n/a. Never reached under assertion 3's revert, which panics first. |
-/// | 5 | OCR carries [`UNSAVED_OCR_MARKER`] | **discriminator** — the web view rendered a document that exists ONLY in an unsaved buffer | the SAME revert as assertion 3. It has no independent falsifier and that is stated rather than papered over: everything that stops the preview binding also stops it rendering, and there is no edit that binds a preview of an unsaved buffer and then fails to render it. | No isolated red run, by construction. The one revert that reaches this behaviour reddens assertion 3 first and this line never runs, so its evidence is the shared revert plus the argument in the column beside it — not a run of its own. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the scenario ran to completion |
+/// | 2 | the capture is present | precondition — `grim` produced an image |
+/// | 3 | the readback is `{Preview: Untitled 2.md, Untitled 2.md}` | **discriminator** — the naming autocmd ran, the markdown filetype gate passed, and the preview BOUND, all three in one exact comparison |
+/// | 4 | OCR carries [`UNSAVED_OCR_COVER`] | precondition — the window is drawing AND the `:e` landed, so the marker's raw text is off screen and only the web view can be drawing it |
+/// | 5 | OCR carries [`UNSAVED_OCR_MARKER`] | **discriminator** — the web view rendered a document that exists ONLY in an unsaved buffer |
 #[test]
 fn preview_of_an_unsaved_buffer_renders_under_cage() {
     const SMOKE: &str = "preview_of_an_unsaved_buffer_renders_under_cage";
@@ -2195,7 +2199,7 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
          on-disk `Untitled.md` — which would make this a fixture problem rather than a preview \
          one; `make_temp_cwd` gives every run a fresh directory precisely so that cannot happen. \
          A SINGLE entry naming only the preview scratch means the IN-PLACE Preview ran instead \
-         of the other-pane one, so the untitled buffer is displayed nowhere. Note the NAMING revert does not reach this assertion at all: an \
+         of the other-pane one, so the untitled buffer is displayed nowhere. Note a buffer the naming autocmd never named does not reach this assertion at all: an \
          unnamed buffer makes `fnamemodify(bufname(b), ':t')` the empty string, and \
          `read_window_buffer_names` panics on it first with \"a window is bound to an unnamed \
          buffer\" — which is the same finding said one step earlier, not a different one."
@@ -2231,8 +2235,8 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
          `load_preview_document` was not called; (b) the web view was never created; (c) WebKit \
          drew the document but tesseract misread it at the stylesheet's 32 px h1 — check the \
          retained PNG BEFORE touching the assertion, and if the glyphs are the problem, lowercase \
-         the marker rather than weakening this. This assertion shares its revert with assertion 3 \
-         and has no independent one: everything that stops the preview binding also stops it \
+         the marker rather than weakening this. This assertion has no failure of its own apart \
+         from assertion 3's: everything that stops the preview binding also stops it \
          rendering. PNG kept at {}. OCR output was:\n{ocr_text}",
         out_png.display()
     );
@@ -2348,9 +2352,9 @@ pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
 ///
 /// ## Why not more, and why not less
 ///
-/// The named falsifier is `padding-top: 48px` on `body.wolf-markdown` — TWO baseline
-/// units — so any band up to 48 rows tall is emptied by it. Stopping at 24 leaves a
-/// factor of two in hand on the falsifying side, which is where the discrimination
+/// The defect it is sized against is `padding-top: 48px` on `body.wolf-markdown` — TWO
+/// baseline units — so any band up to 48 rows tall is emptied by it. Stopping at 24 leaves a
+/// factor of two in hand on the defect's side, which is where the discrimination
 /// lives. Going below 24 would start to depend on where inside its line box the
 /// first line's ink falls, which is a font-metric question this binary must not take a
 /// position on.
@@ -2368,7 +2372,7 @@ pub(crate) const PREVIEW_LIGHT_BG: (u8, u8, u8) = (0xf4, 0xf4, 0xf4);
 ///
 /// The first line's ink falls well inside the band, leaving most of the first line box in
 /// hand, so 24 stands and is NOT raised towards 48 — raising it would only weaken the
-/// discrimination the falsifier depends on.
+/// discrimination against that padding.
 const FLUSH_BAND_PX: f64 = 24.0;
 
 /// The fewest non-theme pixels assertion 6 accepts inside the flush band.
@@ -2384,8 +2388,8 @@ const FLUSH_BAND_PX: f64 = 24.0;
 /// (dark) and 1,987 on run 2 (light) — just under TEN times this floor, and twice
 /// the order-1,000 estimate above. The two launches read the SAME count because the
 /// two documents differ only in colour, so the set of pixels that are not the
-/// background is the same set of glyph pixels in both. Under the named falsifier
-/// (`padding-top: 48px`) both counts read 0. No change to the fixture is needed.
+/// background is the same set of glyph pixels in both. With `padding-top: 48px` on the
+/// body both counts read 0. No change to the fixture is needed.
 const MIN_FLUSH_INK_PX: usize = 200;
 
 /// The most of assertion 4's CONTROL band that may be the launch's theme colour.
@@ -2887,22 +2891,15 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator
-/// this smoke does not have. The `measured` column carries the outcomes of actual
-/// runs, per `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`,
-/// "A red-run demonstration is a deliverable, not a formality". A cell reading `n/a` is a
-/// precondition with no red run by design; each discriminator carries both its green and
-/// its red outcome.
-///
-/// | # | assertion | kind | falsifying edit | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | both PNGs present, and each decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and the one that makes every derived rectangle below mean what it says | none; do not invent one | n/a |
-/// | 3 | each launch's `tabpagebuflist()` readback, sorted, is the preview scratch plus the source | precondition — a preview pane exists at all, and exactly two panes do | none; do not invent one. Without it, assertions 5 and 6 would be describing a pane that never became a preview. | n/a |
-/// | 4 | fewer than [`CONTROL_MAX_THEME_FRACTION`] of the CONTROL band is this launch's theme colour | **control, self-checking** | none. Its failure means the EDITOR's background collides with the preview theme's, and the response is to RE-DERIVE the two colours against the real render — never to raise the fraction, which would disarm the premise assertion 6's `web_top` scan rests on. | green on both launches. The editor pane's own background follows the appearance too and collides with NEITHER theme colour at either setting, which is what makes assertion 6's `web_top` scan safe. |
-/// | 5 | at least [`SAMPLE_MIN_THEME_FRACTION`] of the SAMPLE band is this launch's own theme colour, and at most [`SAMPLE_MAX_OTHER_FRACTION`] is the other appearance's | **discriminator** — the configured appearance reaches the rendered document | delete `manager.set_color_scheme(decided.color_scheme);` from `appearance::apply_at_launch`. Isolated: the whole fast suite and every other smoke stay green, because nothing else in the repository observes that call. | green on BOTH launches. Red: the launch whose appearance the ambient scheme disagrees with fires, reading the other appearance's theme colour where its own was required, and the other launch stays green — see the pair-discriminates section above. Isolation CONFIRMED by a full `cargo test --workspace` under the falsifier: this smoke alone failed. |
-/// | 5b | the same, with the theme's own light palette removed | **discriminator** — the light palette is what `prefers-color-scheme: light` selects | delete the `@media (prefers-color-scheme: light)` block from `wolf-core`'s `markdown/themes/default.css`; run 2 reddens. | red: run 2 (light) fired, reading the dark theme colour where its own was required, as in 5's red. `markdown_render.rs` REDDENED alongside, in `default_theme_carries_dark_and_light_palettes` ("the light media query must mirror the light-mode link color `#0969da`") and `hr_occupies_whole_baselines_and_is_painted_by_its_border` ("the LIGHT (`prefers-color-scheme: light`) theme must color the hr via `border-top-color: #d0d0d0`"). Red smoke over a RED fast suite, so this pairing reads as the THEME being wrong rather than the applier — which is the diagnostic separating 5b from 5, where the fast suite stayed fully green. |
-/// | 6 | with `web_top` self-located from the pixels, the first [`FLUSH_BAND_PX`] rows from `web_top + EDITOR_PADDING_PX` carry at least [`MIN_FLUSH_INK_PX`] non-theme pixels | **discriminator** — the document is flush against the top of its root padding | add `padding-top: 48px;` to `body.wolf-markdown` in `wolf-core`'s `markdown/base.css`; both launches redden. | green on both launches, with the first ink inside the band. Red: the band is empty of ink on BOTH launches (the harness reports run 1 and stops, so run 2's is read out of its own retained capture — the scenario runs both launches before any assertion). The fast suite STAYED GREEN under the falsifier, `markdown_render.rs` and the `wolf-core` unit tests included, exactly as predicted — 48 is a multiple of 24, so the grid sweep accepts it and the `padding` shorthand assertion is untouched. No fallback to `padding: 48px 40px` was needed. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion |
+/// | 2 | both PNGs present, and each decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and the one that makes every derived rectangle below mean what it says |
+/// | 3 | each launch's `tabpagebuflist()` readback, sorted, is the preview scratch plus the source | precondition — a preview pane exists at all, and exactly two panes do |
+/// | 4 | fewer than [`CONTROL_MAX_THEME_FRACTION`] of the CONTROL band is this launch's theme colour | **control, self-checking** |
+/// | 5 | at least [`SAMPLE_MIN_THEME_FRACTION`] of the SAMPLE band is this launch's own theme colour, and at most [`SAMPLE_MAX_OTHER_FRACTION`] is the other appearance's | **discriminator** — the configured appearance reaches the rendered document |
+/// | 5b | the same, with the theme's own light palette removed | **discriminator** — the light palette is what `prefers-color-scheme: light` selects |
+/// | 6 | with `web_top` self-located from the pixels, the first [`FLUSH_BAND_PX`] rows from `web_top + EDITOR_PADDING_PX` carry at least [`MIN_FLUSH_INK_PX`] non-theme pixels | **discriminator** — the document is flush against the top of its root padding |
 ///
 /// ## The conventions it obeys
 ///
@@ -3130,6 +3127,11 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         control.pixels(),
         "the control band's theme-colour fraction",
     );
+    eprintln!(
+        "{smoke} readings: {label}: control {control_hits} of {} pixels, fraction \
+         {control_fraction:.4}",
+        control.pixels()
+    );
     assert!(
         control_fraction < CONTROL_MAX_THEME_FRACTION,
         "{smoke}: {label}: {control_fraction:.4} of the CONTROL band {control:?} — inside the \
@@ -3160,6 +3162,11 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         other_hits,
         sample.pixels(),
         "the sample band's other-theme fraction",
+    );
+    eprintln!(
+        "{smoke} readings: {label}: sample of {} pixels, own {own_hits} ({own_fraction:.4}), \
+         other {other_hits} ({other_fraction:.4})",
+        sample.pixels()
     );
     assert!(
         own_fraction >= SAMPLE_MIN_THEME_FRACTION && other_fraction <= SAMPLE_MAX_OTHER_FRACTION,
@@ -3225,6 +3232,10 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
     );
 
     let flush_ink = flush.pixels() - capture.count_exactly(flush, launch.own);
+    eprintln!(
+        "{smoke} readings: {label}: web top {web_top}; content top {content_top}; flush ink \
+         {flush_ink}"
+    );
     assert!(
         flush_ink >= MIN_FLUSH_INK_PX,
         "{smoke}: {label}: the first {FLUSH_BAND_PX} rows below the content's top (row \
@@ -3508,8 +3519,7 @@ pub(crate) fn colour_extent(
 /// dark fraction — measured at 0.9994 — and reads ZERO white pixels. The extent only
 /// locates the preview and the dark fraction only says the extent is the preview; zero
 /// ink is the defect, or an empty document, which the control rules out for the same
-/// source. The floors are reused from the picker smoke rather than re-measured, and
-/// the readings below sit far from both.
+/// source. The floors are reused from the picker smoke rather than re-measured.
 ///
 /// A green sample does not prove the pin by itself: a dpi from anywhere else renders
 /// the view just as well. Assertion 9 is what ties the green to the pin — the cage log
@@ -3518,22 +3528,21 @@ pub(crate) fn colour_extent(
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | falsifying edit | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | the bus's `ListActivatableNames` reply was read, and names nothing but the bus daemon itself — no [`PORTAL_BUS_NAME`] | precondition — the configuration this smoke's red needs: a portal reachable supplies the dpi and masks the defect | add `<standard_session_servicedirs/>` to [`SMOKE_BUS_CONFIG_TEMPLATE`]; on a host whose data directories carry a portal service this row reddens naming it | unmeasured |
-/// | 3 | both PNGs present, each decoding at the pinned output size | precondition | none; do not invent one | n/a |
-/// | 4 | readback before is the preview scratch plus the other file | precondition — a preview exists in one of exactly two panes before the split | none; do not invent one | unmeasured |
-/// | 5 | readback alone is the preview scratch only | precondition — the other file's pane is closed, so the preview is a lone pane and the Edit leg must split it | none; do not invent one | unmeasured |
-/// | 6 | readback after is the preview scratch and the source | precondition — Edit in Another Pane split the preview's pane and kept the preview | none; do not invent one | unmeasured |
-/// | 7 | in the CONTROL, the extent lies in the right half and clears both floors | **paired control** — the view the preview opened with rendered the document, so a red sample is about the view created by the split and not the cold open | blank the render (`WolfCore::render_preview` answering the empty string) | unmeasured |
-/// | 8 | in the SAMPLE, an extent exists and clears both floors | **discriminator** — the view created by the split renders its document | remove the `gtk-xft-dpi` pin in `crates/wolf-gnome/src/app.rs` | measured with the preview in the right third of three panes: RED with the pin removed: the sample's extent `SampleRect { x0: 959, x1: 1260, y0: 159, y1: 600 }`, dark fraction 0.9994, ink **0**, against the control's extent at `x0: 787` with ink 1,976. GREEN with the pin: the sample's extent the same rectangle, dark 0.9624, ink 1,976, against floors of 0.8 and 500 |
-/// | 9 | the cage log carries [`DPI_PIN_STDERR_PREFIX`] | **non-vacuity** — the pin ran, so a green assertion 8 is the pin's evidence and not a dpi from elsewhere | add `gtk-xft-dpi=98304` to [`SMOKE_GTK_SETTINGS_INI`]: assertion 8 stays green and this row reddens (as does the guard's check 15). Removing the pin reddens assertion 8 first | unmeasured |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the scenario ran to completion |
+/// | 2 | the bus's `ListActivatableNames` reply was read, and names nothing but the bus daemon itself — no [`PORTAL_BUS_NAME`] | precondition — the configuration this smoke's red needs: a portal reachable supplies the dpi and masks the defect |
+/// | 3 | both PNGs present, each decoding at the pinned output size | precondition |
+/// | 4 | readback before is the preview scratch plus the other file | precondition — a preview exists in one of exactly two panes before the split |
+/// | 5 | readback alone is the preview scratch only | precondition — the other file's pane is closed, so the preview is a lone pane and the Edit leg must split it |
+/// | 6 | readback after is the preview scratch and the source | precondition — Edit in Another Pane split the preview's pane and kept the preview |
+/// | 7 | in the CONTROL, the extent lies in the right half and clears both floors | **paired control** — the view the preview opened with rendered the document, so a red sample is about the view created by the split and not the cold open |
+/// | 8 | in the SAMPLE, an extent exists and clears both floors | **discriminator** — the view created by the split renders its document |
+/// | 9 | the cage log carries [`DPI_PIN_STDERR_PREFIX`] | **non-vacuity** — the pin ran, so a green assertion 8 is the pin's evidence and not a dpi from elsewhere |
 ///
-/// Without that pin, row 8 is red on every host, which is this smoke's expected red
-/// rather than a flake. On a bus that can activate a portal, or with a dpi reaching GTK
-/// any other way, the revert stays green; row 2, the guard's check 15 and row 9 are
-/// what refuse those.
+/// Without that pin, row 8 is red on every host, which is a finding rather than a flake.
+/// On a bus that can activate a portal, or with a dpi reaching GTK any other way, row 8
+/// holds without the pin; row 2, the guard's check 15 and row 9 are what refuse those.
 ///
 /// ## The conventions it obeys
 ///
@@ -3751,6 +3760,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
 
     // --- Assertion 7 (paired control): the opening view rendered the document --
     let control_reading = read(&control, "the control's dark fraction");
+    eprintln!("{SMOKE} readings: control (extent, dark fraction, ink) {control_reading:?}");
     assert!(
         control_reading.is_some_and(|(extent, dark, ink)| {
             extent.x0 >= pane_mid_x
@@ -3772,6 +3782,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
 
     // --- Assertion 8 (discriminator): the view created by the split renders it --
     let sample_reading = read(&sample, "the sample's dark fraction");
+    eprintln!("{SMOKE} readings: sample (extent, dark fraction, ink) {sample_reading:?}");
     assert!(
         sample_reading.is_some_and(|(_, dark, ink)| {
             dark >= PICKOVER_CONTROL_MIN_DARK_FRACTION && ink >= PICKOVER_CONTROL_MIN_INK_PX
@@ -3979,20 +3990,17 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert. The falsifier for both discriminators is one edit:
-/// delete the `self.install_chord_controller();` call in `AppShell::install_actions`
-/// (`crates/wolf-gnome/src/shell.rs`). Under `cage` no chord then fires at all (see that
-/// function's doc comment), and leg A is expected to go red first. The Rust side stops
-/// at its first failing assertion, so a red leg A hides leg B's result.
+/// The Rust side stops at its first failing assertion, so a red leg A hides leg B's
+/// result: a build in which no chord fires reddens leg A first.
 ///
-/// | # | assertion | kind | revert |
-/// | --- | --- | --- | --- |
-/// | 1 | the palette query matches exactly the full-width title | precondition, checked before launch | none |
-/// | 2 | `status.success()`, and the click point inside the reported output | precondition | none |
-/// | 3 | after the open, the tabpage holds the source and its preview | precondition | none |
-/// | 4 | after `<C-w>l` and after the click, the current window is the preview | precondition: the click landed in a focused preview and moved nothing | none |
-/// | 5 | the command MRU holds exactly [`KC_MRU_KEY`] | **discriminator**, leg A: Ctrl+Shift+P opened the palette over the clicked preview and Enter ran the row | delete `self.install_chord_controller();` |
-/// | 6 | after Ctrl+Shift+W the tabpage holds the source alone | **discriminator**, leg B: the close chord fired over the clicked preview | the same |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the palette query matches exactly the full-width title | precondition, checked before launch |
+/// | 2 | `status.success()`, and the click point inside the reported output | precondition |
+/// | 3 | after the open, the tabpage holds the source and its preview | precondition |
+/// | 4 | after `<C-w>l` and after the click, the current window is the preview | precondition: the click landed in a focused preview and moved nothing |
+/// | 5 | the command MRU holds exactly [`KC_MRU_KEY`] | **discriminator**, leg A: Ctrl+Shift+P opened the palette over the clicked preview and Enter ran the row |
+/// | 6 | after Ctrl+Shift+W the tabpage holds the source alone | **discriminator**, leg B: the close chord fired over the clicked preview |
 #[test]
 fn preview_click_keeps_window_chords_under_cage() {
     const SMOKE: &str = "preview_click_keeps_window_chords_under_cage";
@@ -4322,6 +4330,10 @@ fn assert_strip_states(
 ) {
     let (active_name, active_ink) = active;
     let (inactive_name, inactive_ink) = inactive;
+    eprintln!(
+        "{smoke} readings: {shot}: {active_name} strip {active_ink:?}; {inactive_name} strip \
+         {inactive_ink:?}"
+    );
     for (name, reading) in [active, inactive] {
         assert!(
             reading.ink >= PCA_INK_FLOOR,
@@ -4789,16 +4801,16 @@ fn read_window_handles(path: &Path, smoke: &str) -> WinReadback {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert. `E` and `P` are the editor and preview windows'
-/// handles, read off readback 1 by the buffer each shows.
+/// `E` and `P` are the editor and preview windows' handles, read off readback 1 by the
+/// buffer each shows.
 ///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — every readback was written | none; do not invent one | n/a |
-/// | 2 | readback 1 is two windows, `E` showing the first file and `P` its preview, `E` current | precondition — a press from one pane still splits, and leaves focus on the source | none; do not invent one | n/a |
-/// | 3 | readback 2 is `E` showing the second file and `P` still the first preview, `E` current | precondition — the `:e` landed in the editor pane and the layout did not move | none; do not invent one | n/a |
-/// | 4 | readback 3 is exactly `{E, P}`, `E` showing the second file and `P` its preview | **discriminator** — the second press reused the other pane | in `AppShell::preview_in_other_pane` and `AppShell::edit_in_other_pane`, pass `0` instead of the resolved target | unmeasured |
-/// | 5 | readback 3's current window is `E` | end state — focus stays on the source; core's Lua sets it, and `crates/wolf-ffi/tests/other_pane.rs` pins that | none here | n/a |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — every readback was written |
+/// | 2 | readback 1 is two windows, `E` showing the first file and `P` its preview, `E` current | precondition — a press from one pane still splits, and leaves focus on the source |
+/// | 3 | readback 2 is `E` showing the second file and `P` still the first preview, `E` current | precondition — the `:e` landed in the editor pane and the layout did not move |
+/// | 4 | readback 3 is exactly `{E, P}`, `E` showing the second file and `P` its preview | **discriminator** — the second press reused the other pane |
+/// | 5 | readback 3's current window is `E` | end state — focus stays on the source; core's Lua sets it, and `crates/wolf-ffi/tests/other_pane.rs` pins that |
 #[test]
 fn preview_in_another_pane_reuses_the_other_pane_under_cage() {
     const SMOKE: &str = "preview_in_another_pane_reuses_the_other_pane_under_cage";
@@ -4934,15 +4946,15 @@ fn preview_in_another_pane_reuses_the_other_pane_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert. `E` and `P` are the editor and preview windows'
-/// handles, read off readback 1 by the buffer each shows.
+/// `E` and `P` are the editor and preview windows' handles, read off readback 1 by the
+/// buffer each shows.
 ///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — both readbacks were written | none; do not invent one | n/a |
-/// | 2 | readback 1 is two windows, `E` showing the first file and `P` the second file's preview, `P` current | precondition — the preview was repointed and is the active pane | none; do not invent one | n/a |
-/// | 3 | readback 2 is exactly `{E, P}`, `E` showing the second file and `P` still its preview | **discriminator** — Edit reused the editor pane | in `AppShell::preview_in_other_pane` and `AppShell::edit_in_other_pane`, pass `0` instead of the resolved target; three windows result, `E` still showing the first file | unmeasured |
-/// | 4 | readback 2's current window is `E` | end state — focus moves to the pane that received the source; core's Lua sets it, and `crates/wolf-ffi/tests/other_pane.rs` pins that | none here | n/a |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — both readbacks were written |
+/// | 2 | readback 1 is two windows, `E` showing the first file and `P` the second file's preview, `P` current | precondition — the preview was repointed and is the active pane |
+/// | 3 | readback 2 is exactly `{E, P}`, `E` showing the second file and `P` still its preview | **discriminator** — Edit reused the editor pane |
+/// | 4 | readback 2's current window is `E` | end state — focus moves to the pane that received the source; core's Lua sets it, and `crates/wolf-ffi/tests/other_pane.rs` pins that |
 #[test]
 fn edit_in_another_pane_reuses_the_other_pane_under_cage() {
     const SMOKE: &str = "edit_in_another_pane_reuses_the_other_pane_under_cage";

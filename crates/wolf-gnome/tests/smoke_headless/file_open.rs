@@ -528,13 +528,6 @@ const FO_DIR_NAME: &str = "fodelta";
 ///
 /// The readback from the window is `getcwd() == D`; the Neovim count is still one, so no
 /// window was added; and the save holds one window with one tab, on `D`.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S1a | `handle_open_requests` treats `OpenFolder` as `Activate` | the readback never names `D` |
-/// | S1b | the coordinator hands `open_folder` no current tab, so a second window opens | exit 22 |
 #[test]
 fn wolf_dir_fills_the_empty_current_tab_under_cage() {
     const SMOKE: &str = "wolf_dir_fills_the_empty_current_tab_under_cage";
@@ -612,17 +605,6 @@ const FO_PANE_DIRS: [&str; 5] = ["fopone", "foptwo", "fopthree", "fopfour", "fop
 /// Each leg's readback names its tab's directory and the file, with the window number the
 /// rule picks where the layout makes it unambiguous. The save holds each tab's tree with the
 /// file in that pane, P4's focus on pane 0, and no zoom on P5. P1's file is not on disk.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S2a | `placement` maps every index to the first leaf | P1 |
-/// | S2b | `Open` and `Convert` skip `focus_win` | P2 |
-/// | S2c | `Convert` is handled as `SplitLeft` | P3 |
-/// | S2d | `Focus` is handled as `Open` | P4 |
-/// | S2e | `unzoom` is ignored | P5 |
-/// | S2f | `PaneHandle::open_file` drops a path that is not an existing file | P1 |
 #[test]
 fn wolf_file_lands_by_each_pane_rule_under_cage() {
     const SMOKE: &str = "wolf_file_lands_by_each_pane_rule_under_cage";
@@ -874,15 +856,6 @@ const FO_TAB_B_NAME: &str = "fobravo";
 /// with its window the first leaf of a `row`: the whole tab was split vertically, the new pane
 /// on the left. The stale request's readback is in `B` on `B/g.md`: it went to its project.
 /// The save holds tab 1 as `Vertical[edit B/f.md, Horizontal[terminal, terminal]]`.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S3a | `open_tab` never calls `set_tab_id` | tab 1's ID reads `unset` |
-/// | S3b | one ID is minted per window and given to each of its tabs | the IDs are equal |
-/// | S3c | `route` sends a file with an unmapped ID to the current tab as `OpenFile` | the stale readback is in `A` |
-/// | S3d | the split-left bind splits the active pane instead of the root | tab 1's layout is a `col` |
 #[test]
 fn wolf_tab_id_names_its_tab_under_cage() {
     const SMOKE: &str = "wolf_tab_id_names_its_tab_under_cage";
@@ -1054,14 +1027,6 @@ const FO_COLD_BACK_NAME: &str = "foecho";
 /// `wolf` exits 0; exactly two Neovims run, so the launch restored the two windows and added
 /// none for the command's directory; the readback from the front window is in `A` on the file
 /// with two windows; and the save holds both windows, the front tab as `Vertical[a1, f.md]`.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S4a | Linux `launcher` answers `None` | exit 31 |
-/// | S4b | `PaneHandle::open_file` places at once rather than on a ready wake | the readback or the save |
-/// | S4c | the launched app keeps the command's working directory | exit 21 |
 #[test]
 fn a_cold_launch_restores_the_session_before_the_file_under_cage() {
     const SMOKE: &str = "a_cold_launch_restores_the_session_before_the_file_under_cage";
@@ -1211,15 +1176,6 @@ fn fo_git_env() -> Vec<(String, String)> {
 /// non-zero and `R`'s commit count is what leg 1 left. Leg 3's `wolf` exits 0, `notes.md`
 /// starts with the typed line, and the app is left running one Neovim. Each leg's readback first
 /// shows its file landed.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S5a | `handle_open_requests` drains with `drain_requests` | leg 1, no commit |
-/// | S5b | `run_pending_file_opens` drops the wait instead of `wait_on` | leg 1 |
-/// | S5c | `WolfCquit`'s waited branch ends with `0` | leg 2 commits |
-/// | S5d | delete the `end_waits` loop before `close_tab` | leg 3 exits 1 |
 #[test]
 fn wolf_wait_serves_git_and_the_last_pane_under_cage() {
     const SMOKE: &str = "wolf_wait_serves_git_and_the_last_pane_under_cage";

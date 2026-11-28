@@ -125,6 +125,17 @@ const HISTORY_BACK_ICON: &str = "go-previous-symbolic";
 /// Icon of the header bar's Forward button (see [`HISTORY_BACK_ICON`]).
 const HISTORY_FORWARD_ICON: &str = "go-next-symbolic";
 
+/// The environment variable that turns on the geometry log, a diagnostic that makes each window
+/// write its header bar's, tab bar's and overlay's bounds to stderr as they change. Read once per
+/// window by [`build`], with `WOLF_FRAME_STATS`'s grammar, [`crate::frame_stats::is_enabled`].
+pub const GEOMETRY_LOG_ENV: &str = "WOLF_GEOMETRY_LOG";
+
+/// The start of every geometry-log line. After it come four space-separated fields,
+/// `window=<id> header=<r> tab-bar=<r> overlay=<r>`, where each `<r>` is that widget's
+/// `compute_bounds` against the window as `x,y,w,h` in Rust's `{}` float format, or `none`
+/// when it has no bounds there.
+pub const GEOMETRY_LOG_PREFIX: &str = "wolf-geometry:";
+
 /// Everything [`build`] needs, as one struct rather than six positional
 /// parameters (`clippy::too_many_arguments` bites at seven), following the
 /// [`ShellParts`] / [`crate::persistence::StateParts`] / [`CloseParts`] precedent.
@@ -708,6 +719,15 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         .default_height(window_height)
         .content(&content)
         .build();
+    if crate::frame_stats::is_enabled(std::env::var(GEOMETRY_LOG_ENV).ok().as_deref()) {
+        wire_geometry_log(
+            &window,
+            id,
+            header.upcast_ref(),
+            &tabs.bar_widget(),
+            overlay.upcast_ref(),
+        );
+    }
 
     // The `win.*` actions, accelerators and tab drains, installed before `present()` so the menu
     // resolves them; the `app.*` rows are the coordinator's.
@@ -916,6 +936,58 @@ fn wire_ready_triggers(handle: &WindowHandle, coordinator: Weak<CoordinatorInner
         }
         coordinator.check_ready();
     });
+}
+
+/// Installs the geometry log of [`GEOMETRY_LOG_ENV`]: a tick callback on `window` that writes a
+/// [`GEOMETRY_LOG_PREFIX`] line to stderr whenever the three widgets' bounds differ from the
+/// window's last line. A tick, because bounds settle only after allocation. The callback holds
+/// the widgets weakly and stops once any of them is gone.
+fn wire_geometry_log(
+    window: &adw::ApplicationWindow,
+    id: WindowId,
+    header: &gtk::Widget,
+    tab_bar: &gtk::Widget,
+    overlay: &gtk::Widget,
+) {
+    let header = header.downgrade();
+    let tab_bar = tab_bar.downgrade();
+    let overlay = overlay.downgrade();
+    let last = RefCell::new(String::new());
+    window.add_tick_callback(move |window, _clock| {
+        let (Some(header), Some(tab_bar), Some(overlay)) =
+            (header.upgrade(), tab_bar.upgrade(), overlay.upgrade())
+        else {
+            return glib::ControlFlow::Break;
+        };
+        let line = geometry_log_line(window.upcast_ref(), id, &header, &tab_bar, &overlay);
+        let mut last = last.borrow_mut();
+        if *last != line {
+            // Not `eprintln!`, for the reason `wire_ready_triggers` gives.
+            let _ = std::io::stderr().write_all(line.as_bytes());
+            *last = line;
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// One [`GEOMETRY_LOG_PREFIX`] line, ending in `\n`, of the three widgets' bounds in `window`.
+fn geometry_log_line(
+    window: &gtk::Widget,
+    id: WindowId,
+    header: &gtk::Widget,
+    tab_bar: &gtk::Widget,
+    overlay: &gtk::Widget,
+) -> String {
+    let bounds = |widget: &gtk::Widget| match widget.compute_bounds(window) {
+        Some(r) => format!("{},{},{},{}", r.x(), r.y(), r.width(), r.height()),
+        None => "none".to_owned(),
+    };
+    format!(
+        "{GEOMETRY_LOG_PREFIX} window={id} header={} tab-bar={} overlay={}\n",
+        bounds(header),
+        bounds(tab_bar),
+        bounds(overlay)
+    )
 }
 
 /// Installs this window's input method and its key controller, and returns the

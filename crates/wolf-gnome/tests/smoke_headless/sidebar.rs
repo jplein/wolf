@@ -97,8 +97,8 @@ pub(crate) const PROJSEARCH_HEADING_START: &str = "# PROJSEARCHDELTA";
 ///
 /// Its contribution is naming WHICH file is on screen when something went wrong,
 /// not detecting that the jump failed — with a single pane two headings cannot both
-/// be drawn, so every revert that reddens this one reddens
-/// [`PROJSEARCH_OCR_PRESENT`]'s assertion first. Recorded as such in the revert
+/// be drawn, so every build that reddens this one reddens
+/// [`PROJSEARCH_OCR_PRESENT`]'s assertion first. Recorded as such in the assertion
 /// table rather than dressed up as an independent discriminator.
 pub(crate) const PROJSEARCH_OCR_ABSENT: &str = "projsearchdelta";
 
@@ -1353,17 +1353,14 @@ fn projsearch_pane_band() -> SampleRect {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO falsifier: inventing one would manufacture a discriminator
-/// this smoke does not have.
-///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 1 | the scenario reached capture A (exit 0, or 14 after it), and capture A exists | precondition | none |
-/// | 2 | the SIDEBAR band of capture A contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — the results streamed into the panel | route `shell::perform`'s `ShowSearchPanel` arm back to the overlay (the task's falsifier); or skip the row rebuild in the panel's refresh; or make `PanelInner::toggles` ignore the `All` toggle (C24a) |
-/// | 3 | the SIDEBAR band of capture A lacks [`PROJSEARCH_OCR_TREE_ROW`] | corroboration — the Search page replaced the tree | none of its own: no edit in `src/` makes this fail first. The two pages share one `gtk::Stack`, which draws one child, so the panel's rows and the tree are never in the band together; leaving the stack on Files was measured to fail 2 first, since the Search page's refresh gate stays shut. Its anti-vacuity is the presence half of [`search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage`]'s assertion 4 |
-/// | 4 | the PANE band of capture A lacks [`PROJSEARCH_OCR_RESULT`] and contains [`PROJSEARCH_OCR_ABSENT`] | corroboration — no overlay drew the results; the heading is the band's proof that it was readable | none of its own: the task's overlay route was measured to fail 2 first, and an overlay drawn beside the panel would need both to take the typed query, which one keyboard focus cannot do |
-/// | 5 | exit 0, and the readback names [`PROJSEARCH_FILE_TARGET`], line [`PROJSEARCH_MATCH_LINE`] and column [`PROJSEARCH_EXPECTED_COL`] | **discriminator** — the right FILE, LINE and COLUMN | send `InputEvent::Open { path }` in the `OpenAt` arm (the line reads 1); make `row_activation` answer column 0 (the column reads 1) |
-/// | 6 | whole-page OCR of capture B contains [`PROJSEARCH_OCR_PRESENT`] and lacks [`PROJSEARCH_OCR_ABSENT`] | corroboration — the pane re-rendered onto the target | none of its own: with one pane two headings cannot both be drawn, so every falsifier reaching it reddens 5 first |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario reached capture A (exit 0, or 14 after it), and capture A exists | precondition |
+/// | 2 | the SIDEBAR band of capture A contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — the results streamed into the panel |
+/// | 3 | the SIDEBAR band of capture A lacks [`PROJSEARCH_OCR_TREE_ROW`] | corroboration — the Search page replaced the tree |
+/// | 4 | the PANE band of capture A lacks [`PROJSEARCH_OCR_RESULT`] and contains [`PROJSEARCH_OCR_ABSENT`] | corroboration — no overlay drew the results; the heading is the band's proof that it was readable |
+/// | 5 | exit 0, and the readback names [`PROJSEARCH_FILE_TARGET`], line [`PROJSEARCH_MATCH_LINE`] and column [`PROJSEARCH_EXPECTED_COL`] | **discriminator** — the right FILE, LINE and COLUMN |
+/// | 6 | whole-page OCR of capture B contains [`PROJSEARCH_OCR_PRESENT`] and lacks [`PROJSEARCH_OCR_ABSENT`] | corroboration — the pane re-rendered onto the target |
 ///
 /// ## Exit codes
 ///
@@ -1568,13 +1565,13 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 0 | the scenario reached capture A (exit 0, or 15 after it), and capture A exists | precondition | none |
-/// | 1 | the sidebar band of capture A contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — the chord revealed the hidden sidebar | make `ShowSearchPanel` skip `set_sidebar_preference(true)`; the task's overlay route; make `PanelInner::toggles` ignore the `All` toggle (C25a) |
-/// | 2 | exit 0, and the readback typed after Escape names [`PROJSEARCH_FILE_START`] | **discriminator** — Escape hands the keys to Neovim and opens nothing | delete the panel's Escape arm |
-/// | 3 | the sidebar band of capture A2 contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — Escape leaves the panel showing | make the panel's Escape arm also switch its ancestor `gtk::Stack` to the `files` page; the panel holds no sidebar handle |
-/// | 4 | the sidebar band of capture B contains [`PROJSEARCH_OCR_TREE_ROW`] and lacks [`PROJSEARCH_OCR_RESULT`] | **discriminator** — `:WolfSidebarShowProject` switches back to Files | map `Command::SidebarShowProject` back to `UiAction::Deferred` |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the scenario reached capture A (exit 0, or 15 after it), and capture A exists | precondition |
+/// | 1 | the sidebar band of capture A contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — the chord revealed the hidden sidebar |
+/// | 2 | exit 0, and the readback typed after Escape names [`PROJSEARCH_FILE_START`] | **discriminator** — Escape hands the keys to Neovim and opens nothing |
+/// | 3 | the sidebar band of capture A2 contains [`PROJSEARCH_OCR_RESULT`] | **discriminator** — Escape leaves the panel showing |
+/// | 4 | the sidebar band of capture B contains [`PROJSEARCH_OCR_TREE_ROW`] and lacks [`PROJSEARCH_OCR_RESULT`] | **discriminator** — `:WolfSidebarShowProject` switches back to Files |
 ///
 /// Assertion 4's presence half is also the anti-vacuity of
 /// [`search_panel_streams_results_and_opens_the_match_under_cage`]'s assertion 3: it
@@ -1762,12 +1759,6 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
 /// the assertion, do not switch to a substring, and do not drop assertion 2.** (A
 /// manual repro at 28 pt OCRs both terms correctly, so this is expected to stay
 /// unused.)
-///
-/// ## Red-run revert (one line)
-///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | 1 (`titlezulu` present) | in `shell.rs::refresh_title`, delete the `self.inner.window.set_title(Some(&title));` line | OCR misses `titlezulu`; the header bar still reads `wolf` | **AS PREDICTED.** Assertion 1 panicked, and the OCR dump embedded in its own failure message read, in order: `®`, `wolf`, `-`, then the nine `fill*.md` filler names — the hardcoded `"Wolf"` from `app.rs`'s window builder and no `titlezulu` anywhere. Note the failure message's cause (a) is the one that actually applied. The `XDG_CONFIG_HOME` font contingency was NOT needed: the green run OCRs `titlezulu` (and correctly misses `titlehome`) at `SMOKE_FONT_PT`. |
 #[test]
 fn window_title_shows_the_working_directory_under_cage() {
     const SMOKE: &str = "window_title_shows_the_working_directory_under_cage";
@@ -1823,8 +1814,7 @@ fn window_title_shows_the_working_directory_under_cage() {
         ocr_text.contains(TITLE_OCR_PRESENT),
         "{SMOKE}: OCR did not contain {TITLE_OCR_PRESENT:?} — the basename of the app's working \
          directory, which the header-bar title must render. The likely causes, in order: (a) \
-         `AppShell::refresh_title` never called `window.set_title` (the documented red-run \
-         revert), so the title is still the hardcoded \"Wolf\" from `app.rs`'s window builder; (b) \
+         `AppShell::refresh_title` never called `window.set_title`, so the title is still the hardcoded \"Wolf\" from `app.rs`'s window builder; (b) \
          `refresh_title` ran but `live_cwd()` was still None, so `title::window_title` returned \
          the {WINDOW_TITLE_FALLBACK:?} fallback — that would be a settle/ordering problem rather \
          than a title one; (c) the title IS set but the header bar did not render it legibly, in \
@@ -1882,20 +1872,17 @@ fn window_title_shows_the_working_directory_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO falsifier: inventing one would manufacture a discriminator this
-/// smoke does not have.
-///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 0 | the seeded store lists the launch cwd, then the target | **precondition** — `RecentDirs::record` swallows every error | none |
-/// | 0b | the TEST process has no `WOLF_STATE_DIR`, and the developer's real `wolf.sqlite` is byte-identical across the run | **precondition** — the isolation proof | none |
-/// | 1 | `status.success()` | precondition — the scenario ran to completion | none |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none |
-/// | 3 | the focused window's `getcwd()` readback canonicalizes to the target | **discriminator** — a window opened on the target and holds the keyboard | S4b: in `AppShell::on_palette_activation`, replace the `OpenRecentFolder` arm's `open_folder` call with an `eprintln!` |
-/// | 4 | the command MRU holds `open_recent:<canonical target>` | **discriminator** — the row was activated, and it was the Open Recent row | S4d: in `palette::activate_selection`, delete `mru.record(&mru_key)` |
-/// | 5 | OCR contains [`OPENRECENT_OCR_PRESENT`] | **discriminator** — the new window is a folder tab whose sidebar is rooted at the target | S4c: give a tab with no project state `empty: true` (G7a) |
-/// | 6 | the folder MRU's first entry is the target | **discriminator** — Open Folder recorded the folder | S4a: delete the `record_recent_dir` call in `Coordinator::open_folder` |
-/// | 7 | the save holds the launch window on the launch cwd and a window on the target, one tab each | **discriminator** — a new window opened, and the launch tab was not replaced | S4c, after assertion 5 |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the seeded store lists the launch cwd, then the target | **precondition** — `RecentDirs::record` swallows every error |
+/// | 0b | the TEST process has no `WOLF_STATE_DIR`, and the developer's real `wolf.sqlite` is byte-identical across the run | **precondition** — the isolation proof |
+/// | 1 | `status.success()` | precondition — the scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | the focused window's `getcwd()` readback canonicalizes to the target | **discriminator** — a window opened on the target and holds the keyboard |
+/// | 4 | the command MRU holds `open_recent:<canonical target>` | **discriminator** — the row was activated, and it was the Open Recent row |
+/// | 5 | OCR contains [`OPENRECENT_OCR_PRESENT`] | **discriminator** — the new window is a folder tab whose sidebar is rooted at the target |
+/// | 6 | the folder MRU's first entry is the target | **discriminator** — Open Folder recorded the folder |
+/// | 7 | the save holds the launch window on the launch cwd and a window on the target, one tab each | **discriminator** — a new window opened, and the launch tab was not replaced |
 ///
 /// ## Why assertion 5 reads the sidebar
 ///
@@ -2199,14 +2186,14 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a — no revert of its own. GREEN under row 6's revert: the scenario exits 0 whether or not the sidebar hid, so the run reached assertion 6. |
-/// | 2 | both PNGs present | precondition — grim produced two images | none; do not invent one | n/a — no revert of its own. GREEN under row 6's revert; both captures were retained (`/run/user/1000/wolf_gnome_sidebartoggle_before_smoke.png` and `…_after_smoke.png`) and that run's failure message quotes the OCR of the second. |
-/// | 3 | capture A contains [`SIDEBARTOGGLE_OCR_ABSENT`] | **precondition** — the sidebar was populated before the chord. Without it assertion 6 holds for a tree that never rendered. | none | n/a — no revert of its own. GREEN under row 6's revert, which is exactly what makes that red run readable: the tree row was there before the chord, so its survival afterwards is the toggle's doing. |
-/// | 4 | capture A contains [`SIDEBARTOGGLE_OCR_KEEP`] | **precondition** — the editor was drawing before the chord, so assertion 5 is measuring a change rather than a starting state | none | n/a — no revert of its own. GREEN under row 6's revert. |
-/// | 5 | capture B contains [`SIDEBARTOGGLE_OCR_KEEP`] | **anti-vacuity, not a discriminator** — the window is still drawing after the chord, which is what stops a crashed or blank window satisfying assertion 6 | none; it is deliberately insensitive to the toggle | n/a — no revert of its own, and GREEN under row 6's revert by design: the same OCR dump that still held `sbtangoleaf` also held `sidebarkeepalfa`, so the window was demonstrably still drawing and assertion 6's failure is attributable to the toggle alone. |
-/// | 6 | capture B lacks [`SIDEBARTOGGLE_OCR_ABSENT`] | **the discriminator** | replace `shell::perform`'s `UiAction::ToggleSidebar` arm body with `{}`. The chord still resolves and the action still activates, but the widget never hides, so the row is still on screen in capture B. | RED, in 6.11 s, with that arm body replaced by `{}`: `the SECOND capture still contains "sbtangoleaf" — the tree row for sbtangoleaf.md — so Ctrl+Shift+B did not hide the sidebar.` The dumped OCR carried the whole tree (`fillalfa.md` … `sbtangoleaf.md`, `sbwhiskey.md`) alongside `sidebarkeepalfa`, so assertions 3, 4 and 5 all passed under it and this row failed alone; `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 6.11s`. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | both PNGs present | precondition — grim produced two images |
+/// | 3 | capture A contains [`SIDEBARTOGGLE_OCR_ABSENT`] | **precondition** — the sidebar was populated before the chord. Without it assertion 6 holds for a tree that never rendered. |
+/// | 4 | capture A contains [`SIDEBARTOGGLE_OCR_KEEP`] | **precondition** — the editor was drawing before the chord, so assertion 5 is measuring a change rather than a starting state |
+/// | 5 | capture B contains [`SIDEBARTOGGLE_OCR_KEEP`] | **anti-vacuity, not a discriminator** — the window is still drawing after the chord, which is what stops a crashed or blank window satisfying assertion 6 |
+/// | 6 | capture B lacks [`SIDEBARTOGGLE_OCR_ABSENT`] | **the discriminator** |
 #[test]
 fn sidebar_toggle_chord_hides_the_file_tree_under_cage() {
     const SMOKE: &str = "sidebar_toggle_chord_hides_the_file_tree_under_cage";
@@ -2375,7 +2362,7 @@ fn sidebar_toggle_chord_hides_the_file_tree_under_cage() {
 /// `title::display_title` rule 4 renders as the bare `~`; and
 /// `workspace::launch_decision` refuses `home` as a launch project, so the only route
 /// into that state is a live `:cd`. Hence one scenario with two ordered
-/// discriminators, each with its own isolated revert. (The alternative — a `grim -g`
+/// discriminators. (The alternative — a `grim -g`
 /// region capture of the sidebar strip — introduces a hardcoded geometry this binary's
 /// conventions reject.)
 ///
@@ -2390,33 +2377,28 @@ fn sidebar_toggle_chord_hides_the_file_tree_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the DEFAULT state dir is inside the post-`:cd` search root and the OVERRIDE is not | **precondition** — makes the reason for the `WOLF_STATE_DIR` override executable instead of prose, so a later change to [`smoke_state_dir`] cannot silently re-arm the swap-file silent pass assertion 6 would take |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | the `getcwd()` readback canonicalizes to [`CD_ROOT_DIR`] | **precondition** — the typed `:cd` reached Neovim at all. It is NOT a discriminator: no front-end revert can break it, because nothing in `wolf-gnome` sits between `wtype` and Neovim's own `:cd`. |
+/// | 4 | OCR contains [`CD_OCR_ROOTED`] | **discriminator, the re-root row** |
+/// | 5 | OCR does **not** contain [`CD_OCR_UNABBREVIATED`] | **precondition guard for assertion 6**, asserted BEFORE it deliberately: a title that failed to abbreviate draws the whole path, which contains both this term and [`CD_OCR_ROOT_NODE`], and would satisfy assertion 6 spuriously |
+/// | 6 | OCR contains [`CD_OCR_ROOT_NODE`] | **discriminator, the synthetic-root row** |
 ///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | the DEFAULT state dir is inside the post-`:cd` search root and the OVERRIDE is not | **precondition** — makes the reason for the `WOLF_STATE_DIR` override executable instead of prose, so a later change to [`smoke_state_dir`] cannot silently re-arm the swap-file silent pass assertion 6 would take | none; do not invent one | n/a |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none; do not invent one | n/a |
-/// | 3 | the `getcwd()` readback canonicalizes to [`CD_ROOT_DIR`] | **precondition** — the typed `:cd` reached Neovim at all. It is NOT a discriminator: no front-end revert can break it, because nothing in `wolf-gnome` sits between `wtype` and Neovim's own `:cd`. | none; **do not invent one** | n/a |
-/// | 4 | OCR contains [`CD_OCR_ROOTED`] | **discriminator, the re-root row** | S5a: delete the `settle_reroot` call from `AppShell::on_render_wake`. Assertion 3 stays green; the sidebar goes on listing `startdir`'s files and `cdtango` never reaches the page. | RED at assertion 4 with assertion 3 green, as predicted: `typed_cd_reroots_the_sidebar_under_cage: OCR did not contain "cdtango" — the name of cdtango.md, which exists ONLY inside the directory`…, its message going on to say assertion 3 is green. `shell.rs` was restored to its checksum. NOT ISOLATED, as the section below says: with no re-root the sidebar keeps the launch root label, so `cdrootzulu` is absent too and assertion 6 is never evaluated under this revert. What makes the two rows independently falsifiable is the other direction, measured in row 6. |
-/// | 5 | OCR does **not** contain [`CD_OCR_UNABBREVIATED`] | **precondition guard for assertion 6**, asserted BEFORE it deliberately: a title that failed to abbreviate draws the whole path, which contains both this term and [`CD_OCR_ROOT_NODE`], and would satisfy assertion 6 spuriously | none of ours; it fires only if `title::display_title` or `workspace::home_dir` regressed | n/a |
-/// | 6 | OCR contains [`CD_OCR_ROOT_NODE`] | **discriminator, the synthetic-root row** | in `tree_view`'s root-store rebuild, append `tree::children_of(&entries, "")` instead of the single `root_node(..)`. Assertion 4 stays GREEN — the children still render, just at top level — but no row bears the cwd basename. Isolated. | RED, and ISOLATED as claimed. `typed_cd_reroots_the_sidebar_under_cage: OCR did not contain "cdrootzulu" — the basename of the working directory, which the sidebar's SYNTHETIC ROOT ROW must draw.`, then `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 37 filtered out; finished in 7.66s`. The panic is at assertion 6, so assertions 3, 4 and 5 were all green, and the captured OCR carries `cdtango.md` — the re-rooted listing rendered, at top level, with no row bearing the cwd basename. Restored, green. |
+/// ## What the two discriminators isolate, stated honestly
 ///
-/// ## What the two reverts isolate, stated honestly
+/// A tree that draws the new root's children at top level, with no synthetic root row,
+/// reddens assertion 6 alone: assertions 3, 4 and 5 all stay green.
 ///
-/// Assertion 6's revert is genuinely isolated: assertions 3, 4 and 5 all stay green
-/// under it and only assertion 6 reddens.
-///
-/// Assertion 4's revert is NOT symmetric, and the asymmetry is inherent rather than a
+/// The other direction is NOT symmetric, and the asymmetry is inherent rather than a
 /// weakness in the fixture: with no re-root at all the sidebar keeps the LAUNCH root
 /// label, so [`CD_OCR_ROOT_NODE`] is absent too. Assertion 4 fails first and
-/// assertion 6 is never evaluated under it — the same shape as the first project-search
-/// smoke's assertion 6, which every falsifier reaching it reddens assertion 5 before.
-/// What makes the two rows independently falsifiable is the OTHER direction:
-/// assertion 6's revert reddens 6 alone.
+/// assertion 6 is never evaluated — the same shape as the first project-search
+/// smoke's assertion 6, which every build reaching it reddens assertion 5 before.
+/// What makes the two rows independently falsifiable is the first direction: a missing
+/// synthetic root reddens 6 alone.
 ///
 /// ## No must-NOT-contain assertion on the launch cwd's contents, deliberately
 ///
@@ -2503,7 +2485,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
          encode the full buffer path with `%` separators and therefore contain \
          {CD_OCR_ROOT_NODE:?} verbatim — a swap-file row would satisfy assertion 6 with no \
          synthetic root row on screen, and this smoke would pass green against exactly the build \
-         assertion 6's revert produces. Move the override back out of the search root; do NOT \
+         assertion 6 exists to catch. Move the override back out of the search root; do NOT \
          weaken assertion 6.",
         state_override.display(),
         root.display()
@@ -2573,7 +2555,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
     let ocr_text = ocr_to_lowercase(&out_png);
 
     // Assertion 4 (discriminator): the window re-rooted on Neovim's cwd and the root auto-expanded.
-    // See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-reverts
+    // See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-assertions
     assert!(
         ocr_text.contains(CD_OCR_ROOTED),
         "{SMOKE}: OCR did not contain {CD_OCR_ROOTED:?} — the name of {CD_TARGET_FILE}, which \
@@ -2582,7 +2564,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
          really is in that directory and this is the front-end's half. The candidate causes, in \
          order:\n\
          (a) THE WINDOW NEVER RE-ROOTED. `shell::settle_reroot` did not act on the live working \
-         directory — this is the documented revert for this row, and it leaves assertion 3 green \
+         directory — this is the failure this row exists for, and it leaves assertion 3 green \
          exactly as you see it. Distinguish it from (b) using the OCR dump below: if \
          {CD_OCR_ROOT_NODE:?} is ALSO absent, the sidebar is still rooted at the launch cwd and \
          this is (a).\n\
@@ -2622,8 +2604,8 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
         out_png.display()
     );
 
-    // Assertion 6 (discriminator): the synthetic root node. With the title proved `~`, the root row is
-    // the only source. See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-reverts
+    // Assertion 6 (discriminator): the synthetic root node, its only source with the title `~`.
+    // See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-assertions
     assert!(
         ocr_text.contains(CD_OCR_ROOT_NODE),
         "{SMOKE}: OCR did not contain {CD_OCR_ROOT_NODE:?} — the basename of the working \
@@ -2631,7 +2613,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
          tree did re-root and is listing that directory's files; and assertion 5 is GREEN, so the \
          header bar is showing `~` and this word could not have come from the title. The candidate \
          causes, in order: (a) the root store still holds `children_of(entries, \"\")` directly \
-         instead of a single `root_node(<label>)` — the documented revert for this row, and it \
+         instead of a single `root_node(<label>)` — the failure this row exists for, and it \
          leaves assertion 4 green exactly as you see it; (b) the root node is installed but its \
          LABEL is wrong, which means `workspace::root_label` is not being passed the re-root \
          target (check the `Reroot` arm of `shell::settle_reroot`, not `tree_view`); (c) the root \

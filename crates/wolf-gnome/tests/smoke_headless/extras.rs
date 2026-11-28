@@ -383,16 +383,15 @@ fn read_named(path: &Path, ints: usize, smoke: &str) -> (String, Vec<i64>) {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: M1's readback is `cva.md` at 120, column 4, `w0` 120 | none | n/a |
-/// | E16a | M1: `cvb` saved at `{30, 0}`, and `cva` at `{1, 0}`, not where its cursor is | in `set_active_pane`, delete the capture of the previous pane | M1: `cvb`'s cursor `None` |
-/// | — | precondition: M2's readback is another Neovim, with one window | none | n/a |
-/// | E16b | M2: `cva` saved at `{120, 3}` with top line 120 | in `on_tab_selected`, delete the previous tab's `capture_viewports` | M2: `cva` `{1, 0}`, top 1 |
-/// | E16f | the same | the edit capture stores `top_line: 1` | M2: top 1 |
-/// | E16c | Q: `cvc` saved at `{40, 0}`, and tab 1 the active tab | in `Coordinator::quit`, delete the capture loop | Q: `cvc`'s cursor `None` |
-/// | E16e | Q: tab 0 is `vertical[cva, cvb]`, focused on pane 0 | the gather writes `focused: None` | Q: focused `None` |
-/// | E16g | run 2: tab 1 on line 40; tab 0 on `cva.md` at 120, column 4, `w0` 120, and `cvb`'s window on line 30 | `PaneHandle::request_layout_rebuild` stores the restored tab with every edit pane's `cursor` and `top_line` `None` | run 2: `cva` on line 1 |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: M1's readback is `cva.md` at 120, column 4, `w0` 120 |
+/// | E16a | M1: `cvb` saved at `{30, 0}`, and `cva` at `{1, 0}`, not where its cursor is |
+/// | — | precondition: M2's readback is another Neovim, with one window |
+/// | E16b, E16f | M2: `cva` saved at `{120, 3}` with top line 120 |
+/// | E16c | Q: `cvc` saved at `{40, 0}`, and tab 1 the active tab |
+/// | E16e | Q: tab 0 is `vertical[cva, cvb]`, focused on pane 0 |
+/// | E16g | run 2: tab 1 on line 40; tab 0 on `cva.md` at 120, column 4, `w0` 120, and `cvb`'s window on line 30 |
 ///
 /// M1's `cva` at `{1, 0}` is what says the capture is moment-based: the cursor moved to 120
 /// with no focus change, so a continuous capture would have saved `{120, 3}` there. Clamping
@@ -765,13 +764,10 @@ pub(crate) fn saved_preview_scroll(
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | E17a | C: a lone preview of [`PS_FILE`] with a scroll in [`PS_SCROLL_RANGE`] | in `sync_preview_view`, register no script message handler | C: scroll `None` |
-/// | E17b | the same | in `on_window_closing`'s `KeepSubtree` arm, delete the capture | C: scroll `None` |
-/// | E17c | Q: the scroll within half of run 2's wheel of C's plus that wheel | in `on_preview_load_finished`, take `pending_scroll` and evaluate no script | Q: about `PS_RESTORE_DETENTS · δ`, below the band |
-/// | E17d | the same | in `on_preview_load_finished`, return straight after the fragment branch | Q: s1, below the band |
-/// | E17e | the same | in `on_preview_load_finished`, evaluate `scroll_to_fraction_js(fraction * 2.0)` | Q: about `2·s1 + PS_RESTORE_DETENTS · δ`, above the band |
+/// | ID | assertion |
+/// | --- | --- |
+/// | E17a, E17b | C: a lone preview of [`PS_FILE`] with a scroll in [`PS_SCROLL_RANGE`] |
+/// | E17c, E17d, E17e | Q: the scroll within half of run 2's wheel of C's plus that wheel |
 ///
 /// ## Premises, measured by this smoke and by nothing else
 ///
@@ -957,12 +953,12 @@ fn search_tab(project: &str, query: &str) -> Tab {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the click changed at least [`SB_MIN_CHANGED_PIXELS`] of the sidebar band | none | n/a |
-/// | — | precondition: Q's active tab is 1 | none | n/a |
-/// | E18a | Q: tab 1 saved with mode `Search` | `apply_selected_tab` shows no page | tab 1 saved `Tree` |
-/// | E18b | Q: tab 0 saved with mode `Tree` | `on_tab_selected` records nothing into the previous tab | tab 0 saved `Search` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the click changed at least [`SB_MIN_CHANGED_PIXELS`] of the sidebar band |
+/// | — | precondition: Q's active tab is 1 |
+/// | E18a | Q: tab 1 saved with mode `Search` |
+/// | E18b | Q: tab 0 saved with mode `Tree` |
 #[test]
 fn each_tab_keeps_its_sidebar_page_under_cage() {
     const SMOKE: &str = "each_tab_keeps_its_sidebar_page_under_cage";
@@ -1184,15 +1180,15 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | premise: the shell's directory is the canonical project, core's `toggle_terminal` | none | n/a |
-/// | E20a | the scenario reaches its readbacks | the restore calls no `toggle_terminal` | exit 134 or 40 |
-/// | E20c | M: `zoomed` is `"drawer"` | `layout_snapshot` writes `zoomed` as `leaf_index`, with the drawer read as `None` | M: zoomed `None` |
-/// | E20d | M: `focused` is `"drawer"` | the gather's `focused` reads a drawer as `None` | M: focused `None` |
-/// | E20e | M: the drawer open at [`DZ_SHARE`] | `plan_for_window` sets `drawer_share: DrawerShare::new()` | M: share 1/3 |
-/// | E20b | Z's rows exceed U's | at the drawer's bind, skip the Drawer zoom | Z equals U |
-/// | — | U's rows are a [`DZ_SHARE`] drawer's at this geometry | none | n/a |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | premise: the shell's directory is the canonical project, core's `toggle_terminal` |
+/// | E20a | the scenario reaches its readbacks |
+/// | E20c | M: `zoomed` is `"drawer"` |
+/// | E20d | M: `focused` is `"drawer"` |
+/// | E20e | M: the drawer open at [`DZ_SHARE`] |
+/// | E20b | Z's rows exceed U's |
+/// | — | U's rows are a [`DZ_SHARE`] drawer's at this geometry |
 ///
 /// U's rows derive through `terminal.rs`'s [`drawer_paned_at`] and `geometry`'s
 /// `divider_position` at the editor's fraction `1 - DZ_SHARE`, as `drawer_divider.rs` derives
@@ -1439,12 +1435,11 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the current buffer is [`RV_A_FILE`], so the saved focus restored | none | n/a |
-/// | — | precondition: the pane is at least [`RV_MIN_HEIGHT`] rows | none | n/a |
-/// | E23a | `w0` 120, line 130, column 3 | `apply_pending_views` returns at once | `w0` is not 120 |
-/// | E23b | the same | `restore_extras` calls `set_window_cursor` for each seeded edit view at once, and sets no `pending_view` | `w0` is not 120 |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the current buffer is [`RV_A_FILE`], so the saved focus restored |
+/// | — | precondition: the pane is at least [`RV_MIN_HEIGHT`] rows |
+/// | E23a, E23b | `w0` 120, line 130, column 3 |
 ///
 /// ## Premises
 ///

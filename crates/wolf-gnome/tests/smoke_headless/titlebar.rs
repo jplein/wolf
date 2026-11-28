@@ -860,17 +860,17 @@ fn titlebar_smoke(smoke: &str, background: Background) {
 ///
 /// ## Assertions
 ///
-/// | # | capture | assertion | kind | falsifier |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | all | the backgrounds and the WolfTitlebar fixture are distinct | precondition | none |
-/// | 2 | all | the scenario exits 0 | precondition | none |
-/// | 3 | FOCUSED | readback `lighthouse`, `dark`, `2` | precondition | none |
-/// | 4 | FOCUSED | grid, header and tab bar are the dark background | discriminator | C8 drops the header selector, C9 the tab bar's |
-/// | 5 | FOCUSED | the title and the tabs' text are drawn lighter than the background | discriminator | C13a: `Appearance::Dark` gives `ColorScheme::Default` |
-/// | 6 | LIVE | grid, header and tab bar are the light background | discriminator | C11: `apply` stops after the first colour |
-/// | 7 | WOLF | the grid is the light background, and header and tab bar `WolfTitlebar`'s | discriminator | C12: `refresh_titlebar` passes `None` for `WolfTitlebar` |
-/// | 8 | BACKDROP | WOLF's title contrast reaches [`TB_BACKDROP_MIN_REFERENCE_INK`], and BACKDROP's is at most [`TB_BACKDROP_MAX_INK_RATIO`] of it | precondition | none |
-/// | 9 | BACKDROP | header and tab bar are `WolfTitlebar`'s | discriminator | C10: `:not(:backdrop)` on both selectors |
+/// | # | capture | assertion | kind |
+/// | --- | --- | --- | --- |
+/// | 1 | all | the backgrounds and the WolfTitlebar fixture are distinct | precondition |
+/// | 2 | all | the scenario exits 0 | precondition |
+/// | 3 | FOCUSED | readback `lighthouse`, `dark`, `2` | precondition |
+/// | 4 | FOCUSED | grid, header and tab bar are the dark background | discriminator |
+/// | 5 | FOCUSED | the title and the tabs' text are drawn lighter than the background | discriminator |
+/// | 6 | LIVE | grid, header and tab bar are the light background | discriminator |
+/// | 7 | WOLF | the grid is the light background, and header and tab bar `WolfTitlebar`'s | discriminator |
+/// | 8 | BACKDROP | WOLF's title contrast reaches [`TB_BACKDROP_MIN_REFERENCE_INK`], and BACKDROP's is at most [`TB_BACKDROP_MAX_INK_RATIO`] of it | precondition |
+/// | 9 | BACKDROP | header and tab bar are `WolfTitlebar`'s | discriminator |
 ///
 /// BACKDROP's grid band is printed in the table, marked unasserted, because the save dialog
 /// covers it. Its exact share is what assertion 8's message reads to tell a dialog that
@@ -890,10 +890,9 @@ fn header_bar_and_tab_bar_take_the_editor_background_dark_under_cage() {
 /// and `ADW_DEBUG_COLOR_SCHEME=prefer-dark`, the title and the tabs' text drawn darker than
 /// the background, and LIVE, WOLF and BACKDROP over the dark background. Its title over
 /// `WolfTitlebar` has the least contrast of the two smokes, about 57 focused, which is what
-/// [`TB_BACKDROP_MIN_REFERENCE_INK`] is set under. Falsifier C13b, the
-/// `Appearance::Light` arm giving `ColorScheme::Default`, reddens assertion 5. Without
-/// `ADW_DEBUG_COLOR_SCHEME` the cage's desktop reads light and C13b would stay green, so its
-/// red is also what shows that the variable reaches the app.
+/// [`TB_BACKDROP_MIN_REFERENCE_INK`] is set under. Without `ADW_DEBUG_COLOR_SCHEME` the
+/// cage's desktop reads light, and assertion 5 could not tell an `Appearance::Light` arm
+/// giving `ColorScheme::Default` from a correct one.
 #[test]
 fn header_bar_and_tab_bar_take_the_editor_background_light_under_cage() {
     titlebar_smoke(
@@ -917,16 +916,16 @@ fn header_bar_and_tab_bar_take_the_editor_background_light_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | # | capture | assertion | kind | falsifier |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | all | the backgrounds and the WolfTitlebar fixture are distinct | precondition | none |
-/// | 2 | all | the scenario exits 0 | precondition | none |
-/// | 3 | FOCUSED | readback `lighthouse`, `dark` | precondition | none |
-/// | 4 | FOCUSED | OCR holds [`EMPTY_STATE_OCR`], so the view is up | precondition | none |
-/// | 5 | FOCUSED | the view bands are the dark background | discriminator | ES7: `TabHandle::refresh` skips `refresh_empty_state` |
-/// | 6 | LIVE | the view bands are the light background | discriminator | ES8: `EmptyStateStyle::apply` stops after the first colour |
-/// | 7 | WOLF | the header band is `WolfTitlebar`'s | precondition | none |
-/// | 8 | WOLF | the view bands are still the light background | discriminator | ES9: the view's colour comes from `titlebar_background` |
+/// | # | capture | assertion | kind |
+/// | --- | --- | --- | --- |
+/// | 1 | all | the backgrounds and the WolfTitlebar fixture are distinct | precondition |
+/// | 2 | all | the scenario exits 0 | precondition |
+/// | 3 | FOCUSED | readback `lighthouse`, `dark` | precondition |
+/// | 4 | FOCUSED | OCR holds [`EMPTY_STATE_OCR`], so the view is up | precondition |
+/// | 5 | FOCUSED | the view bands are the dark background | discriminator |
+/// | 6 | LIVE | the view bands are the light background | discriminator |
+/// | 7 | WOLF | the header band is `WolfTitlebar`'s | precondition |
+/// | 8 | WOLF | the view bands are still the light background | discriminator |
 ///
 /// Assertion 7 proves `WolfTitlebar` reached the window, so assertion 8 is evidence that it
 /// does not reach the view rather than that it reached nothing.

@@ -1683,9 +1683,8 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
 /// The outer drag changes the INNER paned's allocation, which is the one thing that
 /// changes its `max-position` and fires the re-apply. Without the write-back the
 /// tree still holds equal thirds, the re-apply restores `0.5`, and the middle and
-/// right panes come back equal — MEASURED in the red run below at 18 vs 19 cells,
-/// against the 0.7 share the inner drag had just left them at (widths
-/// `[14, 21, 9]`, which the write-back is what preserves).
+/// right panes come back equal, against the 0.7 share the inner drag had just left
+/// them at, which the write-back is what preserves.
 ///
 /// Its second clause is what stops the first being vacuous, and the hazard is real:
 /// `set_size_request` is a MINIMUM and a centred widget stays centred, so an
@@ -1694,12 +1693,6 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
 /// never taken effect — so the ratio is also required to sit at least
 /// [`MIN_RATIO_OFFSET`] away from the centre, and assertion 2 has already excluded
 /// a drag that did nothing.
-///
-/// ## Red-run revert (one line)
-///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | 5 | delete the `notify::position` handler from `pane_view::install_paned_position` | assertions 1-4 stay GREEN — the drag itself is stock `gtk::Paned` behaviour and is measured before any re-layout — and assertion 5 fires on its ratio-preservation clause, with the middle and right panes back at equal widths | AS PREDICTED. Assertions 1-4 all passed; assertion 5 fired on the ratio-preservation clause: "the middle pane's share of the middle/right pair was 0.7 after the inner drag and 0.4864864864864865 after the outer one — a change of 0.21351351351351344, beyond the 0.08 that cell quantization can explain. … Widths after the inner drag [14, 21, 9], after the outer drag [7, 18, 19]." `0 passed; 1 failed` in 57.41s |
 #[test]
 fn divider_drag_survives_a_pane_relayout_under_cage() {
     const SMOKE: &str = "divider_drag_survives_a_pane_relayout_under_cage";

@@ -305,12 +305,12 @@ fn assert_launch(
 ///
 /// ## Assertions, per launch
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | none |
-/// | 2 | Neovim reports `lighthouse` and the launch's background | precondition | none |
-/// | 3 | Lighthouse's `background` is none of its ANSI colours | precondition | none |
-/// | 4 | each row-1 cell's inset interior is at least [`TC_MIN_CELL_FRACTION`] exactly its ANSI colour | discriminator | `wolf_setup_theme_tracking`'s `terminal_color(n)` returns `-1` first; `canvas.rs`' `set_source(cr, paint.background)` swaps `r` and `b` |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | Neovim reports `lighthouse` and the launch's background | precondition |
+/// | 3 | Lighthouse's `background` is none of its ANSI colours | precondition |
+/// | 4 | each row-1 cell's inset interior is at least [`TC_MIN_CELL_FRACTION`] exactly its ANSI colour | discriminator |
 #[test]
 fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
     const SMOKE: &str = "terminal_pane_paints_lighthouses_ansi_colours_under_cage";

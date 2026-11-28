@@ -122,8 +122,8 @@ const CODEHL_FENCE_BODY: &str = "import \"fmt\"\n\
 ///
 /// The pinned Neovim ships seven parsers with `highlights` queries — `c`, `lua`,
 /// `markdown`, `markdown_inline`, `query`, `vim`, `vimdoc` ([`NVIM_BUILTIN_PARSERS`]).
-/// A fence in ANY of those seven would highlight with nothing vendored at all, so the
-/// named falsifier (deleting `init.lua`'s environment fallback) would leave this smoke
+/// A fence in ANY of those seven would highlight with nothing vendored at all, so a
+/// gate whose environment fallback is gone from `init.lua` would leave this smoke
 /// GREEN — a check aimed at the right property, looking somewhere the defect cannot
 /// appear. `go` is not one of the seven and IS one of the sixteen `flake.nix` vendors,
 /// which is exactly the combination the discriminator needs.
@@ -570,7 +570,7 @@ wait_file "$WINS" || exit 14
 # crates/wolf-ffi/tests/treesitter_highlight.rs uses. It is NOT
 # `vim.treesitter.highlighter.active[buf]`: that reads true even with no wolf
 # init.lua at all, because the pinned Neovim starts treesitter on markdown by
-# itself, so it would pass under this smoke's own falsifier.
+# itself, so it would pass with the gate not firing.
 wtype -- ":lua local s=-1 for _,b in ipairs(vim.fn.tabpagebuflist()) do local v=vim.b[b].wolf_preview_source_bufnr if v~=nil then s=v end end local m='NO' if s>0 then local ok,p=pcall(vim.treesitter.get_parser, s) if ok and p then pcall(function() p:parse(true) local k=p:children() if k['$HL_LANG']~=nil then m='OK' else for _,c in pairs(k) do if c:lang()=='$HL_LANG' then m='OK' end end end end) end end vim.fn.writefile({m..' src='..s}, '$LANGTREE')"
 wtype -k Return
 wait_file "$LANGTREE" || exit 14
@@ -624,7 +624,7 @@ exit 0
 /// nvim with no wolf `init.lua` at all, wolf `init.lua` with the gate NOT firing, and
 /// wolf `init.lua` with the gate firing — it reads true in ALL THREE, because the
 /// pinned Neovim starts treesitter on markdown by itself. It is a tautology, and an
-/// assertion on it would have passed under this smoke's own named falsifier. The
+/// assertion on it would have passed with the gate not firing. The
 /// injected langtree reads NO / NO / OK across the same three.
 ///
 /// ## Claims 6, 7 and 8 are judged TOGETHER, and that is not a style choice
@@ -632,9 +632,9 @@ exit 0
 /// A chain of `assert!`s panics on the first one that fails, so a claim that only ever
 /// fails alongside an earlier one has NO verbatim red of its own — nobody has ever read
 /// its failure text, and nothing proves it can produce one. That is claim 8's position:
-/// MEASURED, BOTH named falsifiers make the langtree read `NO src=2`, because an
-/// injected child langtree needs the compiled parser as well as the injections query.
-/// So every edit that reddens claim 8 reddens claim 6 first.
+/// MEASURED, the langtree reads `NO src=2` whether the parsers or the queries miss the
+/// runtimepath, because an injected child langtree needs the compiled parser as well as
+/// the injections query. So every build that reddens claim 8 reddens claim 6 first.
 ///
 /// The three claims are therefore accumulated and reported in one combined failure,
 /// each naming itself and its feat-list row. That matters because claims 6 and 8 are
@@ -652,22 +652,17 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column gives each row's green or red outcome. This
-/// smoke prints no readings, and the figures a threshold rests on are in that constant's own
-/// doc.
-///
-/// | # | assertion (0–5) or claim (6–8) | kind | falsifying edit | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | [`CODEHL_HL_LANG`] is not one of [`NVIM_BUILTIN_PARSERS`], and the two fence languages differ | **tripwire on the fixture** — no `src/` falsifier by construction | re-point the fence at `c` or `lua` | n/a. It runs before the compositor. Without it, a fence in one of the seven builtins would highlight with nothing vendored and claim 6 would stay green under its own falsifier. |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | the PNG is present and decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle mean what it says | none; do not invent one | n/a |
-/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do | none; do not invent one | green: `Preview: cbhl.md,cbhl.md` |
-/// | 4 | `web_top` is locatable | precondition — the web view's own top edge, self-located from the pixels | none; do not invent one | green: `web_top` is the view's top edge, above the root padding |
-/// | 5 | exactly TWO majority-[`CODEHL_PRE_BG`] runs of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, of EQUAL height | precondition — BOTH fences rendered as `pre` blocks, and NEITHER was clipped by the scan limit. The run COUNT cannot see a clipped block: a truncated run is still exactly one run, and a control rect short of its subject can only LOWER claim 7's count, which would make the control read stronger than it is. | none; do not invent one | green, inside the scan margin [`CODEHL_PARAGRAPH`] records |
-/// | 6 | run 1 carries at least [`CODEHL_MIN_CHROMA_PX`] chromatic pixels | **discriminator** — the vendored parsers reach the rendered document (feat-list row "Syntax-highlighted code blocks") | in `runtime/nvim/init.lua`, revert the PARSERS probe to a bare sibling `uv.fs_stat` (leave the queries fallback). `parser/go.so` is then off the runtimepath, the block renders plain, and this count collapses to the control's level. ISOLATED against the FFI suite, and this is not obvious: all three `wolf-ffi` treesitter tests stay GREEN, because none of them reaches `init.lua`'s environment fallback — two stage real siblings in a temp directory and the third loads the `.so` by absolute path. It is NOT isolated from claim 8, which reddens with it. | green, with the headroom [`CODEHL_MIN_CHROMA_PX`] records |
-/// | 7 | run 2 carries at most [`CODEHL_MAX_CHROMA_PX`] chromatic pixels | **in-capture control** — the chroma in run 1 comes from the highlighter and not from the renderer | none of its own. On a host with subpixel antialiasing it would fire in the GREEN run if `CODEHL_CHROMA_MIN` were ever set too low; on this host, whose antialiasing is grayscale, that failure mode is invisible and the threshold's legal window is what guards it instead. | green: zero, as [`CODEHL_MAX_CHROMA_PX`] records |
-/// | 8 | the langtree readback's first token is [`CODEHL_LANGTREE_OK`] | **discriminator** — the vendored trees fire `init.lua`'s gate inside the running application (feat-list row "Vendored treesitter plugins and parsers", its editor half) | in `runtime/nvim/init.lua`, delete the environment fallback from the QUERIES probe (leave the parsers one). The outer gate then does not fire, so NEITHER tree lands on the runtimepath and this reads NO. Claim 6 reddens under this edit too, and claim 6's OWN falsifier reddens this one — MEASURED, the parsers-probe edit also reads `NO src=2`, because an injected child langtree needs the parser as well as the injections query. Neither falsifier isolates it, which is exactly why the three claims are accumulated instead of chained. | green: `OK src=2` |
+/// | # | assertion (0–5) or claim (6–8) | kind |
+/// | --- | --- | --- |
+/// | 0 | [`CODEHL_HL_LANG`] is not one of [`NVIM_BUILTIN_PARSERS`], and the two fence languages differ | **tripwire on the fixture** — no `src/` falsifier by construction |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | the PNG is present and decodes at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle mean what it says |
+/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
+/// | 4 | `web_top` is locatable | precondition — the web view's own top edge, self-located from the pixels |
+/// | 5 | exactly TWO majority-[`CODEHL_PRE_BG`] runs of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, of EQUAL height | precondition — BOTH fences rendered as `pre` blocks, and NEITHER was clipped by the scan limit. The run COUNT cannot see a clipped block: a truncated run is still exactly one run, and a control rect short of its subject can only LOWER claim 7's count, which would make the control read stronger than it is. |
+/// | 6 | run 1 carries at least [`CODEHL_MIN_CHROMA_PX`] chromatic pixels | **discriminator** — the vendored parsers reach the rendered document (feat-list row "Syntax-highlighted code blocks") |
+/// | 7 | run 2 carries at most [`CODEHL_MAX_CHROMA_PX`] chromatic pixels | **in-capture control** — the chroma in run 1 comes from the highlighter and not from the renderer |
+/// | 8 | the langtree readback's first token is [`CODEHL_LANGTREE_OK`] | **discriminator** — the vendored trees fire `init.lua`'s gate inside the running application (feat-list row "Vendored treesitter plugins and parsers", its editor half) |
 ///
 /// ## The conventions it obeys
 ///
@@ -693,8 +688,8 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
         "{SMOKE}: the highlighted fence's language {CODEHL_HL_LANG:?} is one of \
          {NVIM_BUILTIN_PARSERS:?} — the parsers the pinned Neovim ships with a `highlights` query \
          and NOTHING vendored. A fence in one of those seven highlights on a bare checkout, so \
-         claim 6 below would stay GREEN under its own named falsifier (deleting `init.lua`'s \
-         environment fallback) and this smoke would prove nothing about the vendoring at all. Pick \
+         claim 6 below would stay GREEN with `init.lua`'s environment fallback deleted, and \
+         this smoke would prove nothing about the vendoring at all. Pick \
          a language that is in `flake.nix`'s sixteen and NOT in this list; `go` is the one this \
          fixture was measured with."
     );
@@ -837,6 +832,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
         capture.height
     );
     let blocks = majority_colour_runs(&capture, block_scan, CODEHL_PRE_BG, CODEHL_MIN_BLOCK_ROWS);
+    eprintln!("{SMOKE} readings: web top {web_top}; CODEHL_PRE_BG runs {blocks:?}");
     assert_eq!(
         blocks.len(),
         2,
@@ -850,9 +846,10 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
          `render_source_html` stopped degrading an unknown language to the plain render. MORE than \
          two means something else on the page paints that colour across the sampled width. Both \
          blocks are located from the PIXELS, so this says nothing about where the renderer put \
-         them. Capture kept at {}.",
+         them. Capture kept at {}. {}",
         blocks.len(),
-        out_png.display()
+        out_png.display(),
+        row_hits_listing(block_scan, &capture.row_hits(block_scan, CODEHL_PRE_BG))
     );
 
     // Same run count and same height: a run clipped by the scan limit is still one run, and a clipped
@@ -886,8 +883,12 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     // evaluated from data already in hand rather than after two claims that could panic.
     let raw = read_readback(&langtree, SMOKE);
     let first = raw.split_whitespace().next().unwrap_or("");
+    eprintln!(
+        "{SMOKE} readings: highlighted block {hl_rect:?} {hl:?}; plain block {plain_rect:?} \
+         {plain:?}; langtree readback {raw:?}"
+    );
 
-    // Claims 6, 7 and 8 are collected into one failure, since claim 8's falsifiers redden 6 first (see
+    // Claims 6, 7 and 8 are collected into one failure, since what reddens claim 8 reddens 6 first (see
     // the doc comment). Every claim must push on its failing branch, or it passes silently.
     let mut unmet: Vec<String> = Vec::new();
 
@@ -956,15 +957,15 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
              have an injected child for {CODEHL_HL_LANG:?}? That needs BOTH vendored trees on the \
              runtimepath — nvim-treesitter's `queries/markdown/injections.scm` to route the fenced \
              region, and a compiled `parser/{CODEHL_HL_LANG}.so` to parse it — so a NO means \
-             `runtime/nvim/init.lua`'s gate did not deliver them. MEASURED: BOTH named falsifiers \
-             produce `NO src=2`, the queries one because the outer gate then does not fire at all \
+             `runtime/nvim/init.lua`'s gate did not deliver them. MEASURED: either probe losing its \
+             environment fallback produces `NO src=2`, the queries one because the outer gate then does not fire at all \
              and neither tree lands, the parsers one because an injected child needs the compiled \
              parser too. Nothing here isolates which probe lost its environment fallback; read \
              `init.lua`'s gate to find out.\n\
              Do NOT replace this with `vim.treesitter.highlighter.active[buf] ~= nil`. MEASURED: \
              that reads true with no wolf `init.lua` at all, because the pinned Neovim starts \
-             treesitter on markdown by itself — it is a tautology that would pass under this \
-             smoke's own falsifier."
+             treesitter on markdown by itself — it is a tautology that would pass with the gate \
+             not firing."
         ));
     }
 
@@ -1074,7 +1075,7 @@ const CODEBG_SOURCE_FILE: &str = "pvcodebg.md";
 /// inline box starts left of [`preview_theme_preview_columns`], so a colour painted on it is a
 /// strict majority of the sampled columns only when the line reaches well past their midpoint.
 /// A short line would leave such a colour a minority on every row, and the `pre` colour would
-/// still read as one unbroken run under the falsifier that removes `pre code`'s transparency.
+/// still read as one unbroken run with `pre code` no longer transparent.
 /// The same width puts ink across most of the sampled columns, which is why the smoke bridges
 /// short gaps between runs: see [`CODEBG_MAX_INK_GAP_ROWS`].
 ///
@@ -1102,7 +1103,7 @@ const CODEBG_LINE_MAX_CHARS: usize = 44;
 /// as its x-height top, the glyphs can leave the `pre` colour a minority for a row or two even
 /// though the block is painted behind them. Without the bridge those rows split one block in two.
 ///
-/// The upper side is what row 6c's falsifier opens. A background painted behind the lines covers
+/// The upper side is what row 6c reads. A background painted behind the lines covers
 /// each line's whole content area, most of its line box, so the gaps it leaves in the `pre`
 /// colour are many times this bridge, and closing ink gaps does not close them.
 ///
@@ -1205,21 +1206,17 @@ struct CodeBgLaunch<'a> {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets no revert: inventing one would manufacture a discriminator this smoke
-/// does not have. The table carries no measured counts: each launch prints its own on a
-/// `readings:` line.
-///
-/// | # | assertion | kind | falsifying edit |
-/// | --- | --- | --- | --- |
-/// | 0 | [`CODEBG_FENCE_BODY`] is four lines of [`CODEBG_LINE_MIN_CHARS`] to [`CODEBG_LINE_MAX_CHARS`] characters, with no tab | tripwire on the fixture | none in `src/`; a fixture edit that would disarm the falsifier of row 6c |
-/// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion | none; do not invent one |
-/// | 2 | both PNGs present, each decoding at the pinned output size | precondition | none; do not invent one |
-/// | 3 | each launch's `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — exactly two panes, the right one a preview | none; do not invent one |
-/// | 4 | `web_top`, the first row entirely the launch's body background across the preview columns, is locatable | precondition | none; do not invent one |
-/// | 5 | no bridged majority run of the launch's `pre` colour, of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, in the editor pane | control, self-checking | none |
-/// | 6a | exactly one bridged majority run of it in the preview pane, run 1 (dark) | **discriminator** | in `wolf-core`'s `markdown/themes/default.css`, the dark `body.wolf-markdown pre` back to `#161616`; run 1 reads zero runs |
-/// | 6b | the same, run 2 (light) | **discriminator** | the light block's `body.wolf-markdown pre` back to `#eaeaea`; run 2 reads zero runs, run 1 passes |
-/// | 6c | the same, behind every line | **discriminator** | delete `background: transparent;` from `body.wolf-markdown pre code` in `wolf-core`'s `markdown/base.css`; the theme's inline `code` background behind each line splits run 1's block into strips shorter than [`CODEHL_MIN_BLOCK_ROWS`], separated by gaps taller than [`CODEBG_MAX_INK_GAP_ROWS`] |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | [`CODEBG_FENCE_BODY`] is four lines of [`CODEBG_LINE_MIN_CHARS`] to [`CODEBG_LINE_MAX_CHARS`] characters, with no tab | tripwire on the fixture |
+/// | 1 | `status.success()` | precondition — the two-launch cage scenario ran to completion |
+/// | 2 | both PNGs present, each decoding at the pinned output size | precondition |
+/// | 3 | each launch's `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — exactly two panes, the right one a preview |
+/// | 4 | `web_top`, the first row entirely the launch's body background across the preview columns, is locatable | precondition |
+/// | 5 | no bridged majority run of the launch's `pre` colour, of at least [`CODEHL_MIN_BLOCK_ROWS`] rows, in the editor pane | control, self-checking |
+/// | 6a | exactly one bridged majority run of it in the preview pane, run 1 (dark) | **discriminator** |
+/// | 6b | the same, run 2 (light) | **discriminator** |
+/// | 6c | the same, behind every line | **discriminator** |
 #[test]
 fn preview_code_block_background_follows_the_configured_appearance_under_cage() {
     const SMOKE: &str =
@@ -1505,13 +1502,14 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
          colour across the sampled width, or a line's ink starved more consecutive rows than \
          the bridge closes, which shows as a gap of a few rows inside the block in the own \
          strips. Re-measure those strips before widening CODEBG_MAX_INK_GAP_ROWS, because \
-         widening it towards a line box disarms the falsifier that removes `pre code`'s \
-         transparency.",
+         widening it towards a line box disarms the check that `pre code` stays \
+         transparent. {}",
         own.len(),
         launch.pre_bg_name,
         launch.pre_bg,
         launch.other_pre_bg_name,
-        launch.other_pre_bg
+        launch.other_pre_bg,
+        row_hits_listing(block_scan, &capture.row_hits(block_scan, launch.pre_bg))
     );
 }
 
@@ -1683,10 +1681,9 @@ const CODEGRID_CHIP_BAND_PX: usize = 24;
 ///
 /// The floor is set well below 743 rather than at it, per this binary's discipline of
 /// picking a floor with headroom rather than the measured value: 6.2x, which is what
-/// keeps the assertion from failing on a host whose glyph rasterization differs. The
-/// falsifier — removing `background-color` from the code rule in `wolf-core`'s
-/// `markdown/themes/default.css` — takes the count to **4**, so the discrimination is
-/// not marginal at any floor in this range.
+/// keeps the assertion from failing on a host whose glyph rasterization differs. With no
+/// `background-color` on the code rule in `wolf-core`'s `markdown/themes/default.css`
+/// the count is **4**, so the discrimination is not marginal at any floor in this range.
 ///
 /// That measured 4 also settles the question the WIDE band raised, and it settles it
 /// affirmatively: a band reaching further left than the rule's could in principle pick
@@ -1904,15 +1901,15 @@ exit 0
 /// heading's size, sits around the heading's baseline, so its middle falls within a few rows
 /// of the line box's middle.
 ///
-/// ## The assertions have DIFFERENT falsifiers, and their ORDER is what keeps them apart
+/// ## The assertions read DIFFERENT defects, and their ORDER is what keeps them apart
 ///
 /// Assertions 7 and 8 are geometry and assertion 5 is paint. Losing a heading's
 /// `margin-bottom` moves the heading's box into the next paragraph's baseline, which 7a
 /// sees before the pitch it also shortens; losing the code element's `line-height: 0` grows
 /// every code-carrying line alike, so 7a holds and 7b's pitch goes off the grid; growing a
 /// margin moves a pitch or the rule by a whole baseline; removing the chip's
-/// `background-color` empties the chip band and changes no geometry. Each falsifier's
-/// first red is a different assertion, so the first red names its cause.
+/// `background-color` empties the chip band and changes no geometry. Each defect's first
+/// red is a different assertion, so the first red names its cause.
 ///
 /// ## Assertion 5 is what stops a documented claim from rotting silently
 ///
@@ -1927,22 +1924,17 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert. Green readings are what this smoke's `{SMOKE} readings:`
-/// lines print, red ones are the named falsifier's failure message, and the rest are marked
-/// derived, all on a 1280x720 output. Every row range is half-open, as [`BlockRun`] prints it: 162..182 is rows
-/// 162 to 181. The IDs name the falsifying edits, so a run's report can cite them.
-///
-/// | # | assertion | kind | falsifying edit | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | the PNG is present and decodes at the pinned output size | precondition | none; do not invent one | n/a |
-/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do | none; do not invent one | n/a |
-/// | 4 | `web_top` is locatable, and a row matching [`CODEGRID_HR_COLOUR`] exists below it | precondition — both ends of the measured distance were found | none; do not invent one | content top 159, measured. Rule at absolute 519, measured. `web_top`, the view's own top, is 139 by derivation, 159 less `EDITOR_PADDING_PX`, not re-measured |
-/// | 5 | the first paragraph's band carries at least [`CODEGRID_MIN_CHIP_PX`] exactly-[`CODEGRID_CHIP_COLOUR`] pixels | **discriminator** — `line-height: 0` removed the line box's union term and NOT the chip's background | G1f: remove `background-color` from the dark `body.wolf-markdown code` rule in `wolf-core`'s `markdown/themes/default.css`. ISOLATED, and that is the reason it exists: removing a background changes no geometry, so assertion 8 and the declared-value tests stay green. It comes before 6, which would otherwise redden first on a chipless capture. | green: 743 in the band, at 20–50 exact pixels per row over the chip's 20 rows. Red (G1f): **4**, which is also what shows the wide band carries no contamination from the editor half. |
-/// | 6 | [`exact_colour_runs`] finds exactly 4 chips left of [`CODEGRID_CHIP_SPLIT_X_PX`] and 3 right of it, between the content's top and the rule | precondition — every block's chip was located, and the bands split paragraphs from headings | none; do not invent one | measured: paragraph chips at absolute 162..182, 282..302, 378..398 and 474..494; heading chips at 232..256, 329..352 and 428..446 |
-/// | 7a | the middle row of each heading's chip lies in the baseline that ends one baseline above the next paragraph's line box | **discriminator** — each heading is followed by one baseline | G1a, G1b, G1c: `margin-bottom: 24px;` → `margin-bottom: 0;` in `body.wolf-markdown h3`, `h4` or `h6` of `markdown/base.css`. Each reddens its own heading's 7a first, and every heading before it passes: the next paragraph moves up 24 onto that heading's box, while each earlier box keeps its baseline below. NOT isolated: `headings_declare_their_spec_margins` in `markdown_render.rs` reddens too | measured: middles at offsets 85, 181 and 278, inside the windows at 72..96, 168..192 and 264..288 |
-/// | 7b | the chip-top distance across each heading is its [`CODEGRID_HEADING_PITCHES_PX`] entry | **discriminator** — every code-carrying line is one baseline, and every collapsed margin is its declared size | G1d: delete `line-height: 0;` from `body.wolf-markdown code` in `markdown/base.css`; the h3's pitch goes off the grid while its 7a holds, since every paragraph's chip moves with its line box. G1g: `margin-top: 24px;` → `margin-top: 48px;` in `body.wolf-markdown h4`; the h4's pitch reads 120, while its 7a holds, since the heading and the paragraph after it both move 24. Neither is isolated from `markdown_render.rs`, whose declared-value tests redden too, and the PAIRING is the diagnosis — a red smoke over a GREEN declared-value test says the engine stopped honouring the declaration | measured: 120, 96, 96. G1d reads 122 for the h3, and G1g reads 120 for the h4 |
-/// | 8 | `hr_row - (web_top + EDITOR_PADDING_PX)` is exactly [`CODEGRID_HR_OFFSET_PX`] | **discriminator** — the whole document stacks to fifteen baselines | G1e: `margin: 24px 0 0;` → `margin: 48px 0 0;` in `body.wolf-markdown hr`; it reads 384, and every pitch is unaffected | measured: 360. G1e reads 384 |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | the PNG is present and decodes at the pinned output size | precondition |
+/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the source | precondition — a preview pane exists, and exactly two panes do |
+/// | 4 | `web_top` is locatable, and a row matching [`CODEGRID_HR_COLOUR`] exists below it | precondition — both ends of the measured distance were found |
+/// | 5 | the first paragraph's band carries at least [`CODEGRID_MIN_CHIP_PX`] exactly-[`CODEGRID_CHIP_COLOUR`] pixels | **discriminator** — `line-height: 0` removed the line box's union term and NOT the chip's background |
+/// | 6 | [`exact_colour_runs`] finds exactly 4 chips left of [`CODEGRID_CHIP_SPLIT_X_PX`] and 3 right of it, between the content's top and the rule | precondition — every block's chip was located, and the bands split paragraphs from headings |
+/// | 7a | the middle row of each heading's chip lies in the baseline that ends one baseline above the next paragraph's line box | **discriminator** — each heading is followed by one baseline |
+/// | 7b | the chip-top distance across each heading is its [`CODEGRID_HEADING_PITCHES_PX`] entry | **discriminator** — every code-carrying line is one baseline, and every collapsed margin is its declared size |
+/// | 8 | `hr_row - (web_top + EDITOR_PADDING_PX)` is exactly [`CODEGRID_HR_OFFSET_PX`] | **discriminator** — the whole document stacks to fifteen baselines |
 #[test]
 fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
     const SMOKE: &str = "preview_inline_code_keeps_the_baseline_grid_under_cage";
@@ -2492,12 +2484,9 @@ const PICKOVER_SAMPLE_MIN_FILL_FRACTION: f64 = 0.98;
 /// is also what makes that trim safe: a span of at least 200 is over sixteen times the
 /// inset, so the subtraction that takes it cannot go negative.
 ///
-/// The P1b red capture carries exactly that 0. Read off the retained red PNG:
-/// `web_top` 159, `web_left` 787 and `box_right` 787 (139, 767 and 767 by derivation with
-/// the view reaching its pane's edge and its strip), so R is degenerate at zero area
-/// and this width reads 0 against the floor. That run reddened assertion 4 first and
-/// never reached here, which is why the 0 is quoted from the PNG rather than from a
-/// failure message — and why this floor is a discriminator rather than decoration.
+/// A box visible nowhere over the web view leaves `box_right` at `web_left`, so R is
+/// degenerate at zero area and this width reads 0 against the floor, which is why this
+/// floor is a discriminator rather than decoration.
 ///
 /// The fill-side scan that locates `box_right` (see [`PICKOVER_EDGE_MIN_NON_FILL_PX`])
 /// preserves that 0, and the reason is worth writing down because it is what stops the
@@ -2587,8 +2576,8 @@ const PICKOVER_EDGE_MIN_NON_FILL_PX: usize = 32;
 ///
 /// ## Where it may NOT be applied
 ///
-/// Only after both halves of assertion 6 have run. Under the P1b paint-order falsifier
-/// `box_right == web_left`, so an inset taken first yields `x1 < x0` and panics on the
+/// Only after both halves of assertion 6 have run. With the box painted below the window
+/// overlay's main child, `box_right == web_left`, so an inset taken first yields `x1 < x0` and panics on the
 /// underflow inside [`SampleRect::pixels`] instead of reddening assertion 6 with its own
 /// diagnostic. See [`PICKOVER_MIN_OVERLAP_W_PX`] for the span that makes the subtraction
 /// unconditionally safe once that assertion has passed.
@@ -2653,8 +2642,8 @@ const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
 /// strictly between the two measured heights, and the two are 12 rows apart with no reading
 /// in between.
 ///
-/// 28 is their midpoint, so neither side is favoured: 6 rows above the 22 the falsifier
-/// produces (27 % of it) and 6 rows below the 34 the shipped stylesheet produces (18 % of
+/// 28 is their midpoint, so neither side is favoured: 6 rows above the 22 a row with no
+/// padding measures (27 % of it) and 6 rows below the 34 the shipped stylesheet produces (18 % of
 /// it). The row may lose 6 of its 34 rows to a font metric before this floor speaks, and
 /// the padding cannot be dropped without it speaking.
 ///
@@ -2683,7 +2672,7 @@ const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
 ///
 /// Nothing lands in between: not one row reads between 1 and 148 of either colour, so every
 /// threshold in `1..=149` classifies all 189 rows identically, and 64 is one arbitrary point
-/// inside a gap of 149. The F3 build holds the same shape — 22 highlight rows reading 156 to
+/// inside a gap of 149. A row with no padding holds the same shape — 22 highlight rows reading 156 to
 /// 200, against 167 rows reading zero highlight and 200 fill.
 ///
 /// ## So it is not load-bearing, and a wider label does not reach it
@@ -2693,7 +2682,7 @@ const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
 /// to cover another 85 of the 200 scanned columns before that row stopped classifying as the
 /// selection. A longer display path is not a reason to retune this number.
 ///
-/// The axis says the same. Between the shipped build and F3 the highlight's bounding box
+/// The axis says the same. Between the shipped build and one with no row padding the highlight's bounding box
 /// keeps its width, `x 471..1058`, and moves only vertically, `y 117..150` against
 /// `y 117..138`: the highlight stretches to the list's width whatever the horizontal padding
 /// does, so the count this threshold reads is taken along the axis that does not move.
@@ -3016,7 +3005,8 @@ exit 0
 /// y 159..459, 79,800 pixels.
 ///
 /// S is constructed only AFTER both halves of assertion 6 have passed, and the ordering
-/// is load-bearing rather than tidy: under the P1b falsifier `box_right == web_left`, so
+/// is load-bearing rather than tidy: with the box painted below the window overlay's main
+/// child, `box_right == web_left`, so
 /// an inset taken any earlier gives `x1 < x0` and panics on the underflow inside
 /// `SampleRect::pixels` in place of assertion 6's diagnostic. Clearing the 200-pixel
 /// floors is what makes the two subtractions unconditionally safe.
@@ -3028,7 +3018,7 @@ exit 0
 /// Assertion 9 reads neither rectangle, and deliberately: the box measures 600 x 400
 /// whatever its rows do, so no reading of R or S is an observable of the row metrics.
 /// S's top follows the selected row's bottom, but no reading of S tells the row's height,
-/// and under F3 the row ends above `web_top` by derivation, which leaves S at R's top. It
+/// and with no row padding the row ends above `web_top` by derivation, which leaves S at R's top. It
 /// scans [`pickover_fill_reference_band`]'s columns UPWARD from that band instead, and its
 /// region is bounded by the box rather than by a literal — see the comment at the
 /// assertion for the walk and what stops it.
@@ -3047,111 +3037,17 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. Every cell of the `measured` column is a reading of this
-/// smoke's own retained captures at the pinned 1280x720 output, re-derived
-/// independently of the reconnaissance's by-hand figures, which were taken against a
-/// different fixture heading and read differently.
-///
-/// | # | assertion | kind | falsifying edit | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | both PNGs present, each decoding at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle below mean what it says | none; do not invent one | n/a |
-/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the other file | precondition — a preview pane exists and exactly two panes do, established BEFORE either capture | none; do not invent one | green: the preview scratch for [`PICKOVER_SOURCE_FILE`] plus [`PICKOVER_OTHER_FILE`], and nothing else |
-/// | 4 | the reference band is ONE colour in the sample, that colour appears ZERO times in the same band in the control, and it is none of [`PREVIEW_DARK_BG`], [`PICKOVER_HEADING_INK`] or [`PICKOVER_UNSTYLED_FILL`] | precondition in its first two halves — they make the fill EMPIRICAL rather than a pinned theme value, and say the colour belongs to the box rather than to the pane under it — and **discriminator** in the unstyled-fill half, which is the only reading in this binary that separates "the overlay stylesheet resolved" from "an opaque widget under the box painted something" | F2, below: empty the body of `overlay_style::apply`. It is also where a build that hid the box ENTIRELY reddens — P1b below is exactly that build, and **this is the assertion P1b's red fired on**, second half | green: 32,000 / 32,000 open, 0 / 32,000 closed, the fill `(54, 54, 58)`. red (P1b): the band is uniform in BOTH captures and the colour is the same `(20, 22, 27)` in both, so the absence half read 32,000. red (F2): the uniformity and absence halves both hold and the fill reads exactly [`PICKOVER_UNSTYLED_FILL`] `(29, 29, 32)`, which is the line that fires and the only one that does |
-/// | 5 | all four edges of R are locatable | precondition — the web view's top and left in the control by the preview background arriving, the box's right and bottom in the sample by its own fill leaving | none; do not invent one | green: 787..1065 x 159..471 measured; 767..1065 x 139..471 derived |
-/// | 6 | R — the TRUE overlap, before any inset — spans at least [`PICKOVER_MIN_OVERLAP_W_PX`] columns and [`PICKOVER_MIN_OVERLAP_H_PX`] rows | **discriminator, geometrical** — the box's VISIBLE surface reaches into the web view's own columns and rows at all. Passing it is also what makes S's subtraction safe, which is why S is built after this row rather than before it | P1b, below — NOT reached, because assertion 4 fired first. Carried through by hand off the red PNG it would have read `overlap_w` = 0 against the 200 floor | green: 278 x 312 measured; 298 x 332 derived |
-/// | 7 | in the CONTROL, S is at least [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] `PREVIEW_DARK_BG` and carries at least [`PICKOVER_CONTROL_MIN_INK_PX`] [`PICKOVER_HEADING_INK`] pixels | **paired control** — S really is inside a web view that really rendered the document. Without it the sample half holds over a blank pane. It reads S and not R because assertion 8 reads S: a control over a different rectangle would not cover the region the discriminator samples. | drop the Preview leg from the scenario, or blank the render (`WolfCore::render_preview` answering the empty string it returns on an RPC failure). The first was TAKEN and reddens assertion 3, the louder and more correct answer — so the ink floor here has **no captured red**. The only edit that reaches it is the second, and that `src/` change has not been run against this smoke. A known gap, recorded rather than implied. | green: 0.9405 dark of the measured S's 79,800 pixels, 1,976 white |
-/// | 8 | in the SAMPLE, S holds EXACTLY zero `PREVIEW_DARK_BG`, EXACTLY zero [`PICKOVER_HEADING_INK`], and at least [`PICKOVER_SAMPLE_MIN_FILL_FRACTION`] of the fill colour assertion 4 read back | **discriminator** — the fully-occluded part of the overlap is the picker's surface and nothing of the preview survives in it | P1b, below — NOT reached, and it would have been vacuous if it had been: the red's R is degenerate at zero area | green: 0, 0, and a fill fraction of exactly 1.0000 across the measured S's 79,800 pixels; the derived S is 88,088 pixels. The inset puts the box's corner arc outside S and the row scan puts the selected row above it, because S must hold one colour: it holds `(54, 54, 58)`, and the histogram of everything else is empty |
-/// | 9 | in the SAMPLE, the run of [`PICKOVER_ROW_HIGHLIGHT`] rows inside the box is at least [`PICKOVER_MIN_SELECTED_ROW_H_PX`] rows tall | **discriminator** — the SELECTED ROW is menu-sized, which is the half of the overlay appearance no other assertion here reads. Assertion 4's fill inequality sees the box's surface and is satisfied whatever the rows measure | F3, below: remove `padding: 8px 10px` from `list > row` in `overlay_style::OVERLAY_CSS_DATA` | green: 34 rows, bbox `x 471..1058, y 117..150`. red (F3): 22 rows |
-///
-/// ## The falsifiers
-///
-/// **P1b, the one taken.** After `overlay.add_overlay(&picker_box)` in `picker::build`,
-/// add `picker_box.insert_before(overlay, overlay.first_child().as_ref());`. A pure
-/// paint-order change and nothing else. Note the ABSENT `&` on `overlay`: that
-/// parameter is already a `&gtk::Overlay`, so passing `&overlay` does not compile at
-/// all — it fails `E0277` on the doubly-borrowed widget and reddens nothing. The line
-/// written above is the one that builds, and it is written out here so the next person
-/// applying this falsifier does not spend ten minutes on the borrow.
-///
-/// **Say plainly what it cannot do: it cannot separate "over the preview" from "on
-/// screen at all".** It moves the box below the window overlay's MAIN child, and that
-/// child paints across the whole window, so the box is hidden everywhere rather than
-/// only where the web view is.
-///
-/// **Assertion 4 is what fired, and the honest reading of that is not softened.** The
-/// colour read back out of the reference band was `(20, 22, 27)` — the EDITOR pane's
-/// own background — and it was IDENTICAL in both captures, so the absence half of
-/// assertion 4 fired. The box was therefore not on screen ANYWHERE, not merely absent
-/// from over the preview. **The red says "no box", not "box below the web view"**,
-/// which is exactly the limitation stated above rather than a targeted result.
-///
-/// What would have fired next is worth recording, because it is what says assertion 6
-/// is not decoration. Carried through by hand off the same red PNG: `web_top` 159,
-/// `web_left` 787, `box_right` 787, or 139, 767 and 767 by derivation — so `overlap_w` = 0
-/// against its 200 floor, and R is
-/// degenerate at zero area. Assertion 8 was never reached, and on a zero-area rectangle
-/// it would have been vacuous if it had been.
-///
-/// **P1a, recorded and NOT taken.** Move the `webkit6::WebView` from the pane's own
-/// overlay to the WINDOW-level one — `notes/wolf-gnome/window-structure.md`'s explicitly
-/// rejected alternative.
-/// That inverts exactly the relation under test, which is what P1b cannot do. It also
-/// changes the view's GEOMETRY, since a window-level overlay child is laid out against
-/// the window rather than against the pane, so its red is not isolated: R would move as
-/// well as invert and the reading would not be attributable. It is written down here,
-/// with that cost stated, so a later change takes it deliberately rather than
-/// rediscovering it.
-///
-/// **P1c, rejected.** Making `PickerHandle::open` a no-op reddens assertions 4 and 6
-/// while proving nothing about z-order — it says only that a box that was never shown
-/// is not on screen.
-///
-/// **F2, and the reason assertion 4 carries a third inequality.** Empty the body of
-/// `overlay_style::apply`: no class is added and no provider installed, so the overlay
-/// chrome reaches nothing. MEASURED on that build: the reference band still reads one
-/// flat opaque colour, still absent from the control, and every OTHER assertion in this
-/// smoke passes — assertion 8 included. The colour is the `GtkListBox`'s own
-/// `@view_bg_color`, which the overlay stylesheet turns transparent, so the box's surface
-/// in that build belongs to a widget underneath rather than to the overlay chrome. The
-/// [`PICKOVER_UNSTYLED_FILL`] inequality is the line that fires on it, and that constant's
-/// doc comment states how far the guard reaches and where it stops.
-///
-/// **F1, its narrower sibling.** Mistype `@popover_bg_color` inside the stylesheet's
-/// data. That reddens assertion 4's ABSENCE half — the band reads the editor pane's
-/// `(20, 22, 27)` in both captures — but only because the rule that makes the list
-/// transparent outlives the erroring declaration. A typo that took the whole block with
-/// it would read exactly like F2, which is why F1 is recorded as the narrow falsifier
-/// rather than as the one this assertion rests on.
-///
-/// **F3, and the reason assertion 9 exists.** Remove `padding: 8px 10px` from the
-/// `list > row` block of `overlay_style::OVERLAY_CSS_DATA`, leaving every other
-/// declaration in place. That is the LINE-HEIGHT half of the overlay appearance, and F2
-/// says nothing about it: the box's surface is [`PICKOVER_UNSTYLED_FILL`] or it is not,
-/// whatever the rows inside it measure. MEASURED on that build off a fresh sample capture:
-/// the selected row's [`PICKOVER_ROW_HIGHLIGHT`] run drops from 34 rows to 22.
-///
-/// Assertion 9 is the only one that reddens on it, at 22 rows against its 28 floor, and
-/// assertions 1 through 8 stay green. That every one of those eight was evaluated is
-/// structural rather than assumed: assertion 9's `assert!` is the last in the test, so a
-/// panic there is reached only by running and passing all eight above it.
-///
-/// Their holding is structural too — nothing above assertion 9 reads a row metric, and a
-/// shorter row leaves MORE of the box empty, so it can only push assertion 8's fill fraction
-/// up.
-///
-/// **The control's own falsifier is dropping the Preview leg**, and TAKEN it reddens
-/// assertion 3 — the readback — rather than assertion 7, which is the louder and more
-/// correct answer and the predicted one: without a preview pane the rectangle is not a
-/// statement about a preview at all, and the readback says so in one line before a
-/// pixel is counted.
-///
-/// The consequence is a gap, and it is written down rather than left implied:
-/// **assertion 7's ink floor has no captured red.** The only edit that reaches it is
-/// blanking `WolfCore::render_preview` with the pane still bound — a `src/` edit applied
-/// and reverted the way F1 and F2 are, which nobody has run. Until somebody does, the ink
-/// floor rests on its green reading and on the dark-fraction half beside it.
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | both PNGs present, each decoding at exactly `CAGE_OUTPUT_W_EXPECTED` x `CAGE_OUTPUT_H_EXPECTED` | precondition — and what makes every derived rectangle below mean what it says |
+/// | 3 | `tabpagebuflist()`, sorted, is the preview scratch plus the other file | precondition — a preview pane exists and exactly two panes do, established BEFORE either capture |
+/// | 4 | the reference band is ONE colour in the sample, that colour appears ZERO times in the same band in the control, and it is none of [`PREVIEW_DARK_BG`], [`PICKOVER_HEADING_INK`] or [`PICKOVER_UNSTYLED_FILL`] | precondition in its first two halves — they make the fill EMPIRICAL rather than a pinned theme value, and say the colour belongs to the box rather than to the pane under it — and **discriminator** in the unstyled-fill half, which is the only reading in this binary that separates "the overlay stylesheet resolved" from "an opaque widget under the box painted something" |
+/// | 5 | all four edges of R are locatable | precondition — the web view's top and left in the control by the preview background arriving, the box's right and bottom in the sample by its own fill leaving |
+/// | 6 | R — the TRUE overlap, before any inset — spans at least [`PICKOVER_MIN_OVERLAP_W_PX`] columns and [`PICKOVER_MIN_OVERLAP_H_PX`] rows | **discriminator, geometrical** — the box's VISIBLE surface reaches into the web view's own columns and rows at all. Passing it is also what makes S's subtraction safe, which is why S is built after this row rather than before it |
+/// | 7 | in the CONTROL, S is at least [`PICKOVER_CONTROL_MIN_DARK_FRACTION`] `PREVIEW_DARK_BG` and carries at least [`PICKOVER_CONTROL_MIN_INK_PX`] [`PICKOVER_HEADING_INK`] pixels | **paired control** — S really is inside a web view that really rendered the document. Without it the sample half holds over a blank pane. It reads S and not R because assertion 8 reads S: a control over a different rectangle would not cover the region the discriminator samples. |
+/// | 8 | in the SAMPLE, S holds EXACTLY zero `PREVIEW_DARK_BG`, EXACTLY zero [`PICKOVER_HEADING_INK`], and at least [`PICKOVER_SAMPLE_MIN_FILL_FRACTION`] of the fill colour assertion 4 read back | **discriminator** — the fully-occluded part of the overlap is the picker's surface and nothing of the preview survives in it |
+/// | 9 | in the SAMPLE, the run of [`PICKOVER_ROW_HIGHLIGHT`] rows inside the box is at least [`PICKOVER_MIN_SELECTED_ROW_H_PX`] rows tall | **discriminator** — the SELECTED ROW is menu-sized, which is the half of the overlay appearance no other assertion here reads. Assertion 4's fill inequality sees the box's surface and is satisfied whatever the rows measure |
 ///
 /// ## The conventions it obeys
 ///
@@ -3291,6 +3187,12 @@ fn file_picker_covers_the_live_preview_under_cage() {
 
     let fill = sample.pixel(reference.x0, reference.y0);
     let fill_hits = sample.count_exactly(reference, fill);
+    let control_fill_hits = control.count_exactly(reference, fill);
+    eprintln!(
+        "{SMOKE} readings: fill {fill:?}; reference band {reference:?}, {} pixels; fill hits \
+         {fill_hits} in the sample, {control_fill_hits} in the control",
+        reference.pixels()
+    );
     assert_eq!(
         fill_hits,
         reference.pixels(),
@@ -3306,7 +3208,6 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sample_png.display()
     );
 
-    let control_fill_hits = control.count_exactly(reference, fill);
     assert_eq!(
         control_fill_hits,
         0,
@@ -3317,9 +3218,8 @@ fn file_picker_covers_the_live_preview_under_cage() {
          causes read IDENTICALLY here, and only the retained PNGs separate them. Either the chord \
          did not open the box in the sample run, so both captures show the editor pane — check \
          that Ctrl+Shift+O still reaches `win.go-to-file`. Or the box opened and is painted under \
-         something that hides it everywhere: that is what the P1b paint-order falsifier did, and \
-         the colour it produced here was the editor pane's own `(20, 22, 27)` in BOTH captures, \
-         indistinguishable from a chord that never arrived except by looking for the box in the \
+         something that hides it everywhere: a box painted below the window overlay's main child \
+         reads the editor pane's own `(20, 22, 27)` here in BOTH captures, indistinguishable from a chord that never arrived except by looking for the box in the \
          sample PNG. Captures kept at {} and {}.",
         control_png.display(),
         sample_png.display()
@@ -3442,6 +3342,10 @@ fn file_picker_covers_the_live_preview_under_cage() {
     // Assertion 6 (discriminator): before the bottom-edge scan, which panics on an empty column range;
     // this width reads 0 when the box is on screen but not over the preview.
     let overlap_w = box_right.saturating_sub(web_left);
+    eprintln!(
+        "{SMOKE} readings: web top {web_top}; web left {web_left}; box right {box_right}; overlap \
+         width {overlap_w}"
+    );
     assert!(
         overlap_w >= PICKOVER_MIN_OVERLAP_W_PX,
         "{SMOKE}: the picker box's visible surface spans only {overlap_w} column(s) inside the web \
@@ -3450,8 +3354,8 @@ fn file_picker_covers_the_live_preview_under_cage() {
          the named one and it means the box's visible right edge coincides with the web view's \
          left edge — the preview is painted OVER the box rather than under it, so the box stops \
          being visible exactly where the view begins. A box that is on screen NOWHERE reads 0 here \
-         too — P1b's red PNG carries exactly that — which is why assertion 4 above, where such a \
-         build reddens first, is what tells the two apart. A small non-zero reading means the box \
+         too, which is why assertion 4 above, where such a build reddens first, is what tells the \
+         two apart. A small non-zero reading means the box \
          moved left, or the view moved right, and the two barely meet — or that something inside \
          the box paints across the rows this edge is scanned on, which stops the fill-side scan \
          early and reads as a box narrower than it is. The retained PNG separates the three. None \
@@ -3487,6 +3391,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         });
 
     let overlap_h = box_bottom.saturating_sub(web_top);
+    eprintln!("{SMOKE} readings: box bottom {box_bottom}; overlap height {overlap_h}");
     assert!(
         overlap_h >= PICKOVER_MIN_OVERLAP_H_PX,
         "{SMOKE}: the picker box's visible surface spans only {overlap_h} row(s) inside the web \
@@ -3557,6 +3462,12 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sampled.pixels(),
         "the control capture's dark-background fraction",
     );
+    let control_ink = control.count_exactly(sampled, PICKOVER_HEADING_INK);
+    eprintln!(
+        "{SMOKE} readings: sampled {sampled:?}, {} pixels; control dark fraction \
+         {control_dark_fraction:.4}, control ink {control_ink}",
+        sampled.pixels()
+    );
     assert!(
         control_dark_fraction >= PICKOVER_CONTROL_MIN_DARK_FRACTION,
         "{SMOKE}: in {CONTROL_LABEL}, only {control_dark_fraction:.4} of the sampled rectangle \
@@ -3576,7 +3487,6 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sample_png.display()
     );
 
-    let control_ink = control.count_exactly(sampled, PICKOVER_HEADING_INK);
     assert!(
         control_ink >= PICKOVER_CONTROL_MIN_INK_PX,
         "{SMOKE}: in {CONTROL_LABEL}, the sampled rectangle {sampled:?} carries only {control_ink} \
@@ -3603,6 +3513,10 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sample_fill,
         sampled.pixels(),
         "the sample capture's picker-fill fraction",
+    );
+    eprintln!(
+        "{SMOKE} readings: sample dark {sample_dark}, sample ink {sample_ink}, sample fill \
+         fraction {sample_fill_fraction:.4}"
     );
     assert!(
         sample_dark == 0
@@ -3678,6 +3592,10 @@ fn file_picker_covers_the_live_preview_under_cage() {
         }
     }
 
+    eprintln!(
+        "{SMOKE} readings: selected row {selected_row_h} rows; walk left the box at row \
+         {walk_stopped_at}"
+    );
     assert!(
         selected_row_h >= PICKOVER_MIN_SELECTED_ROW_H_PX,
         "{SMOKE}: in {SAMPLE_LABEL}, the picker's selected list row measures \

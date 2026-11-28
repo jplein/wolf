@@ -173,20 +173,18 @@ drag_handle() {
 ///
 /// ## The legs
 ///
-/// Expected values at [`SMOKE_FONT_PT`] are in brackets: the pane area is 627 px, each
-/// floor 176 px, and a pane's rows are its height less 132 px of chrome over a 44 px cell.
+/// | ID | assertion |
+/// | --- | --- |
+/// | A1 | precondition: L has one window; G-O has two and the last is the drawer |
+/// | C6a | A2a: the drawer's `winheight` in G-D exceeds G-O's and the editor's is below it |
+/// | C6b | A2b: D rows ≥ O rows + [`MIN_DRAG_ROWS`] |
+/// | C7 | A3: C is L, the editor's `winheight(0)` and one window |
+/// | C8 | A4: R equals D, rows and columns, and G-R's drawer `winheight` equals G-D's |
+/// | C10 | A6: D rows < M rows < L's `winheight(0)` |
+/// | E22b | A5: T rows ≤ O rows |
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | A1 | precondition: L has one window; G-O has two and the last is the drawer | none | n/a |
-/// | C6a | A2a: the drawer's `winheight` in G-D exceeds G-O's and the editor's is below it | in `install_drawer_divider`'s `notify::position` handler, delete `share.set(next);` | the next wake re-applies the default share; G-D equals G-O |
-/// | C6b | A2b: D rows ≥ O rows + [`MIN_DRAG_ROWS`] [5 against 1] | in `sync_terminal_sizes`, `if sent != Some(size) \|\| stale {` → `if sent.is_none() {` | D rows equal O rows |
-/// | C7 | A3: C is L, the editor's `winheight(0)` and one window [11] | in `rebuild_pane_area`, with no drawer bound but a moved share, still append `build_drawer_paned` over an empty `gtk::Box` | C's `winheight(0)` is 3 |
-/// | C8 | A4: R equals D, rows and columns, and G-R's drawer `winheight` equals G-D's | in `clear_drawer`, after `self.drawer.set(state);`, add `self.drawer_share.set(DrawerShare::new());` | R and G-R are back at O and G-O |
-/// | C10 | A6: D rows < M rows < L's `winheight(0)` [5 < 7 < 11] | in `build_drawer_paned`, `set_shrink_start_child(false)` → `(true)` | M reaches L's 11 |
-/// | E22b | A5: T rows ≤ O rows [1] | in `AppShell::new_tab`, give the new tab the selected tab's drawer share | T rows 6 > O's 1 |
-///
-/// C6a is the snap back on the next wake and C8 the snap back on a rebuild.
+/// A2a catches a share that snaps back on the next wake, and A4 one that snaps back on a
+/// rebuild.
 ///
 /// A5 holds because New Tab opens New Window's tab, whose drawer opens at a new share: the
 /// second tab's pane area is [`TAB_BAR_HEIGHT_EXPECTED`] shorter, so a new share there gives the
@@ -641,17 +639,12 @@ fn resize_premises(smoke: &str) -> ResizePremises {
 ///
 /// ## The legs
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | A1 | precondition: the output's extents are the launch size; L has one window, O two with the last tagged | none | n/a |
-/// | A2 | precondition: G's drawer is taller than O's and its editor shorter | none | n/a |
-/// | A3 | precondition: the capture is the shrunk size; S's `&lines` is below G's, its editor at the floor's rows, its drawer below G's, and it has two windows | none | n/a |
-/// | C1 | A4: B's `&columns` and `&lines` are G's, and its editor and drawer `winheight` are G's | in `DividerGuard::drag_span`, delete `if position == self.last_position.get() { return None; }` | A4: B's drawer at the clamp's share |
-/// | C2 | A4 | in `reapply_drawer_divider`, before `guard.apply(…)`, add `if guard.last_span.get() > 0 { return; }` | A4: B's drawer at GTK's proportional rescale of the clamped position |
-///
-/// C2 removes every re-apply of the share after a paned's first, the `max-position`
-/// notify's and the wake's: deleting the `max-position` re-apply alone leaves the wake's
-/// `apply_drawer_frame` to re-apply the share on a resize.
+/// | ID | assertion |
+/// | --- | --- |
+/// | A1 | precondition: the output's extents are the launch size; L has one window, O two with the last tagged |
+/// | A2 | precondition: G's drawer is taller than O's and its editor shorter |
+/// | A3 | precondition: the capture is the shrunk size; S's `&lines` is below G's, its editor at the floor's rows, its drawer below G's, and it has two windows |
+/// | C1, C2 | A4: B's `&columns` and `&lines` are G's, and its editor and drawer `winheight` are G's |
 ///
 /// ## Order
 ///
@@ -970,15 +963,15 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: D1's rows exceed O1's by at least [`MIN_DRAG_ROWS`] | none | n/a |
-/// | E21a | O0 equals O1, rows and columns | every tab's pane view shares one `Rc<Cell<DrawerShare>>` held by `TabsInner` | O0 equals D1 |
-/// | — | D1' equals D1 | none | n/a |
-/// | E21c | Q: both tabs' drawers saved open | the gather writes `open: false` | Q: both closed |
-/// | E21b | Q: tab 0's share within [`UNDRAGGED_SHARE_EPS`] of a third, and tab 1's at least [`MIN_SHARE_GAP`] above it | the gather writes `share: DRAWER_WEIGHT` | Q: tab 1's share is a third |
-/// | E21e | run 2's readbacks appear | the restore calls no `toggle_terminal` | exit 148 |
-/// | E21d | R1 equals D1, and R0 equals O0 | `plan_for_window` sets `DrawerShare::new()` | R1 below D1 |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: D1's rows exceed O1's by at least [`MIN_DRAG_ROWS`] |
+/// | E21a | O0 equals O1, rows and columns |
+/// | — | D1' equals D1 |
+/// | E21c | Q: both tabs' drawers saved open |
+/// | E21b | Q: tab 0's share within [`UNDRAGGED_SHARE_EPS`] of a third, and tab 1's at least [`MIN_SHARE_GAP`] above it |
+/// | E21e | run 2's readbacks appear |
+/// | E21d | R1 equals D1, and R0 equals O0 |
 #[test]
 fn each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage() {
     const SMOKE: &str = "each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage";

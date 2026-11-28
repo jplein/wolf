@@ -1600,13 +1600,13 @@ const PACKAGED_TERMINFO_RELATIVE: &str = "share/wolf/terminfo";
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | none |
-/// | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator | delete `preFixup`'s `--set-default WOLF_TERMINFO_DIR …` |
-/// | 3 | the shell's `TERMINFO` is `<out>/share/wolf/terminfo` | discriminator | the same edit |
-/// | 4 | `infocmp -x xterm-ghostty` exits 0 there | discriminator | delete `postInstall`'s copy into `$out/share/wolf/terminfo` |
-/// | 5 | its output names `setrgbf` | discriminator | `wolfGhosttyVt`'s `postInstall` runs `tic` without `-x` |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator |
+/// | 3 | the shell's `TERMINFO` is `<out>/share/wolf/terminfo` | discriminator |
+/// | 4 | `infocmp -x xterm-ghostty` exits 0 there | discriminator |
+/// | 5 | its output names `setrgbf` | discriminator |
 #[test]
 #[ignore = "drives the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
 fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {

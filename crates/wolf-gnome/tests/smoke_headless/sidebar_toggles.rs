@@ -600,17 +600,6 @@ impl<'a> GroupRun<'a> {
 /// query in the field: the page was already Search when the sidebar hid, so no page switch
 /// focuses anything. `All` is clicked in step 1, because the search target is a `.txt` and the
 /// panel opens Markdown-only; it takes no focus on click, so it leaves step 3's reading alone.
-///
-/// ## Falsifiers
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C8 | delete the `Claimed` claim in `connect_click`'s `pressed` handler | a sidebar capture: the toggle's own activation runs and the rule does not |
-/// | C9 | `connect_click` calls `f(SidebarPage::Files)` instead of `f(toggle_at(…))` | capture 1 reads Hidden |
-/// | C10 | `on_sidebar_toggle_click`'s `Hide` arm does nothing | capture 2 reads Search |
-/// | C11 | delete `self.inner.search.focus_entry()` from `show_search_panel` | capture 3 lacks the result |
-/// | C12 | pack the toggle group before `nav_box` | capture 1 reads Files: the clicks land on Back and Forward |
-/// | C26a | `PanelInner::toggles` sets `all_files: SearchToggles::INITIAL.all_files` | capture 3 lacks the result |
 #[test]
 fn toggle_clicks_show_switch_and_hide_the_sidebar_under_cage() {
     const SMOKE: &str = "toggle_clicks_show_switch_and_hide_the_sidebar_under_cage";
@@ -787,15 +776,6 @@ fn toggle_clicks_show_switch_and_hide_the_sidebar_under_cage() {
 /// group left stale by the accelerator fails there by name. Then captures 1 and 3 identical, 2
 /// and 4 identical, 0 and 5 identical, the three classes pairwise different, and Files's change
 /// left of Search's.
-///
-/// ## Falsifiers
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | C13 | in `SidebarInner::relay`, call `toggles.show_state` only while `self.shown` is true | capture 1 does not differ from capture 0 |
-/// | C14 | the stack's `visible-child-name` notify closure skips the group's sync | captures 2 and 4 differ: capture 2 still shows Files |
-/// | C15 | remove the `show_state` call from `relay` | capture 1 does not differ from capture 0 |
-/// | C27a | `PanelInner::toggles` sets `all_files: SearchToggles::INITIAL.all_files` | capture 2 lacks the result |
 #[test]
 fn sidebar_chords_move_the_toggle_group_under_cage() {
     const SMOKE: &str = "sidebar_chords_move_the_toggle_group_under_cage";

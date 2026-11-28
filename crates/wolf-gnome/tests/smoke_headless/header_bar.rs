@@ -176,17 +176,6 @@ fn hb_column_ink(capture: &Capture, x: usize, band: SampleRect, bg: Rgb8) -> usi
 /// | `11` | the app died before it was ready for input |
 /// | `12` | the readback never appeared |
 /// | `40` | the launch never became ready (the shared convention) |
-///
-/// ## Falsifiers
-///
-/// | ID | edit | expected red |
-/// | --- | --- | --- |
-/// | H1 | in `window::build`, pack a `document-open-symbolic` button right after the toggle group | A4: ink past the group's run, measured at x 171..186 |
-/// | H2 | delete `header.pack_start(&sidebar.toggles().widget());` | A2: the Search column is bare bar |
-/// | H3 | delete `header.pack_start(&nav_box);` | A2: the group sits about 74 px left, off the Search column |
-/// | H4 | `set_empty_state`'s `go_to_file` block calls `action.set_enabled(false)` | A5: the readback is [`HB_LAUNCH_BUFFER`], and the message names the fall-through cause |
-/// | H5 | pack the H1 button immediately before `header.pack_start(&nav_box);` | A3: the run starts near x 119, past the limit near 98 |
-/// | H6 | pack the H1 button between `nav_box` and the toggle group | A3: the run starts near x 119, past the limit near 98 |
 #[test]
 fn header_start_holds_nav_and_toggles_alone_under_cage() {
     const SMOKE: &str = "header_start_holds_nav_and_toggles_alone_under_cage";

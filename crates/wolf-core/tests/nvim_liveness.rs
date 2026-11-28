@@ -261,13 +261,6 @@ fn stall_then_recovery_clears_not_responding() {
 /// detects stalls and clears them by itself, so one call would make both polls pass
 /// without the pump. That rules out `list_buffers`, `current_tabpage` and the probe
 /// helpers.
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Remove the pump's `mark_not_responding` (or run the base code): red at the
-///   first poll, which times out at `Alive`.
-/// * Remove the pump's `clear_not_responding`: red at the second poll, which times
-///   out at `NotResponding`.
 #[test]
 fn typing_into_a_hung_nvim_marks_not_responding_then_clears() {
     // Read once at start; see `stall_marks_not_responding` for why the process-global var is safe.
@@ -333,11 +326,6 @@ fn save_prompt_showing(core: &WolfCore) -> bool {
 ///
 /// No `block_on_rpc` method may be called anywhere in this test, as in
 /// [`typing_into_a_hung_nvim_marks_not_responding_then_clears`]: one would clear a stall by itself.
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Make the pump mark the stall at the budget whether or not a prompt shows (or run the base
-///   code): red at the poll for `Alive` or in the sampling window.
 #[test]
 fn a_prompt_past_the_budget_is_not_a_stall() {
     // Read once at start; see `stall_marks_not_responding` for why the process-global var is safe.
@@ -394,9 +382,6 @@ fn counting_wake() -> (WakeFn, Arc<AtomicUsize>) {
 
 /// HEADLESS: `clear_not_responding` returns a stall to `Alive` with exactly one
 /// wake, and is silent on a cell that is already `Alive`.
-///
-/// FALSIFYING EDIT: drop the helper's wake. Predicted red: zero wakes at the first
-/// count.
 #[test]
 fn clear_not_responding_returns_a_stall_to_alive_with_one_wake() {
     let state = AtomicU8::new(Liveness::NotResponding.to_u8());
@@ -432,9 +417,6 @@ fn clear_not_responding_returns_a_stall_to_alive_with_one_wake() {
 
 /// HEADLESS: `clear_not_responding` never touches `Dead`, so a late answer from a
 /// dying nvim cannot hide its crash.
-///
-/// FALSIFYING EDIT: make the helper an unconditional store of `Alive`. Predicted
-/// red: the cell reads `Alive`.
 #[test]
 fn clear_not_responding_never_resurrects_dead() {
     let state = AtomicU8::new(Liveness::Dead.to_u8());

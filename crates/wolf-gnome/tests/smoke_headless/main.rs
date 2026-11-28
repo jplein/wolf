@@ -168,6 +168,7 @@ mod extras;
 mod file_open;
 mod fixture_guards;
 mod frame_stats;
+mod geometry_log;
 mod header_bar;
 mod ink;
 mod lighthouse;
@@ -643,11 +644,11 @@ const PANE_ORIGIN_TOLERANCE_PX: f64 = 12.0;
 /// GRID's corner; this one names the WIDGET's. The per-pane chrome is the difference,
 /// and the two are only ever equal in a build that has none.
 ///
-/// Measured 2026-08-04 on a **1280x720** cage output, from a temporary tick callback
-/// that printed every distinct overlay allocation across the crash, the restart and
-/// the click, and reproduced on a second run: origin `(251, 47)`, allocation
+/// Measured on a **1280x720** cage output through the app's geometry log, which
+/// `wolf_gnome::window::GEOMETRY_LOG_ENV` turns on: origin `(251, 47)`, allocation
 /// `1029 x 673`. The two agree by construction — `1280 - 251 = 1029` and
-/// `720 - 47 = 673` — so they are one measurement, not two.
+/// `720 - 47 = 673` — so they are one measurement, not two. `geometry_log.rs`'s smoke
+/// asserts this pair and that allocation against the log on every run.
 ///
 /// ## The cross-check, which is what makes the number trustworthy
 ///
@@ -682,10 +683,10 @@ const OVERLAY_ORIGIN_Y_EXPECTED: f64 = 47.0;
 /// and the `gtk::Paned`. Under `tabs` that row is never shown, so every smoke that
 /// reads this constant pins `native` through [`titlebar_pinned_config_dir`].
 ///
-/// MEASURED under `cage` on a 1280x720 output at [`SMOKE_FONT_PT`], from a temporary
-/// tick callback printing the bar's and the window overlay's allocations, exactly the
-/// procedure [`OVERLAY_ORIGIN_X_EXPECTED`] records. Three facts came out of it, and
-/// all three are load-bearing for
+/// MEASURED under `cage` on a 1280x720 output at [`SMOKE_FONT_PT`] through the app's
+/// geometry log (`wolf_gnome::window::GEOMETRY_LOG_ENV`), whose `tab-bar=` and
+/// `overlay=` fields are the bar's and the window overlay's bounds. Three facts come
+/// out of it, and all three are load-bearing for
 /// `native_tabs_open_switch_and_close_under_cage`:
 ///
 /// * **The bar is 47 px tall at two pages**, and the pane area's top edge moves from
@@ -2182,8 +2183,62 @@ const READY_FILE_NAME: &str = "wolf-ready";
 /// compositor's log.
 const CAGE_LOG_NAME: &str = "cage.log";
 
-/// How much of [`CAGE_LOG_NAME`] a failing smoke prints.
+/// How much of [`CAGE_LOG_NAME`] a failing smoke prints when [`CAGE_LOG_LINES_ENV`] is
+/// unset.
 const CAGE_LOG_TAIL_LINES: usize = 80;
+
+/// The environment variable that overrides [`CAGE_LOG_TAIL_LINES`] for diagnosis: a
+/// whole number of lines of at least 1, or `all`. [`parse_cage_log_lines`] reads it.
+const CAGE_LOG_LINES_ENV: &str = "WOLF_SMOKE_CAGE_LOG_LINES";
+
+/// The cage-log tail length for a [`CAGE_LOG_LINES_ENV`] value `raw` (`None` when
+/// unset): [`CAGE_LOG_TAIL_LINES`] unset, `usize::MAX` for a trimmed `all`, and a
+/// trimmed whole number of at least 1 as itself.
+///
+/// `0` is an error rather than "print nothing", as in [`parse_smoke_jobs`]: a failing
+/// smoke that printed no log line would look like one whose cage wrote none.
+fn parse_cage_log_lines(raw: Option<&str>) -> Result<usize, String> {
+    let Some(raw) = raw else {
+        return Ok(CAGE_LOG_TAIL_LINES);
+    };
+    let trimmed = raw.trim();
+    if trimmed == "all" {
+        return Ok(usize::MAX);
+    }
+    match trimmed.parse::<usize>() {
+        Ok(lines) if lines >= 1 => Ok(lines),
+        Ok(_) => Err(format!(
+            "{CAGE_LOG_LINES_ENV}={raw:?} would print none of a failing smoke's cage log; it \
+             must be a whole number of at least 1, or `all` (unset, it is \
+             {CAGE_LOG_TAIL_LINES})"
+        )),
+        Err(e) => Err(format!(
+            "{CAGE_LOG_LINES_ENV}={raw:?} is not a number of lines ({e}); it must be a whole \
+             number of at least 1, or `all` (unset, it is {CAGE_LOG_TAIL_LINES})"
+        )),
+    }
+}
+
+/// This process's cage-log tail length: [`CAGE_LOG_LINES_ENV`] through
+/// [`parse_cage_log_lines`], read once. Panics with the parse error when the variable
+/// is set but unusable.
+fn cage_log_tail_lines() -> usize {
+    static LINES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *LINES.get_or_init(|| {
+        let raw = match std::env::var(CAGE_LOG_LINES_ENV) {
+            Ok(raw) => Some(raw),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(e) => panic!("{CAGE_LOG_LINES_ENV} is unreadable: {e}"),
+        };
+        parse_cage_log_lines(raw.as_deref()).unwrap_or_else(|e| panic!("{e}"))
+    })
+}
+
+/// The last `lines` lines of `log`, joined by `\n`; all of them when it has fewer.
+fn cage_log_tail(log: &str, lines: usize) -> String {
+    let all: Vec<&str> = log.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
 
 /// One smoke's cage slot plus the private `XDG_RUNTIME_DIR` its cage runs in.
 ///
@@ -2207,7 +2262,10 @@ const CAGE_LOG_TAIL_LINES: usize = 80;
 ///   sidebar to the cwd's parent, where a directory appearing mid-run is drawn.
 /// - Removed on drop when the smoke passed, which bounds the footprint of a full
 ///   run; kept when it panicked, with its path and the tail of [`CAGE_LOG_NAME`]
-///   printed into the failure output.
+///   printed into the failure output, [`CAGE_LOG_LINES_ENV`] setting its length.
+/// - With `wolf_gnome::window::GEOMETRY_LOG_ENV` on in the test process, which every
+///   cage's app inherits, drop prints the log's geometry lines whether the smoke passed
+///   or failed, before the directory goes.
 /// - [`cage_command`] takes it by reference, so no cage can be spawned without both
 ///   a slot and a private directory.
 ///
@@ -2215,6 +2273,10 @@ const CAGE_LOG_TAIL_LINES: usize = 80;
 /// once, freeing the slot and deleting the directory under the running cage.
 struct CageRuntime<'a> {
     dir: PathBuf,
+    /// [`cage_log_tail_lines`], read at construction so `Drop` never parses.
+    log_tail_lines: usize,
+    /// Whether this process's `WOLF_GEOMETRY_LOG` is on, so `Drop` prints the geometry lines.
+    geometry_log: bool,
     _slot: CageSlotGuard<'a>,
 }
 
@@ -2224,6 +2286,13 @@ impl<'a> CageRuntime<'a> {
     fn fresh(slot: CageSlotGuard<'a>) -> Self {
         use std::os::unix::fs::DirBuilderExt;
 
+        // Before the directory exists, so an unusable value leaves nothing behind to clean up.
+        let log_tail_lines = cage_log_tail_lines();
+        let geometry_log = wolf_gnome::frame_stats::is_enabled(
+            std::env::var(wolf_gnome::window::GEOMETRY_LOG_ENV)
+                .ok()
+                .as_deref(),
+        );
         let seq = SMOKE_RUNTIME_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
             std::env::temp_dir().join(format!("{RUNTIME_DIR_PREFIX}{}-{seq}", std::process::id()));
@@ -2246,7 +2315,12 @@ impl<'a> CageRuntime<'a> {
                     dir.display()
                 )
             });
-        Self { dir, _slot: slot }
+        Self {
+            dir,
+            log_tail_lines,
+            geometry_log,
+            _slot: slot,
+        }
     }
 }
 
@@ -2260,21 +2334,37 @@ impl std::ops::Deref for CageRuntime<'_> {
 
 impl Drop for CageRuntime<'_> {
     fn drop(&mut self) {
+        let log_path = self.dir.join(CAGE_LOG_NAME);
+        let log = std::fs::read_to_string(&log_path);
+        if self.geometry_log {
+            let geometry = match &log {
+                Ok(log) => log
+                    .lines()
+                    .filter(|line| line.starts_with(wolf_gnome::window::GEOMETRY_LOG_PREFIX))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(e) => format!("<could not read {}: {e}>", log_path.display()),
+            };
+            eprintln!(
+                "{} lines of {}:\n{geometry}",
+                wolf_gnome::window::GEOMETRY_LOG_PREFIX,
+                log_path.display()
+            );
+        }
         if !std::thread::panicking() {
             let _ = std::fs::remove_dir_all(&self.dir);
             return;
         }
-        let log_path = self.dir.join(CAGE_LOG_NAME);
-        let tail = match std::fs::read_to_string(&log_path) {
+        let (printed, tail) = match &log {
             Ok(log) => {
-                let lines: Vec<&str> = log.lines().collect();
-                lines[lines.len().saturating_sub(CAGE_LOG_TAIL_LINES)..].join("\n")
+                let tail = cage_log_tail(log, self.log_tail_lines);
+                (tail.lines().count(), tail)
             }
-            Err(e) => format!("<could not read {}: {e}>", log_path.display()),
+            Err(e) => (0, format!("<could not read {}: {e}>", log_path.display())),
         };
         eprintln!(
             "cage runtime directory kept for post-mortem: {}\n\
-             last {CAGE_LOG_TAIL_LINES} lines of {}:\n{tail}",
+             last {printed} lines of {} (set {CAGE_LOG_LINES_ENV} for more):\n{tail}",
             self.dir.display(),
             log_path.display()
         );
@@ -3915,6 +4005,66 @@ fn cage_slots_bound_concurrency() {
     }
 }
 
+/// [`CAGE_LOG_LINES_ENV`]'s parse and the tail it slices, so a failing smoke prints the
+/// cage log the variable asked for.
+///
+/// ## What it checks
+///
+/// - **The parse.** Unset is [`CAGE_LOG_TAIL_LINES`]; `"200"` and `" 7 "` are themselves,
+///   above and below the default, so an override that is capped or ignored fails; `"all"`
+///   is `usize::MAX`. `"0"`, `"-1"` and `"x"` are each an `Err`, and the `Err` names the
+///   variable, so the panic in [`cage_log_tail_lines`] says what to fix.
+/// - **The tail.** Two lines of three are the last two, and `usize::MAX` of three is all
+///   three, so `all` cannot underflow the slice; an empty log is an empty tail.
+///
+/// Pure: no compositor, no cage slot, no environment, no subprocess.
+#[test]
+fn cage_log_tail_lines_follow_their_variable() {
+    const GUARD: &str = "cage_log_tail_lines_follow_their_variable";
+
+    for (raw, want) in [
+        (None, CAGE_LOG_TAIL_LINES),
+        (Some("200"), 200),
+        (Some(" 7 "), 7),
+        (Some("all"), usize::MAX),
+    ] {
+        let got = parse_cage_log_lines(raw);
+        assert_eq!(
+            got,
+            Ok(want),
+            "{GUARD}: parse_cage_log_lines({raw:?}) answered {got:?}, expected Ok({want}). An Err \
+             means a usable {CAGE_LOG_LINES_ENV} value is refused, and every smoke would panic as \
+             it starts. Another Ok means the value is ignored, capped or mis-trimmed, so a failing \
+             smoke prints a tail of a length nobody asked for."
+        );
+    }
+    for raw in ["0", "-1", "x"] {
+        let got = parse_cage_log_lines(Some(raw));
+        assert!(
+            got.as_ref()
+                .is_err_and(|why| why.contains(CAGE_LOG_LINES_ENV)),
+            "{GUARD}: parse_cage_log_lines(Some({raw:?})) answered {got:?}, expected an Err naming \
+             {CAGE_LOG_LINES_ENV}. An Ok means an unusable value is accepted: `0` would print none \
+             of a failing smoke's log, and the others would print a tail of some guessed length. \
+             An Err without the name leaves the panic it becomes unable to say what to fix."
+        );
+    }
+    for (log, lines, want) in [
+        ("a\nb\nc", 2, "b\nc"),
+        ("a\nb\nc", usize::MAX, "a\nb\nc"),
+        ("", 5, ""),
+    ] {
+        let got = cage_log_tail(log, lines);
+        assert_eq!(
+            got, want,
+            "{GUARD}: cage_log_tail({log:?}, {lines}) answered {got:?}, expected {want:?}. The \
+             first lines instead of the last mean the slice is taken from the wrong end, and the \
+             failure output would show a cage's start-up rather than what it did before it \
+             failed; a missing line is an off-by-one in the slice's start."
+        );
+    }
+}
+
 /// The head of a launch line: a double quote and a `$`, as in `"$WOLF_BIN" &`.
 ///
 /// This and the six needles below are assembled from fragments for the reason
@@ -5245,6 +5395,19 @@ impl Capture {
         hits
     }
 
+    /// For each row `rect.y0..rect.y1`, top to bottom, how many of its pixels in
+    /// `rect.x0..rect.x1` are exactly `colour`: the count `preview_render.rs`'s
+    /// majority and exact-count run scans compare per row. [`row_hits_listing`] prints it.
+    fn row_hits(&self, rect: SampleRect, colour: Rgb8) -> Vec<usize> {
+        (rect.y0..rect.y1)
+            .map(|y| {
+                (rect.x0..rect.x1)
+                    .filter(|&x| self.pixel(x, y) == colour)
+                    .count()
+            })
+            .collect()
+    }
+
     /// The first row in `rows` every one of whose sampled columns is exactly
     /// `colour`, or `None` if there is none.
     ///
@@ -5362,6 +5525,35 @@ fn band_fraction(count: usize, total: usize, what: &str) -> f64 {
     f64::from(numerator) / f64::from(denominator)
 }
 
+/// [`Capture::row_hits`]'s `hits` over `rect`, as one line for a failure message: the
+/// column span and its width, the strict-majority threshold, and each row's count, a run
+/// of rows with equal counts collapsed into one `ya..=yb: n` entry.
+fn row_hits_listing(rect: SampleRect, hits: &[usize]) -> String {
+    let width = rect.x1 - rect.x0;
+    let mut entries = Vec::new();
+    let mut start = 0;
+    while start < hits.len() {
+        let mut end = start;
+        while end + 1 < hits.len() && hits[end + 1] == hits[start] {
+            end += 1;
+        }
+        entries.push(format!(
+            "{}..={}: {}",
+            rect.y0 + start,
+            rect.y0 + end,
+            hits[start]
+        ));
+        start = end + 1;
+    }
+    format!(
+        "per-row exact hits over columns {}..{} ({width} px; a majority is more than {}): {}",
+        rect.x0,
+        rect.x1,
+        width / 2,
+        entries.join(", ")
+    )
+}
+
 /// Rounds a derived pixel coordinate to the `usize` index [`Capture::pixel`]
 /// addresses rows and columns with, through [`pixel_target`]'s finite-and-in-range
 /// check — never a bare `as` cast.
@@ -5475,6 +5667,156 @@ fn decode_capture(path: &Path, smoke: &str, label: &str) -> Capture {
         width,
         height,
     }
+}
+
+/// The capture reader a diagnosis calls: [`decode_capture`], [`Capture::row_hits`] and
+/// [`row_hits_listing`], checked against a capture it paints, then pointed at a kept one.
+///
+/// ## What it checks
+///
+/// It paints a [`CAGE_OUTPUT_W_EXPECTED`] x [`CAGE_OUTPUT_H_EXPECTED`] `Rgb24` surface
+/// through cairo, writes it as a PNG and reads it back through [`decode_capture`]. Over a
+/// 100-column span, the fill colour covers 10 rows fully and 5 rows at exactly half, so
+/// the listing shows a run that is one pixel short of a majority. Two look-alikes must
+/// read zero: the fill one blue step off below the half rows, and the fill itself just
+/// right of the span. The fill's channels all differ, so a decoder reading `R, G, B` in
+/// the wrong order reads zero everywhere.
+///
+/// ## Reading a kept capture
+///
+/// With `WOLF_CAPTURE_PNG` naming a capture, it then prints that capture's listing for
+/// `WOLF_CAPTURE_COLOUR` (`rrggbb`, required) over `WOLF_CAPTURE_RECT` (`x0,y0,x1,y1`,
+/// half-open, default the whole capture). The capture must be the pinned output size,
+/// which [`decode_capture`] asserts.
+///
+/// No compositor, no cage slot and no subprocess; its file lives under `temp_dir()`.
+#[test]
+fn capture_row_hits() {
+    const GUARD: &str = "capture_row_hits";
+    const FILL: Rgb8 = (0x30, 0x60, 0x90);
+    const NEAR_FILL: Rgb8 = (0x30, 0x60, 0x91);
+    let span = SampleRect {
+        x0: 200,
+        x1: 300,
+        y0: 95,
+        y1: 120,
+    };
+
+    let w = i32::try_from(CAGE_OUTPUT_W_EXPECTED).expect("the pinned output width fits an i32");
+    let h = i32::try_from(CAGE_OUTPUT_H_EXPECTED).expect("the pinned output height fits an i32");
+    let surface = ImageSurface::create(Format::Rgb24, w, h)
+        .unwrap_or_else(|e| panic!("{GUARD}: cairo could not create a {w}x{h} surface: {e}"));
+    {
+        let cr = Context::new(&surface)
+            .unwrap_or_else(|e| panic!("{GUARD}: cairo could not draw on the surface: {e}"));
+        let paint = |colour: Rgb8, x: f64, y: f64, rw: f64, rh: f64| {
+            cr.set_source_rgb(
+                f64::from(colour.0) / 255.0,
+                f64::from(colour.1) / 255.0,
+                f64::from(colour.2) / 255.0,
+            );
+            cr.rectangle(x, y, rw, rh);
+            cr.fill()
+                .unwrap_or_else(|e| panic!("{GUARD}: cairo could not fill a rectangle: {e}"));
+        };
+        paint((0, 0, 0), 0.0, 0.0, f64::from(w), f64::from(h));
+        paint(FILL, 200.0, 100.0, 100.0, 10.0);
+        paint(FILL, 200.0, 110.0, 50.0, 5.0);
+        paint(NEAR_FILL, 200.0, 115.0, 100.0, 5.0);
+        paint(FILL, 300.0, 95.0, 100.0, 25.0);
+    }
+    let png =
+        std::env::temp_dir().join(format!("wolf-capture-row-hits-{}.png", std::process::id()));
+    {
+        let mut file = std::fs::File::create(&png)
+            .unwrap_or_else(|e| panic!("{GUARD}: could not create {}: {e}", png.display()));
+        surface
+            .write_to_png(&mut file)
+            .unwrap_or_else(|e| panic!("{GUARD}: cairo could not write {}: {e}", png.display()));
+    }
+    drop(surface);
+    let capture = decode_capture(&png, GUARD, "the painted capture");
+    let _ = std::fs::remove_file(&png);
+
+    let mut want = vec![0; 5];
+    want.extend([100; 10]);
+    want.extend([50; 5]);
+    want.extend([0; 5]);
+    let hits = capture.row_hits(span, FILL);
+    assert_eq!(
+        hits, want,
+        "{GUARD}: Capture::row_hits over {span:?} read {hits:?}, expected 0 for rows 95..=99, 100 \
+         for 100..=109, 50 for 110..=114 and 0 for 115..=119. Zero everywhere means the pixel \
+         read takes the channels in the wrong order, or the PNG round trip changed the colour. \
+         Non-zero first or last rows mean the count reaches the fill right of the span, or \
+         counts the one-step-off look-alike below the half rows as a hit, so it is not exact."
+    );
+    let listing = row_hits_listing(span, &hits);
+    let want_listing = "per-row exact hits over columns 200..300 (100 px; a majority is more \
+                        than 50): 95..=99: 0, 100..=109: 100, 110..=114: 50, 115..=119: 0";
+    assert_eq!(
+        listing, want_listing,
+        "{GUARD}: row_hits_listing printed {listing:?}, expected {want_listing:?}. Row numbers \
+         off by the span's top mean the listing indexes rows from 0; one entry per row means \
+         equal counts are no longer collapsed; a wrong threshold misstates which rows the \
+         majority scans accept."
+    );
+
+    let Some(kept) = std::env::var_os("WOLF_CAPTURE_PNG") else {
+        return;
+    };
+    let kept = PathBuf::from(kept);
+    let colour = std::env::var("WOLF_CAPTURE_COLOUR")
+        .ok()
+        .and_then(|raw| {
+            let raw = raw.trim().trim_start_matches('#');
+            if raw.len() != 6 {
+                return None;
+            }
+            let byte = |i: usize| u8::from_str_radix(raw.get(i..i + 2)?, 16).ok();
+            Some((byte(0)?, byte(2)?, byte(4)?))
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "{GUARD}: WOLF_CAPTURE_PNG is set, so WOLF_CAPTURE_COLOUR must name the colour to \
+                 count as six hex digits, rrggbb; it reads {:?}",
+                std::env::var("WOLF_CAPTURE_COLOUR")
+            )
+        });
+    let capture = decode_capture(&kept, GUARD, "WOLF_CAPTURE_PNG");
+    let rect = match std::env::var("WOLF_CAPTURE_RECT") {
+        Err(_) => SampleRect {
+            x0: 0,
+            x1: capture.width,
+            y0: 0,
+            y1: capture.height,
+        },
+        Ok(raw) => {
+            let parts: Vec<usize> = raw
+                .split(',')
+                .map(|part| part.trim().parse::<usize>())
+                .collect::<Result<_, _>>()
+                .unwrap_or_else(|e| {
+                    panic!("{GUARD}: WOLF_CAPTURE_RECT={raw:?} is not x0,y0,x1,y1 ({e})")
+                });
+            let [x0, y0, x1, y1] = parts[..] else {
+                panic!("{GUARD}: WOLF_CAPTURE_RECT={raw:?} is not four numbers x0,y0,x1,y1");
+            };
+            assert!(
+                x0 < x1 && y0 < y1 && x1 <= capture.width && y1 <= capture.height,
+                "{GUARD}: WOLF_CAPTURE_RECT={raw:?} is empty or reaches outside the {}x{} \
+                 capture; it is half-open, x0 <= x < x1 and y0 <= y < y1",
+                capture.width,
+                capture.height
+            );
+            SampleRect { x0, x1, y0, y1 }
+        }
+    };
+    eprintln!(
+        "{GUARD} readings: {} for {colour:?} over {rect:?}: {}",
+        kept.display(),
+        row_hits_listing(rect, &capture.row_hits(rect, colour))
+    );
 }
 
 /// Runs `tesseract <png> stdout --psm 11` and returns its lowercased text output.

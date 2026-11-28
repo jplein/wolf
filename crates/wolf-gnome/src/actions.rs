@@ -1309,14 +1309,6 @@ mod tests {
     /// is why consuming those bytes on paper costs nothing. It is also exactly why
     /// `<Control>grave`, which carries NO Shift, genuinely does consume `` <C-`> ``
     /// while Ctrl+Shift+2 (keyval `at`, the same 0x00) survives unbound.
-    ///
-    /// FALSIFYING EDIT: delete the `!single_letter` gate from `forbidden_reason`'s
-    /// declaration rule. Predicted red: `<Control><Shift>o` declaring `None` is
-    /// refused, so the second assertion below fails and names the gate. NOT
-    /// isolated — `no_accel_makes_a_neovim_key_unreachable` reddens beside it,
-    /// firing on the first of the twelve letter rows, `win.go-to-file` (measured).
-    /// That pairing is the disclosure, not the coverage: this test's red stands on
-    /// its own either way, which is what a separate `#[test]` buys.
     #[test]
     fn a_shifted_ctrl_letter_needs_no_fold_declaration() {
         assert_eq!(
@@ -1529,15 +1521,12 @@ mod tests {
     ///   bit outside Wolf's accel grammar (Super) is ignored, which the last two
     ///   rows pin from both sides.
     ///
-    /// FALSIFYING EDIT for the terminal chord: change [`key_symbol`]'s `"grave"`
-    /// arm. Predicted red: `Ctrl+grave` answers `None` where `Some("win.terminal")`
-    /// was wanted, while `bound_set_is_exactly_this_unit` and
-    /// `menu_never_lists_a_reserved_action` stay GREEN. That pairing is what tells
-    /// this failure apart from the other way the chord dies — demoting the row back
-    /// to `Reserved`, where those two are precisely the tests that go and this row
-    /// follows them. `ctrl_fold_table`, `key_name_matches_table` and
-    /// `no_accel_makes_a_neovim_key_unreachable` redden alongside it, because
-    /// [`key_symbol`] is the ONE map all four read.
+    /// Reading a red on the terminal chord: `Ctrl+grave` answering `None` here
+    /// while `bound_set_is_exactly_this_unit` and `menu_never_lists_a_reserved_action`
+    /// stay green points at [`key_symbol`]'s `"grave"` arm. Those two failing as
+    /// well points at the row demoted to `Reserved`. `ctrl_fold_table`,
+    /// `key_name_matches_table` and `no_accel_makes_a_neovim_key_unreachable` read
+    /// the same map, so they fail beside it.
     #[test]
     fn action_for_key_table() {
         let none = gdk::ModifierType::empty();

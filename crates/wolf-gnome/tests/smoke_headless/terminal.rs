@@ -647,19 +647,19 @@ exit 0
 /// append, both halves of the focus bridge in a running window, the drawer's only
 /// UNBIND path or the drawer's exclusion from a saved tab's root.
 ///
-/// ## The legs, and what each one's falsifier is
+/// ## The legs
 ///
-/// | leg | assertion | falsifying edit | measured red |
-/// | --- | --- | --- | --- |
-/// | b | the sampled band contains [`DRAWER_OCR_MARKER`] | (1) append the drawer host BEFORE the tree widget in `rebuild_pane_area`; (2) restore `LayoutIntent::DrawerOpen { .. } => {}` in `pane_view::apply_intent` | (1) no marker, and the band reads an editor row (`006zzeditorfill`); (2) exit 14 at leg d, before the band is read: no drawer pane is bound, so the drawer's keys go to Neovim |
-/// | b' | the band does NOT contain [`DRAWER_OCR_EDITOR_ABSENT`] | none in code: a band-placement guard on [`drawer_band_rect`]'s derivation; every edit that puts editor rows in the band fails leg b first | n/a |
-/// | c | the frozen window state holds exactly one pane, not a terminal pane, and it is the fixture | (1) add the drawer to the persisted layout: chain `self.drawer.get().id()` onto `leaf_contents`' `tree.leaves()`, and make `layout_snapshot`'s layout a split of the tree's layout and a leaf for the drawer; (2) insert the drawer into the pane tree with `tree.split(..)` in `apply_drawer_open` | (1) the terminal-pane check ("persists a TERMINAL pane"); (2) exit 14 at leg h, before the saved state is read |
-/// | d | after `<C-w>k`, Neovim answers from a window that is not the drawer | in `pane_view::apply_focus`, call `tree.neighbor(origin, dir, ..)` in place of `drawer::focus_target` | exit 14 at leg d: focus never left the drawer, so its shell got the readback |
-/// | e | after `<C-w>j`, the drawer's shell answers | delete the `dir == Down` bridge arm from `drawer::focus_target` | exit 15 at leg e: focus never left the editor |
-/// | f | after a `:vsplit` added a window, `<C-w>j` still reaches the drawer's shell, so the drawer's binding survived the split's rebuild | `self.clear_drawer()` in `apply_split`, before its `rebuild_pane_area()` | exit 15 at leg f |
-/// | g | after `<C-w>s` in the drawer, its shell still answers and Neovim counts no new window | delete the drawer guard in `wolf_core::terminal::TerminalRegistry::router_split` | one window more than after the `:vsplit`, or exit 14 at leg g |
-/// | i | after `<C-w>k` to an editor, the chord leaves the drawer open and its shell answers | in `wolf_toggle_terminal`, change `if drawer == vim.api.nvim_get_current_win() then` to `if true then` | exit 15 at leg i: the chord hid the drawer, so Neovim got the `echo` |
-/// | h | after the chord HIDES the drawer and another press re-opens it, `<C-w>k` out of the NEW drawer reaches an editor window | delete BOTH the `if let Some(drawer_id) = closed_drawer { … }` block and the loop's `.filter(…)` from `detect_closes` | exit 14 at leg f-vsplit: leg h's readbacks still appear, and the scenario stops at the `:vsplit`'s readback |
+/// | leg | assertion |
+/// | --- | --- |
+/// | b | the sampled band contains [`DRAWER_OCR_MARKER`] |
+/// | b' | the band does NOT contain [`DRAWER_OCR_EDITOR_ABSENT`] |
+/// | c | the frozen window state holds exactly one pane, not a terminal pane, and it is the fixture |
+/// | d | after `<C-w>k`, Neovim answers from a window that is not the drawer |
+/// | e | after `<C-w>j`, the drawer's shell answers |
+/// | f | after a `:vsplit` added a window, `<C-w>j` still reaches the drawer's shell, so the drawer's binding survived the split's rebuild |
+/// | g | after `<C-w>s` in the drawer, its shell still answers and Neovim counts no new window |
+/// | i | after `<C-w>k` to an editor, the chord leaves the drawer open and its shell answers |
+/// | h | after the chord HIDES the drawer and another press re-opens it, `<C-w>k` out of the NEW drawer reaches an editor window |
 ///
 /// Leg f proves the drawer's binding survives the split's rebuild, not where the strip
 /// sits on screen afterwards: focus reaches the drawer through `DrawerState` and
@@ -1155,11 +1155,11 @@ exit 0
 ///
 /// ## The three legs
 ///
-/// | leg | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | b | the editor's `winwidth(0) == editor_inset::MAX_GRID_COLS` | — (a PREMISE: it says the cap is in force, without which leg c compares nothing) | the editor is not capped here and this smoke is measuring the wrong regime |
-/// | c | the drawer session's `stty size` columns `> MAX_GRID_COLS` | drop `b:wolf_full_width` from the drawer placeholder in `init.lua` | the session is exactly `MAX_GRID_COLS` wide: `sync_terminal_sizes` sizes it from the capped content area |
-/// | d | the drawer window's `winheight < &lines / 3` | skip the drawer in `sync_pane_grids` / `pending_resize` | exactly `&lines / 3` — nvim is measured to re-divide only the grids the front-end has not sized |
+/// | leg | assertion |
+/// | --- | --- |
+/// | b | the editor's `winwidth(0) == editor_inset::MAX_GRID_COLS` |
+/// | c | the drawer session's `stty size` columns `> MAX_GRID_COLS` |
+/// | d | the drawer window's `winheight < &lines / 3` |
 ///
 /// Leg c observes, in the running application, that the full-width default ships in
 /// `init.lua` alone (`b:wolf_full_width = true` on the drawer's placeholder) and rides
@@ -1442,14 +1442,14 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | no typed line carries either OCR term, and each term is its marker lowercased | precondition | — | — |
-/// | 1 | the scenario exits 0 and the capture exists | precondition | — | — |
-/// | 2 | two distinct shells wrote their pids before the kill | precondition | — | — |
-/// | 3 | OCR above the drawer strip finds [`TERMRESTART_OCR_PANE`] | discriminator | skip the `Split` steps where `pane_view` runs the restore | no pane marker: the split session is live but shown nowhere |
-/// | 4 | OCR of the drawer band finds [`TERMRESTART_OCR_DRAWER`] | discriminator | skip the `Drawer` step; or drop `reset_after_restart`'s `DrawerState` clear | no drawer marker: no strip, or a strip the front-end never binds |
-/// | 5 | the line typed after the restore was run by the drawer's shell, the same pid | discriminator | skip the `Drawer` step | the split pane's pid, or no readback when focus is in an editor |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | no typed line carries either OCR term, and each term is its marker lowercased | precondition |
+/// | 1 | the scenario exits 0 and the capture exists | precondition |
+/// | 2 | two distinct shells wrote their pids before the kill | precondition |
+/// | 3 | OCR above the drawer strip finds [`TERMRESTART_OCR_PANE`] | discriminator |
+/// | 4 | OCR of the drawer band finds [`TERMRESTART_OCR_DRAWER`] | discriminator |
+/// | 5 | the line typed after the restore was run by the drawer's shell, the same pid | discriminator |
 #[test]
 fn terminals_survive_a_neovim_restart_under_cage() {
     const SMOKE: &str = "terminals_survive_a_neovim_restart_under_cage";
@@ -1709,12 +1709,12 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | route keys to Neovim in `window.rs` even when a terminal pane is active | exit 31 |
-/// | 2 | after `<C-w>h`, Neovim answers from a buffer that is no placeholder | discriminator | drop the `Route::Focus` intent push for the router's focus chords | exit 32: focus never leaves the terminal pane |
-/// | 3 | after `<C-w>l`, the SAME shell answers | discriminator | route keys to Neovim in `window.rs` even when a terminal pane is active | exit 31 or 33 |
-/// | 4 | after `<C-w>v`, a DIFFERENT shell answers | discriminator | delete `router_split`'s `terminal_bind` | exit 34, or the first shell's pid again |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | after `<C-w>h`, Neovim answers from a buffer that is no placeholder | discriminator |
+/// | 3 | after `<C-w>l`, the SAME shell answers | discriminator |
+/// | 4 | after `<C-w>v`, a DIFFERENT shell answers | discriminator |
 #[test]
 fn terminal_pane_splits_and_focus_under_cage() {
     const SMOKE: &str = "terminal_pane_splits_and_focus_under_cage";
@@ -1941,15 +1941,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | `UiAction::ClosePane => {}` in `shell.rs` | exit 42: the drawer keeps focus, so its shell gets Neovim's readback |
-/// | 1 | the scenario exits 0 | discriminator | `placeholder_buf(id, "wipe")` in `wolf_toggle_terminal` | exit 43: the drawer's shell is hung up |
-/// | 1 | the scenario exits 0 | discriminator | `placeholder_buf(id, "hide")` in `wolf_terminal_bind` | exit 46: the split's shell outlives its pane |
-/// | 2 | after closing the drawer, Neovim reads `1 0` | discriminator | as for exit 42 | exit 42 first |
-/// | 3 | after closing the split, Neovim reads `1 0` | discriminator | as for exit 42 | exit 42 first |
-/// | 4 | the frozen layout holds one leaf, not a terminal leaf | discriminator | delete `tree.remove(*id);` in `pane_view::detect_closes` | a terminal leaf persists, or exit 45 when focus stays on the closed pane |
-/// | 5 | the re-opened drawer runs the first drawer's shell | discriminator | as for exit 43 | exit 43 first |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | discriminator |
+/// | 2 | after closing the drawer, Neovim reads `1 0` | discriminator |
+/// | 3 | after closing the split, Neovim reads `1 0` | discriminator |
+/// | 4 | the frozen layout holds one leaf, not a terminal leaf | discriminator |
+/// | 5 | the re-opened drawer runs the first drawer's shell | discriminator |
 ///
 /// The exit status is asserted first, so an edit goes red at the first step that notices it.
 #[test]
@@ -2219,13 +2217,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | discriminator | delete the `bd` abbreviation in `wolf_setup_layout` | exit 53: Neovim closed the pane's window and the drawer took the keys |
-/// | 2 | before `:bd`, Neovim reads `0 bdklate.md` | precondition | none in this task's code | n/a |
-/// | 3 | after `:bd`, Neovim reads `2 0 bdkearly.md` | discriminator | as for 1 | exit 53 first |
-/// | 4 | the drawer's shell answers again after Ctrl+`, with the same pid | precondition | none in this task's code | n/a |
-/// | 5 | after `Ctrl+W k`, Neovim reads `0 bdkearly.md` | discriminator | as for 1 | exit 53 first |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | discriminator |
+/// | 2 | before `:bd`, Neovim reads `0 bdklate.md` | precondition |
+/// | 3 | after `:bd`, Neovim reads `2 0 bdkearly.md` | discriminator |
+/// | 4 | the drawer's shell answers again after Ctrl+`, with the same pid | precondition |
+/// | 5 | after `Ctrl+W k`, Neovim reads `0 bdkearly.md` | discriminator |
 ///
 /// The exit status is asserted first, so an edit goes red at the first step that notices it.
 #[test]
@@ -2495,13 +2493,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | discriminator | in `picker.rs`, skip the opener and send `InputEvent::Open` | exit 62: the file opened in the drawer's window, whose view kept the keys |
-/// | 2 | after the pick, Neovim reads `0 opnpicked.md 1` | discriminator | as for 1 | exit 62 first, or a drawer flag of 1 and no placeholder |
-/// | 3 | the drawer's shell answers again after Ctrl+`, with the same pid | precondition | as for 1 | exit 62 first |
-/// | 4 | after the search result, Neovim reads `0 opnsearch.md 1` | discriminator | in `search_panel.rs`, skip the opener | exit 64, or a drawer flag of 1 and no placeholder |
-/// | 5 | after the search result, the cursor is on line [`OPN_SEARCH_LINE`] | discriminator | queue the search result with no cursor in `search_panel.rs` | line 1 |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | discriminator |
+/// | 2 | after the pick, Neovim reads `0 opnpicked.md 1` | discriminator |
+/// | 3 | the drawer's shell answers again after Ctrl+`, with the same pid | precondition |
+/// | 4 | after the search result, Neovim reads `0 opnsearch.md 1` | discriminator |
+/// | 5 | after the search result, the cursor is on line [`OPN_SEARCH_LINE`] | discriminator |
 ///
 /// The exit status is asserted first, so an edit goes red at the first step that notices it.
 #[test]
@@ -2844,13 +2842,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifying edit | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | none | n/a |
-/// | 2 | eight captures, both click points inside the reported output | precondition | none | n/a |
-/// | 3 | the Neovim readbacks name one editor window, from tab 1's Neovim in g2, g4 and g6 and from tab 2's, a different process, in g5 and g7, and the shell pids say a new session answered in g3 and g5 and the second tab's own in g7 | precondition | none | n/a |
-/// | 4 | capture g0 carries [`NEAR_OCR_FILL`] | precondition: OCR reads the fixture with no terminal open | none | n/a |
-/// | 5 | captures g1 to g7 each carry [`NEAR_OCR_FILL`] | **discriminator** | in `PaneInner::draw_pane`, skip the editor grid branch while `core.live_terminals()` is not empty | g1 to g7: the hidden drawer's session stays live through every later leg |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | eight captures, both click points inside the reported output | precondition |
+/// | 3 | the Neovim readbacks name one editor window, from tab 1's Neovim in g2, g4 and g6 and from tab 2's, a different process, in g5 and g7, and the shell pids say a new session answered in g3 and g5 and the second tab's own in g7 | precondition |
+/// | 4 | capture g0 carries [`NEAR_OCR_FILL`] | precondition: OCR reads the fixture with no terminal open |
+/// | 5 | captures g1 to g7 each carry [`NEAR_OCR_FILL`] | **discriminator** |
 #[test]
 fn neovim_panes_stay_visible_beside_terminals_under_cage() {
     const SMOKE: &str = "neovim_panes_stay_visible_beside_terminals_under_cage";
@@ -3186,14 +3184,14 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 0 | no typed line carries [`TP_OCR_WORD`] | precondition | none |
-/// | 1 | the scenario exits 0 and both captures exist | precondition | none |
-/// | 2 | OCR of the final capture contains [`TP_OCR_WORD`] | discriminator | in `window.rs`, route keys and commits to Neovim even when a terminal is active |
-/// | 3 | the readback's cols equal the pane's grid width derived from the pinned geometry and [`cell_metrics_for_smoke`]; its rows are at least 1, at most what the pane area could hold, and not [`TP_UNSIZED`]'s | discriminator | skip `resize_terminal` in `sync_terminal_sizes`, so the readback reads `24 80` |
-/// | 4 | the typed capture holds no pixel of exactly [`TP_COLOUR`] | precondition: nothing else draws the colour | none |
-/// | 5 | the final capture holds at least [`TP_MIN_COLOUR_FRACTION`] of [`TP_COLOUR_CELLS`] cells' area of exactly [`TP_COLOUR`] | discriminator | in `draw_pane`, paint the placeholder grid instead of the canvas |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | no typed line carries [`TP_OCR_WORD`] | precondition |
+/// | 1 | the scenario exits 0 and both captures exist | precondition |
+/// | 2 | OCR of the final capture contains [`TP_OCR_WORD`] | discriminator |
+/// | 3 | the readback's cols equal the pane's grid width derived from the pinned geometry and [`cell_metrics_for_smoke`]; its rows are at least 1, at most what the pane area could hold, and not [`TP_UNSIZED`]'s | discriminator |
+/// | 4 | the typed capture holds no pixel of exactly [`TP_COLOUR`] | precondition: nothing else draws the colour |
+/// | 5 | the final capture holds at least [`TP_MIN_COLOUR_FRACTION`] of [`TP_COLOUR_CELLS`] cells' area of exactly [`TP_COLOUR`] | discriminator |
 ///
 /// Rows have no exact expectation: the pane's height depends on the statusbar strip and the
 /// cmdline strip, which no constant here pins. The bound still tells a sized session (11 rows
@@ -3453,13 +3451,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 0 | neither typed line carries [`TOAST_OCR_TERM`] | precondition | none |
-/// | 1 | the scenario exits 0, so the drawer's shell wrote the readback, and both captures exist | precondition | none |
-/// | 2 | OCR of the first capture contains [`TOAST_OCR_TERM`] | control | none |
-/// | 3 | OCR of the second capture does not contain [`TOAST_OCR_TERM`] | discriminator | `enters_terminal`'s `ToggleTerminal` arm in `wolf_core::pump` returns `false` |
-/// | 4 | the readback holds [`TOAST_SHELL_READBACK`] | precondition | none |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | neither typed line carries [`TOAST_OCR_TERM`] | precondition |
+/// | 1 | the scenario exits 0, so the drawer's shell wrote the readback, and both captures exist | precondition |
+/// | 2 | OCR of the first capture contains [`TOAST_OCR_TERM`] | control |
+/// | 3 | OCR of the second capture does not contain [`TOAST_OCR_TERM`] | discriminator |
+/// | 4 | the readback holds [`TOAST_SHELL_READBACK`] | precondition |
 #[test]
 fn terminal_drawer_hides_a_message_toast_under_cage() {
     const SMOKE: &str = "terminal_drawer_hides_a_message_toast_under_cage";

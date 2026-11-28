@@ -56,8 +56,8 @@ Fact 3: the readback lands in `base`, outside both search roots, and its absolut
 
 The `:cd` is relative because the typed command line is page text and a toast can outlive it, so an absolute `:cd` would put `cdrootzulu` on the page with nothing re-rooted.
 
-## Typed cd reverts
+## Typed cd assertions
 
-Assertion 4's falsifier, S5a: delete the `settle_reroot` call from `AppShell::on_render_wake`. Assertion 3 stays green, the sidebar keeps listing `startdir`'s files and `cdtango` never reaches the page. The edit also makes assertion 6 unsatisfiable, but 4 fails first.
+Assertion 4 reads the re-root. A render wake that never settles the re-root leaves assertion 3 green, the sidebar listing `startdir`'s files and `cdtango` off the page. That build also makes assertion 6 unsatisfiable, but 4 fails first.
 
-Assertion 6's revert: in `tree_view`'s root-store rebuild, append `tree::children_of(&entries, "")` instead of the single `root_node(..)`. Assertion 4 stays green because the children still render at top level, so the two rows are independently falsifiable despite sharing one scenario.
+Assertion 6 reads the synthetic root row. A root store holding the root's children directly, rather than one root node, keeps assertion 4 green because the children still render at top level, so the two rows are independently falsifiable despite sharing one scenario.

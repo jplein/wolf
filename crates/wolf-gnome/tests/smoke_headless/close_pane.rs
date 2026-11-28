@@ -113,16 +113,12 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: two Neovims at launch, tab 2 modified | none | 190 or 191 |
-/// | S1 | leg A: two Neovims, the readback names [`CP_FILE_B`], tab 2's messages hold E37 | S1a: `wolf_close_pane`'s `do_quit({})` becomes `do_quit({ force = true })` | 192, one Neovim |
-/// | S1 | as above | S1b: `shell.rs` `perform`: `UiAction::ClosePane => {}` | 194, no E37 |
-/// | S2 | leg B: one Neovim, the app alive, the readback names [`CP_FILE_A`] | S2a: `do_quit({})` becomes `_G.wolf_refuse_unsaved()` | 195, two Neovims |
-/// | S3 | leg C: the app exits 0 within the wait | S3a: `tabs_ui::close_outcome` answers `CloseWindow` only for `live_pages == 0` | 197, the app stays alive |
-///
-/// At the base, before Close Pane takes `:q`'s path, the smoke is red with 194: `wolf_do_close`
-/// refuses the last pane without an echo.
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: two Neovims at launch, tab 2 modified |
+/// | S1 | leg A: two Neovims, the readback names [`CP_FILE_B`], tab 2's messages hold E37 |
+/// | S2 | leg B: one Neovim, the app alive, the readback names [`CP_FILE_A`] |
+/// | S3 | leg C: the app exits 0 within the wait |
 #[test]
 fn close_pane_closes_the_tab_on_its_last_pane_under_cage() {
     const SMOKE: &str = "close_pane_closes_the_tab_on_its_last_pane_under_cage";

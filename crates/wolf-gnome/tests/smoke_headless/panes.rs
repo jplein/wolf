@@ -1879,21 +1879,16 @@ fn pane_edge_probes() -> (SampleRect, SampleRect) {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets NO revert: inventing one would manufacture a discriminator this
-/// smoke does not have. The `measured` column is from an actual red run, per
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
-/// demonstration is a deliverable, not a formality".
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | the fixture directory and the readback sit OUTSIDE the app's search root | **precondition** — makes the anti-vacuity argument executable instead of prose: inside the root, the tree sidebar would draw both filenames and assertions 5 and 6 would hold with no status bar painted at all | none; do not invent one | n/a |
-/// | 1 | `status.success()` | precondition — the cage scenario ran to completion | none; do not invent one | n/a |
-/// | 2 | [`assert_png_present`] | precondition — grim produced an image | none; do not invent one | n/a |
-/// | 3 | the `&laststatus` readback is `0` | **precondition** — Neovim draws no statusline of its own, so a filename on the page came from our strip. Asked of the CAPTIVE NEOVIM rather than read off `runtime/nvim/init.lua`, because that file is a premise this test does not control | none; do not invent one | n/a |
-/// | 4 | OCR contains [`STATUS_OCR_MARKER`] | **precondition, not a discriminator** — the capture's proof of life. Its absence means the capture is stale or the cmdline stopped painting, neither of which is the feature under test | none; do not invent one | n/a |
-/// | 5 | OCR contains [`STATUS_OCR_A`] | **the discriminator for PER-PANE-ness** | in `draw_pane`, look the cached status up by `self.active_pane.get()` instead of by the `pane_id` being painted — a one-line change. Both strips then read `statusbravo.md`, so this row goes red while row 6 stays GREEN, which is the only revert here that discriminates per-pane-ness rather than presence. | RED: `OCR did not contain "statusalfa" — the name of statusalfa.md, which is open in the FIRST (left) pane and can be drawn only by that pane's status bar. Assertion 4 is GREEN`. **The panic alone does not carry the claim; the TERM COUNTS in that run's dump do: `statusbravo` 3, `statusalfa` 0, `statusready` 1.** Assertion 6's term survives on the page — twice over, as this row's own message tells the reader to check for — while assertion 5's is gone. That asymmetry is what makes the failure discriminate per-pane-ness rather than mere presence. |
-/// | 6 | OCR contains [`STATUS_OCR_B`] | **discriminator for the strip rendering at all**, jointly with row 5 | delete the two `render::draw_text_line` calls from `draw_pane`. Rows 5 and 6 both go red; 5 fails first, so this row has no isolated red run under it. | RED, and the panic NAMES ASSERTION 5 — the test is fail-fast and this row has no isolated red run, exactly as the revert column says. **Its evidence is again the term counts: `statusready` 1, and NOTHING else — neither `statusalfa` nor `statusbravo` is anywhere on the page.** That is what separates this revert from row 5's, where `statusbravo` survived: there one strip still drew, here neither does. |
-/// | 7 | `winheight(0)` equals [`STATUS_EXPECTED_WINHEIGHT`] | **the discriminator for the editor inset and the strip's height** — the only end-to-end proof either reaches a pixel | delete the `- 2 * padding` term from `editor_inset::grid_rect`'s `h` (one more row survives) or the `statusbar_h` term (two more) | RED under BOTH reverts, with assertions 4, 5 and 6 green under each, so both are observed here as a changed row count. **Three distinct values, which is what proves this assertion separates the two terms rather than merely noticing that the chrome changed: baseline 11; without `statusbar_h`, `the focused pane reports winheight(0) = 13`; without `- 2 * padding`, `= 12`.** Both messages read `expected -1` because the constant was still its placeholder when they were taken — the evidence is the REPORTED `winheight(0)`, which the constant since being pinned to 11 does not affect, so neither revert needs re-running. Against the pinned 11 they would read `left: 13` and `left: 12` against `right: 11`. |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the fixture directory and the readback sit OUTSIDE the app's search root | **precondition** — makes the anti-vacuity argument executable instead of prose: inside the root, the tree sidebar would draw both filenames and assertions 5 and 6 would hold with no status bar painted at all |
+/// | 1 | `status.success()` | precondition — the cage scenario ran to completion |
+/// | 2 | [`assert_png_present`] | precondition — grim produced an image |
+/// | 3 | the `&laststatus` readback is `0` | **precondition** — Neovim draws no statusline of its own, so a filename on the page came from our strip. Asked of the CAPTIVE NEOVIM rather than read off `runtime/nvim/init.lua`, because that file is a premise this test does not control |
+/// | 4 | OCR contains [`STATUS_OCR_MARKER`] | **precondition, not a discriminator** — the capture's proof of life. Its absence means the capture is stale or the cmdline stopped painting, neither of which is the feature under test |
+/// | 5 | OCR contains [`STATUS_OCR_A`] | **the discriminator for PER-PANE-ness** |
+/// | 6 | OCR contains [`STATUS_OCR_B`] | **discriminator for the strip rendering at all**, jointly with row 5 |
+/// | 7 | `winheight(0)` equals [`STATUS_EXPECTED_WINHEIGHT`] | **the discriminator for the editor inset and the strip's height** — the only end-to-end proof either reaches a pixel |
 #[test]
 fn pane_status_bar_shows_each_panes_filename_under_cage() {
     const SMOKE: &str = "pane_status_bar_shows_each_panes_filename_under_cage";
@@ -2014,15 +2009,15 @@ fn pane_status_bar_shows_each_panes_filename_under_cage() {
     );
 
     // Assertion 5 (discriminator): only the left pane's own strip can draw `statusalfa.md`.
-    // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-reverts
+    // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-assertions
     assert!(
         ocr_text.contains(STATUS_OCR_A),
         "{SMOKE}: OCR did not contain {STATUS_OCR_A:?} — the name of {STATUS_FILE_A}, which is \
          open in the FIRST (left) pane and can be drawn only by that pane's status bar. Assertion \
          4 is GREEN, so the window was painting and the cmdline is showing the marker rather than \
          an `:e` path. The candidate causes, in order:\n\
-         (a) EVERY STRIP IS DRAWING THE ACTIVE PANE'S STATUS. That is the documented revert for \
-         this row, and it leaves assertion 6 green exactly as you see it — check the dump below \
+         (a) EVERY STRIP IS DRAWING THE ACTIVE PANE'S STATUS. That is the failure this row \
+         exists for, and it leaves assertion 6 green exactly as you see it — check the dump below \
          for {STATUS_OCR_B:?} appearing TWICE.\n\
          (b) no strip is drawn at all, in which case assertion 6 is red too and the cause is \
          `draw_pane`'s text calls rather than which status they read.\n\
@@ -2049,7 +2044,7 @@ fn pane_status_bar_shows_each_panes_filename_under_cage() {
     );
 
     // Assertion 7 (discriminator): the only exact reading of `EDITOR_PADDING_PX` and the strip height.
-    // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-reverts
+    // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-assertions
     assert_eq!(
         got_winheight, STATUS_EXPECTED_WINHEIGHT,
         "{SMOKE}: the focused pane reports winheight(0) = {got_winheight}, expected \
@@ -2153,7 +2148,7 @@ pub(crate) const TABS_READ_F_NAME: &str = "tb_readf.txt";
 /// Fraction of the output WIDTH at which the FIRST tab's centre sits with two tabs
 /// open under `gtk-titlebar-style: native`.
 ///
-/// MEASURED with [`TAB_BAR_HEIGHT_EXPECTED`], from the same tick callback: the bar
+/// MEASURED with [`TAB_BAR_HEIGHT_EXPECTED`], through the same geometry log: the bar
 /// spans the whole 1280 px output (it is above the `gtk::Paned`, not inside the
 /// pane area) and two pages split it evenly, so the centres are at x = 320 and
 /// x = 960. A quarter of the width is therefore the first tab's centre and is 320 px
@@ -2161,8 +2156,7 @@ pub(crate) const TABS_READ_F_NAME: &str = "tb_readf.txt";
 /// makes "this click selects tab ONE" robust rather than lucky.
 ///
 /// Unlike the crash overlay's button, a CENTRE is the right target here: what the
-/// click has to discriminate is WHICH tab, not how wide one is, and the tab's width
-/// is not a property any documented revert changes.
+/// click has to discriminate is WHICH tab, not how wide one is.
 pub(crate) const TABS_FIRST_TAB_CENTRE_FRACTION: f64 = 0.25;
 
 /// Body of [`native_tabs_open_switch_and_close_under_cage`], appended to
@@ -2404,26 +2398,23 @@ exit 0
 ///
 /// ## Assertions, classified
 ///
-/// A precondition gets no falsifier of its own. Each predicted red stands until a run
-/// of its falsifier alone measures it.
-///
-/// | # | assertion | kind | falsifier | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 0 | the second fixture is inside [`TABS_SUBDIR`] and NOT at the project root | precondition on the fixture layout | none | n/a |
-/// | 1 | the scenario exited 0 | precondition — it ran to completion | none | n/a |
-/// | 2 | three captures present, the injected point inside the reported extents | precondition | none | n/a |
-/// | 3 | leg (a): exactly one live Neovim at launch | precondition — the baseline of every later count | none | n/a |
-/// | 4 | leg (c): exactly two live Neovims after Ctrl+Shift+T | **discriminator** | NT1a: in `AppShell::new_tab`, delete the `open_tab` call | scenario exit 22 |
-/// | 5 | leg (c)'s `getcwd()` does not end in [`TABS_SUBDIR`] | **discriminator** | NT2b: in `AppShell::new_tab`, set the planned tab's `cwd` to the selected tab's `WolfCore::live_cwd` | scenario exit 23 |
-/// | 6 | `H2 < H1` | **discriminator** | NT3a: keep the bar out of the window's content box under `native` | scenario exit 24 |
-/// | 7 | leg (e)'s buffer tail is [`TABS_FIRST_FILE`] | **discriminator** | NT4a: in `TabsHandle::selected_core`, answer `entries().last()` instead of the selected tab | scenario exit 25, naming [`TABS_SECOND_NAME`] |
-/// | 8 | leg (f): exactly one live Neovim after the middle-click | **discriminator** | NT5a: in the `CloseTab` arm, delete both `deregister(page)` and `entry.shutdown()` | scenario exit 26 |
-/// | 9 | leg (f): the app survives closing one of two tabs | **discriminator** | NT6a: in `close_outcome`, `live_pages <= 1` → `<= 2` | scenario exit 27 |
-/// | 10 | leg (f)'s survivor names [`TABS_SECOND_NAME`] | corroboration | none isolated | n/a |
-/// | 11 | capture A carries [`TABS_OCR_FIRST`] | precondition — capture B's non-vacuity partner | none | n/a |
-/// | 12 | capture B carries [`TABS_OCR_SECOND`] | corroboration for the selection of a newly appended page | none isolated: an unselected page fails assertion 6 first | n/a |
-/// | 13 | capture B does NOT carry [`TABS_OCR_FIRST`] | **discriminator** | none isolated: what it catches is two panes drawn at once, reachable only by a structural edit that appends both tabs' widgets to one visible container | n/a |
-/// | 14 | capture C carries [`TABS_OCR_FIRST`] and not [`TABS_OCR_SECOND`] | corroboration — the pixel evidence that selecting a page changes what is on screen | none isolated; see the capture-C paragraph above | n/a |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | the second fixture is inside [`TABS_SUBDIR`] and NOT at the project root | precondition on the fixture layout |
+/// | 1 | the scenario exited 0 | precondition — it ran to completion |
+/// | 2 | three captures present, the injected point inside the reported extents | precondition |
+/// | 3 | leg (a): exactly one live Neovim at launch | precondition — the baseline of every later count |
+/// | 4 | leg (c): exactly two live Neovims after Ctrl+Shift+T | **discriminator** |
+/// | 5 | leg (c)'s `getcwd()` does not end in [`TABS_SUBDIR`] | **discriminator** |
+/// | 6 | `H2 < H1` | **discriminator** |
+/// | 7 | leg (e)'s buffer tail is [`TABS_FIRST_FILE`] | **discriminator** |
+/// | 8 | leg (f): exactly one live Neovim after the middle-click | **discriminator** |
+/// | 9 | leg (f): the app survives closing one of two tabs | **discriminator** |
+/// | 10 | leg (f)'s survivor names [`TABS_SECOND_NAME`] | corroboration |
+/// | 11 | capture A carries [`TABS_OCR_FIRST`] | precondition — capture B's non-vacuity partner |
+/// | 12 | capture B carries [`TABS_OCR_SECOND`] | corroboration for the selection of a newly appended page |
+/// | 13 | capture B does NOT carry [`TABS_OCR_FIRST`] | **discriminator** |
+/// | 14 | capture C carries [`TABS_OCR_FIRST`] and not [`TABS_OCR_SECOND`] | corroboration — the pixel evidence that selecting a page changes what is on screen |
 ///
 /// NT5a deletes the `shutdown()` together with the `deregister`, because deleting
 /// `shutdown()` alone may stay green: the entry's last handle drops its core, and an
@@ -2690,7 +2681,7 @@ fn native_tabs_open_switch_and_close_under_cage() {
     );
 
     // Assertion 14: corroboration only; tab 1's pane view repaints its own Neovim's grid, so this
-    // stays green under assertion 7's falsifier.
+    // stays green when the keys reach the wrong tab's Neovim.
     let ocr_c = ocr_to_lowercase(&out_png);
     assert!(
         ocr_c.contains(TABS_OCR_FIRST),
@@ -2859,13 +2850,13 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | the scenario exited 0 | precondition | none | n/a |
-/// | 2 | the two tabs' Neovims have different pids | precondition — two processes, one per tab | none | n/a |
-/// | 3 | the last readback comes from tab 1's pid, not tab 2's | precondition — the switch routed keys to tab 1 | none | n/a |
-/// | 4 | tab 1's buffer is unmodified | precondition — `:checktime` never reloads a modified buffer | none | n/a |
-/// | 5 | tab 1's line 1 is [`RELOAD_HEADING_AFTER`] | **discriminator** | AR1a: in `TabsHandle::sync_ui_focus`, send only the edges whose `gained` is `false` | the old heading |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exited 0 | precondition |
+/// | 2 | the two tabs' Neovims have different pids | precondition — two processes, one per tab |
+/// | 3 | the last readback comes from tab 1's pid, not tab 2's | precondition — the switch routed keys to tab 1 |
+/// | 4 | tab 1's buffer is unmodified | precondition — `:checktime` never reloads a modified buffer |
+/// | 5 | tab 1's line 1 is [`RELOAD_HEADING_AFTER`] | **discriminator** |
 #[test]
 fn a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage() {
     const SMOKE: &str = "a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage";
@@ -3193,14 +3184,14 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | (in-scenario) the app and a Neovim survive `:q` in the second tab | **discriminator** | G1a: `perform`'s arm becomes `UiAction::CloseTab => self.close_window()` | scenario exit 23, as at the base |
-/// | 2 | (in-scenario) one Neovim is left after `:q` | **discriminator** | G1b: `AppShell::close_tab`'s body is emptied | scenario exit 24 |
-/// | 3 | the Neovim left after `:q` shows [`OWNQUIT_FIRST_FILE`] | **discriminator** | G1c: `AppShell::close_tab` closes the first entry instead of the selected tab | scenario exit 25 |
-/// | 4 | (in-scenario) the app and a Neovim survive `:qa` in the split tab | **discriminator** | G1d: `do_quit` notifies `close_window` for `all` | scenario exit 27 |
-/// | 5 | one Neovim is left after `:qa`, and it shows [`OWNQUIT_FIRST_FILE`] | corroboration of 4 | none isolated | n/a |
-/// | 6 | (in-scenario) `winnr('$')` is `2` before `:qa`, the premise that leg (d) quits a split tab; `2` is `compose.rs`'s asserted `IMCHORD_WINDOWS_SPLIT` | premise | QA1a: `init.lua`'s `<C-w>v` mapping becomes `function() end` | scenario exit 30, reading `1` |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | (in-scenario) the app and a Neovim survive `:q` in the second tab | **discriminator** |
+/// | 2 | (in-scenario) one Neovim is left after `:q` | **discriminator** |
+/// | 3 | the Neovim left after `:q` shows [`OWNQUIT_FIRST_FILE`] | **discriminator** |
+/// | 4 | (in-scenario) the app and a Neovim survive `:qa` in the split tab | **discriminator** |
+/// | 5 | one Neovim is left after `:qa`, and it shows [`OWNQUIT_FIRST_FILE`] | corroboration of 4 |
+/// | 6 | (in-scenario) `winnr('$')` is `2` before `:qa`, the premise that leg (d) quits a split tab; `2` is `compose.rs`'s asserted `IMCHORD_WINDOWS_SPLIT` | premise |
 #[test]
 fn quit_closes_only_its_own_tab_under_cage() {
     const SMOKE: &str = "quit_closes_only_its_own_tab_under_cage";

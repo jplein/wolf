@@ -615,30 +615,27 @@ fn assert_layout(
 ///
 /// ## The legs
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition L: one window | none | n/a |
-/// | — | precondition I: four distinct ids, A the launch window, D tagged `w:wolf_drawer` | none | n/a |
-/// | — | precondition Q: four windows, current C | none | n/a |
-/// | — | precondition P: A ≥ [`MIN_DRAG_CELLS`] narrower and D ≥ [`MIN_DRAWER_DRAG_ROWS`] taller than in Q, current B, B not already L | none | n/a |
-/// | Z2 | Z-a: four windows; A, C and D equal P | in the zoomed branch of `rebuild_pane_area`, also append every other bound pane's host to `pane_area` | Z-a |
-/// | Z1a | Z-b: B equals L, current B | in `rebuild_pane_area`, treat the `shown_alone` answer as `None` | Z-b: B equals P |
-/// | Z1b | Z-b | `ui_action_for` maps `Command::ZoomPane` back to `UiAction::Deferred(…)` | exit 86, or Z-b |
-/// | U1 | U: A, B, C and D equal P | in `toggle_zoom`, after the state changes, `let _ = self.tree.borrow_mut().set_divider_fraction(&[], 0, 0.5);` | U: A's width back at Q's |
-/// | U2 | U | in `toggle_zoom`, `self.drawer_share.set(DrawerShare::new());` | U: D's height back at Q's |
-/// | F3 | F-a: current A | in `apply_focus`, `if self.zoomed.get().is_some() { return; }` at the top | F-a: current still B |
-/// | F2 | F-b: four windows; A, B, C and D equal P | in `zoomed_after`, `ZoomEvent::FocusMove { .. } => zoomed` | F-b: B still at L's size |
-/// | — | precondition W: `g:zwnext` is A or C | none | n/a |
-/// | W2 | W: four windows, current `g:zwnext`; A, B, C and D equal P | in `update_active_pane`, delete the `FocusMove` application and its rebuild | W: B still at L's size |
-/// | H1 | H-a: the drawer's shell answers; H-b: four windows, current B; A, B, C and D equal P, D still the window I recorded | in `wolf_toggle_terminal`, change `if drawer == vim.api.nvim_get_current_win() then` to `if true then` | exit 95: the toggle closed the drawer, so Neovim got the `echo` |
-/// | N1 | N: four windows, the last tagged `w:wolf_drawer`; A, B, C and D equal P | at the top of `PaneInner::toggle_terminal`, return while `self.zoomed.get().is_some() && self.drawer.get().id().is_none()` | N: three windows |
-/// | — | S: five windows; B halved in width at P's height; A, C and D equal P; the new pane current | none of its own; see below | n/a |
-/// | — | precondition C: three windows, the closed pane not current | none | n/a |
-/// | O1 | O: four windows, current is C's, halved in width at C's height | in `PaneInner::other_pane_target`, delete the zoomed branch | O: three windows |
-/// | S1 | O | delete the `ZoomEvent::Split` call in `apply_split` | O: four windows, the current at L's size |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition L: one window |
+/// | — | precondition I: four distinct ids, A the launch window, D tagged `w:wolf_drawer` |
+/// | — | precondition Q: four windows, current C |
+/// | — | precondition P: A ≥ [`MIN_DRAG_CELLS`] narrower and D ≥ [`MIN_DRAWER_DRAG_ROWS`] taller than in Q, current B, B not already L |
+/// | Z2 | Z-a: four windows; A, C and D equal P |
+/// | Z1a, Z1b | Z-b: B equals L, current B |
+/// | U1, U2 | U: A, B, C and D equal P |
+/// | F3 | F-a: current A |
+/// | F2 | F-b: four windows; A, B, C and D equal P |
+/// | — | precondition W: `g:zwnext` is A or C |
+/// | W2 | W: four windows, current `g:zwnext`; A, B, C and D equal P |
+/// | H1 | H-a: the drawer's shell answers; H-b: four windows, current B; A, B, C and D equal P, D still the window I recorded |
+/// | N1 | N: four windows, the last tagged `w:wolf_drawer`; A, B, C and D equal P |
+/// | — | S: five windows; B halved in width at P's height; A, C and D equal P; the new pane current |
+/// | — | precondition C: three windows, the closed pane not current |
+/// | O1, S1 | O: four windows, current is C's, halved in width at C's height |
 ///
-/// U1 is the falsifier that loses a dragged divider across zoom and unzoom. F2 is the one
-/// that leaves the pane zoomed after a focus move.
+/// U is what catches a dragged divider lost across zoom and unzoom, and F-b a pane left
+/// zoomed after a focus move.
 ///
 /// U asserts equality, not a tolerance. The window never changes size, so every paned rebuilt
 /// on unzoom has the span the drag was read against, and a fraction read back from a
@@ -1241,13 +1238,13 @@ fn assert_resize_premises(smoke: &str, targets: &LayoutTargets) {
 ///
 /// ## The legs
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | preconditions L, I, Q and P, as [`zoom_pane_hides_restores_and_unzooms_under_cage`] has them | none | n/a |
-/// | — | precondition Z: four windows; B equals L and is current; A, C and D equal P | none | n/a |
-/// | C4 | Z-R: ZR's `&columns` and `&lines` are below Z's; four windows; A, C and D equal P; B narrower and shorter than Z's, and equal to Z2's | in `PaneInner::pending_resize`, after `size` is computed, add `if self.zoomed.get() == Some(pane_id) && p.requested_grid.get().is_some_and(\|r\| size.0 < r.0 \|\| size.1 < r.1) { return None; }` | Z-R: ZR's B equals Z's |
-/// | C5 | U: four windows with B current; B narrower and shorter than Z2's; A, B, C and D equal RR's | in `PaneInner::toggle_zoom`, immediately before `self.rebuild_pane_area();`, add `if self.zoomed.get().is_none() { return; }` | U: U's B equals Z2's |
-/// | C3 | U-B: UB's `&columns` and `&lines` are Z's; A, B, C and D equal P | in `DividerGuard::drag_span`, delete `if position == self.last_position.get() { return None; }` | U-B: D's `winheight` below P's |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | preconditions L, I, Q and P, as [`zoom_pane_hides_restores_and_unzooms_under_cage`] has them |
+/// | — | precondition Z: four windows; B equals L and is current; A, C and D equal P |
+/// | C4 | Z-R: ZR's `&columns` and `&lines` are below Z's; four windows; A, C and D equal P; B narrower and shorter than Z's, and equal to Z2's |
+/// | C5 | U: four windows with B current; B narrower and shorter than Z2's; A, B, C and D equal RR's |
+/// | C3 | U-B: UB's `&columns` and `&lines` are Z's; A, B, C and D equal P |
 ///
 /// Z-R's hidden panes equal P because a pane the zoom hides is never allocated, so the
 /// resize cannot reach its grid. U equals RR because both fit the same layout to the same
@@ -1598,12 +1595,12 @@ exit 0
 ///
 /// ## The assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: Z1 equals L1, and both are a sized grid | none | n/a |
-/// | R1 | R-a: run 1's copy holds one window and one tab, laid out `vertical[za, zb]` and zoomed on pane 1 | in `layout_snapshot`, answer `zoomed: None` | R-a: the tab is not zoomed |
-/// | R2 | R-b: run 2 has 2 windows, `zb.md` current at L1, the other window narrower than L1 | in `apply_layout_rebuild`, delete the `Restore` application | R-b: `zb.md` narrower than L1 |
-/// | R3 | the scenario exits 0 | in `readiness`, drop the zoom filter | exit 40: run 2 never reports ready |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: Z1 equals L1, and both are a sized grid |
+/// | R1 | R-a: run 1's copy holds one window and one tab, laid out `vertical[za, zb]` and zoomed on pane 1 |
+/// | R2 | R-b: run 2 has 2 windows, `zb.md` current at L1, the other window narrower than L1 |
+/// | R3 | the scenario exits 0 |
 ///
 /// R-a is asserted before R-b, so a save that lost the zoom is told apart from a restore
 /// that ignored it.

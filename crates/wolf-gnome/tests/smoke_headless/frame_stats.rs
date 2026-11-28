@@ -480,15 +480,6 @@ pub(crate) fn parse_frame_stats_blocks(
 /// keystroke; and the teardown kills the app with a signal, so
 /// `frame_metrics::flush_final` never runs and the final burst's keystrokes reach no
 /// report. That is why [`FRAME_STATS_MIN_KEYS`] is a floor far below what is typed.
-///
-/// ## Red runs to capture (each a one-line source edit)
-///
-/// | edit | expected red |
-/// | --- | --- |
-/// | delete `frame_metrics::note_keystroke()` in `window::wire_keys` | assertion 6 fails with a summed `keys=0` |
-/// | make `frame_metrics::enabled()` return `false` | assertions 2 and 3 fail — the file is never created |
-/// | delete the `end(Bucket::DrawGrid, …)` at the `paint` call in `pane_view` | assertion 8 fails on `draw.grid` |
-/// | delete the zero-count skip in `frame_stats::summarize` | assertion 9 fails on both absent labels |
 #[test]
 fn frame_stats_report_covers_the_live_typing_path_under_cage() {
     const SMOKE: &str = "frame_stats_report_covers_the_live_typing_path_under_cage";

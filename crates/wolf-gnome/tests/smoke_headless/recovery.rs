@@ -364,8 +364,8 @@ const STALL_RPC_TIMEOUT_MS: &str = "800";
 ///  * `assert_app_alive` would otherwise pass on a DEAD app that the scenario shell
 ///    has not yet reaped — and "the app died with its Neovim" is the worst possible
 ///    failure of this feature, so it must never be able to hide behind a `kill -0`.
-///  * `wait_nvim_gone` would otherwise time out (exit 18) on precisely the red run
-///    whose predicted symptom is exit 19 — with the liveness read removed there is
+///  * `wait_nvim_gone` would otherwise time out (exit 18) on precisely the build
+///    whose symptom is exit 19 — with the liveness read removed there is
 ///    no restart, hence no `kill_now()`, hence nothing to reap the zombie — and the
 ///    red evidence would name the wrong half of the harness.
 ///
@@ -733,7 +733,7 @@ pub(crate) fn with_nvim_pid_helper(scenario: &str) -> String {
 /// * `17` — the Neovim child could not be identified uniquely.
 /// * `18` — the SIGKILLed Neovim never left the process table.
 /// * `19` — recovery timed out: `bufname('%')` never named the fixture again. This
-///   is the headline red-run symptom for four of this smoke's five reverts.
+///   is what a recovery that never happens, or reopens in the wrong order, produces.
 const CRASH_SCENARIO: &str = r#"
 set -eu
 
@@ -909,8 +909,7 @@ fi
 # do NOT raise BANNER_VISIBLE_SECS, which is a product constant a user sees.
 #
 # The grid-size readback comes AFTER the capture because no OCR term needs the pane
-# resize to have landed: the revert table's pane-view-reset row measured all three
-# OCR terms passing at 80x24.
+# resize to have landed: a pane view left at the config's initial 80x24 shows all three.
 grim "$OUT_PNG"
 
 # --- Step 10: the AFTER grid size ------------------------------------------
@@ -1344,8 +1343,7 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// which waits for `bufname('%')` to name the fixture — never satisfies, and the run
 /// ends at scenario exit **19** BEFORE any OCR assertion is reached. `bounceback`
 /// would indeed be absent from that frame, but no measured run has ever got far
-/// enough to look: it is corroboration, not the discriminator. See row 3 of the
-/// revert table below, which records the same finding.
+/// enough to look: it is corroboration, not the discriminator.
 ///
 /// ## What it must NOT duplicate
 ///
@@ -1361,20 +1359,18 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// core test structurally cannot have: the GTK front-end in the loop, driving the
 /// reopen itself.
 ///
-/// ## Red-run reverts (FIVE reverts, six rows — run EVERY revert)
+/// ## What two of the assertions alone discriminate
 ///
-/// The sixth row is listed honestly: it has no isolated revert of its own, and saying
-/// so is the point — an assertion that cannot be shown red on its own must not be
-/// presented as though it discriminates one of the five.
+/// The pane grid's size across the crash is the only assertion that reads the pane-view
+/// reset. A restart that left the pane view at the config's initial cols and rows keeps all
+/// three OCR terms, because no `::resize` fires on an unchanged allocation.
 ///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | recovery happened at all | delete `let paint = self.on_liveness_wake(tab);` from `AppShell::on_tab_wake`, and refresh the tab and the tree unconditionally | scenario exit **19** | reproduced (`the cage crash scenario exited unsuccessfully (exit status: 19)`; scenario stderr `Neovim never came back with bfile.md as its current buffer within the poll budget`), restored, green |
-/// | the auto-restart | in `liveness_ui`, change the `(Dead, true)` row to `auto_restart: false` | scenario exit **19**, identical | reproduced, identical (`exit status: 19`, same stderr), restored, green |
-/// | the reopen ORDER | in `reopen_order`, push `active` FIRST instead of last | recovery and banner both happen, but `bounceback` is ABSENT while `restarted` is present | red, but NOT by the predicted route: measured `exit status: 19`. The scenario's own recovery poll is order-sensitive (it waits for `bufname('%')` to name the fixture, and with the order reversed the focused buffer stays the recovered `Untitled.md`), so the run never reaches the OCR assertions. The `bounceback` term is therefore NOT what discriminates the order — the poll is. Restored, green |
-/// | the banner | make `CrashOverlay::flash_banner` a no-op | `restarted` absent, `bounceback` present | reproduced exactly (`after the restart, OCR did not contain "restarted"`, while the same OCR dump carries `% bounceback` and `... unsavedburst`), restored, green |
-/// | the pane-view reset | delete `tab.panes().reset_after_restart();` from `AppShell::restart_nvim`'s `Respawned` arm | dims go `45 14` -> `80 24` (the config's initial cols/rows), because no `::resize` fires on an unchanged allocation. **This is the only assertion that discriminates the reset** — all three OCR terms survive it | reproduced exactly (`the pane grid changed across the restart — it was 45x14 before the crash and is 80x24 after`; all three OCR assertions passed first, as predicted), restored, green |
-/// | the unsaved edit survived (`unsavedburst` present after, ABSENT in the control) | **no isolated revert of its own.** Reverting the restart (rows 1-2) makes it red along with everything else via scenario exit **19**; reverting the reopen ORDER (row 3) makes it absent alongside `bounceback`. It discriminates none of the five on its own | what it independently discriminates is that the reopened buffer is the SWAP-RECOVERED one rather than a clean re-read from disk: `bounceback` is on disk and renders under either, `unsavedburst` exists only in the dead Neovim's swap file. A future change that reopened into a fresh/per-process swap dir, or that answered `SwapExists` with `e` instead of `r`, would leave every other assertion here green | no isolated revert run, by design. Observed red alongside rows 1-3 via scenario exit 19, and green in every run in which `bounceback` was green |
+/// `unsavedburst`, present after the restart and absent in the control, discriminates no
+/// build on its own: a lost restart or a reversed reopen order fails it alongside everything
+/// else. What it reads is that the reopened buffer is the SWAP-RECOVERED one rather than a
+/// clean re-read from disk: `bounceback` is on disk and renders under either, `unsavedburst`
+/// exists only in the dead Neovim's swap file. A reopen into a fresh swap directory, or a
+/// `SwapExists` answered with `e` instead of `r`, would leave every other assertion green.
 #[test]
 fn nvim_crash_recovers_and_reopens_the_file_under_cage() {
     const SMOKE: &str = "nvim_crash_recovers_and_reopens_the_file_under_cage";
@@ -1622,8 +1618,8 @@ fn nvim_crash_recovers_and_reopens_the_file_under_cage() {
          `v:swapchoice = \"r\"` for a DEAD owner (an `\"e\"` there edits the clean on-disk copy \
          and looks exactly like this); (3) the reopen must go through `InputEvent::Open`, which \
          is an `:edit` — the only path on which Neovim arms the SwapExists machinery at all. \
-         Note this assertion has no isolated red-run revert of its own (see this test's revert \
-         table): reverting the restart makes it red along with everything else. PNG kept at {}. \
+         Note this assertion is red on its own only for a buffer reopened from disk: a lost \
+         restart makes it red along with everything else. PNG kept at {}. \
          OCR output was:\n{ocr_after}",
         out_png.display()
     );
@@ -1686,19 +1682,15 @@ fn nvim_crash_recovers_and_reopens_the_file_under_cage() {
 ///
 /// ## Assertions, classified
 ///
-/// A precondition and a control get NO revert: inventing one would manufacture a
-/// discriminator this smoke does not have. The `measured` column is from an actual red
-/// run.
-///
-/// | # | assertion | kind | revert | measured |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | `status.success()` | precondition — the scenario ran to completion | none; do not invent one. Exits 11 / 16 / 17 are documented in the failure message. | n/a |
-/// | 2 | both PNGs present | precondition — grim produced two images | none; do not invent one | n/a |
-/// | 3 | control OCR contains [`STALL_OCR_ABSENT`] | **precondition** — the fixture rendered at all | none. Without it assertion 6 is vacuous: an editor that drew nothing satisfies "the heading is absent" trivially, so the opacity claim would rest on nothing. | n/a |
-/// | 4 | control OCR lacks [`STALL_OCR_PRESENT`] | **control**, not falsifiable by a source revert | none, and that is deliberate. It proves the overlay was raised BY THE CHORD rather than being up all along (a launch-time stall, a mis-classified `Alive`), which is a property of the run and not of a line anyone could revert. Do not invent one. | n/a |
-/// | 5 | post OCR contains [`STALL_OCR_PRESENT`] | **discriminator** — a stall was detected and shown | in `buffer_picker.rs`'s `open`, replace the `core.list_buffers()` call with `Vec::new()`. No RPC is issued, nothing elapses, liveness stays `Alive`, and the capture shows the editor. This is the feature-disable, and it also reddens `buffer_picker_chord_switches_to_the_queried_buffer_under_cage` — expected, and stated. The tempting "isolated" alternative (`liveness_ui`'s `NotResponding` arm yielding `OverlayMode::Hidden`) is NOT isolated: it reddens `liveness_ui_table` and `not_responding_never_auto_restarts` in the fast suite. | RED. `after the wedge and the chord, OCR did not contain "responding" — the distinctive word of liveness_ui::STALLED_MESSAGE`. The capture was the healthy editor: `stallfixture` present, no overlay text. As stated, the same revert reddened `buffer_picker_chord_switches_to_the_queried_buffer_under_cage` too (`OCR did not contain "bufpickalfa"`). Restored, green. |
-/// | 6 | post OCR lacks [`STALL_OCR_ABSENT`] | **discriminator** — the overlay is OPAQUE and full-bleed | in `crash_overlay::build`, delete `overlay.add_css_class("background")`. The overlay goes transparent and the frozen fixture shows through. Shared with [`crash_overlay_and_restart_button_recover_under_cage`]'s own opacity assertion — the two smokes share the widget, which is why this revert reddens both. | RED. `the post-stall capture still contained "stallfixture" — the heading of stfrozen.md, which was on screen when Neovim was wedged`, while the same OCR dump also carried `neovim stopped responding`: the overlay was up and see-through, which is exactly what this row claims to catch. The sibling smoke went red too, but on its must-CONTAIN assertion (`the dwell capture did not contain "crashed"`) rather than on its opacity assertion; its dwell capture held the pre-crash editor body and none of the overlay's words. Restored, green. |
-/// | 7 | (in-scenario) `assert_app_alive` | discriminator, exit 16 | none needed as a Rust assertion; the exit code IS the observable, and it is the worst failure this feature has: the app dying alongside its wedged Neovim. | n/a |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | `status.success()` | precondition — the scenario ran to completion |
+/// | 2 | both PNGs present | precondition — grim produced two images |
+/// | 3 | control OCR contains [`STALL_OCR_ABSENT`] | **precondition** — the fixture rendered at all |
+/// | 4 | control OCR lacks [`STALL_OCR_PRESENT`] | **control**, not falsifiable by a source revert |
+/// | 5 | post OCR contains [`STALL_OCR_PRESENT`] | **discriminator** — a stall was detected and shown |
+/// | 6 | post OCR lacks [`STALL_OCR_ABSENT`] | **discriminator** — the overlay is OPAQUE and full-bleed |
+/// | 7 | (in-scenario) `assert_app_alive` | discriminator, exit 16 |
 #[test]
 fn stalled_nvim_raises_the_stall_overlay_under_cage() {
     const SMOKE: &str = "stalled_nvim_raises_the_stall_overlay_under_cage";
@@ -1864,9 +1856,8 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
 /// ## What it proves that nothing else can
 ///
 /// `crash_overlay.rs` is all GTK widget construction and has NO unit tests — it
-/// cannot have any. This smoke is therefore the sole coverage for four of its five
-/// revert rows below, which is why EVERY one of them must be run rather than
-/// sampled.
+/// cannot have any. This smoke is therefore the sole coverage of the overlay's
+/// visibility, its opacity, its restart button and the button's geometry.
 ///
 /// * `crashed` PRESENT during the dwell — the overlay is actually shown. Stated
 ///   honestly, because it is measured: NO revert exercises this assertion in
@@ -1939,10 +1930,10 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
 /// | button, absolute | `x 605.5..925.5`, `y 391.5..455.5` |
 /// | rendered button, inspected | `x 605..925`, `y 392..456` |
 ///
-/// The origin and the allocation are a 2026-08-04 measurement, taken from a
-/// temporary tick callback over every distinct allocation across the crash, the
-/// restart and the click, and reproduced on a second run; the rendered button is an
-/// independent inspection of a retained capture. The two agree to within the half
+/// The origin and the allocation are measured through the app's geometry log
+/// (`wolf_gnome::window::GEOMETRY_LOG_ENV`), which `geometry_log.rs`'s smoke asserts
+/// on every run; the rendered button is an independent inspection of a retained
+/// capture. The two agree to within the half
 /// pixel GTK snaps a centred block of odd leftover height by, which is what makes the
 /// pair a cross-check rather than one number written down twice.
 ///
@@ -1959,16 +1950,6 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
 /// the button, or the restart never fires and the scenario's recovery poll exits 19.
 /// A green run is therefore the observation that the derived point hits the target,
 /// and it is the anchor above that it confirms.
-///
-/// ## Red-run reverts (five; run EVERY one — the last column records the measured outcome)
-///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | `crashed` present | make `CrashOverlay::set_mode` never call `set_visible(true)` | `crashed` absent and `bounceback` PRESENT in the dwell capture (the frozen frame shows through) | red, but NOT by the predicted route: measured `exit status: 19`, scenario stderr `the click at (641, 426) drove no recovery`. The restart button lives INSIDE the overlay, so a never-shown overlay is also a never-shown button and the run exits at the recovery poll before the dwell OCR is read. Restored, green |
-/// | `bounceback` absent (opacity) | remove `add_css_class("background")` from the overlay box | BOTH terms present in the dwell capture | red on the FIRST dwell assertion instead: `the dwell capture did not contain "crashed"`, while the same OCR dump carries `# bounceback` — the frozen frame does show through exactly as predicted, and the fully transparent box additionally leaves its own label unreadable against the editor text. Restored, green |
-/// | the attempt cap | set `MAX_AUTO_RESTART_ATTEMPTS = u32::MAX` | scenario exit **20**: the app spins respawning against the refusing wrapper. Worth capturing as evidence in its own right — it demonstrates the infinite-retry hazard the cap exists to prevent | **DID NOT GO RED as first written — the smoke stayed fully GREEN with the cap removed.** Cause: `assert_no_nvim_respawn` counted children named `nvim`, and a refused wrapper exits BEFORE its `exec`, so an unbounded retry loop is invisible to it and exit 20 was unreachable. FIXED by having the wrapper log each refusal (see `RESTART_ATTEMPTS_NAME` / `assert_one_restart_attempt`); the same revert then reproduced `exit status: 20` with `the app made 75 automatic respawn attempt(s)` against the capped build's 1. Restored, green |
-/// | the button | make `CrashOverlay::connect_restart` drop its callback | scenario exit **19**: the click does nothing | reproduced exactly (`exit status: 19`, scenario stderr `the click at (641, 426) drove no recovery`), restored, green |
-/// | the button geometry | change `RESTART_BUTTON_WIDTH` to `40` **in the widget builder only** | the derived point misses the button; scenario exit **19** | **DID NOT GO RED as first written — the smoke stayed fully GREEN.** Cause: the click was derived at the rect's CENTRE, and a `halign(Center)` button is centred on that same point whatever width it requests. Measured by scanning the dwell capture: correct builder renders x 605..924 (320px), the 40px builder renders x 669..861 (193px, the label's natural width) — both centred on x 765, and even the 3/4 point (x 845) is still inside the narrow one. FIXED by aiming a tenth in from the rect's LEFT edge (x 641); the same revert then reproduced `exit status: 19` with `the click at (641, 426) drove no recovery`. Restored, green |
 #[test]
 fn crash_overlay_and_restart_button_recover_under_cage() {
     const SMOKE: &str = "crash_overlay_and_restart_button_recover_under_cage";
@@ -2428,12 +2409,12 @@ exit 0
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier | predicted red |
-/// | --- | --- | --- | --- | --- |
-/// | 1 | (in-scenario) a Neovim neither tab had before appears after the kill | **discriminator** | CR1a: in `on_liveness_wake`, add `&& tab.is_selected()` to the condition that schedules the automatic restart | scenario exit 23 |
-/// | 2 | (in-scenario) tab 2's Neovim is still live after the restart | **discriminator** | CR2a: in `restart_nvim`'s `Respawned` arm, close every page but the restarted tab's | scenario exit 24 |
-/// | 3 | tab 2's Neovim reads back [`TABCRASH_FILE_B`] | **discriminator** | CR3a: in `reopen_captured`, send the captured files through `selected_core()` instead of the restarted tab's core | the readback names [`TABCRASH_FILE_A`] |
-/// | 4 | the saved session holds one window of two tabs, whose leaves are [`TABCRASH_FILE_A`] then [`TABCRASH_FILE_B`] | corroboration of 3 | CR3a again | tab 0's leaf is `Untitled.md`, unreached behind 3 |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | (in-scenario) a Neovim neither tab had before appears after the kill | **discriminator** |
+/// | 2 | (in-scenario) tab 2's Neovim is still live after the restart | **discriminator** |
+/// | 3 | tab 2's Neovim reads back [`TABCRASH_FILE_B`] | **discriminator** |
+/// | 4 | the saved session holds one window of two tabs, whose leaves are [`TABCRASH_FILE_A`] then [`TABCRASH_FILE_B`] | corroboration of 3 |
 #[test]
 fn one_tabs_neovim_crash_restarts_only_that_tab_under_cage() {
     const SMOKE: &str = "one_tabs_neovim_crash_restarts_only_that_tab_under_cage";

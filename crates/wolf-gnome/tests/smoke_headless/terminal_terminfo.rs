@@ -182,12 +182,12 @@ impl TerminfoFiles {
 ///
 /// ## Assertions
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 0 | `WOLF_TEST_TERMINFO_DIR` holds the entry in the letter layout | precondition | none |
-/// | 1 | the scenario exits 0 | precondition | none |
-/// | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator | `window.rs` builds `CoreConfig` with `terminfo_dir: None` |
-/// | 3 | the shell's `TERMINFO` is the directory the app was given | discriminator | the same edit, which leaves the decoy |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 0 | `WOLF_TEST_TERMINFO_DIR` holds the entry in the letter layout | precondition |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | the shell's `TERM` is `xterm-ghostty` | discriminator |
+/// | 3 | the shell's `TERMINFO` is the directory the app was given | discriminator |
 #[test]
 fn terminal_pane_shell_gets_wolfs_terminfo_under_cage() {
     const SMOKE: &str = "terminal_pane_shell_gets_wolfs_terminfo_under_cage";

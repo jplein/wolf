@@ -492,10 +492,6 @@ fn restart_respawns_and_reopens_open_files() {
 /// re-enter the named buffer, which fires `WinEnter` and `BufEnter`, both in
 /// `wolf_setup_open_files`' autocmd list, so the emit that follows sees the terminal as
 /// listed and as the tabpage's active buffer. Only the filter can then keep it out.
-///
-/// FALSIFYING EDIT: drop the `buftype` filter from `listed_files()` and from the active
-/// path in `init.lua`'s `wolf_setup_open_files`. Predicted red: `active:
-/// Some("term://…/bin/sh")` and a third `files` entry naming the same shell.
 #[test]
 fn open_files_omits_special_buffers() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -717,17 +713,6 @@ fn restart_on_live_core_is_a_noop_ok_false() {
 ///
 /// The resize is queued in the same stall as the typing. `&columns` equal to [`STALE_COLS`]
 /// proves stale state still applies, so the rule drops typing rather than everything queued.
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Delete the pump's discard (or run the base code): red at the command-line assertion,
-///   which shows the half-typed [`STALE_HALF_TYPED_CMD`] open on the fresh nvim.
-/// * Drop `Paste` from `InputEvent::is_typing`: red at the buffer assertion, showing
-///   [`STALE_PASTE_MARKER`].
-/// * Discard every stale event, not just typing: red at the `&columns` assertion, showing the
-///   default 80.
-/// * Stamp a constant generation in `send_input`: every post-swap key is dropped too, so the
-///   first probe times out.
 #[test]
 fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -853,12 +838,6 @@ fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
 /// setup flushes bump a restarted counter too, so `seq` before the kill must clearly exceed
 /// them. The test measures them on this core at startup and drives [`SEQ_MARGIN_FACTOR`]
 /// times as many, plus [`MIN_FLUSHES_BEFORE_KILL`].
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Skip `reset_for_respawn()` in `restart_nvim_inner` (or run the base code): red at the
-///   windows assertion, showing the split's handle, and at the command-line assertion.
-/// * Build the fresh snapshot with `seq` 0: red at the `seq` assertion.
 #[test]
 fn restart_drops_the_dead_nvims_windows_and_command_line() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -993,12 +972,6 @@ fn restart_drops_the_dead_nvims_windows_and_command_line() {
 /// queued when nvim dies. The history check is not vacuous: the test measures that a fresh
 /// nvim's startup leaves its first window nothing to go Back to, and the fresh nvim's first
 /// window reuses `first_win`'s handle, which the poll after the restart measures.
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Skip the `intents` clear in `restart_nvim_inner` (or run the base code): red at the
-///   intents assertion, showing the `Split` into the dead split.
-/// * Skip the history reset: red at the history assertion.
 #[test]
 fn restart_drops_the_dead_nvims_layout_intents_and_history() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -1086,12 +1059,6 @@ fn restart_drops_the_dead_nvims_layout_intents_and_history() {
 /// watches; round 1's child job shows that a process outliving nvim cannot hold it open.
 /// Each restart gets its own supervisor on the shared liveness cell, which the later rounds
 /// show by being seen at all. A round that never reaches `Dead` is a finding about that mode.
-///
-/// ## Falsifying edits and their predicted reds
-///
-/// * Remove `mark_dead` from the supervisor in `nvim::spawn`: red in round 1.
-/// * Pass a fresh `Arc<AtomicU8>` to `nvim::spawn` inside `restart_nvim_inner`: red in
-///   round 2, whose death is then never seen.
 #[test]
 fn every_death_mode_is_seen_and_each_restart_recovers() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -1128,10 +1095,6 @@ fn every_death_mode_is_seen_and_each_restart_recovers() {
 /// An evidence test, green on the base code, with the default 5 s RPC budget. The release
 /// at EOF is nvim-rs 0.9.2's (`send_error_to_callers`), which no edit in this repository
 /// removes, so the timing half records evidence rather than guarding code here.
-///
-/// FALSIFYING EDIT: skip the pump's handle swap in `restart_nvim_inner`, so the pump keeps
-/// the dead handle. Predicted red: the marker never reaches the fresh buffer, and the probe,
-/// typed through the same pump, times out.
 #[test]
 fn a_death_while_requests_wait_on_nvim_releases_them() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
@@ -1185,10 +1148,6 @@ fn a_death_while_requests_wait_on_nvim_releases_them() {
 /// a sibling core alive and untouched.
 ///
 /// An evidence test, green on the base code.
-///
-/// FALSIFYING EDIT: have `WolfCore::start` take its liveness cell from a process-global
-/// `OnceLock`, so every core shares it. Predicted red: the sibling reads `Dead` while only
-/// the first core's nvim died.
 #[test]
 fn a_restart_leaves_a_sibling_core_alone() {
     let (core_a, waiter_a) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);

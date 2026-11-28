@@ -459,13 +459,6 @@ fn read_cwd_and_wins(smoke: &str, path: &Path) -> (String, String) {
 ///
 /// The save at the quit holds the same two windows with the same tab directories, so nothing
 /// opened and nothing was replaced, and the back window's `active_tab` is `D`'s index, 1.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S1a | in `Coordinator::open_folder`'s Focus arm, drop the tab selection and keep the present | the back window's `active_tab` is 0 |
-/// | S1b | `open_folder::step` skips the `project_tab` lookup (G1a) | the save holds a third window, on `D` |
 #[test]
 fn open_recent_focuses_a_background_tab_of_another_window_under_cage() {
     const SMOKE: &str = "open_recent_focuses_a_background_tab_of_another_window_under_cage";
@@ -536,14 +529,6 @@ fn open_recent_focuses_a_background_tab_of_another_window_under_cage() {
 /// The readback from the window, after the fill, is `getcwd() == D` with two windows: the
 /// restored split, live. The save holds one window with one tab, on `D`, whose root is the
 /// planted split, so the empty tab was replaced in its window rather than a window added.
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S2a | `open_folder::plan` ignores the project (G6a) | the readback reports 1 window |
-/// | S2b | `open_folder::step` answers `NewWindow` whenever no tab is on `D` (G4a) | the save holds two windows |
-/// | S2c | in `TabsInner::open_tab`, drop the `request_layout_rebuild` call | the readback reports 1 window |
 #[test]
 fn open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage() {
     const SMOKE: &str = "open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage";
@@ -631,14 +616,6 @@ fn open_recent_from_an_empty_tab_fills_it_from_the_project_state_under_cage() {
 ///
 /// `D`'s project state was saved from a window at [`OF_ACTIVE_SIZE`] and the launch window is
 /// at [`OF_PLANTED_SIZE`], so `D`'s window keeps the stored size over the active one (§7).
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S3a | `open_folder::plan` ignores the project (G6a) | the readback reports 1 window |
-/// | S3b | `open_folder::step` answers `FillCurrent` whenever no tab is on `D` (G5a) | the save holds one window |
-/// | N3a | `new_window_size` answers `active.or(stored)` | D's window saves 900 × 640 |
 #[test]
 fn open_recent_from_a_folder_tab_opens_a_restored_window_under_cage() {
     const SMOKE: &str = "open_recent_from_a_folder_tab_opens_a_restored_window_under_cage";
@@ -766,13 +743,6 @@ fn open_recent_from_a_folder_tab_opens_a_restored_window_under_cage() {
 ///
 /// The save holds two windows, `P`'s and the empty window's, whose directory is `""`, and both
 /// frames are [`OF_ACTIVE_SIZE`].
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | N1a | `open_new_window` skips `new_window_size` | the empty window saves 1200 × 640 |
-/// | N1b | `WindowHandle::normal_size` answers `(width(), height())`, the maximized allocation | every window saves the allocation |
 #[test]
 fn new_window_takes_the_active_windows_normal_size_under_cage() {
     const SMOKE: &str = "new_window_takes_the_active_windows_normal_size_under_cage";
@@ -866,12 +836,6 @@ fn new_window_takes_the_active_windows_normal_size_under_cage() {
 ///
 /// The readback from the new window is `getcwd() == D` with one window. The save holds `P`'s
 /// window and `D`'s, both at [`OF_ACTIVE_SIZE`].
-///
-/// ## Falsifiers
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | N2a | `Coordinator::open_folder`'s `NewWindow` arm skips `new_window_size` | D's window saves 1200 × 640 |
 #[test]
 fn open_recent_without_a_project_state_opens_at_the_active_windows_size_under_cage() {
     const SMOKE: &str =

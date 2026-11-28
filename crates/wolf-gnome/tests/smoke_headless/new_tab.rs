@@ -380,15 +380,15 @@ fn saved_origin_tab<'s>(smoke: &str, saved: &'s WindowState, project: &str) -> &
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: capture P holds [`TG_OCR_TREE_ROW`] | none | n/a |
-/// | NE1a | R1 is `HOME`, and its final component is not [`TEMP_CWD_BASENAME`] | in `AppShell::new_tab`, set the planned tab's `cwd` to `selected.launch_cwd()` | R1 ends in `project` |
-/// | NE4a | capture A holds [`EMPTY_STATE_OCR`] | in `AppShell::new_tab`, open the tab with `empty: false` | `folder` absent |
-/// | NE5a | capture A lacks [`TG_OCR_TREE_ROW`] | in `state_seam::sidebar_is_shown`, return `user_wants` | the row is drawn |
-/// | NE3a | capture B holds [`NT_OCR_TITLE`] | in `TabHandle::refresh_label`, pass `false` as `tab_label`'s `empty` | `wolf` absent (`~`) |
-/// | — | precondition: the save holds one window, the origin's tab and `D`'s | none | n/a |
-/// | NE6a | `D`'s saved tab has `sidebar.visible == true` | in `AppShell::new_tab`, capture `Some(false)` | `false` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: capture P holds [`TG_OCR_TREE_ROW`] |
+/// | NE1a | R1 is `HOME`, and its final component is not [`TEMP_CWD_BASENAME`] |
+/// | NE4a | capture A holds [`EMPTY_STATE_OCR`] |
+/// | NE5a | capture A lacks [`TG_OCR_TREE_ROW`] |
+/// | NE3a | capture B holds [`NT_OCR_TITLE`] |
+/// | — | precondition: the save holds one window, the origin's tab and `D`'s |
+/// | NE6a | `D`'s saved tab has `sidebar.visible == true` |
 #[test]
 fn new_tab_opens_an_empty_tab_beside_its_folder_tab_under_cage() {
     const SMOKE: &str = "new_tab_opens_an_empty_tab_beside_its_folder_tab_under_cage";
@@ -508,10 +508,10 @@ fn new_tab_opens_an_empty_tab_beside_its_folder_tab_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the origin's saved tab has its sidebar hidden | none | n/a |
-/// | NE7a | `D`'s saved tab has `sidebar.visible == false` | in `Coordinator::open_folder`'s `FillCurrent` arm, pass `None` to `open_folder::plan` | `true` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the origin's saved tab has its sidebar hidden |
+/// | NE7a | `D`'s saved tab has `sidebar.visible == false` |
 #[test]
 fn a_folder_opened_into_the_new_tab_hides_the_sidebar_the_origin_hid_under_cage() {
     const SMOKE: &str =
@@ -562,11 +562,11 @@ fn a_folder_opened_into_the_new_tab_hides_the_sidebar_the_origin_hid_under_cage(
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: capture C holds [`EMPTY_STATE_OCR`] | none | n/a |
-/// | NE2a | capture C holds [`NT_OCR_TITLE`] | in `AppShell::on_render_wake`, hand `refresh_title` the live cwd without the empty-tab filter | header `~`, `wolf` absent |
-/// | NE8a | the save holds one window whose one tab is `D`, with `sidebar.visible == false` | in the `FillCurrent` arm, pass the captured value only while the invoking window holds more than one tab | `true` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: capture C holds [`EMPTY_STATE_OCR`] |
+/// | NE2a | capture C holds [`NT_OCR_TITLE`] |
+/// | NE8a | the save holds one window whose one tab is `D`, with `sidebar.visible == false` |
 #[test]
 fn the_captured_sidebar_outlives_the_origin_tab_under_cage() {
     const SMOKE: &str = "the_captured_sidebar_outlives_the_origin_tab_under_cage";
@@ -633,10 +633,10 @@ fn the_captured_sidebar_outlives_the_origin_tab_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the origin's saved tab has its sidebar shown | none | n/a |
-/// | NE9a | the readback names `D`, and `D`'s saved tab has `sidebar.visible == false` | in `open_folder::plan`, apply `new_tab_sidebar` over the project's saved tab too | `true` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the origin's saved tab has its sidebar shown |
+/// | NE9a | the readback names `D`, and `D`'s saved tab has `sidebar.visible == false` |
 #[test]
 fn a_stored_sidebar_wins_over_the_origins_under_cage() {
     const SMOKE: &str = "a_stored_sidebar_wins_over_the_origins_under_cage";
@@ -727,10 +727,10 @@ fn a_stored_sidebar_wins_over_the_origins_under_cage() {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: the save holds the origin's window and `D`'s, the origin's sidebar hidden | none | n/a |
-/// | NE10a | `D`'s saved tab, in the new window, has `sidebar.visible == true` | in `window::tab_parts`, set `new_tab_sidebar: Some(false)` | `false` |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the save holds the origin's window and `D`'s, the origin's sidebar hidden |
+/// | NE10a | `D`'s saved tab, in the new window, has `sidebar.visible == true` |
 #[test]
 fn new_windows_empty_tab_keeps_the_default_sidebar_under_cage() {
     const SMOKE: &str = "new_windows_empty_tab_keeps_the_default_sidebar_under_cage";

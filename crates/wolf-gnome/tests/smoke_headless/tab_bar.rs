@@ -161,11 +161,11 @@ fn hidden_sidebar_tab(directory: &str) -> Tab {
 ///
 /// ## Assertions
 ///
-/// | ID | assertion | falsifying edit | predicted red |
-/// | --- | --- | --- | --- |
-/// | — | precondition: readback B is `B`, readback C is `C`, readback A is `A` | none | n/a |
-/// | TB1a | capture Y holds [`TB_OCR_A`] | in `TabHandle::refresh_label`, delete the title's `set_title` call | Y lacks `A`, tab 0's entry still draws `Wolf` |
-/// | TB1b | capture Z holds [`TB_OCR_C`] and lacks [`TB_OCR_B`] | in `TabHandle::refresh`, return right after `panes.on_render_wake()` when `!self.is_selected()` | Z lacks `C`, tab 1 keeps `~/B`; Y stays green |
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: readback B is `B`, readback C is `C`, readback A is `A` |
+/// | TB1a | capture Y holds [`TB_OCR_A`] |
+/// | TB1b | capture Z holds [`TB_OCR_C`] and lacks [`TB_OCR_B`] |
 #[test]
 fn each_tab_is_titled_by_its_own_directory_under_cage() {
     const SMOKE: &str = "each_tab_is_titled_by_its_own_directory_under_cage";

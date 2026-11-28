@@ -254,8 +254,8 @@ const SOLO_READBACK_EXPECTED: &str = "szulu.md";
 ///
 /// Between the two runs it copies the state database run 1 wrote into
 /// `$SOLO_STATE_COPY`, so the Rust side can assert on RUN 1'S SAVE rather than on
-/// whatever run 2 later wrote over it. That separation is what keeps the two
-/// red-run reverts distinguishable: with a SAVE-side arity guard the copy carries
+/// whatever run 2 later wrote over it. That separation is what keeps the save and
+/// restore halves distinguishable: with a SAVE-side arity guard the copy carries
 /// `root: null`, while with a RESTORE-side arity guard the copy is correct and only
 /// the readback and the OCR go red.
 ///
@@ -311,7 +311,7 @@ quit_app "wolf-gnome single-pane smoke run 1"
 #
 # Run 2 re-submits on every render wake, so by the time the Rust side could read
 # the live database it would hold RUN 2's window state. Copying here is what lets
-# the two red-run reverts produce DISTINGUISHABLE failures.
+# a save-side and a restore-side defect produce DISTINGUISHABLE failures.
 if ! freeze_state "$SOLO_STATE_SRC" "$SOLO_STATE_COPY"; then
     echo "wolf-gnome single-pane smoke: run 1 wrote no wolf.sqlite in $SOLO_STATE_SRC." >&2
     echo "  Nothing at all was persisted, so this is not the arity guard: suspect" >&2
@@ -1560,12 +1560,6 @@ fn state_file_fingerprint(path: &Path) -> Option<(u64, Option<SystemTime>)> {
 /// numerically throughout. It proves the TOPOLOGY round trip and nothing about the
 /// weights; [`dragged_divider_weights_survive_relaunch_under_cage`] is the smoke
 /// that drags one and asserts on the value that comes back.
-///
-/// ## Red-run revert (one, and one line)
-///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | both | in `tab_view.rs`'s `open_tab`, delete the `panes.request_layout_rebuild(restored)` call — or, equivalently, make `pane_view::consume_pending_layout` `return false;` as its first statement | the readback reads `Untitled.md` instead of the three names, and the OCR carries none of `restorealfa` / `restorebravo` / `restorecharlie` | Not re-measured since the app-state switch. |
 #[test]
 fn pane_layout_survives_relaunch_under_cage() {
     const SMOKE: &str = "pane_layout_survives_relaunch_under_cage";
@@ -1724,16 +1718,13 @@ fn pane_layout_survives_relaunch_under_cage() {
 /// cannot be satisfied by anything except the save path writing a lone pane as the
 /// tab's root.
 ///
-/// ## Red-run reverts (TWO, both one-liners, and BOTH must be run)
+/// ## Why run 1's save is frozen
 ///
-/// They isolate the two halves of the original bug and must produce
-/// DISTINGUISHABLE failures — which is exactly what makes assertion 1 worth having,
-/// and why the scenario freezes run 1's database before run 2 can overwrite it.
-///
-/// | half | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | SAVE side | in `state_seam::tab_entry`, write `root: None` when `pane_layout::leaf_count(&root) < 2` | assertion 1 fails FIRST and names the arity guard (run 1's copy carries `root: null`); assertions 2 and 3 also fail | Not re-measured since the app-state switch. |
-/// | RESTORE side | in `tab_view.rs`'s `open_tab`, wrap the `request_layout_rebuild` call in `if pane_layout::leaf_count(root) > 1 { … }` | assertion 1 **passes** (the save side is correct and the frozen copy proves it) while assertions 2 and 3 fail | Not re-measured since the app-state switch. |
+/// The save and the restore halves of the round trip must fail DISTINGUISHABLY, which is
+/// what makes assertion 1 worth having and why the scenario freezes run 1's database
+/// before run 2 can overwrite it. A save that drops a lone pane fails assertion 1 first,
+/// run 1's copy carrying `root: null`; a restore that ignores one passes assertion 1 and
+/// fails assertions 2 and 3.
 #[test]
 fn single_pane_file_survives_relaunch_under_cage() {
     const SMOKE: &str = "single_pane_file_survives_relaunch_under_cage";
@@ -2067,8 +2058,8 @@ fn single_pane_file_survives_relaunch_under_cage() {
 ///
 /// Shared by the three-tab smoke's two frozen-file assertions because the SHAPE they
 /// demand is identical; `diagnosis` is what keeps their two reds apart, since the
-/// same wrong count means a different thing at each stage. Both callers pass the
-/// prediction for their own falsifier, so a failure names the defect that produces it
+/// same wrong count means a different thing at each stage. Each caller passes what a
+/// wrong shape means at its stage, so a failure names the defect that produces it
 /// rather than restating the shape.
 fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &str) {
     let file = state_dir.join(STATE_DB_NAME);
@@ -2210,15 +2201,6 @@ fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &st
 /// `%`-mangled name ending in the file's name and `.swp`, is unmeasured here. A green
 /// run measures it; a red assertion 2 with every count right is the first place to
 /// read `/proc/<pid>/fd` by hand.
-///
-/// ## Falsifiers (each run alone)
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | TR1a | in `WindowHandle::cached_window`, collect `tabs.selected()` alone | assertion 1, read before the exit status: run 1's window carries 1 tab, not 3, and the pane list names `tcharlie.md` |
-/// | TR1b | in `state_seam::window_entry`, truncate `tabs` to one | assertion 1: 1 tab, and the pane list names `talfa.md` |
-/// | TR2a | in `window::build`, open only `plan.tabs[0]` | assertion 1 passes, then the status assertion fails with exit status 24 |
-/// | TR2b | in `window::build`, pass `saved: None` for every planned tab after the first | assertion 2: no `tbravo.md` row |
 ///
 /// ## What it does NOT prove
 ///
@@ -2450,7 +2432,7 @@ fn window_summary(window: &Window) -> WindowSummary {
 /// `quit_app`) or through `win.close-window`, so the `app.`/`win.` install split — the
 /// coordinator installing the two `app.` rows exactly once per process while every
 /// window's shell installs only `win.` rows — and `Coordinator::quit`'s ordering across
-/// two windows are executed by nothing else. Its falsifier is named in the table below.
+/// two windows are executed by nothing else.
 ///
 /// ## What it asserts
 ///
@@ -2475,7 +2457,7 @@ fn window_summary(window: &Window) -> WindowSummary {
 ///
 /// ## Premise
 ///
-/// The S1f row rests on window A's active tab gathering in run 2 although A is
+/// Assertion 5's zoom clause rests on window A's active tab gathering in run 2 although A is
 /// behind B. A restored tab whose gather never opens contributes the tab run 1 saved,
 /// zoom included, which would hide a restore that dropped the zoom. Unmeasured.
 ///
@@ -2501,20 +2483,6 @@ fn window_summary(window: &Window) -> WindowSummary {
 ///
 /// **It cannot see the restore's seed of the stacking order.** `cage` focuses each window
 /// as it maps, so those focuses order the save with or without the seed.
-///
-/// ## Falsifiers (each run alone)
-///
-/// | # | edit | predicted red | measured |
-/// | --- | --- | --- | --- |
-/// | S1a | in `state_seam::window_state`, keep the input order | assertion 1: window 0 is A | Red at assertion 1. |
-/// | S1b | delete the `on_window_focused` call in `window.rs`'s `is-active` handler | assertion 1: window 0 is A | Red at assertion 1. |
-/// | S1c | in `restore_session`, present every window at once, ignoring `present_after` | assertion 4: the readback names `waright.md` or `waleft.md` | Red at assertion 4, naming `waright.md`. |
-/// | S1d | in `window::build`, select the first opened tab | assertion 4: the readback names `wbfirst.md` | Red at assertion 4. |
-/// | S1e | in `layout_snapshot`, answer `zoomed: None` | assertion 2: A's second tab saved unzoomed | Red at assertion 2. |
-/// | S1f | in `apply_layout_rebuild`, skip the `ZoomEvent::Restore` | assertion 5: run 2 saved A's second tab unzoomed | Red at assertion 5. |
-/// | F1 | in `command_action.rs`, restore `Command::NewWindow => UiAction::Deferred(..)` | exit 21, with a count of 2 | Not re-measured since the app-state switch. |
-/// | F3 | in `coordinator.rs`'s `open_new_window`, pass the process cwd to `restore_plans` | exit 22 | Not re-measured since the app-state switch. |
-/// | step 6 | in `coordinator.rs`, delete the body of `install_app_actions` | exit 12 | Not re-measured since the app-state switch. |
 ///
 /// Each row is run alone, per
 /// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions`, "A red-run
@@ -2890,13 +2858,6 @@ exit 0
 ///
 /// - The launched window holds one pane, on a buffer other than [`STALE_STATE_FILE`].
 /// - The save the app leaves at its quit names [`STALE_STATE_FILE`] in no pane.
-///
-/// ## Falsifiers (each run alone)
-///
-/// | # | edit | predicted red |
-/// | --- | --- | --- |
-/// | S2a | remove `"state.json"` from `db.rs`'s `LEGACY_FILE_NAMES` | exit 21 |
-/// | S2b | remove `"state.json.tmp"` from `LEGACY_FILE_NAMES` | exit 22 |
 #[test]
 fn a_stale_state_json_is_deleted_at_launch_under_cage() {
     const SMOKE: &str = "a_stale_state_json_is_deleted_at_launch_under_cage";
@@ -3138,15 +3099,6 @@ exit 0
 /// it maps is a person check.
 ///
 /// **Nothing here minimizes a window**, for S1's reason.
-///
-/// ## Falsifiers (each run alone)
-///
-/// Both reds rest on the map order of a burst of presents, which GTK does not promise.
-///
-/// | # | edit | predicted red | measured |
-/// | --- | --- | --- | --- |
-/// | S3b | in `restore_session`, present every window at once (`show_after(&[])` for each), ignoring `present_after` | the save lists an order other than the planted one, such as `[wsa, wsb, wsc]` | Red: the save lists `[wsa, wsb, wsc]`. |
-/// | S3c | in `restore_session`, ignore `present_after`: present every built window but the last with `show_after(&[])`, and the last, the frontmost, with `show_after` of every other built window that is not minimized | the save lists `[wsc, wsa, wsb]` | Red: the save lists `[wsc, wsa, wsb]`. |
 #[test]
 fn three_windows_restore_in_their_stacking_order_under_cage() {
     const SMOKE: &str = "three_windows_restore_in_their_stacking_order_under_cage";
@@ -3380,15 +3332,13 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
 /// text is a UNIFORM text block, which is what `--psm 6` assumes, and not the sparse
 /// layout `--psm 11` assumes. `--psm 11` is untouched for the other smokes.
 ///
-/// ## Red-run reverts (TWO, and BOTH must be run)
+/// ## Why run 1's save is frozen
 ///
-/// They isolate the two halves of the round trip and must produce DISTINGUISHABLE
-/// failures — which is exactly why the scenario freezes run 1's save.
-///
-/// | half | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | SAVE side | delete the `notify::position` handler from `pane_view::install_paned_position` | assertion 1 fires FIRST, with `weights == [0.5, 0.5]` in the frozen copy; the two preconditions above it stay green, which is what says the drag DID move the divider and only the write-back is missing | AS PREDICTED, on assertion 1: "run 1 persisted weights [0.5, 0.5], whose gap is 0 — below the 0.15 that only a DRAGGED divider can produce." Both preconditions stayed green. `0 passed; 1 failed` in 38.32s |
-/// | RESTORE side | in `install_paned_position`'s `max-position` handler, replace `tree.borrow().divider_fraction(&path, boundary)` with `Some(0.5)` | assertion 1 PASSES (the frozen copy carries the dragged weights) and assertion 2 fires, with run 2's panes back at equal widths | AS PREDICTED, on assertion 2 with assertion 1 GREEN: "run 1 quit with the left pane holding 0.6666666666666666 of the pair (30 and 15 cells) and run 2 restored 0.4888888888888889 (22 and 23 cells) — a change of 0.17777777777777776." `0 passed; 1 failed` in 38.36s |
+/// The save and the restore halves of the round trip must fail DISTINGUISHABLY, which is
+/// why the scenario freezes run 1's save. A missing write-back fails assertion 1 first,
+/// with equal weights in the frozen copy, while the two preconditions above it stay green
+/// and say the drag DID move the divider. A restore that ignores the saved weights passes
+/// assertion 1 and fails assertion 2, with run 2's panes back at equal widths.
 #[test]
 fn dragged_divider_weights_survive_relaunch_under_cage() {
     const SMOKE: &str = "dragged_divider_weights_survive_relaunch_under_cage";
@@ -3761,15 +3711,12 @@ fn dragged_divider_weights_survive_relaunch_under_cage() {
 /// so what is being worked around is a property of the narrow COLUMN, not of the
 /// font, the theme or the term.
 ///
-/// ## Red-run revert (one line)
+/// ## It is load-bearing
 ///
-/// This reader is LOAD-BEARING, not belt-and-braces, and the revert below is the
-/// measurement that settles it — meet it here rather than re-deriving it, because
-/// the deletion it argues against is the one that turns the smoke red.
-///
-/// | assertion | revert | expected red symptom | measured |
-/// | --- | --- | --- | --- |
-/// | assertion 3 of [`dragged_divider_weights_survive_relaunch_under_cage`] | drop this reader from it: `ocr_sparse.contains(term)` in place of `ocr_sparse.contains(term) || ocr_block.contains(term)` | the loop's [`DIVIDER_OCR_RIGHT`] iteration fires on the narrow pane's heading, while its [`DIVIDER_OCR_LEFT`] iteration stays green | AS PREDICTED, and against a FRESH render under `cage` rather than the retained PNG: `thread 'dragged_divider_weights_survive_relaunch_under_cage' (2140204) panicked at …:` / `dragged_divider_weights_survive_relaunch_under_cage: NEITHER OCR reading contained DIVIDER_OCR_RIGHT = "dividerbravo" (the right pane's heading).`, then `test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 28 filtered out; finished in 39.92s`. It fires on `dividerbravo` ONLY: the same run's `divideralfa` iteration passes, so `--psm 11` resolves the wide pane's heading and what the revert exposes is the narrow COLUMN rather than the sparse reader as such. Reproducing on a render of its own is also what says the misread in the table above is a property of the settled arrangement, not an artifact of one retained capture. |
+/// This reader is LOAD-BEARING, not belt-and-braces. With the sparse reading alone,
+/// assertion 3 of [`dragged_divider_weights_survive_relaunch_under_cage`] misses
+/// [`DIVIDER_OCR_RIGHT`] on the narrow pane's heading while [`DIVIDER_OCR_LEFT`] still
+/// reads, so dropping this reader from it turns the smoke red.
 ///
 /// ## What the wider mode does not open up
 ///

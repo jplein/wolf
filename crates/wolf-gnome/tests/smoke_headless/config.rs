@@ -453,12 +453,12 @@ exit 0
 /// 1 WEAKER. If the default were `light`, assertion 1 would become discriminating
 /// too and this smoke would be strictly stronger than described.
 ///
-/// ## The named falsifiers
+/// ## Reading a red assertion 2
 ///
-/// | revert | what happens |
-/// | --- | --- |
-/// | delete the `core.set_background(decided.dark)` call in `appearance::apply_at_launch` | run 2 reads `dark` (Neovim's default) and assertion 2 fires; the fast suite stays GREEN, which is the diagnostic — the rule is right and nothing carries it out |
-/// | return `dark: true` for `Appearance::Light` in `appearance::appearance_decision` | run 2 reads `dark` as well, AND `appearance::tests::appearance_decision_table` goes red. A red smoke over a red fast suite is the rule itself being wrong; over a green one it is the applier |
+/// Run 2 reading `dark` says the light appearance never reached Neovim, and the fast suite
+/// says where it stopped. With `appearance::tests::appearance_decision_table` red, the rule
+/// itself is wrong; with it green, the rule is right and nothing carries it out, so look at
+/// `appearance::apply_at_launch`'s `core.set_background` call.
 ///
 /// ## What it does NOT prove
 ///

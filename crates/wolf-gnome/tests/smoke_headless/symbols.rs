@@ -477,15 +477,15 @@ fn sy_assert_capture(
 ///
 /// ## Assertions, per capture
 ///
-/// | # | assertion | kind | falsifier |
-/// | --- | --- | --- | --- |
-/// | 1 | the scenario exits 0 | precondition | none |
-/// | 2 | the grid origin is in the `PANE_ORIGIN_*_EXPECTED` band and the cell is 22.4765625 x 44 | precondition | none |
-/// | 3 | Neovim reports text offset 0 and the line as typed | precondition | none |
-/// | 4 | each pair of references is at least [`SY_DIFFER_MIN`] apart | premise | none |
-/// | 5 | `M` matches DejaVu Sans Mono alone | discriminator | C6b: `family_list` returns `SYMBOLS_FAMILY.to_owned()` |
-/// | 6 | each icon matches symbols direct and differs from the hex box | discriminator | C6a, for U+F401 |
-/// | 7 | U+F401 differs from DejaVu Sans Mono alone | discriminator | C6a: `family_list` returns `configured.to_owned()` |
+/// | # | assertion | kind |
+/// | --- | --- | --- |
+/// | 1 | the scenario exits 0 | precondition |
+/// | 2 | the grid origin is in the `PANE_ORIGIN_*_EXPECTED` band and the cell is 22.4765625 x 44 | precondition |
+/// | 3 | Neovim reports text offset 0 and the line as typed | precondition |
+/// | 4 | each pair of references is at least [`SY_DIFFER_MIN`] apart | premise |
+/// | 5 | `M` matches DejaVu Sans Mono alone | discriminator |
+/// | 6 | each icon matches symbols direct and differs from the hex box | discriminator |
+/// | 7 | U+F401 differs from DejaVu Sans Mono alone | discriminator |
 ///
 /// A match is [`ink_distance`] at most [`SY_MATCH_MAX`]; a difference is [`ink_xor`] at least
 /// [`SY_DIFFER_MIN`] and at least [`SY_MIN_RATIO`] times the capture's [`ink_distance`] to the
