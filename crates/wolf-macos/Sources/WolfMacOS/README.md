@@ -353,7 +353,7 @@ Purpose: Registers the open channel's wake at launch, so each request the listen
 
 #### `PaneContainerView.swift`
 
-Purpose: The editor area: one flipped first-responder `NSView` painting every pane, owning `PaneTree`, hosting preview and terminal views. This file holds the type, every stored property, the pane geometry, the render wake with its layout intents, and grid sizing; each other concern is a `PaneContainerView+*.swift` extension below.
+Purpose: The editor area: one flipped first-responder `NSView` painting every pane, owning `PaneTree`, hosting preview and terminal views. This file holds the type, every instance stored property, the pane geometry, the render wake with its layout intents, and grid sizing; each other concern is a `PaneContainerView+*.swift` extension below.
 
 **Public API**
 
@@ -363,7 +363,7 @@ Purpose: The editor area: one flipped first-responder `NSView` painting every pa
 
 **Decisions**
 
-- Every stored property is declared here, because an extension cannot add one. One that another file reads is internal, or `private(set)` when only this file writes it.
+- Every instance stored property is declared here, because an extension cannot add one. One that another file reads is internal, or `private(set)` when only this file writes it. A static constant that only one extension reads is declared in that extension.
 
 #### `PaneContainerView+Drawer.swift`
 
