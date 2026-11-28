@@ -150,7 +150,7 @@
 //! ## [`scroll_into_view_js`] encodes ONCE, and that is the difference from
 //! [`crate::pane_view`]'s body swap
 //!
-//! `pane_view::preview_swap_payload` encodes twice because its script does
+//! `pane_view::preview::preview_swap_payload` encodes twice because its script does
 //! `JSON.parse(<literal>)` and the parse undoes the inner half. This script has no
 //! parse: it embeds the literal directly as `document.getElementById(<literal>)`, so
 //! a second encoding would make the id a QUOTED string — `"intro"` including the
@@ -1234,7 +1234,7 @@ mod tests {
     /// because a script carrying the literal and no call is a no-op that looks correct
     /// in a diff.
     ///
-    /// Property 2: the encoding is applied ONCE. `pane_view::preview_swap_payload`
+    /// Property 2: the encoding is applied ONCE. `pane_view::preview::preview_swap_payload`
     /// encodes twice because its script does `JSON.parse(<literal>)`; this one embeds
     /// the literal directly, so a second encoding would make the id the QUOTED string
     /// `"intro"` — quotes included — and the scroll would silently target an element
@@ -1314,8 +1314,9 @@ mod tests {
              {script}\nA SECOND encoding makes the argument the six-character string \
              `\"intro\"` — quotes included — so `getElementById` looks for an element whose id \
              carries literal quote marks, finds nothing, and the scroll silently does nothing. \
-             This is the difference from `pane_view::preview_swap_payload`, which encodes twice \
-             BECAUSE its script does JSON.parse; copying that here is the likely edit."
+             This is the difference from `pane_view::preview::preview_swap_payload`, which \
+             encodes twice BECAUSE its script does JSON.parse; copying that here is the likely \
+             edit."
         );
         assert!(
             !script.contains("JSON.parse"),

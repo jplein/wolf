@@ -183,7 +183,7 @@ impl CrashOverlay {
     /// It deliberately does NOT call `set_can_target(false)`: swallowing pointer
     /// events is half its job. A visible, allocated overlay child takes the
     /// pointer instead of the pane `DrawingArea`s beneath it (the same mechanism
-    /// `pane_view`'s module doc records for the picker and the empty state), so a
+    /// `pane_view::pointer`'s module doc records for the picker and the empty state), so a
     /// stray click on a crashed editor cannot reach a dead nvim.
     #[must_use]
     pub fn widget(&self) -> gtk::Widget {

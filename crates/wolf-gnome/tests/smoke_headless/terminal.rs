@@ -141,7 +141,7 @@ pub(crate) fn pin_terminal_smoke_shell(cmd: &mut Command) -> &mut Command {
 
 /// The cmdline strip's ALLOCATED height beyond `cell_h`, in device pixels.
 ///
-/// `pane_view::strip_height` REQUESTS `ceil(cell_h * CMDLINE_STRIP_ROWS)` as the
+/// `pane_view::cmdline::strip_height` REQUESTS `ceil(cell_h * CMDLINE_STRIP_ROWS)` as the
 /// strip's content height; what GTK allocates it is two pixels more. That is a
 /// widget-layer fact this binary does not model, so it is MEASURED rather than
 /// derived: the whole band derivation, of which this is the only hand-supplied

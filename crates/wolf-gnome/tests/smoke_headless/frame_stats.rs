@@ -437,8 +437,8 @@ pub(crate) fn parse_frame_stats_blocks(
 /// path rather than merely compiled. The seam's own `#[cfg(test)] mod tests` covers
 /// every rule that is decidable from values — the bucket table, the percentiles, the
 /// ring bound, the byte-exact report layout, the environment parsing — and can say
-/// nothing at all about whether `window.rs`, `shell.rs` and `pane_view.rs` ever call
-/// into it.
+/// nothing at all about whether `window.rs`, `shell.rs`, `pane_view.rs` and its
+/// `pane_view_*.rs` child modules ever call into it.
 ///
 /// ## What it asserts, in order
 ///

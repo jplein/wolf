@@ -1543,7 +1543,7 @@ mod tests {
     /// the pane entirely, and none of them can escape.
     ///
     /// What it does NOT cover, stated so nobody reads it as more than it is: it calls
-    /// the two seams directly, so it cannot say that `pane_view::send_pane_mouse`
+    /// the two seams directly, so it cannot say that `pane_view::pointer::send_pane_mouse`
     /// actually performs the translation. Deleting `grid_local` from that call site
     /// leaves this test green. The call site is covered by the pointer smokes, whose
     /// derived pane origin moves by exactly the chrome.

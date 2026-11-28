@@ -2929,7 +2929,8 @@ fn completion_popup_lists_matches_under_cage() {
         ocr_text.contains(PUM_OCR_ITEM),
         "{SMOKE}: OCR did not contain the completion item {PUM_OCR_ITEM:?}. That item exists only \
          inside the `ext_popupmenu` popup, so its absence means no popup was drawn — check that \
-         `pane_view::place_pum` made the overlay surface visible and that `wildoptions+=pum` is \
+         `pane_view::cmdline::place_pum` made the overlay surface visible and that \
+         `wildoptions+=pum` is \
          still set in the captive init.lua. If instead the command line reads `:set` and nothing \
          else is on the strip, Neovim completed outright rather than showing a menu, which means \
          the match set changed. PNG kept at {}.\n\nOCR output was:\n{ocr_text}",
@@ -2984,8 +2985,8 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
     assert!(
         ocr_text.contains(MSG_OCR_FIRST),
         "{SMOKE}: OCR contained the message's last line {MSG_OCR_SECOND:?} but not the line \
-         before it, {MSG_OCR_FIRST:?}. That is exactly the single-row failure: a \
-         three-line `msg_show` reduced to its final line. Check `pane_view::place_toast`'s height \
+         before it, {MSG_OCR_FIRST:?}. That is exactly the single-row failure: a three-line \
+         `msg_show` reduced to its final line. Check `pane_view::cmdline::place_toast`'s height \
          and `cmdline_ui::toast_view`'s budget. PNG kept at {}.\n\nOCR output was:\n{ocr_text}",
         out_png.display()
     );
@@ -3010,8 +3011,8 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
         toast_w <= widest.ceil(),
         "{SMOKE}: the toast is {toast_w} px wide, wider than its widest line's {MSG_WIDE_CELLS} \
          cells plus {pad} px of padding on each side, rounded up to a whole pixel ({} px). \
-         `pane_view::place_toast` added a margin, or sized the box from something other than \
-         the line's cells. PNG kept at {}.",
+         `pane_view::cmdline::place_toast` added a margin, or sized the box from something other \
+         than the line's cells. PNG kept at {}.",
         widest.ceil(),
         out_png.display()
     );
@@ -3023,7 +3024,7 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
 /// The toast is the tab overlay's bottom-left child, so its left edge is the pane
 /// area's, [`OVERLAY_ORIGIN_X_EXPECTED`], and its bottom edge sits on the command-line
 /// strip. Both it and the strip fill with Neovim's default background, the strip is
-/// blank once the `:echo` has run, and `pane_view::fill_surface` strokes the toast's
+/// blank once the `:echo` has run, and `pane_view::cmdline::fill_surface` strokes the toast's
 /// edges in a blend of foreground and background. So a column inside the toast's left
 /// padding reads background from the capture's bottom row up to the bottom edge, and
 /// background again up to the top edge; a row inside its top padding reads background

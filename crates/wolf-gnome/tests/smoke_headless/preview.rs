@@ -2868,7 +2868,7 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// background is not the theme colour. Assertion 4 is exactly that measurement, taken
 /// in the other pane, which is why it is a named control rather than a formality.
 ///
-/// ## Assertion 6 is deliberately INSENSITIVE to `pane_view::apply_preview_frame`
+/// ## Assertion 6 is deliberately INSENSITIVE to `pane_view::preview::apply_preview_frame`
 ///
 /// `web_top` is self-located, so a change to where the pane puts its web view moves
 /// the band WITH the view and cannot redden anything. State that plainly, or the next
@@ -3246,8 +3246,8 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
          cause is `body.wolf-markdown` regaining vertical padding in `wolf-core`'s \
          `markdown/base.css` — the body is flush BY DESIGN, and the inset is the root padding \
          `preview_width::root_style` sets. A larger padding-top in that style pushes the content \
-         down and reddens this the same way. It is not a \
-         change to `pane_view::apply_preview_frame`: {web_top} is located from the pixels, so \
+         down and reddens this the same way. It is not a change to \
+         `pane_view::preview::apply_preview_frame`: {web_top} is located from the pixels, so \
          moving the web view moves this band with it and cannot redden it. Nor is it the first \
          block's own \
          top margin: the fixture's first block is a PARAGRAPH, and `base.css` gives `p` a flat \
@@ -4099,8 +4099,8 @@ fn preview_click_keeps_window_chords_under_cage() {
              the legs below would run over the source. After the click, it means the click \
              changed Neovim's window, so the chords below would not be measured over a \
              clicked preview: a click on the already active preview moved Neovim's focus, and \
-             the web view's click gesture in `pane_view.rs`'s `sync_preview_view` must focus \
-             its own pane."
+             the web view's click gesture in `pane_view_preview.rs`'s `sync_preview_view` must \
+             focus its own pane."
         );
     }
 

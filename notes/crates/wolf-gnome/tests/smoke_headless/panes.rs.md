@@ -10,7 +10,7 @@ OCR width and height: every pane is opened at `WOLF_FONT_PT=28`, and two or thre
 
 Cmdline visibility: the typed `:e <file><CR>` lands through grid 1, the bottom command strip, so a failure where `:e` opens nothing points at that strip or at `nvim_input` not reaching the cmdline.
 
-The three-pane smoke guards the n-ary frame model: a binary always-nest model collapses the existing right pane B to near zero width. `PaneTree::split`'s same-orientation flatten and `pane_view::install_paned_position`, which re-applies the proportional divider on every `max-position` notify, keep the three columns `[A, C, B]` equal, so `tribtwo` is the assertion that matters.
+The three-pane smoke guards the n-ary frame model: a binary always-nest model collapses the existing right pane B to near zero width. `PaneTree::split`'s same-orientation flatten and `pane_view::divider::install_paned_position`, which re-applies the proportional divider on every `max-position` notify, keep the three columns `[A, C, B]` equal, so `tribtwo` is the assertion that matters.
 
 ## Per-pane statusbar fixtures
 

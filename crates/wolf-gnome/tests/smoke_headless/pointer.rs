@@ -799,7 +799,7 @@ pub(crate) fn head_width_ratio(head: i64, tail: i64, smoke: &str, what: &str) ->
 /// ## What it proves
 ///
 /// That `gtk::GestureDrag::drag-begin` fires from a real `wl_pointer.button` at all;
-/// that `pane_view.rs::on_pane_press` runs; and that `send_pane_mouse`'s `cell_at`
+/// that `pane_view_pointer.rs::on_pane_press` runs; and that `send_pane_mouse`'s `cell_at`
 /// call maps a real widget-local coordinate to the cell the measured `CellMetrics`
 /// predicts. The assertion is on the EXACT delta between two clicks, so it is
 /// independent of the pane origin and of any surface offset.
@@ -835,7 +835,7 @@ pub(crate) fn head_width_ratio(head: i64, tail: i64, smoke: &str, what: &str) ->
 ///
 /// ## Red-run revert
 ///
-/// In `pane_view.rs::on_pane_press`, delete the
+/// In `pane_view_pointer.rs::on_pane_press`, delete the
 /// `self.send_pane_mouse(target, MouseAction::Press, button, x, y, g);` line, leaving
 /// `on_pane_clicked` and the grid/button pinning in place. Expected symptom: both
 /// readbacks come back `1 1`, and the `l0 >= 2 && c0 >= 2` precondition fires first
@@ -938,7 +938,7 @@ fn click_positions_the_cursor_under_cage() {
          ({PROBE_X}, {PROBE_Y}) -> line {l0}, column {c0} (raw {raw0:?}); target click \
          ({target_x}, {target_y}) -> line {l1}, column {c1} (raw {raw1:?}); cell_w {}, cell_h {}; \
          derived pane origin ({origin_x}, {origin_y}). A delta of ZERO means the press never \
-         reached Neovim at all — check `pane_view.rs::on_pane_press` still calls \
+         reached Neovim at all — check `pane_view_pointer.rs::on_pane_press` still calls \
          `send_pane_mouse`. A WRONG NON-ZERO delta means the pixel->cell scale disagrees between \
          this test and the app — check that WOLF_FONT_PT = {SMOKE_FONT_PT} really reached the app \
          (`app::font_pt_override` feeding `config_seam::resolve_font_pt`) and that the \
@@ -971,7 +971,7 @@ fn click_positions_the_cursor_under_cage() {
 /// ## What it proves
 ///
 /// That `gtk::GestureDrag` emits `drag-update` during a button-held move at all;
-/// that `pane_view.rs::drag_point` reconstructs the absolute widget-local point from
+/// that `pane_view_pointer.rs::drag_point` reconstructs the absolute widget-local point from
 /// `start_point() + offset` (its callbacks carry OFFSETS, not absolute coordinates);
 /// and that the gesture's implicit grab keeps delivering AFTER the pointer leaves the
 /// pane, with `cell_at` clamping the out-of-widget point to the nearest edge cell
@@ -1018,7 +1018,7 @@ fn click_positions_the_cursor_under_cage() {
 ///
 /// ## Red-run revert
 ///
-/// Make `pane_view.rs::on_pane_drag` an immediate no-op (`fn on_pane_drag(&self, …)
+/// Make `pane_view_pointer.rs::on_pane_drag` an immediate no-op (`fn on_pane_drag(&self, …)
 /// { }`). The assertion that goes RED is **Drag Z's `visualmode() == "v"`**, not Drag
 /// A's: with `on_pane_drag` neutered Drag A and Drag B both still pass (measured —
 /// 3/3), because their press and release are at different cells and `on_pane_release`
@@ -1189,8 +1189,8 @@ fn drag_selects_a_range_under_cage() {
          plus `<LeftRelease>` at a DIFFERENT cell enters charwise visual mode WITHOUT any \
          `<LeftDrag>`, with identical marks and cursor. So an empty mode here means Neovim \
          received neither the press nor the release as a mouse event — check \
-         `pane_view.rs::on_pane_press` and `on_pane_release` still call `send_pane_mouse`. A \
-         DIFFERENT non-empty mode (`V` linewise, CTRL-V blockwise) would instead mean the \
+         `pane_view_pointer.rs::on_pane_press` and `on_pane_release` still call `send_pane_mouse`. \
+         A DIFFERENT non-empty mode (`V` linewise, CTRL-V blockwise) would instead mean the \
          encoded modifiers are wrong. Raw readback was {raw_a:?}; PNG kept at {}.",
         out_png.display()
     );
@@ -1223,7 +1223,7 @@ fn drag_selects_a_range_under_cage() {
          line {a_end_line}, column {a_end_col}; cell_w {}, cell_h {}; derived pane origin \
          ({origin_x}, {origin_y}). A wrong delta with a correct `visualmode()` means the events \
          DID reach Neovim but the point reconstruction is off — check \
-         `pane_view.rs::drag_point`, which must return `start_point() + offset` (both the \
+         `pane_view_pointer.rs::drag_point`, which must return `start_point() + offset` (both the \
          `drag-update` and `drag-end` callbacks carry OFFSETS, not absolute coordinates). Raw \
          readback was {raw_a:?}; PNG kept at {}.",
         a_end_line - a_start_line,
@@ -1274,8 +1274,8 @@ fn drag_selects_a_range_under_cage() {
          `'<` is column {b_start_col}. Two candidate causes: either the events STOPPED at the \
          pane edge (the `GtkGesture` implicit grab is not holding, so the last delivered point was \
          still inside the widget), or `cell_at`'s clamp-to-nearest-edge-cell is not being reached \
-         (`pane_view.rs::drag_point` rejecting the out-of-widget point instead of passing it \
-         through — nothing there may reject it; the clamp IS the mechanism that makes \
+         (`pane_view_pointer.rs::drag_point` rejecting the out-of-widget point instead of passing \
+         it through — nothing there may reject it; the clamp IS the mechanism that makes \
          drag-past-the-edge selection work). Raw readback was {raw_b:?}; PNG kept at {}.",
         out_png.display()
     );

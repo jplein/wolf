@@ -35,7 +35,7 @@ pangocairo = "0.22"
 # Coalescing wake channel: the tokio worker fires a Send+Sync wake closure that
 # pushes onto this channel; the GTK main loop drains it via spawn_future_local.
 async-channel = "2"
-# Encodes the preview's body swap as a JS string literal (see `pane_view::preview_swap_payload`).
+# Encodes the preview's body swap as a JS string (see `pane_view::preview::preview_swap_payload`).
 # Same spec as wolf-core's, so the workspace lock does not move.
 serde_json = "1"
 

@@ -52,7 +52,7 @@ pub const MAX_RESTORE_LEAVES: usize = 64;
 
 /// The deepest saved layout [`decode`] will realize.
 ///
-/// Guards the recursive builders (and `pane_view::build_chain`'s widget
+/// Guards the recursive builders (and `pane_view::divider::build_chain`'s widget
 /// recursion) against a pathological hand-edited nesting.
 pub const MAX_RESTORE_DEPTH: usize = 32;
 
@@ -1257,7 +1257,7 @@ mod tests {
     /// `decode` must reject every structurally impossible saved tree BEFORE the spec
     /// is rendered, so nvim is never asked to realize one.
     ///
-    /// This is a crash guard rather than tidiness: `pane_view::build_chain` indexes
+    /// This is a crash guard rather than tidiness: `pane_view::divider::build_chain` indexes
     /// `children[0]` unconditionally, so a ZERO-CHILD split reaching the widget layer
     /// is a **panic**, and `layout::pane_rects` divides by the weight sum, so an
     /// all-zero vector is a division by zero. Every input here is reachable from a

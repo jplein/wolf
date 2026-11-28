@@ -2,7 +2,8 @@
 //!
 //! The crate's pure-seam rule (`notes/wolf-gnome-decisions.md`, "The pure seams")
 //! splits the panes feature into a PURE layout core (this module) and a GTK glue
-//! layer (`pane_view.rs`). This module owns the pane-layout TREE and every geometry
+//! layer (`pane_view.rs` and its `pane_view_*.rs` child modules). This module owns the
+//! pane-layout TREE and every geometry
 //! decision that can be reasoned about without a display server, a widget, or a
 //! live Neovim. The weight and divider decisions it carries — the suffix
 //! convention, why a zero weight is dangerous, and why a non-finite fraction is
@@ -38,8 +39,8 @@
 //!
 //! Keeping this GTK-free is exactly what lets it be unit-tested headlessly, the
 //! same way `geometry.rs`, `cursor.rs`, and `tree.rs` keep their decisions pure.
-//! `pane_view.rs` (the GTK glue) is the only place that turns a [`PaneTree`] into
-//! nested `gtk::Paned` widgets and `DrawingArea`s.
+//! `pane_view_divider.rs` (the GTK glue) is the only place that turns a [`PaneTree`] into
+//! nested `gtk::Paned` widgets over the panes' `DrawingArea`s.
 
 use wolf_core::FocusDir;
 
@@ -292,7 +293,7 @@ impl PaneTree {
     /// with fewer than 2 children, a `weights.len() != children.len()` mismatch,
     /// a non-finite or negative weight, or a split whose weights sum to `<= 0.0`.
     /// Validating rather than repairing is deliberate for the same reason, and it
-    /// is a CRASH GUARD rather than tidiness: `pane_view::build_chain` indexes
+    /// is a CRASH GUARD rather than tidiness: `pane_view::divider::build_chain` indexes
     /// `children[0]` unconditionally, so a zero-child split reaching the widget
     /// layer is a panic, and `pane_rects` divides by the weight sum.
     ///
@@ -312,7 +313,7 @@ impl PaneTree {
     /// `path` is the root-to-split list of child indices (`&[]` is the root); a
     /// `boundary` of `b` names the divider BETWEEN `children[b]` and everything
     /// after it. That pairing is exactly the identity of one `gtk::Paned` in
-    /// `pane_view::build_chain`'s right-leaning chain, which is why the fraction is
+    /// `pane_view::divider::build_chain`'s right-leaning chain, which is why the fraction is
     /// taken over the suffix and not over the adjacent pair.
     ///
     /// `None` when there is no such divider: `path` reaches a leaf or runs off the
@@ -336,7 +337,7 @@ impl PaneTree {
     /// This is what a `gtk::Paned` drag writes into the tree, and its SUFFIX shape
     /// deliberately differs from the macOS pane tree's adjacent-PAIR reweighting
     /// (`crates/wolf-macos/Sources/WolfKeyMap/README.md#panetreeswift`):
-    /// `pane_view::build_chain` renders an n-ary split as a right-leaning chain of
+    /// `pane_view::divider::build_chain` renders an n-ary split as a right-leaning chain of
     /// binary paneds, so the divider after child `b` governs child `b` against every
     /// later child TOGETHER, and GTK keeps that remainder's internal proportions.
     /// Reweighting only the adjacent pair here would move a second divider the user
@@ -418,7 +419,7 @@ impl PaneTree {
 /// summing to `<= 0`.
 ///
 /// Its only production caller is [`PaneTree::divider_fraction`], and that is the
-/// route every `gtk::Paned` position takes: `pane_view::install_paned_position`
+/// route every `gtk::Paned` position takes: `pane_view::divider::install_paned_position`
 /// asks the live tree for the divider's fraction on each `max-position` notify and
 /// converts it with `geometry::divider_position`. Reading a divider back and
 /// inverting a user's drag are therefore the same arithmetic, so the position
@@ -495,7 +496,7 @@ fn frame_from_layout(layout: &PaneLayout) -> Option<Frame> {
 }
 
 /// A read-only mirror of the [`PaneTree`] structure, produced by
-/// [`PaneTree::layout`]. The widget layer (`pane_view.rs`) walks this to build a
+/// [`PaneTree::layout`]. The widget layer (`pane_view_divider.rs`) walks this to build a
 /// right-leaning chain of binary `gtk::Paned`s, reusing each leaf's `DrawingArea`
 /// by [`PaneId`].
 #[derive(Debug, Clone, PartialEq)]
@@ -1758,10 +1759,10 @@ mod tests {
     /// This is the expression EVERY `gtk::Paned` position is derived from, hoisted
     /// here so a drag's inverse and the position source cannot disagree about what
     /// a divider fraction means. The path is
-    /// `pane_view::install_paned_position` → [`PaneTree::divider_fraction`] → this
+    /// `pane_view::divider::install_paned_position` → [`PaneTree::divider_fraction`] → this
     /// → `geometry::divider_position`, run on each `max-position` notify.
     ///
-    /// `pane_view::build_chain` sets NO position: a paned has no travel before its
+    /// `pane_view::divider::build_chain` sets NO position: a paned has no travel before its
     /// first allocation, so a seed there would park the head child at its minimum.
     /// It only threads the `(path, boundary)` identity through. Do not go looking
     /// for a `set_position` in the builder, and do not add one.
