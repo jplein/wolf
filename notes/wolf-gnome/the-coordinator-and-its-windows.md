@@ -82,7 +82,7 @@ libadwaita moves a page between any two `adw::TabView`s of the process: onto the
 
 The window a tab leaves forgets it, drops its UI focus and hands it to `SharedTabs`, and the view it lands in takes it and becomes its owner. Each wake of the tab's drain resolves its owner at that moment, so its wakes follow it, and a wake in transit runs nothing. The drain never ends because a window went away, or a tab whose first window closed would stop painting.
 
-**Nothing is committed while a tab is in transit.** A pointer drag detaches the page as it begins, so a tab can be in flight for a whole drag, and it is in no window, so a save then would write the session without it; the state from before the move stands, and the first commit after it lands writes the move. A tab still in flight at the quit or at the last window's close is shut down unasked, its swap files keeping its edits, since no window's close reaches it.
+**Nothing is committed while a tab is in transit.** A pointer drag detaches the page as it begins, so a tab can be in flight for a whole drag, and it is in no window, so a save then would write the session without it; the state from before the move stands, and the first commit after it lands writes the move. A tab still in flight at the quit or at the last window's close is shut down unasked, since no window's close reaches it, and its unsaved edits are lost: its Neovim exits through `qa!`, which deletes its swap files.
 
 **A drop outside every bar gets a receiving window**, `Coordinator::open_receiving_window`: a full Wolf window built with no tab, at New Window's size, which starts as an empty-state window at home and takes the tab on `page-attached`. It is refused while quitting.
 
