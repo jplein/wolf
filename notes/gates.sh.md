@@ -1,6 +1,6 @@
 # `gates.sh`
 
-Last verified at commit `762b4b5b1915dd43dda8420daba32062db61a86e`.
+Last verified at commit `480f182af96e66a7d7feaa05d1250f299c18ccf6`.
 
 ## Dev shell entry
 
@@ -24,11 +24,11 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 ## Gate order
 
-Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the wolf-gnome wording check, its test, `rustfmt-files-test`, `dev-shell-test` and `regina-run-clean-test`. doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
+Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them. doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
 
 Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The glob is quoted so prettier expands it rather than the shell, whose `**` without `globstar` descends one directory only. Prettier 3.9.10 follows no symlinked directory while it expands that glob: with the ignore file disabled it reports nothing under `.direnv/` or the `bazel-*` links, whose Markdown it flags when named directly, and the check takes about a second on macOS.
 
-`prettier-claude` checks `claude_md`, the two globs `.claude/skills/regina/**/*.md` and `.claude/agents/**/*.md`, which `.prettierignore`'s `.claude/` entry keeps out of the `prettier` step: that entry is there for `/orchestrate`'s scratch, whose dirty copies must never fail a gate. With the default ignore files prettier 3.9.10 drops every match of those globs and still prints `All matched files use Prettier code style!` with exit 0, so the step passes `--ignore-path .gitignore`. A gitignored file there stays out, as it does from `markdown_all.sh`.
+`prettier-claude` runs `tools/lint/prettier_claude.sh`, the same script both documentation gates of `regina.conf.template` run, over `.claude/skills/regina/` and `.claude/agents/`, which `.prettierignore`'s `.claude/` entry keeps out of the `prettier` step: that entry is there for `/orchestrate`'s scratch, whose dirty copies must never fail a gate. Why the script passes `--ignore-path .gitignore` is in [its entry](../tools/lint/README.md#files). `regina-sections` runs `tools/lint/regina_sections_check.sh`, which fails when two copies of a section shared by the regina agent definitions differ.
 
 `run` takes one command, so each platform's `wolf-core-deps` pipeline is a function, `core_deps_cargo` or `core_deps_bazel`, which the log's first line names. Under `pipefail` a producer that fails fails the gate, and the checker exits 2 on an empty listing, so a listing that never arrived cannot pass as clean.
 
@@ -42,7 +42,7 @@ The `doc-lint` gate runs `--root --skip-doc-anchor`, so it checks every rule but
 
 doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and its gates name its manifest.
 
-`wolf-core-deps` lists the graphs of `wolf-core` and [`wolf-test-support`](../crates/wolf-test-support/README.md) and feeds the checker crate names only: `{p}` prints a path dependency with its checkout path, which `cut` drops so that no pattern can match the worker's directory. `--target all` is there because the one breach this rule has met, notify 8.2.1's `objc2-core-*` crates, is a macOS-only dependency that the Linux host-target tree never lists, at the cost of a cold registry also fetching the Windows and wasm crates in the lock. The checker's own test, which compiles nothing, runs as `wolf-core-deps-check-test` beside the Markdown checker's test, and on macOS under `lint`.
+`wolf-core-deps` lists the graphs of `wolf-core` and [`wolf-test-support`](../crates/wolf-test-support/README.md) and feeds the checker crate names only: `{p}` prints a path dependency with its checkout path, which `cut` drops so that no pattern can match the worker's directory. `--target all` is there because the one breach this rule has met, notify 8.2.1's `objc2-core-*` crates, is a macOS-only dependency that the Linux host-target tree never lists, at the cost of a cold registry also fetching the Windows and wasm crates in the lock. The checker's own test, which compiles nothing, runs as `wolf-core-deps-check-test` among the other `tools/lint` tests, and on macOS under `lint`.
 
 `wolf-gnome-wording` runs [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) over the checkout, and `wolf-gnome-wording-check-test` runs its test. On macOS both are members of `//tools/lint:check`, so they run under `lint`.
 
@@ -50,7 +50,7 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `dev-shell-test` runs [the dev shell check](../tools/lint/README.md#how-each-target-works) in the shell `gates.sh` runs in, so it asserts what that shell's `PATH` holds. On macOS it is a member of `//tools/lint:check` as well.
 
-`markdown-all-test` runs [the test of `markdown_all.sh`'s file list](../tools/lint/README.md#how-each-target-works), which on macOS is a member of `//tools/lint:check`.
+`markdown-all-test` runs [the test of `markdown_all.sh`'s file list](../tools/lint/README.md#how-each-target-works), which on macOS is a member of `//tools/lint:check`. So are the tests that `prettier-claude-test` and `regina-sections-check-test` run, of `prettier_claude.sh` and `regina_sections_check.sh`.
 
 `rustdoc-links` denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. `private_intra_doc_links`, a public doc linking a private item, stays a warning: wolf-core and wolf-gnome carry over a hundred each. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of `cargo test`'s doctests. `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix.
 
@@ -66,7 +66,7 @@ The step costs about 60 s net on a relinking run, since the same writeback other
 
 ## macOS gates
 
-`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `code-count` over `notes/` — run only from the `doc-lint` gate's `--root`.
+`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` is one too, since a Bazel target would need the agent definitions staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `code-count` over `notes/` — run only from the `doc-lint` gate's `--root`.
 
 `lint` runs `//tools/lint:check` alone, so a lint failure is named as one, and `build` separates a compile failure from a test failure; `test` reuses both. `WolfRelease` and `InstallWolf` stay out: both are `manual`, and the first rebuilds the whole graph at `-c opt`.
 

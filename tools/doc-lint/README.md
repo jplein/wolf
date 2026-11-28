@@ -21,9 +21,9 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 | Rule | Mode | Fails on | Message |
 | --- | --- | --- | --- |
 | `comment-lines` | both | A non-doc comment block over `MAX_COMMENT_LINES` (2) lines, reported at its first line. | `comment is N lines (max 2): cut it, shorten it, or move the rest to notes/<path>.md under a heading and link it` |
-| `comment-width` | both | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars. | `comment line is N chars (max 100), measured from the comment marker` |
+| `comment-width` | both | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars, counted from the marker, the marker included. | `comment line is N chars (max 100), measured from the comment marker` |
 | `doc-ref` | both | A Markdown or Swift path in any comment, doc comments included, that does not exist. | `<ref> does not exist` |
-| `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path, when it matches no heading of the file. | `<file> has no heading with anchor #x` |
+| `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path, when it matches no heading of the file. | `comment path <file> has no heading with anchor #x` |
 | `workflow-ref` | both | A comment line, doc comments included, holding a pattern from [Workflow references](#workflow-references). | `workflow reference "<matched text>": it cites a planning document that is not in the repo; state the reason in present tense or delete it` |
 | `code-count` | both; `notes/` Markdown under `--root` | A comment line, doc comments included, or a `notes/` prose line, holding a count from [Counts](#counts). | `count "<match>": it goes false when the next one is added; name the members or drop the count` |
 | `notes-orphan` | `--root` | A mirror `notes/<P>.md` whose `<P>` does not exist. | `notes/<P>.md mirrors <P>, which does not exist` |
@@ -38,7 +38,7 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 
 A full-line comment has only whitespace before its marker. Full-line line comments on consecutive lines with the same marker family and doc-ness form one block; Rust's `//`, `///` and `//!` are three families. A block comment is its own block, and so is a trailing comment, which never joins the comment lines after it.
 
-Every physical line counts toward the limit, blank comment lines included, except a block comment's delimiter-only first or last line such as `/*`, `*/`, `--[[`, `]]`, or a Lua closer written with a leading `--`, as in `--]]` or `--]==]`. Width is counted in chars, trailing whitespace excluded, from the marker on a comment's first line and from the first non-space char on a block's later lines. A line whose text after the marker is a single token with no whitespace, such as a URL, is exempt from the width limit but still counts as a line. So is a line of `See`, one space and such a token, as a comment's link to its mirror is; `See` is matched case-sensitively, on any line of a block.
+Every physical line counts toward the limit, blank comment lines included, except a block comment's delimiter-only first or last line such as `/*`, `*/`, `--[[`, `]]`, or a Lua closer written with a leading `--`, as in `--]]` or `--]==]`. Width is counted in chars, the marker included and trailing whitespace excluded, from the marker on a comment's first line and from the first non-space char on a block's later lines. A line whose text after the marker is a single token with no whitespace, such as a URL, is exempt from the width limit but still counts as a line. So is a line of `See`, one space and such a token, as a comment's link to its mirror is; `See` is matched case-sensitively, on any line of a block.
 
 There is no suppression comment. The exemptions are structural: doc comments, the single-token and `See <token>` width exemptions, and the excluded paths below.
 
@@ -115,5 +115,5 @@ On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:co
 
 - Rust rather than awk, because finding comments takes per-language string lexing: raw strings, Swift interpolation, Nix `''` strings, Lua long brackets, and shell's `$#`, `${x#y}` and heredocs. The same lexer powers `same-code`.
 - A workspace of its own with no dependencies, so the root `Cargo.lock` and the `crate_universe` repin, which only macOS can run, are untouched, and Bazel builds it with plain `rust_library`. It must compile on rules_rust's rustc 1.85, which is why `Cargo.toml` sets `rust-version` and the code has no let-chains.
-- Width is measured from the marker, so indentation never pushes a comment over the limit.
+- Width is measured from the marker, the marker included, so indentation never pushes a comment over the limit.
 - Markdown links are checked under `--root` only, because a Bazel test's runfiles hold only declared inputs, never every link target. For the same reason `//tools/lint:comments` stages every package's Markdown as data, since `--files` resolves references against the cwd, which under Bazel is the runfiles root.

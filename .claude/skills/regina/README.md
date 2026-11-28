@@ -2,7 +2,7 @@
 
 This directory runs wolf's tasks through regina, checked out at `~/dev/jplein/regina`, with this Mac as the primary worker and `mugatu` as a Linux secondary. [`SKILL.md`](SKILL.md) is the procedure; [build.md](../../../build.md#under-regina) has what `gates.sh` needs from a regina environment.
 
-The Markdown here and under `.claude/agents/` gates on both workers: prettier, the markdown checker, and doc-lint's `md-link` and `md-anchor`. Prettier reaches it through `gates.sh`'s `prettier-claude` step and the same command in the documentation gate, since `.prettierignore` keeps the rest of `.claude/` out. Nothing checks the comment limits of `regina-run.sh`, `flow.yaml` and `regina.conf.template`, nor any file of the rest of `.claude/`. Format a file here with `prettier --ignore-path /dev/null --write <file>`.
+The Markdown here and under `.claude/agents/` gates on both workers: prettier, the markdown checker, and doc-lint's `md-link` and `md-anchor`. Prettier reaches it through `tools/lint/prettier_claude.sh`, which `gates.sh`'s `prettier-claude` step and both documentation gates run, since `.prettierignore` keeps `.claude/` out of the tree-wide step. Nothing checks the comment limits of `regina-run.sh`, `flow.yaml` and `regina.conf.template`, nor any file of the rest of `.claude/`. Format a file here with `prettier --ignore-path /dev/null --write <file>`.
 
 #### `SKILL.md`
 
@@ -57,7 +57,22 @@ Purpose: the six agent definitions the flow names.
 **Decisions**
 
 - They are not under `.claude/agents/`, where Claude Code would load them as this session's subagents and clash by name with the `/orchestrate` team.
-- The protocol sections are copied verbatim from regina's shipped `res/definitions/<agent>.md`, and the retrospective's from regina's `.claude/agents/retrospective.md`, at regina 7b72b1e, but for the sentences on states wolf's flow adds. They name the `reason`s regina's flows send, so re-copy them whenever regina is upgraded, and keep those sentences.
-- A rule two definitions share is copied into each, never linked: both harnesses send a definition's body verbatim as the system prompt and expand no link, so a linked rule reaches only an agent that reads it.
-- The worker sections come in two versions, each word for word: the four writing agents' and the read-only architect's and reviewer's. The zsh paragraph and `## The project` are the same in all six, and `## The notes pass` in each agent of the notes pass. Nothing checks that here.
+- Regina's protocol, copied verbatim at regina 7b72b1e from `res/definitions/<agent>.md` or, for the retrospective, `.claude/agents/retrospective.md`, is the opening paragraph, `## What Regina tells you`, `## Why you were invoked`, `## Results`, `## The plan`, `## The gates` and the first `## Rules` bullets, but for the sentences wolf changed, most on its flow's states. The rest is wolf's own. Re-copy the protocol at each regina upgrade, keeping wolf's sentences; the copy must pass this directory's gates.
+- A shared rule is copied into each definition, never linked: both harnesses send a definition verbatim as the system prompt, so a linked rule reaches only an agent that reads it. The table below is the exception, which `## The project` tells every agent to read.
+- [`regina_sections_check.sh`](../../../tools/lint/README.md#files) fails the gate when two copies of a section it lists differ.
 - The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here, since write sets go by path, and the test writer's under `/orchestrate`. Falsifier IDs exist only here, since the reviewer joins the plan and the coder's report by ID and by reading alone.
+
+## Who writes which document
+
+The write sets in `flow.yaml` say which paths an agent may write; this table says which agent writes each kind of document, and `## The project` in every definition links it.
+
+| Document                                                                                    | Its writer                                                                                                                                                                |
+| ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A `README.md`, a test directory's included, `build.md`, and `notes/` but for the rows below | The technical writer                                                                                                                                                      |
+| A heading of a test file's `notes/` mirror that a comment in the test links                 | The test writer, in the change that adds the comment; the technical writer writes the rest of the mirror, the coder none of it                                            |
+| A heading of a code file's `notes/` mirror that a code comment links                        | The coder, in the change that adds the comment: `doc-ref` fails a missing mirror at the implementation gate, and `doc-anchor` a missing heading at the documentation gate |
+| A Markdown link that a deleted file breaks                                                  | The coder, whoever deleted the file, since `md-link` fails it at the implementation gate                                                                                  |
+| A spec under `specs/`                                                                       | The coder, and only a spec the task instructions name and say what it must come to say                                                                                    |
+| A comment or doc comment                                                                    | The coder in code, the test writer in a test, and never the technical writer                                                                                              |
+| A report under `notes/retrospectives/`                                                      | The retrospective agent, its own task's alone                                                                                                                             |
+| `CLAUDE.md`                                                                                 | No agent: its edits need the user's approval                                                                                                                              |
