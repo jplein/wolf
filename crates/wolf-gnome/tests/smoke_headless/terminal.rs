@@ -3259,7 +3259,7 @@ fn typed_keys_reach_a_terminal_pane_shell_under_cage() {
     assert_png_present(SMOKE, &typed_png);
     assert_png_present(SMOKE, &final_png);
 
-    // --- Assertion 2 (discriminator): the shell ran the typed line ------------
+    // --- Assertion 2: the shell ran the typed line ----------------------------
     let ocr = ocr_to_lowercase(&final_png);
     assert!(
         ocr.contains(TP_OCR_WORD),
@@ -3275,7 +3275,7 @@ fn typed_keys_reach_a_terminal_pane_shell_under_cage() {
         final_png.display()
     );
 
-    // --- Assertion 3 (discriminator): the pane sized the session --------------
+    // --- Assertion 3: the pane sized the session ------------------------------
     assert!(
         size_file.exists(),
         "{SMOKE}: the shell never wrote {}. Assertion 2 passed, so keys reached the shell; the \
@@ -3339,7 +3339,7 @@ fn typed_keys_reach_a_terminal_pane_shell_under_cage() {
         typed_png.display()
     );
 
-    // --- Assertion 5 (discriminator): the session's colour reached the screen --
+    // --- Assertion 5: the session's colour reached the screen --
     let ran = decode_capture(&final_png, SMOKE, "the final capture");
     let after = ran.count_exactly(whole, TP_COLOUR);
     let area = TP_COLOUR_CELLS as f64 * cell.cell_w * cell.cell_h;
@@ -3523,7 +3523,7 @@ fn terminal_drawer_hides_a_message_toast_under_cage() {
         before_png.display()
     );
 
-    // --- Assertion 3 (discriminator): the drawer chord dismissed it -----------
+    // --- Assertion 3: the drawer chord dismissed it ---------------------------
     let after = ocr_to_lowercase(&after_png);
     assert!(
         !after.contains(TOAST_OCR_TERM),

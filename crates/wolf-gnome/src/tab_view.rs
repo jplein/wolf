@@ -117,7 +117,7 @@ pub type FileOpener = Rc<dyn Fn(&Path, Option<(u64, u64)>) -> bool>;
 /// Runs `f` on the core `source` resolves, or answers `None` when there is none.
 ///
 /// The cell's borrow lives for this call alone, so a caller never holds it across
-/// another core call — the borrow discipline `notes/wolf-gnome-decisions.md`
+/// another core call — the borrow discipline `notes/wolf-gnome-decisions.md#threading-and-the-wake`
 /// records.
 pub fn with_core<R>(source: &CoreSource, f: impl FnOnce(&WolfCore) -> R) -> Option<R> {
     let cell = source()?;

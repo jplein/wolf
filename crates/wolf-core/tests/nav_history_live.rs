@@ -30,9 +30,9 @@
 //!
 //! Sections 1-13 drive nvim by typing. Section 14 drives it through the
 //! `InputEvent`s a front-end sends — `Open`, `OpenAt`, `SwitchBuffer` and `Chdir` —
-//! so that which of them record a navigation entry is MEASURED here rather than
-//! reasoned about in `crates/wolf-gnome/src/README.md`. Two of the four cases are
-//! characterizations rather than discriminators and say so in their own docs.
+//! so that which of them record a navigation entry is measured against a real Neovim.
+//! Two of the four cases are characterizations rather than discriminators and say so
+//! in their own docs.
 //!
 //! ## The startup buffer is a NAMED `Untitled.md`
 //!
@@ -87,8 +87,8 @@ const LONG_DOC_LINES: u64 = 12;
 const FIRST_JUMP_LINE: u64 = 3;
 
 /// The 1-based buffer line the SECOND `open_at` in section 14 targets — a
-/// DIFFERENT line of the SAME file, which is the case `crates/wolf-gnome/src`'s
-/// README records as recording no history entry.
+/// DIFFERENT line of the SAME file, which is the case the
+/// `crates/wolf-gnome/src/README.md#search_panelrs` entry records as recording no history entry.
 const SECOND_JUMP_LINE: u64 = 9;
 
 /// The outer/global grid id. Window content lives on grids >= 2.
@@ -1970,10 +1970,6 @@ fn back_in_a_background_pane_updates_it_without_moving_focus() {
 /// All three front-end affordances send the same `InputEvent::Open { path }`, which
 /// the input pump turns into `:edit`. The buffer the window holds changes, so
 /// `derive_target` yields a different `Edit{path}` and the fold pushes.
-///
-/// This is the first of the four cases that make
-/// `crates/wolf-gnome/src/README.md`'s claims about which front-end paths record
-/// EMPIRICAL rather than reasoned.
 #[test]
 fn open_records_a_navigation_entry() {
     let cwd = common::fresh_cwd();
@@ -2055,9 +2051,8 @@ fn open_records_a_navigation_entry() {
 /// No production line can be removed to make a same-file jump record: doing so
 /// needs `NavTarget` to carry a position, which is a `wolf-core` public-API change
 /// shared with `wolf-ffi` and the macOS front-end. What this half is for is to pin
-/// `crates/wolf-gnome/src/README.md`'s claim executably, and to go RED the day
-/// `NavTarget` does gain a position — at which point the claim is false and the
-/// README is the thing to fix.
+/// the same-file claim of `crates/wolf-gnome/src/README.md#search_panelrs` executably, and to go
+/// RED the day `NavTarget` does gain a position — at which point that entry is the thing to fix.
 ///
 /// ## The premises, measured rather than assumed
 ///
@@ -2164,8 +2159,8 @@ fn open_at_records_an_entry_for_another_file_but_not_for_another_line_of_the_sam
         rows_after, rows_mid,
         "a jump to another LINE of the SAME file must record NO history entry: `NavTarget::Edit` \
          carries no line number, so the derived target is identical and the fold has nothing new \
-         to push. If this fails because `NavTarget` gained a position, the claim in \
-         `crates/wolf-gnome/src/README.md` is what must change — not this assertion."
+         to push. If this fails because `NavTarget` gained a position, the `search_panel.rs` entry \
+         of `crates/wolf-gnome/src/README.md` is what must change — not this assertion."
     );
     assert_eq!(
         core.history_can_back(win),

@@ -1,4 +1,4 @@
-//! The pure, GTK-free WINDOW-TITLE seam: the working directory, rendered.
+//! The pure, GTK-free title seam of the window and each tab: the working directory, rendered.
 //!
 //! It takes scalar strings only — no widget, no `PathBuf`, no filesystem, and
 //! above all **no implicit `$HOME`**:

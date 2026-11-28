@@ -10,8 +10,8 @@
 //!
 //! - **production**: the description `CellMetrics::for_font` built;
 //! - **symbols direct**: [`SYMBOLS_FAMILY`] alone;
-//! - **configured alone**: the configured family alone. That is the base commit's rendering, and so
-//!   fontconfig's own fallback order with no symbols face named;
+//! - **configured alone**: the configured family alone. That is fontconfig's own fallback order
+//!   with no symbols face named;
 //! - **hex box**: drawn directly with pangocairo in the configured family alone, with Pango's
 //!   `fallback` attribute off. Pango then uses the base font only, so a glyph it lacks draws as the
 //!   missing-glyph box (`pango/itemize.c`, `get_font`).
@@ -556,8 +556,7 @@ fn the_cell_is_measured_from_the_configured_family_alone() {
 /// ## Falsifiers
 ///
 /// - C3a: `family_list` returns `configured.to_owned()`; (a) and (b) go red at U+F401.
-/// - C3b: `paint` fills each cell and draws its glyph in one pass, the base commit's loop; (d) goes
-///   red.
+/// - C3b: `paint` fills each cell and draws its glyph in one pass; (d) goes red.
 /// - C3c: `family_list` returns `SYMBOLS_FAMILY.to_owned()`; (c) goes red, because `M` then comes
 ///   from DejaVu Sans.
 /// - C3d: in `GlyphPainter::draw`, just before `set_source(cr, fg)`, set on the layout an attribute

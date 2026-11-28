@@ -1669,7 +1669,7 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
 
     let ocr_text = ocr_to_lowercase(&out_png);
 
-    // --- Assertion 3 (discriminator): the palette DISPATCHED a command --------
+    // --- Assertion 3: the palette DISPATCHED a command ------------------------
     assert!(
         !ocr_text.contains(PALETTE_OCR_ABSENT),
         "{SMOKE}: OCR unexpectedly contained {PALETTE_OCR_ABSENT:?} (the base file's heading), so \
@@ -1700,7 +1700,7 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
         out_png.display()
     );
 
-    // Assertion 5 (discriminator): only a palette activation writes this store (see
+    // Assertion 5: only a palette activation writes this store (see
     // `WolfCore::command_mru`), so a hit means the row ran with its canonical registry id.
     let recent = CommandMru::open(&smoke_state).recent();
     assert!(
@@ -1712,7 +1712,7 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
          different key means the activated row was not the New row, which would also have failed \
          the unit test that pins the query to exactly one row. If this is the ONLY assertion that \
          fails, and it fails intermittently, suspect SQLite WAL recovery from the scenario's \
-         `kill` rather than the palette — see tests/README.md, \"What is still unproven\".",
+         `kill` rather than the palette.",
         smoke_state.join("wolf.sqlite").display()
     );
 }
@@ -1910,7 +1910,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 
     let ocr_text = ocr_to_lowercase(&out_png);
 
-    // --- Assertion 4 (discriminator): the activation SWITCHED the buffer ------
+    // --- Assertion 4: the activation SWITCHED the buffer ----------------------
     assert!(
         ocr_text.contains(BUFPICK_OCR_PRESENT),
         "{SMOKE}: OCR did not contain {BUFPICK_OCR_PRESENT:?} — the HEADING of \
@@ -1930,7 +1930,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
         out_png.display()
     );
 
-    // Assertion 5 (discriminator, no isolated red run): names the wrong buffer if the query is ignored.
+    // Assertion 5 (no isolated red run): names the wrong buffer if the query is ignored.
     assert!(
         !ocr_text.contains(BUFPICK_OCR_ABSENT),
         "{SMOKE}: OCR unexpectedly contained {BUFPICK_OCR_ABSENT:?} — the heading of \
@@ -1957,7 +1957,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 /// (`initial_selection_table`), but the branch that APPLIES it — `refresh`'s
 /// `initial_open` arm selecting that row in the real `ListBox` — is a rule living
 /// inside a widget closure the fast suite cannot execute at all. That is exactly the
-/// class `notes/wolf-gnome-decisions.md` ("The pure seams") records as having
+/// class `notes/wolf-gnome-decisions.md#the-pure-seams` records as having
 /// "repeatedly meant a rule nothing verified" on this platform.
 ///
 /// [`buffer_picker_chord_switches_to_the_queried_buffer_under_cage`] does not reach
@@ -2155,7 +2155,7 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
 
     let ocr_text = ocr_to_lowercase(&out_png);
 
-    // --- Assertion 3 (discriminator): the ROW-1 PRESELECTION was applied -------
+    // --- Assertion 3: the ROW-1 PRESELECTION was applied -----------------------
     assert!(
         ocr_text.contains(BUFPICK_OCR_ABSENT),
         "{SMOKE}: OCR did not contain {BUFPICK_OCR_ABSENT:?} — the HEADING of \
@@ -2183,7 +2183,7 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
         out_png.display()
     );
 
-    // --- Assertion 4 (discriminator): a switch happened AT ALL ----------------
+    // --- Assertion 4: a switch happened AT ALL --------------------------------
     assert!(
         !ocr_text.contains(BUFPICK_OCR_CURRENT),
         "{SMOKE}: OCR unexpectedly contained {BUFPICK_OCR_CURRENT:?} — the heading of \
@@ -2199,7 +2199,7 @@ fn buffer_picker_bare_enter_switches_to_the_previous_buffer_under_cage() {
         out_png.display()
     );
 
-    // Assertion 5 (discriminator): the preselection is not past row 1, the opposite error to 3 and 4.
+    // Assertion 5: the preselection is not past row 1, the opposite error to 3 and 4.
     assert!(
         !ocr_text.contains(BUFPICK_OCR_PRESENT),
         "{SMOKE}: OCR unexpectedly contained {BUFPICK_OCR_PRESENT:?} — the heading of \
@@ -2631,7 +2631,7 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
         before.display()
     );
 
-    // Assertion 4 (discriminator): an exact buffer name, which no page text can forge.
+    // Assertion 4: an exact buffer name, which no page text can forge.
     let after_name = read_trimmed(&after, SMOKE);
     assert_eq!(
         after_name, NAVBACK_FILE_FIRST,
@@ -2678,7 +2678,7 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
         out_png.display()
     );
 
-    // Assertion 6 (discriminator, no isolated red run): it names which file shows and is reached only
+    // Assertion 6 (no isolated red run): it names which file shows and is reached only
     // after an earlier failure; a navigation that does not happen aborts at assertion 4 first.
     assert!(
         !ocr_text.contains(NAVBACK_OCR_ABSENT),
@@ -3002,8 +3002,9 @@ fn multi_line_message_shows_more_than_its_last_line_under_cage() {
         "{SMOKE}: the toast is {toast_w} px wide, narrower than its widest line's \
          {MSG_WIDE_CELLS} cells plus {pad} px of padding on each side ({widest} px; cell_w \
          {}). The last characters of that line are cut off. Its eight U+2648 are East Asian \
-         Wide, so a box that pays each one cell instead of two is sized for 8 cells: check that \
-         `cmdline_ui::toast_width_cols` counts grid cells rather than characters. PNG kept at {}.",
+         Wide, so a box that pays each one cell instead of two is sized for the widest line by \
+         character count instead: check that `cmdline_ui::toast_width_cols` counts grid cells \
+         rather than characters. PNG kept at {}.",
         metrics.cell_w,
         out_png.display()
     );
@@ -3466,7 +3467,7 @@ fn ctrl_shift_s_saves_the_focused_buffer_to_disk_under_cage() {
         fixture.display()
     );
 
-    // Assertion 4 (corroboration): the sentinel and the fixture's heading together prove the buffer
+    // Assertion 4: the sentinel and the fixture's heading together prove the buffer
     // was written, not just the sentinel.
     assert!(
         saved.contains(SAVE_FIXTURE_HEADING),

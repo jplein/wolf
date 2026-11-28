@@ -1,5 +1,5 @@
 # Accepted wolf-gnome divergences: <path>:<trimmed line>, one entry per matching line.
-# Each names its macOS counterpart; see tools/lint/README.md#files.
+# Each numbered entry links its macOS counterpart; see tools/lint/README.md#what-wolf_gnome_wording-checks.
 
 # A1: drawer.rs focus_target, the drawer's editor-height floor.
 crates/wolf-gnome/src/drawer.rs:/// editor height the macOS front-end passes
@@ -31,4 +31,4 @@ crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/RE
 
 # A8: search_panel.rs, the sidebar search panel's divergences.
 crates/wolf-gnome/src/search_panel.rs://! It follows the macOS sidebar's search panel
-crates/wolf-gnome/src/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/README.md#searchviewswift`) except in four
+crates/wolf-gnome/src/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/README.md#searchviewswift`)

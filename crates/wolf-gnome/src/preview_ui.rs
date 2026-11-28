@@ -373,9 +373,9 @@ pub fn browser_press(liveness: Option<Liveness>, markdown_active: bool) -> Brows
 ///
 /// There is deliberately NO `http://127.0.0.1:` prefix check here. The loopback-only
 /// bind is core's own hard security requirement, stated in
-/// `notes/wolf-core-decisions.md`, and restating it as a second gate would give one
-/// rule two owners that could drift apart — the more dangerous direction being the
-/// one where this copy is the laxer.
+/// `notes/wolf-core-decisions.md#browser-preview-security`, and restating it as a
+/// second gate would give one rule two owners that could drift apart — the more
+/// dangerous direction being the one where this copy is the laxer.
 #[must_use]
 pub fn browser_url(raw: &str) -> Option<&str> {
     // Trimmed for the TEST, but the untrimmed string is what is returned: core
@@ -968,11 +968,11 @@ mod tests {
     ///
     /// The last row is the one that looks wrong and is not. There is deliberately NO
     /// `http://127.0.0.1:` prefix check: the loopback-only bind is core's own hard
-    /// security requirement (`notes/wolf-core-decisions.md`), and restating it here
-    /// would give one rule two owners that could drift apart — the dangerous direction
-    /// being the one where this copy is the laxer, since it is the one the launcher
-    /// actually consults. Deleting that row would turn its absence back into something
-    /// a reader could mistake for an oversight.
+    /// security requirement (`notes/wolf-core-decisions.md#browser-preview-security`),
+    /// and restating it here would give one rule two owners that could drift apart —
+    /// the dangerous direction being the one where this copy is the laxer, since it is
+    /// the one the launcher actually consults. Deleting that row would turn its absence
+    /// back into something a reader could mistake for an oversight.
     ///
     /// Falsifier: return `Some(raw)` unconditionally. The empty and all-whitespace rows
     /// redden, and the behaviour they describe is asking the desktop to open the empty

@@ -343,7 +343,7 @@ fn composed_text_reaches_neovim_under_cage() {
         before.display()
     );
 
-    // Assertion 3 (corroboration): ahead of the equality, since behind it the line is already proven
+    // Assertion 3: ahead of the equality, since behind it the line is already proven
     // free of ASCII; here it names a compose member that arrived as its base letter.
     let line = read_trimmed(&readback, SMOKE);
     assert!(

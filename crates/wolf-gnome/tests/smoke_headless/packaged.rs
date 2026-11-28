@@ -177,7 +177,7 @@ fn packaged_binary_renders_typed_text_under_cage() {
     // --- Assertion 2 (precondition): the capture exists -----------------------
     assert_png_present(SMOKE, &out_png);
 
-    // --- Assertion 3 (discriminator): the packaged app drew readable glyphs ---
+    // --- Assertion 3: the packaged app drew readable glyphs -------------------
     let ocr_text = ocr_to_lowercase(&out_png);
     assert!(
         ocr_text.contains(OCR_WORD),
@@ -969,7 +969,7 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
         );
     }
 
-    // Assertion 5 (discriminator): collected, so a run where two of three regressed reports both.
+    // Assertion 5: collected, so a run where two of three regressed reports both.
     let mut wrong: Vec<String> = Vec::new();
     for line in 0..3 {
         if store_lines[line] != PACKAGED_MARK_OK {
@@ -1014,7 +1014,7 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
             .join("")
     );
 
-    // --- Assertion 6 (discriminator): the colorscheme's own palette -----------
+    // --- Assertion 6: the colorscheme's own palette ---------------------------
     let (r, g, b) = normal_bg;
     let want_bg = format!("{r:02x}{g:02x}{b:02x}");
     assert_eq!(
@@ -1040,7 +1040,7 @@ fn the_packaged_binary_loads_the_vendored_lighthouse_and_orlando_under_cage() {
         PACKAGED_READBACK_FIELDS[3], store_lines[3]
     );
 
-    // --- Assertion 7 (discriminator): the packaged Neovim IS the tested one ---
+    // --- Assertion 7: the packaged Neovim IS the tested one -------------------
     assert_eq!(
         store_lines[4], control_lines[4],
         "{SMOKE}: the two launches report DIFFERENT `{}`: {PACKAGED_STORE_LABEL} ran {:?} and \
@@ -1653,7 +1653,7 @@ fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {
         readback.term, readback.terminfo, readback.infocmp_status, readback.setrgbf
     );
 
-    // --- Assertions 2 and 3 (discriminators): the wrapper's directory reached the pane --
+    // --- Assertions 2 and 3: the wrapper's directory reached the pane --
     assert_eq!(
         readback.term,
         GHOSTTY_TERM,
@@ -1673,7 +1673,7 @@ fn the_packaged_terminal_pane_gets_wolfs_xterm_ghostty_under_cage() {
         readback.terminfo
     );
 
-    // --- Assertions 4 and 5 (discriminators): the entry is there and compiled with -x --
+    // --- Assertions 4 and 5: the entry is there and compiled with -x --
     assert_eq!(
         readback.infocmp_status, "0",
         "{SMOKE}: `infocmp -x {GHOSTTY_TERM}` exited {} in the packaged pane. 1 means the database \

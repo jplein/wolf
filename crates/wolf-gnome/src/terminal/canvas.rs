@@ -241,8 +241,8 @@ fn draw_cursor(
     }
 }
 
-/// The style a block cursor redraws its glyph in: `fg` on `bg`, with no bold or italic, so the
-/// glyph cannot overflow the cell.
+/// The style a block cursor redraws its glyph in: `fg` on `bg`, with no bold or italic, so a
+/// text glyph cannot overflow the cell; a symbols-face icon still can.
 fn plain_style(fg: Rgb, bg: Rgb) -> ResolvedStyle {
     ResolvedStyle {
         fg: Some(fg),

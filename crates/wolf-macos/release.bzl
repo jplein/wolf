@@ -38,8 +38,8 @@ the zip; if the directory is ever missing, `ditto -x -k <zip> <dir>` recreates i
 `bazel-bin` IS NOT THE RIGHT PLACE TO LOOK. `bazel-bin` symlinks the bin dir of
 the TOP-LEVEL target configuration. The top-level target here is analyzed in the
 DEFAULT (fastbuild) config — the transition applies BELOW it, on the dep edge.
-So `bazel-bin/crates/wolf-macos/Wolf_archive-root/Wolf.app` is either absent or,
-far worse, a STALE fastbuild `-Onone` bundle left by an earlier `:Wolf` build.
+So `bazel-bin/crates/wolf-macos/Wolf_archive-root/Wolf.app` is absent, since
+`:Wolf` builds below a transition of its own as well.
 Resolve the path from the configuration-aware
 `bazel cquery --output=files //crates/wolf-macos:WolfRelease` instead, NEVER from
 `bazel-bin`.
@@ -61,8 +61,8 @@ WHAT REMAINS TRUE, and why direct exec is still the MEASUREMENT path: the runner
 and deletes it on exit, so (a) the app that runs is a TEMPORARY COPY, not the
 signed `.app` the `cquery` recipe resolves, (b) its path CHANGES EVERY LAUNCH,
 which macOS treats as a different app for TCC prompts and saved window state,
-(c) every launch re-unzips the WHOLE bundle (bundled Neovim, 16 treesitter
-parsers, two font families, `Assets.car`), making it noticeably slower than a
+(c) every launch re-unzips the WHOLE bundle (bundled Neovim, the treesitter
+parsers, the fonts, `Assets.car`), making it noticeably slower than a
 direct exec, and (d) the app's output interleaves with Bazel's own client
 output. For frame-stats capture, run `"$APP/Contents/MacOS/Wolf"` directly.
 

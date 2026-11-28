@@ -228,7 +228,7 @@ const TERMINAL_WIPED_EVENT: &str = "wolf_terminal_wiped";
 /// Name of the out-of-band notification `_G.wolf_open_terminal` in `runtime/nvim/init.lua`
 /// sends for a typed `:terminal` or any shorter form down to `:te`, carrying the current window.
 /// Routed into the terminal registry, which starts a session in the window's tabpage cwd and
-/// binds it there. It touches no snapshot state and fires no wake, because nothing a front-end
+/// binds it there. It changes no snapshot state and fires no wake, because nothing a front-end
 /// reads changes before the handler returns; the binding's own `wolf_buffers` emit wakes it.
 /// Which notifications wake is the condition in specs/architecture.md#the-corefront-end-contract
 const TERMINAL_OPEN_EVENT: &str = "wolf_terminal_open";
@@ -236,7 +236,7 @@ const TERMINAL_OPEN_EVENT: &str = "wolf_terminal_open";
 /// Name of the out-of-band notification `_G.wolf_split_pane` in `runtime/nvim/init.lua` sends
 /// for a split command in a terminal pane, carrying the pane's session id and `"h"` or `"v"`.
 /// Routed into the terminal registry, which splits as `<C-w>s` / `<C-w>v` do there and refuses
-/// the drawer. It touches no snapshot state and fires no wake, for the reason
+/// the drawer. It changes no snapshot state and fires no wake, for the reason
 /// [`TERMINAL_OPEN_EVENT`]'s gives: the binding's own `wolf_buffers` emit wakes the front-end.
 const TERMINAL_SPLIT_EVENT: &str = "wolf_terminal_split";
 
@@ -402,7 +402,7 @@ impl Handler for RedrawHandler {
                 (self.wake)();
             }
             TERMINAL_WIPED_EVENT => {
-                // No snapshot lock, no `seq` bump; wakes because `live_terminals` and
+                // No snapshot write, no `seq` bump; wakes because `live_terminals` and
                 // `terminal_frame` change once `on_wiped` has dropped the session.
                 if let Some(id) = args.first().and_then(Value::as_u64).filter(|id| *id > 0) {
                     self.terminals.on_wiped(TerminalId(id));
@@ -410,14 +410,14 @@ impl Handler for RedrawHandler {
                 (self.wake)();
             }
             TERMINAL_OPEN_EVENT => {
-                // No snapshot lock, no `seq` bump, no wake: the registry spawns and binds on the
+                // No snapshot write, no `seq` bump, no wake: the registry spawns and binds on the
                 // runtime, and the bind's `wolf_buffers` emit wakes the front-end.
                 if let Some(win) = args.first().and_then(ext_handle) {
                     self.terminals.open_in_window(win);
                 }
             }
             TERMINAL_SPLIT_EVENT => {
-                // No snapshot lock, no `seq` bump, no wake, as for `TERMINAL_OPEN_EVENT`.
+                // No snapshot write, no `seq` bump, no wake, as for `TERMINAL_OPEN_EVENT`.
                 let id = args.first().and_then(Value::as_u64).filter(|id| *id > 0);
                 let orientation = match args.get(1).and_then(Value::as_str) {
                     Some("h") => Some(SplitOrientation::Horizontal),

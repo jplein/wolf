@@ -1396,8 +1396,9 @@ fn wheel_scroll_moves_the_viewport_under_cage() {
          * exactly 1 (or 0) — GDK reported `ScrollUnit::Surface`; the threshold is then `cell_h` \
          (~44 px at {SMOKE_FONT_PT} pt) and a {SCROLL_AXIS_VALUE} delta is about a third of a \
          cell, so three detents accumulate to one step. That is the \"over-sensitive beats dead\" \
-         fallback working. RECORD the finding in `crates/wolf-gnome/tests/README.md`; do NOT \
-         loosen this assertion.\n\
+         fallback working. RECORD the finding in \
+         `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`; do NOT loosen this \
+         assertion.\n\
          * {SCROLL_DETENTS} * 120, or 0 with no movement at all — wlroots is interpreting \
          `axis_discrete`'s `discrete` argument in value120 units differently than measured. Probe \
          with `axis {SCROLL_AXIS_VALUE} 120` (the helper's grammar already allows it, no C \
@@ -1596,13 +1597,14 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
         alive2_present,
         "{SMOKE}: `{WEDGE_ALIVE_MARK_1}` exists but `{WEDGE_ALIVE_MARK_2}` does not ({}). Keys \
          reached Neovim BEFORE the pane close and stopped reaching it AFTER — THIS IS THE \
-         CLICK-THEN-CLOSE FOCUS WEDGE (`crates/wolf-gnome/src/README.md`, \"GTK keyboard focus \
-         never lands on a pane area\"). Closing the pane that held GTK focus destroyed the focus \
-         widget, the toplevel was left with none, and window-level key dispatch died for BOTH the \
-         Neovim key controller and the chord controller. Check, in order: (1) pane `DrawingArea`s \
-         are still built WITHOUT `focusable(true)` in `pane_view.rs::make_pane_area`; (2) \
-         `pane_view.rs::on_pane_clicked` still calls `self.cmdline_area.grab_focus()` and never \
-         `area.grab_focus()`; (3) `pane_view.rs::rebuild_pane_area`'s \
+         CLICK-THEN-CLOSE FOCUS WEDGE (`notes/wolf-gnome/window-structure.md`, \"GTK keyboard \
+         focus never lands on a pane area\"). Closing the pane that held GTK focus destroyed the \
+         focus widget, the toplevel was left with none, and window-level key dispatch died for \
+         BOTH the Neovim key controller and the chord controller. Check, in order: (1) pane \
+         `DrawingArea`s are still built WITHOUT `focusable(true)` in \
+         `pane_view.rs::make_pane_area`; (2) `pane_view.rs::on_pane_clicked` still calls \
+         `self.cmdline_area.grab_focus()` and never `area.grab_focus()`; (3) \
+         `pane_view.rs::rebuild_pane_area`'s \
          `focus_inside_pane_area()` -> `cmdline_area.grab_focus()` guard is still present and \
          still sampled BEFORE any unparenting. MEASURED: reverting only (1) and (2) leaves BOTH \
          `ALIVE` readbacks passing — the guard in (3) catches it on its own, so keyboard input \

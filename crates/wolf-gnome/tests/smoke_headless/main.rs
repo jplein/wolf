@@ -78,8 +78,8 @@
 //! No scenario sends a key, a pointer event or a capture before `wait_ready` returns.
 //! [`cage_command`] sets `WOLF_READY_FILE` and prepends [`READINESS_PRELUDE`], whose
 //! `wait_ready` polls until the app has written its own pid there — which it does
-//! once its launch windows accept keystrokes (`notes/wolf-gnome-decisions.md`, "The
-//! readiness file"). A launch that never gets there exits 40 after 30 s, and the
+//! once its launch windows accept keystrokes (`notes/wolf-gnome-decisions.md#the-readiness-file`).
+//! A launch that never gets there exits 40 after 30 s, and the
 //! app's `wolf-ready: waiting on <condition>` stderr lines name the conjunct it was
 //! stuck on. No fixed sleep stands in for this, because launch latency grows with
 //! load. Before the scenario's first command, the prelude primes the seat with a
@@ -1880,7 +1880,7 @@ const SMOKE_GTK_IM_MODULE: &str = "gtk-im-context-simple";
 ///
 /// `wait_ready <pid> <died-code> <label>` polls until `$WOLF_READY_FILE` names `<pid>`.
 /// The app writes it once its launch windows accept keystrokes (see
-/// `notes/wolf-gnome-decisions.md`, "The readiness file").
+/// `notes/wolf-gnome-decisions.md#the-readiness-file`).
 ///
 /// It exits `<died-code>` if the app dies first, and `READY_TIMEOUT_EXIT` (40) after
 /// `READY_TRIES × READY_INTERVAL` (30 s) — killing the app first, because `cage`

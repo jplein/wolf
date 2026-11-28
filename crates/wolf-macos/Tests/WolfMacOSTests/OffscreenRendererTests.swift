@@ -71,9 +71,9 @@ final class OffscreenRendererTests: XCTestCase {
         worst.distance, Self.tolerance,
         "the \(expected.name) stripe's worst pixel is sRGB \(Self.describe(worst.pixel)),"
           + " \(worst.distance) from the drawn \(Self.describe(expected.color)): a distance"
-          + " near 0.1 means the samples were converted from colorAt's calibrated tag instead"
-          + " of the bitmap's own sRGB colorSpace, and one near 1 means the stripe was read at"
-          + " the wrong place")
+          + " between 0.1 and 0.2 means the samples were converted from colorAt's calibrated"
+          + " tag instead of the bitmap's own sRGB colorSpace, and one near 1 means the stripe"
+          + " was read at the wrong place")
     }
   }
 

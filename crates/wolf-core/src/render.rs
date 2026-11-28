@@ -1234,7 +1234,7 @@ mod tests {
         );
     }
 
-    /// U1: a respawn reset starts the snapshot over at its initial size, keeping only
+    /// A respawn reset starts the snapshot over at its initial size, keeping only
     /// `seq` and the three capture fields.
     #[test]
     fn reset_for_respawn_starts_over_and_keeps_seq_and_capture_fields() {
@@ -1246,7 +1246,7 @@ mod tests {
         assert_reset(&shared.read(), "reset with the lock free");
     }
 
-    /// U2: with a reader holding the lock, the reset returns at once and the next
+    /// With a reader holding the lock, the reset returns at once and the next
     /// writer applies it, through `write()` and through `write_async()`.
     #[test]
     fn reset_for_respawn_under_a_reader_is_applied_by_the_next_write() {
@@ -1284,7 +1284,7 @@ mod tests {
         }
     }
 
-    /// F10: `dismiss_toast` keeps a stashed confirm, whether or not a toast shows, and leaves a
+    /// `dismiss_toast` keeps a stashed confirm, whether or not a toast shows, and leaves a
     /// showing `confirm` prompt alone.
     #[test]
     fn dismiss_toast_keeps_a_stashed_confirm() {

@@ -1142,7 +1142,7 @@ exit 0
 ///
 /// Re-typed rather than imported, for this binary's usual reason: an assertion that read
 /// the app's own constant would hold for whatever the line became. The new-view smoke,
-/// the one that discriminates the pin, asserts its cage log carries it, which is what
+/// which discriminates the pin, asserts its cage log carries it, which is what
 /// makes its green mean "the pin ran" rather than "something else supplied a dpi".
 /// [`SMOKE_GTK_SETTINGS_INI`] carries no dpi, but GTK also reads the `gtk-4.0/settings.ini`
 /// under its compiled-in sysconfdir, which `XDG_CONFIG_DIRS` does not replace, and a
@@ -1339,7 +1339,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         out_png_before.display()
     );
 
-    // Assertion 5 (discriminator): Neovim's own window buffer names. Read before the OCR assertions,
+    // Assertion 5: Neovim's own window buffer names. Read before the OCR assertions,
     // because it establishes assertion 6's premise that the source text is off screen.
     let want_open = {
         let mut want = vec![
@@ -1361,7 +1361,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
          means the wrong buffer was previewed."
     );
 
-    // Assertion 6 (discriminator): the in-place placement leaves the source in no pane and `pvsrc.md`
+    // Assertion 6: the in-place placement leaves the source in no pane and `pvsrc.md`
     // lacks the word, so only WebKit can draw it, given assertion 5.
     assert!(
         ocr_before.contains(PREVIEW_OCR_BODY),
@@ -1379,7 +1379,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         out_png_before.display()
     );
 
-    // Assertion 7 (discriminator): `pane_status` answers `[No Name]` for a preview, so only
+    // Assertion 7: `pane_status` answers `[No Name]` for a preview, so only
     // `preview_status` draws this word. The query is `prv`, so an open palette cannot satisfy it.
     assert!(
         ocr_before.contains(PREVIEW_OCR_STATUS),
@@ -1393,7 +1393,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         out_png_before.display()
     );
 
-    // Assertion 8 (discriminator): read from the frozen copy; the live state is rewritten on every
+    // Assertion 8: read from the frozen copy; the live state is rewritten on every
     // wake and, after the Edit leg, both panes name the source.
     let saved = frozen_window_state(&frozen, SMOKE, "the save frozen while the preview was live");
     let window = saved.windows.first().unwrap_or_else(|| {
@@ -1461,7 +1461,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         ),
     }
 
-    // Assertion 9 (discriminator): the preview's left neighbour is the other file's pane, so
+    // Assertion 9: the preview's left neighbour is the other file's pane, so
     // `edit_in_other` binds the source over the other file there; no third window appears.
     let want_edit = {
         let mut want = vec![
@@ -1502,7 +1502,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         out_png.display()
     );
 
-    // Assertion 11 (discriminator): the only one reaching `preview_swap_payload`; step 7 covered the
+    // Assertion 11: the only one reaching `preview_swap_payload`; step 7 covered the
     // marker's raw text, so it is on screen in one place only.
     assert!(
         ocr_live.contains(PREVIEW_OCR_LIVE),
@@ -1520,7 +1520,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         out_png.display()
     );
 
-    // Assertion 12 (discriminator): the blocking `render_preview` count's ceiling. 11 is green
+    // Assertion 12: the blocking `render_preview` count's ceiling. 11 is green
     // either way, so this and 13 are the only measures of what the preview cost.
     let stats_text = std::fs::read_to_string(&stats_path).unwrap_or_else(|e| {
         panic!(
@@ -1577,7 +1577,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         stats_blocks.len()
     );
 
-    // Assertion 13 (discriminator): the staleness cap fired. Only step 9's long burst exercises it,
+    // Assertion 13: the staleness cap fired. Only step 9's long burst exercises it,
     // and the floor is also 12's non-vacuity half, since a build that renders nothing reads zero.
     assert!(
         renders >= PREVIEW_CAP_RENDER_FLOOR,
@@ -1603,7 +1603,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         stats_blocks.len()
     );
 
-    // Assertion 14 (discriminator): the fire opened its own `pane.prev` region, compared strictly.
+    // Assertion 14: the fire opened its own `pane.prev` region, compared strictly.
     // See notes/crates/wolf-gnome/tests/smoke_headless/preview.rs.md#fire-scope-arithmetic
     assert!(
         pane_prev > pane_wake,
@@ -2006,7 +2006,7 @@ fn preview_link_click_repoints_the_pane_under_cage() {
         out_png_before.display()
     );
 
-    // Assertion 4 (discriminator): Neovim's buffer names before and after the click, cwd-relative. The
+    // Assertion 4: Neovim's buffer names before and after the click, cwd-relative. The
     // before readback fails first if `bufname` ever answers an absolute path.
     let want_before = {
         let mut want = vec![
@@ -2075,7 +2075,7 @@ fn preview_link_click_repoints_the_pane_under_cage() {
          on the preview, so assertion 6 could hold with the click activating nothing."
     );
 
-    // --- Assertion 6 (discriminator): the click that followed the link activated the preview
+    // --- Assertion 6: the click that followed the link activated the preview
     let want_current = format!("{PREVIEW_READBACK_PREFIX}{LINK_TARGET_FILE}");
     let current_after = read_trimmed(&cur_after, SMOKE);
     assert_eq!(
@@ -2177,7 +2177,7 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
     // --- Assertion 2 (precondition): the capture exists -----------------------
     assert_png_present(SMOKE, &out_png);
 
-    // Assertion 3 (discriminator): `Preview: Untitled 2.md` proves the naming autocmd ran, the filetype
+    // Assertion 3: `Preview: Untitled 2.md` proves the naming autocmd ran, the filetype
     // gate passed and the scratch is in a window. Read before the OCR assertions it licenses.
     let want = {
         let mut want = vec![
@@ -2223,7 +2223,7 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
         out_png.display()
     );
 
-    // --- Assertion 5 (discriminator): the web view rendered the UNSAVED buffer
+    // --- Assertion 5: the web view rendered the UNSAVED buffer
     assert!(
         ocr_text.contains(UNSAVED_OCR_MARKER),
         "{SMOKE}: the capture did not contain {UNSAVED_OCR_MARKER:?} — the marker typed into a \
@@ -3150,7 +3150,7 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         launch.own
     );
 
-    // --- Assertion 5 (discriminator): the CONFIGURED appearance reached the DOM
+    // --- Assertion 5: the CONFIGURED appearance reached the DOM
     let own_hits = capture.count_exactly(sample, launch.own);
     let other_hits = capture.count_exactly(sample, launch.other);
     let own_fraction = band_fraction(
@@ -3192,7 +3192,7 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
         launch.other
     );
 
-    // Assertion 6 (discriminator): `web_top` is self-located, so this measures the view's top edge to
+    // Assertion 6: `web_top` is self-located, so this measures the view's top edge to
     // the first ink. See the smoke's doc comment.
     let scan_rows = preview_theme_scan_rows();
     let web_top = capture
@@ -3780,7 +3780,7 @@ fn preview_created_after_launch_renders_without_a_portal_under_cage() {
         control_png.display()
     );
 
-    // --- Assertion 8 (discriminator): the view created by the split renders it --
+    // --- Assertion 8: the view created by the split renders it --
     let sample_reading = read(&sample, "the sample's dark fraction");
     eprintln!("{SMOKE} readings: sample (extent, dark fraction, ink) {sample_reading:?}");
     assert!(
@@ -4104,7 +4104,7 @@ fn preview_click_keeps_window_chords_under_cage() {
         );
     }
 
-    // --- Assertion 5 (discriminator, leg A): Ctrl+Shift+P ran the palette row --
+    // --- Assertion 5 (leg A): Ctrl+Shift+P ran the palette row --
     let recent = CommandMru::open(&smoke_state).recent();
     assert_eq!(
         recent,
@@ -4119,7 +4119,7 @@ fn preview_click_keeps_window_chords_under_cage() {
         smoke_state.join("wolf.sqlite").display()
     );
 
-    // --- Assertion 6 (discriminator, leg B): Ctrl+Shift+W closed the preview ---
+    // --- Assertion 6 (leg B): Ctrl+Shift+W closed the preview ------------------
     let got_after = read_window_buffer_names(&wins_after, SMOKE);
     assert_eq!(
         got_after,
@@ -4163,8 +4163,8 @@ const PCA_INK_FLOOR: u8 = 48;
 /// colour blended toward the background by that alpha, so its distance from the background
 /// is the alpha times the active line's, plus at most one unit of `blend_channel`'s rounding.
 /// The margin covers an active bold line whose darkest pixel is not fully covered, down to
-/// three quarters coverage. Two strips drawn in the same state read a ratio near 1, far
-/// above the alpha plus this.
+/// about 77% coverage: the alpha over the alpha plus this margin. Two strips drawn in the
+/// same state read a ratio near 1, far above the alpha plus this.
 const PCA_ALPHA_TOLERANCE: f64 = 0.15;
 
 /// Body of [`assert_click_activates_the_preview`], appended to [`POINTER_PREAMBLE`].
@@ -4433,7 +4433,7 @@ fn assert_click_activates_the_preview(smoke: &str, click: (i64, i64), pngs: (&st
          it before reading assertion 5.",
     );
 
-    // --- Assertion 4 (discriminator): the click moved Neovim to the preview -----
+    // --- Assertion 4: the click moved Neovim to the preview ---------------------
     let current_after = read_trimmed(&cur_after, smoke);
     assert_eq!(
         current_after, preview_name,
@@ -4444,7 +4444,7 @@ fn assert_click_activates_the_preview(smoke: &str, click: (i64, i64), pngs: (&st
          means the click focused some other window."
     );
 
-    // --- Assertion 5 (discriminator): capture B draws the preview strip active ---
+    // --- Assertion 5: capture B draws the preview strip active -------------------
     let capture_b = decode_capture(&out_png, smoke, "capture B");
     assert_strip_states(
         smoke,
@@ -4898,7 +4898,7 @@ fn preview_in_another_pane_reuses_the_other_pane_under_cage() {
          preview; different handles mean a window was closed or opened."
     );
 
-    // --- Assertion 4 (discriminator): the second press reused the preview pane ----
+    // --- Assertion 4: the second press reused the preview pane --------------------
     let r3 = read_window_handles(&wins_3, SMOKE);
     let verdict = if r3.wins.len() == 3 {
         "THREE windows: the shell asked core to split (a target of 0) although a pane was \
@@ -5017,7 +5017,7 @@ fn edit_in_another_pane_reuses_the_other_pane_under_cage() {
         ),
     };
 
-    // --- Assertion 3 (discriminator): the source went into the existing editor pane --
+    // --- Assertion 3: the source went into the existing editor pane --
     let r2 = read_window_handles(&wins_2, SMOKE);
     let verdict = if r2.wins.len() == 3 {
         "THREE windows: the shell asked core to split (a target of 0) although the editor pane \

@@ -95,8 +95,7 @@ pub const PUM_MAX_COLS: usize = 60;
 ///
 /// An offset inside a multi-byte character is snapped DOWN to a character boundary,
 /// and one past the end is clamped, so no input panics the paint path. Column
-/// counting is by character, which makes it approximate for a double-width glyph —
-/// the same approximation the grid paint makes.
+/// counting is by character, which makes it approximate for a double-width glyph.
 #[must_use]
 pub fn cmdline_columns(prefix: &str, text: &str, byte: usize) -> usize {
     let mut b = byte.min(text.len());

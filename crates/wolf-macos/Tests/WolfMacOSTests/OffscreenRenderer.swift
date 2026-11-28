@@ -138,7 +138,7 @@ struct RenderedView {
   /// `colorAt(x:y:)` tags the samples by the bitmap's `colorSpaceName`, which
   /// for this capture is calibrated (Generic) RGB, not by its own sRGB
   /// `colorSpace`; converting that tag to sRGB shifts saturated and dark
-  /// colours by up to about 0.12. So the components `colorAt` decodes are
+  /// colours by up to about 0.2. So the components `colorAt` decodes are
   /// re-tagged in `bitmap.colorSpace` before the conversion.
   private func srgb(x: Int, y: Int) -> NSColor {
     guard let sample = bitmap.colorAt(x: x, y: y) else {

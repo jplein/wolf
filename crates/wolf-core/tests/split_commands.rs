@@ -372,7 +372,7 @@ fn split_commands_in_the_drawer_do_nothing() {
 
     core.split_pane(SplitOrientation::Horizontal);
     core.split_pane(SplitOrientation::Vertical);
-    // Both splits are queued ahead of this focus, so it landing means Neovim handled them.
+    // Both splits are queued ahead of this focus, so its landing means Neovim ran both.
     core.focus_win(editor);
     poll_until(
         &waiter,

@@ -462,8 +462,8 @@ exit 0
 ///
 /// ## What it does NOT prove
 ///
-/// Three entries for `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`,
-/// named here so they are not lost.
+/// Two entries of `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`, named
+/// here so they are not lost, then this smoke's scope.
 ///
 /// **The `auto` arm.** Under `cage` there is no settings portal and no xsettings
 /// bridge, so `adw::StyleManager::is_dark()` is constant for a whole run and no
@@ -475,7 +475,7 @@ exit 0
 /// That `observe_os` is decided correctly is table-tested; that the handler is
 /// ever INVOKED is unobserved on this platform.
 ///
-/// **That any colour reaches a pixel.** OCR reads no colour — the same shape as
+/// **The scope: no colour.** OCR reads no colour — the same shape as
 /// the status bar's active treatment and the popup's reverse video. This smoke
 /// says nothing about the GTK chrome's colour scheme, which
 /// `appearance_decision` pins as a value and `apply_at_launch` demonstrably passes

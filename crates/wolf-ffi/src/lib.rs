@@ -1669,8 +1669,8 @@ fn registered_filesearch_wake(token: u64) -> WakeFn {
 
 /// The globally-registered file-TREE wake callback, or null when none is
 /// registered (the Rust integration-test path). Stored as a raw pointer in an
-/// [`AtomicPtr`], a third sibling of [`WAKE_FN`] / [`FILESEARCH_WAKE_FN`] feeding
-/// the sidebar's own long-lived [`FileSearch`] traversal-batch wakes.
+/// [`AtomicPtr`], a sibling of [`WAKE_FN`] feeding the sidebar's own long-lived
+/// [`FileSearch`] traversal-batch wakes.
 static TREE_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// Registers (or, with `None`, clears) the front-end's file-TREE wake callback.
@@ -1710,8 +1710,8 @@ fn registered_tree_wake(token: u64) -> WakeFn {
 
 /// The globally-registered content-SEARCH wake callback, or null when none is
 /// registered (the Rust integration-test path). Stored as a raw pointer in an
-/// [`AtomicPtr`], a fourth sibling of [`WAKE_FN`] / [`FILESEARCH_WAKE_FN`] /
-/// [`TREE_WAKE_FN`] feeding the sidebar search panel's rg-streaming batch wakes.
+/// [`AtomicPtr`], a sibling of [`WAKE_FN`] feeding the sidebar search panel's
+/// rg-streaming batch wakes.
 static SEARCH_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// Registers (or, with `None`, clears) the front-end's content-search wake
@@ -1753,7 +1753,7 @@ fn registered_search_wake(token: u64) -> WakeFn {
 // --- The open channel (`specs/cli-and-file-open.md` §2) ---
 
 /// The globally-registered open-channel wake callback, or null when none is registered. A
-/// fifth sibling of [`WAKE_FN`], called with token `0`, since the listener is process-wide.
+/// sibling of [`WAKE_FN`], called with token `0`, since the listener is process-wide.
 static OPEN_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 /// The process-wide listener [`wolf_ffi_open_listen`] binds, `None` when nothing listens.

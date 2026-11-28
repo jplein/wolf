@@ -3,7 +3,7 @@
 # absolute, or with none over the wolf-macos sources and tests. Must run under macOS bash 3.2.
 set -euo pipefail
 
-# Resolved, since under `bazel run` $0 is a bazel-bin symlink with no library beside it.
+# Resolved: under `bazel run` the script path is a bazel-bin symlink with no library beside it.
 source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/swift_format_lib.sh"
 
 if [[ -z "${BUILD_WORKSPACE_DIRECTORY:-}" ]]; then

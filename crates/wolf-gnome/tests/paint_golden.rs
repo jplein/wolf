@@ -299,7 +299,7 @@ fn paint_draws_ink_for_glyph_cell() {
 
 /// A family fontconfig provably cannot resolve.
 ///
-/// The devShell's generated `FONTCONFIG_FILE` exposes exactly four pinned font
+/// The devShell's generated `FONTCONFIG_FILE` exposes only the pinned font
 /// trees (DejaVu, JetBrains Mono, iA Writer Mono S, Symbols Nerd Font Mono) and no
 /// host font directory, so no installed font can carry this name. The hex suffix is there so the string
 /// cannot collide with a family someone adds later.

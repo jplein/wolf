@@ -897,7 +897,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
     // the doc comment). Every claim must push on its failing branch, or it passes silently.
     let mut unmet: Vec<String> = Vec::new();
 
-    // Claim 6 (discriminator, Row A): the HIGHLIGHTED block carries chroma.
+    // Claim 6 (Row A): the HIGHLIGHTED block carries chroma.
     if hl.count < CODEHL_MIN_CHROMA_PX {
         unmet.push(format!(
             "CLAIM 6 — feat-list row \"Syntax-highlighted code blocks\". The FIRST code block, the \
@@ -949,7 +949,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
         ));
     }
 
-    // Claim 8 (discriminator, Row B): the injected langtree, from Neovim; no pixel can satisfy it.
+    // Claim 8 (Row B): the injected langtree, from Neovim; no pixel can satisfy it.
     if first != CODEHL_LANGTREE_OK {
         unmet.push(format!(
             "CLAIM 8 — feat-list row \"Vendored treesitter plugins and parsers\", its EDITOR half. \
@@ -1486,7 +1486,7 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
         launch.pre_bg
     );
 
-    // --- Assertion 6 (discriminator): one block of this palette's colour, behind every line
+    // --- Assertion 6: one block of this palette's colour, behind every line
     assert_eq!(
         own.len(),
         1,
@@ -2072,7 +2072,7 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
             "the page's root padding",
         );
 
-    // Assertion 5 (discriminator): the chip's background changes no geometry, so only this notices it.
+    // Assertion 5: the chip's background changes no geometry, so only this notices it.
     let chip_columns = codegrid_chip_columns();
     let chip = SampleRect {
         x0: chip_columns.0,
@@ -2197,7 +2197,7 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
         out_png.display()
     );
 
-    // --- Assertion 7 (discriminator): one baseline below each heading ----------
+    // --- Assertion 7: one baseline below each heading --------------------------
     let origin = paragraph_runs[0].y0;
     for (i, (&(level, pitch), heading)) in CODEGRID_HEADING_PITCHES_PX
         .iter()
@@ -2266,7 +2266,7 @@ fn preview_inline_code_keeps_the_baseline_grid_under_cage() {
         );
     }
 
-    // --- Assertion 8 (discriminator): the whole document, fifteen baselines ----
+    // --- Assertion 8: the whole document, fifteen baselines --------------------
     let offset = hr_row - content_top;
     assert_eq!(
         offset,
@@ -3344,7 +3344,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
             )
         });
 
-    // Assertion 6 (discriminator): before the bottom-edge scan, which panics on an empty column range;
+    // Assertion 6: before the bottom-edge scan, which panics on an empty column range;
     // this width reads 0 when the box is on screen but not over the preview.
     let overlap_w = box_right.saturating_sub(web_left);
     eprintln!(
@@ -3509,7 +3509,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sample_png.display()
     );
 
-    // Assertion 8 (discriminator): exact zeros, as S skips the shadow, the corner and the selected
+    // Assertion 8: exact zeros, as S skips the shadow, the corner and the selected
     // row, so it holds one colour. Measured 0, 0 and 1.0000 fill; S is 88,088 pixels by derivation.
     let sample_dark = sample.count_exactly(sampled, PREVIEW_DARK_BG);
     let sample_ink = sample.count_exactly(sampled, PICKOVER_HEADING_INK);
@@ -3566,7 +3566,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
         sample_png.display()
     );
 
-    // Assertion 9 (discriminator): the selected row is menu-sized, reading `list > row`'s padding.
+    // Assertion 9: the selected row is menu-sized, reading `list > row`'s padding.
     // See notes/crates/wolf-gnome/tests/smoke_headless/preview_render.rs.md#picker-selected-row-scan
     let mut walk_stopped_at = 0;
     let mut selected_row_h = 0;

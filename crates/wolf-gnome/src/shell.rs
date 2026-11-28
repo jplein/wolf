@@ -1674,7 +1674,7 @@ impl AppShell {
                     self.apply_overlay(OverlayMode::Hidden);
                     self.inner.crash_overlay.flash_banner();
                 }
-                // Belt and braces, as `app.rs` does: a no-op if the fresh nvim has not reported `win_pos` yet.
+                // Belt and braces: a no-op if the fresh nvim has not reported `win_pos` yet.
                 tab.refresh(&self.inner.home);
             }
         }

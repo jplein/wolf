@@ -3,7 +3,7 @@
 # which is why the test is `external` and `no-sandbox`.
 set -euo pipefail
 
-# Resolved, since under `bazel run` $0 is a bazel-bin symlink with no library beside it.
+# Resolved, since the script path may be a Bazel symlink with no library beside it.
 source "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/swift_format_lib.sh"
 
 SF="$(find_swift_format || true)"

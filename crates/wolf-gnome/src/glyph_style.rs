@@ -90,9 +90,9 @@ pub struct GlyphDecoration {
 impl GlyphDecoration {
     /// Whether this is no decoration at all: no underline and no strikethrough.
     ///
-    /// `draw_glyph` builds no `AttrList` when this answers `true`, which is what
-    /// keeps the undecorated cell — nearly every cell of nearly every frame —
-    /// allocating exactly what it allocated before decorations existed.
+    /// `GlyphPainter::draw` builds no `AttrList` when this answers `true`, which keeps
+    /// the undecorated cell — nearly every cell of nearly every frame — from allocating
+    /// one.
     ///
     /// `underline_color` is not consulted and cannot matter: it is `None`
     /// whenever `underline` is [`pango::Underline::None`].

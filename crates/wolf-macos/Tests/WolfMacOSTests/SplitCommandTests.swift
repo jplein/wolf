@@ -271,7 +271,7 @@ final class SplitCommandTests: XCTestCase {
 
     container.splitActivePane(.horizontal)
     container.splitActivePane(.vertical)
-    // Queued behind both splits on core's input channel, so its landing means both were handled.
+    // Queued behind both splits on core's input channel, so its landing means Neovim ran both.
     handle.focus_win(editorWin)
     let handled = fixture.wake { handle.active_win() == editorWin }
     XCTAssertTrue(

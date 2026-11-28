@@ -215,7 +215,7 @@ fn the_geometry_log_prints_only_when_asked_under_cage() {
     };
     let is_geometry = |line: &&str| line.starts_with(GEOMETRY_LOG_PREFIX);
 
-    // --- G1 (discriminator): nothing logged with the variable removed -----------
+    // --- G1: nothing logged with the variable removed ---------------------------
     let leaked: Vec<&str> = lines[..off].iter().copied().filter(is_geometry).collect();
     assert!(
         leaked.is_empty(),
@@ -226,7 +226,7 @@ fn the_geometry_log_prints_only_when_asked_under_cage() {
         leaked.len()
     );
 
-    // --- G2 (discriminator): the launch with it on logged, and every line parses -
+    // --- G2: the launch with it on logged, and every line parses -
     let logged: Vec<&str> = lines[off + 1..on]
         .iter()
         .copied()
@@ -253,7 +253,7 @@ fn the_geometry_log_prints_only_when_asked_under_cage() {
         })
         .collect();
 
-    // --- G3 (discriminator): a line is written only when it changes -------------
+    // --- G3: a line is written only when it changes -----------------------------
     let repeats: Vec<(&str, &str)> = logged
         .windows(2)
         .filter(|pair| pair[0] == pair[1])
@@ -270,7 +270,7 @@ fn the_geometry_log_prints_only_when_asked_under_cage() {
         repeats.first()
     );
 
-    // --- G4 (discriminator): the idle overlay sits where the constants say ------
+    // --- G4: the idle overlay sits where the constants say ----------------------
     let last = parsed
         .last()
         .expect("G2 established at least one parsed line");

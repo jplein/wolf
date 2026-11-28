@@ -1416,7 +1416,7 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
     let sidebar_text =
         ocr_band_to_lowercase(&png_a, projsearch_sidebar_band(), &sidebar_png, SMOKE);
 
-    // Assertion 2 (discriminator): the word is never typed and its file is not open yet, so only a
+    // Assertion 2: the word is never typed and its file is not open yet, so only a
     // result row in the sidebar can draw it.
     assert!(
         sidebar_text.contains(PROJSEARCH_OCR_RESULT),
@@ -1436,7 +1436,7 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
         sidebar_png.display()
     );
 
-    // Assertion 3 (discriminator): inside this band only the Files page draws the start file's name.
+    // Assertion 3: inside this band only the Files page draws the start file's name.
     assert!(
         !sidebar_text.contains(PROJSEARCH_OCR_TREE_ROW),
         "{SMOKE}: the sidebar band of capture A contained {PROJSEARCH_OCR_TREE_ROW:?}, the \
@@ -1450,7 +1450,7 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
 
     let pane_text = ocr_band_to_lowercase(&png_a, projsearch_pane_band(), &pane_png, SMOKE);
 
-    // Assertion 4 (discriminator): the pane band must not draw a result, and must still read.
+    // Assertion 4: the pane band must not draw a result, and must still read.
     assert!(
         !pane_text.contains(PROJSEARCH_OCR_RESULT),
         "{SMOKE}: the pane band of capture A contained {PROJSEARCH_OCR_RESULT:?}. The target file \
@@ -1472,7 +1472,7 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
         pane_png.display()
     );
 
-    // Assertion 5 (discriminator): the readback, written by one `printf` before the cursor was parked.
+    // Assertion 5: the readback, written by one `printf` before the cursor was parked.
     assert!(
         status.success(),
         "{SMOKE}: the scenario exited {status} after capture A. Exit 14 means the cursor readback \
@@ -1524,7 +1524,7 @@ fn search_panel_streams_results_and_opens_the_match_under_cage() {
         readback.display()
     );
 
-    // Assertion 6 (corroboration): the pane really re-rendered onto the target.
+    // Assertion 6: the pane really re-rendered onto the target.
     assert_png_present(SMOKE, &png_b);
     let ocr_text = ocr_to_lowercase(&png_b);
     assert!(
@@ -1631,7 +1631,7 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
     );
     assert_png_present(SMOKE, &png_a);
 
-    // Assertion 1 (discriminator): the sidebar was hidden, so a result in its band means the chord
+    // Assertion 1: the sidebar was hidden, so a result in its band means the chord
     // brought it back on the Search page.
     let text_a = ocr_band_to_lowercase(&png_a, projsearch_sidebar_band(), &band_a, SMOKE);
     assert!(
@@ -1650,7 +1650,7 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
         band_a.display()
     );
 
-    // Assertion 2 (discriminator): Escape handed the keys to Neovim, which ran the typed readback.
+    // Assertion 2: Escape handed the keys to Neovim, which ran the typed readback.
     assert!(
         status.success(),
         "{SMOKE}: the scenario exited {status} after capture A. Exit 15 means the readback typed \
@@ -1670,7 +1670,7 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
         readback.display()
     );
 
-    // Assertion 3 (discriminator): Escape moved focus only; the panel and its rows stay.
+    // Assertion 3: Escape moved focus only; the panel and its rows stay.
     assert_png_present(SMOKE, &png_a2);
     let text_a2 = ocr_band_to_lowercase(&png_a2, projsearch_sidebar_band(), &band_a2, SMOKE);
     assert!(
@@ -1685,7 +1685,7 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
         band_a2.display()
     );
 
-    // Assertion 4 (discriminator): the Ex command brought the Files page back.
+    // Assertion 4: the Ex command brought the Files page back.
     assert_png_present(SMOKE, &png_b);
     let text_b = ocr_band_to_lowercase(&png_b, projsearch_sidebar_band(), &band_b, SMOKE);
     assert!(
@@ -2025,7 +2025,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
     // --- Assertion 2 (precondition): grim produced an image -------------------
     assert_png_present(SMOKE, &out_png);
 
-    // Assertion 3 (discriminator): the focused window's Neovim is in the target. No pixel says so.
+    // Assertion 3: the focused window's Neovim is in the target. No pixel says so.
     let got_cwd = read_trimmed(&readback, SMOKE);
     let got_canon = std::fs::canonicalize(&got_cwd).unwrap_or_else(|e| {
         panic!(
@@ -2049,7 +2049,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
         out_png.display()
     );
 
-    // Assertion 4 (discriminator): only a palette activation writes this store, so a hit means an Open
+    // Assertion 4: only a palette activation writes this store, so a hit means an Open
     // Recent row ran with core's key shape.
     let want_key = format!("open_recent:{}", target_canon.display());
     let recent = CommandMru::open(&smoke_state).recent();
@@ -2065,7 +2065,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
         smoke_state.join(STATE_DB_NAME).display()
     );
 
-    // Assertion 5 (discriminator): the new window's sidebar is rooted at the target. `ortango.md` is
+    // Assertion 5: the new window's sidebar is rooted at the target. `ortango.md` is
     // outside the launch cwd, and the guard asserts the `~/orzulu` title cannot satisfy it.
     let ocr_text = ocr_to_lowercase(&out_png);
     assert!(
@@ -2082,7 +2082,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
         out_png.display()
     );
 
-    // Assertion 6 (discriminator): Open Folder records the folder; the seed put the launch cwd first.
+    // Assertion 6: Open Folder records the folder; the seed put the launch cwd first.
     let folders = RecentDirs::open(&smoke_state).recent();
     assert_eq!(
         folders.first(),
@@ -2094,7 +2094,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
         target_canon.display()
     );
 
-    // Assertion 7 (discriminator): a second window, and the launch window's tab untouched.
+    // Assertion 7: a second window, and the launch window's tab untouched.
     let saved = frozen_window_state(&frozen, SMOKE, "the save at the quit");
     let mut dirs: Vec<Vec<String>> = saved
         .windows
@@ -2554,7 +2554,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
 
     let ocr_text = ocr_to_lowercase(&out_png);
 
-    // Assertion 4 (discriminator): the window re-rooted on Neovim's cwd and the root auto-expanded.
+    // Assertion 4: the window re-rooted on Neovim's cwd and the root auto-expanded.
     // See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-assertions
     assert!(
         ocr_text.contains(CD_OCR_ROOTED),
@@ -2604,7 +2604,7 @@ fn typed_cd_reroots_the_sidebar_under_cage() {
         out_png.display()
     );
 
-    // Assertion 6 (discriminator): the synthetic root node, its only source with the title `~`.
+    // Assertion 6: the synthetic root node, its only source with the title `~`.
     // See notes/crates/wolf-gnome/tests/smoke_headless/sidebar.rs.md#typed-cd-assertions
     assert!(
         ocr_text.contains(CD_OCR_ROOT_NODE),

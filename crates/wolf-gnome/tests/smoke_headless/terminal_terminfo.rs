@@ -239,7 +239,7 @@ fn terminal_pane_shell_gets_wolfs_terminfo_under_cage() {
     );
     let readback = files.read(SMOKE);
 
-    // --- Assertion 2 (discriminator): the terminal type -----------------------
+    // --- Assertion 2: the terminal type ---------------------------------------
     assert_eq!(
         readback.term, GHOSTTY_TERM,
         "{SMOKE}: the pane's shell sees TERM={:?}. xterm-256color means the app did not pass \
@@ -249,7 +249,7 @@ fn terminal_pane_shell_gets_wolfs_terminfo_under_cage() {
         readback.term
     );
 
-    // --- Assertion 3 (discriminator): Wolf's own TERMINFO ---------------------
+    // --- Assertion 3: Wolf's own TERMINFO -------------------------------------
     assert_eq!(
         readback.terminfo, terminfo_dir,
         "{SMOKE}: the pane's shell sees TERMINFO={:?}, not the {TERMINFO_DIR_ENV} the app was \

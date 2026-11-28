@@ -2008,7 +2008,7 @@ fn pane_status_bar_shows_each_panes_filename_under_cage() {
         out_png.display()
     );
 
-    // Assertion 5 (discriminator): only the left pane's own strip can draw `statusalfa.md`.
+    // Assertion 5: only the left pane's own strip can draw `statusalfa.md`.
     // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-assertions
     assert!(
         ocr_text.contains(STATUS_OCR_A),
@@ -2043,7 +2043,7 @@ fn pane_status_bar_shows_each_panes_filename_under_cage() {
         out_png.display()
     );
 
-    // Assertion 7 (discriminator): the only exact reading of `EDITOR_PADDING_PX` and the strip height.
+    // Assertion 7: the only exact reading of `EDITOR_PADDING_PX` and the strip height.
     // See notes/crates/wolf-gnome/tests/smoke_headless/panes.rs.md#per-pane-statusbar-assertions
     assert_eq!(
         got_winheight, STATUS_EXPECTED_WINHEIGHT,
@@ -2596,7 +2596,7 @@ fn native_tabs_open_switch_and_close_under_cage() {
     );
     let leg_c_cwd = leg_c_lines.next().unwrap_or_default().trim().to_string();
 
-    // Assertion 5 (discriminator): compared on the last component, since /tmp may resolve
+    // Assertion 5: compared on the last component, since /tmp may resolve
     // through a symlink.
     let got_tail = leg_c_cwd.rsplit('/').next().unwrap_or_default();
     assert_ne!(
@@ -2607,7 +2607,7 @@ fn native_tabs_open_switch_and_close_under_cage() {
          scenario exits 23 on this, so reaching the assertion means the readback shape changed."
     );
 
-    // Assertion 6 (discriminator): a strict inequality, no constant. Measured provenance only: H1 = 11
+    // Assertion 6: a strict inequality, no constant. Measured provenance only: H1 = 11
     // rows at one tab, H2 = 10 at two, 1280x720 at SMOKE_FONT_PT.
     assert!(
         winheight_two < winheight_one,
@@ -2621,7 +2621,7 @@ fn native_tabs_open_switch_and_close_under_cage() {
          assertion means the readback shape changed."
     );
 
-    // Assertion 7 (discriminator): capture C stays green when keys go to the wrong core, so only this
+    // Assertion 7: capture C stays green when keys go to the wrong core, so only this
     // readback makes the claim. See the doc comment.
     let buf_after_click = read_readback(&read_e, SMOKE).trim().to_string();
     assert_eq!(
@@ -2634,7 +2634,7 @@ fn native_tabs_open_switch_and_close_under_cage() {
          means the readback shape changed."
     );
 
-    // Assertion 10 (corroboration): the one Neovim left is tab 2's.
+    // Assertion 10: the one Neovim left is tab 2's.
     let buf_after_close = read_readback(&read_f, SMOKE).trim().to_string();
     assert_eq!(
         buf_after_close, TABS_SECOND_NAME,
@@ -2973,7 +2973,7 @@ fn a_file_saved_in_one_tab_reloads_in_another_on_switch_under_cage() {
          whatever the focus trigger did."
     );
 
-    // Assertion 5 (discriminator): the reload.
+    // Assertion 5: the reload.
     assert_eq!(
         line_one, RELOAD_HEADING_AFTER,
         "{SMOKE}: tab 1's line 1 is {line_one:?}, not {RELOAD_HEADING_AFTER:?}, which tab 2's \

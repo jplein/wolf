@@ -1798,7 +1798,7 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
 
     let ocr_after = ocr_to_lowercase(&out_png);
 
-    // --- Assertion 5 (discriminator): the stall was detected and SHOWN --------
+    // --- Assertion 5: the stall was detected and SHOWN ------------------------
     assert!(
         ocr_after.contains(STALL_OCR_PRESENT),
         "{SMOKE}: after the wedge and the chord, OCR did not contain {STALL_OCR_PRESENT:?} — the \
@@ -1817,7 +1817,7 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
         out_png.display()
     );
 
-    // Assertion 6 (discriminator): `liveness_ui` sets `paint: false`, so the frozen frame stays behind,
+    // Assertion 6: `liveness_ui` sets `paint: false`, so the frozen frame stays behind,
     // and only an opaque full-bleed overlay hides the heading.
     assert!(
         !ocr_after.contains(STALL_OCR_ABSENT),

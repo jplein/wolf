@@ -278,7 +278,7 @@ One cross-cutting choice worth stating here: the C and link toolchain uses the h
 
 Both platforms build libghostty-vt from its release tarball with a pinned Zig and link it statically ([Building libghostty-vt](terminal-panes.md#building-libghostty-vt)).
 
-The `.app` bundles its own pinned Neovim, the captive `init.lua`, the vendored plugin and colorscheme trees, and both font families, so a packaged app runs with no shell environment. The inventory and what consumes each item is in [`crates/wolf-macos/README.md`](../crates/wolf-macos/README.md).
+The `.app` bundles its own pinned Neovim, the captive `init.lua`, the vendored plugin and colorscheme trees, and its fonts, so a packaged app runs with no shell environment. The inventory and what consumes each item is in [`crates/wolf-macos/README.md`](../crates/wolf-macos/README.md).
 
 ## Deferred and open
 

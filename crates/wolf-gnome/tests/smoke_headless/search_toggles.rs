@@ -657,7 +657,7 @@ fn assert_band_changed(
 /// fixtures are `.txt` and the panel opens Markdown-only; the query runs; `Aa` is clicked on and
 /// Enter pressed on the unchanged query. Placement comes from four diffs of the sidebar band: the
 /// field's (captures 0 and 1), `Aa`'s (1 and 2), `All`'s (1 and 3, `Aa` drawn alike in both) and
-/// the status line and rows' (3 and 4, both toggles drawn alike in both).
+/// the status line and rows' (3 and 4, every toggle drawn alike in both).
 ///
 /// ## What each capture reads
 ///

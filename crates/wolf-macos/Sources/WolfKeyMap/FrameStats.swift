@@ -70,7 +70,7 @@ public enum FrameStatsBucket: Int, CaseIterable {
   /// Just `let cells = frame.cells()` — a second full deep clone of the cell
   /// vector, in isolation.
   case paneCellsVec = 10
-  /// Just the `for row` / `for col` double loop inside `paintCells`: per cell,
+  /// Just the cell painting inside `paintCells`: per cell,
   /// the bg `CGColor` + fill, the text bridge, style resolution and `drawGlyph`.
   case paneGlyphLoop = 11
   /// The `drawCursor(...)` call expression in `paintGrid`, INCLUDING evaluation

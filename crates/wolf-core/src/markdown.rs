@@ -351,20 +351,18 @@ pub fn theme_css(theme: PreviewTheme) -> &'static str {
 
 /// How the rendered Markdown body's content area is sized horizontally.
 ///
-/// A per-render choice threaded into [`render_html`]. [`WidthMode::Full`] is the
-/// full-bleed behavior (the in-app front-end caps the content inside the page);
-/// [`WidthMode::Capped`] appends a `max-width` cap + horizontal centering to the
-/// CSS so the standalone document (the always-capped browser preview)
-/// caps its own content.
+/// A per-render choice threaded into [`render_html`]. The in-app preview renders
+/// [`WidthMode::Full`], and its front-end caps the content inside the page; the
+/// browser preview renders [`WidthMode::Capped`], whose document caps itself. The
+/// "Content width" contract is in
+/// `specs/architecture.md#output-preview-core--front-end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum WidthMode {
     /// Cap the content to [`CAPPED_WIDTH_CSS`] (`max-width: 45rem`, ≈ 90 proportional
     /// Inter characters) and center it horizontally. Used by the always-capped
     /// browser preview and static `.md` disk renders.
     Capped,
-    /// Full-bleed: no content `max-width` cap and no centering, so the caller's
-    /// frame (the in-app webview) does any capping. The default and historical
-    /// behavior.
+    /// Full-bleed: no content `max-width` cap and no centering. The default.
     #[default]
     Full,
 }
@@ -526,10 +524,8 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
 /// scheme and its DOM placement.
 ///
 /// `width_mode` selects the content-area sizing: [`WidthMode::Full`] appends no
-/// width CSS (full-bleed; the in-app front-end caps it inside the page), while
-/// [`WidthMode::Capped`] appends [`CAPPED_WIDTH_CSS`] AFTER the theme CSS so the
-/// standalone document (the always-capped browser preview) caps + centers its
-/// own content.
+/// width CSS, while [`WidthMode::Capped`] appends [`CAPPED_WIDTH_CSS`] after the
+/// theme CSS so it wins the cascade.
 #[must_use]
 pub fn render_html(source: &str, theme: PreviewTheme, width_mode: WidthMode) -> String {
     // An empty highlight slice makes every code block plain — the current
@@ -1636,9 +1632,8 @@ mod tests {
         assert!(html.contains(r#"id="wl-1-0""#));
     }
 
-    /// `WidthMode::Full` is the FULL-BLEED / current behavior: no content
-    /// `max-width` cap and no centering, so the in-app front-end, not this CSS, caps
-    /// the content inside the page. The body stays flush.
+    /// `WidthMode::Full` appends no content `max-width` cap and no centering, so the
+    /// body stays flush.
     #[test]
     fn render_html_full_is_flush() {
         let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Full);
@@ -2274,7 +2269,7 @@ mod tests {
         out
     }
 
-    /// U1: a single-line paragraph longer than two strides puts its `wl-1-100` and
+    /// A single-line paragraph longer than two strides puts its `wl-1-100` and
     /// `wl-1-200` anchors INSIDE the `<p>` (in source order), while `wl-1-0` keeps
     /// its block-top placement before the `<p>`. This is the whole point of the
     /// change: a cursor near the end of the line must resolve to a rect deep in the
@@ -2324,7 +2319,7 @@ mod tests {
         );
     }
 
-    /// U2: the split point SNAPS to the nearest word boundary (so no glyph-shaping
+    /// The split point SNAPS to the nearest word boundary (so no glyph-shaping
     /// pair is broken by the inline box), while the anchor's `id` / `data-line` /
     /// `data-col` stay at the EXACT `(L, C)`.
     ///
@@ -2368,7 +2363,7 @@ mod tests {
         );
     }
 
-    /// U3: with no word boundary anywhere in the snap window, the split happens at
+    /// With no word boundary anywhere in the snap window, the split happens at
     /// the EXACT byte offset. A 300-`a` paragraph therefore renders as three
     /// 100-character runs separated by the two interior anchors — asserted as an
     /// exact body, so nothing else may be inserted, duplicated or dropped.
@@ -2405,7 +2400,7 @@ mod tests {
         );
     }
 
-    /// U4: several markers inside ONE `Event::Text` all get placed — each exactly
+    /// Several markers inside ONE `Event::Text` all get placed — each exactly
     /// once, at strictly increasing positions, all within the paragraph. This is
     /// the split loop's guard against emitting a marker twice, dropping the tail of
     /// the queue, or letting two markers collapse onto the same point.
@@ -2445,7 +2440,7 @@ mod tests {
         }
     }
 
-    /// U5: column-ZERO markers are untouched by this change — a three-hard-line
+    /// Column-ZERO markers keep their block placement — a three-hard-line
     /// paragraph still collapses all three `wl-{L}-0` anchors to before the single
     /// `<p>`. The front-end's tier-4 sweep filters on `[data-col="0"]` and depends
     /// on exactly this.
@@ -2470,7 +2465,7 @@ mod tests {
         }
     }
 
-    /// U6: a PLAIN (unhighlighted) fenced code block still yields `Event::Text`, and
+    /// A PLAIN (unhighlighted) fenced code block still yields `Event::Text`, and
     /// inside a fence one `Text` event can span a whole line including its `\n` — so
     /// without the code-block exclusion an interior column marker would be "strictly
     /// inside" it and would corrupt the rendered code. Nothing may land in `<pre>`,
@@ -2507,7 +2502,7 @@ mod tests {
         );
     }
 
-    /// U7: the HIGHLIGHTED path is the other half of the code-block exclusion.
+    /// The HIGHLIGHTED path is the other half of the code-block exclusion.
     /// `CodeHighlighter` rewrites the block interior to a single `Event::InlineHtml`
     /// (never splittable) but passes `Start`/`End(CodeBlock)` through, so the
     /// exclusion depth still brackets the block.
@@ -2564,7 +2559,7 @@ mod tests {
         );
     }
 
-    /// U8: image alt text is a VERIFIED corruption hazard. `html.rs`'s `raw_text()`
+    /// Image alt text is a VERIFIED corruption hazard. `html.rs`'s `raw_text()`
     /// (used to build the `alt` attribute) DROPS `Event::Html` outright and escapes
     /// `Event::Text`/`InlineHtml` into the attribute — so a marker leaking into an
     /// image would either vanish (breaking its id's existence guarantee) or be
@@ -2601,7 +2596,7 @@ mod tests {
         );
     }
 
-    /// U9: a marker must never reach a table interior. A raw span between `<tbody>`
+    /// A marker must never reach a table interior. A raw span between `<tbody>`
     /// and `<tr>` is foster-parented out of the table by the HTML parser, so tables
     /// keep the pre-change behavior: every interior marker is flushed BEFORE the
     /// opening `<table>`.
@@ -2639,7 +2634,7 @@ mod tests {
         );
     }
 
-    /// U10: an HTML block yields only `Event::Html`, so there is nothing to split —
+    /// An HTML block yields only `Event::Html`, so there is nothing to split —
     /// but the exclusion also has to stop a deferred marker from being emitted
     /// BETWEEN two raw HTML lines, which would inject a span into the author's own
     /// markup.
@@ -2669,7 +2664,7 @@ mod tests {
         );
     }
 
-    /// U11: character column 100 falls inside a LINK DESTINATION, a source region
+    /// Character column 100 falls inside a LINK DESTINATION, a source region
     /// covered by no `Event::Text` at all. The marker must not be dropped and must
     /// not end up inside the `href` attribute; it lands at the next legal point
     /// inside the containing paragraph.
@@ -2711,7 +2706,7 @@ mod tests {
         );
     }
 
-    /// U12: an entity reference is a `SynthesizeText` item whose payload
+    /// An entity reference is a `SynthesizeText` item whose payload
     /// (`"&"`) is UNRELATED to its 5-byte source range (`"&amp;"`), so the exact
     /// `source[range] == payload` identity predicate must reject it and the marker
     /// must fall through to the next legal point rather than slicing the entity in
@@ -2745,7 +2740,7 @@ mod tests {
         );
     }
 
-    /// U13: a backslash escape closes the current text item and starts the next one
+    /// A backslash escape closes the current text item and starts the next one
     /// AFTER the backslash, so the backslash byte is covered by no event at all.
     /// A marker landing on that seam must not resurrect the escape (turning
     /// `\*stars\*` into `<em>stars</em>`) or split the escaped run.
@@ -2809,7 +2804,7 @@ mod tests {
         source
     }
 
-    /// U14: the strongest guard. Stripping every anchor span out of the rendered
+    /// The strongest guard. Stripping every anchor span out of the rendered
     /// body must reproduce a VANILLA `html::push_html` render byte for byte — i.e.
     /// inline anchoring changes DOM placement and nothing else: no text is
     /// duplicated, dropped, re-escaped, or moved.
@@ -2849,12 +2844,13 @@ mod tests {
     /// the grapheme.
     const SAME_LENGTH_ENTITY_RENDERED: &str = "\u{224D}\u{20D2}";
 
-    /// G2: the identity predicate must be an EXACT byte compare of
+    /// The identity predicate must be an EXACT byte compare of
     /// `source[range]` against the payload, not the `range.len() == text.len()`
     /// heuristic.
     ///
-    /// `&amp;` (U12) cannot tell the two apart: 5 source bytes → 1 payload byte
-    /// fails a length check just as it fails a byte check. `&nvap;` can — its
+    /// `&amp;` (`entity_reference_is_not_split`) cannot tell the two apart: 5
+    /// source bytes → 1 payload byte fails a length check just as it fails a byte
+    /// check. `&nvap;` can — its
     /// source and payload are both 6 bytes, so ONLY the byte compare rejects it.
     ///
     /// The consequence of getting this wrong is concrete, not theoretical.
@@ -2917,7 +2913,7 @@ mod tests {
     /// fixture is out of reach of a split point in the middle.
     const MULTIBYTE_RUN_CHARS: usize = 40;
 
-    /// G3: [`snap_split_point`]'s contract, pinned directly rather than inferred
+    /// [`snap_split_point`]'s contract, pinned directly rather than inferred
     /// from a rendered document.
     ///
     /// Its documented postcondition is
@@ -3038,7 +3034,7 @@ mod tests {
         }
     }
 
-    /// G4: a split lands INSIDE an inline element. Both the module docs and
+    /// A split lands INSIDE an inline element. Both the module docs and
     /// `src/README.md` state that an interior anchor is placed within the rendered
     /// inline flow — including inside `<em>` / `<strong>` / `<a>` text — and
     /// nothing else in the suite pins it.

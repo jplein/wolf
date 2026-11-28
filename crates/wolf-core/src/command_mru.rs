@@ -77,9 +77,9 @@ impl CommandMru {
     /// Records `key` as the most-recently-used command (fire-and-forget).
     ///
     /// `key` is stored as-given (an opaque palette key: a registry `id`, or a
-    /// dynamic `switch_window:<cwd>` / `open_recent:<path>` key). One transaction
-    /// moves-or-adds the row to the top (a monotonic `MAX(seq)+1` stamp with an
-    /// upsert) and prunes any rows beyond [`COMMAND_MRU_LIMIT`]. Errors are
+    /// dynamic `switch_window:<cwd>` / `open_recent:<path>` key). Three autocommit
+    /// statements read a monotonic `MAX(seq)+1` stamp, upsert the row with it to
+    /// the top, and prune any rows beyond [`COMMAND_MRU_LIMIT`]. Errors are
     /// swallowed (self-healing on corruption); a palette activation is never
     /// blocked by a cache hiccup.
     pub fn record(&self, key: &str) {

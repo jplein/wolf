@@ -14,10 +14,10 @@
 use wolf_core::{LIBRARY_LICENSES, LIBRARY_LICENSE_NOTICES};
 use wolf_ffi::wolf_ffi_library_license_notices;
 
-/// The bridge returns the core constant byte for byte. A mismatch is reported as both
+/// The bridge function returns the core constant byte for byte. A mismatch is reported as both
 /// lengths and the first differing byte offset, not as two dumps of several kilobytes.
 #[test]
-fn the_notices_cross_the_bridge_byte_for_byte() {
+fn the_notices_are_returned_byte_for_byte() {
     assert!(
         !LIBRARY_LICENSE_NOTICES.is_empty(),
         "wolf_core::LIBRARY_LICENSE_NOTICES is empty, so a bridge returning nothing would equal \

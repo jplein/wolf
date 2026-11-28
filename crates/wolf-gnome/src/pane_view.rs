@@ -82,7 +82,7 @@
 //! `grab_focus` on them. GTK keyboard focus stays on the persistent
 //! [`PaneInner::cmdline_area`], which is the focus-return target
 //! [`PaneHandle::cmdline_widget`] already documents for the picker and the tree.
-//! See `crates/wolf-gnome/src/README.md` for the defect this prevents.
+//! See `notes/wolf-gnome/window-structure.md` for the defect this prevents.
 //!
 //! That invariant is more than a structural argument: it is executed end to
 //! end by the cage smoke `click_then_close_keeps_keyboard_input_alive_under_cage`
@@ -2188,7 +2188,7 @@ impl PaneInner {
     ///
     /// The area is deliberately NOT `focusable`: it is destroyed whenever its Neovim
     /// window closes, and a destroyed focus widget leaves the toplevel with none —
-    /// see this module's "Focus" section and `crates/wolf-gnome/src/README.md`.
+    /// see this module's "Focus" section and `notes/wolf-gnome/window-structure.md`.
     fn make_pane_area(self: &Rc<Self>, pane_id: PaneId) -> gtk::DrawingArea {
         let area = gtk::DrawingArea::builder()
             .hexpand(true)
@@ -2521,7 +2521,7 @@ impl PaneInner {
     /// `wolf-gnome` chord controller). Focusing the strip instead is the same
     /// focus-return contract [`PaneHandle::cmdline_widget`] already gives the picker
     /// and the file tree, and it still pulls focus out of the sidebar list on a
-    /// click. See `crates/wolf-gnome/src/README.md`.
+    /// click. See `notes/wolf-gnome/window-structure.md`.
     fn on_pane_clicked(&self, pane_id: PaneId) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         if let Some(win) = win {
@@ -2552,7 +2552,7 @@ impl PaneInner {
     /// `focusable(true)` prevents structurally. Hence the guard below: if focus is
     /// anywhere inside `pane_area` when the teardown starts, it is parked on the
     /// persistent `cmdline_area` afterwards. See this module's "Focus" section and
-    /// `crates/wolf-gnome/src/README.md`.
+    /// `notes/wolf-gnome/window-structure.md`.
     fn rebuild_pane_area(&self) {
         // Must be sampled BEFORE anything is unparented: once the focus widget is
         // gone the root reports no focus at all and there is nothing left to test.

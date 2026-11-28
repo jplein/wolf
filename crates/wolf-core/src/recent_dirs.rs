@@ -73,9 +73,9 @@ impl RecentDirs {
     /// Records `path` as the most-recently-used directory (fire-and-forget).
     ///
     /// `path` is stored as-given via `to_string_lossy` (its callers canonicalize
-    /// it, so it is NOT re-canonicalized here). One
-    /// transaction moves-or-adds the row to the top (a monotonic `MAX(seq)+1`
-    /// stamp with an upsert) and prunes any rows beyond [`RECENT_DIRS_LIMIT`].
+    /// it, so it is NOT re-canonicalized here). Three autocommit statements read
+    /// a monotonic `MAX(seq)+1` stamp, upsert the row with it to the top, and
+    /// prune any rows beyond [`RECENT_DIRS_LIMIT`].
     /// Errors are swallowed (self-healing on corruption); a directory change is
     /// never blocked by a cache hiccup.
     pub fn record(&self, path: &Path) {

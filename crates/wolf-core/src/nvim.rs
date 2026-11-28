@@ -449,8 +449,7 @@ impl NvimProcess {
         &self,
         source_bufnr: i64,
     ) -> impl std::future::Future<Output = Result<String, NvimError>> + Send + 'static {
-        // In-app preview: full-bleed render (WidthMode::Full) — the in-app front-end caps the
-        // content inside the page to the ~90-char width when the source is not full-width.
+        // The in-app render is full width; `crate::markdown::WidthMode`'s doc says who caps it.
         let nvim = self.nvim.clone();
         async move { render_source_html(&nvim, source_bufnr, crate::markdown::WidthMode::Full).await }
     }
