@@ -119,15 +119,12 @@ Note that the nearby `swift_format_srcs` glob feeds lint and format only, not te
 
 **Covers**
 
-- `DrawerLayout`: the pinned `defaultWeight`, the no-drawer case (editor fills the pane area, `drawerRect` is `nil`), the drawer as a full-width strip sitting directly below the editor, and the invariant that `editorHeight + drawerHeight` tile the pane area exactly.
-- The `minPaneHeight` floor on both sides, the cap at the pane area when the floor exceeds it, and the collapse to `(0, 0)` on a non-finite weight, floor or pane-area height or a non-positive pane area.
-- `draggedWeight`: the share below the pointer, held at the drawer's and the editor's minimum, `nil` in an area too short for both and on a non-finite input. A dragged share scales with a pane-area resize, and a shorter area clamps it at the editor's floor.
-- `restoredWeight`: a share strictly inside `(0, 1)` is kept, and a non-finite, zero, one or out-of-range share gives `defaultWeight`.
+- `DrawerLayout`: the pinned `defaultWeight`, the split with and without a drawer tiling the pane area, the `minPaneHeight` floor and its cap, and the collapse to `(0, 0)` on a non-finite or non-positive input.
+- `draggedWeight`, including a dragged share across a pane-area resize, and `restoredWeight`.
 
 **Gotchas**
 
-- Two pane-area heights are fixed deliberately — one divisible by three, one not — because the only thing distinguishing them is the rounding in `drawerHeight`. A new case should state which side it exercises.
-- The floor and the non-finite collapse are separate tests because they fail differently: a dropped finite check shows NaN or infinite heights, while a NaN floor is silently dropped by `max`.
+- A new case should state which of the two fixed pane-area heights, divisible by three or not, it exercises.
 
 #### `EditorInsetTests.swift`
 
@@ -173,23 +170,19 @@ Note that the nearby `swift_format_srcs` glob feeds lint and format only, not te
 
 #### `KeyMapTests.swift`
 
-**Covers** — `WolfKeyMap.translate(...)` driven by the scalar fields an `NSView.keyDown(_:)` pulls off an `NSEvent`. Pins the Shift contract (a `Char` carries the already-shifted glyph with `shift == false`; only named keys keep a true `shift`), that ctrl / alt / meta combos take the lowercased glyph from `charactersIgnoringModifiers`, and that bare modifiers and unmodified control characters yield nil.
+**Covers** — `WolfKeyMap.translate(...)` driven by the scalar fields an `NSView.keyDown(with:)` pulls off an `NSEvent`. Pins the Shift contract (a `Char` carries the already-shifted glyph with `shift == false`; only named keys keep a true `shift`), that ctrl / alt / meta combos take the lowercased glyph from `charactersIgnoringModifiers`, and that bare modifiers and unmodified control characters yield nil.
 
 **Gotchas** — the `Kind` discriminants and `kVK_*` codes are local copies that must stay in lockstep with the Rust `FfiKeyEvent` and `wolf-core/src/input.rs`; note that Backspace is `kVK_Delete` and forward-delete is `kVK_ForwardDelete`, which are easy to transpose. `assertKey` compares field by field because the generated `FfiKeyEvent` is not `Equatable`.
 
 #### `LivenessSeamTests.swift`
 
-**Covers** — `LivenessSeam.decision(liveness:autoRestartAttempts:)`: the whole decision table at zero and one attempts; the cap, which refuses a second automatic attempt and switches the overlay to `crashed(retrying: false)`; the drain in every liveness state; that only a dead core with its attempt unspent auto-restarts; that only an alive core renders or persists, whatever the count; and that `NvimLiveness`'s raw values match `wolf-ffi`'s `mod liveness`. Also `LivenessSeam.restoreSteps(for:launchCwd:)`: a tab whose cwd moved from its launch directory is re-rooted there first, one still at it or with an empty cwd is not, and the active file opens last, once, even when the captured files lack it.
-
-It also covers `terminalRestore(splits:drawerOpen:live:)`: live splits once, ascending, dead ones skipped, then `.drawer` last and only when it was open.
+**Covers** — `LivenessSeam.decision(liveness:autoRestartAttempts:)`'s whole table, its cap, the drain in every state, and `NvimLiveness`'s raw values against `wolf-ffi`'s `mod liveness`; `restoreSteps(for:launchCwd:)`'s re-root and its active file opening last; and `terminalRestore(splits:drawerOpen:live:)`'s order.
 
 **Gotchas** — the cases list the liveness states by hand, so a new `NvimLiveness` case must be added here deliberately. The overlay painting ahead of the automatic respawn is not observable headlessly, and is manual-smoke; [`TabCoreTests`](../WolfMacOSTests/README.md#tabcoretestsswift) drives the rest of `TabCore.onWake` and the respawn's reopen against a real Neovim.
 
 #### `OpenFolderSeamTests.swift`
 
-**Covers** — `OpenFolderSeam.step`: a tab on the directory focused by id, in a background tab of a back window and with no current tab; of two windows whose selected tab is on it, the frontmost by stacking; of two background tabs on it, the more recent. With none on it, an empty current tab fills, and a current tab with a directory, or no current tab, opens a new window. `canonicalDirectory` resolving a symlink, keeping `/private/tmp`, and returning a missing path as given. `fillFrame` applying an on-screen stored frame to a lone tab only. `liveDirectory` answering the launch directory for a folder tab with no reported cwd, the reported cwd once there is one, and `""` without a folder.
-
-`sidebarVisible` taking the captured value with no stored one, a stored value winning over a captured one, and showing with neither.
+**Covers** — `OpenFolderSeam.step`'s focus, fill and new-window outcomes, ties broken by stacking and then recency; `canonicalDirectory`, keeping `/private/tmp`; `fillFrame`; `liveDirectory`; and `sidebarVisible`'s stored, captured and default values.
 
 **Gotchas** — the live windows are passed out of stacking order, and tab ids never equal a tab index, so only the stacking puts the answer right and an index answer names no tab. The lookup runs through wolf-ffi's builder scratch, never the store, so the file needs no `StateDirFence`. Capturing the origin's sidebar in `makeNewTab(from:)`, carrying it through a fill and applying it in `build()` are manual-smoke.
 
@@ -253,11 +246,7 @@ It also covers `terminalRestore(splits:drawerOpen:live:)`: live splits once, asc
 
 **Covers**
 
-The macOS-only weight layer on top of `PaneTree`'s ported topology: `setPairFraction(path:boundary:leftFraction:)` (moves weight between only the two adjacent children, clamps at both extremes so neither pane collapses, leaves a perpendicular nesting alone, no-ops on an invalid path or boundary) and `dividers(width:height:)` (one entry per interior boundary, with orientation, `lineRect`, `pairStart` / `pairSpan`, `before` / `after` and `fraction`).
-
-A divider-span property runs over six tree configurations, flat and nested, each at two bounds, one of them non-integral: each divider's `pairSpan` is the summed extent `paneRects` gives its two children, its `pairStart` is the first child's start, and two children of equal weight get equal extents. Each shape first asserts its divider count, so a loop over no dividers cannot pass.
-
-It also pins the two policies that pull in opposite directions: a same-orientation split re-equalizes the whole row, while a remove renormalizes survivors proportionally so dragged relative sizes survive.
+The macOS-only weight layer on `PaneTree`'s ported topology: `setPairFraction(path:boundary:leftFraction:)` and `dividers(width:height:)`, and the opposite policies of a split, which re-equalizes the row, and a remove, which renormalizes proportionally. A divider-span property checks `pairStart` / `pairSpan` against `paneRects` over flat and nested shapes, one bound non-integral, each first asserting its divider count so a loop over no dividers cannot pass.
 
 **Gotchas**
 
@@ -267,9 +256,7 @@ It also pins the two policies that pull in opposite directions: a same-orientati
 
 #### `PaneZoomTests.swift`
 
-**Covers** — every `PaneZoom` rule, one decision per test: a toggle zooming the active pane, the drawer included, and unzooming when zoomed; a lone pane staying unzoomed; a split, a drawer open and a file opened from outside Wolf unzooming; only the zoomed pane's close unzooming; the frozen dividers and drawer edge; Toggle Terminal unzooming unless the drawer is zoomed, with the drawer closed, open and hidden, or zoomed; the other-pane target; a focus move to another pane unzooming, and one with no target keeping the zoom; a restore zooming only a restored pane with something to hide; and `visibleRects` over two pane areas, unzoomed, and with a zoomed id that is gone.
-
-The focus cases compose `focusOrigin`, `DrawerFocusSeam.focusTarget` and `.focusMove` as the container does, over a plus-shaped tree above a drawer: a target in each direction, the down-into-drawer and drawer-up bridges, and moves with no target from an edge pane and from the drawer.
+**Covers** — every `PaneZoom` rule, one decision per test, `visibleRects` included. The focus cases compose `focusOrigin`, `DrawerFocusSeam.focusTarget` and `.focusMove` as the container does, over a plus-shaped tree above a drawer: a target in each direction, the down-into-drawer and drawer-up bridges, and moves with no target from an edge pane and from the drawer.
 
 **Gotchas** — `visibleRects` results are compared as their id and rect arrays apart, since a tuple is not `Equatable`. The container's glue is [`ZoomPaneTests.swift`](../WolfMacOSTests/README.md#zoompanetestsswift)'s.
 
@@ -410,13 +397,9 @@ The `PreviewSeam` reload gate plus the click-to-focus surface. `winsNeedingReloa
 
 #### `SessionSeamTests.swift`
 
-**Covers** — the [`SessionSeam`](../../Sources/WolfKeyMap/Persistence/README.md#sessionseamswift) write-side decisions: the three close answers; `terminate`'s order; that a walk with no live view or no window commits nothing; `gatherTab` resolving file, preview, terminal and unnamed leaves with their weights, a lone terminal pane persisting, an empty-state lone pane persisting no layout, the zoom of a leaf or of the drawer, the focus, drawer, views and sidebar, only the sidebar for an empty-state view, and refusal on an unreported or missing leaf or a folder view's empty cwd; `contribution` keeping or replacing the cache, never gathering behind a shut gate; both `mayGather` gates; and `orphanedSlots` in saved order.
+**Covers** — the [`SessionSeam`](../../Sources/WolfKeyMap/Persistence/README.md#sessionseamswift) write-side decisions, a rule to a test: the close answers and `terminate`'s order; `gatherTab` over every leaf kind, the zoom, focus, drawer, views and sidebar, and its refusals; `contribution` and its cache behind both `mayGather` gates; `orphanedSlots`; `windowState`'s stacking order, its fallback tab and its orphan merge; and `CloseBurst` across a turn.
 
-Of `windowState`: live windows in stacking order, each keeping its contributing tabs with their recency, an active tab that contributes nothing falling back to the most recently focused one, a window with none dropped, and a non-minimized orphan ahead of a minimized live window.
-
-Of `CloseBurst`: a tab group closed in one turn keeps the tree read once, at its first close, a tab closed alone stays dropped once its burst's end has run, and a terminating close reads, commits and schedules nothing.
-
-**Gotchas** — the seed and live fixtures differ in every field, so a surviving cache cannot pass on a live tab by coincidence. The burst tests run each end closure only when a test says the turn is over. The `WolfMacOS` glue that feeds these decisions — `TabCore.onWake`, `teardown`, `AppDelegate.closeBurst`, the live filter in `gatherTree` and `leafContents()` — is compile-verified and manual-smoke.
+**Gotchas** — the `WolfMacOS` glue that feeds these decisions — `TabCore.onWake`, `teardown`, `AppDelegate.closeBurst`, the live filter in `gatherTree` and `leafContents()` — is compile-verified and manual-smoke.
 
 #### `ShortcutSeamTests.swift`
 
@@ -518,8 +501,4 @@ Of `CloseBurst`: a tab group closed in one turn keeps the tree read once, at its
 
 #### `WindowStateRoundTripTests.swift`
 
-**Covers**: the macOS save and restore of [application-state.md](../../../../specs/application-state.md) §4 and §5 over a real `wolf.sqlite`, through `SessionSeam.windowState`, `WindowStateCodec` and the bridge, with no window or Neovim. A quit is the terminate path's calls, and a relaunch the launch's pure steps followed by another quit. Two windows with several tabs come back in stacking order with their frames, active tabs and zoom, an empty tab without its layout; a minimized window comes back minimized and behind; and the project states of a directory open in two windows follow §4's rule, rule 2 by recency rather than tab order.
-
-Every per-tab extra survives a quit and a relaunch: a focus on a pane or the drawer, a sidebar's mode, query and toggles, an open drawer's share and zoom, an edit pane's cursor and top line, and a preview's scroll; an empty tab keeps only its sidebar.
-
-**Gotchas**: a private once-per-process fence points `WOLF_STATE_DIR` at a fresh directory before the process-wide store first opens, so every test calls it first, and a new test that touches the store belongs in this file. The store's rows outlive a test, so each test names its directories with a fresh `UUID()`. Every live window list is passed out of stacking order, so only the stacking can put it right.
+**Covers**: the macOS save and restore of [application-state.md](../../../../specs/application-state.md) §4 and §5 over a real `wolf.sqlite`, with no window or Neovim, as the type's doc comment describes: windows and tabs in stacking order with their frames, active tabs and zoom; a minimized window; the project states of a directory open in two windows, rule 2 by recency; and every per-tab extra across a quit and a relaunch.

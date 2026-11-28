@@ -41,9 +41,7 @@ Purpose: Pure line-height and baseline math for the grid cell, split out of `Cel
 
 **Public API**
 
-- `cellHeight(fontSize:lineHeightPercent:ascent:descent:leading:)` — for a positive, finite `lineHeightPercent` the height is driven purely by the font size and deliberately ignores the passed-in font metrics. Ascent/descent/leading matter only for the fallback to the font's natural line height, taken when the percentage is non-positive or non-finite. A non-positive or non-finite result is floored at `minCellHeight`.
-- `minCellHeight` — the one-point floor under every `cellHeight` result.
-- `baseline(cellHeight:ascent:descent:)` — offset measured from the top of the cell, splitting the slack evenly above and below the glyph box so glyphs stay vertically centered in a taller cell.
+- `cellHeight(fontSize:lineHeightPercent:ascent:descent:leading:)`, `minCellHeight` and `baseline(cellHeight:ascent:descent:)` — each with its formula on its doc comment. The font metrics matter only for a non-positive or non-finite percentage.
 
 **Decisions**
 
@@ -170,9 +168,7 @@ Purpose: Resolves the pane a `<C-w>` focus move reaches across the tree and the 
 
 **Public API**
 
-- `focusTarget(from:dir:tree:drawer:lastEditorPane:width:editorHeight:) -> PaneId?` — the move's target, or `nil` when it has none. From the drawer only `.up` resolves, to `drawerUpTarget`; from a tree pane it is `PaneTree.neighbor`, else the open drawer for `.down`. `editorHeight` must be the drawer-reduced height the view lays its tree out in, so the neighbour matches what the user sees.
-- `bottomMostLeaf(_:)` — greatest `y + h` under a top-left origin, so the leaf lowest on screen. Ties break to the smallest `x`, then the smallest `PaneId`.
-- `drawerUpTarget(lastEditorPane:leaves:rects:)` — the most-recently-used editor pane when it is still a live leaf, otherwise `bottomMostLeaf`, which is the pane adjacent to the drawer.
+- `focusTarget(from:dir:tree:drawer:lastEditorPane:width:editorHeight:) -> PaneId?`, `bottomMostLeaf(_:)` and `drawerUpTarget(lastEditorPane:leaves:rects:)` — each with its rules on its doc comment. `editorHeight` is the drawer-reduced height.
 
 **Decisions**
 
@@ -188,18 +184,13 @@ Purpose: Pure geometry for the terminal drawer, the full-width strip below the e
 
 **Public API**
 
-- `init(paneAreaHeight:hasDrawer:weight:minPaneHeight:)` — sets `editorHeight` and `drawerHeight`; with no drawer the editor takes it all.
-- `draggedWeight(pointerY:paneAreaHeight:minPaneHeight:) -> Double?` — a top-edge drag as a share; `nil` keeps the current one.
-- `drawerRect(width:) -> Rect?` — the bottom strip, `nil` without a drawer.
-- `restoredWeight(_:) -> Double` — a saved share when finite and strictly inside `(0, 1)`, else `defaultWeight`.
+- `init(paneAreaHeight:hasDrawer:weight:minPaneHeight:)`, `draggedWeight(pointerY:paneAreaHeight:minPaneHeight:) -> Double?`, `drawerRect(width:) -> Rect?` and `restoredWeight(_:) -> Double` — each with its rules on its doc comment.
 
 **Decisions**
 
 - The drawer stays outside `PaneTree` for wolf-gnome parity, hence a seam of its own.
-- `defaultWeight` is the opening share, matching `_G.wolf_toggle_terminal`'s `botright` split. Each pane's `ResizeGrid` reconciles a dragged share with it, as for a tree divider.
-- One floor holds both sides: a third of a short window is a focusable strip showing no text. A too-short area caps the drawer's floor at the area, with no `ClosedRange`: no negative editor, no trap.
-- Where both do not fit, `draggedWeight` gives `nil`, not `DividerDragSeam`'s midpoint, so the share stays.
-- A non-finite input or a non-positive `paneAreaHeight` zeroes both heights before the `hasDrawer` branch, as [`drawer.rs`](../../../wolf-gnome/src/README.md#drawerrs) does. The checks are explicit: Swift's `min` and `max` keep or drop a NaN by argument order.
+- Each pane's `ResizeGrid` reconciles a dragged share with `defaultWeight`, as for a tree divider.
+- One floor holds both sides, because a third of a short window is a focusable strip showing no text. The too-short cap uses no `ClosedRange`, which would trap.
 
 **Gotchas**
 
@@ -208,22 +199,20 @@ Purpose: Pure geometry for the terminal drawer, the full-width strip below the e
 
 #### `EditorInset.swift`
 
-Purpose: Pure arithmetic for the per-pane text-grid inset. Given one pane's size and its statusbar-strip height, it produces the pane-local rectangle the grid paints into, plus the horizontal inset the statusbar and cmdline text share so they left-align with grid text.
+Purpose: Pure arithmetic for the per-pane text-grid inset: the pane-local rectangle the grid paints into, and the horizontal inset the statusbar and cmdline text share.
 
 **Public API**
 
-- `padding` — the uniform inset and the single source of truth for it: `PaneContainerView` insets every pane by it, and `MainWindow` grows its initial content size by twice it in each dimension so the initial grid is exactly cols × rows.
+- `padding` — the uniform inset. `MainWindow` grows its initial content size by twice it in each dimension, so the initial grid is exactly cols × rows.
 - `init(paneWidth:paneHeight:statusbarHeight:padding:)` — derives `gridRect` and `textLeftInset`.
 
 **Decisions**
 
-- Only `gridRect.w` and `.h` clamp to a non-negative floor, so a pane narrower or shorter than the insets never yields negative grid dimensions. The `x` / `y` origins are fixed offsets and deliberately are not clamped.
-- A non-finite input collapses `gridRect` and `textLeftInset` to zero, as [`editor_inset.rs`](../../../wolf-gnome/src/README.md#editor_insetrs) does, because a non-finite value reaching `PaneGeometry` traps an `Int` conversion: a size at init, an origin in `cellAt`.
+- A non-finite input collapses to zero because a non-finite value reaching `PaneGeometry` traps an `Int` conversion: a size at init, an origin in `cellAt`.
 - `Double` and the `Rect` from `PaneTree.swift` rather than `CGFloat` / `CGRect`, keeping the seam out of CoreGraphics and headlessly testable.
 
 **Gotchas**
 
-- `gridRect` is pane-local: its origin is the pane's top-left, and the caller offsets it into the pane's view rect.
 - `textLeftInset` is the distance from the pane's left edge to the grid, not the statusbar text's origin. That origin also picks up the column-cap centering offset, which this seam knows nothing about; `StatusbarTextSpan` owns that step.
 
 #### `FileOpenSeam.swift`
@@ -232,11 +221,8 @@ Purpose: Routes a request from the `wolf` command or Finder to Open Folder, to t
 
 **Public API**
 
-- `Request(_:)` — decodes a drained or Finder `FfiOpenItem`; an unknown kind is an activate.
-- `Request(owning:)` — decodes a drained item taken with `pop()`, and keeps it as `wait` when it holds a `wolf --wait`; `wait` is `nil` otherwise. A `Request` dropped with its `wait` unhanded ends the command with `1`.
-- `route(_:windows:tabIds:stacking:) -> Route` — `tabIds` maps each live tab's `WOLF_TAB_ID` to its tab id, and an ID whose tab is not in `windows` counts as none. `current` is the named tab when live, else `currentTab(windows:stacking:)`.
-- `currentTab(windows:stacking:)` — the frontmost window's selected tab, else its most recent one, as `OpenFolderSeam.step` reads them.
-- `choosePane(_:layout:focused:drawerZoomed:) -> PaneChoice` — `file` in core's resolved form, `focused` `nil` while the drawer is active. Each `Placement` index counts `PaneTree.leaves()` depth-first.
+- `Request(_:)` and `Request(owning:)`, which decode an `FfiOpenItem`; a `Request` dropped with its `wait` unhanded ends a `wolf --wait` with `1`.
+- `route(_:windows:tabIds:stacking:) -> Route`, `currentTab(windows:stacking:)` and `choosePane(_:layout:focused:drawerZoomed:) -> PaneChoice` with its `Placement` — each with its rules on its doc comment.
 
 **Decisions**
 
@@ -244,7 +230,6 @@ Purpose: Routes a request from the `wolf` command or Finder to Open Folder, to t
 
 **Gotchas**
 
-- `OpenKind` and `PanePlacement` mirror wolf-ffi's `mod open_kind` and `mod pane_placement`, so a change to either table lands in both.
 - `route` for a file and `choosePane` both feed the `WindowStateCodec` builder's scratch. `choosePane`'s feed pushes the tab's root even with directory `""`, which `submit` drops, since the choice ignores the directory.
 
 #### `FontSizeSeam.swift`
@@ -270,15 +255,10 @@ Purpose: The pure half of the dev-only frame-time instrumentation — buckets, a
 
 **Decisions**
 
-- The bucket raw values are storage indices into a dense array. Keep them dense and ascending from zero: that is what keeps the hot path free of dictionary hashing and string allocation.
 - No internal locking, and documented main-thread-only. `FrameMetrics` owns the single instance and enforces that with a `#if DEBUG` `dispatchPrecondition` — kept out of this file so tests can drive the type off the main thread.
-- `record` is O(1) with no allocation (every ring reserves `sampleCapacity` in `init`); sorting happens only in `summarize`, once per report.
-- Percentiles are nearest-rank, not interpolated, so every number in the table was actually observed. Only the percentile window is capped; `count`, the sum and `max` stay exact, and a bucket past the cap reports `truncated`.
 
 **Gotchas**
 
-- The six `pane.*` buckets are not a partition. `pane.vec` and `pane.glyphs` are nested inside `pane.cells`, so summing all six double-counts.
-- `pane.status` is recorded for occluded panes and `pane.read` is not, so their counts differ.
 - `prev.html` covers both document-update paths — the `loadHTMLString` call and the `callAsyncJavaScript` issue — because both measure one thing: dispatching an update. It times only the synchronous dispatch, never the WebKit parse, layout or JavaScript the dispatch queues.
 
 #### `GlyphStyle.swift`
@@ -306,13 +286,8 @@ Purpose: The pure decisions behind the per-pane navigation history — the Histo
 **Public API**
 
 - `Row.index` is a stack index handed straight back to `history_jump`, not a row number.
-- `rows(displays:indices:currentFlags:)` — zips the three parallel arrays from `WolfCoreHandle.history_entries`. Mismatched lengths truncate to the shortest; a negative index is dropped; at most one row keeps `isCurrent`, the first if several arrive; empty input yields `[]` and the caller substitutes `emptyPlaceholderTitle`.
-- `itemIdentifiers(trackingSeparator:)` — the locked toolbar order: separator, Back, Forward, [`SidebarToolbarSeam.identifier`](Sidebar/README.md#sidebartoolbarseamswift). Raw strings keep the seam AppKit-free.
-
-**Decisions**
-
-- Core hands the entries over newest-first, and this preserves that order verbatim: it never re-sorts and never renumbers, because renumbering would invalidate the stack indices `history_jump` expects.
-- `chevron.backward` / `chevron.forward` rather than `chevron.left` / `.right` because they are RTL-aware, and SF Symbols rather than `NSImage.Name.goBackTemplate` because the toolbar is already SF-Symbol-styled `.iconOnly` unified.
+- `rows(displays:indices:currentFlags:)` — zips the parallel arrays from `WolfCoreHandle.history_entries`, by the rules on its doc comment; on `[]` the caller substitutes `emptyPlaceholderTitle`.
+- `itemIdentifiers(trackingSeparator:)` — the locked toolbar order, ending in [`SidebarToolbarSeam.identifier`](Sidebar/README.md#sidebartoolbarseamswift).
 
 **Gotchas**
 
@@ -324,23 +299,11 @@ Purpose: The two pure decisions bracketing the Carbon/`UCKeyTranslate` dead-key 
 
 **Public API**
 
-- `routesThroughComposer(keyCode:ctrl:meta:optionAsAlt:)` — true only in option-as-option mode with neither ctrl nor meta held and a non-named key. Everything else stays on the `WolfKeyMap.translate` path.
-- `charEvents(for:) -> [FfiKeyEvent]` — one modifier-free Char event per Unicode scalar of a composed string.
-
-**Decisions**
-
-- In option-as-option mode every printable-candidate key routes through the composer, not just Option-modified ones, because the committing keystroke of a dead-key pair carries no Option and must still reach the composer to combine.
-- Named keys (Return, arrows, F-keys) are excluded via `WolfKeyMap.isNamedKey` — the composer only yields characters.
-- C0 and `DEL` scalars are filtered out of `charEvents`: they are not input.
-
-**Gotchas**
-
-- An empty result from `charEvents` is normal, not a failure — a dead key still pending composes to `""`, and the caller consumes the event without sending anything.
-- The Char kind discriminant and the control-scalar bounds duplicate `KeyMap.swift`'s privates and must stay in step with the Rust `FfiKeyEvent` kind scheme.
+- `routesThroughComposer(keyCode:ctrl:meta:optionAsAlt:)` and `charEvents(for:) -> [FfiKeyEvent]` — each with its rules on its doc comment. Everything not routed stays on the `WolfKeyMap.translate` path, and an empty `charEvents` result is a dead key still pending.
 
 #### `KeyMap.swift`
 
-Purpose: Pure key translation for the macOS front end — the fields an `NSView.keyDown(_:)` pulls off an `NSEvent` become an `FfiKeyEvent` for `WolfCoreHandle.send_key`. It imports only Foundation and the generated FFI struct, so it is testable with no window or event loop.
+Purpose: Pure key translation for the macOS front end — the fields an `NSView.keyDown(with:)` pulls off an `NSEvent` become an `FfiKeyEvent` for `WolfCoreHandle.send_key`. It imports only Foundation and the generated FFI struct, so it is testable with no window or event loop.
 
 **Public API**
 
@@ -351,12 +314,6 @@ Purpose: Pure key translation for the macOS front end — the fields an `NSView.
 
 - The Shift contract must match `wolf-core/src/input.rs`. Named keys keep the real `shift` flag so core can emit `<S-Tab>` / `<S-Left>`; printable characters instead carry the already-shifted glyph in `ch` with `shift = false`, because core ignores `shift` for `Key::Char` and would otherwise double-apply it.
 - Named keys are recognized from `keyCode` before `characters` is consulted, since a named key's `characters` is usually a control scalar.
-- When ctrl/alt/meta are held the glyph comes from `charactersIgnoringModifiers`, lowercased, so Ctrl+w yields `w` rather than U+0017.
-- The private `Kind` discriminants are a wire contract with `wolf-ffi`'s `key_event_from_ffi` and the variant order of `wolf_core::input::Key`, not local constants.
-
-**Gotchas**
-
-- On macOS the Backspace key is `kVK_Delete` and forward-delete is `kVK_ForwardDelete` — easy to transpose.
 
 #### `LivenessSeam.swift`
 
@@ -364,20 +321,14 @@ Purpose: The crash/stall recovery rulebook: what a wake does by liveness and res
 
 **Public API**
 
-- `NvimLiveness` — its raw values are `wolf-ffi`'s `mod liveness` discriminants; an unknown one decodes to `nil`, read as `.alive`.
-- `decision(liveness:autoRestartAttempts:)` — `overlay` (`.hidden`, `.crashed(retrying:)`, `.stalled`), `autoRestart`, `render` and `persist` (both only for `.alive`), and `drain`.
-- `maxAutoRestartAttempts` — one automatic attempt per crash.
-- `restoreSteps(for:launchCwd:)` — a `CapturedView`'s `RestoreStep`s, `.chdir` then `.open`; an empty `cwd` or `activePath` means none; `terminalRestore(splits:drawerOpen:live:)`, the terminal steps ([order](../../../../specs/terminal-panes.md#when-neovim-dies)).
+- `NvimLiveness` — an unknown discriminant decodes to `nil`, which the caller reads as `.alive`.
+- `decision(liveness:autoRestartAttempts:)` — `overlay` (`.hidden`, `.crashed(retrying:)`, `.stalled`), `autoRestart`, `render`, `persist` and `drain`, by the table on its doc comment; `maxAutoRestartAttempts`.
+- `restoreSteps(for:launchCwd:)`, a `CapturedView`'s `RestoreStep`s (`.chdir`, `.open`), and `terminalRestore(splits:drawerOpen:live:)` ([order](../../../../specs/terminal-panes.md#when-neovim-dies)).
 
 **Decisions**
 
-- The `switch` has no `default`, so a new liveness case fails to compile until classified.
 - `drain` is true in every state: it is how a close or quit queued before a crash reaches the window.
-- Only `.alive` persists: a stalled or dead core would write stale tabs.
-- `.notResponding` never auto-restarts: a restart loses what no swap file holds, so that is the user's call.
-- The cap stops a retry loop against a failing respawn, never the user: the button resets the count. `retrying` means an attempt is permitted, not running.
 - Unlike `liveness_ui`, the seam takes the count, so the cap is tested here.
-- A restart respawns Neovim in its launch directory, so a tab whose cwd differs, after a typed `:cd`, is re-rooted with `.chdir` first. The active file opens last, to land focused.
 
 #### `OtherPaneSeam.swift`
 
@@ -385,14 +336,11 @@ Purpose: Resolves which other pane receives an other-pane bind — Preview in An
 
 **Public API**
 
-- `Side` — the preferred side: preview prefers `.right`, edit `.left`.
-- `Target` — `.split` or `.existing(PaneId)`.
-- `target(active:prefer:tree:width:height:)` — rules in order: an `active` that is not a tree leaf (the drawer, an unknown pane) yields `nil`, so the command no-ops rather than splitting; a single leaf yields `.split`; a `tree.neighbor` on the preferred side yields `.existing`; otherwise the DFS-adjacent leaf in `leaves()` order with wrap — `.right` the next leaf, `.left` the previous.
+- `Side`, `Target` (`.split`, `.existing(PaneId)`) and `target(active:prefer:tree:width:height:)`, whose ordered rules are on its doc comment.
 
 **Decisions**
 
-- Purely geometric, with no buffer-content preference: a fallback target that is itself a preview is simply repointed under ordinary bind semantics.
-- `width` / `height` must be the same bounds pair the caller's focus resolution uses (the drawer-reduced editor height), so the neighbor geometry matches what the user sees.
+- A fallback target that is itself a preview is simply repointed under ordinary bind semantics.
 
 #### `PaletteSeam.swift`
 
@@ -449,14 +397,12 @@ Purpose: The pure arithmetic behind the preview-web-view occlusion skip — may 
 
 **Public API**
 
-- `OccluderGeometry` — the headless sample: the frame in the grid rect's coordinate space, plus `isHidden` (fed from `isHiddenOrHasHiddenAncestor`), `isAttached`, `alpha` and `hasLoadedContent`. Public memberwise init, so tests build fixtures with no AppKit view.
-- `isFullyOccluded(gridRect:by:) -> Bool` — true only when every disqualifier is clear and the occluder contains the grid rect on all four edges. Partial coverage is always false; the seam answers only "fully occluded", keeping the caller's choice binary.
+- `OccluderGeometry` — the headless sample, with a public memberwise init.
+- `isFullyOccluded(gridRect:by:) -> Bool` — its ordered rules are on its doc comment.
 
 **Decisions**
 
-- The containment tolerance is exactly 0.0, and no epsilon may be introduced. What makes skipping safe is that the web view physically covers the region whose paint was skipped — not that the two frames are in sync. An epsilon, inset, transform, clipping ancestor or differing coordinate space would let a slightly-too-small web view suppress the paint underneath it and leave a garbage region on screen.
-- `hasLoadedContent` is required because a web view that exists but has loaded nothing is blank white.
-- A degenerate `gridRect` reports not occluded: there is no paint work to save, and true would assert coverage of a rectangle that does not exist.
+- The containment tolerance is exactly 0.0, and no epsilon may be introduced ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)).
 
 **Gotchas**
 
@@ -468,14 +414,13 @@ Purpose: The n-ary pane-layout tree behind the macOS split-panes UI, matching Ne
 
 **Public API**
 
-- `PaneTree` is a reference type mutated in place; it is never empty. `splitRootLeft(_:)` is [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's whole-tab split, the new leaf first. `rebuilt(from:firstLeafId:)` reconstructs a tree from a `SavedPaneNode` and returns leaf ids in the same DFS order as `leaves()`, so the caller can zip them to restored window handles.
-- `Divider.lineRect` is zero-thickness — the hit tolerance supplies the clickable width. `pairStart` / `pairSpan` cover only the two children that divider governs, which are the same two `setPairFraction` reweights.
+- `splitRootLeft(_:)` is [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's whole-tab split, the new leaf first. `rebuilt(from:firstLeafId:)` returns its leaf ids in `leaves()` order.
+- `Divider` — `lineRect` is zero-thickness; `pairStart` / `pairSpan` cover only the two adjacent children it governs, the pair `setPairFraction` reweights.
 - `Orientation` and `FocusDir` carry `init?(ffi:)` decoders for the `wolf-ffi` discriminant tables. `Rect`, `PaneId` and `PaneLayout` are reused by the other geometry seams in this module.
 
 **Decisions**
 
 - The topology contract stays 1:1 with `layout.rs`: a same-orientation split inserts a flat sibling after the target, a perpendicular split nests, remove never empties the tree, and `neighbor` requires strictly positive cross-axis overlap.
-- Weight policy diverges from the gnome port on remove alone: survivors renormalize proportionally rather than re-equalizing, so a user-dragged layout survives an adjacent pane closing.
 - Foundation only, `Double` never `CGFloat`, so the tree stays in the headless module.
 
 **Gotchas**
@@ -488,17 +433,8 @@ Purpose: The rules of Zoom Pane: which pane a toggle or a restore zooms, which e
 
 **Public API**
 
-- `zoomed(after:zoomed:active:panes:) -> PaneId?` — the zoomed pane after an `Event`. `panes` must be every pane of the view, the drawer included, or the drawer cannot be zoomed and a lone leaf beside the drawer reads as nothing to hide.
-- `Event.focusMove(target:)` unzooms for another pane, not for `nil`; `.toggleTerminal(drawer:)` unzooms unless the drawer is zoomed; `.restore(_:)` zooms its pane when it is in `panes` and not alone.
-- `focusOrigin(zoomed:from:)` — the zoomed pane while zoomed, so a move resolves from the pane the user sees.
-- `freezesLayout(zoomed:)` — the hidden dividers and drawer edge, never a focus move.
-- `otherPaneTarget(zoomed:drawer:)` — read only while zoomed, in place of `OtherPaneSeam.target`.
-- `visibleRects(zoomed:rects:bounds:)` — the panes the view shows and where.
-
-**Decisions**
-
-- Every zoom rule is here, so the container holds only the zoomed pane's id and never touches the tree or its weights.
-- `visibleRects` shows every pane for a zoomed id absent from `rects`, so a missed unzoom never blanks the view.
+- `zoomed(after:zoomed:active:panes:) -> PaneId?` over an `Event` such as `.focusMove(target:)`, `.toggleTerminal(drawer:)` or `.restore(_:)`; `panes` includes the open drawer.
+- `focusOrigin(zoomed:from:)`, `freezesLayout(zoomed:)`, `otherPaneTarget(zoomed:drawer:)`, read in place of `OtherPaneSeam.target`, and `visibleRects(zoomed:rects:bounds:)` — each with its rule on its doc comment.
 
 **Gotchas**
 
@@ -545,14 +481,8 @@ Purpose: The pure decision functions behind the macOS file picker — trigger de
 
 **Public API**
 
-- `isPickerTrigger(charactersIgnoringModifiers:command:) -> Bool` — Command+O. The letter matches case-insensitively, and Shift, Ctrl and Alt are neither required nor disqualifying.
-- `nextSelection(current:delta:nRows:) -> Int?` — clamps into range with no wrap, so an out-of-range or negative `current` is absorbed by the same clamp. `nil` for an empty list.
-- `restoredIndex(resetToTop:prev:newLen:) -> Int?` — which row to select after a refresh rebuild, keeping `prev` unless the caller asks to reset to the top.
-
-**Decisions**
-
-- The chord is Command+O: the idiomatic macOS open chord and, unlike a Ctrl chord, not a Neovim keybinding, so intercepting it costs Neovim no key. wolf-gnome reaches the same action on Ctrl+Shift+O, because no `Ctrl+<letter>` is free in every Neovim mode — see [the accelerator namespace](../../../../notes/wolf-gnome/the-accelerator-namespace.md).
-- The predicate reads `charactersIgnoringModifiers` because it is layout independent and, unlike when Ctrl is held, Command does not mangle it into a control scalar — it still carries a plain `"o"`.
+- `isPickerTrigger(charactersIgnoringModifiers:command:) -> Bool` — Command+O, chosen over a Ctrl chord as its doc comment says ([namespace](../../../../notes/wolf-gnome/the-accelerator-namespace.md)).
+- `nextSelection(current:delta:nRows:) -> Int?`, `restoredIndex(resetToTop:prev:newLen:) -> Int?` — the selection after a move and after a refresh rebuild.
 
 **Gotchas**
 
@@ -564,22 +494,15 @@ Purpose: The pure rules behind Copy from a Markdown preview pane — the selecti
 
 **Public API**
 
-- `Selection` — the raw, untrimmed selected text; `isCopyable` is false when it is whitespace-only.
-- `decodeSelectionMessage(_:) -> SelectionMessage?` — `.selection` or `.cleared`; `nil` means malformed, and must leave the cache alone rather than read as a clear.
-- `CopySource` — `.previewSelection(String)` carrying the raw text, `.neovimVisual`, `.terminalSelection(String)`, `.none`.
-- `selectionHandlerName`, `selectionScriptJS(handlerName:)` — the document-start script posting `{ t: <text> }` on selection change, mouse-up, key-up and once at load.
-- `copySource(previewSelection:isVisualMode:terminalSelection:)`, with `isCopyEnabled(…)` defined as `copySource(…) != .none` so validation and the action cannot disagree.
+- `Selection` with `isCopyable`, `decodeSelectionMessage(_:) -> SelectionMessage?` (`.selection`, `.cleared`), `CopySource` (`.previewSelection`, `.neovimVisual`, `.terminalSelection`, `.none`), `selectionHandlerName`, `selectionScriptJS(handlerName:)`, `copySource(previewSelection:isVisualMode:terminalSelection:)` and `isCopyEnabled(…)` — each with its rules on its doc comment.
 
 **Decisions**
 
-- The text rides in the push: menu validation is synchronous and needs a cache anyway, and one snapshot behind both the enable decision and the copied bytes makes enabled-but-nothing-to-copy impossible.
-- A copyable preview selection outranks visual mode, because the caller supplies one only when the active pane is that preview; a non-copyable entry does not mask visual mode.
-- A non-`nil` `terminalSelection` means a terminal pane is active, and it decides alone: `""` gives `.none`, never `.neovimVisual`, since Neovim's mode is not that pane's.
-- Whitespace-only counts as empty, and `CharacterSet.whitespaces` covers U+00A0, so `text != ""` is not equivalent. Trimming decides whether to copy, never what.
+- The selected text rides in the push, so Copy stays synchronous ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)).
 
 **Gotchas**
 
-- `selectionHandlerName` rides the same `WKUserContentController` as the other preview channels, so every name must differ; teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
+- The handler's teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
 
 #### `PreviewLinkSeam.swift`
 
@@ -613,15 +536,12 @@ Purpose: Every decision behind Markdown-preview scroll-sync — which marker a c
 
 **Decisions**
 
-- Every tuning constant is interpolated into the generated JavaScript rather than written twice, so a test proves what the page runs.
-- `markerColumnStride` mirrors `wolf_core::markdown::MARKER_COLUMN_STRIDE`, but neither side reads the other: the test pins only this literal, so a Rust-side change must be mirrored by hand.
 - `__wolfScrollFraction` clears `__wolfUserScrolled`, as `__wolfRestore` does, re-opening the gate on its re-applies.
-- The capture and commit rules live here, not in `PaneContainerView`: their ordering is their correctness, and that AppKit block cannot be tested. The caller keeps a mechanical `switch`.
+- The commit rules live here, not in `PaneContainerView`, for the reason the capture rules' doc comment gives.
 
 **Gotchas**
 
-- The fallback sweep filters on `data-col="0"` and must never be widened — see [the position-marker contract](../../../../notes/wolf-core-decisions.md).
-- `stateHandlerName` shares one `WKUserContentController` with the other preview channels' handler names, so all of them must differ; teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
+- The handler's teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
 
 #### `PreviewSeam.swift`
 
@@ -645,15 +565,10 @@ Purpose: Where a Markdown preview's web view sits in its pane, and the inline st
 
 **Public API**
 
-- `Placement` — the web view's `frame`, in the container's flipped coordinates, and the `sideInset` and `bottomInset` it stops short of the pane by. Public memberwise init.
-- `placement(pane:area:statusbarHeight:dividerBand:) -> Placement` — the pane below its strip, pulled in by `dividerBand` at an edge inside `area`, on both sides when either side is.
-- `rootStyle(maxCols:cellWidth:padding:placement:) -> String` — `name:value` declarations joined by `;`: the padding less the placement's insets, and a `max-width` only where `PaneGeometry` would cap. A `nil` `maxCols` is a full-width source.
-- `styledDocument(_:rootStyle:) -> String` — the style inserted after the first `<html` ahead of `<head>`, with `&` and `"` escaped; the document unchanged for an empty style or no such tag.
-- `applyRootStyleJS(_:) -> String` — sets the root's `style` attribute to exactly the style.
+- `Placement` (`frame`, `sideInset`, `bottomInset`), `placement(pane:area:statusbarHeight:dividerBand:)`, `rootStyle(maxCols:cellWidth:padding:placement:)`, `styledDocument(_:rootStyle:)` and `applyRootStyleJS(_:)` — each with its rules on its doc comment.
 
 **Decisions**
 
-- The top is never inset, because the strip covers the divider band there.
 - Nothing from `<head>` on is touched, so `PreviewScrollSeam.splitDocument` and `updateStrategy` keep reading the raw document and compare head lengths raw to raw.
 - The script's literal goes through [`PreviewLinkSeam`](#previewlinkseamswift)'s JSON escaper, never raw interpolation.
 
@@ -663,13 +578,12 @@ Purpose: Accumulates the sub-cell `deltaY` values that trackpads and high-resolu
 
 **Public API**
 
-- `consume(deltaY:cellHeight:) -> Int` — the signed count of cell boundaries newly crossed. A non-finite `deltaY`, or a non-finite or non-positive `cellHeight`, returns 0 and leaves the carry untouched. One call yields at most 256 steps either way, and a call the cap cuts short drops its carry.
+- `consume(deltaY:cellHeight:) -> Int` — the signed count of cell boundaries newly crossed, with its guards and cap on its doc comment.
 - `reset()` — clears the carry; the caller invokes it when the scroll target pane changes.
 
 **Decisions**
 
-- The remainder is signed and carries between calls, so a run of sub-cell nudges crosses a boundary exactly once and a direction reversal is symmetric.
-- A carry that overflows to a non-finite value is zeroed, because a NaN carry would kill scrolling for the rest of the session. The step count is a truncating division, not a loop, because a loop would hang on a pathological delta. Both match wolf-gnome's [`mouse.rs`](../../../wolf-gnome/src/README.md#mousers).
+- The step count is a truncating division, not a loop, because a loop would hang on a pathological delta. This and the non-finite carry's zeroing match wolf-gnome's [`mouse.rs`](../../../wolf-gnome/src/README.md#mousers).
 - The seam is direction-agnostic: positive means the `+deltaY` direction and nothing more. Direction belongs to the single flip point in the AppKit caller, where `scrollingDeltaY` already reflects the system natural-scroll setting. A second flip here would double-invert it.
 
 #### `ScrollbarGeometry.swift`
@@ -678,14 +592,7 @@ Purpose: The track and thumb rectangles of a pane's synthetic scrollbar, project
 
 **Public API**
 
-- `init?(paneRect:gridRect:topline:botline:linecount:)` — `gridRect` is the pane's inset grid rect from `PaneContainerView.gridRect(ofPane:)`, in `paneRect`'s space, and so is the result. `nil` when there is nothing to draw: a non-finite rect, nothing visible, a buffer that fits, a pane too narrow for the bar, or a grid too short for a track.
-
-**Decisions**
-
-- The track is measured from the pane's right edge, not the grid rect's. `inset + thickness` fits inside `EditorInset.padding`, so the bar lies wholly in the right padding gutter and covers no glyph at any pane width; measured from the grid rect, it would cover the last text column of every pane narrower than the column cap.
-- The bar never enters grid sizing: one that took grid width would drop a column whenever a buffer overflowed, reflowing the text on scroll.
-- The thumb height is clamped to the track as well as floored at `minThumb`, so a pane shorter than the floor cannot draw a thumb over the pane below.
-- The viewport fields widen to `Double` before any subtraction, because a `UInt64` subtraction on a malformed viewport traps.
+- `init?(paneRect:gridRect:topline:botline:linecount:)` — `gridRect` comes from `PaneContainerView.gridRect(ofPane:)`. The decisions the geometry rests on are on the type's doc comment.
 
 **Gotchas**
 
@@ -714,11 +621,7 @@ Purpose: The vertical layout math for a pane's statusbar strip — its total hei
 
 **Public API**
 
-- `init(primaryFontSize:secondaryFontSize:verticalPadding:lineGap:)` — `verticalPadding` applies both above the primary line and below the secondary; `lineGap` sits between the two. Each line's height is its font size scaled by a fixed private `lineFactor` and rounded up. A non-finite or negative input collapses all five fields to zero; zero stays usable.
-
-**Decisions**
-
-- The collapse matches wolf-gnome's [`statusbar_layout.rs`](../../../wolf-gnome/src/README.md#statusbar_layoutrs): a zero-height strip leaves a usable pane, where an infinite one leaves no grid.
+- `init(primaryFontSize:secondaryFontSize:verticalPadding:lineGap:)` — the layout rules, and the collapse wolf-gnome's [`statusbar_layout.rs`](../../../wolf-gnome/src/README.md#statusbar_layoutrs) shares, are on the type's doc comment.
 
 **Gotchas**
 
@@ -747,16 +650,15 @@ Purpose: The horizontal sibling of `StatusbarLayout` — the absolute left edge 
 **Public API**
 
 - `PaneContentKind` — which kind of content the pane paints, `.editor` or `.preview`.
-- `init(gridLeft:gridWidth:paintOffsetX:kind:)` — `gridLeft` and `gridWidth` are the pane's absolute grid rect from `PaneContainerView.gridRect(ofPane:)`; `paintOffsetX` is `PaneGeometry`'s grid-centering inset. `left` is absolute, and `width` never goes negative.
+- `init(gridLeft:gridWidth:paintOffsetX:kind:)`, giving `left` and `width` — `gridLeft` and `gridWidth` are the pane's absolute grid rect from `PaneContainerView.gridRect(ofPane:)`.
 
 **Decisions**
 
-- Both kinds compute the same span. A preview page's root style ([`PreviewWidthSeam`](#previewwidthseamswift)) centres its content on the same capped grid rect as an editor's text grid, so a preview statusbar indents by `paintOffsetX` exactly like an editor's; in full-width mode that inset is 0 and both land flush at `gridLeft`. The parameter is retained because it is the seam where the two would split again if the preview's content placement ever diverged.
-- The clamp of `paintOffsetX` into `[0, gridWidth]` is defensive — `PaneGeometry` already floors it at 0 — and is what guarantees `width` stays non-negative and `left` never passes the grid's right edge.
+- Both kinds compute the same span, as [`PreviewWidthSeam`](#previewwidthseamswift) centres a preview's content on the editor's capped grid rect. `kind` stays because it is the seam where the two would split again if the preview's placement diverged.
 
 **Gotchas**
 
-- The preview page's root style, this span, and the draw loop's occlusion test all rest on the same `geometry(_:fullWidth:)` cap applied to `gridRect(ofPane:)`, and must change together. The web view's frame is `PreviewWidthSeam.placement`'s, which contains that rect.
+- The preview page's root style, this span, and the draw loop's occlusion test all rest on the same `geometry(for:fullWidth:)` cap applied to `gridRect(ofPane:)`, and must change together. The web view's frame is `PreviewWidthSeam.placement`'s, which contains that rect.
 
 #### `TabFocusSeam.swift`
 

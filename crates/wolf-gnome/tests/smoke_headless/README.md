@@ -9,7 +9,7 @@ The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. I
 **Covers**
 
 - The binary's shared harness. Its smokes launch the built application under `cage` and assert on OCR, pixels, readbacks, files or the exit status. Its helpers, `RESIZE_OUTPUT_FRAGMENT`, the prelude's `quit_app` and `smoke_strip_layout`, the pane strip's layout as the app measures it, among them, carry the [Smoke conventions](#smoke-conventions).
-- The harness guards: `cage` spawns only through `cage_command`, each cage is isolated from the host session, the slots bound concurrency, every launch waits for readiness, the appearance pin holds, the column cap cannot bind at the OCR geometry, and no two scenario exit bands overlap.
+- The harness guards: `cage` spawns only through `cage_command`, cages are isolated, slots bound concurrency, launches wait for readiness, and the appearance pin, the column cap and the exit bands hold.
 
 **Decisions**
 
@@ -25,27 +25,17 @@ The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. I
 
 #### `close_pane.rs`
 
-The Close Pane smoke, one launch restoring a planted window of two tabs of one pane each, each on a file of the project, with the selected second tab then modified. Ctrl+Shift+W there must keep both Neovims and leave E37 in its `:messages`. After `:w` it must close the tab, leaving the first, and in the last tab end the app. Every observable is a Neovim count, a readback a Neovim writes about itself or the app's exit, never OCR.
-
-It clicks nothing, because keys reach the selected tab after a restore, a premise exit 191 checks.
+The Close Pane smoke, as its module doc describes: Ctrl+Shift+W on a modified last pane keeps both Neovims and leaves E37 in its `:messages`. It clicks nothing, because keys reach the selected tab after a restore, a premise exit 191 checks.
 
 #### `close_tab.rs`
 
-The Close Tab smokes, each one launch restoring a planted window whose tabs are on files of the project. Every observable is a Neovim count, a readback a Neovim writes about itself or the app's exit, never OCR.
-
-`close_tab_asks_the_tabs_neovim_under_cage` restores two tabs, with the second modified. A click on the background second tab's close button must select it, keep both Neovims and leave E37 in its `:messages`, and Close Tab from the palette must refuse the same way. After `:w` it must close the tab, leaving the first, and on the last tab end the app.
-
-`close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage` restores one modified tab whose Neovim's `_G.wolf_close_tab` is made to answer no boolean, so the ask gets `NoAnswer`. Close Tab from the palette must then end the app, because the last page's close confirms its tab and the window's check does not ask it again.
+The Close Tab smokes, whose scenarios the module doc gives. The no-answer smoke makes its Neovim's `_G.wolf_close_tab` answer no boolean, so the ask gets `NoAnswer`.
 
 The close button's x is `CT_CLOSE_BUTTON_INSET_PX` left of the output's right edge, and a background tab shows its button only while hovered. Exit 184 or 185 can mean the click missed the close button, and then the inset is what to fix, not the code.
 
 #### `close_window.rs`
 
-The Close Window and Quit smokes, each one launch restoring a planted window of two tabs on files of the project, with the background second tab modified. Every observable is a Neovim count, a readback a Neovim writes about itself or the app's exit, never OCR.
-
-`close_window_asks_every_tab_under_cage`: Close Window from the palette in the clean tab must keep both Neovims, select the modified tab and leave E37 in its `:messages`. After `:w`, `:qa` there must close only its own tab. Close Window on two clean tabs, the one left and a new one, must end the app with neither Neovim left.
-
-`quit_asks_every_window_under_cage` opens window 2 from the palette, and a readback of its buffer's name proves the keys reach it. Ctrl+Shift+Q there must quit nothing. `:WolfCloseWindow` in clean window 2 must close it, which shows that Close Window asks only its own tabs. The keys then pass to window 1, whose readback and `:messages` show that the refused quit selected the modified tab and echoed E37, and after `:w` Ctrl+Shift+Q ends the app.
+The Close Window and Quit smokes, whose scenarios the module doc gives, with the background second tab modified. `quit_asks_every_window_under_cage` opens window 2 from the palette, and a readback of its buffer's name proves the keys reach it; `:WolfCloseWindow` there shows that Close Window asks only its own tabs.
 
 #### `compose.rs`
 
@@ -57,13 +47,7 @@ Configuration smokes: `wolf-config.yaml`'s font size and appearance reaching the
 
 #### `drawer_divider.rs`
 
-The drawer divider's smokes. One launch drags the handle between the editor tree and the drawer through [Pointer injection](#pointer-injection), reading back Neovim's window heights and the drawer shell's `stty size`. The drag must grow the drawer's window and its session, survive the drawer closing and reopening, give the editor back its launch height while the drawer is closed, stop at the editor's floor when released above the pane area, and stay out of a second tab New Tab opens, whose drawer opens at a new share.
-
-A second test, `a_dragged_share_survives_a_window_shrink_and_grow_under_cage`, drags the share to just above the editor's floor, shrinks the window until that share's position clamps to the floor, and grows it back. The editor's and drawer's heights must return to the drag's, so the shrink's clamp was not taken for a drag.
-
-A third, `each_tab_keeps_its_drawer_share_across_a_relaunch_under_cage`, drags the drawer in one of two tabs. The other tab's drawer must open at a third, each tab must show its own share on a switch, both must be saved open with their own shares, and a relaunch must restore each.
-
-No assertion reads a pixel.
+The drawer divider's smokes, whose scenarios the module doc gives, dragging through [Pointer injection](#pointer-injection). They read back Neovim's window heights and the drawer shell's `stty size`, and no assertion reads a pixel. The shrink-and-grow smoke checks that the shrink's clamp to the editor's floor was not taken for a drag.
 
 #### `editor.rs`
 
@@ -71,19 +55,13 @@ Editor smokes: typed text, the file and buffer pickers, the empty state, a new u
 
 #### `extras.rs`
 
-The per-tab and per-pane extras' smokes, each over the saved state frozen at its capture moments and none reading OCR:
-
-- `pane_cursors_are_captured_and_restored_under_cage`: edit cursors and top lines captured on a focus change, a tab switch and quit, and not between them, then restored with each tab's focused pane.
-- `preview_scroll_survives_a_close_and_relaunch_under_cage`: a wheeled preview's scroll captured as its window closes and applied after the relaunch's load. The relaunch wheels the restored page further, so its quit must save the restored scroll plus that wheel, and a restored scroll that is never applied does not pass.
-- `each_tab_keeps_its_sidebar_page_under_cage`: each tab of one window saving its own sidebar page.
-- `a_zoomed_focused_drawer_restores_under_cage`: a drawer saved open, zoomed and focused reopening that way with a shell in the project, at its saved share once unzoomed.
-- `a_restored_top_line_survives_its_grid_resize_under_cage`: a top line restored with the cursor below the top row surviving the grid resize that lays out its pane.
+The per-tab and per-pane extras' smokes, whose subjects the module doc gives, each over the saved state frozen at its capture moments. `preview_scroll_survives_a_close_and_relaunch_under_cage` wheels the restored page further, so its quit must save the restored scroll plus that wheel, and a restored scroll never applied does not pass.
 
 Each smoke's legs require their evidence through `Evidence::require`, which also fails a run that exited non-zero once all of its evidence exists, so a quit that hangs or crashes after the last readback fails.
 
 #### `file_open.rs`
 
-The `wolf` command's smokes, each over a planted state. They run the `wolf` beside the app binary, and fail when it is absent ([Building and testing](../../../../build.md#building-and-testing)). `wolf D` from the empty state fills the empty current tab with `D`, adding no Neovim. `wolf FILE` lands by each [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule, one tab per rule: the active editor pane, on a missing file left off disk; the larger leftmost editor pane; a preview made an editor; the pane already on the file focused; and a zoomed tab unzoomed first.
+The `wolf` command's smokes, as the module doc describes. They fail when the `wolf` beside the app binary is absent ([Building and testing](../../../../build.md#building-and-testing)). `wolf D` from the empty state fills the empty current tab, and `wolf FILE` lands by each [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule, one tab per rule.
 
 A terminal pane's shell sees its tab's `WOLF_TAB_ID`, distinct per tab, and its `wolf` lands in that tab through the whole-tab split; a stale ID goes to the file's project. With no app running, `wolf FILE` launches the app beside it, which restores both planted windows, adds none for the command's directory, and places the file after the restore.
 
@@ -124,15 +102,13 @@ Not a smoke: it re-exports [wolf-test-support's Lighthouse oracle](../../../wolf
 
 #### `new_tab.rs`
 
-The New Tab smokes, each launching on a folder tab and opening a folder `D` through its Open Recent row, then reading the save the quit leaves. New Tab must open an empty tab beside it: a live Neovim at `HOME`, the empty-state page, no sidebar, and `wolf` in its bar entry and in the header once it is the window's only tab. A `D` with no project state opened into that tab must show the sidebar exactly when the origin showed it at New Tab, after the origin has closed too. A `D` whose project state hides the sidebar must hide it over a shown origin, and New Window's empty tab must show the sidebar whatever its origin showed.
+The New Tab smokes, as the module doc describes. New Tab's empty tab has a live Neovim at `HOME`, the empty-state page, no sidebar, and `wolf` in its bar entry and in the header once it is the window's only tab.
 
 No Ex command is typed before a capture in the tab it shows, since the cmdline strip would draw the runtime dir's path.
 
 #### `open_folder.rs`
 
-Open Folder and New Window smokes over a state each plants in its own store, by submitting a tree holding `D` and then one without it: an Open Recent row for `D` open in a background tab of the back window selects that tab and opens nothing; from an empty tab, fills it with `D`'s two-pane split; from a folder tab, opens a new window restored to that split and its stored size, leaving the launch tab alone.
-
-The [§7](../../../../specs/application-state.md#7-new-windows-and-tabs) smokes plant a launch window at a size neither the default nor the output's: New Window, and an Open Recent row for a folder with no project state, each open a window at that size. Under `cage` the launch window is maximized, so New Window also proves a maximized window lends its normal size. They read the save the quit leaves and a live `getcwd()` / `winnr('$')` readback, never pixels: a tab contributes its seed until its first gather succeeds, so a save can echo a restore that never applied.
+Open Folder and New Window smokes, as the module doc describes. The [§7](../../../../specs/application-state.md#7-new-windows-and-tabs) smokes plant a launch window at a size neither the default nor the output's; under `cage` it is maximized, so New Window also proves a maximized window lends its normal size.
 
 #### `packaged.rs`
 
@@ -176,11 +152,7 @@ The packaged smokes' scrub lists, the devShell exports removed from a packaged l
 
 #### `search_toggles.rs`
 
-The search panel's toggle smokes, one each for case, regex, an invalid regex such as `foo(bar`, which must show rg's error in the status line and then be found literally with regex off, and all files, where the panel opens Markdown-only and the Enter after `All` goes on finds the `.txt` too. What a search found and what the status line says are OCR of the sidebar band. Where the toggles sit, left-aligned below the field and above the results, is the changed rows and columns between captures of one run, read from the band's raw pixels.
-
-The click targets are estimated from libadwaita 1.9.3's stylesheet and a measured label width, not from a probe, which is safe only because a click that misses a toggle changes no option and fails.
-
-`a_restored_search_sidebar_runs_its_query_under_cage` launches over a tab saved on its Search page: the band must show what its query and toggles find, the save must hold them, and a later edit of the field must reach the save at quit.
+The search panel's toggle smokes, one each for case, regex, an invalid regex such as `foo(bar`, which must show rg's error and then be found literally with regex off, and all files. The module doc gives how they read the band, why their estimated click targets are safe, and the restored-panel smoke.
 
 #### `sidebar.rs`
 
@@ -218,33 +190,23 @@ The terminfo smoke: the checkout binary, given `WOLF_TERMINFO_DIR` from the devS
 
 #### `titlebar.rs`
 
-The titlebar smokes, one per Lighthouse background: the checkout binary over a staged Lighthouse, with `appearance` forced to that background while `ADW_DEBUG_COLOR_SCHEME` makes the desktop prefer the other. One launch opens a second tab and takes four captures: focused, after `:set background` to the other, after a runtime `WolfTitlebar`, and in backdrop with GTK's in-process save dialog up, so the smoke exports `GDK_DEBUG=no-portals`. The header bar and the tab bar must match the grid's `Normal`, then `WolfTitlebar`, and the title and the tabs' text must be drawn on the forced scheme's side.
+The titlebar smokes, one per Lighthouse background, whose claims the module doc gives, with `appearance` forced while `ADW_DEBUG_COLOR_SCHEME` makes the desktop prefer the other. One launch takes four captures: focused, after `:set background`, after a runtime `WolfTitlebar`, and in backdrop with GTK's in-process save dialog up, so the smoke exports `GDK_DEBUG=no-portals`.
 
 The dialog is the route to backdrop, since no launch starts inactive under `cage`. A precondition proves the dimming: the title's contrast over `WolfTitlebar` must reach a floor while focused, and be at most a share of it in backdrop.
 
-The empty-view smoke opens an empty tab over Lighthouse under `appearance: dark` and samples the view's two side bands. The view must match the grid's `Normal`, then the other background after a typed `:set background`, and keep it after a runtime `WolfTitlebar` the header bar takes. An OCR precondition proves the view is up.
+The empty-view smoke samples the view's two side bands under `appearance: dark`, and an OCR precondition proves the view is up.
 
 #### `titlebar_tabs.rs`
 
-The `gtk-titlebar-style` smokes. The first launches on the shared seeded config, so it runs the default `tabs`. With one tab, the header band must read the window title and the probe click the one-tab pane origin. A second tab, `:cd`ed into a sibling directory, must put both tabs' titles in the header band, take no editor row, leave the header's shade row where it was by `TABS_HEADER_GROWTH_PX`, and paint the tabs in the grid's background; a probe click and a delta click in it must land.
-
-A middle-click on the second tab's header entry closes it, and the title, the header's height and typed input must all return. The second smoke pins `native`: with two tabs, the header must read the window title alone, the row below it both tabs' titles, and the editor lose rows. `titlebar_pins_parse_to_their_styles` is a compositor-free guard that the shared config and each pinned one parse to their style with the smoke font kept.
-
-The header band is cropped down to each capture's own shade row, measured rather than assumed, so a header that grew moves it.
+The `gtk-titlebar-style` smokes, as the module doc describes. Under `tabs` the probe click must find the one-tab pane origin with two tabs open, and the second tab must move the header's shade row by `TABS_HEADER_GROWTH_PX`; a middle-click on the second tab's header entry closes it. `titlebar_pins_parse_to_their_styles` is a compositor-free guard that the shared config and each pinned one parse to their style with the smoke font kept.
 
 #### `tree_reveal.rs`
 
-The sidebar launch-reveal smoke. One launch restores a tab with the tree sidebar beside an editor pane, focused, and a preview pane, both on a file below the fold, over a generated folder of about three hundred mixed-case root files, four subdirectories and the usual dot entries. Capture A must read the six rows directly above the current file and its own row; the scenario then creates a file, so the watcher's rescan rebuilds the tree, and capture B must read them again and the new row. The scenario sends no key and no pointer event, so nothing but the reveal scrolls the list.
-
-The asserted rows are the subject, so their generated names carry their terms. `reveal_fixture_puts_its_rows_directly_above_the_current_file` guards that premise without a compositor: the rows' order under `wolf_core::tree::children_of`, the row counts above and below, and each term naming one row.
+The sidebar launch-reveal smoke, over the generated folder the module doc describes. Capture A must read the six rows directly above the current file and its own row, and capture B, after a created file makes the watcher rebuild the tree, them and the new row. The scenario sends no key and no pointer event, so nothing but the reveal scrolls the list. `reveal_fixture_puts_its_rows_directly_above_the_current_file` guards the rows' order under `wolf_core::tree::children_of` without a compositor.
 
 #### `zoom_pane.rs`
 
-The Zoom Pane smokes. One launch builds `vertical[A, horizontal[B, C]]` over the drawer, drags the tree divider and the drawer handle, then zooms B from the palette. B must fill the pane area while the others keep their size, and each unzoom must restore every pane, both drags included. Zoom Pane again, `<C-w>h`, Neovim's own `<C-w>w`, Toggle Terminal focusing the open, hidden drawer or opening a closed one, a split and Preview in Another Pane must each unzoom, and a focus move must land on the pane it names in the unzoomed layout.
-
-A second test, `a_zoomed_pane_survives_relaunch_under_cage`, quits with a pane zoomed and relaunches. Run 1's save must zoom that pane, asserted before run 2 so a lost save is told apart from an ignored restore, and run 2 must start zoomed on it.
-
-A third, `an_unzoom_after_a_window_resize_fits_the_new_size_under_cage`, zooms B over the same dragged layout and resizes the window. B must fit the new size while the hidden panes keep theirs, the unzoom must match a plain resize to that size, and both drags must survive the return to the launch size.
+The Zoom Pane smokes, whose claims the module doc gives, over `vertical[A, horizontal[B, C]]` above the drawer with both dividers dragged. A focus move must land on the pane it names in the unzoomed layout. `a_zoomed_pane_survives_relaunch_under_cage` asserts run 1's save before run 2, so a lost save is told apart from an ignored restore.
 
 Every observable is a Neovim `winwidth` or `winheight` readback, the grid size or the save, never a pixel.
 
@@ -274,9 +236,9 @@ Exact readings stay out of a leg table for the same reason: a smoke that compare
 
 **Exit codes carry meaning, and folding two causes into one code destroys evidence.** A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive"; likewise "the app died with its Neovim", "not exactly one live child", and "the killed child never left the process table" are each distinct.
 
-A scenario's band is declared in `main.rs`'s `exit_bands!` table, and `exit_bands_do_not_overlap` fails when two bands share a code. A code outside every band, such as `wait_ready`'s 40, may repeat across scenarios.
+A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_bands_do_not_overlap` guards.
 
-**A scenario whose quit only ends its run calls `quit_app "<label>"`.** Quit refuses while a tab holds a modified buffer ([§9](../../../../specs/application-state.md#9-closing-a-window-and-quitting)) and `:qa` closes one tab, so the helper clears `modified` on every buffer of the Neovim the keys reach and types `:WolfQuitApplication`; another tab's modified buffer still refuses it. It exits 241 when the app outlives its wait and 242 on a non-zero exit, and its stderr label names the launch. A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may use it.
+**A scenario whose quit only ends its run calls `quit_app "<label>"`**, whose doc comment in `main.rs` gives what it clears and its exit codes. A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may use it.
 
 **A smoke closes a tab by its close button or a middle-click only once the tab is unmodified.** The close asks the tab's Neovim, which refuses while any of its buffers is modified, so `panes.rs`'s native-tabs smoke and `titlebar_tabs.rs`'s `tabs_join_the_header_bar_from_the_second_tab_under_cage` type `:set nomodified` in the closing tab first.
 
@@ -287,8 +249,6 @@ A scenario's band is declared in `main.rs`'s `exit_bands!` table, and `exit_band
 **No scenario sends input before `wait_ready`.** The environment helper prepends one shell prelude to every scenario and sets `WOLF_READY_FILE`, and the prelude ends by priming the seat's keyboard with a key-free `wtype ""` before the scenario's first command can map a window ([wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why). After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, which returns once the file holds that pid, written when the app's windows accept keystrokes. A dead app exits with the scenario's own died-early code, and a launch that never gets ready exits 40 after 30 s; the app's `wolf-ready:` stderr lines then name the condition it was stuck on.
 
 There is no fixed launch budget before `wait_ready` and no delivery margin after it: a key lost past readiness is a missing condition that a margin would hide. A sleep that waits for something else may still follow it, as `TREE_SETTLE` does for the sidebar's file search, and `SETTLE` is the settle between steps. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
-
-**Every smoke launches in a fresh temp working directory, and that is mandatory.** The captive Neovim keeps a durable swap directory keyed on the cwd, which deliberately outlives the process so a fresh nvim can recover a crashed one's unsaved edits. At a fixed cwd, one run's leftover swap file makes the next run's startup buffer raise a blocking prompt that eats the first keystroke, and the smoke goes red for whatever change happens to be in flight.
 
 **A hung smoke does not fail, it hangs.** A scenario's trailing `wait "$app_pid"` carries no timeout, so a wedged run holds its cage slot indefinitely and the binary never finishes. The other smokes keep running on the remaining slots, though at `WOLF_SMOKE_JOBS=1` everything waits behind the hang. Libtest's `has been running for over 60 seconds` line is a hint rather than proof: it also names a smoke that is only waiting for a slot, or one that is slow under load.
 
@@ -302,7 +262,7 @@ There is no fixed launch budget before `wait_ready` and no delivery margin after
 
 The other two preview queries carry no such dependency: `prvan` and `ednap` each match exactly one title in the whole registry, so they rest on uniqueness rather than on a ranking. Every smoke needing the preview beside its source types `prvan`, because plain Preview binds into the active pane and from a one-pane window would leave no editor half for a control band to sample.
 
-**The rendered page must be identical on every run, not merely dense.** The temp cwd is a unique parent holding a fixed-name child, and the helper hands the parent to the app as its home directory, so the title seam abbreviates the varying part away and every header bar renders the same string. A run-varying title makes an unrelated, correct smoke stochastic. Sparse pages have the opposite failure: an isolated leading glyph is misread as a ligature, which is why several smokes drop filler files purely for density. If that regresses, add filler files rather than weakening an assertion.
+**Every smoke launches in a fresh temp working directory, and the rendered page must be identical on every run, not merely dense**, for the reasons `make_temp_cwd` and `SIDEBAR_FILLER_COUNT` give.
 
 **The block cursor corrupts the cell it covers, and the default page-segmentation mode reads nothing here.** A new scenario parks the cursor off the asserted row with a normal-mode `o` then Escape, because the inverted block turns the glyph beneath it into noise, and keeps the sparse-text segmentation the helpers pass, because the default mode reads nothing at all on the light-on-dark grid.
 
@@ -336,13 +296,7 @@ The [`pointer.rs`](#pointerrs) divider smokes bisect instead. Their model starts
 
 **Where the smokes' durable state and configuration go is asserted, not assumed.** The environment helper redirects both directories, and the relaunch smoke checks each in the same four parts: that the test process has no such variable of its own, that the smoke's own directory holds the file, that neither home-derived fallback directory does, and that the developer's real file is byte-identical across the run — including the normal case where it does not exist and must still not exist afterwards, which carries the most weight for the config, since `load_or_create` creates the file it does not find.
 
-**Every smoke is given its own `WOLF_CONFIG_DIR`, and it is the loudest of those redirects.** Without it a smoke would have a `wolf-config.yaml` written for it in the smoke home, carrying a family the pinned fontconfig resolves, and every glyph in every smoke would change at once; `smoke_config_dir` says why, and why the seeded file pins what it does. The directory is a sibling of the working directory rather than a child, for the same reason the state directory is. The one smoke that must let the config decide the font size removes `WOLF_FONT_PT` from its own command after the helper has built it.
-
-**The seeded `appearance` is what makes every OCR page host-independent, and re-pinning it to `auto` would undo that.** Every smoke forces its appearance, so the resolved answer is the forced one whatever the desktop reads, and the chrome flip holds from a dark and from a light starting scheme. An `auto` pin would hand every OCR page back to whatever colour scheme the machine running them happens to prefer.
-
-**The seeded config carries no `gtk-titlebar-style`, so every smoke runs under the default `tabs` unless it pins `native`.** Under `tabs` a one-tab window is unchanged, and a window of two tabs or more keeps the one-tab pane origin, `PANE_ORIGIN_Y_EXPECTED`, which [`titlebar_tabs.rs`](#titlebar_tabsrs) checks. Under `native` a two-tab smoke's pane area starts at `OVERLAY_ORIGIN_Y_EXPECTED + TAB_BAR_HEIGHT_EXPECTED`.
-
-A smoke pins `native` through `main.rs`'s `titlebar_pinned_config_dir` when, with two tabs or more open, it clicks or reads the tab bar's row, or asserts a size or position that includes it, because `tabs` moves that row into the header bar. A multi-tab smoke that asserts on readbacks and saved state alone keeps `tabs`.
+**Every smoke is given its own seeded `WOLF_CONFIG_DIR`**, for the reasons `smoke_config_dir` and `write_smoke_config` give, the pinned `appearance` included. It carries no `gtk-titlebar-style`, so a two-tab smoke keeps the one-tab pane origin, `PANE_ORIGIN_Y_EXPECTED`, which [`titlebar_tabs.rs`](#titlebar_tabsrs) checks, unless it pins `native` through `titlebar_pinned_config_dir`, as it must when it clicks or reads the tab bar's own row or a size that includes it. Under `native` its pane area starts at `OVERLAY_ORIGIN_Y_EXPECTED + TAB_BAR_HEIGHT_EXPECTED`.
 
 ## Diagnosing a smoke
 
@@ -369,6 +323,6 @@ Every smoke that injects a pointer event uses it, among them the crash-overlay o
 
 The scenarios hold the FIFO's write end open on a dedicated descriptor for their whole lifetime, since each write would otherwise close it and hand the helper a spurious end of file, and a trapped cleanup kills the helper before the app so shutdown never races an event.
 
-**In-gesture commands are paced, and the pacing is load-bearing.** Neovim's mouse API transports only the button code through the typeahead while the position rides on globals the handler overwrites, so three calls landing a fraction of a millisecond apart all resolve at the last position. Pacing also stops GDK's motion compression folding intermediate waypoints into one drag update. If a drag smoke flakes, raise the pacing interval; never touch an assertion.
+**In-gesture commands are paced, and the pacing is load-bearing.** Neovim's mouse API transports only the button code through the typeahead while the position rides on globals the handler overwrites, so three calls landing a fraction of a millisecond apart all resolve at the last position. If a drag smoke flakes, raise the pacing interval; never touch an assertion.
 
 One diagnostic trap is worth writing down: libwayland's client-side debug output prints `interface#id.event` with a `#`, not `@`, so a grep for the wrong separator matches nothing and reads exactly like "no events were delivered".

@@ -20,7 +20,7 @@ The repo ships an `.envrc` that runs `use flake` on both Linux and macOS. Activa
 direnv allow
 ```
 
-The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the same as the Darwin shell's, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families — DejaVu, the two editor families the shared `wolf-config.yaml` can name, and the Symbols Nerd Font Mono icon face — with no host font directory, so the offscreen golden render is reproducible. It also carries `strace`, `procps` (`ps`, `pgrep`, `free`) and `perl`, the tools for investigating a stall on the worker.
+The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families with no host font directory, so the offscreen golden render is reproducible. It also carries `strace`, `procps` and `perl`, for investigating a stall on the worker.
 
 A nixpkgs package's version, such as WebKitGTK's, is the one at `flake.lock`'s nixpkgs revision, which `nix eval --raw --inputs-from . 'nixpkgs#legacyPackages.x86_64-linux.webkitgtk_6_0.version'` prints from the repository root on either platform. Neovim and ripgrep are nixpkgs' own; the Rust toolchain is rust-overlay's, at that input's revision.
 
@@ -28,9 +28,7 @@ The `shellHook` generates that file by substituting store paths into `$PWD/crate
 
 `WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core integration tests panic loudly rather than skip. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error.
 
-Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TREESITTER_DIR` points at a runtimepath-shaped nvim-treesitter tree carrying `queries/`, `lua/` and `plugin/` as siblings, assembled because upstream splits the queries under `runtime/` from the modules and the loader at its root, and `WOLF_PARSERS_DIR` at a `symlinkJoin` of sixteen compiled grammars laid out as `parser/<lang>.so`. The captive `init.lua` reads both as the fallback half of its treesitter gate — see [`runtime/nvim`](runtime/nvim/README.md), which owns the resolution order and what the gate delivers.
-
-Both trees are fetched, not compiled. Measured with `nix build --dry-run` against an empty chroot store: 66 paths fetched, 23.4 MiB of download, and the only local builds are the `symlinkJoin` and the tree assembly, neither of which runs a compiler.
+Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TREESITTER_DIR` points at a runtimepath-shaped nvim-treesitter tree, [assembled](notes/flake.nix.md#treesitter-plugin-tree) with `queries/`, `lua/` and `plugin/` as siblings, and `WOLF_PARSERS_DIR` at a `symlinkJoin` of compiled grammars laid out as `parser/<lang>.so`. The captive `init.lua` reads both as the fallback half of its treesitter gate — see [`runtime/nvim`](runtime/nvim/README.md), which owns the resolution order and what the gate delivers.
 
 `WOLF_GHOSTTY_VT_DIR` names the libghostty-vt install prefix that `crates/wolf-vt/build.rs` links `lib/libghostty-vt.a` from, and unset, that build script panics. Unlike the two trees it is compiled: no binary cache holds it, so the first `nix develop` builds it locally with nixpkgs' Zig, which is an input of that derivation only and not of the shell. [Building libghostty-vt](specs/terminal-panes.md#building-libghostty-vt) owns the pin and the flags.
 
@@ -45,7 +43,7 @@ nix build .#wolf-gnome
 env -u FONTCONFIG_FILE ./result/bin/wolf-gnome
 ```
 
-`nix build` resolves `.` from the repository root, which is where an active direnv has already exported the devShell's pinned `FONTCONFIG_FILE`. The wrapper sets that variable as a default, so an exported one wins, and the launch draws its GTK chrome — sidebar, menu, pickers — from the pinned DejaVu stack rather than the desktop's own UI font, which that configuration cannot see. Scrubbing the variable is what lets the wrapper's additive fragment apply and makes the run represent an installed one.
+`nix build` resolves `.` from the repository root, where an active direnv has exported the devShell's pinned `FONTCONFIG_FILE`. The wrapper sets that variable only as a default, so left exported it draws the GTK chrome from the pinned DejaVu stack rather than the desktop's UI font; scrubbing it lets the wrapper's fragment apply, as in an installed run.
 
 ### Building and testing
 
@@ -85,9 +83,7 @@ nix develop --command ./target/release/wolf-gnome  # no cargo in the process tre
 
 The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. The per-key reasons, and the list of keys deliberately left unset, are in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile), which the comment above `[profile.release]` links — read them before retuning anything.
 
-No step of [the verification gate](#the-verification-gate) builds this profile. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag, by a different mechanism to the same end. Measured across a full gate run: every `Finished` line reads `dev` or `test`, and `target/release/wolf-gnome` keeps its timestamp.
-
-`cargo test --release` reuses those same `target/release` artifacts, because the `bench` profile inherits `release`. That reuse is what `panic = "unwind"` buys, for the reason those notes give.
+No step of [the verification gate](#the-verification-gate) builds this profile. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
 
 Two commands are the release evidence:
 
@@ -100,15 +96,7 @@ nix develop --command cargo test --release -p wolf-gnome --test smoke_headless -
 
 What each of them covers belongs with the tests, in [`wolf-gnome/tests/smoke_headless`](crates/wolf-gnome/tests/smoke_headless/README.md).
 
-Measured on the 32-core dev host with `cargo 1.96.0` and `rustc 1.96.0`. A cold `cargo build --release` — `target/release` absent, 167 crates — took `real 0m52.610s` and `user 6m19.665s`, and `target/release` came to 1.4 GB.
-
-The binary is 45,656,208 bytes from a whole-workspace build, of which about 31.3 MiB is the debug info `debug = "line-tables-only"` retains — every `.debug*` section it emits rather than the line table alone: the same profile with `debug = false` yields 12,791,936 bytes. A `-p wolf-gnome` build differs by 7,424 bytes through feature unification, so quote a size only together with the build scope it came from.
-
-Runtime measurement belongs to this profile as well: [Frame-time instrumentation](#frame-time-instrumentation) is off by default and measures the keystroke-to-pixel path, and a `dev` build's numbers are comparable to nothing a user experiences.
-
-Outside the devShell the binary still resolves every library it links: `ldd` reports no missing entry, all 188 of them resolving through store RPATHs written by nixpkgs' linker wrapper. What is missing is the environment, and it fails along two different paths.
-
-With no display it prints `Gtk-WARNING: Failed to open display` and exits 1. With a display but none of the devShell's exports it prints host fontconfig warnings, then a `GLib-GIO-CRITICAL` about `g_settings_schema_source_lookup` which is a warning rather than an abort, then `failed to start core: WOLF_NVIM_BIN is not set`, then `no window could be opened…` — and exits 0 having opened no window. That zero belongs to the second path alone.
+Outside the devShell the binary resolves every library it links through store RPATHs, but lacks the environment, and fails along two paths. With no display it prints `Gtk-WARNING: Failed to open display` and exits 1. With a display but none of the devShell's exports it logs a `GLib-GIO-CRITICAL` about `g_settings_schema_source_lookup`, which is no abort, then `failed to start core: WOLF_NVIM_BIN is not set`, and exits 0 having opened no window.
 
 ### The Nix package
 
@@ -118,7 +106,7 @@ With no display it prints `Gtk-WARNING: Failed to open display` and exits 1. Wit
 nix build .#wolf-gnome --no-link --print-out-paths
 ```
 
-`--no-link` keeps a `result` symlink out of the working tree and prints the store path on stdout instead. Do not record that path as a fact: the derivation is input-addressed over everything under `crates/`, so editing a comment in a test file gives a different output. A cold build is a full release compile of the workspace with no `target/` reuse, so budget minutes rather than seconds.
+Do not record the printed path as a fact: the derivation is input-addressed over everything under `crates/`, so editing a comment in a test file gives a different output. A cold build is a full release compile of the workspace with no `target/` reuse, so budget minutes rather than seconds.
 
 | Path                    | Contents                                                                            |
 | ----------------------- | ----------------------------------------------------------------------------------- |
@@ -131,7 +119,7 @@ nix build .#wolf-gnome --no-link --print-out-paths
 | `share/fonts/truetype/` | iA Writer Mono S, JetBrains Mono and Symbols Nerd Font Mono                         |
 | `share/licenses/`       | iA Writer Mono S's licence, and Symbols Nerd Font Mono's licence and icon-set table |
 
-The wrapper sets `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_NVIM_TREESITTER_DIR`, `WOLF_PARSERS_DIR`, `WOLF_TERMINFO_DIR` and `FONTCONFIG_FILE` as defaults, so an exported value of any of them still wins — the rule `TabCore.swift` follows on macOS with `setenv(…, 0)`, and what keeps the devShell's pinned font stack winning inside `nix develop`. It never sets `WOLF_INIT_LUA`, which would make the installed runtime unreachable and the development override useless on the packaged binary.
+The wrapper sets `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_NVIM_TREESITTER_DIR`, `WOLF_PARSERS_DIR`, `WOLF_TERMINFO_DIR` and `FONTCONFIG_FILE` as defaults, so an exported value of any of them still wins ([why](notes/flake.nix.md#wrapper-environment)). It never sets `WOLF_INIT_LUA`.
 
 A NixOS configuration consumes the flake as an input:
 
@@ -148,7 +136,7 @@ The `follows` line is not optional in practice. The application loads the host's
 
 That update moves Neovim, ripgrep and nvim-treesitter too, so run [the full verification gate](#the-verification-gate) after it. A consumer's `follows` line likewise makes the package take all three from the host's `nixpkgs` rather than the revision this repository tested.
 
-Listing it in `fonts.packages` as well makes the two editor families available system-wide, because they are installed at the layout fontconfig scans. That is a convenience and not a requirement: the application resolves them through its own `FONTCONFIG_FILE` either way.
+Listing it in `fonts.packages` as well makes the two editor families available system-wide, because they are installed at the layout fontconfig scans; the application needs no such listing, since it resolves them through its own `FONTCONFIG_FILE`.
 
 Nothing about the artifact is checked inside the build sandbox. `doCheck` is off, because the suite needs a compositor and a graphics device a Nix builder has none of, so one command builds the package and runs every test that reads or launches it:
 
@@ -175,9 +163,9 @@ The same `.envrc` selects the Darwin shell:
 direnv allow
 ```
 
-The Darwin shell supplies bazelisk (exposed as both `bazelisk` and a `bazel` shim), git, starpls, prettier and `python3`, and exports `DEVELOPER_DIR`. It deliberately carries no C toolchain, so `cc`, `strip`, `xcrun` and the SDK all resolve to Xcode ([why](notes/flake.nix.md#darwin-shell)), and no Rust toolchain and no GUI packages: `rules_rust` downloads a pinned rustc (1.85.0), and the Rust dependencies resolve from the workspace `Cargo.toml` and `Cargo.lock` through `crate_universe`. It carries no Zig either: Bazel downloads the pinned Zig and builds libghostty-vt with it in a build action, [`//bazel/ghostty-vt`](bazel/ghostty-vt/README.md). Every command below is written `bazel`, which is the bazelisk shim.
+The Darwin shell supplies bazelisk (exposed as both `bazelisk` and a `bazel` shim), git, starpls, prettier and `python3`, and exports `DEVELOPER_DIR`. It deliberately carries no C toolchain, so `cc`, `strip`, `xcrun` and the SDK all resolve to Xcode ([why](notes/flake.nix.md#darwin-shell)), and no Rust toolchain and no GUI packages: `rules_rust` downloads a pinned rustc, and the Rust dependencies resolve from the workspace `Cargo.toml` and `Cargo.lock` through `crate_universe`. It carries no Zig either: Bazel downloads the pinned Zig and builds libghostty-vt with it in a build action, [`//bazel/ghostty-vt`](bazel/ghostty-vt/README.md). Every command below is written `bazel`, which is the bazelisk shim.
 
-bazelisk reads the Bazel version from `.bazelversion` (8.7.0) and fetches it. `MODULE.bazel` (bzlmod) pins the rule sets and is authoritative for their versions; `MODULE.bazel.lock` and `Cargo.Bazel.lock` are committed, so a clean checkout builds without resolving anything.
+bazelisk reads the Bazel version from `.bazelversion` and fetches it. `MODULE.bazel` (bzlmod) pins the rule sets and is authoritative for their versions; `MODULE.bazel.lock` and `Cargo.Bazel.lock` are committed, so a clean checkout builds without resolving anything.
 
 ### Building
 
@@ -204,8 +192,6 @@ CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-core:wolf_core
 Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin moves it. Repin after a feature change too, not only after adding a crate: enabling a feature moves the Bazel lockfile even when no node joins the graph.
 
 A pinned crate's source is at `$(bazel info output_base)/external/rules_rust++crate+crates__<crate>-<version>/` once a build or a fetch has fetched it, and a task's output base starts with no `external/` at all. `bazel fetch --repo=@@rules_rust++crate+crates__<crate>-<version>` fetches one crate without a build.
-
-Bazel discovers no files on its own, which costs two things a Cargo-only change would never notice. A new `tests/*.rs` needs a `rust_test` target (see [Running the tests](#running-the-tests)), and a new non-Rust asset that a module `include_str!`s needs the owning `rust_library`'s `compile_data` glob widened — an asset outside that glob compiles under Cargo and fails under Bazel.
 
 ## Building the macOS app
 
@@ -234,7 +220,7 @@ APP="${ZIP%.zip}_archive-root/Wolf.app"
 
 For both targets `macos_application` declares `Wolf.zip` as its output; the unzipped bundle under `<name>_archive-root/` is an undeclared sibling that the bundling and signing action leaves in the same directory. Nothing tracks it, so if it is ever missing, `ditto -x -k "$ZIP" "${ZIP%.zip}_archive-root"` recreates it.
 
-`WolfRelease` is tagged `manual`, so no wildcard build or test sweeps it in and the standard path never rebuilds the graph a second time at `-c opt`. An explicit `build` or `run` on the label works normally. The consequence is that the first `WolfRelease` build is a full rebuild in a second configuration — every Rust crate, both Swift modules, the treesitter parsers, actool, code signing — which roughly doubles the on-disk output footprint. Incremental rebuilds within either configuration are unaffected.
+`WolfRelease` is tagged [`manual`](#running-the-tests), so its first build is a full rebuild in a second configuration — every Rust crate, both Swift modules, the treesitter parsers, actool, code signing — which roughly doubles the on-disk output footprint. Incremental rebuilds within either configuration are unaffected.
 
 Nothing automated guards the transition, and the failure mode is silent: a broken one launches a working `-Onone` app. Two checks:
 
@@ -251,13 +237,7 @@ The aquery action's input path must contain `-opt-`; a `-fastbuild-` input is th
 bazel run //crates/wolf-macos:InstallWolf
 ```
 
-Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake.
-
-The installer extracts the archive, not the `<name>_archive-root/Wolf.app` directory beside it, since that directory is untracked and cannot be carried in runfiles. It extracts with `ditto`, which preserves the symlinks, exec bits and code signature that make the bundle launchable, and it extracts to a staging directory next to the destination before removing the installed app, so an interrupted run leaves the existing installation intact.
-
-Once the bundle is in place, the installer registers it with Launch Services through `lsregister -f`, so Finder's Open With and drops on the Dock icon see its document types. A missing or failing `lsregister` prints a warning and does not fail the install.
-
-Like `:WolfRelease` itself the target is tagged `manual`, so it never sweeps into a wildcard build.
+Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake. How it extracts and registers the bundle is in [`crates/wolf-macos`](crates/wolf-macos/README.md) and [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
 
 ### The measured penalty
 
@@ -294,7 +274,7 @@ The output `.xcodeproj` is uncommitted and `.gitignore`d, and exists for LLDB an
 
 ### What the bundle ships
 
-The `.app` is self-contained, so a double-clicked bundle runs with no shell environment: it carries its own pinned Neovim and `init.lua`, ripgrep, the vendored Neovim plugins and colorscheme, the compiled treesitter parsers, the `xterm-ghostty` terminfo entry its terminal panes use, both editor font families, the Symbols Nerd Font Mono icon face, the `wolf` command, and the app icon. [`crates/wolf-macos/README.md`](crates/wolf-macos/README.md) has the inventory, with a link to the `//bazel` package behind each entry, and `bundle_layout_test` asserts it. Exported `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_TERMINFO_DIR` and `WOLF_INIT_LUA` values override their bundled counterparts, so a development override still wins.
+The `.app` is self-contained, so a double-clicked bundle runs with no shell environment. [`crates/wolf-macos/README.md`](crates/wolf-macos/README.md) has the inventory, with a link to the `//bazel` package behind each entry, and `bundle_layout_test` asserts it. Exported `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_TERMINFO_DIR` and `WOLF_INIT_LUA` values override their bundled counterparts, so a development override still wins.
 
 ## The `wolf` command
 
@@ -335,7 +315,9 @@ Targets tagged `manual` are excluded from wildcard expansion: the optimized `//c
 
 Tests run in the default configuration, not `-c opt`, and that is deliberate rather than an oversight. `bazel test -c opt //crates/wolf-macos:WolfKeyMapTests` fails to build, because `@testable import` requires `-enable-testing`, which rules_swift passes only in non-opt compilation modes. Test in the default configuration and ship the optimized build. `//crates/wolf-macos:bundle_layout_test` runs against `:Wolf` for a related reason: bundle layout is configuration-independent, so a release variant would add a full opt build to every sweep for no added coverage.
 
-Bazel does not discover test files. A new `tests/*.rs` or Swift test file runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. The rule is in [`CLAUDE.md`](CLAUDE.md); the runfiles and tags each kind of Rust test needs are in the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md), and the Swift `srcs` lists are described in [`Tests/WolfKeyMapTests`](crates/wolf-macos/Tests/WolfKeyMapTests/README.md) and [`Tests/WolfMacOSTests`](crates/wolf-macos/Tests/WolfMacOSTests/README.md).
+Bazel does not discover test files, or any other file. A new `tests/*.rs` or Swift test file runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
+
+The rule is in [`CLAUDE.md`](CLAUDE.md); the runfiles and tags each kind of Rust test needs are in the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md), and the Swift `srcs` lists are described in [`Tests/WolfKeyMapTests`](crates/wolf-macos/Tests/WolfKeyMapTests/README.md) and [`Tests/WolfMacOSTests`](crates/wolf-macos/Tests/WolfMacOSTests/README.md).
 
 What each target covers belongs with the code it tests:
 
@@ -363,7 +345,7 @@ It is not a Bazel target and no gate runs it, because `bazel test //...` and a g
 
 **It takes over the desktop for a few minutes.** It needs an unlocked screen, opens Wolf windows and drives them, so type nothing into them until it exits.
 
-It exits 0 when every check passes, 1 when a check or premise fails, 2 on a refusal, a setup error or a harness exception, and 128 plus the signal number on an interrupt. A failure prints `FAIL <ID>: <message>`, the last probe, Neovim's `:messages` and the tail of the app's log. A failed run keeps its `/tmp/wolf-app-smoke.*` directory, with `logs/`, `state/`, `config/`, `project/` and `client/`, and prints its path; a green run deletes it.
+Its exit codes, and the run directory a failure keeps, are in the harness's module docstring, which [`tools/README.md`](tools/README.md) links.
 
 ## Repinning a vendored asset
 
@@ -386,7 +368,7 @@ Every third-party asset the app bundles or links, and the Zig that builds libgho
 
 Every bump has the same four steps, and each package README gives the exact commands for its own archive layout: change the version or commit in that package's `extensions.bzl`, recompute and update the sha256, regenerate and commit `MODULE.bazel.lock` (a plain build does this, since `.bazelrc` sets `--lockfile_mode=update`), then re-run that package's test.
 
-Some of them move together. `//bazel/nvim-treesitter` and `//bazel/treesitter-parsers` are bumped in one change so the bundled queries and the compiled parsers stay version-matched, and that bump also re-runs `//bazel/treesitter-parsers:queries_compile_test`, `//crates/wolf-ffi:treesitter_parser_abi` and `//crates/wolf-ffi:treesitter_highlight` — the proofs that every vendored query compiles against its pinned grammar, that a shipped parser is ABI-compatible with the pinned Neovim, and that fenced-code injection is live.
+Some of them move together. `//bazel/nvim-treesitter` and `//bazel/treesitter-parsers` are bumped in one change, with the re-runs [its README](bazel/nvim-treesitter/README.md) lists, plus `//crates/wolf-ffi:treesitter_parser_abi`, the proof that a shipped parser is ABI-compatible with the pinned Neovim.
 
 The libghostty-vt release is pinned twice, in `//bazel/ghostty-vt` and as `wolfGhosttyVtPin` in `flake.nix`, and a bump changes both. A bump to a release that needs another Zig minor also moves `//bazel/zig` and the flake's `zig_0_17`; [Building libghostty-vt](specs/terminal-panes.md#building-libghostty-vt) owns that rule.
 
@@ -398,7 +380,7 @@ The libghostty-vt release is pinned twice, in `//bazel/ghostty-vt` and as `wolfG
 WOLF_LOG=wolf_core=debug bazel run //crates/wolf-macos:Wolf
 ```
 
-The default `warn` level surfaces the RPC-timeout warning naming the wedged call. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers. See [`crates/wolf-core/src/README.md`](crates/wolf-core/src/README.md) for what the subscriber carries. This is unrelated to `WOLF_FRAME_STATS` below, which is each front-end's own instrumentation rather than `tracing`.
+The default `warn` level surfaces the RPC-timeout warning naming the wedged call. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers. See [`crates/wolf-core/src/README.md`](crates/wolf-core/src/README.md) for what the subscriber carries.
 
 ## Frame-time instrumentation
 
@@ -406,7 +388,7 @@ Both front-ends carry an off-by-default measurement of the keystroke-to-pixel pa
 
 ### macOS
 
-The bucket set, the report format and the per-bucket caveats are documented in [`Sources/WolfKeyMap/README.md`](crates/wolf-macos/Sources/WolfKeyMap/README.md); the caveat that applies to a report as a whole, and the pointer to the rest, are in [`wolf-macos-decisions.md`](notes/wolf-macos-decisions.md).
+The bucket set, the report format and the per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/README.md#framestatsswift)'s doc comments; the caveat that applies to a report as a whole, and the pointer to the rest, are in [`wolf-macos-decisions.md`](notes/wolf-macos-decisions.md).
 
 **Double-clicking `Wolf.app` shows nothing.** A bundle launched from the Finder is started by `launchd`, so it inherits `launchd`'s stderr, which reaches no terminal, and it does not inherit the shell environment either — so the flag would not even be set.
 
@@ -421,7 +403,7 @@ APP="${ZIP%.zip}_archive-root/Wolf.app"
 WOLF_FRAME_STATS=1 "$APP/Contents/MacOS/Wolf"
 ```
 
-`bazel run //crates/wolf-macos:WolfRelease` also launches the app and does pass the environment through, since the rules_apple runner invokes the inner binary as a direct child rather than opening the bundle. It is a convenient launch but a poor measurement: it unzips a temporary copy to a path that changes every launch, which macOS treats as a different app for TCC prompts and saved window state, and its output interleaves with Bazel's client output.
+`bazel run //crates/wolf-macos:WolfRelease` also launches the app and passes the environment through, since the rules_apple runner invokes the inner binary as a direct child. It is a poor measurement: it unzips a temporary copy to a path that changes every launch, which macOS treats as a different app for TCC prompts and saved window state, and its output interleaves with Bazel's client output.
 
 For an app that is genuinely double-clicked, or for a persistent log to `diff` between runs, write to a file and tail it:
 
@@ -451,7 +433,7 @@ nix develop --command env WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_INTERVAL=2 \
 tail -f /tmp/wolf-frame-stats.txt
 ```
 
-**On a host with no display session, drive it under `cage` and `wtype`** — the recipe the measured reading came from. Give `cage` a fixture project directory outside the checkout holding one large prose file, with `HOME` set to that directory's parent, so the run cannot touch the real `~/.local/state/wolf` or `~/.config/wolf`, and the scenario under `dbus-run-session`, so a launch cannot hand off to a running `wolf-gnome` through the developer's session bus. The scenario then settles, opens the file, jumps to its end, and types several `wtype -d 30` bursts over roughly thirty seconds.
+**On a host with no display session, drive it under `cage` and `wtype`**, the recipe the measured reading came from. Run the scenario under `dbus-run-session`, so a launch cannot hand off to a running `wolf-gnome`, in a fixture project outside the checkout holding one large prose file, with `HOME` its parent, so the run cannot touch the real state or config. It settles, opens the file, jumps to its end, and types several `wtype -d 30` bursts over roughly thirty seconds.
 
 **Do not set `WOLF_FONT_PT`** in that scenario. The smokes' 28 pt exists for OCR and would understate every per-cell cost. Record the grid size, the font size, the pane count and whether a preview was open beside any number taken this way, and run each scenario twice: only a difference larger than the spread between two runs of the same scenario is a signal.
 
@@ -464,7 +446,7 @@ bazel test //tools/lint:check   # every check
 bazel run  //tools/lint:fix     # every fixer, in place
 ```
 
-The checks gate on both platforms. On macOS they run under `bazel test //...` and clippy fails on any lint, because `.bazelrc` sets `-Dwarnings`; the fix targets are `manual`. On Linux [the verification gate](#the-verification-gate) runs the same checks directly, through the devShell's clippy and rustfmt, doc-lint's own Cargo workspace and the scripts under `tools/lint`, and on macOS it adds the doc-lint checkout rules that no Bazel target runs. The per-tool table, the toolchain each one resolves, and the caveats are in [`tools/lint/README.md`](tools/lint/README.md).
+The checks gate on both platforms, under `bazel test //...` on macOS and through [the verification gate](#the-verification-gate) on Linux. How each runs, its toolchain and its caveats are in [`tools/lint/README.md`](tools/lint/README.md).
 
 Linux has no Bazel, so the Rust fixers run through the devShell instead:
 
@@ -493,7 +475,7 @@ doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the 
 
 ## The verification gate
 
-`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it: on Linux the format, Markdown, wolf-gnome wording, dev shell, `regina-run.sh clean`, doc-lint, wolf-core dependency, clippy, rustdoc link, build, writeback `sync` and test commands, and on macOS prettier, doc-lint's checkout-wide rules, the wolf-core dependency check, a check that `.bazelignore` keeps the regina worktrees out of `//...`, and `bazel test //...`. What each list covers, and why it runs in that order, is in [its notes](notes/gates.sh.md).
+`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it; each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
 
 ```sh
 ./gates.sh                          # inside the dev shell, or outside it with nix on PATH
@@ -505,8 +487,6 @@ Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a
 Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes. Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
 
 The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a setup error before any gate ran: an argument, an unknown platform, no `nix` outside the dev shell, a `nix develop` that failed or whose shell does not export the `WOLF_DEV_SHELL` marker, or, on macOS, an Xcode whose `xcrun` cannot find `swift-format`. An interrupt ends it with 130, and a `TERM` with 143.
-
-Expect roughly 10-25 minutes cold on Linux, most of it compilation and the integration tests that each spawn a real Neovim.
 
 ### Under regina
 

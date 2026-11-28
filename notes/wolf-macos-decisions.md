@@ -15,9 +15,7 @@ The durable constraints behind this crate. Read this before changing anything he
 
 `release.bzl` defines the `opt_bundle` rule that `:WolfRelease` instantiates. Compilation mode is a Bazel configuration rather than an attribute, so no `alias` or `macos_application` wiring can set it; `opt_bundle` applies a Starlark outgoing-edge transition to its single `bundle` dep, setting `compilation_mode` to `opt` so the whole subgraph rebuilds optimized without `-c opt` on the command line.
 
-It forwards only `DefaultInfo`, deliberately not the Apple providers, because nothing consumes them here and forwarding Apple providers from a non-Apple rule invites `rules_apple` to treat the target as an embeddable bundle.
-
-The rule is executable: it symlinks the transitioned `macos_application`'s own runner into its predeclared output and forwards the dep's runfiles, which is how that runner locates `Wolf.zip`. The runner's app path is a bare working-directory-relative runfiles path, so dropping the runfiles merge — or passing `--nobuild_runfile_links` or `--enable_runfiles=false` — breaks it.
+What it forwards, and why its runfiles merge must stay, is in `release.bzl`'s docstring.
 
 ### Why `:InstallWolf` takes the archive through a filegroup
 
@@ -41,7 +39,7 @@ Swift here is split in two, and the split is the most important structural fact 
 
 The consequence is the crate's testing posture. A `WolfMacOS` view in a never-shown window still renders, so [`Tests/WolfMacOSTests/`](../crates/wolf-macos/Tests/WolfMacOSTests/README.md) checks what it draws and calls some responder, menu and mouse paths directly ([what renders](../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-renders-under-bazel-test)). **Key-window routing, event delivery such as `keyDown:`, menu validation and dispatch, WebKit's web-process step and real clicks are compile-verified and manual-smoke only**, and XCUITest is unavailable.
 
-Coverage comes from the pure seams via [`Tests/WolfKeyMapTests/`](../crates/wolf-macos/Tests/WolfKeyMapTests/README.md), the bridge surface via the real-nvim tests in `//crates/wolf-ffi`, and the core logic via `//crates/wolf-core`. The drained Ex-command route into `CommandDispatcher`, and a zoom across quit and relaunch, run against the real bundle only in the on-demand [app-launch smoke](../build.md#the-app-launch-smoke). When you add behavior here, put the decision in `WolfKeyMap` and test it there; leaving it in a view class means only what it draws can be tested.
+Coverage comes from the pure seams via [`Tests/WolfKeyMapTests/`](../crates/wolf-macos/Tests/WolfKeyMapTests/README.md), the bridge surface via the real-nvim tests in `//crates/wolf-ffi`, and the core logic via `//crates/wolf-core`. The drained Ex-command route into `CommandDispatcher`, and a zoom across quit and relaunch, run against the real bundle only in the on-demand [app-launch smoke](../build.md#the-app-launch-smoke).
 
 ## Key translation lives in Rust
 
@@ -51,7 +49,7 @@ Swift sends a structured `FfiKeyEvent`; `wolf-core` owns nvim notation. Do not a
 
 `wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)); `WakeBridge` hops it onto the AppKit main thread and hands it to the token's `TabCore`, whose view runs `onRenderWake` and repaints.
 
-`WolfCoreHandle` is not `Send` and is used only on the main thread. Frame-stats state is main-thread-only too, enforced by a debug-only `dispatchPrecondition`.
+`WolfCoreHandle` is not `Send` and is used only on the main thread.
 
 ## One Neovim per tab
 
@@ -167,9 +165,7 @@ The palette lists every recent directory, the invoking tab's own included, whose
 
 **The active window is the stacking order's first, never the key window**, as §2 defines it. [`StateSeam.newWindowFrame`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stateseamswift) takes its size through `normalFrame`, so a zoomed or full-screen window lends its earlier size, and starts the cascade from the top-left of its live frame, so the new window cascades from where that window is on screen.
 
-**The cascade moves only the new window.** `NSWindow.cascade(fromTopLeft:size:)` calls the new window's own `cascadeTopLeft(from:)` twice, the first putting its top-left on the active window's and the second offsetting it. The active window travels as a point, so it is never moved or constrained, and the controller retains no other window.
-
-**A placed window opens standalone.** Under the default "Prefer tabs: In Full Screen" setting, AppKit makes a new window a tab of a full-screen window, which opens it full screen. So `build()` disallows automatic tabbing around the first order-front of any window it places, and restores `.automatic` after, so only that first order-front is affected.
+Only the new window moves, and a placed window opens standalone, as `NSWindow.cascade(fromTopLeft:size:)` and `build()` say.
 
 ## One flat pane view, not nested split views
 
@@ -191,7 +187,7 @@ So no window or view sets its own `appearance`: every window inherits the `NSApp
 
 ## The toolbar
 
-The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#historyseamswift), with the window title after its items. The sidebar tracking separator comes first and is bound to the split's divider, so the items after it ride the sidebar's trailing edge.
+The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#historyseamswift), with the window title after its items.
 
 The control's selected segment is derived in one place, [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/README.md#sidebartoolbarseamswift), from the sidebar's visibility and mode. `MainWindow` applies it whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`. No path that changes the sidebar sets it: set from each path, the control goes stale after any path that forgets, a later one included, while observing the state misses none.
 
@@ -207,9 +203,9 @@ The in-place body travels as a real `callAsyncJavaScript` argument, never interp
 
 Scroll state is pushed out of the page, never pulled. A full load destroys `window`, so nothing can be stashed in the page across a reload, and `evaluateJavaScript` is asynchronous, so state cannot be read in the instant before one. A continuously refreshed Swift-side cache makes the pre-reload capture a plain dictionary read with no race.
 
-Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, since a duplicate name silently replaces the handler already registered and kills that channel with no error. Every one of them must be removed at teardown, or the controller keeps the container alive.
+Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache: menu validation is synchronous and `evaluateJavaScript` is not ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection. The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previewcopyseamswift)'s.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection. The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previewcopyseamswift)'s.
 
 Navigations are counted, not flagged. Two can straddle one page load, because the reload coalescer does not wait for `didFinish`, and WebKit reports the superseded one as a failure — so a failure callback is a routine part of the typing path, not an error path. A count lets a superseded callback decline to commit anything; a flag would let one clear the gate out from under a still-navigating load, which flickers the pane.
 
@@ -220,8 +216,6 @@ Recovery is one step and self-limiting. A failed in-place update clears that win
 A preview's `WKWebView` spans its pane below the statusbar strip, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the container, dead to the wheel. The page instead carries an inline style on its root element, [`PreviewWidthSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previewwidthseamswift)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, so the content lands where an editor's capped grid paints.
 
 The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the document's `<html>` tag, so a load never paints uncapped, and a script sets it on each change and after each finished load. Core's render is untouched, so the head stays byte-identical and the body swap above stays sound.
-
-On a side or the bottom that borders a divider, the view stops `dividerHitTolerance` short of the pane's edge. The container strokes its dividers beneath its subviews and takes the divider drag within that tolerance, so a view reaching the edge would hide the line and swallow the press that drags it, and two side-by-side previews could not be resized. The page's side padding shrinks by the inset, so the auto-margin centring still lands on the editor's capped grid rect.
 
 The statusbar strip stays chrome rather than a margin: the view starts below it, so a wheel or press there never reaches the page. Two consequences are accepted. Content wider than the cap, such as a wide table, spills into the right margin instead of scrolling inside the cap, and scrolled content passes under the top padding gutter up to the strip.
 
@@ -293,4 +287,4 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 
 Recording a frame-time sample never changes what is painted, and with `WOLF_FRAME_STATS` unset the cost at each call site is one `Bool` test. [Frame-time instrumentation](../build.md#frame-time-instrumentation) gives the variables and the capture path.
 
-One caveat when reading a report: `wakes/key` is a counter ratio, so it is an upper bound rather than real attribution. The per-bucket caveats, including what `prev.html` does and does not time, are in [`Sources/WolfKeyMap/README.md`](../crates/wolf-macos/Sources/WolfKeyMap/README.md).
+One caveat when reading a report: `wakes/key` is a counter ratio, so it is an upper bound rather than real attribution. The per-bucket caveats are on `FrameStats.swift`'s doc comments, and what `prev.html` does and does not time is in [its entry](../crates/wolf-macos/Sources/WolfKeyMap/README.md#framestatsswift).
