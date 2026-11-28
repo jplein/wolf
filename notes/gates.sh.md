@@ -50,7 +50,7 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `rustdoc-links` denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. `private_intra_doc_links`, a public doc linking a private item, stays a warning: wolf-core and wolf-gnome carry over a hundred each. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of `cargo test`'s doctests. `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix.
 
-The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell has no `cargo`, and no Bazel target runs rustdoc. It compiles nothing after `clippy`: on a warm `target/` it takes about a second, and documenting the workspace into an empty `target/doc` took 1.5 seconds. A cold `target/` was not measured.
+The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell has no `cargo`, and no Bazel target runs rustdoc.
 
 `writeback` runs `sync` between `build` and `test`. A relinking build leaves 9–17 GB of host-wide dirty pages, mostly the relinked test binaries, and on regina's Linux secondary `TMPDIR`'s `/tmp` shares one ext4 journal with `target/` ([Temporary directory](#temporary-directory)). While the 45–100 s writeback drains, Neovim's and the tests' file creates, unlinks, chmods and page writes stall in the kernel for 25 s or more. A real-Neovim wait then runs out `FLUSH_TIMEOUT` before Neovim has acted on its input, though it waits on the right event.
 

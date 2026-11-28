@@ -14,6 +14,8 @@ Some seams' tables are files here instead: [`drawer_share.rs`](#drawer_sharers),
 
 The other files below cover what a seam cannot reach: a real Neovim, a real window, the built binary together with the manifest that shaped it, and the store output `nix build .#wolf-gnome` installs — a different artifact from the checkout build, making different claims.
 
+A measured gap, something the code does that no test observes, is recorded in [What is still unproven](../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md) under `notes/`. Read it before ticking a behaviour as covered, and add to it when a smoke is found not to discriminate.
+
 ## Files
 
 #### `about_notices.rs`
@@ -456,10 +458,6 @@ Every generic family the application can ask for is aliased to a pinned face, wh
 The aliases reach generic requests only, and `gtk-font-name` usually names a concrete family the pinned trees lack. A last-resort rule appends `DejaVu Sans` to every pattern at lowest priority: a resolvable request is untouched, an unresolvable one lands on that pinned face, so the strip's face is the same on every host rather than a function of the developer's desktop setting.
 
 The flake's `shellHook` substitutes its placeholders with Nix store paths and points `FONTCONFIG_FILE` at the generated copy, so this file is never consumed directly. Edit it here; the copy is rebuilt on each `nix develop`.
-
-## What is still unproven
-
-A measured gap, something the code does that no test observes, is recorded in [What is still unproven](../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md) under `notes/`. Read it before ticking a behaviour as covered, and add to it when a smoke is found not to discriminate.
 
 ## Deliberate test gaps
 

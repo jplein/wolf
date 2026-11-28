@@ -459,7 +459,7 @@ Purpose: the pure window stacking order and per-window tab recency (`TabRecency`
 
 **Decisions**
 
-- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) on purpose. Windows rank, not tabs, because a GNOME window's tabs never move to another window. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
+- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) on purpose. Windows rank, not tabs, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or merge. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
 
 #### `state_seam.rs`
 
