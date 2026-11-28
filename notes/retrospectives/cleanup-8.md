@@ -1,0 +1,37 @@
+# Retrospective: share the macOS test helpers
+
+Last verified at commit `2696a7e9e44865ae2a56645ffa82c1e4e9d0ab4b`.
+
+The task made each copied helper in `crates/wolf-macos/Tests/WolfMacOSTests/` exist once. `mouseEvent` and a new `edit(_:)` wait moved into `TerminalViewFixture`, the `TEST_TMPDIR` read stayed only in `LiveCore.swift`, and a new `MainWindowFixture.swift` builds the window that `SidebarToolbarTests` and `TitlebarColourTests` built by hand. `FileTreeViewTests` calls a production `FileTreeView.cell(in:for:owner:isCurrent:)`. The statusbar table kept its Swift copy, with the reason in the `WolfKeyMapTests` README, and the tests README names the offscreen exceptions.
+
+Plan 1 was the only plan, and every gate passed on its first run on both workers. Review 1 approved with one note, which the notes pass fixed. The six invocations cost about $12.72: `architect-1` $5.69 (62 turns, 16 minutes), `reviewer-1` $2.12, `technical-writer-1` $1.89, `test-writer-1` $1.43, `coder-1` $1.33, and the notes pass $0.26.
+
+This task carried out recommendation 1 of [zoom-rules-1](zoom-rules-1.md) within `WolfMacOSTests`, recommendation 3 of [sidebar-preview-3](sidebar-preview-3.md) and recommendation 2 of [application-state-10](application-state-10.md).
+
+## What went well
+
+- **An explicit `srcs` list let the coder falsify test helpers without writing a test file.** Plan 1 D6 swapped a scratch copy of `TerminalViewFixture.swift`, `LiveCore.swift` or `MainWindowFixture.swift` into `WolfMacOSTests` `srcs`, the route [round-4-5](round-4-5.md) records. `coder-1` ran all ten falsifiers, two per moved helper, in one invocation for $1.33, and each red was the one plan 1 §4 predicted. `BUILD.bazel`'s checksum was the same after every restore.
+- **`LiveCore.scratchDirectory()` already existed, so D2 was a call-site swap.** `stageLighthouse` and `ZoomPaneTests`' Z13 each lost their own `TEST_TMPDIR` read and called it, and the S1 falsifiers reached both through one edit of `LiveCore.swift`.
+- **`PreviewViewFixture` wrapping `TerminalViewFixture` gave the shape for the new fixture.** Plan 1 D4 had `SidebarToolbarFixture` and `TitlebarFixture` wrap a `MainWindowFixture` the same way and forward the names their bodies use. No test body changed, and the count stayed at 122 tests (review 1 §3).
+- **The tests README already linked each offscreen gotcha from its entry.** The four exceptions in the new intro list each link an existing entry, and `technical-writer-1` moved the cascade squeeze out of the `NewWindowPlacementTests.swift` entry so that it is stated once.
+
+## What did not go well
+
+- **No round trip, so nothing below is rework.** The cost worth weighing is `architect-1`, 45% of the total.
+- **The falsifier route for a test-file helper is written down only in a retrospective.** `architect-1` read `coder.md`, `test-writer.md`, `flow.yaml`, [cleanup-4](cleanup-4.md) and [round-4-5](round-4-5.md) to find a way for the coder to break a helper it may not write, and spelled the procedure out as plan 1 §4's six steps. `coder-1` then wrote a scratch `edit.py` and `falsify.sh` to carry them out, and its report asks for a checked-in helper.
+- **The review's one note was a count that the plan dictated.** Review 1 note 1 found "to guard four rows" in the new `StatusbarTextTests.swift` bullet and "the four rows" in its Covers line. Plan 1 D5 had said "would guard four rows", the Covers line already said so at `7205253`, and nothing lints a registry's length in prose, so the count passed both gates. This is recommendation 3 of [cleanup-4](cleanup-4.md) and recommendation 8 of [cleanup-6](cleanup-6.md), come up again.
+- **Four copies of the `TEST_TMPDIR` read remain, in `WolfKeyMapTests`.** `CommandInstallSeamTests.swift`, `FileOpenSeamTests.swift`, `OpenFolderSeamTests.swift` and `WindowStateRoundTripTests.swift` each write `env["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()`. Plan 1 D2 left them out of scope, because the task named three variants and that target compiles none of `WolfMacOSTests`' files.
+- **`stageLighthouse`'s doc lists two of its three `nil` causes.** It now returns `nil` with the test failed when `LiveCore.scratchDirectory()` cannot make a directory. Its `///` doc in `LighthouseColours.swift` and its README bullet still name only the tree and `init.lua` (review 1 §2, recorded there as an observation).
+- **A check over a new file read empty before Regina's commit.** Plan 1 D4's `git grep -n 'MainWindow(' -- crates/wolf-macos/Tests` prints nothing while `MainWindowFixture.swift` is untracked. `test-writer-1` and `coder-1` each found that and reran it with `--untracked`.
+- **Commit `438983f` is headed `coder:` and holds the test writer's ten files beside the coder's one.** This is recommendation 7 of [cleanup-4](cleanup-4.md), come up again.
+- **The review range held seven earlier tasks.** The base, `0f92851`, comes before cleanup-1, and `technical-writer-1` and `reviewer-1` each found this task's commits by `git log` (review 1's opening). This is recommendation 8 of [cleanup-4](cleanup-4.md), come up again.
+- **`crates/wolf-macos/Tests/WolfKeyMapTests/README.md` grew further past the `big-file` warning,** from 51,204 to 51,503 bytes. `technical-writer-1` offset part of the growth by cuts in the same entry, as plan 1 §5 asked.
+
+## Recommendations
+
+1. **Share `WolfKeyMapTests`' scratch-directory read.** Add one helper file to `crates/wolf-macos/Tests/WolfKeyMapTests/`, wired into the target's `srcs`, that returns a fresh canonical directory under `TEST_TMPDIR` as `LiveCore.scratchDirectory()` does, and call it from the four files above. This finishes what plan 1 D2 left out of scope. Recommendation 2 of [zoom-rules-1](zoom-rules-1.md), a lint that refuses `FileManager.default.temporaryDirectory` under `crates/wolf-macos/Tests/`, would keep a fifth copy out if it also refused a `TEST_TMPDIR` read outside the two helpers.
+2. **Check in the `srcs`-swap falsifier.** Add a script under `crates/wolf-macos/`, with its `*_test.sh`, that takes a target, a test file and a scratch copy, swaps the copy into the target's `srcs`, runs one `--test_filter`, then restores `BUILD.bazel` and checks its checksum. Link it from `notes/test-discovery.md`, which says how each suite is wired. `architect-1` and `coder-1` each rebuilt this procedure, so a plan could name the script instead.
+3. **Lint a registry's length in prose, and check a plan's dictated wording.** These are recommendation 3 of [cleanup-4](cleanup-4.md) and recommendation 8 of [cleanup-6](cleanup-6.md), come up again for review 1 note 1, whose wording plan 1 D5 dictated.
+4. **Name the third `nil` cause of `stageLighthouse`.** In its `///` doc in `LighthouseColours.swift` and its bullet in `crates/wolf-macos/Tests/WolfMacOSTests/README.md`, add that it fails when `LiveCore.scratchDirectory()` cannot make the directory.
+5. **Have a plan's `git grep` check over a new file use `--untracked`.** In the plan guidance of `.claude/skills/regina/agents/architect.md`, say that a check whose subject is a file the task creates must pass `--untracked`, or it proves nothing before Regina commits. `test-writer-1` and `coder-1` each found the empty result themselves.
+6. **Name the task's own start in the mechanics, and commit each agent's files under its own message.** These are recommendations 8 and 7 of [cleanup-4](cleanup-4.md), come up again in `technical-writer-1`, `reviewer-1` and commit `438983f`.
