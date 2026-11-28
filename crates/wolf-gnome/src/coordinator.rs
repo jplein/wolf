@@ -33,6 +33,9 @@
 //! - **The open channel's [`OpenListener`]** ([`Coordinator::listen`]). There is one socket
 //!   per state directory and a second bind is refused as in use, and a request spans
 //!   windows: its tab ID names a tab of any window, and a file goes to its project's tab.
+//! - **The tab ids and the tabs in transit** ([`SharedTabs`]). A moved tab keeps its id in
+//!   the window it joins, so ids minted per window could collide there; and a tab between
+//!   two windows mid-drag belongs to neither, so the process holds it.
 //!
 //! ## Ownership, and why the direction is forced
 //!
@@ -82,10 +85,10 @@ use crate::open_folder::{self, Step};
 use crate::open_request::{self, Route, TabRef};
 use crate::ready_seam::{self, Blocker, ReadyStep, WindowReadiness};
 use crate::stacking::StackingOrder;
-use crate::state_seam::{self, CloseCommit, RestorePlan};
-use crate::tab_view::TabHandle;
+use crate::state_seam::{self, CloseCommit};
+use crate::tab_view::{SharedTabs, TabHandle};
 use crate::tabs_ui;
-use crate::window::{self, WindowHandle, WindowParts};
+use crate::window::{self, WindowContent, WindowHandle, WindowParts};
 use crate::workspace;
 use crate::CellMetrics;
 
@@ -96,6 +99,25 @@ use crate::CellMetrics;
 /// so two seconds is generous; it exists to bound the quit path against a wedged
 /// filesystem, not to be reached.
 const STATE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The test-only environment variable that, set and non-empty, installs the
+/// [`SMOKE_TAB_MOVE_ACTION`] action ([`Coordinator::install_smoke_tab_move`]).
+pub const SMOKE_TAB_MOVE_ENV: &str = "WOLF_SMOKE_TAB_MOVE";
+
+/// The `app.` action that moves the frontmost window's selected tab, taking one string
+/// parameter: [`SMOKE_TAB_MOVE_TO_NEXT`] or [`SMOKE_TAB_MOVE_TO_NEW`].
+pub const SMOKE_TAB_MOVE_ACTION: &str = "smoke-move-tab";
+
+/// [`SMOKE_TAB_MOVE_ACTION`]'s parameter that moves the tab onto the bar of the window after
+/// the frontmost in the stacking order.
+pub const SMOKE_TAB_MOVE_TO_NEXT: &str = "next";
+
+/// [`SMOKE_TAB_MOVE_ACTION`]'s parameter that moves the tab into a new window.
+pub const SMOKE_TAB_MOVE_TO_NEW: &str = "new";
+
+/// The start of the stderr line [`SMOKE_TAB_MOVE_ACTION`] writes once it has run, followed by
+/// `moved <target>` or `refused <target>`, where `<target>` is its parameter.
+pub const SMOKE_TAB_MOVE_PREFIX: &str = "wolf-smoke-tab-move: ";
 
 /// What a launch window that is no longer registered contributes to the readiness
 /// predicate: no core, so [`ready_seam::Blocker::CoreNotAlive`].
@@ -144,6 +166,8 @@ pub struct CoordinatorInner {
     /// The open channel's listener, from [`Coordinator::listen`] until the quit or the last
     /// window's close takes it out; `None` before, after, or when it could not bind.
     listener: RefCell<Option<OpenListener>>,
+    /// The tab ids and the tabs between two windows, shared by every window's tab layer.
+    shared_tabs: Rc<SharedTabs>,
 }
 
 /// The test-only readiness probe's state; see [`Coordinator::check_ready`].
@@ -196,6 +220,7 @@ pub fn build() -> Coordinator {
                 next_paint: 0,
             })),
             listener: RefCell::new(None),
+            shared_tabs: Rc::new(SharedTabs::default()),
         }),
     }
 }
@@ -315,6 +340,50 @@ impl Coordinator {
         }
     }
 
+    /// Installs the test-only [`SMOKE_TAB_MOVE_ACTION`] on the application, which
+    /// [`crate::app`] calls only when [`SMOKE_TAB_MOVE_ENV`] arms it. It has no accelerator
+    /// and no menu row.
+    ///
+    /// The action moves the selected tab of the frontmost window of the stacking order the
+    /// way a drop does ([`WindowHandle::move_selected_tab`]): onto the bar of the window after
+    /// it for [`SMOKE_TAB_MOVE_TO_NEXT`], into a new window for [`SMOKE_TAB_MOVE_TO_NEW`].
+    /// It then writes one [`SMOKE_TAB_MOVE_PREFIX`] line to stderr, `moved <target>` or
+    /// `refused <target>`.
+    pub fn install_smoke_tab_move(&self, app: &adw::Application) {
+        let action = gio::SimpleAction::new(SMOKE_TAB_MOVE_ACTION, Some(glib::VariantTy::STRING));
+        // The application's action map owns this closure, as in `install_app_actions`.
+        let coordinator = self.clone();
+        action.connect_activate(move |_action, parameter| {
+            let target = parameter.and_then(|p| p.str()).unwrap_or_default();
+            coordinator.smoke_move_tab(target);
+        });
+        app.add_action(&action);
+    }
+
+    /// Carries out one [`SMOKE_TAB_MOVE_ACTION`]; see [`Coordinator::install_smoke_tab_move`].
+    fn smoke_move_tab(&self, target: &str) {
+        let handles = self.handles();
+        let ids: Vec<WindowId> = handles.iter().map(WindowHandle::id).collect();
+        // Bound in its own statement: the move opens and closes windows, which borrow it.
+        let order = self.inner.stacking.borrow().order(&ids);
+        let at = |index: usize| {
+            order
+                .get(index)
+                .and_then(|id| handles.iter().find(|handle| handle.id() == *id))
+        };
+        let moved = match (at(0), target) {
+            (Some(front), SMOKE_TAB_MOVE_TO_NEXT) => {
+                at(1).is_some_and(|next| front.move_selected_tab(Some(next)))
+            }
+            (Some(front), SMOKE_TAB_MOVE_TO_NEW) => front.move_selected_tab(None),
+            _ => false,
+        };
+        let verdict = if moved { "moved" } else { "refused" };
+        let line = format!("{SMOKE_TAB_MOVE_PREFIX}{verdict} {target}\n");
+        // Not `eprintln!`, for the reason `check_ready` gives.
+        let _ = std::io::stderr().write_all(line.as_bytes());
+    }
+
     /// Restores the whole saved SESSION: every saved window, or exactly one
     /// empty-state window when there is nothing to restore.
     ///
@@ -354,7 +423,9 @@ impl Coordinator {
         // Backmost first; the frontmost plan, index 0, is built last.
         let mut built: Vec<(WindowHandle, bool)> = Vec::new();
         for plan in plans.iter().rev() {
-            if let Some(handle) = self.open_window(app.upcast_ref(), plan, false) {
+            if let Some(handle) =
+                self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false)
+            {
                 built.push((handle, plan.minimized));
             }
         }
@@ -414,7 +485,10 @@ impl Coordinator {
             return;
         };
         plan.window_size = state_seam::new_window_size(plan.window_size, self.active_size());
-        if self.open_window(app.upcast_ref(), &plan, true).is_none() {
+        if self
+            .open_window(app.upcast_ref(), WindowContent::Planned(&plan), true)
+            .is_none()
+        {
             eprintln!(
                 "wolf-gnome: the new window's tab failed to start its core; no window was opened"
             );
@@ -479,11 +553,12 @@ impl Coordinator {
                     open_folder::plan(&directory, self.project_state(&directory).as_ref(), None);
                 plan.window_size =
                     state_seam::new_window_size(plan.window_size, self.active_size());
-                self.open_window(app, &plan, true).and_then(|handle| {
-                    handle
-                        .selected_tab()
-                        .map(|selected| (handle.id(), selected))
-                })
+                self.open_window(app, WindowContent::Planned(&plan), true)
+                    .and_then(|handle| {
+                        handle
+                            .selected_tab()
+                            .map(|selected| (handle.id(), selected))
+                    })
             }
         };
         let Some((window, tab)) = landed else {
@@ -638,12 +713,29 @@ impl Coordinator {
             .and_then(|store| store.project_state(&directory.to_string_lossy()))
     }
 
-    /// Builds one window for `plan` and registers it, presenting it when `present`
+    /// Opens a window built to receive a tab dropped outside every bar, presented and
+    /// holding no tab, which libadwaita's `create-window` answers with. It takes New Window's
+    /// size (`specs/application-state.md` §7). `None` while the application quits.
+    pub fn open_receiving_window(&self, app: &gtk::Application) -> Option<WindowHandle> {
+        if self.inner.shutting_down.get() {
+            return None;
+        }
+        let window_size = state_seam::new_window_size(None, self.active_size());
+        self.open_window(app, WindowContent::Receiving { window_size }, true)
+    }
+
+    /// The tab ids and the tabs in transit, which every window's tab layer shares.
+    #[must_use]
+    pub fn shared_tabs(&self) -> Rc<SharedTabs> {
+        Rc::clone(&self.inner.shared_tabs)
+    }
+
+    /// Builds one window holding `content` and registers it, presenting it when `present`
     /// holds. Answers its handle, or `None` when it did not open.
     fn open_window(
         &self,
         app: &gtk::Application,
-        plan: &RestorePlan,
+        content: WindowContent<'_>,
         present: bool,
     ) -> Option<WindowHandle> {
         let id = self.mint_id();
@@ -651,7 +743,7 @@ impl Coordinator {
             app,
             coordinator: self,
             id,
-            plan,
+            content,
             config: &self.inner.config,
             metrics: &self.inner.metrics,
             present,
@@ -861,6 +953,10 @@ impl Coordinator {
                 self.flush();
             }
         }
+        if others == 0 {
+            // A tab still in flight goes with the app, unasked; its swap files keep its edits.
+            self.inner.shared_tabs.shutdown_all();
+        }
         self.deregister(id);
     }
 
@@ -919,6 +1015,8 @@ impl Coordinator {
         for window in app.windows() {
             window.close();
         }
+        // A tab still in flight is in no window, so no close above shut it down.
+        self.inner.shared_tabs.shutdown_all();
     }
 
     /// How many windows are live.
@@ -1043,11 +1141,16 @@ impl Coordinator {
         state_seam::window_state(windows, &self.inner.stacking.borrow())
     }
 
-    /// Submits the assembled window state to the store, or submits nothing at all.
+    /// Submits the assembled window state to the store, or submits nothing at all, as
+    /// while a tab is between two windows: it is in neither, so the pre-move state stands
+    /// until it lands.
     fn commit_tree(&self) {
         let Some(store) = &self.inner.store else {
             return;
         };
+        if self.inner.shared_tabs.is_moving() {
+            return;
+        }
         let Some((state, recency)) = self.assemble() else {
             return;
         };

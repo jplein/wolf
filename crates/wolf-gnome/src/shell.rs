@@ -363,8 +363,8 @@ pub struct ShellParts<'a> {
     pub nav_back_button: &'a gtk::Button,
     /// The header bar's Forward button; see [`ShellParts::nav_back_button`].
     pub nav_forward_button: &'a gtk::Button,
-    /// The working directory the selected tab was launched in — the seed for
-    /// [`ShellInner::rooted_cwd`].
+    /// The working directory the selected tab was launched in, or the home directory for a
+    /// window built to receive a tab — the seed for [`ShellInner::rooted_cwd`].
     pub launch_cwd: PathBuf,
     /// The crash/stall overlay + banner, driven by the liveness read.
     pub crash_overlay: &'a CrashOverlay,
@@ -594,10 +594,17 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         }
     });
 
-    let weak_closing = Rc::downgrade(&shell.inner);
-    shell.inner.tabs.connect_closing(move |tab| {
-        if let Some(shell) = upgrade(&weak_closing) {
-            shell.on_tab_closing(tab);
+    let weak_leaving = Rc::downgrade(&shell.inner);
+    shell.inner.tabs.connect_leaving(move |tab| {
+        if let Some(shell) = upgrade(&weak_leaving) {
+            shell.on_tab_leaving(tab);
+        }
+    });
+
+    let weak_arrived = Rc::downgrade(&shell.inner);
+    shell.inner.tabs.connect_arrived(move |tab| {
+        if let Some(shell) = upgrade(&weak_arrived) {
+            shell.on_tab_arrived(tab);
         }
     });
 
@@ -2160,12 +2167,40 @@ impl AppShell {
         selected.wake();
     }
 
-    /// Drops the sidebar sessions running on a closing tab's core, before that core
-    /// is shut down. Wired through
-    /// [`crate::tab_view::TabsHandle::connect_closing`].
-    fn on_tab_closing(&self, tab: &TabHandle) {
+    /// Drops the sidebar sessions running on the core of a tab leaving this window, closed
+    /// or moved away, before that core can be shut down. Wired through
+    /// [`crate::tab_view::TabsHandle::connect_leaving`].
+    ///
+    /// When the window has no selected tab left, which happens only when the leaving tab was
+    /// its last, it first records the window's sidebar page and search fields into the tab
+    /// and captures its panes, since no selection change ran [`AppShell::on_tab_selected`]
+    /// for it.
+    fn on_tab_leaving(&self, tab: &TabHandle) {
+        if self.inner.tabs.selected().is_none() {
+            tab.record_sidebar(self.inner.sidebar.page(), self.inner.search.fields());
+            tab.capture_viewports();
+        }
         self.inner.tree.release_core(tab.core());
         self.inner.search.release_core(tab.core());
+    }
+
+    /// Takes a tab moved in from another window. When it is the window's only tab, as in a
+    /// window built to receive it, the search panel takes the tab's recorded fields, as a
+    /// launch does; otherwise the panel keeps its own, as on a switch. Wired through
+    /// [`crate::tab_view::TabsHandle::connect_arrived`].
+    fn on_tab_arrived(&self, tab: &TabHandle) {
+        if self.inner.tabs.len() != 1 {
+            return;
+        }
+        // The panel's search runs on the selected tab's core, and libadwaita selects the page
+        // only after `page-attached` returns.
+        let weak = Rc::downgrade(&self.inner);
+        let tab = tab.downgrade();
+        glib::idle_add_local_once(move || {
+            if let (Some(shell), Some(tab)) = (upgrade(&weak), tab.upgrade()) {
+                shell.restore_search(&tab);
+            }
+        });
     }
 
     /// Opens a fresh, empty window through
@@ -2314,9 +2349,14 @@ impl AppShell {
     /// the search when [`state_seam::restore_runs_search`] says so: a launch's selected
     /// tab and a tab Open Folder fills take their record as the panel's.
     pub fn restore_selected_search(&self) {
-        let Some(tab) = self.inner.tabs.selected() else {
-            return;
-        };
+        if let Some(tab) = self.inner.tabs.selected() {
+            self.restore_search(&tab);
+        }
+    }
+
+    /// Shows `tab`'s recorded search fields in the window's panel, running the search on
+    /// the selected tab's core when [`state_seam::restore_runs_search`] says so.
+    fn restore_search(&self, tab: &TabHandle) {
         let fields = tab.search_fields();
         let run =
             state_seam::restore_runs_search(tab.sidebar_page(), tab.is_empty(), &fields.query);

@@ -15,7 +15,7 @@
 //! `DrawingArea`s, its cmdline strip, its toast and its completion popup, and the
 //! drawer's divider share), the tab's own empty-state page and its stylesheet, and its
 //! [`crate::persistence::StateHandle`], which records the tab's sidebar page and search
-//! fields.
+//! fields. A tab carries all of it when it moves to another window.
 //!
 //! Per window: the header bar, the `win.` action namespace, the three transient
 //! overlays, the crash/stall overlay and **the file-tree sidebar**. Each of them acts on the SELECTED tab's core, resolved at
@@ -60,9 +60,23 @@
 //! ## Tab recency
 //!
 //! The view keeps its tabs' [`TabRecency`]: a real selection change moves the
-//! selected tab to the front and a closed tab is forgotten.
+//! selected tab to the front, and a tab that closes or moves away is forgotten.
 //! [`TabsHandle::seed_recency`] reseeds it after a restore, because opening each
 //! planned tab selects it in turn.
+//!
+//! ## Moving between windows
+//!
+//! libadwaita moves a page between any two views of the process, by a drop on another
+//! window's bar or through [`TabsHandle::move_tab`]. Every view's `page-detached` asks
+//! [`crate::tabs_ui::page_detached`] whether its tab is leaving rather than closing: a
+//! departing tab is forgotten by this window and held by the process's [`SharedTabs`], which
+//! also mints every tab's id, so a moved tab keeps its id in the window it joins. The view it
+//! lands in takes it on `page-attached` ([`crate::tabs_ui::page_attached`]) and becomes its
+//! owner, and the tab's drain follows its owner, so its wakes reach that window's shell.
+//!
+//! A window whose last tab has moved away closes from an idle once the transfer is over
+//! ([`crate::tabs_ui::emptied_window_closes`]), without asking, since none of its tabs closed;
+//! see `notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows`.
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -86,7 +100,7 @@ use crate::search_panel::SearchFields;
 use crate::shell;
 use crate::sidebar::SidebarPage;
 use crate::stacking::TabRecency;
-use crate::tabs_ui::{self, TabClose, TabId};
+use crate::tabs_ui::{self, Attached, Detached, TabClose, TabId};
 use crate::titlebar_background::{empty_state_background, EmptyStateStyle};
 use crate::CellMetrics;
 
@@ -135,6 +149,8 @@ pub struct TabsParts<'a> {
     /// The user configuration, whose appearance each tab's Neovim is started
     /// under ([`crate::appearance::apply_at_launch`]).
     pub config: &'a WolfConfig,
+    /// The process's tab ids and tabs in transit, which the coordinator owns.
+    pub shared: &'a Rc<SharedTabs>,
 }
 
 /// What [`TabsHandle::open_tab`] needs for ONE tab.
@@ -188,14 +204,17 @@ pub struct TabRestart {
 
 /// One tab's shared state.
 struct TabInner {
-    /// This tab's identity within its window.
+    /// This tab's identity, unique in the process.
     id: TabId,
     /// This tab's `WOLF_TAB_ID` (`specs/cli-and-file-open.md` §3), which its core gives every
     /// terminal session it starts. Minted with the core and kept across a crash restart.
     wolf_tab_id: wolf_core::TabId,
-    /// The view this page belongs to, so a tab can answer whether it is the
-    /// selected one without the registry above it.
-    view: adw::TabView,
+    /// The view that holds this page or last held it, so a tab can answer whether it is
+    /// the selected one without the registry above it. An arrival replaces it.
+    view: RefCell<adw::TabView>,
+    /// The tab layer whose registry holds this tab, which its drain dispatches to, or
+    /// `Weak::new()` while the tab is in transit. An arrival replaces it.
+    owner: RefCell<Weak<TabsInner>>,
     /// This tab's page.
     page: adw::TabPage,
     /// This tab's own core.
@@ -244,14 +263,14 @@ impl WeakTab {
 }
 
 impl TabHandle {
-    /// This tab's identity within its window.
+    /// This tab's identity, unique in the process and kept across a move.
     #[must_use]
     pub fn id(&self) -> TabId {
         self.inner.id
     }
 
-    /// This tab's `WOLF_TAB_ID`, which a request from one of its terminals carries. Not
-    /// [`TabHandle::id`], which is unique only within the window.
+    /// This tab's `WOLF_TAB_ID`, which a request from one of its terminals carries: the
+    /// identity a terminal carries out of the process, where [`TabHandle::id`] means nothing.
     #[must_use]
     pub fn wolf_tab_id(&self) -> wolf_core::TabId {
         self.inner.wolf_tab_id
@@ -369,7 +388,7 @@ impl TabHandle {
     /// answering `Propagation::Stop`, so it very likely reaches Neovim instead.
     #[must_use]
     pub fn page_position(&self) -> i32 {
-        self.inner.view.page_position(&self.inner.page)
+        self.inner.view.borrow().page_position(&self.inner.page)
     }
 
     /// This tab's pane view.
@@ -388,7 +407,7 @@ impl TabHandle {
     /// Whether GTK currently shows this tab.
     #[must_use]
     pub fn is_selected(&self) -> bool {
-        self.inner.view.selected_page().as_ref() == Some(&self.inner.page)
+        self.inner.view.borrow().selected_page().as_ref() == Some(&self.inner.page)
     }
 
     /// Shows or hides this tab's empty state and keeps its persisted directory in
@@ -558,6 +577,55 @@ impl TabHandle {
 /// A callback the shell registers, cloned out of its `RefCell` before it is called.
 type TabCallback = Rc<dyn Fn(&TabHandle)>;
 
+/// The process-scoped half of the tab layer, which the coordinator owns: the counter every
+/// tab's [`TabId`] is minted from, and the tabs between two windows' views.
+///
+/// A tab in transit belongs to no window's registry, so the process holds it until a view
+/// takes it on `page-attached`. See the module docs.
+#[derive(Default)]
+pub struct SharedTabs {
+    /// The id the next opened tab gets.
+    next_id: Cell<u64>,
+    /// The tabs that have left one view and not yet landed in another.
+    in_transit: RefCell<Vec<TabHandle>>,
+}
+
+impl SharedTabs {
+    /// The next tab id, never handed out before in this process.
+    pub fn mint(&self) -> TabId {
+        let id = TabId(self.next_id.get());
+        self.next_id.set(id.0 + 1);
+        id
+    }
+
+    /// Holds `tab`, which has left its window's view, until a view takes it.
+    pub fn depart(&self, tab: TabHandle) {
+        self.in_transit.borrow_mut().push(tab);
+    }
+
+    /// Removes and returns the tab in transit that owns `page`, or `None` when none does.
+    pub fn take(&self, page: &adw::TabPage) -> Option<TabHandle> {
+        let mut in_transit = self.in_transit.borrow_mut();
+        let index = in_transit.iter().position(|tab| tab.page() == page)?;
+        Some(in_transit.remove(index))
+    }
+
+    /// Whether any tab is in transit.
+    #[must_use]
+    pub fn is_moving(&self) -> bool {
+        !self.in_transit.borrow().is_empty()
+    }
+
+    /// Takes every tab in transit out and shuts its Neovim down, without asking about
+    /// unsaved changes: its swap files keep its edits.
+    pub fn shutdown_all(&self) {
+        let tabs = std::mem::take(&mut *self.in_transit.borrow_mut());
+        for tab in tabs {
+            tab.shutdown();
+        }
+    }
+}
+
 /// The selection callback, with the tab the selection left, if it is still open.
 type SelectedCallback = Rc<dyn Fn(Option<&TabHandle>)>;
 
@@ -576,8 +644,8 @@ struct TabsInner {
     /// Every live tab, in INSERTION order — see [`TabsHandle::entries`], which is
     /// where the divergence from page order and its one affected consumer are stated.
     entries: RefCell<Vec<TabHandle>>,
-    /// The id the next opened tab gets.
-    next_id: Cell<u64>,
+    /// The process's tab ids and tabs in transit.
+    shared: Rc<SharedTabs>,
     /// Set by [`TabsHandle::shutdown_all`]: the window is closing, and no tab may
     /// open over it.
     closing: Cell<bool>,
@@ -594,9 +662,11 @@ struct TabsInner {
     on_selected: RefCell<Option<SelectedCallback>>,
     /// The body of every tab's drain, set by [`TabsHandle::connect_wake`].
     on_wake: RefCell<Option<TabCallback>>,
-    /// What runs before a tab's Neovim is shut down, set by
-    /// [`TabsHandle::connect_closing`].
-    on_closing: RefCell<Option<TabCallback>>,
+    /// What runs when a tab leaves this window, set by [`TabsHandle::connect_leaving`].
+    on_leaving: RefCell<Option<TabCallback>>,
+    /// What runs when a tab arrives from another window, set by
+    /// [`TabsHandle::connect_arrived`].
+    on_arrived: RefCell<Option<TabCallback>>,
 }
 
 impl TabsInner {
@@ -687,8 +757,7 @@ impl TabsInner {
             search: parts.search,
         });
 
-        let id = TabId(self.next_id.get());
-        self.next_id.set(id.0 + 1);
+        let id = self.shared.mint();
         let page = match position {
             Some(position) => self.view.insert(&overlay, position),
             None => self.view.append(&overlay),
@@ -697,7 +766,8 @@ impl TabsInner {
             inner: Rc::new(TabInner {
                 id,
                 wolf_tab_id,
-                view: self.view.clone(),
+                view: RefCell::new(self.view.clone()),
+                owner: RefCell::new(Rc::downgrade(self)),
                 page: page.clone(),
                 core,
                 wake: wake_tx,
@@ -720,7 +790,7 @@ impl TabsInner {
         if self.view.selected_page().as_ref() == Some(&page) {
             self.shown.set(Some(id));
         }
-        spawn_drain(Rc::downgrade(self), entry.downgrade(), wake_rx);
+        spawn_drain(entry.downgrade(), wake_rx);
         // AFTER registration. `append` already selects the FIRST page, so this is a
         // no-op for tab 0 and the switch for every later one.
         self.view.set_selected_page(&page);
@@ -785,7 +855,7 @@ impl TabsInner {
                 let entry = self.entry_for(page);
                 if let Some(entry) = entry.as_ref() {
                     // Before the shutdown, so a session still running on this core is dropped first.
-                    let callback = self.on_closing.borrow().clone();
+                    let callback = self.on_leaving.borrow().clone();
                     if let Some(callback) = callback {
                         callback(entry);
                     }
@@ -826,18 +896,117 @@ impl TabsInner {
         }
         glib::Propagation::Stop
     }
+
+    /// Answers `page-detached` through [`tabs_ui::page_detached`]: a departing tab is
+    /// forgotten here and handed to [`SharedTabs`]. See the module docs.
+    fn on_page_detached(&self, page: &adw::TabPage) {
+        let entry = self.entry_for(page);
+        if tabs_ui::page_detached(entry.is_some(), self.closing.get()) != Detached::Departed {
+            return;
+        }
+        let Some(entry) = entry else {
+            return;
+        };
+        // Cloned out in its own statement: the shell's callback reads this layer.
+        let callback = self.on_leaving.borrow().clone();
+        if let Some(callback) = callback {
+            callback(&entry);
+        }
+        self.deregister(page);
+        self.recency.borrow_mut().remove(entry.id());
+        if self.shown.get() == Some(entry.id()) {
+            self.shown.set(None);
+        }
+        if self.ui_focused.get() == Some(entry.id()) {
+            if let Some(core) = entry.core().borrow().as_ref() {
+                core.set_ui_focus(false);
+            }
+            self.ui_focused.set(None);
+        }
+        entry.panes().sync_terminal_focus(false);
+        *entry.inner.owner.borrow_mut() = Weak::new();
+        self.shared.depart(entry);
+    }
+
+    /// Answers `page-attached` through [`tabs_ui::page_attached`]: a tab in transit is
+    /// registered here and wakes, or is shut down when this window is closing. Recency and
+    /// `shown` follow on the selection notify that comes next.
+    fn on_page_attached(self: &Rc<Self>, page: &adw::TabPage) {
+        let tab = self.shared.take(page);
+        match tabs_ui::page_attached(tab.is_some(), self.closing.get()) {
+            Attached::Opened => {}
+            Attached::ShutDown => {
+                if let Some(tab) = tab {
+                    tab.shutdown();
+                }
+            }
+            Attached::Arrived => {
+                let Some(tab) = tab else {
+                    return;
+                };
+                *tab.inner.view.borrow_mut() = self.view.clone();
+                *tab.inner.owner.borrow_mut() = Rc::downgrade(self);
+                self.entries.borrow_mut().push(tab.clone());
+                let callback = self.on_arrived.borrow().clone();
+                if let Some(callback) = callback {
+                    callback(&tab);
+                }
+                tab.wake();
+                // The selection's grab is redone once the transfer is over: GTK keeps a focus move
+                // pending from it, which takes the focus off the strip at the window's next paint.
+                let weak = tab.downgrade();
+                glib::idle_add_local_once(move || {
+                    if let Some(tab) = weak.upgrade().filter(TabHandle::is_selected) {
+                        tab.focus_area().grab_focus();
+                    }
+                });
+            }
+        }
+    }
+
+    /// Whether this window has emptied and closes: [`tabs_ui::emptied_window_closes`] over
+    /// its registry, its view's transfer and its own close.
+    fn emptied(&self) -> bool {
+        // Bound in its own statement, so no borrow is held across the view's read.
+        let tabs = self.entries.borrow().len();
+        tabs_ui::emptied_window_closes(tabs, self.view.is_transferring_page(), self.closing.get())
+    }
+
+    /// Closes the window whose last tab has moved away, as the `TabClose::CloseWindow` arm
+    /// does. It asks nothing, since its close handler finds no tab to ask.
+    fn close_emptied_window(&self) {
+        match self
+            .view
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+        {
+            Some(window) => window.close(),
+            None => eprintln!(
+                "wolf-gnome: the window's last tab moved away but its tab view has no toplevel \
+                 to close"
+            ),
+        }
+    }
 }
 
 /// Spawns one tab's drain: each received wake runs the [`TabsHandle::connect_wake`]
-/// callback with that tab, until the channel closes.
+/// callback of the tab layer that owns the tab at that moment, until the channel closes
+/// or the tab is gone.
 ///
-/// Both handles are `Weak`: the tab layer owns the tab, and a strong reference from
-/// a future the main loop owns would keep a closed tab's pane view alive.
-fn spawn_drain(tabs: Weak<TabsInner>, tab: WeakTab, wake_rx: async_channel::Receiver<()>) {
+/// The handle is `Weak`: the tab layer owns the tab, and a strong reference from a future
+/// the main loop owns would keep a closed tab's pane view alive. A wake while the tab is
+/// in transit is consumed and runs nothing. The loop never ends because a window went
+/// away, or a tab whose first window closed would stop painting.
+fn spawn_drain(tab: WeakTab, wake_rx: async_channel::Receiver<()>) {
     glib::spawn_future_local(async move {
         while wake_rx.recv().await.is_ok() {
-            let (Some(tabs), Some(tab)) = (tabs.upgrade(), tab.upgrade()) else {
+            let Some(tab) = tab.upgrade() else {
                 break;
+            };
+            // Bound in its own statement: the callback below may move the tab again.
+            let owner = tab.inner.owner.borrow().upgrade();
+            let Some(tabs) = owner else {
+                continue;
             };
             // Cloned out in its own statement: the callback re-enters this module.
             let callback = tabs.on_wake.borrow().clone();
@@ -878,14 +1047,15 @@ pub fn build(parts: TabsParts<'_>) -> TabsHandle {
             metrics: parts.metrics.clone(),
             config: parts.config.clone(),
             entries: RefCell::new(Vec::new()),
-            next_id: Cell::new(0),
+            shared: parts.shared.clone(),
             closing: Cell::new(false),
             ui_focused: Cell::new(None),
             shown: Cell::new(None),
             recency: RefCell::new(TabRecency::default()),
             on_selected: RefCell::new(None),
             on_wake: RefCell::new(None),
-            on_closing: RefCell::new(None),
+            on_leaving: RefCell::new(None),
+            on_arrived: RefCell::new(None),
         }),
     };
 
@@ -911,6 +1081,38 @@ pub fn build(parts: TabsParts<'_>) -> TabsHandle {
             tabs.inner.on_close_page(page)
         });
     }
+    {
+        let weak = Rc::downgrade(&handle.inner);
+        view.connect_page_detached(move |_view, page, _position| {
+            if let Some(tabs) = upgrade(&weak) {
+                tabs.inner.on_page_detached(page);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&handle.inner);
+        view.connect_page_attached(move |_view, page, _position| {
+            if let Some(tabs) = upgrade(&weak) {
+                tabs.inner.on_page_attached(page);
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&handle.inner);
+        view.connect_is_transferring_page_notify(move |_view| {
+            if !upgrade(&weak).is_some_and(|tabs| tabs.inner.emptied()) {
+                return;
+            }
+            // From an idle: this fires inside `transfer_page` and libadwaita's drop path, which
+            // still touch this view afterwards.
+            let weak = weak.clone();
+            glib::idle_add_local_once(move || {
+                if let Some(tabs) = upgrade(&weak).filter(|tabs| tabs.inner.emptied()) {
+                    tabs.inner.close_emptied_window();
+                }
+            });
+        });
+    }
 
     handle
 }
@@ -929,8 +1131,7 @@ impl TabsHandle {
         self.inner.bar.clone().upcast::<gtk::Widget>()
     }
 
-    /// How many pages the view holds. Unlike [`TabsHandle::len`], it counts a page dragged in
-    /// from another window and not one dragged out to another.
+    /// How many pages the view holds, the count `notify::n-pages` reports.
     #[must_use]
     pub fn n_pages(&self) -> usize {
         usize::try_from(self.inner.view.n_pages()).unwrap_or(0)
@@ -1109,8 +1310,8 @@ impl TabsHandle {
         self.inner.entries.borrow().len()
     }
 
-    /// Whether no tab is live, which is only true before [`TabsHandle::open_tab`]
-    /// has ever run. Present because `clippy::len_without_is_empty` requires it.
+    /// Whether no tab is registered: before the first tab opens or arrives, and after the
+    /// last one moves away.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.inner.entries.borrow().is_empty()
@@ -1147,10 +1348,57 @@ impl TabsHandle {
         *self.inner.on_wake.borrow_mut() = Some(Rc::new(f));
     }
 
-    /// Registers what runs when one tab closes, before its Neovim is shut down —
-    /// the shell drops the sidebar sessions running on that tab's core there.
-    pub fn connect_closing(&self, f: impl Fn(&TabHandle) + 'static) {
-        *self.inner.on_closing.borrow_mut() = Some(Rc::new(f));
+    /// Registers what runs when a tab leaves this window, closed or moved away, before its
+    /// Neovim can be shut down — the shell drops the sidebar sessions running on that tab's
+    /// core there.
+    pub fn connect_leaving(&self, f: impl Fn(&TabHandle) + 'static) {
+        *self.inner.on_leaving.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// Registers what runs when a tab arrives from another window, once it is registered
+    /// here and before it is selected.
+    pub fn connect_arrived(&self, f: impl Fn(&TabHandle) + 'static) {
+        *self.inner.on_arrived.borrow_mut() = Some(Rc::new(f));
+    }
+
+    /// Answers this view's `create-window`, which libadwaita emits for a tab dropped outside
+    /// every bar, with the tab layer of a window `f` builds to receive it, or `None` to
+    /// refuse. The view owns `f`, so it must hold only weak references to anything that owns
+    /// the view.
+    pub fn connect_create_window(&self, f: impl Fn() -> Option<TabsHandle> + 'static) {
+        self.inner
+            .view
+            .connect_create_window(move |_view| f().map(|tabs| tabs.inner.view.clone()));
+    }
+
+    /// Moves `tab` the way a drop does: onto the end of `to`'s bar, or, with `None`, to the
+    /// front of the view this view's `create-window` answers. Answers `false` when nothing
+    /// moved: `tab` is not this window's, the new window was refused, or `to` is this window.
+    ///
+    /// No core borrow may be held across this call, since the departure and the arrival
+    /// borrow the tab's core.
+    pub fn move_tab(&self, tab: &TabHandle, to: Option<&TabsHandle>) -> bool {
+        if self.inner.entry_for(tab.page()).is_none() {
+            return false;
+        }
+        let (dest, position) = match to {
+            Some(dest) => (dest.inner.view.clone(), dest.inner.view.n_pages()),
+            None => {
+                let created = self
+                    .inner
+                    .view
+                    .emit_by_name::<Option<adw::TabView>>("create-window", &[]);
+                let Some(created) = created else {
+                    return false;
+                };
+                (created, 0)
+            }
+        };
+        if dest == self.inner.view {
+            return false;
+        }
+        self.inner.view.transfer_page(tab.page(), &dest, position);
+        true
     }
 
     /// The terminal session the selected tab's active pane shows, or `None` for an editor

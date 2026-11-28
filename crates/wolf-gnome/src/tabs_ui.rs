@@ -10,7 +10,8 @@
 //! `tab_view.rs` and [`crate::shell`].
 //!
 //! Its pure seams are `close_outcome`, `close_page_now`, `tab_label`, `tab_unsaved`,
-//! `window_close`, `quit`, `focused_tab` and `focus_edges`.
+//! `window_close`, `quit`, `focused_tab`, `focus_edges`, `page_detached`, `page_attached`
+//! and `emptied_window_closes`.
 //!
 //! Every tab runs its own captive Neovim
 //! (`specs/application-state.md#8-one-neovim-per-tab`), so no rule here routes a
@@ -49,6 +50,14 @@
 //! every call, with no de-duplication, so the edges are computed against the last
 //! focus sent: an unchanged focus sends nothing, and a switch sends the loss before
 //! the gain, so two Neovims never both hold it.
+//!
+//! ## A tab moving between windows
+//!
+//! [`page_detached`], [`page_attached`] and [`emptied_window_closes`] read libadwaita's
+//! `adw::TabView::transfer_page` order: the source's selection moves on and its
+//! `page-detached` fires, then the target's `page-attached` fires before it selects the page,
+//! and only then does `is-transferring-page` turn false on every view. A confirmed close's
+//! `page-detached` fires after its `close-page` and reads `is-transferring-page` false.
 
 use std::path::Path;
 
@@ -63,8 +72,8 @@ pub enum TabClose {
     CloseWindow,
 }
 
-/// One tab's identity within its window, minted when the tab opens and never
-/// reused while the window lives.
+/// One tab's identity, unique in the process: minted when the tab opens, kept when it
+/// moves to another window, never reused.
 ///
 /// What [`focused_tab`] and [`focus_edges`] speak in, so the focus rule needs no
 /// widget to name a tab.
@@ -242,6 +251,64 @@ pub fn focus_edges(previous: Option<TabId>, next: Option<TabId>) -> Vec<FocusEdg
         edges.push(FocusEdge { tab, gained: true });
     }
     edges
+}
+
+/// What a page's `page-detached` means for its tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Detached {
+    /// The tab is leaving for another view: its window forgets it and the process holds it.
+    Departed,
+    /// The tab has closed or its window is closing: nothing moves.
+    Gone,
+}
+
+/// What `page-detached` means, given whether the page's tab is still `registered` in the
+/// window and whether the window is closing: [`Detached::Departed`] exactly when the tab is
+/// registered and the window is not closing.
+///
+/// A close deregisters its tab before `close_page_finish`, and a closing window's teardown
+/// detaches every page, so only a transfer finds its tab still registered.
+#[must_use]
+pub fn page_detached(registered: bool, window_closing: bool) -> Detached {
+    if registered && !window_closing {
+        Detached::Departed
+    } else {
+        Detached::Gone
+    }
+}
+
+/// What a page's `page-attached` means for its tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Attached {
+    /// The page is one the window is opening itself: nothing to do.
+    Opened,
+    /// A tab in transit has landed: the window takes it.
+    Arrived,
+    /// A tab in transit has landed on a closing window: its Neovim is shut down.
+    ShutDown,
+}
+
+/// What `page-attached` means, given whether the process holds the page's tab
+/// `in_transit` and whether the window is closing.
+///
+/// A page not in transit is [`Attached::Opened`], since `open_tab`'s own `append` and
+/// `insert` fire `page-attached` too. A tab in transit is [`Attached::ShutDown`] on a closing
+/// window and [`Attached::Arrived`] otherwise.
+#[must_use]
+pub fn page_attached(in_transit: bool, window_closing: bool) -> Attached {
+    match (in_transit, window_closing) {
+        (false, _) => Attached::Opened,
+        (true, true) => Attached::ShutDown,
+        (true, false) => Attached::Arrived,
+    }
+}
+
+/// Whether a window closes because its last tab has moved away: it registers no `tabs`, no
+/// transfer is `transferring`, which a drag holds until the tab lands or returns, and the
+/// window is not already closing.
+#[must_use]
+pub fn emptied_window_closes(tabs: usize, transferring: bool, window_closing: bool) -> bool {
+    tabs == 0 && !transferring && !window_closing
 }
 
 /// What one tab shows: its title in the bar and its hover tooltip.

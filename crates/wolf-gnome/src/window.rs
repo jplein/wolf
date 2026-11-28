@@ -6,8 +6,9 @@
 //! [`build`] is the whole window. [`crate::coordinator`] is the process-scoped
 //! layer above it and owns what a second copy of would be wrong — the state store,
 //! the stacking order, the config, the cell metrics, the `app.`-namespace actions,
-//! the session's launch plans, the test-only readiness probe and the open channel's
-//! listener — so everything here is per-window by construction.
+//! the session's launch plans, the test-only readiness probe, the open channel's
+//! listener, and the tab ids and the tabs moving between windows — so everything here
+//! is per-window by construction.
 //!
 //! - **Output / wake:** each tab's [`WolfCore`](wolf_core::WolfCore) runs Neovim on its own tokio
 //!   runtime and signals that tab's own wake channel when a new frame is ready
@@ -29,7 +30,9 @@
 //!   plans are made once, above. [`build`] opens every planned tab with its own
 //!   Neovim before it builds any other widget; each tab's layout is realized on that
 //!   tab's own first wake with a window grid. The blocking calls that costs, and the
-//!   caps that bound it, are in `notes/wolf-gnome/crash-and-stall-recovery.md`.
+//!   caps that bound it, are in `notes/wolf-gnome/crash-and-stall-recovery.md`. A window
+//!   built to receive a tab dropped outside every bar ([`WindowContent::Receiving`]) opens
+//!   no tab of its own: its first tab arrives from the window it left.
 //!
 //!   Writing back is [`crate::persistence`], one instance per TAB, each gathering
 //!   from its own tab's Neovim: every tab is re-gathered on every commit and as the
@@ -136,6 +139,18 @@ pub const GEOMETRY_LOG_ENV: &str = "WOLF_GEOMETRY_LOG";
 /// when it has no bounds there.
 pub const GEOMETRY_LOG_PREFIX: &str = "wolf-geometry:";
 
+/// What a window [`build`] opens holds at first.
+pub enum WindowContent<'a> {
+    /// The launch plan: one [`crate::state_seam::TabPlan`] per tab to restore, the
+    /// active tab, the saved window size and whether the window is minimized.
+    Planned(&'a RestorePlan),
+    /// No tab: the window receives one moved from another window, through `page-attached`.
+    Receiving {
+        /// The window's size, or `None` for the default size.
+        window_size: Option<(i32, i32)>,
+    },
+}
+
 /// Everything [`build`] needs, as one struct rather than six positional
 /// parameters (`clippy::too_many_arguments` bites at seven), following the
 /// [`ShellParts`] / [`crate::persistence::StateParts`] / [`CloseParts`] precedent.
@@ -150,9 +165,8 @@ pub struct WindowParts<'a> {
     pub coordinator: &'a Coordinator,
     /// This window's identity, minted by the coordinator.
     pub id: WindowId,
-    /// The launch plan: one [`crate::state_seam::TabPlan`] per tab to restore, the
-    /// active tab, the saved window size and whether the window is minimized.
-    pub plan: &'a RestorePlan,
+    /// What the window holds at first.
+    pub content: WindowContent<'a>,
     /// The user configuration, read once for the process.
     pub config: &'a WolfConfig,
     /// The cell metrics, measured once for the process and shared by `Rc` with
@@ -471,6 +485,18 @@ impl WindowHandle {
         self.inner.tabs.selected()
     }
 
+    /// Moves the selected tab onto the end of `to`'s bar, or into a new window with `None`,
+    /// through [`TabsHandle::move_tab`], for the test-only tab-move action. `false` when
+    /// nothing moved.
+    pub fn move_selected_tab(&self, to: Option<&WindowHandle>) -> bool {
+        let Some(tab) = self.inner.tabs.selected() else {
+            return false;
+        };
+        self.inner
+            .tabs
+            .move_tab(&tab, to.map(|handle| &handle.inner.tabs))
+    }
+
     /// This window's tabs in the bar's page order ([`TabsHandle::in_page_order`]).
     #[must_use]
     pub fn tabs_in_page_order(&self) -> Vec<TabHandle> {
@@ -562,6 +588,10 @@ impl WindowHandle {
 /// the only window has no window at all and exits. A tab whose core fails is
 /// skipped, and the window opens with the others.
 ///
+/// With [`WindowContent::Receiving`] it opens no tab and never answers `None`: the
+/// window starts as an empty-state window at the home directory, runs no smoke-terminal
+/// hook and wakes nothing, and its first tab arrives through `page-attached`.
+///
 /// Registers the window with the coordinator BEFORE any tab's first drain, so
 /// nothing the drain reaches can act on a coordinator that does not yet know the
 /// window exists.
@@ -571,7 +601,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         app,
         coordinator,
         id,
-        plan,
+        content,
         config,
         metrics,
         present,
@@ -584,34 +614,53 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
 
     // Every planned tab first, before any other widget: each starts its own Neovim at its own
     // planned directory, and the window exists only if one of them did.
-    let tabs = tab_view::build(TabsParts { metrics, config });
-    let opened: Vec<Option<TabHandle>> = plan
-        .tabs
-        .iter()
-        .map(|tab| tabs.open_tab(tab_parts(tab)))
-        .collect();
-    let Some(first) = tabs.entries().first().cloned() else {
-        eprintln!(
-            "wolf-gnome: no tab of the window could start its core; the window is not opened"
-        );
-        return None;
+    let tabs = tab_view::build(TabsParts {
+        metrics,
+        config,
+        shared: &coordinator.shared_tabs(),
+    });
+    let (empty, launch_cwd, window_size, minimized) = match content {
+        WindowContent::Planned(plan) => {
+            let opened: Vec<Option<TabHandle>> = plan
+                .tabs
+                .iter()
+                .map(|tab| tabs.open_tab(tab_parts(tab)))
+                .collect();
+            let Some(first) = tabs.entries().first().cloned() else {
+                eprintln!(
+                    "wolf-gnome: no tab of the window could start its core; the window is not \
+                     opened"
+                );
+                return None;
+            };
+            // Each `open_tab` selects the page it appends; the launch ends on the planned active
+            // tab, or the first opened when that one failed to start.
+            let selected = opened
+                .get(plan.active_tab)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| first.clone());
+            tabs.select(&selected);
+            tabs.seed_recency();
+            // Test-only (WOLF_SMOKE_TERMINAL): a terminal pane in tab 0's first pane before the
+            // app reports ready.
+            if let Some(command) = crate::app::smoke_terminal_command() {
+                first.panes().request_terminal(command);
+            }
+            (
+                selected.is_empty(),
+                selected.launch_cwd(),
+                plan.window_size,
+                plan.minimized,
+            )
+        }
+        WindowContent::Receiving { window_size } => (
+            true,
+            workspace::home_dir().unwrap_or_default(),
+            window_size,
+            false,
+        ),
     };
-    // Each `open_tab` selects the page it appends; the launch ends on the planned active tab, or
-    // the first opened when that one failed to start.
-    let selected = opened
-        .get(plan.active_tab)
-        .cloned()
-        .flatten()
-        .unwrap_or_else(|| first.clone());
-    tabs.select(&selected);
-    tabs.seed_recency();
-    let empty = selected.is_empty();
-    let launch_cwd = selected.launch_cwd();
-    // Test-only (WOLF_SMOKE_TERMINAL): a terminal pane in tab 0's first pane before the app
-    // reports ready.
-    if let Some(command) = crate::app::smoke_terminal_command() {
-        first.panes().request_terminal(command);
-    }
 
     // Main child is the tab view so the overlay spans the pane area (`OVERLAY_ORIGIN_*_EXPECTED`);
     // add order is stacking. See notes/crates/wolf-gnome/src/window.rs.md#overlay-stacking-across-tabs
@@ -709,7 +758,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
 
     // The restored size, or the defaults. Window POSITION is never restored:
     // Wayland gives a client neither its own position nor screen geometry.
-    let (window_width, window_height) = plan.window_size.unwrap_or((WINDOW_WIDTH, WINDOW_HEIGHT));
+    let (window_width, window_height) = window_size.unwrap_or((WINDOW_WIDTH, WINDOW_HEIGHT));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         // The same string `title::window_title` falls back to, so the title never
@@ -797,6 +846,20 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         });
     }
 
+    // A tab dropped outside every bar lands in a window built for it. The application is
+    // resolved at call time, as `AppShell::new_window` does.
+    {
+        let coordinator = coordinator.weak();
+        let window = window.downgrade();
+        tabs.connect_create_window(move || {
+            let app = window.upgrade()?.application()?;
+            let coordinator = coordinator::upgrade(&coordinator)?;
+            coordinator
+                .open_receiving_window(&app)
+                .map(|handle| handle.inner.tabs.clone())
+        });
+    }
+
     let im = wire_keys(&window, &tabs, &picker, &palette, &buffers, &search);
     wire_close(CloseParts {
         window: &window,
@@ -835,7 +898,6 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
 
     let show: PaintedCallback = {
         let weak = Rc::downgrade(&handle.inner);
-        let minimized = plan.minimized;
         Box::new(move || {
             let Some(inner) = weak.upgrade() else {
                 return;

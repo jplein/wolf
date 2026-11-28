@@ -45,9 +45,9 @@ pub enum Route {
 /// The route for a request whose path names `target`, carrying `tab_id`.
 ///
 /// `tab_ids` maps each tab's `WOLF_TAB_ID` to its tab. An ID is live only when that window
-/// holds that tab in `windows`, since a [`TabId`] is unique only within its window, and a
-/// request with no live ID is handled as if it had none (§3). A file's project is
-/// [`wolf_core::project_directory`] over every live tab's non-empty directory.
+/// holds that tab in `windows`, so a tab that has closed or moved since `tab_ids` was read
+/// names nothing, and a request with no live ID is handled as if it had none (§3). A file's
+/// project is [`wolf_core::project_directory`] over every live tab's non-empty directory.
 #[must_use]
 pub fn route(
     target: &OpenTarget,

@@ -181,6 +181,14 @@ A new window with no stored frame to apply, from New Window or from Open Folder 
 
 Placement belongs to the platform. GNOME leaves it to the compositor. macOS has no window manager that places windows, so Wolf cascades the new window from the active window with `cascadeTopLeft(from:)`.
 
+### Moving a tab between windows
+
+A tab dragged onto another window's tab bar moves into that window where it is dropped, and becomes its selected tab. A tab dropped outside every tab bar moves into a new window that holds it alone. That window's size and placement belong to the platform; GNOME gives it the active window's normal size, as for New Window.
+
+The tab is the same tab. Its Neovim, its terminal sessions, its tab ID ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)), its panes, its previews and its unsaved buffers carry over untouched, and nothing is asked or restarted. A window whose last tab moves away closes without asking about unsaved changes, since nothing in it closes.
+
+The window state (§2) holds the tab in the window it moved to, at its tab-bar position. A move changes the stacking order (§3) only through focus: the window a tab lands in moves to the front when it gains focus, and a window that closes leaves the order.
+
 ## 8. One Neovim per tab
 
 Every tab runs its own captive Neovim, on both platforms. It starts when the tab is created or restored, background tabs included, and ends when the tab closes. Tabs never share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.

@@ -106,6 +106,9 @@ fn activate(app: &adw::Application, cell: &Rc<RefCell<Option<Coordinator>>>) {
     // Before any window exists, so the primary menu and the chord controller
     // resolve `app.quit` from the first window's first frame.
     coordinator.install_app_actions(app);
+    if smoke_tab_move_armed() {
+        coordinator.install_smoke_tab_move(app);
+    }
     // Before the restore, which still runs first for any request; `Coordinator::listen` says why.
     coordinator.listen(app);
     coordinator.restore_session(app);
@@ -210,6 +213,15 @@ pub(crate) fn init_lua_path() -> PathBuf {
 pub(crate) fn ready_file_path() -> Option<PathBuf> {
     let raw = std::env::var(ready_seam::READY_FILE_ENV).ok();
     ready_seam::ready_file_path(raw.as_deref()).map(PathBuf::from)
+}
+
+/// Whether the test-only [`coordinator::SMOKE_TAB_MOVE_ENV`] is set and non-empty, which
+/// installs the tab-move action ([`coordinator::Coordinator::install_smoke_tab_move`]).
+///
+/// GLUE only, shaped like [`ready_file_path`]. Called once per process, in `activate`.
+#[must_use]
+pub(crate) fn smoke_tab_move_armed() -> bool {
+    std::env::var_os(coordinator::SMOKE_TAB_MOVE_ENV).is_some_and(|raw| !raw.is_empty())
 }
 
 /// The program the test-only [`terminal::SMOKE_TERMINAL_ENV`] asks each window's first pane

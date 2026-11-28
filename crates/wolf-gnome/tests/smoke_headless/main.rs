@@ -142,6 +142,11 @@
 //! `dbus-run-session`, to ask its bus what it can activate. It is not in
 //! [`REQUIRED_TOOLS`], because no other smoke runs it; its absence fails that smoke,
 //! loudly, with exit 17.
+//!
+//! `tab_move::a_tab_moves_between_windows_with_its_neovim_under_cage` runs `gdbus`, which
+//! the devShell's `pkgs.glib` installs, to activate the app's armed tab-move action over
+//! the cage's bus. It is not in [`REQUIRED_TOOLS`], because no other smoke runs it; its
+//! absence fails that smoke, loudly, with exit 255.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -189,6 +194,7 @@ mod sidebar_toggles;
 mod split_commands;
 mod symbols;
 mod tab_bar;
+mod tab_move;
 mod terminal;
 mod terminal_colours;
 mod terminal_terminfo;
@@ -2122,6 +2128,12 @@ exit_bands! {
     /// The exit codes `drawer_divider::DRAWER_RESIZE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
     /// and 40, [`RESIZE_OUTPUT_FRAGMENT`]'s two included.
     DD_RESIZE_EXITS = 224..=230;
+    /// The exit codes of `tab_move::TM_BODY`, past the prelude's 40 and `quit_app`'s 241 and
+    /// 242.
+    TM_EXITS = 243..=255;
+    /// The exit code of `tab_move::TM_BODY`'s window count, below `quit_app`'s 241 and 242,
+    /// since [`TM_EXITS`] fills the codes above them.
+    TM_WINDOW_EXITS = 240..=240;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.
