@@ -5,9 +5,12 @@
 //! [`ASSERTED_OCR_TERMS`], and a smoke that OCRs nothing registers none.
 //!
 //! A smoke that owns an [`ASSERTED_OCR_TERMS`] row registers every fixture and readback in its
-//! cwd in [`RELAUNCH_FIXTURE_NAMES`], and a smoke that owns none registers nothing there.
-//! [`assert_fixture_registered`] holds an owner to that for each fixture it writes through
-//! `write_relaunch_fixtures`.
+//! cwd in [`RELAUNCH_FIXTURE_NAMES`], and [`assert_fixture_registered`] holds it to that for
+//! each fixture it writes through `write_relaunch_fixtures`. A smoke that OCRs nothing
+//! registers nothing there. A smoke that OCRs only terms another smoke owns, such as
+//! `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage` and
+//! `an_empty_tabs_view_takes_its_neovims_normal_background_under_cage`, keeps the rows it has,
+//! and the check returns at once for it.
 
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
@@ -191,8 +194,12 @@ use super::*;
 /// asserts on the same terms.
 ///
 /// Owning a row here is also what puts a smoke's fixtures in [`RELAUNCH_FIXTURE_NAMES`]: a
-/// smoke that owns a row registers every fixture and readback in its cwd there, and a smoke
-/// that owns none registers nothing. The smokes that contribute no rows do so on purpose, and
+/// smoke that owns a row registers every fixture and readback in its cwd there, and
+/// [`assert_fixture_registered`] holds it to that. A smoke that OCRs nothing registers nothing.
+/// A smoke that OCRs only terms another smoke owns, such as
+/// `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage` and
+/// `an_empty_tabs_view_takes_its_neovims_normal_background_under_cage`, keeps the rows it has,
+/// and the check returns at once for it. The smokes that contribute no rows do so on purpose, and
 /// it is worth being explicit about which and why:
 ///
 /// * `colon_qa_closes_the_window_under_cage` captures no PNG and asserts only that
@@ -1072,8 +1079,11 @@ const EXEMPT_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
 /// Fails `smoke` when it owns an [`ASSERTED_OCR_TERMS`] row and `name`, a fixture it is about to
 /// write into its cwd, has no [`RELAUNCH_FIXTURE_NAMES`] or [`EXEMPT_FIXTURE_NAMES`] row.
 ///
-/// A smoke that owns no such row OCRs nothing a fixture name could satisfy, so it registers
-/// nothing and returns at once.
+/// A smoke that owns no such row returns at once. That is a smoke that OCRs nothing, and
+/// registers nothing, or one that OCRs only terms another smoke owns, such as
+/// `search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage` and
+/// `an_empty_tabs_view_takes_its_neovims_normal_background_under_cage`, and keeps the rows it
+/// has.
 pub(crate) fn assert_fixture_registered(smoke: &str, name: &str) {
     if !ASSERTED_OCR_TERMS
         .iter()

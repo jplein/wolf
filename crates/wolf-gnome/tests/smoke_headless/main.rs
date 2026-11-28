@@ -2079,7 +2079,8 @@ exit_bands! {
     /// The exit codes `drawer_divider::DRAWER_DIVIDER_BODY` adds to [`POINTER_PREAMBLE`]'s
     /// 11-15 and 40.
     DD_EXITS = 71..=81;
-    /// The exit codes of `zoom_pane::ZOOM_LAYOUT`'s readbacks, which both Zoom Pane bodies run.
+    /// The exit codes of `zoom_pane::ZOOM_LAYOUT`'s readbacks, which the Zoom Pane bodies run
+    /// before their own codes.
     ZP_LAYOUT_EXITS = 82..=85;
     /// The exit codes `zoom_pane::ZOOM_PANE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// past [`ZP_LAYOUT_EXITS`].
