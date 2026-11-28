@@ -104,17 +104,17 @@ Which side to correct depends on what just changed. The rule at the top of this 
 
 ## Code comments
 
-A non-doc comment is at most two lines, and each line is at most 100 characters, measured from the comment marker. Doc comments are exempt: Rust `///`, `//!`, `/** */` and `/*! */`, and Swift `///` and `/** */`. Plain `//`, `#`, `--` and `/* */` are in scope. A line whose text after the marker is a single token with no whitespace, such as a URL or a long path, is exempt from the width limit but still counts as a line.
+A non-doc comment is at most two lines, and each line is at most 100 characters, counted from the comment marker, the marker included. Doc comments are exempt: Rust `///`, `//!`, `/** */` and `/*! */`, and Swift `///` and `/** */`. Plain `//`, `#`, `--` and `/* */` are in scope. A line whose text after the marker is a single token with no whitespace, such as a URL or a long path, is exempt from the width limit but still counts as a line, and so is a line of `See` followed by one such token, as a comment's link to its mirror is.
 
 When a comment is over the limit, apply the two-question test to every sentence, in this order: cut what fails it, shorten what is left to fit in two lines, and only then move the remainder into the file's mirror, `notes/<repo-relative path>.md`, under a `##` heading. The comment keeps the constraint and links the heading on its second line, as `See notes/<path>.md#<anchor>`.
 
-A comment, doc comments included, says what the code does and why, never how many callers, routes or tests use it, as in "the one route to a terminal pane". Nothing checks such a count, and it goes false when the next one is added.
+A comment, doc comments included, says what the code does and why, never how many callers, routes or tests use it, as in "the one route to a terminal pane". Such a count goes false when the next one is added. doc-lint's [`code-count`](tools/doc-lint/README.md#counts) flags the common forms in comments and `notes/`, a count word directly before a noun such as `tests` or `callers`, but not every wording, so the rule still applies where the check is silent.
 
 A comment or doc never restates a registry's length, its last entry or a range of its discriminants, such as "`0` … `30`" or "`NEW_WINDOW` .. `ZOOM_PANE`"; it names or links the registry instead. Nothing keeps such a copy true, and appending an entry makes it false.
 
-A Markdown path written in a comment is root-relative, and when it starts with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, doc-lint checks that it exists and that its anchor matches a heading. There is no suppression comment. Never convert a comment to a doc comment to escape the limit.
+A Markdown or Swift path written in a comment is root-relative, and when it starts with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, doc-lint checks that it exists, and for a Markdown path that its anchor matches a heading. There is no suppression comment. Never convert a comment to a doc comment to escape the limit.
 
-The limits are enforced by [doc-lint](tools/doc-lint/README.md), which gates on both platforms through [`gates.sh`](gates.sh): `//tools/lint:comments` under `bazel test //...` and the checkout-wide `doc-lint --root` on macOS, and every rule through Cargo on Linux.
+The limits are enforced by [doc-lint](tools/doc-lint/README.md), which gates on both platforms through [`gates.sh`](gates.sh): `//tools/lint:comments` under `bazel test //...` and the checkout-wide `doc-lint --root` on macOS, and every rule through Cargo on Linux. The exception is the anchor check, `doc-anchor`, which `gates.sh` skips on both platforms so that a comment can link a README heading the technical writer has yet to write; regina's documentation gate runs it ([why](notes/gates.sh.md#doc-anchor)). Outside regina, run `doc-lint --root .` to check anchors.
 
 ## Markdown
 
