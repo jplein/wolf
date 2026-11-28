@@ -18,11 +18,12 @@ Some targets stage more: `search` adds `//bazel/rg:rg_tree` and wires `WOLF_RG_B
 
 ## The shared harness — `common/mod.rs`
 
-The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `DEFAULT_COLS` and `DEFAULT_ROWS`.
+The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `deescape()`, `DEFAULT_COLS` and `DEFAULT_ROWS`, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses.
 
 Where the wolf-core suite panics without a real nvim, these tests skip loudly through `nvim_bin_or_skip()`, so a host that cannot provision the pinned Neovim is a no-op pass rather than a failure. That helper is also the state-dir funnel, so every test calls it before `wolf_ffi_start`; [`state_isolation.rs`](#state_isolationrs) is the guard.
 
 - Because the helper publishes `WOLF_NVIM_BIN`, a test body needs no `std::env::set_var("WOLF_NVIM_BIN", …)` of its own — do not copy one from a sibling. Most real-nvim binaries here still carry that redundant write at the top of each test body, which the helper makes a no-op and which races its neighbours' environment reads in any binary holding more than one test. Removing them is pure plumbing that touches no assertion, and nobody has done it.
+- The key, Ex and wait helpers the suite shares: `char_key`, `enter_key`, `send_ex_command`, `live_windows`, `live_window_count`, `wait_for_attach`, `wait_for_current_file`, `wait_for_markdown_active`, `wait_for_active_win`, `wait_for_previews`, `focus_markdown_source`, `seed_markdown_cwd` and `start_attached`. `send_ex_command`'s `cmd` includes the `:`, and the command goes through `init.lua`'s abbreviations, so `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running ([why](../../../runtime/nvim/README.md#decisions)). Each wait panics after `FLUSH_TIMEOUT`.
 - `orlando_dir_or_none()`, `lighthouse_dir_or_none()`, `parsers_dir_or_none()`, `nvim_treesitter_dir_or_none()` — staged vendored-tree resolvers, each over its own `WOLF_TEST_*_DIR`. Bazel wires all four from runfiles; the Linux devShell exports the orlando and lighthouse ones from the same derivations the Nix package installs, and the two treesitter resolvers fall back to its `WOLF_PARSERS_DIR` and `WOLF_NVIM_TREESITTER_DIR`. So every tree resolves on both platforms, and only a `cargo test` run outside the shell reaches the `None` arm, which returns the dependent test as a loud skip rather than a failure.
 - The treesitter resolvers' `WOLF_TEST_*`-first order is load-bearing, as their doc comments explain, and untested: each host sets only one of the two variables, so no run reaches both arms. That gap is accepted rather than closed.
 - Deleting either `shellHook` export reddens nothing in this suite — the tests over that tree would skip and pass — so `crates/wolf-gnome/tests/flake_exports.rs` carries a guard asserting both lines are still in `flake.nix`.
@@ -362,7 +363,7 @@ Real-nvim coverage of the split-panes bridge — `windows()`, `active_win`, `gri
 
 **Covers** — the Markdown-preview bridge: the `is_markdown_active` gate, the in-place `open_preview()` and its round-trip with `edit_source()` including scratch reuse across cycles, the `previews()` rows (two panes previewing one source share the scratch), the buffer picker's one-row-per-file union with no `Preview: ` rows, and `render_preview` HTML (headings, slugs, LaTeX).
 
-Also `preview_buffer(win, bufnr)` — markdown binds and returns the source bufnr, non-markdown returns 0, an unsaved `Untitled.md` works — `preview_file(win, path)` link-follow with the source left buflisted only on success, and the scroll-sync cursor join: a row's `source_cursor_line()` / `source_cursor_col()` matching `Snapshot.markdown_cursors` for its own source buffer, and the `line == 0` sentinel a background-loaded source produces. Real nvim; target `//crates/wolf-ffi:preview` (staged nvim runfiles or `WOLF_NVIM_BIN`, `tags = ["no-sandbox"]`). Each case seeds its own temp cwd and polls the local `wait_for_*` helpers.
+Also `preview_buffer(win, bufnr)` — markdown binds and returns the source bufnr, non-markdown returns 0, an unsaved `Untitled.md` works — `preview_file(win, path)` link-follow with the source left buflisted only on success, and the scroll-sync cursor join: a row's `source_cursor_line()` / `source_cursor_col()` matching `Snapshot.markdown_cursors` for its own source buffer, and the `line == 0` sentinel a background-loaded source produces. Real nvim; target `//crates/wolf-ffi:preview` (staged nvim runfiles or `WOLF_NVIM_BIN`, `tags = ["no-sandbox"]`). Each case seeds its own temp cwd and polls its own and [the shared](#the-shared-harness--commonmodrs) `wait_for_*` helpers.
 
 **Gotchas** — the startup buffer is already a markdown `Untitled.md`, so `wait_for_markdown_active(true)` returns instantly across a markdown-to-markdown `:e`; use `wait_for_current_file` as the switch barrier before a synchronous `open_preview`. The temp cwd is nvim's working dir and search root, so keep it alive until after `shutdown()`.
 
@@ -392,13 +393,13 @@ That the harness's state-dir funnel keeps a real-nvim test off the user's Wolf s
 
 **Decisions**
 
-- Re-exec, because `HOME` and `WOLF_STATE_DIR` cannot be rewritten safely inside a running test binary: `setenv` races other threads, and the harness publishes once per binary.
-- The control payload is what makes the isolated `!ignorecase` non-vacuous. The parent requires each child to report exactly one passed test, so a renamed payload fails rather than passing on zero tests.
+- The re-exec and its checks are [`wolf-test-support`'s harness](../../wolf-test-support/src/README.md#reexecrs), shared with wolf-gnome's guard.
+- The control payload is what makes the isolated `!ignorecase` non-vacuous.
 
 **Gotchas**
 
-- Both payloads show as ignored, return at once without `WOLF_TEST_PLANTED_HOME`, and run only through the parent.
-- `PLATFORM_STATE_REL` must match `state_dir()`'s platform default, or the isolated payload's precondition fails loudly. The Linux arm runs only under `cargo test` on Linux.
+- Both payloads show as ignored and run only through the parent.
+- `PLATFORM_STATE_REL`'s Linux arm, which [must match](../../wolf-test-support/src/README.md#reexecrs) `state_dir()`'s default, runs here only under `cargo test` on Linux.
 
 #### `tabpages.rs`
 

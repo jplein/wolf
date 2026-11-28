@@ -99,6 +99,15 @@ The frame-time instrument's smoke: typing bursts with `WOLF_FRAME_STATS` armed, 
 
 The header bar's contents smoke: one keyboard-only launch, so no pointer hover reaches the capture, and one capture before any key. The header band's columns are read as ink against the bar's own background, the dominant colour of the span the titlebar smokes read as one flat fill. The run of ink holding the Search toggle's centre must start where the group follows Back/Forward, within half an image button, and nothing may lie right of it, so the start holds Back/Forward and the group alone, as the macOS toolbar does. Then `Ctrl+Shift+O`, a query and Enter must open the fixture, read back as Neovim's buffer name.
 
+#### `ink.rs`
+
+The ink mask the symbols tests measure glyphs with: which pixels of a window are ink, and the two measures between masks. [`symbols_fallback.rs`](../README.md#symbols_fallbackrs) compiles this file through `#[path]`, so the smoke and the pixel test read glyphs the same way.
+
+**Decisions**
+
+- A match is the one-pixel-tolerant `ink_distance`, a difference the exact `ink_xor`: the hex box sits inside U+F07B's solid ink, where a tolerant measure reads the two as near.
+- Both panic on masks of different sizes. `Mask::of` asserts nothing, so each caller checks its own premises.
+
 #### `lighthouse.rs`
 
 Not a smoke: the oracle that reads expected colours from the pinned `colors/lighthouse.lua` in the tree `WOLF_TEST_LIGHTHOUSE_DIR` names, a copy of wolf-ffi's `common::Lighthouse` that parses the same shapes ([`//bazel/lighthouse`](../../../../bazel/lighthouse/README.md#the-pin)). It is read in the test process only: the packaged smokes scrub the variable from the cage. Its `stage_init_lua` stages the checkout's `init.lua` beside a copy of the pinned colorscheme, for a smoke that runs the real Lighthouse.
@@ -179,7 +188,7 @@ The split-command smokes: from an editor, a terminal and a preview pane, the pal
 
 #### `symbols.rs`
 
-The symbols-face smoke: one launch at the smoke config shows `M` and the icons U+F07B, U+E0A0 and U+F401 in an editor buffer, set through `nr2char`, and in a `:terminal` whose shell prints them. In each `grim` capture, `M` must match DejaVu Sans Mono alone, every icon the symbols face alone and not the hex box, and U+F401 must differ from DejaVu Sans Mono alone. The references are painted in the test process through `wolf_gnome::paint`, on the surface kind each pane paints on, and the preconditions hold the grid origin and the cell to the values the pointer smokes use.
+The symbols-face smoke: one launch at the smoke config shows `M` and the icons U+F07B, U+E0A0 and U+F401 in an editor buffer, set through `nr2char`, and in a `:terminal` whose shell prints them. In each `grim` capture, `M` must match DejaVu Sans Mono alone, every icon the symbols face alone and not the hex box, and U+F401 must differ from DejaVu Sans Mono alone. Its masks and measures are [`ink.rs`](#inkrs)'s. The references are painted in the test process through `wolf_gnome::paint`, on the surface kind each pane paints on, and the preconditions hold the grid origin and the cell to the values the pointer smokes use.
 
 #### `tab_bar.rs`
 

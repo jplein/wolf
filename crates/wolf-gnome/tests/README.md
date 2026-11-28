@@ -307,12 +307,12 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Decisions**
 
-- A Linux-only port of wolf-ffi's guard, whose [entry](../../wolf-ffi/tests/README.md#state_isolationrs) gives the reasons for the re-exec and the control payload. The scratch homes come from `common::unique_temp_dir` and are deleted on drop, not from `tempfile`, for [`release_profile.rs`](#release_profilers)'s lock-file reason.
+- A Linux-only port of wolf-ffi's guard, whose [entry](../../wolf-ffi/tests/README.md#state_isolationrs) gives the reason for the control payload. Both guards share the scratch home and re-exec helpers of [`wolf-test-support`](../../wolf-test-support/src/README.md#reexecrs).
 
 **Gotchas**
 
 - Requires `WOLF_NVIM_BIN`; unlike wolf-ffi's guard, the parent panics through `common::require_nvim_bin` rather than skipping.
-- Both payloads show as ignored and return at once without `WOLF_TEST_PLANTED_HOME`, so `--include-ignored` never runs one against the real `HOME`.
+- The parent sets no `WOLF_STATE_DIR`, since `require_nvim_bin` runs no state-dir funnel. So the child's removal of it is exercised only when the caller's environment exports one.
 
 #### `symbols_fallback.rs`
 
@@ -326,7 +326,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 **Decisions**
 
 - U+F401 is the discriminator: fontconfig's own sort already reaches the symbols face for U+F07B, but serves U+F401 from DejaVu Sans.
-- Each reference is the same content through the same painter with one family, so glyph placement is identical by construction. A match is the one-pixel-tolerant `ink_distance`, a difference the exact `ink_xor`.
+- Each reference is the same content through the same painter with one family, so glyph placement is identical by construction. A match is the one-pixel-tolerant `ink_distance`, a difference the exact `ink_xor`, both from [`smoke_headless/ink.rs`](smoke_headless/README.md#inkrs).
 
 **Gotchas**
 
@@ -441,7 +441,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Covers**
 
-- Re-exports, for this crate's integration tests, the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `require_nvim_bin`, `unique_temp_dir`, `config`/`config_in`, `FlushWaiter` and `wake_channel`, `start_core_sized`, the terminal-session helpers, and the grid and timeout constants. It defines nothing of its own.
+- Re-exports, for this crate's integration tests, the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `require_nvim_bin`, `unique_temp_dir`, `config`/`config_in`, `FlushWaiter` and `wake_channel`, `start_core_sized`, the terminal-session helpers, the grid and timeout constants, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses. It defines nothing of its own.
 
 **Gotchas**
 

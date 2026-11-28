@@ -6,11 +6,27 @@ The harness's modules. The crate-level view, who consumes it and how, is in [`..
 
 #### `lib.rs`
 
-Purpose: the crate root. It declares the grid size most tests attach with, `DEFAULT_COLS` by `DEFAULT_ROWS`, and the `FLUSH_TIMEOUT` and `POLL_INTERVAL` the waits and polls here use.
+Purpose: the crate root. It declares the grid size most tests attach with, `DEFAULT_COLS` by `DEFAULT_ROWS`, and the `FLUSH_TIMEOUT` and `POLL_INTERVAL` the waits and polls here use. `deescape(word)` strips backslashes from a completion word, which Neovim reports raw or shell-escaped depending on the environment.
 
 **Decisions**
 
 - The modules are private and every public item is re-exported flat at the root, so a consumer's `pub use wolf_test_support::{…}` names no module.
+
+#### `reexec.rs`
+
+Purpose: the re-exec harness of the state-isolation guards in wolf-ffi and wolf-gnome. A guard's visible test plants a scratch `HOME` with `plant_home()`, re-runs its own binary on one ignored payload with `run_child`, and checks it with `assert_child_passed`. The payload opens with `planted_home_or_return`.
+
+**Decisions**
+
+- Re-exec, because `HOME` and `WOLF_STATE_DIR` cannot be rewritten inside a running test binary: `setenv` races other threads, and the harness publishes once per binary.
+- `run_child` removes `WOLF_STATE_DIR`, `XDG_STATE_HOME` and `XDG_DATA_HOME`, so the default under `HOME` is the only place Wolf can look.
+- `ScratchDir` stands in for `tempfile::TempDir`, since the crate depends on `std` and wolf-core alone.
+
+**Gotchas**
+
+- `PLATFORM_STATE_REL` must match `wolf_core::state_dir()`'s platform default, or the isolated payload's precondition fails loudly.
+- `assert_child_passed` requires exactly one passed test, so a renamed payload fails rather than passing on zero.
+- A payload returns at once without `PLANT_ENV`, so `--include-ignored` never runs one against the real `HOME`.
 
 #### `resolve.rs`
 
@@ -18,15 +34,14 @@ Purpose: resolves the pinned `nvim` and `rg`, the captive `init.lua`, and Bazel 
 
 **Public API**
 
-- `require_nvim_bin()` panics when no Neovim resolves, for wolf-core's and wolf-gnome's test bodies, which handle no skip. `nvim_bin_or_skip()` prints a skip banner and returns `None`, and its caller must `return`, never panic or assert success. `rg_bin_or_skip()` follows the same contract. A skip passes, so green does not by itself prove the binary ran.
+- `require_nvim_bin()` panics when no Neovim resolves, for the test bodies that handle no skip. `nvim_bin_or_skip()` prints a skip banner and returns `None`, and its caller must `return`, never panic or assert success. `rg_bin_or_skip()` follows the same contract. A skip passes, so green does not prove the binary ran.
 - `nvim_bin_or_skip()` also sets up the throwaway `WOLF_STATE_DIR` ([`core_config.rs`](#core_configrs)), so a test that starts a core with no `CoreConfig` from this crate, as through `wolf_ffi_start`, calls it first.
 - `resolve_runfile_value(value)` takes an absolute or runfiles-relative path. `resolve_test_runfile(env_key)` reads it from a variable, unset and empty alike giving `None`.
 
 **Decisions**
 
-- An explicit `WOLF_NVIM_BIN` is trusted only when absolute and existing; otherwise the staged `WOLF_TEST_NVIM_DIR` tree wins. Bazel injects a relative value, and nvim is spawned with its cwd a temp dir, where a relative path fails.
-- Both nvim helpers publish the result in `WOLF_NVIM_BIN`, once per binary behind a `OnceLock` and only when it differs. `WolfCore::start` takes its binary from that variable alone, and a per-test `setenv` would race the parallel tests' `getenv`.
-- `rg_bin_or_skip()` publishes an absolute `WOLF_RG_BIN`, since Bazel injects a runfiles-relative one.
+- An explicit `WOLF_NVIM_BIN` is trusted only when absolute and existing; otherwise the staged `WOLF_TEST_NVIM_DIR` tree wins. Bazel injects a relative value, and nvim runs in a temp cwd, where a relative path fails.
+- All three helpers publish an absolute path, the nvim ones in `WOLF_NVIM_BIN` and `rg_bin_or_skip()` in `WOLF_RG_BIN`, once per binary behind a `OnceLock` and only when it differs, so a later change to either goes unseen. The core spawns from that variable alone, Bazel injects runfiles-relative values, and a per-test `setenv` races the parallel tests' `getenv`.
 - `init_lua_path()` prefers the staged `WOLF_TEST_INIT_LUA`. Under Bazel `CARGO_MANIFEST_DIR` is a sandbox path absent at test time, and nvim given a missing `-u` file hangs on a `Press ENTER` prompt.
 
 #### `core_config.rs`

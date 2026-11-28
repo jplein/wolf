@@ -20,7 +20,7 @@ Each entry below says which kind it is. Under Cargo, a real-nvim test needs `WOL
 
 Not a test — the shared harness compiled into every real-nvim target in this directory (each such target lists it in `srcs`). Headless targets do not include it.
 
-It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: the nvim, `init.lua` and runfile resolution, including why a relative `WOLF_NVIM_BIN` is not trusted; the temp cwd and the hermetic `WOLF_STATE_DIR`; `config` and `config_in`; `FlushWaiter` and its waits; `start_core_sized`; and the terminal-session helpers. `require_nvim_bin()` is the one used here, since these test bodies handle no skip.
+It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: the nvim, `init.lua` and runfile resolution, including why a relative `WOLF_NVIM_BIN` is not trusted; the temp cwd and the hermetic `WOLF_STATE_DIR`; `config` and `config_in`; `FlushWaiter` and its waits; `start_core_sized`; the terminal-session helpers; and `deescape`. `require_nvim_bin()` is the one used here, since these test bodies handle no skip.
 
 Its own helpers:
 
@@ -30,7 +30,9 @@ Its own helpers:
 - `start_core_with_temp_md[_sized]` opens a temp `.md` and returns once `FlushWaiter::wait_for_open` sees it current and drawn. It panics naming the file after `FLUSH_TIMEOUT`.
 - `short_tempdir()` returns an owned, canonical temp dir under the first of the OS temp dir and `/tmp` that is writable and at most `SHORT_TEMP_ROOT_MAX` bytes canonical. A swap-bearing fixture placed in it must keep its name within `SHORT_FIXTURE_NAME_MAX`; `SWAP_NAME_MAX` mirrors init.lua's constant.
 - Terminal extras over the shared session helpers: `interactive_sh` and `cat_command` build `/bin/sh` commands. `cat_command(prelude)` prints `prelude`, makes its tty raw without echo, prints `CAT_READY` and becomes `cat -v`, so `cat_output` shows each byte the session was sent. `open_cat`, `run_line`, `term_key`, `term_ctrl` and `settle_for` drive a session; `win_terminal`, `terminal_windows`, `active_window` and `grid_of_win` read the bindings in `win_buffers`; `wait_for_pid`, `pid_alive` and `wait_for_pid_gone` follow a shell's process.
-- `send_ex` types `:{cmd}<CR>` as keystrokes; `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC.
+- `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s abbreviations: `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
+- `self_sigkill` crashes nvim from its own `:lua` line, so what the command line shows afterwards is not pinned: a dying nvim's last frames may be lost ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+- `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC. Its timeout names the active window and its `win_buffers` entry.
 
 **Gotchas**
 
@@ -150,7 +152,7 @@ Real Neovim (`//crates/wolf-core:cmdline_pum`: staged nvim runfiles, `WOLF_NVIM_
 
 **Gotchas**
 
-- Fixtures are seeded into a temp dir pinned as nvim's cwd by a local `start_core_in(cwd)`; no `common` helper lets a test choose the cwd.
+- Fixtures are seeded into a temp dir pinned as nvim's cwd by a local `start_core_in(cwd)`.
 - Completion words can arrive shell-escaped (`File\ A.md`), so assertions compare through `deescape`.
 
 #### `command_mru.rs`
