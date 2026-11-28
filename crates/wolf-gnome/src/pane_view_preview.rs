@@ -668,37 +668,42 @@ impl PaneInner {
     /// origin at all is that a relative `![](img.png)` can resolve from disk;
     /// everything else the renderer emits is inlined.
     ///
-    /// ## The documented "an absolute path kills the web process" hazard does NOT fire
+    /// ## The documented "an absolute path kills the web process" hazard, measured
     ///
-    /// `webkit_web_view_load_html`'s own documentation — still shipped in the pinned
-    /// WebKitGTK's `WebKit-6.0.gir` — says that when `base_uri` is non-null, "absolute
-    /// local paths that are not children of @base_uri will cause the web process to
-    /// terminate". Core passes `Tag::Image` and raw HTML blocks through verbatim, so an
-    /// ordinary user document arrives here carrying whatever absolute path its author
-    /// wrote. Were that sentence true on this front-end, a base URI would be WORSE than
-    /// none: merely previewing a file would kill the pane.
+    /// `webkit_web_view_load_html`'s API documentation, in WebKitGTK's `WebKit-6.0.gir`,
+    /// says that when `base_uri` is non-null, "absolute local paths that are not
+    /// children of @base_uri will cause the web process to terminate". Core passes
+    /// `Tag::Image` and raw HTML blocks through verbatim, so an ordinary user document
+    /// arrives here carrying whatever absolute path its author wrote. Were that
+    /// sentence true on this front-end, a base URI would be WORSE than none: merely
+    /// previewing a file would kill the pane.
     ///
-    /// MEASURED under `cage`, one run per document, each read from a temporarily
-    /// connected `web-process-terminated` handler: an `<img>` naming a real file by
-    /// absolute path OUTSIDE the base's directory (it rendered), an absolute path that
-    /// does not exist, `<img src="/etc/hosts">`, `/etc/passwd`, `file:///etc/shadow`,
-    /// a `../` traversal, an out-of-base `<link rel=stylesheet>` and `<script src>`
-    /// (both applied), an out-of-base `<iframe>`, and the relative and in-base
-    /// controls.
+    /// The method: on the Linux worker, under `cage`, a `web-process-terminated`
+    /// handler connected temporarily beside this view's others in
+    /// [`Self::sync_preview_view`], one run per document, each a Markdown source
+    /// holding one raw HTML block: an `<img>` naming a real file by absolute path
+    /// OUTSIDE the base's directory, an absolute path that does not exist,
+    /// `<img src="/etc/hosts">`, `/etc/passwd`, `file:///etc/shadow`, a `../`
+    /// traversal, an out-of-base `<link rel=stylesheet>` and `<script src>`, an
+    /// out-of-base `<iframe>`, and the relative and in-base controls. The handler's
+    /// falsifier is part of the method: `SIGKILL` to the WebProcess must read
+    /// `reason=Crashed` on the same build, or the silence is an unwired signal and not
+    /// evidence.
     ///
-    /// **The signal fired in none of the eleven.** Every run reached
-    /// `LoadEvent::Finished` with the preview still bound and the app alive. The
-    /// handler's own falsifier was run rather than assumed: `SIGKILL` to the
-    /// WebProcess produced `reason=Crashed` on the same build, so the silence is
-    /// evidence and not an unwired signal.
+    /// **By that method the signal fired in none of the eleven.** Every run reached
+    /// `LoadEvent::Finished` with the preview still bound and the app alive; the
+    /// out-of-base image rendered, and the stylesheet and script both applied. That
+    /// worker's container cannot run bubblewrap, so WebKit runs the web process
+    /// unsandboxed there and says so on stderr (`Bubblewrap does not work inside of
+    /// this container, sandboxing will be disabled.`), and the reading says nothing
+    /// about a sandboxed one.
     ///
     /// Pixels are NOT a reading of this and a re-measurement must not use them: after
     /// that deliberate kill the capture was byte-identical to the healthy one, because
     /// the last committed frame stays on screen. Connect the signal.
     ///
-    /// No smoke repeats this measurement, so a WebKitGTK bump owes it again by the
-    /// same method: a connected `web-process-terminated` handler over the same
-    /// documents.
+    /// No smoke takes this reading, so it speaks for the WebKitGTK the method last ran
+    /// against, and only running the method again re-checks it.
     ///
     /// ## The one behavioural asymmetry between the two paths
     ///
