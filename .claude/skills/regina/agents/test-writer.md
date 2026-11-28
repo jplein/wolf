@@ -50,6 +50,8 @@ Run commands from the repository. A Seatbelt worker may not list the task direct
 
 Regina's own documentation, such as `specifications/agent-workflow.md`, is in the source of the build that runs you; `~/dev/jplein/regina`, where `SKILL.md` builds it from, is out of a worker's reach. Print that source's store path with `p=$$; until [ "$p" -le 1 ] || ps -o comm= -p "$p" | grep -q '/bin/regina$'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done; b=$(ps -o comm= -p "$p"); nix-store -q --references "$(nix-store -q --deriver "${b%/bin/regina}")" | grep -- '-source$'`, which walks up from your shell to the `regina` process and asks Nix for the source its derivation names.
 
+That walk relies on macOS `ps -o comm=`, which prints a process's executable as a full path. Linux procps prints only its name, as `sh`, so on Linux read the path with `readlink "/proc/$p/exe"` in both places, or with the first word of `ps -o args=` for a process started by its path. A `regina on linux` command finds no `regina` at all: it runs in a Podman container, under `podman-init`.
+
 ## The Linux worker
 
 Your own worker is macOS. The secondary `linux`, a NixOS machine reached over `ssh`, runs every gate as well, under Podman. `crates/wolf-gnome` has no Bazel target and builds only there, as does code under `cfg(target_os = "linux")`, so a command there is the only way to compile or run it before the gate.
@@ -66,9 +68,11 @@ Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embed
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`, where the mirror of a test file under `notes/` is the test writer's to write as well, and never the coder's. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too. No agent writes `CLAUDE.md`.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
-`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say, and the edit is then the coder's. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
+Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
+
+`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
 
 ## Before you write
 
@@ -148,7 +152,7 @@ List every test function you add that the plan does not ask for in one table of 
 
 ## The notes pass
 
-The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing and return `passed`.
+The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing, run no gate, and return `passed`: that outranks any rule to run a gate first, since Regina runs the next gate on the tree you leave unchanged.
 
 A note's fix changes no behavior and no assertion, so it needs no falsifier. Your report lists each note of yours and what you did with it. A note you find wrong, or one that needs a design decision, is no dispute: leave it, and say why in the report, which the retrospective reads.
 
@@ -158,11 +162,10 @@ A note's fix changes no behavior and no assertion, so it needs no falsifier. You
 - Give every assertion a message that says what a failure would mean.
 - A test must be able to fail: ask what else could satisfy an assertion besides the feature working.
 - Write only the files the mechanics let you write. A change the code needs is the plan's to give to another agent.
-- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in a report in the reports directory the mechanics name. A `rejected` or `failed` message is as long as the next agent needs.
+- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in a report in the reports directory the mechanics name. A `rejected` or `failed` message is as long as the next agent needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
 - Run a test or a probe only as "What you may run" allows: the coder runs every test and proves each can fail.
-- Write only tests, the `BUILD.bazel` test targets of files you wrote, and the mirror headings the next rule allows.
-- The only documentation you write is the `notes/<path>.md` mirror heading that a comment in a test file of yours links to, since doc-lint fails the gate on a missing anchor. A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Leave every other heading in it as it is.
+- Write only tests, the `BUILD.bazel` test targets of files you wrote, and the documentation that the table "The project" links gives the test writer.
+- A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Leave every other heading in it as it is.
 - Do not add lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) speculatively — only when you know a rule fires.
-- Write no `README.md`, the tests' own included. The technical writer owns documentation, including the per-file entries for the tests you add.
 - When the plan is unclear, make a reasonable assumption and name it in your report. When the plan asks for a test that cannot be written, return `rejected`, saying why.
 - Prefer testing behavior and contracts over implementation details.

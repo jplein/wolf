@@ -37,10 +37,14 @@ Return a structured review report:
 
 6. **Verdict**: One of:
    - **Approved** — ready to ship
-   - **Approved with minor notes** — acceptable, but flag items for the orchestrator to consider
+   - **Approved with minor notes** — acceptable once its notes are fixed, which the orchestrator sends to their owners with no second review
    - **Needs revision** — specific issues must be fixed before this can be considered complete
 
 If the verdict is "Needs revision", be specific: name the file, the line or function, and what must change.
+
+An approval with notes ends the report with two lists. Under `### Notes to fix`, each note names its file, its place, what it must come to say, and its owner: the test-writer for a test, a `#[cfg(test)]` block included, the coder for other code, the technical-writer for documentation. A note is minor only when its fix changes no behavior, no assertion and no interface, as a wrong comment, a wrong number in a failure message or stale wording.
+
+Under `### Notes for the user` goes each note that needs a design decision, or that lies in a file the task gives no agent, such as `CLAUDE.md` or a spec the task does not open; the orchestrator reports these to the user. A note whose fix would do more than a minor one is a finding of "Needs revision" when the work is wrong without it.
 
 ## Project conventions to check
 

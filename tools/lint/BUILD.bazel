@@ -345,6 +345,22 @@ sh_test(
     tags = ["external"],
 )
 
+# prettier comes from the client PATH, not a Bazel input: `external` keeps a cached pass from
+# hiding a change to it.
+sh_test(
+    name = "prettier_claude_test",
+    srcs = ["prettier_claude_test.sh"],
+    data = ["prettier_claude.sh"],
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
+sh_test(
+    name = "regina_sections_check_test",
+    srcs = ["regina_sections_check_test.sh"],
+    data = ["regina_sections_check.sh"],
+)
+
 # ---- aggregates ----
 
 test_suite(
@@ -356,7 +372,9 @@ test_suite(
         ":markdown",
         ":markdown_all_test",
         ":markdown_check_test",
+        ":prettier_claude_test",
         ":regina_run_clean_test",
+        ":regina_sections_check_test",
         ":rustfmt_core",
         ":rustfmt_doc_lint",
         ":rustfmt_ffi",

@@ -51,15 +51,19 @@ Run commands from the repository. A Seatbelt worker may not list the task direct
 
 Regina's own documentation, such as `specifications/agent-workflow.md`, is in the source of the build that runs you; `~/dev/jplein/regina`, where `SKILL.md` builds it from, is out of a worker's reach. Print that source's store path with `p=$$; until [ "$p" -le 1 ] || ps -o comm= -p "$p" | grep -q '/bin/regina$'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done; b=$(ps -o comm= -p "$p"); nix-store -q --references "$(nix-store -q --deriver "${b%/bin/regina}")" | grep -- '-source$'`, which walks up from your shell to the `regina` process and asks Nix for the source its derivation names.
 
+That walk relies on macOS `ps -o comm=`, which prints a process's executable as a full path. Linux procps prints only its name, as `sh`, so on Linux read the path with `readlink "/proc/$p/exe"` in both places, or with the first word of `ps -o args=` for a process started by its path. A `regina on linux` command finds no `regina` at all: it runs in a Podman container, under `podman-init`.
+
 ## The project
 
 Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green, and it is the implementation gate on both workers.
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`, where the mirror of a test file under `notes/` is the test writer's to write as well, and never the coder's. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too. No agent writes `CLAUDE.md`.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
-`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say, and the edit is then the coder's. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
+Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
+
+`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
 
 ## What you read
 
@@ -142,7 +146,7 @@ The reader is whoever plans a later cleanup round. They have the repository and 
 
 ## Rules
 
-- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in the report. A `failed` message is as long as its reader needs.
+- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in the report. A `failed` message is as long as its reader needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
 - Run the gate the mechanics mark as the one your `passed` leads to, exactly as its command is given, before you claim `passed`. Nothing but a check of what the commits cover follows your report, so what that gate misses lands.
 - Change nothing but your report. What you would change in the code, a test, a definition or another note is a recommendation.
 - Never rewrite another task's report, even to correct it: a report is the record of its task. What an earlier one got wrong is a sentence in yours.

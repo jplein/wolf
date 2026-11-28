@@ -7,6 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "${here}/../.."
 mapfile -t listed < <(git ls-files --cached --others --exclude-standard -- "*.md" \
   ":!:CLAUDE.md" ":!:.claude/*" ":!:tools/lint/testdata/*" ":!:tools/doc-lint/tests/fixtures/*")
+# The .claude/ scope, as tools/lint/prettier_claude.sh and doc-lint's repo_default() hold it.
 mapfile -t -O "${#listed[@]}" listed < <(git ls-files --cached --others --exclude-standard -- \
   ".claude/skills/regina/*.md" ".claude/agents/*.md")
 files=()

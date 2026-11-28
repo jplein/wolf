@@ -113,12 +113,12 @@ while IFS= read -r path; do
 done < <(LC_ALL=C comm -23 "${want}" "${got}")
 while IFS= read -r path; do
   case "${path}" in
+    *.yaml) why="a file that is not Markdown was listed" ;;
     .claude/agents/gone.md) why="a tracked file deleted from the worktree was not filtered out" ;;
     .claude/agents/ignored.md) why="a gitignored untracked file was listed" ;;
     .claude/*) why="the rest of .claude/ is scratch and must stay out" ;;
     CLAUDE.md) why="CLAUDE.md is excluded" ;;
     tools/*) why="test fixtures are excluded" ;;
-    *.yaml) why="a file that is not Markdown was listed" ;;
     *) why="the listing reached a file outside its scope, or listed one twice" ;;
   esac
   fail "extra ${path}: ${why}"

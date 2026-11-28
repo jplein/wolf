@@ -32,11 +32,11 @@ Maintain a plan file at `.claude/current-plan.md`. This is the only file you wri
 
 7. **Confirm the tests can fail**: every new or materially changed test needs the coder's captured output of it failing with its feature disabled. Green alone is not coverage — a test nobody has seen fail may be attached to nothing. If any test lacks that evidence, send the coder back for it before continuing.
 
-8. **Invoke the reviewer**: Ask it to verify the implementation against the plan. If the reviewer finds issues, route them back to the appropriate agent.
+8. **Invoke the reviewer**: Ask it to verify the implementation against the plan. If the reviewer finds issues, route them back to the appropriate agent, and send each note under its `### Notes to fix` to the owner it names.
 
 9. **Invoke the technical writer**: Ask it to verify and update documentation which could be affected by the files changed during the implementation.
 
-10. **Report completion** to the user with a summary, including the failure evidence from step 7.
+10. **Report completion** to the user with a summary, including the failure evidence from step 7 and the review's `### Notes for the user`.
 
 ## Rules
 

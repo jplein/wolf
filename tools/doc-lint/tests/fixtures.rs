@@ -456,7 +456,12 @@ fn repo_mode_reports_exactly_the_planted_findings() {
         (
             "src/a.rs",
             13,
-            "notes/src/a.rs.md has no heading with anchor #nope",
+            "comment path notes/src/a.rs.md has no heading with anchor #nope",
+        ),
+        (
+            "docs/x.md",
+            13,
+            "docs/x.md has no heading with anchor #nope",
         ),
         ("src/a.rs", 16, "specs/nope.md does not exist"),
         ("src/a.rs", 29, "crates/x/Missing.swift does not exist"),
@@ -772,10 +777,12 @@ fn skip_doc_anchor_passes_a_missing_anchor_that_plain_root_fails() {
         (code, out.as_str()),
         (
             1,
-            "src/a.rs:1: [doc-anchor] notes/target.md has no heading with anchor #absent\n"
+            "src/a.rs:1: [doc-anchor] comment path notes/target.md has no heading with anchor \
+             #absent\n"
         ),
         "the documentation gate's run, plain --root, must still report the missing anchor: \
-         exit 0 means plain --root drops doc-anchor as well, so no gate checks anchors. \
+         exit 0 means plain --root drops doc-anchor as well, so no gate checks anchors; the \
+         line without `comment path` means doc-anchor's message reads as md-anchor's. \
          stderr:\n{err}"
     );
 

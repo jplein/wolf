@@ -124,7 +124,10 @@ pub(crate) fn ref_findings(
             match &r.anchor {
                 Some(anchor) if anchors && !cache.has(&target, anchor) => (
                     Rule::DocAnchor,
-                    format!("{} has no heading with anchor #{anchor}", r.path),
+                    format!(
+                        "comment path {} has no heading with anchor #{anchor}",
+                        r.path
+                    ),
                 ),
                 _ => continue,
             }

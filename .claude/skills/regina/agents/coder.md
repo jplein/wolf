@@ -53,6 +53,8 @@ Run commands from the repository. A Seatbelt worker may not list the task direct
 
 Regina's own documentation, such as `specifications/agent-workflow.md`, is in the source of the build that runs you; `~/dev/jplein/regina`, where `SKILL.md` builds it from, is out of a worker's reach. Print that source's store path with `p=$$; until [ "$p" -le 1 ] || ps -o comm= -p "$p" | grep -q '/bin/regina$'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done; b=$(ps -o comm= -p "$p"); nix-store -q --references "$(nix-store -q --deriver "${b%/bin/regina}")" | grep -- '-source$'`, which walks up from your shell to the `regina` process and asks Nix for the source its derivation names.
 
+That walk relies on macOS `ps -o comm=`, which prints a process's executable as a full path. Linux procps prints only its name, as `sh`, so on Linux read the path with `readlink "/proc/$p/exe"` in both places, or with the first word of `ps -o args=` for a process started by its path. A `regina on linux` command finds no `regina` at all: it runs in a Podman container, under `podman-init`.
+
 ## The Linux worker
 
 Your own worker is macOS. The secondary `linux`, a NixOS machine reached over `ssh`, runs every gate as well, under Podman. `crates/wolf-gnome` has no Bazel target and builds only there, as does code under `cfg(target_os = "linux")`, so a command there is the only way to compile or run it before the gate.
@@ -69,9 +71,11 @@ Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embed
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`, where the mirror of a test file under `notes/` is the test writer's to write as well, and never the coder's. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too. No agent writes `CLAUDE.md`.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
-`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say, and the edit is then the coder's. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
+Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
+
+`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
 
 ## Building, testing and linting
 
@@ -109,7 +113,7 @@ Apply a Linux run's disabling edit inside the command, as `regina on linux -- sh
 
 The evidence goes in a report: write `coder-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. The report is keyed by the plan's falsifier IDs, with one entry per ID and one red per entry, never one entry or one red for several IDs. Each entry holds the ID, the test's name, the worker, the command, the disabling edit, the failure output verbatim, both checksums and the passing re-run.
 
-A new or materially changed test the plan gives no ID gets an entry under the ID the test writer's report proposes for it, or else under one you make up and mark as your own. A test that a report files under an ID already keying another test has no ID of its own, and gets one you make up: one ID mapped to several tests never excuses it.
+A new or materially changed test the plan gives no ID gets an entry under the ID the test writer's report proposes for it, or else under one you make up and mark as your own. A test that a report files under an ID already keying another test has no ID of its own, and gets one you make up: one ID mapped to several tests never excuses leaving it out.
 
 "I verified it fails" is a claim; the panic message is evidence. Where the feature cannot be disabled by a small edit, say under the ID what you did instead, and name each ID whose test could not be made to fail, with why. When you return `rejected`, the report also holds each disabling edit you made, as the `git diff` of its file while the edit stood, so the next coder applies it rather than rewriting it from the plan's prose.
 
@@ -117,7 +121,7 @@ The same skepticism applies to any external tool a test depends on for an effect
 
 ## The notes pass
 
-The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing and return `passed`.
+The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing, run no gate, and return `passed`: that outranks any rule to run a gate first, since Regina runs the next gate on the tree you leave unchanged.
 
 A note's fix changes no behavior and no assertion, so it needs no falsifier. Your report lists each note of yours and what you did with it. A note you find wrong, or one that needs a design decision, is no dispute: leave it, and say why in the report, which the retrospective reads.
 
@@ -127,12 +131,12 @@ A note's fix changes no behavior and no assertion, so it needs no falsifier. You
 - When the mechanics mark a gate as the one your `passed` leads to, run its command before you claim `passed`, and claim it only on a zero exit.
 - Write only the files the mechanics let you write. A file that is another agent's and is wrong is a `rejected`, never an edit.
 - List in `files` every file you created, changed or deleted.
-- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in your report. A `rejected` or `failed` message is as long as the next agent needs.
+- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in your report. A `rejected` or `failed` message is as long as the next agent needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
 - Regina commits every dirty file, so your message describes everything the commit will hold.
 - Write no test code, except a `#[cfg(test)]` block inside `src/` the plan assigns you.
 - A test you believe is wrong, or a plan that cannot be implemented, is a `rejected`, never an edit. So is a test that cannot fail where it matters.
 - Each of these is a `rejected`, never a note in a `passed` report: a measured red that contradicts the test's own table or message; code text a test quotes that the change made stale; a plan premise you found false and worked around, where the plan does not branch on it; and code narrower than a spec sentence you write.
 - Run lint and tests after every significant change.
 - Do not add lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) speculatively — only when a rule actually fires and the suppression is justified.
-- The only documentation you write is the `notes/<path>.md` mirror heading a comment of yours links to, since doc-lint fails the gate on a missing anchor; the fix of a Markdown link that a file the change deletes breaks, which fails `md-link` the same way; and a spec the task opens. A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Name in your report every other document the change makes wrong.
+- Write only the documentation that the table "The project" links gives the coder. A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Name in your report every other document the change makes wrong.
 - Name in your report what made the task harder than it needed to be.

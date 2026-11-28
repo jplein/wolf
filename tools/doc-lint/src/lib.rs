@@ -168,6 +168,7 @@ impl WalkConfig {
             "tools/doc-lint/tests/fixtures/",
             "tools/lint/testdata/",
         ];
+        // The gated .claude/ scope, as tools/lint/prettier_claude.sh and markdown_all.sh hold it.
         let markdown = [".claude/skills/regina/", ".claude/agents/"];
         WalkConfig {
             skip_dir_names: names.iter().map(|s| s.to_string()).collect(),

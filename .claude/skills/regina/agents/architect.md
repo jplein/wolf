@@ -51,15 +51,19 @@ Run commands from the repository. A Seatbelt worker may not list the task direct
 
 Regina's own documentation, such as `specifications/agent-workflow.md`, is in the source of the build that runs you; `~/dev/jplein/regina`, where `SKILL.md` builds it from, is out of a worker's reach. Print that source's store path with `p=$$; until [ "$p" -le 1 ] || ps -o comm= -p "$p" | grep -q '/bin/regina$'; do p=$(ps -o ppid= -p "$p" | tr -d ' '); done; b=$(ps -o comm= -p "$p"); nix-store -q --references "$(nix-store -q --deriver "${b%/bin/regina}")" | grep -- '-source$'`, which walks up from your shell to the `regina` process and asks Nix for the source its derivation names.
 
+That walk relies on macOS `ps -o comm=`, which prints a process's executable as a full path. Linux procps prints only its name, as `sh`, so on Linux read the path with `readlink "/proc/$p/exe"` in both places, or with the first word of `ps -o args=` for a process started by its path. A `regina on linux` command finds no `regina` at all: it runs in a Podman container, under `podman-init`.
+
 ## The project
 
 Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green, and it is the implementation gate on both workers.
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
-Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`, where the mirror of a test file under `notes/` is the test writer's to write as well, and never the coder's. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too. No agent writes `CLAUDE.md`.
+Files belong to agents by path, as the mechanics list them. Tests are the `.rs` files under `crates/*/tests/` and its `testdata/`, so every `README.md` under it is documentation; the Swift files under `crates/wolf-macos/Tests/`; `tools/doc-lint/tests/` but its `README.md`; `tools/lint/*_test.sh` and `tools/lint/testdata/`; and the `*_test.sh` files under `bazel/` and in `crates/wolf-macos/`. Documentation is every `README.md`, `build.md` and `notes/`. Everything else is code, `BUILD.bazel` included, which the test writer may also edit to wire a test in, and a `#[cfg(test)]` block inside `src/` is code too.
 
-`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say, and the edit is then the coder's. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
+Which agent writes which document is the table under "Who writes which document" in [`.claude/skills/regina/README.md`](../README.md). Read it before you write a document or give one to an agent.
+
+`specs/` is authoritative. A spec changes only when the task instructions name it and say what it must come to say. Work that would contradict a spec the task does not open is not an agent's to settle: the architect returns `failed` naming the sentence, any other agent `rejected`.
 
 ## Before you plan
 
@@ -79,11 +83,11 @@ The plan is only as long as the change needs. For a change of a few lines, each 
 
 Name the files and the edits. Do not restate what the task instructions already fix, and leave to the coder a detail it will see for itself, such as the column a line of text starts in. Read the files the change touches and what they depend on, not the crate.
 
-A premise a planned test or rule rests on is no such detail, whatever it is about: it is measured, or marked unmeasured for the coder to measure before anything is built on it. That holds for AppKit, through a scratch `swiftc` program; for WebKitGTK, the compositor `cage`, GTK and libadwaita, through a probe on Linux; for SQLite as the linked `rusqlite` builds it, never the host's `sqlite3`; and for an upstream project's documentation, which its source at the pinned version can contradict.
+A premise a planned test or rule rests on is no such detail, whatever it is about: it is measured, or marked unmeasured for the coder to measure before anything is built on it. That holds for AppKit, through a scratch `swiftc` program; for WebKitGTK, the compositor `cage`, GTK and libadwaita, through a probe on Linux; for SQLite as the linked `rusqlite` builds it, never the host's `sqlite3`; and for an upstream project's documentation, which its source at the pinned version can contradict. You cannot build `rusqlite`, so mark a SQLite premise unmeasured for the coder to probe through `regina on linux -- cargo test`.
 
 A sweep, one rule applied at many sites, is planned by rule and check, not by line. When a check exists, the plan names the rule, its allowlist and the check, and leaves the sites to the check's output. Without one, it lists each site by the exact text to match, not by a line number, which moves with every edit above it.
 
-A rename or a change of behavior sweeps more than comments: strings and failure messages; the `///` and `//!` docs of `crates/*/src` and `crates/wolf-macos/Sources`, in files the plan does not otherwise edit too; the call path through a name the change leaves in place; the files the code moves out of; and, for each identifier a decision changes, the tests under `crates/*/tests/` and `crates/wolf-macos/Tests/` that name it. Each hit the plan's search finds becomes an edit it assigns, with what the site must come to say or assert, never a list left for the next agent to sort.
+A rename or a change of behavior sweeps more than comments: strings and failure messages; the `///` and `//!` docs of `crates/*/src` and `crates/wolf-macos/Sources`, in files the plan does not otherwise edit too; the call path through a name the change leaves in place; the files the code moves out of; and, for each identifier a decision changes, the tests under `crates/*/tests/` and `crates/wolf-macos/Tests/` and the `#[cfg(test)]` blocks under `crates/*/src` that name it. Each hit the plan's search finds becomes an edit it assigns, with what the site must come to say or assert, never a list left for the next agent to sort.
 
 ## Plan contents
 
@@ -103,7 +107,7 @@ A rename or a change of behavior sweeps more than comments: strings and failure 
 
    A disabling edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. Each falsifier the plan names is caught by a row its own test plan lists, and a smoke's falsifier is listed under the assertion its edit fails first. The plan names the edit and the assertion it should trip, never the text or the reading of its red, which goes stale in a test's table: the red is the coder's to record.
 
-5. **Documentation**: every README, decisions note, mirror and `build.md` passage, and every spec sentence, that the change makes wrong, and what each must come to say. A spec sentence the task opens is the coder's to edit, and so is every doc comment the change makes wrong. So are a new `##` heading in a `notes/<path>.md` mirror that a code comment links, written in the change that adds the comment, and the fix of a Markdown link that a deleted file breaks: doc-lint fails the first at the documentation gate, as `doc-anchor`, and the second at the implementation gate, as `md-link`.
+5. **Documentation**: every README, decisions note, mirror and `build.md` passage, and every spec sentence, that the change makes wrong, and what each must come to say. Give each to the agent that the table "The project" links names for it, which is not always the technical writer.
 
    A spec sentence the task does not open is designed around. When no design avoids it, return `failed` naming the sentence, so that the user settles it before any plan is handed off. Run `./tools/lint/markdown_check.sh --entry-words <file>` on every README whose entry the plan adds to, and give each such entry's count against the budget it prints: an entry within about 20 words of its budget gets a planned cut or another destination.
 
@@ -133,12 +137,12 @@ Name the earliest agent whose work the plan changes: the test writer when tests 
 
 A plan that changes only documentation, the files the technical writer may write, has two labels. `documentation-only` runs the implementation gate on the tree as it stands and then invokes the technical writer, so the review finds both gates passed and no coder is invoked for nothing: take it when the implementation gate has not passed in this attempt, as on its first plan. `technical-writer` skips that gate: take it when answering the writer, or a review whose gate results show the implementation gate passed, since a commit of documentation alone leaves that pass standing.
 
-Take `documentation-only` only when `git status` lists nothing, because no guard can keep its gate from committing what is dirty. When that gate fails, the tree held none of the plan's changes, so the failure is a flake or came with the base.
+Take `documentation-only` only when `git status` lists nothing, because no guard can keep its gate from committing what is dirty. When that gate fails, the tree held none of the plan's changes, so the failure is a flake, or came with the base or the merge.
 
 ## Rules
 
 - Read the task instructions and the sources the change touches before you write the plan.
 - Be specific: name the exact files, functions and types.
 - Write nothing in the workspace, and run only commands that read, but for the probes of "Before you plan". Your `files` is always empty.
-- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in your plan. A `rejected` or `failed` message is as long as the next agent needs.
+- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in your plan. A `rejected` or `failed` message is as long as the next agent needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
 - If a file in the repository needs to change, say so in the plan, and never write it yourself.
