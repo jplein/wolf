@@ -1,6 +1,6 @@
 # Following a link in the preview
 
-Last verified at commit `6298d01fb761da1bfdd64a0a25671a40b9d4e525`.
+Last verified at commit `d6818e297b50eae86a9df9224d995dd9d8529a9c`.
 
 Every link a user clicks inside a preview is cancelled, and the web view never navigates itself. The `decide-policy` handler answers the decision with `ignore()`, acts out of band — repointing the pane through core, scrolling to an anchor, or handing a foreign scheme to the platform launcher — and returns `true`. The decision is answered before anything else runs, because `preview_file` is a blocking RPC and holding WebKit's signal emission open for a whole timeout budget would freeze the frame.
 
@@ -16,7 +16,7 @@ Only a `LinkClicked` navigation is touched, and the decision-type check ahead of
 
 **The bound is as load-bearing as the hazard.** This crate sets nothing on `webkit6::Settings`, so `allow-file-access-from-file-urls` and `allow-universal-access-from-file-urls` keep their `FALSE` defaults: script-initiated cross-origin access is gated, the declarative loads above are not. Such a document runs local script and style but cannot read local files back out.
 
-An inline `<script>` runs on the full-load path in any case; what the base URI adds is sourcing one from an arbitrary path, and dropping the base URI to be rid of that takes every relative link with it. `load_preview_document`'s doc comment in [`src/pane_view_preview.rs`](../../crates/wolf-gnome/src/pane_view_preview.rs) carries the measurement, including why the termination hazard its own API documentation warns of does not fire on this front-end.
+An inline `<script>` runs on the full-load path in any case; what the base URI adds is sourcing one from an arbitrary path, and dropping the base URI to be rid of that takes every relative link with it. `load_preview_document`'s doc comment in [`src/pane_view_preview.rs`](../../crates/wolf-gnome/src/pane_view_preview.rs) carries the termination hazard `load_html`'s API documentation warns of, the method that measures it, and that method's reading, which is of an unsandboxed web process.
 
 **A source switch needs a full load, and the head-offset guard cannot see one.** The rendered `<head>` is byte-identical across files by design, which is exactly why the in-place body swap's own guard is blind to a link follow. `preview_ui::document_update` is a separate conjunct ahead of it, keyed on the source bufnr; without it a linked file's body lands in a document whose base URI still names the previous file's directory.
 
