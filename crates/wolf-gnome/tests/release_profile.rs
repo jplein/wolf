@@ -4,7 +4,7 @@
 //! `the_release_profile_never_aborts_on_panic` and `the_release_profile_keeps_its_debug_info` read `<CARGO_MANIFEST_DIR>/../../Cargo.toml`: the
 //! profile is a promise, and those two are a tripwire on it, the same shape as
 //! `smoke_headless/main.rs`'s
-//! `the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes`. The
+//! `the_shared_smoke_config_pins_the_appearance_every_ocr_smoke_assumes`.
 //! `the_binary_under_test_carries_line_tables` reads the built binary instead, so it is evidence rather than a
 //! restatement — but it only DISCRIMINATES the release profile when the binary
 //! under test is the release one:

@@ -449,8 +449,8 @@ mod tests {
     /// `request`'s leading-edge condition. It is the single most likely edit in this
     /// file, because the remaining condition still reads plausibly.
     ///
-    /// **Measured: that revert reddens every test in this module but one, and this is
-    /// the one that names the reason.** Tests 2, 3 and 5 each open their burst with
+    /// **Measured: that revert reddens this test and tests 2, 3 and 5, and this is the
+    /// one that names the reason.** Tests 2, 3 and 5 each open their burst with
     /// `rendered(t0)` and then `request(t0 + 40 ms)`, and every one of them assumes
     /// that second request ARMS; without the conjunct it renders instead, so all
     /// three die inside the `armed()` helper before they reach their own subject. That
