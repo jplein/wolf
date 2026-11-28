@@ -139,6 +139,6 @@ Not a test-quality item, but the same epistemics, and it cost real time. The orc
 
 ## What this costs
 
-The mutation check adds a revert, a targeted test run, and a restore per new test. In this effort that was minutes per unit against a suite where the slowest end-to-end tests run in tens of seconds — and it caught those tests, which would otherwise have shipped as false confidence, two of them hiding real defects (an uncapped restart loop that fired 75 times in 4 seconds, and a focus bug that killed all keyboard input).
+The mutation check adds a revert, a targeted test run, and a restore per new test. In this effort that was minutes per unit against a suite where the slowest end-to-end tests run in tens of seconds — and it caught tests that would otherwise have shipped as false confidence, two of them hiding real defects (an uncapped restart loop that fired 75 times in 4 seconds, and a focus bug that killed all keyboard input).
 
 The cost scales with the number of new tests, not the size of the suite, because only the test under examination is re-run. It is the cheapest verification in the workflow and the only one that has ever caught this class of defect.
