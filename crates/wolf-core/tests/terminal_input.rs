@@ -20,6 +20,9 @@
 //!   an interactive `/bin/sh` is an interactive `/bin/sh`.
 //! - `printf '\033]7;file://%s\007' /abs/dir` emits an `OSC 7` for `/abs/dir` with an empty
 //!   host, which core decodes to `/abs/dir`.
+//! - Once a program sets mode 40, libghostty-vt resizes its grid to 80 columns on `ESC[?3l`
+//!   and to 132 on `ESC[?3h`, at the same rows, with no resize of the pty, erasing the display
+//!   and homing the cursor.
 
 mod common;
 
@@ -580,6 +583,119 @@ fn a_drag_selects_without_tracking_and_a_click_clears() {
         core.terminal_selection_text(id).as_deref(),
         Some("world"),
         "a click must clear the selection, so `world` can no longer be copied."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Starts a shell that waits for Enter, sizes it for the mouse cases, and sends Enter, so the
+/// shell's `after` runs on a grid of [`MOUSE_COLS`] columns.
+fn sized_then(core: &WolfCore, waiter: &FlushWaiter, after: &str) -> TerminalId {
+    let script = format!("stty -echo; printf ready; read x; {after}; exec sleep 1000");
+    let id = open_session(core, TerminalTarget::Window(0), sh_script(&script));
+    wait_for_text(core, waiter, id, "ready");
+    size_for_mouse(core, waiter, id);
+    core.terminal_key(id, term_key(Key::Enter));
+    id
+}
+
+/// A drag to a column past a grid a program's `DECCOLM` narrowed, but inside the pty's width,
+/// selects to the grid's last column.
+///
+/// libghostty-vt refuses a selection point at or past the grid's width: `PageList.pin` returns
+/// `null` for `x >= cols`, so `Terminal::select` fails and the drag selects nothing. That is
+/// read from the pinned libghostty-vt 1.0.0 source (`src/terminal/PageList.zig`), not measured
+/// here.
+#[test]
+fn a_drag_past_a_narrowed_deccolm_grid_selects_to_its_last_column() {
+    let (core, waiter, _cwd) = start_core();
+    let id = sized_then(
+        &core,
+        &waiter,
+        "printf '\\033[?40h\\033[?3l'; printf narrowed",
+    );
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        "an 80-column frame showing `narrowed` after the shell printed `ESC[?40h ESC[?3l` on an \
+         81-column grid; an 81-column frame means libghostty-vt ignored DECCOLM under mode 40, \
+         so the test's premise failed and the clamp is not at fault",
+        |frame| frame.cols == 80 && frame.row_text(0).contains("narrowed"),
+    );
+
+    let left = Some(MouseButton::Left);
+    core.terminal_mouse(id, mouse_at(TerminalMouseKind::Press, left, 0, 0, false));
+    core.terminal_mouse(id, mouse_at(TerminalMouseKind::Motion, left, 80, 0, false));
+    core.terminal_mouse(id, mouse_at(TerminalMouseKind::Release, left, 80, 0, false));
+    let frame = poll_frame(
+        &core,
+        &waiter,
+        id,
+        "a selection on row 0 after a drag from cell (0, 0) to (80, 0) of an 80-column grid; none \
+         means the pointer's cell was clamped to the pty's 81 columns rather than the grid's 80, \
+         so libghostty-vt refused column 80 and the drag selected nothing",
+        |frame| frame.selection.first().copied().flatten().is_some(),
+    );
+    assert_eq!(
+        frame.selection[0],
+        Some((0, 79)),
+        "a drag past the 80-column grid's last column must select columns 0 to 79 of row 0; \
+         another end column means the pointer's cell was not clamped to the grid's width."
+    );
+    assert_eq!(
+        core.terminal_selection_text(id).as_deref(),
+        Some("narrowed"),
+        "the selection of row 0, which shows only `narrowed`, must copy as \"narrowed\"."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A drag into a grid a program's `DECCOLM` widened reaches columns past the pty's width.
+#[test]
+fn a_drag_into_a_widened_deccolm_grid_reaches_past_the_pane_width() {
+    let (core, waiter, _cwd) = start_core();
+    let id = sized_then(
+        &core,
+        &waiter,
+        "printf '\\033[?40h\\033[?3h'; printf '\\033[1;101Hfar'",
+    );
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        "a 132-column frame showing `far` after the shell printed `ESC[?40h ESC[?3h`; an \
+         81-column frame means libghostty-vt ignored DECCOLM under mode 40, so the test's \
+         premise failed and the clamp is not at fault",
+        |frame| frame.cols == 132 && frame.row_text(0).ends_with("far"),
+    );
+
+    let left = Some(MouseButton::Left);
+    core.terminal_mouse(id, mouse_at(TerminalMouseKind::Press, left, 0, 0, false));
+    core.terminal_mouse(id, mouse_at(TerminalMouseKind::Motion, left, 102, 0, false));
+    core.terminal_mouse(
+        id,
+        mouse_at(TerminalMouseKind::Release, left, 102, 0, false),
+    );
+    let frame = poll_frame(
+        &core,
+        &waiter,
+        id,
+        "a selection on row 0 after a drag from cell (0, 0) to (102, 0) of a 132-column grid",
+        |frame| frame.selection.first().copied().flatten().is_some(),
+    );
+    assert_eq!(
+        frame.selection[0],
+        Some((0, 102)),
+        "a drag to cell (102, 0) of the 132-column grid must select columns 0 to 102 of row 0; \
+         `Some((0, 80))` means the pointer's cell was clamped to the pty's 81 columns rather \
+         than the grid's 132."
+    );
+    let text = core.terminal_selection_text(id);
+    assert!(
+        text.as_deref().is_some_and(|text| text.ends_with("far")),
+        "the selection to column 102 must end with `far`, at columns 100 to 102, not {text:?}."
     );
 
     core.shutdown().expect("shutdown should be Ok");

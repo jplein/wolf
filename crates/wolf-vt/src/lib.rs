@@ -685,7 +685,8 @@ impl Terminal {
         Ok(())
     }
 
-    /// `(cols, rows)`.
+    /// The grid's `(cols, rows)`. A program's `DECCOLM` changes it inside [`Terminal::feed`] once
+    /// mode 40 is set, and no [`Effect`] reports it.
     pub fn size(&self) -> (u16, u16) {
         (
             self.get_or(ffi::GHOSTTY_TERMINAL_DATA_COLS, 0u16),

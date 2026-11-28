@@ -554,7 +554,8 @@ impl TermState {
         self.changed_all();
     }
 
-    /// The viewport cell under a pixel position, clamped to the grid.
+    /// The viewport cell under a pixel position, clamped to the emulator's grid, which a
+    /// program's `DECCOLM` resizes without `resize`.
     fn cell_at(&self, x: f32, y: f32) -> (u16, u16) {
         let along = |px: f32, cell: u32, cells: u16| -> u16 {
             let index = (px.max(0.0) / cell.max(1) as f32) as u32;
@@ -562,9 +563,10 @@ impl TermState {
                 .unwrap_or(u16::MAX)
                 .min(cells.saturating_sub(1))
         };
+        let (cols, rows) = self.vt.size();
         (
-            along(x, self.cell_px.0, self.size.0),
-            along(y, self.cell_px.1, self.size.1),
+            along(x, self.cell_px.0, cols),
+            along(y, self.cell_px.1, rows),
         )
     }
 

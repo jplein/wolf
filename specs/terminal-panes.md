@@ -81,7 +81,7 @@ The placeholder buffer is created by an `init.lua` helper and is:
 
 Being unnamed and `nofile` keeps the path-based trackers (`current_file`, `buffers`, `open_files`) blind to it. `wolf_buffers` reports the id per window as `Snapshot.win_buffers[win].terminal: Option<TerminalId>`. A pane is a terminal pane exactly when its window has one; like preview mode, this is derived and never stored.
 
-Splitting a terminal pane, with `<C-w>s` or `<C-w>v`, splits the placeholder window and gives the new window a new session, one pty per pane. Its cwd is the origin shell's directory: its `OSC 7` report, else the operating system's view of the shell process's cwd, else the tabpage cwd. The split reaches the front-end as an ordinary `Split` intent.
+Splitting a terminal pane, with `<C-w>s` or `<C-w>v` in the pane, or with a split command while it is the active pane, splits the placeholder window and gives the new window a new session, one pty per pane. Its cwd is the origin shell's directory: its `OSC 7` report, else the operating system's view of the shell process's cwd, else the tabpage cwd. The split reaches the front-end as an ordinary `Split` intent.
 
 The front-end focuses a terminal pane like any other and sends `FocusWin` for its placeholder, which keeps Neovim's current window, `active_win` and every current-window command consistent.
 
@@ -95,11 +95,11 @@ There is one drawer session per core, and so one per tab on both front-ends. `Wo
 
 `wolf_toggle_terminal(id)` then decides by the drawer window in the current tabpage and by Neovim's current window, which is the active pane on both front-ends. With no drawer window, it opens one and focuses it: a `botright` split a third of the height, tagged `w:wolf_drawer`, showing the drawer's placeholder, and emitting the `drawer_open` intent. With the drawer window open and current, it closes it. With the drawer window open and not current, it makes it the current window, as a `FocusWin` would, and leaves it open at its size, and the front-end then makes it the active pane, keyboard focus included. Closing the drawer window never ends the session.
 
-Both front-ends keep the drawer outside their pane trees, as their existing decisions say. Core's router ignores split chords from the drawer's session, and `<C-w>c` or `<C-w>q` in the drawer closes it.
+Both front-ends keep the drawer outside their pane trees, as their existing decisions say. Core ignores a split of the drawer's session, whether a chord or a split command asks for it, and `<C-w>c` or `<C-w>q` in the drawer closes it.
 
 A file the file picker, the sidebar or the Open dialog opens while the drawer is the active pane goes to the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, as a file from `wolf FILE` does, never into the drawer.
 
-The drawer opens at a third of the pane area. Dragging its top edge resizes it, and neither the drawer nor the editor tree goes below one pane's minimum height. The dragged share is remembered per window for the session: closing and reopening the drawer and a window resize keep it, a new window starts at a third, and a relaunch restores the tab's saved share ([application-state.md](application-state.md#tab)).
+The drawer opens at a third of the pane area. Dragging its top edge resizes it, and neither the drawer nor the editor tree goes below one pane's minimum height while the pane area holds two. The dragged share is remembered per tab for the session: closing and reopening the drawer, a tab switch, a window resize and a Neovim restart keep it, a new tab starts at a third, and a relaunch restores the tab's saved share ([application-state.md](application-state.md#tab)).
 
 ## The render contract
 
@@ -147,9 +147,15 @@ With mouse tracking on, mouse events go through libghostty-vt's mouse encoder, a
 
 The scroll wheel is encoded when tracking is on. Otherwise, on the alternate screen with mode 1007, it becomes arrow keys. Otherwise it scrolls the viewport through scrollback, and any key or paste snaps the viewport back to the bottom.
 
+`terminal_focus(id, gained)` reports pane focus changes and window activation. Core writes focus reports to the pty when mode 1004 is set.
+
+## Sizing a session
+
 `resize_terminal(id, cols, rows, cell_w_px, cell_h_px)` comes from the pane's framed content rectangle. Core resizes the libghostty-vt state first, then the pty with `TIOCSWINSZ`, which sends the shell `SIGWINCH`. `ResizeGrid` still resizes the placeholder's grid, which keeps Neovim's layout consistent but does not size the session.
 
-`terminal_focus(id, gained)` reports pane focus changes and window activation. Core writes focus reports to the pty when mode 1004 is set.
+A front-end sends it again whenever the size differs from the one it last sent and, for a session that has not exited, whenever the frame's `cols` and `rows` differ from it. A program's `DECCOLM`, once it has set mode 40, resizes libghostty-vt's grid to 80 or 132 columns without resizing the pty, and that resend undoes it at the pane's next sync.
+
+Core therefore skips a request only when it matches the grid, the pty size and the cell size it last set, so a request equal to the size last sent still resizes a grid a program changed. A zero size is ignored, and a zero cell size keeps the previous one.
 
 ## When Neovim dies
 

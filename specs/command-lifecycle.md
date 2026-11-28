@@ -89,6 +89,8 @@ WolfCoreHandle::<method>            (crates/wolf-ffi/src/lib.rs)
 
 The input channel is ordered, so an editor-affecting command never races pending keystrokes.
 
+`NewBuffer`'s and `ClosePane`'s handle methods call `WolfCore::send_input` themselves, with no wrapper of their own.
+
 An `apply` arm's RPC can wait on the user. Neovim answers a request only when its handler returns, and a prompt raised inside one holds it open: `:write` asks before overwriting a file that changed on disk, and `nvim_ui_set_focus` runs the `FocusGained` file check, whose W12 asks about a buffer changed on both sides. A request can also wait in Neovim's queue behind a half-typed chord such as `<C-w>`.
 
 So the input pump never lets an unanswered call hold back the keystroke that would release it. Typing that arrives meanwhile waits while the pump asks Neovim for its mode; an answer that comes back before the call's means Neovim is waiting for input, and the pump sends it the oldest waiting key, mouse or scroll event ([why](../notes/wolf-core-decisions.md#threading-and-locking)).
@@ -97,7 +99,7 @@ Only those pass the call, one per answer and in their order. State events keep t
 
 The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helper, whose behavior is defined in [`runtime/nvim/README.md`](../runtime/nvim/README.md) rather than in Rust. Four worked chains span the range:
 
-- **`NewBuffer`** — `WolfCoreHandle::new_buffer` → `WolfCore::new_buffer` → `InputEvent::NewBuffer` → `nvim_exec_lua("wolf_new_untitled()", [])`.
+- **`SplitHorizontal`** — `WolfCoreHandle::split_horizontal` → `WolfCore::split_pane(SplitOrientation::Horizontal)` → `InputEvent::SplitPane { orientation }` → `nvim_exec_lua("wolf_split_pane(...)", ["h"])`.
 - **`SwitchBuffer`** — `WolfCoreHandle::switch_buffer(bufnr)`, which resolves the active window live, → `WolfCore::switch_buffer(win, bufnr)` → `InputEvent::SwitchBuffer { win, bufnr }` → `nvim_exec_lua("wolf_switch_buffer(...)", [win, bufnr])`.
 - **`Terminal`** — `WolfCoreHandle::toggle_terminal` → `WolfCore::toggle_terminal`, which starts the drawer session when none is live → `InputEvent::ToggleTerminal { id }` → `nvim_exec_lua("wolf_toggle_terminal(...)", [id])`. The helper's open path also emits a `drawer_open` **layout intent**, drained by `WolfCore::drain_intents` — a channel separate from this command drain. Terminal is the illustration that one command can drive both channels and that the two are independent.
 - **`FullWidth`** — `WolfCoreHandle::toggle_full_width` → `WolfCore::toggle_full_width` → `InputEvent::ToggleFullWidth` → `nvim_exec_lua("wolf_toggle_full_width()", [])`. Lifting the cap changes a pane's column count while its widget allocation holds still, so each front-end re-requests the grid size itself on the next wake: macOS through `paneContainer?.onRenderWake()`, GTK through `wolf_gnome::pane_view::PaneInner::sync_pane_grids`.
@@ -108,24 +110,24 @@ The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helpe
 
 Three flavors. Pick one, do its steps, then the shared steps at the end.
 
-### (a) Native-only (`MinimizeWindow`, the sidebar commands)
+### (a) Native-only
 
-The action lives entirely in AppKit; nvim is never touched.
+The action lives entirely in AppKit and nvim is never touched, as with `MinimizeWindow` or the sidebar commands.
 
 1. Add a `CommandDispatcher` arm mapping the command to its AppKit action.
 2. No `InputEvent`, no `input.rs` arm, no Lua helper.
 
-### (b) Editor-affecting (`NewBuffer`, `Terminal`, `SplitHorizontal`, `SplitVertical`)
+### (b) Editor-affecting
 
-Everything in (a), plus the round trip of §7:
+Everything in (a), plus the round trip of §7, as `Terminal` and the split commands take:
 
-1. Add a `WolfCoreHandle` method — the bridge `extern "Rust"` declaration and its `impl` — that calls `core.send_input(InputEvent::…)` in `crates/wolf-ffi/src/lib.rs`.
-2. Add the public `WolfCore` wrapper in `api.rs`.
+1. Add a `WolfCoreHandle` method — the bridge `extern "Rust"` declaration and its `impl` in `crates/wolf-ffi/src/lib.rs` — that calls the step-2 wrapper.
+2. Add that public `WolfCore` wrapper in `api.rs`, which sends the `InputEvent` through `send_input`.
 3. Add the `InputEvent` variant and its `apply` arm in `input.rs`: a plain `nvim_command`, or an `nvim_exec_lua` call into a new `wolf_*` helper in `runtime/nvim/init.lua` when the logic is non-trivial.
 4. Point the dispatcher arm at the controller method that calls the handle.
 5. **Regenerate the swift-bridge bindings** with `bazel run //crates/wolf-ffi:gen_bindings`, and commit `crates/wolf-ffi/generated/`.
 
-### (c) Front-end overlay (`CommandPalette`, `BufferPicker`, `GoToFile`)
+### (c) Front-end overlay
 
 Everything in (a); the dispatcher arm opens a Swift overlay (`openCommandPalette()`, `openBufferPicker()`, `openFilePicker()`) instead of changing editor state, so there is no `InputEvent`. `CommandPalette` is excluded from the palette's own candidate list — a palette cannot dispatch itself — so it is the one command with no palette row.
 
