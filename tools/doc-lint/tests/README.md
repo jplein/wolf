@@ -15,10 +15,10 @@ Cargo discovers every `tests/*.rs`, but Bazel does not: a new file needs its own
 
 - `fixtures/lang/<language>/` holds one or more files per language, each beside a `<file>.expected` sidecar. Each region of a fixture opens with a one-line `case:` comment naming what it covers, and those comments obey the limits themselves.
 - `fixtures/lang/other/notes.txt` is the no-language control and has no sidecar.
-- `fixtures/repo/` is a miniature repository for `check_root`. Its `docs/history.md` spells workflow references in Markdown, which must not be reported, beside the one in `src/history.rs`, which must.
+- `fixtures/repo/` is a miniature repository for `check_root`. Its `docs/history.md` spells workflow references in Markdown, which must not be reported, beside the one in `src/history.rs`, which must. `notes/counts.md` holds counts in prose, which report, and in a code span and a fence, which do not; `notes/retrospectives/counts.md` and `docs/counts.md` hold counts outside the rule's Markdown scope. `src/a.rs` links `crates/x/Present.swift` and a missing `.swift` file.
 - `fixtures/same_code/` holds `strip` and `same-code` pairs, each compared with `old.rs` or `old.nix`.
-- `fixtures/cli/` holds inputs for `run()`. `workflow_ref.rs` mixes upper and lower case so the quoted match shows which copy it came from.
-- `fixtures/files_mode/` is a miniature repository root for the `--files` test. Its `src/notes/` is a decoy, not a mirror.
+- `fixtures/cli/` holds inputs for `run()`. `workflow_ref.rs` mixes upper and lower case so the quoted match shows which copy it came from, and `code_count.rs` plants one count.
+- `fixtures/files_mode/` is a miniature repository root for the `--files` test. Its `src/notes/` is a decoy, not a mirror, and `src/refs.rs` holds an anchor that matches no heading, which `--files` leaves to `--root`.
 
 A sidecar has one `LINE RULE` pair per line, such as `7 comment-lines`, and an empty sidecar means no findings. The comparison is exact, so a duplicate report is a mismatch.
 
@@ -37,9 +37,10 @@ Purpose: the data-driven runner over `fixtures/`, plus the repo-mode, `same-code
 **Covers**
 
 - Every `lang/` fixture against its sidecar through `lint_source`. It fails when there are no fixtures, a fixture lacks a sidecar, a sidecar is stray, a `Language` variant has no fixture, or the `notes.txt` control is missing.
-- `check_root` over `repo/`: the exact `(path, line, rule)` set and the wording of the `doc-ref`, `doc-anchor`, `notes-orphan`, `notes-unlinked` and `workflow-ref` messages. Under `.claude/`, only the `.md` files of `.claude/skills/regina/` and `.claude/agents/` report, and a `markdown_prefixes` walk never starts through a symlinked prefix or component of one.
+- `check_root` over `repo/`: the exact `(path, line, rule)` set, `code-count` and Swift paths included, and each message's wording. Under `.claude/`, only the `.md` files of `.claude/skills/regina/` and `.claude/agents/` report, and a `markdown_prefixes` walk never starts through a symlinked prefix or component of one.
 - `strip_comments` and the `same-code` subcommand over `same_code/`; `run()` exit codes, the exact finding line, and path order.
-- `--files` running `workflow-ref` over `cli/workflow_ref.rs`, quoting each match in its source case.
+- `--files` running `workflow-ref` and `code-count` over `cli/`, quoting each match in its source case.
+- `--root --skip-doc-anchor` passing a missing anchor that plain `--root` fails, but not a missing file.
 
 **Gotchas**
 
@@ -48,7 +49,7 @@ Purpose: the data-driven runner over `fixtures/`, plus the repo-mode, `same-code
 
 #### `files_mode.rs`
 
-Purpose: `run()` in `--files` mode, checking that `doc-ref` targets resolve against the working directory, over `fixtures/files_mode/`.
+Purpose: `run()` in `--files` mode, checking that `doc-ref` targets resolve against the working directory and that no `doc-anchor` is reported, over `fixtures/files_mode/`.
 
 **Decisions**
 

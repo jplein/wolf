@@ -1,12 +1,13 @@
 # tools/doc-lint
 
-`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md), flags comments that cite planning documents absent from the repo, checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, checks relative links in Markdown. It is a std-only Rust binary in a Cargo workspace of its own. The per-file view of the source is in [`src/README.md`](src/README.md), and the tests are described in [`tests/README.md`](tests/README.md).
+`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md), flags comments that cite planning documents absent from the repo, flags counts of a set of code in comments and `notes/`, checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, checks relative links in Markdown. It is a std-only Rust binary in a Cargo workspace of its own. The per-file view of the source is in [`src/README.md`](src/README.md), and the tests are described in [`tests/README.md`](tests/README.md).
 
 ## Command line
 
 ```sh
 doc-lint --root <dir>            # every rule over the tree under <dir>
-doc-lint --files <path>...       # comment limits, workflow-ref, doc-ref and doc-anchor, relative to the cwd
+doc-lint --root <dir> --skip-doc-anchor   # every rule but doc-anchor, the implementation gate's run
+doc-lint --files <path>...       # comment limits, workflow-ref, code-count and doc-ref, relative to the cwd
 doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
 ```
@@ -17,18 +18,19 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 
 ## Rules
 
-| Rule             | Mode     | Fails on                                                                                                           | Message                                                                                                                                     |
-| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `comment-lines`  | both     | A non-doc comment block over `MAX_COMMENT_LINES` (2) lines, reported at its first line.                            | `comment is N lines (max 2): cut it, shorten it, or move the rest to notes/<path>.md under a heading and link it`                           |
-| `comment-width`  | both     | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars.                                                       | `comment line is N chars (max 100), measured from the comment marker`                                                                       |
-| `doc-ref`        | both     | A Markdown path in any comment, doc comments included, that does not exist.                                        | `<ref> does not exist`                                                                                                                      |
-| `doc-anchor`     | both     | The `#anchor` of such a path, when it matches no heading of the file.                                              | `<file> has no heading with anchor #x`                                                                                                      |
-| `workflow-ref`   | both     | A comment line, doc comments included, holding a pattern from [Workflow references](#workflow-references).         | `workflow reference "<matched text>": it cites a planning document that is not in the repo; state the reason in present tense or delete it` |
-| `notes-orphan`   | `--root` | A mirror `notes/<P>.md` whose `<P>` does not exist.                                                                | `notes/<P>.md mirrors <P>, which does not exist`                                                                                            |
-| `notes-unlinked` | `--root` | A `##` heading of a mirror that no comment in `<P>` links to.                                                      | `heading "<text>" (#slug) is not linked from any comment in <P>`                                                                            |
-| `md-link`        | `--root` | A relative link, image or reference definition whose target does not exist.                                        | `<target> does not exist`                                                                                                                   |
-| `md-anchor`      | `--root` | A link fragment that matches no heading of the target Markdown file.                                               | `<file> has no heading with anchor #x`                                                                                                      |
-| `bazel-coverage` | `--root` | A `BUILD.bazel` whose `//<dir>:comment_srcs` or `//<dir>:markdown_srcs` is not listed in `tools/lint/BUILD.bazel`. | `tools/lint/BUILD.bazel does not list "<label>"`                                                                                            |
+| Rule | Mode | Fails on | Message |
+| --- | --- | --- | --- |
+| `comment-lines` | both | A non-doc comment block over `MAX_COMMENT_LINES` (2) lines, reported at its first line. | `comment is N lines (max 2): cut it, shorten it, or move the rest to notes/<path>.md under a heading and link it` |
+| `comment-width` | both | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars. | `comment line is N chars (max 100), measured from the comment marker` |
+| `doc-ref` | both | A Markdown or Swift path in any comment, doc comments included, that does not exist. | `<ref> does not exist` |
+| `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path, when it matches no heading of the file. | `<file> has no heading with anchor #x` |
+| `workflow-ref` | both | A comment line, doc comments included, holding a pattern from [Workflow references](#workflow-references). | `workflow reference "<matched text>": it cites a planning document that is not in the repo; state the reason in present tense or delete it` |
+| `code-count` | both; `notes/` Markdown under `--root` | A comment line, doc comments included, or a `notes/` prose line, holding a count from [Counts](#counts). | `count "<match>": it goes false when the next one is added; name the members or drop the count` |
+| `notes-orphan` | `--root` | A mirror `notes/<P>.md` whose `<P>` does not exist. | `notes/<P>.md mirrors <P>, which does not exist` |
+| `notes-unlinked` | `--root` | A `##` heading of a mirror that no comment in `<P>` links to. | `heading "<text>" (#slug) is not linked from any comment in <P>` |
+| `md-link` | `--root` | A relative link, image or reference definition whose target does not exist. | `<target> does not exist` |
+| `md-anchor` | `--root` | A link fragment that matches no heading of the target Markdown file. | `<file> has no heading with anchor #x` |
+| `bazel-coverage` | `--root` | A `BUILD.bazel` whose `//<dir>:comment_srcs` or `//<dir>:markdown_srcs` is not listed in `tools/lint/BUILD.bazel`. | `tools/lint/BUILD.bazel does not list "<label>"` |
 
 `bazel-coverage` runs only when the root has a `tools/lint/BUILD.bazel`, and the root package's labels are written `//:comment_srcs`. A label counts only when quoted in full.
 
@@ -36,9 +38,9 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 
 A full-line comment has only whitespace before its marker. Full-line line comments on consecutive lines with the same marker family and doc-ness form one block; Rust's `//`, `///` and `//!` are three families. A block comment is its own block, and so is a trailing comment, which never joins the comment lines after it.
 
-Every physical line counts toward the limit, blank comment lines included, except a block comment's delimiter-only first or last line such as `/*`, `*/`, `--[[`, `]]`, or a Lua closer written with a leading `--`, as in `--]]` or `--]==]`. Width is counted in chars, trailing whitespace excluded, from the marker on a comment's first line and from the first non-space char on a block's later lines. A line whose text after the marker is a single token with no whitespace, such as a URL, is exempt from the width limit but still counts as a line.
+Every physical line counts toward the limit, blank comment lines included, except a block comment's delimiter-only first or last line such as `/*`, `*/`, `--[[`, `]]`, or a Lua closer written with a leading `--`, as in `--]]` or `--]==]`. Width is counted in chars, trailing whitespace excluded, from the marker on a comment's first line and from the first non-space char on a block's later lines. A line whose text after the marker is a single token with no whitespace, such as a URL, is exempt from the width limit but still counts as a line. So is a line of `See`, one space and such a token, as a comment's link to its mirror is; `See` is matched case-sensitively, on any line of a block.
 
-There is no suppression comment. The exemptions are structural: doc comments, the single-token width exemption, and the excluded paths below.
+There is no suppression comment. The exemptions are structural: doc comments, the single-token and `See <token>` width exemptions, and the excluded paths below.
 
 ### Workflow references
 
@@ -48,9 +50,21 @@ Matching ignores ASCII case, and a match end that is alphanumeric or `_` must no
 
 Bare `the plan`, `§`, and ids such as `D4`, `O2`, `H1` or `S1` are not patterns, because the code uses them as domain terms: restore plans, `CSS 2.1 §10.8`, `-O2`, file-local heights and labels.
 
+### Counts
+
+A count of a set of code, such as its callers or a registry's members, goes false when the next member is added, so `code-count` flags a count word directly before a noun naming such a set. Matching ignores ASCII case and stays within one line. A word is a maximal run of ASCII alphanumerics, `_` and `-`, and each step between two words is exactly one space, so `two pinned smokes`, `smokestacks` and `rev-two tests` do not match. A count is:
+
+- `two` to `twelve`, or `both`, then `smokes`, `guards`, `exemptions`, `callers`, `routes` or `tests`;
+- `second` to `twelfth`, then `smoke`, `guard`, `exemption`, `caller`, `route` or `test`, unless the word before it is `a`, `an` or `no`, which make it mean "another", as in "a second test could race it";
+- `the one`, then one of those singular nouns.
+
+Each line gets at most one finding, quoting its leftmost match as the source spells it. Strings are never scanned. Under `--root` the rule also reads every `.md` file under `notes/`, outside fenced code and with inline code blanked, so a count written as code is not one. `notes/retrospectives/` is exempt: a retrospective reports one task's commits, a fixed past that no new member makes false, and the gates would otherwise fail it on counts that are correct. There is no per-site allowlist.
+
+These are deliberately not patterns, because most of their hits are not counts of code: `first`, which mostly gives run order; `one` without `the`, which nearly always means "a single"; the nouns `block`, `sibling` and `body`, which mostly name Markdown blocks, sibling files and HTML bodies; and digits, as in `§7 smokes` or `row 13 tests`.
+
 ### References and anchors
 
-A reference starts at a line start, whitespace or one of `` ` ' " ( [ < ``, begins with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, runs over `[A-Za-z0-9_.@+/-]`, and is cut back to end in `.md`; an `#anchor` directly after it counts. A token without `.md`, such as the placeholder `notes/<crate>-decisions.md`, is not a reference, and neither is a path into an excluded prefix. References resolve against the root, or the cwd under `--files`.
+A reference starts at a line start, whitespace or one of `` ` ' " ( [ < ``, begins with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, runs over `[A-Za-z0-9_.@+/-]`, and is cut back to its last `.md` or `.swift` that no word char follows, so `X.swift.md` is a Markdown path. An `#anchor` directly after a `.md` path counts; a `.swift` path is checked for existence alone. A token without either, such as the placeholder `notes/<crate>-decisions.md`, is not a reference, and neither is a path into an excluded prefix. References resolve against the root, or the cwd under `--files`.
 
 Anchors follow GitHub: `#`-style headings outside fenced code, lowercased, with every char that is not alphanumeric, a space, `-` or `_` dropped and spaces turned into `-`; a repeated anchor takes `-1`, `-2` and so on. `heading_slug` computes one heading's anchor before that suffix.
 
@@ -95,7 +109,7 @@ cargo fmt --manifest-path tools/doc-lint/Cargo.toml -- --check
 cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root .
 ```
 
-On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` included; see [`build.md`](../../build.md#the-verification-gate).
+On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` as `--root <dir> --skip-doc-anchor`; see [`build.md`](../../build.md#the-verification-gate). Plain `--root`, which checks `doc-anchor` too, is the documentation gate's run, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor).
 
 ## Decisions
 
