@@ -46,19 +46,19 @@ Notifies **`wolf_full_width`** with one list of `{ win, vim.b[buf].wolf_full_wid
 
 #### `wolf_setup_layout(chan)`
 
-Rebinds the window chords and the `:split`/`:close`/`:quit` families to report layout intents, because the shell owns pane layout. Notifies **`wolf_layout`** with one map carrying an `action` discriminator, parsed by [`layout.rs`](../../crates/wolf-core/src/layout.rs):
+Rebinds the window chords and the `:split`/`:close`/`:quit` families to report layout intents, because the shell owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../../crates/wolf-core/src/layout.rs):
 
-- `{ action = "split", orientation = "h"|"v", from, win }` — nvim splits first, so the window, its grid and `win_pos` exist, and the shell learns the orientation and handles.
-- `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent that moves nothing: the shell resolves the neighbour in its own layout.
+- `{ action = "split", orientation = "h"|"v", from, win }` — nvim splits first, then reports both handles.
+- `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: the shell resolves the neighbour and moves focus.
 - `{ action = "drawer_open", win }` — from `wolf_toggle_terminal`, through `_G.wolf_emit_drawer`.
 
-`<C-w>c`, `<C-w>q` and `:close` refuse the tab's last pane and report nothing ([why](#decisions)). The tab's last pane is its tabpage's last window but the drawer, which is in no pane tree.
+`<C-w>c`, `<C-w>q` and `:close` refuse the tab's last pane and report nothing ([why](#decisions)). The drawer, in no pane tree, does not count as a pane.
 
-It also notifies **`wolf_active_win`** with `nvim_get_current_win()` on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane).
+It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane).
 
-`_G.wolf_split_pane(orient)`, the split commands' entry, is `wolf_do_split` except in a terminal placeholder, where it notifies **`wolf_terminal_split`** with the session id and `orient`, because core starts the new session.
+`_G.wolf_split_pane(orient)`, the split commands' entry, is `wolf_do_split` but in a terminal placeholder, where it notifies **`wolf_terminal_split`** with the session id and `orient` for core to start the session.
 
-Bindings: normal-mode `<C-w>` with `s`/`v`/`c`/`q` and `h`/`j`/`k`/`l` plus arrows; `ZZ` and `ZQ` onto `do_quit`; `cnoreabbrev` for `split`, `sp`, `new`, `vsplit`, `vs`, `vnew`, `close`; the quit families through `:WolfQuit`, `:WolfWriteQuit`, `:WolfQuitAll` and `:WolfWriteQuitAll`; and `bd`, `bw` and their longer forms onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). It also installs the `wolf --wait` tracking and `:cq`, which [`wolf_wait_register`](#wolf_wait_registerpath-id) describes.
+Bindings: `<C-w>`, `ZZ`, `ZQ`, the split and close abbreviations, the quit families through `:WolfQuit`, `:WolfWriteQuit`, `:WolfQuitAll` and `:WolfWriteQuitAll`, and `bd` and `bw` onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). [`wolf_wait_register`](#wolf_wait_registerpath-id) describes its `wolf --wait` tracking and `:cq`.
 
 #### `wolf_setup_dir_tracking(chan)`
 

@@ -14,6 +14,8 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | ----------------------------------------- | ------------------------------------------------------ |
 | [`src/`](src/README.md)                   | The crate's modules, one entry each.                   |
 | [`src/markdown/`](src/markdown/README.md) | Preview themes and assets.                             |
+| [`src/licenses/`](src/licenses/README.md) | Verbatim third-party licence texts.                    |
+| [`src/terminal/`](src/terminal/README.md) | The submodules of `terminal.rs`.                       |
 | [`src/bin/`](src/README.md#binwolfrs)     | The `wolf` command.                                    |
 | [`tests/`](tests/README.md)               | Integration tests, most against a real Neovim process. |
 | `examples/`                               | `grid_dump`, a headless smoke dump.                    |
