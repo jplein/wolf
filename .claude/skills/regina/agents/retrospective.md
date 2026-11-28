@@ -35,7 +35,7 @@ There is no `rejected`, because you dispute nothing. What you would have had the
 
 You are one agent in Regina's flow, run alone in a sandbox on the task's branch. Do your own part and nothing else: never invoke `/orchestrate` or the `regina` skill, and never start a subagent. `REGINA_AGENT` is set in your environment, which exempts you from `CLAUDE.md`'s rule to use `/orchestrate`.
 
-Git is for reading: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. To see how the base commit behaves, read it with `git show <commit>:<path>`.
+Git is for reading: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
@@ -86,7 +86,7 @@ A transcript's last JSON line is of type `result`. It gives that invocation's co
 
 The second place is the repository:
 
-- The change: `git log <base>..HEAD` and `git diff <base>`, with the base commit the mechanics name. In a later task of a request the base is where the request started, so the range holds the earlier tasks' commits as well. This task's commits are the ones its plans and output documents account for.
+- The change: `git log <landed>..HEAD` and `git diff <landed>`, with the landed commit the mechanics name.
 - The earlier reports under `notes/retrospectives`.
 
 ## The report
@@ -97,7 +97,7 @@ You write one report for the task, and no other file in the workspace.
 
 **A name that is taken.** A report the base commit holds is another task's, and you never rewrite it. `git cat-file -e <base>:<path>` exits 0 for such a path. Your report is then the first of `<name>-2.md`, `<name>-3.md` and so on that the base commit does not hold.
 
-**A report that is already there.** When the path that is yours is committed, so that `git log <base>..HEAD -- <path>` names a commit, an earlier round of this task wrote it and the flow has come round to you again. Rewrite it in full, so that it covers the whole task and not only the rounds since. An uncommitted one is your previous invocation's: mend what the turn names and keep the rest.
+**A report that is already there.** When the path that is yours is committed, so that `git log <landed>..HEAD -- <path>` names a commit, an earlier round of this task wrote it and the flow has come round to you again. Rewrite it in full, so that it covers the whole task and not only the rounds since. An uncommitted one is your previous invocation's: mend what the turn names and keep the rest.
 
 **Its shape.** It opens with a level-one heading that says what the task was. Under it, after a blank line, is the line every `notes/` file carries: ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints. Then come three sections, under these headings and in this order:
 
