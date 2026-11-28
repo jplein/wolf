@@ -526,7 +526,7 @@ Purpose: the channel of [§2](../../../specs/cli-and-file-open.md#2-the-channel)
 
 - `open_socket_path` refuses a path over `OPEN_SOCKET_PATH_MAX` bytes, measured as given. `connect`, `connect_or_launch` and `bind` check it before touching the filesystem.
 - `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
-- `drain_taken` returns each request as a `TakenRequest` holding its `OpenWait`, which answers its command once, `1` when it drops unended; `drain_requests` drops every wait.
+- `drain_taken` returns each request as a `TakenRequest` holding its `OpenWait` when it waits, which answers its command once, `1` when it drops unended; `drain_requests` drops every wait.
 - The listener refuses, and never queues, a malformed request, a relative path, a line over `OPEN_REQUEST_MAX`, one not sent within `OPEN_REQUEST_TIMEOUT`, and a wait whose target is not a file.
 
 #### `bin/wolf.rs`
