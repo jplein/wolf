@@ -2271,8 +2271,8 @@ mod tests {
 
     /// A single-line paragraph longer than two strides puts its `wl-1-100` and
     /// `wl-1-200` anchors INSIDE the `<p>` (in source order), while `wl-1-0` keeps
-    /// its block-top placement before the `<p>`. This is the whole point of the
-    /// change: a cursor near the end of the line must resolve to a rect deep in the
+    /// its block-top placement before the `<p>`. This is what an interior anchor is
+    /// for: a cursor near the end of the line must resolve to a rect deep in the
     /// paragraph, not to the paragraph's top.
     #[test]
     fn column_marker_lands_inside_the_paragraph() {
@@ -2369,9 +2369,9 @@ mod tests {
     /// exact body, so nothing else may be inserted, duplicated or dropped.
     ///
     /// The `\n` before `<p>` and the one after `</p>` are pulldown-cmark's, and the
-    /// leading one is a PRE-EXISTING artifact of flushing a raw span before a block
-    /// tag — it is NOT produced by inline anchoring, and the same `\n` is already
-    /// emitted today for the column-zero anchor. The chain: `html.rs:65` seeds
+    /// leading one is an artifact of flushing a raw span before a block tag — it is
+    /// NOT produced by inline anchoring, and the column-zero anchor gets the same
+    /// `\n`. The chain: `html.rs:65` seeds
     /// `end_newline = true`; `html.rs:86-88`'s `write` clears it when the anchor
     /// span (which does not end in a newline) is written; `html.rs:163-167` then
     /// emits `"\n<p>"` rather than `"<p>"`. `TagEnd::Paragraph` (`html.rs:394-396`)
@@ -2597,9 +2597,9 @@ mod tests {
     }
 
     /// A marker must never reach a table interior. A raw span between `<tbody>`
-    /// and `<tr>` is foster-parented out of the table by the HTML parser, so tables
-    /// keep the pre-change behavior: every interior marker is flushed BEFORE the
-    /// opening `<table>`.
+    /// and `<tr>` is foster-parented out of the table by the HTML parser, so a table
+    /// takes no inline marker: every interior marker is flushed BEFORE the opening
+    /// `<table>`.
     #[test]
     fn table_interior_takes_no_inline_marker() {
         // Hard line 3 is `| {130 w's} | y |` — 138 characters, so it earns a
