@@ -13,8 +13,9 @@
 //! [`SMOKE_TAB_MOVE_PREFIX`] line to the app's stderr, which the cage log holds.
 //!
 //! Every observable is a readback a Neovim or a drawer's shell writes about itself, a count of
-//! the app's live Neovims, the preview region's ink in a capture, or the window state frozen
-//! after the quit. Nothing is OCR'd, so no fixture name can satisfy an assertion.
+//! the app's live Neovims, the count of the app's windows on its session bus, the preview
+//! region's ink in a capture, or the window state frozen after the quit. Nothing is OCR'd, so
+//! no fixture name can satisfy an assertion.
 //!
 //! ## Exit codes
 //!

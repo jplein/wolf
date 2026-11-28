@@ -617,7 +617,8 @@ impl SharedTabs {
     }
 
     /// Takes every tab in transit out and shuts its Neovim down, without asking about
-    /// unsaved changes: its swap files keep its edits.
+    /// unsaved changes. A tab's unsaved edits are lost: its Neovim exits through `qa!`,
+    /// which deletes its swap files.
     pub fn shutdown_all(&self) {
         let tabs = std::mem::take(&mut *self.in_transit.borrow_mut());
         for tab in tabs {

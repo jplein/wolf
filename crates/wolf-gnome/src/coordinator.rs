@@ -954,7 +954,8 @@ impl Coordinator {
             }
         }
         if others == 0 {
-            // A tab still in flight goes with the app, unasked; its swap files keep its edits.
+            // A tab still in flight goes with the app, unasked, and its unsaved edits with it: its
+            // Neovim exits through `qa!`, which deletes its swap files.
             self.inner.shared_tabs.shutdown_all();
         }
         self.deregister(id);
