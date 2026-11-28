@@ -266,16 +266,50 @@ Purpose: the pure codec between the live pane tree and the saved `wolf_core::app
 
 #### `pane_view.rs`
 
-Purpose: one tab's GTK glue: the tree as nested `gtk::Paned`, a `gtk::Overlay` per window, and the drawer. The first pane binds Neovim's active window once a flush reports its grid. `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
+Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane state, the wake's order, layout intents, the saved layout's gather and restore, grid sizing, paint and focus. `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
+
+**Decisions**
+
+- The `pane_view_*.rs` files are its `#[path]` child modules: they read `PaneInner`'s private fields, which a module in `lib.rs` could only with every field `pub(crate)`, and stay in this README, unlike `src/pane_view/`.
+- `request_layout_rebuild` applies the [extras](../../../notes/wolf-gnome/application-state.md#restoring-the-extras) once a wake brings a grid; views are captured only at [§4's moments](../../../notes/wolf-gnome/application-state.md#capture-moments).
+- An area's pointer input is one all-button `gtk::GestureDrag` ([why](../../../notes/crates/wolf-gnome/src/pane_view.rs.md#one-drag-gesture)).
+- Each pane's status and `b:wolf_full_width` cache per wake: a use-time read re-enters `draw_pane`'s guard, and paint, pointer and resize must agree.
+- One funnel sends each wake's grid resizes against the last requested size, not the lagging snapshot, so a lifted cap re-divides a still allocation.
+- The drawer's paned exists only while bound, re-taking its share each wake; a zoom shows its host alone ([why](../../../notes/wolf-gnome/window-structure.md)). `reset_after_restart` clears the drawer `detect_closes` misses.
+
+#### `pane_view_cmdline.rs`
+
+Purpose: the command-line strip and the two overlay surfaces above it, the toast and the completion popup. Each is painted from its folded snapshot field and sized to its content on every wake, and a scroll on the toast moves the toast and never reaches core. [`cmdline_ui.rs`](#cmdline_uirs) holds the rules, and [the decisions note](../../../notes/wolf-gnome-decisions.md#the-command-line-the-message-toast-and-the-completion-popup) says why they are painted overlays.
+
+#### `pane_view_divider.rs`
+
+Purpose: the tree as a right-leaning chain of `gtk::Paned` over the pane hosts (`build_layout_widget`), the drawer's vertical paned (`build_drawer_paned`), and the `DividerGuard` that ties each divider to the tree's weights or to the tab's `DrawerShare`.
 
 **Decisions**
 
 - A dragged divider writes the tree's weights, since rebuilds destroy paneds, re-applying per `max-position` notify; a resize's clamp is refused ([why](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
-- `request_layout_rebuild` applies the [extras](../../../notes/wolf-gnome/application-state.md#restoring-the-extras) once a wake brings a grid; views are captured only at [§4's moments](../../../notes/wolf-gnome/application-state.md#capture-moments).
-- An area's pointer input is one all-button `gtk::GestureDrag` ([why](../../../notes/crates/wolf-gnome/src/pane_view.rs.md#one-drag-gesture)), pinning target and button at press; editors take only the primary.
-- Each pane's status and `b:wolf_full_width` cache per wake: a use-time read re-enters `draw_pane`'s guard, and paint, pointer and resize must agree.
-- One funnel sends each wake's grid resizes against the last requested size, not the lagging snapshot, so a lifted cap re-divides a still allocation.
-- The drawer's paned exists only while bound, re-taking its share each wake; a zoom shows its host alone ([why](../../../notes/wolf-gnome/window-structure.md)). `reset_after_restart` clears the drawer `detect_closes` misses.
+
+#### `pane_view_initial.rs`
+
+Purpose: binds the tab's first pane to Neovim's active window, once a flush reports that window's visible grid, and to no other window (`ensure_initial_pane`). Its pure seam is `pick_initial_window`.
+
+#### `pane_view_pointer.rs`
+
+Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neovim at the cell under the grid-local point, or to a terminal pane's session at its cell pixels; the press focuses first, and a scroll never moves focus.
+
+**Decisions**
+
+- The press pins the target grid and button for the whole sequence, and an editor pane takes only the primary button.
+
+#### `pane_view_preview.rs`
+
+Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
+
+Its pure seams are `head_offset`, `body_inner`, `preview_swap_payload` and `preview_swap_script`.
+
+#### `pane_view_statusbar_font.rs`
+
+Purpose: the statusbar strip's fonts: the desktop UI family a `gtk-font-name` names and nothing else of it (`ui_font_family`), and each line's description at an absolute pixel size (`strip_font`). Both are its pure seams.
 
 #### `pane_zoom.rs`
 
@@ -307,7 +341,7 @@ Purpose: the file-picker overlay, a search entry over ranked results, opened fro
 
 #### `preview_coalescer.rs`
 
-Purpose: the pure state machine behind the preview's coalesced render; every entry point takes `now`. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-preview-renders-budget) owns the budget, whose three numbers live here alone, and [`pane_view.rs`](#pane_viewrs) the glue. Call `request` only for a due pane, or a timer stays armed for nothing.
+Purpose: the pure state machine behind the preview's coalesced render; every entry point takes `now`. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-preview-renders-budget) owns the budget, whose three numbers live here alone, and [`pane_view_preview.rs`](#pane_view_previewrs) the glue. Call `request` only for a due pane, or a timer stays armed for nothing.
 
 **Decisions**
 
@@ -331,7 +365,7 @@ Its other pure seams are `reported_scroll`, `scroll_to_fraction_js`, `browser_ur
 
 #### `preview_width.rs`
 
-Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../notes/wolf-gnome-decisions.md#the-previews-content-width) says why the page caps; [`pane_view.rs`](#pane_viewrs) is the glue.
+Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../notes/wolf-gnome-decisions.md#the-previews-content-width) says why the page caps; [`pane_view_preview.rs`](#pane_view_previewrs) is the glue.
 
 #### `ready_seam.rs`
 
@@ -358,7 +392,7 @@ Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo 
 **Gotchas**
 
 - `GlyphPainter::new(cr)` and `draw(cr, …)` take the context twice, unbound; pass the same one.
-- The fallback colours, `GlyphPainter`, `draw_glyph`, `set_source` and `draw_text_line` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`pane_view.rs`](#pane_viewrs) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path; a copy drifts from the grid paint.
+- The fallback colours, `GlyphPainter`, `draw_glyph`, `set_source` and `draw_text_line` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`pane_view.rs`](#pane_viewrs), [`pane_view_cmdline.rs`](#pane_view_cmdliners) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path; a copy drifts from the grid paint.
 
 #### `save_ui.rs`
 
