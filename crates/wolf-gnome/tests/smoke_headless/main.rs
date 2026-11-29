@@ -1721,11 +1721,11 @@ fn wolf_command_bin() -> PathBuf {
 /// nothing more. It is not named to survive a `wolf-gnome-smoke-*` glob sweep, which
 /// it could not: `std::env::temp_dir()` follows `TMPDIR`, which `nix develop --command`
 /// rewrites per invocation, so this directory already lives inside the same
-/// per-invocation temp tree as the `wolf-gnome-smoke-*` cwds and any sweep of that tree takes it too. The reason to
-/// keep the name distinct is that it is SHARED by every smoke, so it must not be read
-/// as one more per-smoke artifact when someone is pairing directories to runs in a
-/// post-mortem. Losing it costs one cold launch, which is time spent in `wait_ready`
-/// and nothing else.
+/// per-invocation temp tree as the `wolf-gnome-smoke-*` cwds and any sweep of that tree
+/// takes it too. The reason to keep the name distinct is that it is SHARED by every
+/// smoke, so it must not be read as one more per-smoke artifact when someone is pairing
+/// directories to runs in a post-mortem. Losing it costs one cold launch, which is time
+/// spent in `wait_ready` and nothing else.
 const SHARED_SHADER_CACHE_DIR: &str = "wolf-smoke-shader-cache";
 
 /// The `XDG_CACHE_HOME` every smoke's app is given: ONE directory —
