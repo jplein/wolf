@@ -1436,7 +1436,9 @@ exit 0
 /// it rather than degrading, so assertion 1 fires with exit 13. Delete the
 /// `OpenPreview` arm from `shell::perform`: assertion 3 fires. Make
 /// `WolfCore::render_preview` answer the empty string: the view paints white,
-/// assertion 4 fires.
+/// assertion 4 fires. Delete the `append_last` `<match>` from the `fonts.conf` heredoc
+/// in `flake.nix`'s `postInstall`: on a host with no `/etc/fonts`, such as regina's
+/// Linux worker, the web process then never paints the document, and assertion 4 fires.
 #[test]
 #[ignore = "drives the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
 fn the_packaged_binary_opens_a_preview_under_cage() {
@@ -1548,12 +1550,16 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          {PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION} floor. A reading near ZERO means the web view is \
          alive and showing something that is not the rendered document: `about:blank`, or the \
          empty string `WolfCore::render_preview` answers on an RPC failure, both of which paint \
-         WHITE. A reading in between means the band is straddling the pane boundary, which is a \
-         geometry finding rather than a packaging one — the two panes are equal halves of the pane \
-         area, so check `PaneTree::split`'s weights before touching this number. Note what this \
-         assertion deliberately does NOT say: the editor's own background is the same `#1b1b1b` \
-         for this binary, so a dark band alone would not prove a document is there at all. \
-         Assertion 5 is the half that does. Capture kept at {}.",
+         WHITE. A reading near zero also comes from a package `fonts.conf` whose rules give no \
+         generic family an installed face, as on a host with no `/etc/fonts`: the web process \
+         then paints nothing, so when the checkout binary's preview smokes pass, check the \
+         last-resort `<match>` in `flake.nix` first. A reading in between means the band is \
+         straddling the pane boundary, which is a geometry finding rather than a packaging one — \
+         the two panes are equal halves of the pane area, so check `PaneTree::split`'s weights \
+         before touching this number. Note what this assertion deliberately does NOT say: the \
+         editor's own background is the same `#1b1b1b` for this binary, so a dark band alone \
+         would not prove a document is there at all. Assertion 5 is the half that does. Capture \
+         kept at {}.",
         out_png.display()
     );
 

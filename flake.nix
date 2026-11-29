@@ -580,6 +580,8 @@
               # wolf-core links libghostty-vt through wolf-vt's build.rs, which reads this prefix.
               WOLF_GHOSTTY_VT_DIR = "${wolfGhosttyVt}";
 
+              # The fonts.conf below ends in a last-resort face, or a host with no /etc/fonts paints no preview.
+              # See notes/flake.nix.md#packaged-fontconfig
               postInstall = ''
                 # --- Captive Neovim tree: init.lua finds its vendored siblings beside itself ----------
                 # The destination must match `INSTALLED_INIT_LUA_RELATIVE` in crates/wolf-gnome/src/init_lua.rs.
@@ -645,8 +647,7 @@
                 install -Dm644 ${wolfNerdFontsSymbols}/share/licenses/nerd-fonts-symbols/README.md \
                   "$out/share/licenses/nerd-fonts-symbols-README.md"
 
-                # --- Additive fontconfig: FONTCONFIG_FILE replaces the root config, so include the system's ---
-                # `<dir>` follows it so system fonts win ties; XDG_DATA_DIRS is never scanned, so no `--prefix`.
+                # --- FONTCONFIG_FILE replaces the root config: include the system's, then a last-resort face ---
                 mkdir -p "$out/share/wolf"
                 cat > "$out/share/wolf/fonts.conf" <<EOF
                 <?xml version="1.0"?>
@@ -654,6 +655,9 @@
                 <fontconfig>
                   <include ignore_missing="yes">/etc/fonts/fonts.conf</include>
                   <dir>$out/share/fonts</dir>
+                  <match target="pattern">
+                    <edit name="family" mode="append_last"><string>JetBrains Mono</string></edit>
+                  </match>
                 </fontconfig>
                 EOF
 

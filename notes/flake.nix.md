@@ -94,6 +94,18 @@ Every flag is `--set-default`, for reasons that differ by group. `WOLF_NVIM_BIN`
 
 `WOLF_INIT_LUA` is never set here. Setting it would make the executable-relative branch of `init_lua::resolve_init_lua` dead code, since branch 1 always wins, and would make the development override unusable on the packaged binary.
 
+## Packaged fontconfig
+
+`FONTCONFIG_FILE` replaces fontconfig's root configuration, so the `share/wolf/fonts.conf` fragment includes `/etc/fonts/fonts.conf` to stay additive, with its `<dir>` after the include so system fonts win ties. Fontconfig never scans `XDG_DATA_DIRS`, so the wrapper gets no font `--prefix`.
+
+The fragment ends with a last-resort `<match target="pattern">` that appends the bundled JetBrains Mono to every pattern's family list, at lowest priority. Without it, a host with no `/etc/fonts` leaves the fragment with no rules, and the web process never paints the preview document: the pane stays white for the window's whole life, with the process alive and silent.
+
+That is measured on regina's Linux worker with `the_packaged_binary_opens_a_preview_under_cage`, one rule apart on the same store build. A `serif` alias to JetBrains Mono paints, as does this match; aliases for `sans-serif` or `monospace` alone do not, nor does a `serif` alias to an absent face, nor an added DejaVu directory whose installed DejaVu Serif no rule names.
+
+`fc-match` answers JetBrains Mono for every query there with or without the rule, so the rule changes no face Pango picks; it only names the face in the pattern. One inference, unmeasured, is that WebKit's Skia font manager rejects a match whose family the pattern never named.
+
+`append_last` after the include keeps a host's own choices first: under a host configuration with DejaVu and fontconfig's `conf.d`, `fc-match` answers the same for every generic family with and without the rule. A `serif` alias with `<prefer>` would instead put the bundled face ahead of the host's serif choices. JetBrains Mono is the face fontconfig already returns on a host with no rules.
+
 ## Terminfo entry
 
 `wolfGhosttyVt`'s `postInstall` compiles Ghostty's `xterm-ghostty` entry from the same release tarball it builds the library from: `bazel/ghostty-vt/terminfo.zig` writes the release's `src/terminfo/ghostty.zig` as terminfo source, and nixpkgs' `tic -x` compiles it into `$out/share/terminfo`, in ncurses' letter layout (`x/xterm-ghostty`). A libghostty-vt `zig build` skips Ghostty's resources, so nothing else builds the entry. It runs inside this derivation rather than one of its own so that Zig stays a build input of the library's derivation only, as [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) states. `-x` keeps the extended capabilities such as `setrgbf`, which Neovim reads for truecolour.
