@@ -348,8 +348,8 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Covers**
 
-- `tabs_ui::close_page_now`'s table: a live tab is asked once and only `NoAnswer` closes it, while a dead, stalled or gone core and a confirmed close close without asking.
-- The tables of `tabs_ui::tab_unsaved`, `window_close` and `quit`: a confirmed tab is `Clean` and a core not `Alive` is `Unreachable`, both unasked, and `NoAnswer` is `Unreachable`. The first `Unsaved` is shown, windows in the order given, and nothing after it is pulled; `Unreachable` beside `Clean` closes everything.
+- `tabs_ui::close_page_now`'s table, over `ClosePage`: a live tab is asked once, `NoAnswer` gives `CloseUnchecked` and every other answer, `Waiting` included, `Keep`; a dead, stalled or gone core gives `CloseUnchecked` and a confirmed close `Close`, both unasked.
+- The tables of `tabs_ui::tab_unsaved`, `window_close` and `quit`: a confirmed tab is `Clean` and a core not `Alive` is `Unreachable`, both unasked, and `NoAnswer` is `Unreachable`, while `Waiting` stays `Waiting`. The first `Unsaved` or `Waiting` is shown, windows in the order given, and nothing after it is pulled; `Unreachable` beside `Clean` closes everything.
 - The `win.close-tab` row: `Command::CloseTab`, no accelerator or fold, `MenuOnly`, `action_for_command`'s answer, and the menu item directly before Close Window.
 
 **Gotchas**
@@ -371,11 +371,11 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Covers**
 
-- The tab-move seams' tables, U1 to U3: `tabs_ui::page_detached` is `Departed` only for a tab still registered in a window that is not closing; `page_attached` is `Opened` for a page not in transit, `ShutDown` for one in transit landing on a closing window and `Arrived` otherwise; `emptied_window_closes` holds only with no tab, no transfer under way and no close.
+- The tab-move seams' tables, U1 to U4: `tabs_ui::page_detached` is `Departed` only for a tab still registered in a window that is not closing; `page_attached` is `Opened` for a page not in transit, `ShutDown` for one in transit landing on a closing window and `Arrived` otherwise; `emptied_window_closes` holds only with no tab, no transfer under way and no close; `close_waits_for_move` holds only for a close that ends the app while a tab is in flight.
 
 **Gotchas**
 
-- Pure: no display, no Neovim and no compositor. Whether `tab_view.rs` feeds the seams its registry, the transit hold and the closing flag, and carries out their answers, is [`smoke_headless/tab_move.rs`](smoke_headless/README.md#tab_movers)'s question.
+- Pure: no display, no Neovim and no compositor. Whether `tab_view.rs` feeds the seams its registry, the transit hold and the closing flag, and carries out their answers, is [`smoke_headless/tab_move.rs`](smoke_headless/README.md#tab_movers)'s question. Whether `Coordinator::quit` and the close handler consult `close_waits_for_move` runs in no test, since no smoke can hold a tab in flight.
 
 #### `tab_titles.rs`
 

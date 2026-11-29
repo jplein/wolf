@@ -67,13 +67,17 @@ A user's close of a tab must not drop unsaved changes, and only the tab's own Ne
 
 A drained `close_tab` is Neovim's own verdict, since Neovim sends it only once its check has passed or a `!` forced the quit. So the drain marks the close confirmed, and the window closes without asking again. The menu and the palette reach the same `CommandDispatcher` arm unconfirmed, so they ask, and each command keeps one implementation ([§6](../specs/command-lifecycle.md#6-dispatch--crateswolf-macossourceswolfmacoscommanddispatcherswift)).
 
-A dead or stalled Neovim, a tab with no core, or an ask with no answer within core's RPC timeout closes unchecked. A wedged tab must stay closable, and its swap files keep its edits recoverable ([§8](../specs/architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only)). A stalled Neovim is not asked at all, since a call has already outlasted the timeout and asking again would stall the UI for another.
+A dead or stalled Neovim, a tab with no core, or an ask with no answer within core's RPC timeout closes unchecked, and the tab's teardown kills its Neovim rather than quitting it with `qa!`, which a Neovim that was only busy would obey once free. A wedged tab must stay closable, and its swap files, which the kill leaves, keep its edits recoverable ([§8](../specs/architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only)). A stalled Neovim is not asked at all, since a call has already outlasted the timeout and asking again would stall the UI for another.
+
+A Neovim that waits on the user, on a half-typed command or at a prompt, answers `.waiting` at once, unasked, and the window stays open: the raised tab shows what its Neovim waits on. A drained `close_tab`, Neovim's own verdict, a `!` included, clears the unchecked mark, so that tab's Neovim quits with `qa!` rather than being killed.
 
 A close after the user has confirmed termination, `isTerminating`, is never refused. In a tab group of several windows the check runs only once [the group's own close](#closing-a-window-and-quitting-ask-every-tab) is told apart from one tab's.
 
 ## Closing a window and quitting ask every tab
 
 [§9](../specs/application-state.md#9-closing-a-window-and-quitting) gives what Close Window, a tab group's red close button and Quit refuse on, and in what order they ask. Each asks every tab it would close through the silent `request_unsaved`, and [`WindowCloseSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#windowcloseseamswift) decides, a wedged tab counting as clean [as for Close Tab](#closing-a-tab-asks-its-neovim); Quit takes the groups by the coordinator's `StackingOrder`. Only the tab chosen is then raised and asked to echo, through `showUnsaved()`, because an echoing ask would echo in every unsaved tab, background ones included.
+
+A tab whose Neovim waits on the user refuses as an unsaved one does, raised without an echo, since core answers its `show_unsaved` with `false` at once, unsent. `unsavedAnswer()` marks an unreachable tab, so its teardown kills its Neovim; Close Window and Quit ask every tab they close, so the mark is fresh when it closes.
 
 Close Window runs `AppDelegate.closeWindow(_:)` over the window's tab group, because each tab is its own `NSWindow` and closing the key window closes one tab. After the check it closes the group with `close()`, which calls no `windowShouldClose(_:)`, so Close Tab's check cannot refuse a window the path has checked. One loop closes the group in one runloop turn, so the [close burst](#state-is-a-tree-and-the-front-end-owns-every-write) commits the tree read at its first close.
 

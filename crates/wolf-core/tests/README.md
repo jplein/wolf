@@ -121,6 +121,14 @@ Headless.
 
 **Covers** — `rank_buffers`: `lastused`-descending order with the current buffer first, the `bufnr` tie-break, the query filter keeping MRU order, `max`, and the cwd-relative, absolute and `[No Name]` display.
 
+#### `close_waiting.rs`
+
+Real Neovim; no `WOLF_RPC_TIMEOUT_MS`, so a call Neovim holds back costs `RPC_TIMEOUT_DEFAULT`.
+
+**Covers** — the close checks while Neovim waits on the user, after `<C-w>`, after a count and at `:write`'s overwrite prompt: `request_close_tab` and `request_unsaved` answer `Waiting`, `window_cursor` `None` and `show_unsaved` `false`, each within `RETURN_BOUND`, with liveness still `Alive`; once the wait is answered nothing is queued to close, and Neovim answers the checks again.
+
+**Gotchas** — The prompt case pins the prompt-mode half of the wait rule, which `blocking` alone misses ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+
 #### `cmdline_pum.rs`
 
 Real Neovim.
@@ -453,7 +461,7 @@ Real Neovim.
 
 Real Neovim.
 
-**Covers** — the `block_on_rpc` chokepoint: with a small `WOLF_RPC_TIMEOUT_MS` and nvim wedged in a `vim.uv.sleep`, `current_tabpage` returns within a bound with its `0` fallback, and `start_file_search` stays out of band.
+**Covers** — the `block_on_rpc` chokepoint: with a small `WOLF_RPC_TIMEOUT_MS` and nvim wedged in a `vim.uv.sleep`, `current_tabpage` returns within a bound with its `0` fallback, `start_file_search` stays out of band, and a `request_close_tab` that timed out sends nothing once nvim is free, so no `close_tab` follows its `NoAnswer`.
 
 #### `runtime_user.rs`
 
@@ -548,6 +556,7 @@ Real Neovim; `env_inherit = ["HOME"]`.
 
 - No swap ever prompting: a dead owner's unsaved edit recovered, an unsaved `Untitled.md` surviving a crash-restart, a live owner's swap never offered, and a cold start over a stale `Untitled.md` swap naming its buffer `Untitled 2.md` ([why](../../../runtime/nvim/README.md#decisions)).
 - Long paths past `SWAP_NAME_MAX` getting no swap, and a rename onto a short path restoring it unless a crashed session left one for that name.
+- `WolfCore::kill` leaving a `:preserve`d edit's swap file, which the next open recovers, and `WolfCore::shutdown`'s `qa!` deleting it.
 
 **Gotchas** — SIGKILL skips `preserve_exit`, so a case runs `:preserve` and settles before killing. The stale-`Untitled.md` case's cwd sits under `$HOME` on purpose, because Neovim stores such an owner path as `~<user>/…`.
 

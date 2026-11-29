@@ -88,6 +88,17 @@ The baseline handle lifecycle: `wolf_ffi_start`, `read_frame` (dense `cols * row
 - The picker snapshots `list_buffers()` at construction, so a case that creates a buffer must call `buffer_picker()` again to see it.
 - `getbufinfo().lastused` has one-second resolution. The fixture sleeps past a second boundary between opening two buffers and awaits each becoming current on either side, because `send_ex_command` is fire-and-forget and the keystrokes would otherwise drain together and tie on `lastused`.
 
+#### `close_answers.rs`
+
+**Covers**
+
+The close answers a Neovim waiting after `<C-w>` sends across the bridge: `request_close_tab()` and `request_unsaved()` answer `3`, `WAITING`, as literals, since Swift mirrors the discriminants by value, and `show_unsaved()` `false`. Then `kill()` takes the core out, so the handle reads `DEAD` and answers `NO_ANSWER`. Spawns a real Neovim: needs `WOLF_NVIM_BIN`, and the `:close_answers` target stages the nvim runfiles and is tagged `no-sandbox`.
+
+**Gotchas**
+
+- No case here tells `kill` from `shutdown`: what `kill` does to Neovim, leaving its swap files, is wolf-core's [`swap_recovery.rs`](../../wolf-core/tests/README.md#swap_recoveryrs)'s question.
+- The tab is unmodified, so `show_unsaved()`'s `false` holds whether or not the echo was sent; wolf-core's [`close_waiting.rs`](../../wolf-core/tests/README.md#close_waitingrs) times that call.
+
 #### `close_pane.rs`
 
 **Covers**

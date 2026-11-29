@@ -118,7 +118,7 @@ Purpose: Maps a decoded `CommandKind` to its native AppKit action. Both the menu
 
 - The switch carries no `default` case, so adding a `CommandKind` variant fails to compile until it is handled here.
 - `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`CloseTabSeam`](../WolfKeyMap/README.md#closetabseamswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed and closes at once ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
-- `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
 
 #### `CommandPaletteView.swift`
 
@@ -588,6 +588,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 - `view` — the tab it serves, weak; a live test stands a recording `TabCoreView` in.
 - `onWake()` and its siblings — the wake bridges' targets.
 - `setUiFocus(gained:)`, `restartNeovim()`, `shutdown()`.
+- `kill()` — `shutdown()` for a tab that closed without its Neovim's check: it force-kills Neovim, so the swap files survive.
 
 **Decisions**
 
@@ -672,7 +673,7 @@ Purpose: The process-global map from a core's wake token to the `TabCore` that o
 
 **Decisions**
 
-- Unsynchronized on purpose. Every access is already on the main thread: registration at `TabCore.start`, lookup inside the dispatched-to-main wake, removal at `TabCore.shutdown`. Adding a lock would imply it is safe to call from the wake's own tokio thread, which it is not.
+- Unsynchronized on purpose. Every access is already on the main thread: registration at `TabCore.start`, lookup inside the dispatched-to-main wake, removal at `TabCore.shutdown` or `TabCore.kill`. Adding a lock would imply it is safe to call from the wake's own tokio thread, which it is not.
 
 **Gotchas**
 
@@ -705,4 +706,5 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 **Decisions**
 
 - `windowShouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- A tab that closes without its Neovim's check, on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
 - Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).

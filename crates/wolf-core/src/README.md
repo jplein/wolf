@@ -18,15 +18,17 @@ Crate root. Declares every module and flattens the public surface into root re-e
 
 **Public API**
 
-- Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
+- Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
 - A blocking call, `open_terminal`, `bind_terminal` or `rebuild_layout` (the FFI's `rebuild_tab`), reaches Neovim ahead of input queued before it, such as an `InputEvent::Open` or `Chdir`. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([spec](../../../specs/terminal-panes.md#when-neovim-dies)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
 - `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` the snapshot, intents, history and waits start over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `kill` force-kills Neovim where `shutdown` sends `qa!`, so an unchecked close keeps the swap files.
 - `start` ignores `SIGPIPE` process-wide ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 
 **Decisions**
 
 - `block_on_rpc` detaches a call outliving `WOLF_RPC_TIMEOUT_MS`: dropping its `nvim-rs` response receiver kills the io loop, which reads as a crash.
+- `block_on_rpc` probes `nvim_get_mode` first, sending a waiting Neovim nothing ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `send_input`'s generation stamp, not liveness, keeps typing sent before a restart's swap from the fresh nvim, while state input reaches it: input sent while `Alive` can still be queued then.
 
 #### `pump.rs`
@@ -50,7 +52,7 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 - `NvimConfig::from_env` resolves the binary and creates the private state root. Its `Arc<TempDir>` keeps those directories while any clone of the config lives.
 - `NvimProcess::handle` yields a cloned RPC handle usable without borrowing the process; the browser-preview server re-renders through one.
 - The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. A respawn re-runs the chain, and a fresh nvim emits nothing until then.
-- `NvimError::Timeout` comes only from `api`'s RPC chokepoint.
+- `NvimError::Timeout` and `NvimError::WaitingOnUser` come only from `api`'s RPC chokepoint, the second from its `waits_on_user` probe.
 
 **Decisions**
 

@@ -104,7 +104,7 @@ Purpose: the process-scoped layer above the windows, and their ordered registry.
 - `install_app_actions` runs before the first window, so the menu and chord controller resolve `app.quit` from the first frame; each window's [`shell.rs`](#shellrs) registers their accelerators, so the menu draws them.
 - `quit` asks every tab first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and captures every window's panes before any Neovim exits. A close captures only on `KeepSubtree` ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)).
 - The readiness probe waits for `restore_session` to open every launch window, so no window is judged alone. `restore_session` maps the windows backmost first ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md)), and `listen` binds before it ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#opening-from-outside-wolf)).
-- `open_receiving_window` builds the window a view's `create-window` answers with: it holds no tab, takes New Window's size, and is refused while quitting. `commit_tree` submits nothing while a tab is between windows, and the quit and the last window's close shut a tab still in flight down unasked ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
+- `open_receiving_window` builds the window a view's `create-window` answers with: it holds no tab, takes New Window's size, and is refused while quitting. `commit_tree` submits nothing while a tab is between windows, and the quit and the last window's close are refused while a tab is in flight ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 #### `crash_overlay.rs`
 
@@ -505,17 +505,18 @@ Purpose: the GTK glue for native tabs, each owning its `WolfCore`, wake drain, r
 
 - A tab's wake channel exists before its core starts, so the startup flush's wake is queued. The core's [tab ID](../../../specs/cli-and-file-open.md#3-tab-ids) is set first, so no terminal session lacks it.
 - `close-page` is a veto that asks first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). Closing the last page closes the window, so `replace` opens first and confirms the tab ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `shutdown` kills the Neovim of a tab marked by `set_close_unchecked`, closed without its check, so its swap files survive ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). A last tab whose window refuses to close is unconfirmed again, so its next close asks.
 - A tab is titled from its own Neovim's `live_cwd`, never the shell's read ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
 - A tab moves between windows on `page-detached` and `page-attached`, held meanwhile by the process's `SharedTabs`, which the coordinator owns and which mints every tab's id, so a moved tab keeps its id ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)). Its drain follows its owner, so its wakes reach the window it is in. A window its last tab leaves closes from an idle, unasked.
 - An arrived tab's focus area is grabbed again from an idle, or GTK's pending focus move hands the keys to the file tree ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 #### `tabs_ui.rs`
 
-Purpose: the pure rulebook for a window's native tabs: what a close does (`close_outcome`, `close_page_now`), a tab's title and tooltip (`tab_label`), Close Window's and Quit's decisions (`tab_unsaved`, `window_close`, `quit`), which tab's Neovim holds the UI focus (`focused_tab`, `focus_edges`), and what a detached or attached page means for a tab moving between windows and whether its emptied window closes (`page_detached`, `page_attached`, `emptied_window_closes`), over `TabId`, unique in the process, and `FocusEdge`. [`tab_view.rs`](#tab_viewrs) carries them out.
+Purpose: the pure rulebook for a window's native tabs: what a close does (`close_outcome`, `close_page_now`), a tab's title and tooltip (`tab_label`), Close Window's and Quit's decisions (`tab_unsaved`, `window_close`, `quit`, and `close_waits_for_move` while a tab moves), which tab's Neovim holds the UI focus (`focused_tab`, `focus_edges`), and what a detached or attached page means for a tab moving between windows and whether its emptied window closes (`page_detached`, `page_attached`, `emptied_window_closes`), over `TabId`, unique in the process, and `FocusEdge`. [`tab_view.rs`](#tab_viewrs) carries them out.
 
 **Public API**
 
-- `close_page_now`'s `None` liveness is no core ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). `tab_unsaved`, `window_close` and `quit` pull nothing past the first `Unsaved` ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `close_page_now`'s `None` liveness is no core, and its `ClosePage::CloseUnchecked` has the tab's shutdown kill its Neovim ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). `tab_unsaved`, `window_close` and `quit` pull nothing past the first `Unsaved` or `Waiting` ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
 - `tab_label`'s title is `title::window_title` of the cwd, so the selected tab's equals its window's, and its tooltip the cwd in full. An empty tab, or one with no cwd yet, is `title::WINDOW_TITLE_FALLBACK` with no tooltip.
 
 #### `terminal.rs`
@@ -583,7 +584,7 @@ Purpose: one window and what is scoped to it, an `adw::ApplicationWindow` over i
 
 **Decisions**
 
-- The close handler's order is load-bearing: its unsaved check comes first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and releasing the input method comes last.
+- The close handler's order is load-bearing: its move and unsaved checks come first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and releasing the input method comes last.
 - Keys, commits and focus reach the selected tab ([terminal panes](../../../notes/wolf-gnome/terminal-panes.md)).
 - The geometry log is a tick callback, because bounds settle only after allocation, and it writes a line only when it differs from the window's last, so a diagnosis is not drowned in repeats.
 - It writes through `write_all`, never `eprintln!`, which panics on a failed stderr write.

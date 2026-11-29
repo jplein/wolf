@@ -40,8 +40,8 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers**
 
-- `CloseTabSeam.shouldClose`, table-driven over a modified, an unmodified and an unanswered live tab, a dead and a stalled Neovim, and a confirmed close: each row's answer and how many times the `ask` closure runs, which is never for a confirmed close or a Neovim that is not `.alive`.
-- `CloseTabAnswer`'s raw values `0`, `1` and `2` against `mod close_tab_answer`, and `3` decoding to `nil`.
+- `CloseTabSeam.decision`, table-driven over a modified, an unmodified, an unanswered and a waiting live tab, a dead and a stalled Neovim, and a confirmed close: each row's `Decision` and how many times the `ask` closure runs, which is never for a confirmed close or a Neovim that is not `.alive`.
+- `CloseTabAnswer`'s raw values against `mod close_tab_answer`, `.waiting` included, and the first value past them decoding to `nil`.
 
 #### `CmdlineSeamTests.swift`
 
@@ -503,8 +503,8 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 
 **Covers**
 
-- `WindowCloseSeam.tabUnsaved`, `closeWindow` and `quit`, table-driven over the rows of wolf-gnome's [`tab_close.rs`](../../../wolf-gnome/tests/README.md#tab_closers) but the confirmed one: each answer, how many times a tab is asked, and which tabs and windows are pulled, none after the first `.unsaved`.
-- `UnsavedAnswer`'s raw values `0`, `1` and `2` against `mod unsaved_answer`, and `3` decoding to `nil`.
+- `WindowCloseSeam.tabUnsaved`, `closeWindow` and `quit`, table-driven over the rows of wolf-gnome's [`tab_close.rs`](../../../wolf-gnome/tests/README.md#tab_closers) but the confirmed one: each answer, how many times a tab is asked, and which tabs and windows are pulled, none after the first `.unsaved` or `.waiting`.
+- `UnsavedAnswer`'s raw values against `mod unsaved_answer`, `.waiting` included, and the first value past them decoding to `nil`.
 - `CloseScopeSeam`, over ends the test runs by hand: one window of a two-window group, asking twice, decides `.tab` once and only at the end; both windows, in either order, decide `.window` in the group's order; two groups in one batch decide apart; and a request after an end schedules a batch of its own.
 
 #### `WindowStateRoundTripTests.swift`

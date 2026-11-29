@@ -29,7 +29,7 @@ The Close Pane smoke, as its module doc describes: Ctrl+Shift+W on a modified la
 
 #### `close_tab.rs`
 
-The Close Tab smokes, whose scenarios the module doc gives. The no-answer smoke makes its Neovim's `_G.wolf_close_tab` answer no boolean, so the ask gets `NoAnswer`.
+The Close Tab smokes, whose scenarios the module doc gives. The no-answer smoke makes its Neovim's `_G.wolf_close_tab` answer no boolean, so the ask gets `NoAnswer`, and has that Neovim name its swap file, which must outlast the app's exit, since an unchecked close kills Neovim rather than sending `qa!`.
 
 The close button's x is `CT_CLOSE_BUTTON_INSET_PX` left of the output's right edge, and a background tab shows its button only while hovered. Exit 184 or 185 can mean the click missed the close button, and then the inset is what to fix, not the code.
 

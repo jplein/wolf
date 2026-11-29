@@ -19,7 +19,8 @@ Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It h
 - `wolf_ffi_start(init_lua: String, cwd: String, cols: u16, rows: u16) -> Option<WolfCoreHandle>` — `init_lua` and `cwd` are filesystem paths. Logs and returns `None` on any startup error. Mints this core's wake token. Takes the core's terminfo directory from `WOLF_TERMINFO_DIR` through `wolf_core::terminfo_dir_from_env()` rather than a parameter; `TabCore.swift` defaults that variable to the bundle's.
 - `WolfCoreHandle` — Opaque and main-thread-only: `WolfCore` is not `Send`. Its `RefCell<Option<WolfCore>>` lets `shutdown` take the core by value while the bridge only ever hands Swift a `&self`.
 - `wake_token(&self) -> u64` — Routing identity for this core's wakes. Tokens start at 1, leaving 0 free as the front-end's "no core" sentinel.
-- `shutdown(&self)` — Takes the core out of the handle and drops it; every method afterwards returns its empty-backed value.
+- `shutdown(&self)` — Takes the core out of the handle and shuts it down through `WolfCore::shutdown`; every method afterwards returns its empty-backed value. Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file.
+- `kill(&self)` — `shutdown` through [`WolfCore::kill`](../../wolf-core/src/README.md#apirs), which force-kills Neovim, so the swap files of its unsaved buffers survive: for a close the tab's Neovim did not check.
 - `set_ui_focus(&self, gained: bool)` — `nvim_ui_set_focus`, reporting whether the tab this core serves has focus. nvim fires `FocusGained` on every `true`, which runs the autoread `:checktime`, so the front-end sends each edge once.
 
 The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live in `generated/wolf_ffi_wake.h` rather than in `mod ffi`; see [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md).
@@ -173,9 +174,9 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 ### Commands and the command palette
 
 - `drain_commands(&self) -> Vec<FfiCommand>` — User-triggered `:Wolf…` Ex-commands and `require('wolf')` Lua calls, in arrival order.
-- `request_close_tab(&self) -> u8` — `mod close_tab_answer`: Close Tab's check in the tab's Neovim, through [`WolfCore::request_close_tab`](../../wolf-core/src/README.md#apirs). It blocks up to the RPC timeout, so a front-end asks only an `ALIVE` core. `CLOSING` means the tab closes on its drained `close_tab`, and `NO_ANSWER`, which a shut-down core also gives, means the caller closes the tab unchecked.
-- `request_unsaved(&self) -> u8` — `mod unsaved_answer`: Close Window's and Quit's silent ask of the tab's Neovim, through [`WolfCore::request_unsaved`](../../wolf-core/src/README.md#apirs). It blocks as `request_close_tab` does. `NO_ANSWER`, which a shut-down core also gives, counts as clean.
-- `show_unsaved(&self) -> bool` — Echoes E37 or E162 in the tab a refused Close Window or Quit shows, once it is selected: `true` when it echoed, and `false` when nothing is unsaved, on an error or for a shut-down core.
+- `request_close_tab(&self) -> u8` — `mod close_tab_answer`: Close Tab's check in the tab's Neovim, through [`WolfCore::request_close_tab`](../../wolf-core/src/README.md#apirs). It blocks up to the RPC timeout, so a front-end asks only an `ALIVE` core, but answers `WAITING` at once, unasked, while Neovim waits on the user, and the front-end keeps and raises the tab. `CLOSING` means the tab closes on its drained `close_tab`, and `NO_ANSWER`, which a shut-down core also gives, means the caller closes the tab unchecked.
+- `request_unsaved(&self) -> u8` — `mod unsaved_answer`: Close Window's and Quit's silent ask of the tab's Neovim, through [`WolfCore::request_unsaved`](../../wolf-core/src/README.md#apirs). It blocks, and answers `WAITING`, as `request_close_tab` does. `NO_ANSWER`, which a shut-down core also gives, counts as clean.
+- `show_unsaved(&self) -> bool` — Echoes E37 or E162 in the tab a refused Close Window or Quit shows, once it is selected: `true` when it echoed, and `false` when nothing is unsaved, at once while Neovim waits on the user, on an error or for a shut-down core.
 - `FfiCommand::kind() -> u8` — `mod command_kind`. The packing match is exhaustive, so a new `wolf_core::Command` variant is a compile error here.
 - `wolf_ffi_command_count() -> u8` — `wolf_core::COMMAND_SPECS.len()`, one past the highest `command_kind`. Panics should the registry outgrow a `u8`, which the discriminants could not carry either.
 - `wolf_ffi_command_kind(id: String) -> u8` — The `command_kind` the command with registry id `id` drains as, or `u8::MAX` for an unknown id. The app calls neither function. They exist for the tests: `CommandSeamTests` checks Swift's decode against the registry through both, and the Rust tests read a kind by id rather than hand-typing it.
@@ -310,8 +311,8 @@ These `u8` values are the ABI: Swift decodes raw integers, so the numbers are co
 | `mouse_action`          | `wolf_core::MouseAction`                           | `PRESS` 0, `RELEASE` 1, `DRAG` 2                                    |
 | `scroll_dir`            | `wolf_core::ScrollDirection`                       | `UP` 0, `DOWN` 1, `LEFT` 2, `RIGHT` 3                               |
 | `liveness`              | `wolf_core::Liveness`                              | `ALIVE` 0, `NOT_RESPONDING` 1, `DEAD` 2                             |
-| `close_tab_answer`      | `wolf_core::CloseTabAnswer`                        | `NO_ANSWER` 0, `REFUSED` 1, `CLOSING` 2                             |
-| `unsaved_answer`        | `wolf_core::UnsavedAnswer`                         | `NO_ANSWER` 0, `UNSAVED` 1, `CLEAN` 2                               |
+| `close_tab_answer`      | `wolf_core::CloseTabAnswer`                        | `NO_ANSWER` 0, `REFUSED` 1, `CLOSING` 2, `WAITING` 3                |
+| `unsaved_answer`        | `wolf_core::UnsavedAnswer`                         | `NO_ANSWER` 0, `UNSAVED` 1, `CLEAN` 2, `WAITING` 3                  |
 | `palette_row_kind`      | `wolf_core::PaletteRowKind`                        | `STATIC` 0, `SWITCH_WINDOW` 1, `OPEN_RECENT` 2                      |
 | `terminal_target`       | `wolf_core::TerminalTarget`                        | `WINDOW` 0, `SPLIT_HORIZONTAL` 1, `SPLIT_VERTICAL` 2                |
 | `terminal_mouse_kind`   | `wolf_core::TerminalMouseKind`                     | `PRESS` 0, `RELEASE` 1, `MOTION` 2                                  |
