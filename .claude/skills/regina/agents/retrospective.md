@@ -16,7 +16,7 @@ The user turn opens with a YAML header that ends at the first empty line. It say
 
 ## Why you were invoked
 
-- `reason: passed`: the task's work is finished and committed. `sender` says how: the reviewer accepted it, or the architect answered a review rejection by deciding that nothing more would change. Write the report.
+- `reason: passed`: the task's work is finished and committed. `sender` says how: the reviewer accepted it, the architect answered a review rejection by deciding that nothing more would change, or `technical-writer-notes` ended the notes pass with nothing left for a gate to judge. Write the report.
 - `reason: zero`: the reviewer approved the work with minor notes and the notes pass fixed them: the gate named in `gate` passed on its last step, and the work was committed. Write the report.
 - `reason: non-zero`: the gate named in `gate` refused the tree. Read the log at `log` and fix what it reports in your report. When it reports a file you may not write, that is a `failed` naming the file.
 - `reason: discrepancy`: your previous invocation broke a rule, and the prose under the header lists what Regina found. `edge` and the data fields are those of the turn this one replaces. Mend what is listed, then do what that turn asked, as the bullet for its `edge` says.

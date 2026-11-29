@@ -125,7 +125,9 @@ The same skepticism applies to any external tool a test depends on for an effect
 
 ## The notes pass
 
-The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing, run no gate, and return `passed`: that outranks any rule to run a gate first, since Regina runs the next gate on the tree you leave unchanged.
+The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing, run no gate, and return `passed`: that outranks any rule to run a gate first.
+
+The mechanics mark no gate in this pass: a check of Regina's stands before each of its gates, and skips the gate when the tree holds nothing a gate has not judged. With a note fixed, run the gate that judges your files before you claim `passed`, as the mechanics give its line: the implementation gate for the coder, the documentation gate for the technical writer, and none for the test writer, whom the coder follows.
 
 A note's fix changes no behavior and no assertion, so it needs no falsifier. Your report lists each note of yours and what you did with it. A note you find wrong, or one that needs a design decision, is no dispute: leave it, and say why in the report, which the retrospective reads.
 
