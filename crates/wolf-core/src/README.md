@@ -232,11 +232,13 @@ Pure Markdown to themed-HTML rendering for the preview pane: a `&str` to `String
 - `render_html_with_highlights(…, code_highlights)` — the same render with treesitter spans applied per block, keyed by document order; `None` or a past-the-end index leaves a block plain.
 - `code_blocks(source)` — the blocks in document order; the highlight data comes from [`nvim`](#nvimrs).
 - `CodeBlockInfo`, `BlockHighlight`, `HighlightSpan`, `HighlightStyle`, `PreviewTheme`, `theme_css`, `WidthMode`, `MARKER_COLUMN_STRIDE`.
+- `PREVIEW_CSP` — the content security policy every rendered head carries.
 
 **Decisions**
 
 - Marker placement, its byte-identity guard, its exclusions, and the document-order guarantee consumers depend on are one contract with a long half-life: see [the preview position-marker contract](../../../notes/wolf-core-decisions.md#the-preview-position-marker-contract).
 - The head carries [`licenses.rs`](#licensesrs)'s notices as a constant HTML comment, which may not move into the body; see [`markdown/README.md`](markdown/README.md).
+- The head's first element after the charset is `PREVIEW_CSP` as a policy `<meta>`, and the policy is a constant, so the head stays byte-identical. Raw HTML passes through to the body, and the policy is what keeps its script, frames and forms from running ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)).
 
 #### `licenses.rs`
 
@@ -474,6 +476,7 @@ It serves the pinned buffer live at its root-relative path, reloading through a 
 **Decisions**
 
 - The loopback-only bind and the path-traversal guard are hard security requirements — see [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#browser-preview-security).
+- The reload script's text is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s one `script-src` hash admits, and its render-time tick rides the element's `data-wolf-tick` attribute ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)). Putting the tick back into the text, or editing any byte of it without re-hashing, blocks the script and the browser tab stops reloading; [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
 
 ### Terminal sessions
 

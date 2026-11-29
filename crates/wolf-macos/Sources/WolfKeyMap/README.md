@@ -517,12 +517,12 @@ Purpose: Classifies a link clicked in the Markdown preview web view into one of 
 
 **Decisions**
 
-- A same-file `#anchor` becomes a JavaScript scroll rather than a native navigation, so the web view never navigates itself and only ever shows core-rendered HTML.
+- A same-file `#anchor` becomes a JavaScript scroll rather than a native navigation, because the delegate cancels every navigation the container did not issue, a fragment step included ([Preview trust](../../../../specs/preview-trust.md#3-navigation)).
 - `fragmentId` runs through a hand-written JSON escaper instead of `JSONEncoder`, which keeps the file within Foundation. It escapes `<` and `/` on top of the usual set, so an embedded `</script>` cannot break out of the JavaScript string literal.
 
 **Gotchas**
 
-- Every link-routing branch belongs here. `PreviewNavigationDelegate` is deliberately thin glue that only calls `NSWorkspace.open` and `evaluateJavaScript`; behavior added there is untestable.
+- Every link-routing branch belongs here, and every admission of a non-link navigation is [`PreviewSeam.AppLoads`](#previewseamswift)'s. `PreviewNavigationDelegate` is deliberately thin glue that dispatches their answers; behavior added there is untestable.
 
 #### `PreviewScrollSeam.swift`
 
@@ -546,19 +546,22 @@ Purpose: Every decision behind Markdown-preview scroll-sync — which marker a c
 
 #### `PreviewSeam.swift`
 
-Purpose: Which preview windows need their web view reloaded, and the click-to-focus script a preview pane injects.
+Purpose: Which preview windows need their web view reloaded, which navigations a preview web view admits, and the click-to-focus script a preview pane injects.
 
 **Public API**
 
 - `PreviewLoad` — one preview window's `(sourceBufnr, sourceTick)` reload key.
 - `winsNeedingReload(current:loaded:) -> [Int64]` — order is unspecified, and a window present in `loaded` but absent from `current`, a dropped preview, is never returned.
 - `clickFocusHandlerName` and `clickFocusJS(handlerName:)`.
+- `contentWorldName` — the private world every app script and handler of a preview lives in.
+- `AppLoads`, with `issue(baseURL:)` and `admit(url:isOther:)` — one preview web view's loads WebKit has not yet asked about.
 
 **Decisions**
 
 - The reload gate keys on the source buffer number as well as the tick. Two freshly opened files can share a `changedtick`, so a tick-only gate leaves a reused preview pane rendering the file it was bound to before.
 - `PreviewLoad` is a struct rather than a tuple so `Optional` inequality compiles, which is what lets the gate be one dictionary comparison.
 - `clickFocusJS` registers `mousedown` in the capture phase. The hosting `WKWebView` swallows AppKit mouse events, so the container's `mouseDown` never fires over a preview pane, and capture stops an inner element that halts propagation from suppressing the focus notification.
+- `AppLoads` admits each issued load once, and only an `.other` navigation to its exact URL ([Preview trust](../../../../specs/preview-trust.md#3-navigation)). A nil base is recorded as `about:blank`, measured on WebKitGTK and assumed on macOS.
 
 #### `PreviewWidthSeam.swift`
 

@@ -113,7 +113,7 @@ Real Neovim.
 
 Real Neovim and a real loopback TCP socket.
 
-**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`: each route its module doc lists, path-traversal rejection, port reuse, and the empty URL for a non-markdown buffer.
+**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`: each route its module doc lists, path-traversal rejection, port reuse, and the empty URL for a non-markdown buffer. The pinned and a linked page share `render_html`'s head, policy included, and the served reload script's SHA-256 is the policy's one `script-src` source, computed by a test-local SHA-256 that known-answer vectors pin.
 
 #### `buffer_rank.rs`
 
@@ -272,6 +272,7 @@ Headless; no filesystem.
 **Covers**
 
 - The preview render surface (`render_html`, `render_html_with_highlights`, `code_blocks`, `theme_css`): `wl-{L}-{C}` anchor placement in both tiers and its exclusions, MathML with inlined fonts, the dark and light palettes, every font notice before `<body>`, and a sweep putting every vertical dimension in `base.css` on the baseline grid.
+- The content security policy: a document of script, handler, meta refresh, form and `\text{}` payloads renders with the policy's exact directives first in its head and its raw HTML in the body, and that head is byte-identical to a plain document's.
 - Per-rule pins the sweep cannot make: inline `code`'s zero leading, `pre code`'s transparent background, and each heading level's margins.
 
 **Gotchas** — A per-rule assertion names `body.wolf-markdown code` in full: a bare `code` also matches the `pre code` rule, so a declaration moved onto that rule alone stays green.

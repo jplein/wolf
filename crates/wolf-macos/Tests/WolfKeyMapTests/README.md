@@ -332,7 +332,7 @@ The three pure file-picker seams, each as a table of cases: `isPickerTrigger` (t
 
 **Covers**
 
-The `PreviewSeam` reload gate plus the click-to-focus surface. `winsNeedingReload(current:loaded:)` is the per-preview-window reload gate, covered for first bind, source change, tick advance, an unchanged no-op, independent windows, and windows dropped from `current`; the click-to-focus cases pin the handler name and that the generated script registers a capture-phase `mousedown` posting to it.
+The `PreviewSeam` reload gate, the navigation admission, and the click-to-focus surface. `winsNeedingReload(current:loaded:)` is the per-preview-window reload gate, covered for first bind, source change, tick advance, an unchanged no-op, independent windows, and windows dropped from `current`; the click-to-focus cases pin the handler name and that the generated script registers a capture-phase `mousedown` posting to it. `AppLoads` admits an issued load once, refuses a foreign URL or a non-`.other` navigation to the base while leaving the load pending, admits a nil-base load as `about:blank`, and admits nothing before a load.
 
 **Gotchas**
 

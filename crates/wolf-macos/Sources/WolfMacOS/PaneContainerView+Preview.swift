@@ -694,10 +694,11 @@ extension PaneContainerView {
   ///
   /// A callback arriving with NOTHING counted for that window belongs to a navigation
   /// this view never issued, and it decides nothing: `decidePolicyFor` `.cancel`s
-  /// every clicked link, and WebKit reports at least some of those cancellations as a
-  /// `didFailProvisionalNavigation`. Without the guard such a callback would drive the
-  /// count negative (wedging rule 2 permanently on) or, worse, present as a `.discard`
-  /// and drop a scroll restore belonging to a real, still-pending reload.
+  /// every clicked link and every navigation the container did not issue, and WebKit
+  /// reports at least some of those cancellations as a `didFailProvisionalNavigation`.
+  /// Without the guard such a callback would drive the count negative (wedging rule 2
+  /// permanently on) or, worse, present as a `.discard` and drop a scroll restore
+  /// belonging to a real, still-pending reload.
   ///
   /// - Returns: the outcome, for callers that have their own work to gate on it.
   @discardableResult

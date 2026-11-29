@@ -76,9 +76,9 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// A preview load failed BEFORE committing (the far likelier half — the
   /// provisional navigation never became the displayed document). Same bookkeeping;
   /// the web view keeps showing the previous document either way, which is why the
-  /// container leaves its live-document descriptor alone on a failure. WebKit also
-  /// reports a `.cancel`led policy decision here, i.e. every clicked link, so the
-  /// container ignores a callback for which it counted no navigation.
+  /// container leaves its live-document descriptor alone on a failure. WebKit can also
+  /// report a `.cancel`led policy decision here, a clicked link's or a foreign
+  /// navigation's, so the container ignores a callback for which it counted no navigation.
   func webView(
     _ webView: WKWebView,
     didFailProvisionalNavigation navigation: WKNavigation!,

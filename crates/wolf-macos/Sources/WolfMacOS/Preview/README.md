@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfMacOS/Preview
 
-The `WKWebView` delegate and script-message handlers of a Markdown preview pane, each of which reports into the `PaneContainerView` that owns the pane. The directory compiles into the [`WolfMacOS`](../README.md) module, not a module of its own.
+The `WKWebView` delegate and script-message handlers of a Markdown preview pane, each of which reports into the `PaneContainerView` that owns the pane. Each script-message handler is registered in the container's private preview content world, so a previewed document's own script cannot post to it ([Preview trust](../../../../../specs/preview-trust.md)). The directory compiles into the [`WolfMacOS`](../README.md) module, not a module of its own.
 
 ## Files
 
@@ -21,7 +21,7 @@ Purpose: The `WKScriptMessageHandler` that turns a preview web view's capture-ph
 
 #### `PreviewNavigationDelegate.swift`
 
-Purpose: The `WKNavigationDelegate` that routes a preview web view's clicked links through `PreviewLinkSeam` back into the owning `PaneContainerView`.
+Purpose: The `WKNavigationDelegate` that routes a preview web view's clicked links through `PreviewLinkSeam` back into the owning `PaneContainerView`, and cancels every other navigation the container did not issue.
 
 **Public API**
 
@@ -29,10 +29,10 @@ Purpose: The `WKNavigationDelegate` that routes a preview web view's clicked lin
 
 **Decisions**
 
-- Every `.linkActivated` navigation is cancelled and handled out of band (open in the browser, scroll to a fragment, or preview another file), so the pane only ever shows core-rendered HTML. Non-link navigations — the initial `loadHTMLString` and programmatic `evaluateJavaScript` scrolls — must keep passing through with `.allow`, so the guard cannot be widened to cancel everything.
+- Every `.linkActivated` navigation is cancelled and handled out of band: open in the browser, scroll to a fragment, or preview another file. Every other navigation is cancelled unless it answers a load the container recorded through `loadPreviewDocument`, as `PreviewSeam.AppLoads` decides, so a meta refresh, a scripted location change or a form cannot replace the document ([Preview trust](../../../../../specs/preview-trust.md#3-navigation)). A load issued any other way, such as a bare `loadHTMLString`, is cancelled, and the pane stays on its last document.
 - Link classification lives in `WolfKeyMap.PreviewLinkSeam`; this file only dispatches the resulting action.
 - `container` is weak because the container retains this delegate (`WKWebView.navigationDelegate` is itself weak).
-- The two `didFail…` callbacks are routine bookkeeping, not an error path: they decrement that window's outstanding-navigation count — see [wolf-macos-decisions.md](../../../../../notes/wolf-macos-decisions.md) for why it is a count. A cancelled policy decision, meaning every clicked link, also arrives here, so the container ignores a callback for which it counted no navigation.
+- The two `didFail…` callbacks are routine bookkeeping, not an error path: they decrement that window's outstanding-navigation count — see [wolf-macos-decisions.md](../../../../../notes/wolf-macos-decisions.md) for why it is a count. A cancelled policy decision, a clicked link's or a foreign navigation's, can also arrive here, so the container ignores a callback for which it counted no navigation.
 
 #### `PreviewScrollStateHandler.swift`
 

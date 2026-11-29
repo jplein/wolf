@@ -397,6 +397,9 @@ Purpose: The Markdown previews: the hosted web views, their loads, scroll and se
 
 - A preview's web view spans its pane below the strip, and its page carries the cap ([why](../../../../notes/wolf-macos-decisions.md#a-previews-content-width)).
 - Grids are skipped only under an opaque, loaded preview web view; the flag survives reloads: WebKit shows the outgoing document.
+- Page script is off (`allowsContentJavaScript = false`), and every app user script, script-message handler and evaluation runs in `previewWorld`, `PreviewSeam.contentWorldName`'s world. A call that names no world runs in the page world, where none of the app's scripts are ([Preview trust](../../../../specs/preview-trust.md#2-page-script-is-off)).
+- Every load goes through `loadPreviewDocument`, which records it for `admitPreviewNavigation`. The navigation delegate cancels a bare `loadHTMLString`, which leaves the pane on its last document.
+- Teardown removes the handlers with `removeAllScriptMessageHandlers()`, never per name ([why](../../../../notes/wolf-macos-decisions.md#how-a-preview-reaches-its-web-view)).
 
 #### `PaneContainerView+Restart.swift`
 

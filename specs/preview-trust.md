@@ -37,6 +37,6 @@ A clicked link is cancelled and followed out of band, by the front-end's link ha
 
 ## 4. The browser preview
 
-Every HTML page the browser preview serves carries the same head, policy included: the pinned document, a linked Markdown file, and the fallback page a failed render serves.
+Every HTML page the browser preview serves carries the policy. The pinned document and a linked Markdown file carry the head `render_html` emits, and the fallback page a failed render serves carries only the charset and the policy. Any other file under the served root is sent as its raw bytes and carries no policy.
 
 The pinned page carries a live-reload script, whose text is a constant and whose SHA-256 is the one `script-src` source of the policy. It takes the render-time tick from its element's `data-wolf-tick` attribute rather than from its text, so the hash holds across renders. A document that embeds the identical text gains only the same poll of `/tick` and the same reload.

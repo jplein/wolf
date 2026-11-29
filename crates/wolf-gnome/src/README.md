@@ -308,7 +308,7 @@ Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neov
 
 #### `pane_view_preview.rs`
 
-Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
+Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
 
 #### `pane_view_statusbar_font.rs`
 
@@ -362,7 +362,7 @@ Purpose: the pure URI rulebook for a link clicked in the preview: what it means 
 
 #### `preview_ui.rs`
 
-Purpose: the pure rulebook for the preview pane: its gates (`preview_press`, `edit_press`, `may_render`, `preview_file_press`, `browser_press`), how a document reaches the view (`document_update`, `needs_reload`), the pane's status (`preview_status`), and the page's scroll report ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)). A search result's repoint is [`search_panel.rs`](#search_panelrs)'s gate.
+Purpose: the pure rulebook for the preview pane: its gates (`preview_press`, `edit_press`, `may_render`, `preview_file_press`, `browser_press`), how a document reaches the view (`document_update`, `needs_reload`), the pane's status (`preview_status`), the page's scroll report ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)), which navigations a view admits (`AppLoads`), and the settings every preview view is built with (`preview_settings`). A search result's repoint is [`search_panel.rs`](#search_panelrs)'s gate.
 
 #### `preview_width.rs`
 

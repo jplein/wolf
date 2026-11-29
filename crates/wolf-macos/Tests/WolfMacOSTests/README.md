@@ -8,7 +8,7 @@ A few read something else. [`PreviewKeyEquivalentTests.swift`](#previewkeyequiva
 bazel test //crates/wolf-macos:WolfMacOSTests
 ```
 
-[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items.
+[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test, and [`PreviewTrustTests.swift`](#previewtrusttestsswift) the web view's configuration and its navigation delegate's verdicts. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items.
 
 **Adding a file means editing `srcs`.** As for [`WolfKeyMapTests`](../WolfKeyMapTests/README.md), the target's `srcs` is a hand-maintained list, not a glob, so a file missing from it never compiles and never runs. Helpers such as `OffscreenRenderer.swift` are listed too. A file-scope function belongs in a helper file, one with no `XCTestCase` subclass, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either.
 
@@ -198,6 +198,15 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 - A hit test stands in for the wheel: AppKit sends a scroll-wheel or mouse event to the view `hitTest(_:)` returns, so a point that reaches the web view is one whose wheel scrolls the page. No page loads, so nothing reads how far it scrolls or where WebKit lays out the content.
 - The lone-pane tests take as a premise that the capped content and its padding are narrower than the container, or there is no margin to test.
+
+#### `PreviewTrustTests.swift`
+
+**Covers** — over [`PreviewViewFixture.swift`](#previewviewfixtureswift), the macOS half of [Preview trust](../../../../specs/preview-trust.md): the preview web view's `allowsContentJavaScript` is off, and every user script on its controller is in the world `PreviewSeam.contentWorldName` names. The fixture's navigation delegate cancels an `.other` navigation to a foreign URL and a reload, form submission or history step to the base. It cancels an `.other` navigation to a base before `loadPreviewDocument` issues it, allows one after, and cancels a second.
+
+**Gotchas**
+
+- No page loads, so each navigation is a test-local `WKNavigationAction` subclass handed to the delegate directly, under URLs nothing else loads. That WebKit asks about `loadHTMLString` as `.other` with its base URL, and that the app's scripts run in the named world with page script off, are a person's checks.
+- A user script's world is read through the private `_contentWorld` key, guarded by `responds(to:)` so a WebKit without it fails as a premise. Nothing reads the world `callAsyncJavaScript` runs in.
 
 #### `InstallCommandMenuTests.swift`
 

@@ -136,6 +136,12 @@ The preview's content-width smoke, read from raw pixels and the frozen window st
 
 Preview rendering smokes read from raw pixels: fenced-code highlighting, the code block's background in each configured appearance, the baseline grid under inline code and the baseline below h3, h4 and h6 headings, and the file picker drawn over a live preview, with guards on the thresholds those pixel readings use.
 
+#### `preview_trust.rs`
+
+The preview-trust smoke, read from raw pixels of one capture and the frozen window state, with no OCR ([Preview trust](../../../../specs/preview-trust.md)). It previews a document whose script and `onerror` attribute each paint a box, whose linked stylesheet file paints another, and which aims a timed scripted navigation and a meta refresh at a page of a third colour. No marker colour may show, the page's background must span the pane, and a wheel over the page must still save a scroll, so the app's scroll report runs on it; every failed assertion is reported by its ID.
+
+The markers paint boxes, not the page, so the background check judges the navigation alone. The policy and markup-off each stop the script alone, so the script check reddens only with both removed ([why](../../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md)).
+
 #### `recovery.rs`
 
 Recovery smokes: a crashed Neovim restarted with its file, a stalled one raising the stall overlay, the crash overlay's Restart button, and a background tab's Neovim killed while another tab is selected, which must restart that tab alone with its file while the other tab's Neovim lives on and the window keeps both tabs.

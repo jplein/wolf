@@ -253,18 +253,19 @@ impl PaneInner {
     ///
     /// The signal handlers are connected HERE, on the one path that creates a view, so
     /// a view can never exist without them: `decide-policy` routes a clicked link
-    /// through [`Self::on_preview_link`] and cancels every other navigation the pane did not
-    /// issue, as [`Self::admit_preview_navigation`] decides (`specs/preview-trust.md`),
-    /// `load-changed` applies a waiting cross-file
-    /// fragment or saved scroll through [`Self::on_preview_load_finished`], and the
-    /// view's own `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`]
-    /// and hands each report to [`Self::on_scroll_report`], and a capture-phase primary
-    /// `gtk::GestureClick` runs [`Self::on_pane_clicked`] on a press in the page (see the
-    /// module's "A press on the page"). The view is built with
-    /// [`preview_ui::preview_settings`], so a document's own script never runs. Each captures a
-    /// [`Weak`]
-    /// rather than the `Rc`, since the view outlives nothing but is owned by a
-    /// `PaneWidgets` this `PaneInner` owns.
+    /// through [`Self::on_preview_link`] and cancels every other navigation the pane
+    /// did not issue, as [`Self::admit_preview_navigation`] decides
+    /// (`specs/preview-trust.md`), `load-changed` applies a waiting cross-file fragment
+    /// or saved scroll through [`Self::on_preview_load_finished`], and the view's own
+    /// `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`] and hands
+    /// each report to [`Self::on_scroll_report`], and a capture-phase primary
+    /// `gtk::GestureClick` runs [`Self::on_pane_clicked`] on a press in the page (see
+    /// the module's "A press on the page"). Each handler captures a [`Weak`] rather
+    /// than the `Rc`, since the view outlives nothing but is owned by a `PaneWidgets`
+    /// this `PaneInner` owns.
+    ///
+    /// The view is built with [`preview_ui::preview_settings`], so a document's own
+    /// script never runs.
     ///
     /// [`Weak`]: std::rc::Weak
     fn sync_preview_view(self: &Rc<Self>, pane_id: PaneId) {

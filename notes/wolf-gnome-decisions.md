@@ -200,7 +200,7 @@ The view reaches its pane's edges with no band kept clear for a divider, because
 
 ## Following a link in the preview
 
-Every link clicked in a preview is cancelled and acted on out of band, and every divergence from macOS narrows what may be launched. [Following a link in the preview](wolf-gnome/following-a-link-in-the-preview.md) records the decision handler, the base URI and its security bound.
+Every link clicked in a preview is cancelled and acted on out of band, every other navigation the pane did not issue is cancelled, and every divergence from macOS narrows what may be launched. [Following a link in the preview](wolf-gnome/following-a-link-in-the-preview.md) records the decision handler, the base URI and its security bound.
 
 ## Application state
 

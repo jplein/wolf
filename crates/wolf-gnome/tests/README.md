@@ -10,7 +10,7 @@ The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF
 
 Rules that are decidable from their arguments are pinned in each seam's own `#[cfg(test)] mod tests`, which is the point of the seam split in [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md).
 
-Some seams' tables are files here instead: [`drawer_share.rs`](#drawer_sharers), [`gdk_key.rs`](#gdk_keyrs), [`terminal_seams.rs`](#terminal_seamsrs), [`other_pane_seam.rs`](#other_pane_seamrs), [`open_request.rs`](#open_requestrs), [`pane_zoom.rs`](#pane_zoomrs), [`pane_views.rs`](#pane_viewsrs), [`preview_root_style.rs`](#preview_root_stylers), [`sidebar_toggles.rs`](#sidebar_togglesrs), [`titlebar_background.rs`](#titlebar_backgroundrs), [`restore_caps.rs`](#restore_capsrs), [`app_state_seam.rs`](#app_state_seamrs), [`stacking.rs`](#stackingrs), [`tab_bar_slot.rs`](#tab_bar_slotrs), [`tab_focus.rs`](#tab_focusrs), [`tab_move.rs`](#tab_movers) and [`tab_titles.rs`](#tab_titlesrs).
+Some seams' tables are files here instead: [`drawer_share.rs`](#drawer_sharers), [`gdk_key.rs`](#gdk_keyrs), [`terminal_seams.rs`](#terminal_seamsrs), [`other_pane_seam.rs`](#other_pane_seamrs), [`open_request.rs`](#open_requestrs), [`pane_zoom.rs`](#pane_zoomrs), [`pane_views.rs`](#pane_viewsrs), [`preview_navigation.rs`](#preview_navigationrs), [`preview_root_style.rs`](#preview_root_stylers), [`sidebar_toggles.rs`](#sidebar_togglesrs), [`titlebar_background.rs`](#titlebar_backgroundrs), [`restore_caps.rs`](#restore_capsrs), [`app_state_seam.rs`](#app_state_seamrs), [`stacking.rs`](#stackingrs), [`tab_bar_slot.rs`](#tab_bar_slotrs), [`tab_focus.rs`](#tab_focusrs), [`tab_move.rs`](#tab_movers) and [`tab_titles.rs`](#tab_titlesrs).
 
 The other files below cover what a seam cannot reach: a real Neovim, a real window, the built binary together with the manifest that shaped it, and the store output `nix build .#wolf-gnome` installs — a different artifact from the checkout build, making different claims.
 
@@ -212,6 +212,17 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 - Pure: no display, no Neovim and no compositor. What the pane area shows for an answer is [`smoke_headless/zoom_pane.rs`](smoke_headless/README.md#zoom_paners)'s question.
 - A case for a rule both front-ends apply belongs on both, or the two ports can drift silently.
+
+#### `preview_navigation.rs`
+
+**Covers**
+
+- `preview_ui::AppLoads`: an issued load is admitted once, a foreign URI or a non-`Other` navigation to the base is refused and leaves the load pending, a load with no base is admitted as `about:blank`, and nothing is admitted before a load.
+- `preview_settings`: `enable-javascript-markup` is off and `enable-javascript` on.
+
+**Gotchas**
+
+- Pure: no display, no Neovim and no compositor; `preview_settings` builds without initialised GTK. What WebKitGTK reports for each navigation is a measured premise, and whether the view applies the verdict is [`smoke_headless/preview_trust.rs`](smoke_headless/README.md#preview_trustrs)'s question.
 
 #### `preview_root_style.rs`
 
