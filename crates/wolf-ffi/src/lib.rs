@@ -5808,9 +5808,10 @@ impl FfiToastChunk {
 pub struct FfiFileSearch {
     search: Option<FileSearch>,
     /// A version-keyed cache of the per-directory
-    /// [`TreeIndex`](wolf_core::tree::TreeIndex), so AppKit's numberOfChildren / child:index callback storm — many `children_of` calls
-    /// per reload at a single snapshot version — rebuilds the index at most once
-    /// per snapshot instead of re-scanning the flat entry list per call.
+    /// [`TreeIndex`](wolf_core::tree::TreeIndex), so AppKit's numberOfChildren /
+    /// child:index callback storm — many `children_of` calls per reload at a
+    /// single snapshot version — rebuilds the index at most once per snapshot
+    /// instead of re-scanning the flat entry list per call.
     tree_cache: RefCell<wolf_core::tree::TreeIndexCache>,
 }
 
