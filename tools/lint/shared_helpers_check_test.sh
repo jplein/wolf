@@ -173,6 +173,9 @@ want_status 2 "0 means a tree with no Swift test source, as from a broken Bazel 
 passes vacuously; 1 that it was reported as a finding"
 no_fail_lines "an error must not be reported as a finding"
 want_error_line "the missing Swift sources must be explained on stderr"
+want_line "ERROR: no *.swift file under ${scratch}/no-swift/crates/wolf-macos/Tests; is the Bazel \
+data wiring broken?" "the no-Swift guard must name the cause itself, since the no-helper-name \
+ERROR also fires on this tree; its absence means the guard is gone or its text changed"
 done_case
 
 check "too many arguments" "${data}/clean" extra

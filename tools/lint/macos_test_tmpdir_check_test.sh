@@ -143,6 +143,9 @@ check "no Tests directory" "${scratch}/no-tests"
 want_status 2 "0 means a wrong ROOT passes vacuously; 1 that it was reported as a finding"
 no_fail_lines "an error must not be reported as a finding"
 want_error_line "the missing directory must be explained on stderr"
+want_line "ERROR: no crates/wolf-macos/Tests directory under ${scratch}/no-tests" \
+  "the guard must name the missing directory, since find's failure also prints ERROR: cannot list \
+on this tree; its absence means the guard is gone or its text changed"
 done_case
 
 mkdir -p "${scratch}/no-swift/crates/wolf-macos/Tests"
