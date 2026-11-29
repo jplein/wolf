@@ -10,16 +10,18 @@
 //! ## The names are payloads
 //!
 //! Each test starts its core in a fresh canonical directory holding [`PAYLOAD`], an executable
-//! that creates [`MARKER`] beside it. Every name in [`CASES`] runs `./x.md` when Ex reads it as
-//! text rather than as a name, and `./x.md` resolves against Neovim's working directory, so every
-//! case runs with that directory at the core's own. A case asserts that the marker is still
-//! absent before it asserts where the command went, so a name that ran a shell command fails as
-//! that, whatever else it did.
+//! that creates [`MARKER`] beside it. The backtick pair, the newline and the leading `+` names in
+//! [`CASES`] run `./x.md` when Ex reads them as text rather than as a name, and the rest name
+//! another path. `./x.md` resolves against Neovim's working directory, so every case runs with
+//! that directory at the core's own. A case asserts that the marker is still absent before it
+//! asserts where the command went, so a name that ran a shell command fails as that, whatever
+//! else it did.
 //!
 //! The order of [`CASES`] is load-bearing. The backtick pair comes first: a command built from the
 //! name as text runs `./x.md` on the first case unless its escape covers backticks.
 //! `vim.fn.fnameescape` escapes the backtick pair, and a command it builds misreads only the
-//! newline, so the init.lua cases fail on the second case, at the path assertion.
+//! newline, so the init.lua cases fail on the newline case, at the path assertion or, for
+//! `create_tabpage`, at its non-zero handle check.
 //!
 //! The leading `+` case is sent relative, the only form a leading `+` can take. Its name holds a
 //! `/`, as do the backtick and newline cases, so each creates its parent directory first.
