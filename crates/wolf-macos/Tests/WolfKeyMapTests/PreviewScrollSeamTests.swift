@@ -1675,9 +1675,8 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   // MARK: - composition: captureDecision is a FULL-LOAD-ONLY concern
 
-  /// `captureDecision` is FROZEN by this change: no new case, no rule relaxed, and it
-  /// is still called only where it is called today — immediately before
-  /// `loadHTMLString`. The in-place path NEVER consults it, never reads or writes
+  /// `captureDecision` is called only immediately before `loadHTMLString`. The
+  /// in-place path NEVER consults it, never reads or writes
   /// `pendingPreviewRestores`, and never emits `restoreJS`. That is not merely a
   /// convention: `updateStrategy` rule 2 (`loadInFlight`) makes an in-place update and
   /// a pending restore mutually exclusive per window BY CONSTRUCTION, because a

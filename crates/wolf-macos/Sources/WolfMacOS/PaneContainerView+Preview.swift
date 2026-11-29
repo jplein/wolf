@@ -731,12 +731,11 @@ extension PaneContainerView {
   /// prevents.
   ///
   /// A PERSISTENTLY failing in-place update (a wrong `callAsyncJavaScript` content
-  /// world is the way to get one) therefore degrades to one full load per tick, which
-  /// is the pre-change behavior with every guard still armed — one wasted async call
-  /// per tick, and nothing else weakened. It recovers automatically the moment a load
-  /// commits, which is why there is no "stop trying" latch. (If the preview ever
-  /// flickers again while the suite is green, look here first: that content world
-  /// lands exactly on this path.)
+  /// world is the way to get one) therefore degrades to one full load per tick, with
+  /// every guard still armed — one wasted async call per tick, and nothing else
+  /// weakened. It recovers automatically the moment a load commits, which is why there
+  /// is no "stop trying" latch. (If the preview ever flickers again while the suite is
+  /// green, look here first: that content world lands exactly on this path.)
   private func previewInPlaceUpdateFailed(win: Int64) {
     previewLiveDocuments[win] = nil
     previewForcedReloads.insert(win)

@@ -138,7 +138,7 @@ public enum WolfKeyMap {
     }
   }
 
-  /// Maps an `F1`..`F12` virtual key code to its function-key number, or `nil`.
+  /// Maps a function key's virtual key code to its function-key number, or `nil`.
   /// The Carbon `kVK_F*` codes are not contiguous, so this is a direct table.
   private static func functionKeyNumber(keyCode: UInt16) -> UInt8? {
     switch keyCode {

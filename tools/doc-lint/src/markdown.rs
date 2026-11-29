@@ -149,10 +149,18 @@ pub(crate) fn links(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// `line` with every backtick code span replaced by spaces.
-pub(crate) fn blank_inline_code(line: &str) -> String {
+/// A backtick code span of one line.
+pub(crate) struct CodeSpan<'a> {
+    /// The byte range of the span in its line, both backtick runs included.
+    pub outer: (usize, usize),
+    /// The text between the backtick runs, untrimmed.
+    pub content: &'a str,
+}
+
+/// Every backtick code span of `line`, left to right; an unclosed run is literal text.
+pub(crate) fn code_spans(line: &str) -> Vec<CodeSpan<'_>> {
     let b = line.as_bytes();
-    let mut out = line.as_bytes().to_vec();
+    let mut out = Vec::new();
     let mut i = 0;
     while i < b.len() {
         if b[i] != b'`' {
@@ -172,11 +180,23 @@ pub(crate) fn blank_inline_code(line: &str) -> String {
         }
         match close {
             Some(c) => {
-                out[i..c + run].iter_mut().for_each(|x| *x = b' ');
+                out.push(CodeSpan {
+                    outer: (i, c + run),
+                    content: &line[i + run..c],
+                });
                 i = c + run;
             }
             None => i += run,
         }
+    }
+    out
+}
+
+/// `line` with every backtick code span replaced by spaces.
+pub(crate) fn blank_inline_code(line: &str) -> String {
+    let mut out = line.as_bytes().to_vec();
+    for span in code_spans(line) {
+        out[span.outer.0..span.outer.1].fill(b' ');
     }
     String::from_utf8_lossy(&out).into_owned()
 }

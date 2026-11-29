@@ -899,8 +899,8 @@ fn require_smoke_env() -> CageRuntime<'static> {
 /// * `15` — the helper died mid-scenario.
 /// * `40` — the app never became ready for input ([`READINESS_PRELUDE`]).
 ///
-/// Each of `12`–`15` echoes a one-line reason AND the helper's stderr, because when
-/// the helper is the failing party its own message ("no
+/// Every code above but `11` and `40` echoes a one-line reason AND the helper's
+/// stderr, because when the helper is the failing party its own message ("no
 /// `zwlr_virtual_pointer_manager_v1` in the registry", "more than one `wl_output`") is
 /// the whole diagnosis. `11` and `40` come from the shared `wait_ready`, which echoes
 /// its own reason only: neither is about the helper.
@@ -1718,11 +1718,10 @@ fn wolf_command_bin() -> PathBuf {
 /// written down.
 ///
 /// Deliberately does NOT begin with [`TEMP_CWD_PREFIX`], but that is a NAMING rule and
-/// nothing more. It used to be justified as "this directory must survive a
-/// `wolf-gnome-smoke-*` glob sweep", and that premise is false: `std::env::temp_dir()`
-/// follows `TMPDIR`, which `nix develop --command` rewrites per invocation, so this
-/// directory already lives inside the same per-invocation temp tree as the
-/// `wolf-gnome-smoke-*` cwds and any sweep of that tree takes it too. The reason to
+/// nothing more. It is not named to survive a `wolf-gnome-smoke-*` glob sweep, which
+/// it could not: `std::env::temp_dir()` follows `TMPDIR`, which `nix develop --command`
+/// rewrites per invocation, so this directory already lives inside the same
+/// per-invocation temp tree as the `wolf-gnome-smoke-*` cwds and any sweep of that tree takes it too. The reason to
 /// keep the name distinct is that it is SHARED by every smoke, so it must not be read
 /// as one more per-smoke artifact when someone is pairing directories to runs in a
 /// post-mortem. Losing it costs one cold launch, which is time spent in `wait_ready`

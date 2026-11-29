@@ -597,7 +597,7 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   `font-size: 0` are load-bearing (the body's LENGTH line-height would
 ///   otherwise inherit a hard 24px into every marker and inject visible blank
 ///   lines), so 0 here is a correct value the sweep would trivially pass. The
-///   rule is explicitly out of scope for this change; do not touch it.
+///   sweep leaves this rule alone; do not touch it.
 /// - **`html` and `*` / `*::before` / `*::after`** — `box-sizing` only. No
 ///   vertical dimensions at all, though the inherited `border-box` is what lets
 ///   `hr` absorb its rule into an explicit height.

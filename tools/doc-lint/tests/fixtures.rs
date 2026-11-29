@@ -339,6 +339,11 @@ const COUNT_THE_ONE_ROUTE: &str =
     "count \"The one route\": it goes false when the next one is added; name the members or drop \
      the count";
 
+/// The registry-range message for the range the fixtures plant, from zero to thirty in an ellipsis.
+const RANGE_ZERO_THIRTY: &str =
+    "range \"`0` … `30`\": it goes false when the registry gains a member; name or link the \
+     registry instead";
+
 /// `check_root` over `repo/` reports exactly the planted findings: doc-ref and doc-anchor from
 /// comments (doc comments included, strings and placeholders excluded), notes-orphan and
 /// notes-unlinked for mirrors, md-link and md-anchor for Markdown, workflow-ref from a source
@@ -349,6 +354,12 @@ const COUNT_THE_ONE_ROUTE: &str =
 /// `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` is checked: their `.md`
 /// files get md-link and md-anchor, and their `.rs`, `flow.yaml` and `regina.conf.template` the
 /// comment rules, while the files of `.claude/` itself and `.claude/skills/other/` report nothing.
+///
+/// item-ref fails a span in a source comment or in Markdown naming an item that no file whose
+/// path ends in the span's path declares in code, and registry-range fails two token spans joined
+/// as a range, quotations excepted; both read Markdown outside fences and never
+/// `notes/retrospectives/`. A link into a Swift file's mirror gets doc-anchor, since the path ends
+/// at the last `.md`, and the Swift file linking its own mirror reports nothing.
 ///
 /// The fixture is copied to a scratch dir first, since Bazel's runfiles are symlinks and the
 /// walk never follows them. The space-named dir, `node_modules/`, `.workspace/`, the generated
@@ -440,6 +451,14 @@ fn repo_mode_reports_exactly_the_planted_findings() {
         ("src/a.rs", 16, "doc-ref"),
         ("src/a.rs", 29, "doc-ref"),
         ("src/history.rs", 2, "workflow-ref"),
+        ("src/a.rs", 32, "doc-anchor"),
+        ("src/items.rs", 18, "item-ref"),
+        ("src/items.rs", 21, "item-ref"),
+        ("src/items.rs", 25, "item-ref"),
+        ("src/items.rs", 30, "item-ref"),
+        ("src/items.rs", 33, "item-ref"),
+        ("docs/items.md", 5, "item-ref"),
+        ("docs/ranges.md", 3, "registry-range"),
     ]
     .iter()
     .map(|(p, l, r)| (p.to_string(), *l, r.to_string()))
@@ -465,7 +484,19 @@ fn repo_mode_reports_exactly_the_planted_findings() {
          after .swift. A missing notes/counts.md:5 or :13 means code-count skips notes/ \
          Markdown; one at :7 means code spans are not blanked, at :10 that fences are scanned; \
          any code-count in notes/retrospectives/counts.md or docs/counts.md means the \
-         retrospectives prefix is not exempt or Markdown outside notes/ is scanned. Findings:\n{}",
+         retrospectives prefix is not exempt or Markdown outside notes/ is scanned. A missing \
+         src/items.rs:18, :21, :25, :30 or :33 means item-ref does not read source comments in \
+         root mode, resolves a basename by equality alone, reads a declaration from a comment \
+         or a string, refuses a trailing (), or skips doc comments; an item-ref at \
+         src/items.rs:1, :4, :5 or :8 means a basename is not matched as a path suffix or only \
+         one candidate is consulted, and at :11, :12 or :15 that a second segment, a module path \
+         or a skipped prefix is read as a reference. A missing docs/items.md:5 or \
+         docs/ranges.md:3 means the Markdown half of item-ref or registry-range does not run; \
+         one at docs/items.md:8 or docs/ranges.md:8 means fences are scanned, at \
+         docs/ranges.md:5 that a quoted range is reported, and any finding in \
+         notes/retrospectives/refs.md that the retrospectives prefix is not exempt. A doc-ref at \
+         src/a.rs:32 or crates/x/Present.swift:2, in place of the src/a.rs:32 doc-anchor, means \
+         a path is cut at its first .swift rather than its last .md. Findings:\n{}",
         render(&findings)
     );
 
@@ -502,6 +533,32 @@ fn repo_mode_reports_exactly_the_planted_findings() {
             "workflow reference \"OD4\": it cites a planning document that is not in the repo; \
              state the reason in present tense or delete it",
         ),
+        (
+            "src/a.rs",
+            32,
+            "comment path notes/crates/x/Present.swift.md has no heading with anchor #absent",
+        ),
+        (
+            "src/items.rs",
+            18,
+            "\"items.rs::nowhere\": no items.rs in the tree declares nowhere",
+        ),
+        (
+            "src/items.rs",
+            30,
+            "\"gone.rs::x\": no .rs file in the tree ends in gone.rs",
+        ),
+        (
+            "src/items.rs",
+            33,
+            "\"items.rs::absent()\": no items.rs in the tree declares absent",
+        ),
+        (
+            "docs/items.md",
+            5,
+            "\"items.rs::lost\": no items.rs in the tree declares lost",
+        ),
+        ("docs/ranges.md", 3, RANGE_ZERO_THIRTY),
     ];
     for (path, line, message) in messages {
         let finding = findings
@@ -758,6 +815,33 @@ fn cli_files_mode_reports_a_count_before_a_set_noun() {
          is cut at the wrong word or taken from a lowercased copy; a shorter message means the \
          advice to name the members was dropped; another rule's line means the fixture breaks \
          a limit. stderr:\n{err}"
+    );
+}
+
+/// `--files` runs `history-word` and `registry-range`: over `cli/history_range.rs` it reports the
+/// phrase on line 1, quoted in its source case, and the range on line 4, each with its whole message.
+#[test]
+fn cli_files_mode_reports_history_words_and_registry_ranges() {
+    let path = format!("{}/cli/history_range.rs", relative_fixtures_dir());
+    let (code, out, err) = run_cli(&["--files", &path]);
+    assert_eq!(
+        code, 1,
+        "a file with a history phrase and a range must exit 1 (0 = --files runs neither rule, \
+         2 = usage or I/O error); stdout:\n{out}\nstderr:\n{err}"
+    );
+    let want = format!(
+        "{path}:1: [history-word] history word \"Pre-Change\": it tells how the code changed, \
+         which git records; state what it does in present tense or delete it\n\
+         {path}:4: [registry-range] {RANGE_ZERO_THIRTY}\n"
+    );
+    assert_eq!(
+        out, want,
+        "stdout must hold exactly the history-word finding on line 1 and the registry-range \
+         finding on line 4. A missing line means --files does not run that rule; lowercase \
+         quoted text means the phrase is quoted from a lowercased copy; a quoted range cut \
+         short means the match does not run from the first span's opening backtick to the \
+         second's closing one; a shorter message means its reason or its advice was dropped. \
+         stderr:\n{err}"
     );
 }
 

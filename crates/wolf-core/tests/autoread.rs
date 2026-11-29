@@ -37,11 +37,11 @@
 //! - `modified_buffer_is_not_reloaded_by_checktime` is the GUARD: a buffer with
 //!   unsaved in-editor edits MUST NOT be clobbered even when the file also changed
 //!   on disk. That both-changed collision is the W12 case, and nvim MAY raise an
-//!   async confirm prompt for it — which is EXPECTED and acceptable here (a
-//!   `FileChangedShell` policy was scoped out of this change). So `!is_prompt()`
-//!   is NOT load-bearing for this test; the real point is that the unsaved marker
-//!   survives and the external text is never applied. Each poll iteration sends a
-//!   dismissing `Enter` (non-modifying in normal mode) so the prompt cannot block.
+//!   async confirm prompt for it — which is EXPECTED and acceptable here (Wolf
+//!   sets no `FileChangedShell` policy). So `!is_prompt()` is NOT load-bearing
+//!   for this test; the real point is that the unsaved marker survives and the
+//!   external text is never applied. Each poll iteration sends a dismissing
+//!   `Enter` (non-modifying in normal mode) so the prompt cannot block.
 //!
 //! ## Change detection
 //!

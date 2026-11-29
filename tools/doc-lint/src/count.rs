@@ -30,8 +30,9 @@ const SINGULARS: [&str; 6] = ["smoke", "guard", "exemption", "caller", "route", 
 /// Words before an ordinal that make it mean "another", which is no count.
 const ANOTHER: [&str; 3] = ["a", "an", "no"];
 
-/// The Markdown under `notes/` that is never scanned: a retrospective reports a fixed past.
-const EXEMPT_PREFIX: &str = "notes/retrospectives/";
+/// The Markdown `code-count`, `registry-range` and `item-ref` never scan: a retrospective
+/// reports a fixed past, and cites the tree at its own commit.
+pub(crate) const EXEMPT_PREFIX: &str = "notes/retrospectives/";
 
 /// One finding per comment line holding a count, quoting its leftmost match.
 ///
@@ -107,7 +108,7 @@ fn counts(line: &str) -> Vec<&str> {
 }
 
 /// The byte spans of `line`'s words: maximal runs of ASCII alphanumerics, `_` and `-`.
-fn words(line: &str) -> Vec<(usize, usize)> {
+pub(crate) fn words(line: &str) -> Vec<(usize, usize)> {
     let is_word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
     let b = line.as_bytes();
     let mut out = Vec::new();

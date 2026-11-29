@@ -28,3 +28,6 @@ fn swift() {}
 
 // Missing counterpart: crates/x/Missing.swift
 fn missing_swift() {}
+
+// Swift mirror: notes/crates/x/Present.swift.md#absent
+fn swift_mirror() {}

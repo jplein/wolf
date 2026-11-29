@@ -1100,7 +1100,7 @@ const ZOOM_RESIZE_EXITS: &str = "102 Z (the palette has no Zoom Pane row), 103 Z
 ///
 /// | code | readback | meaning |
 /// | --- | --- | --- |
-/// | `82`-`85` | L, I, Q, P | as in [`ZOOM_PANE_BODY`]'s table, from [`ZOOM_LAYOUT`] |
+/// | `82`, `83`, `84`, `85` | L, I, Q, P | as in [`ZOOM_PANE_BODY`]'s table, from [`ZOOM_LAYOUT`] |
 /// | `102` | Z | Neovim did not answer after the palette's `zoom`: no row matched and the palette kept the keys |
 /// | `103` | ZR | Neovim did not answer after the resize while zoomed |
 /// | `104` | U | Neovim did not answer after the unzoom |

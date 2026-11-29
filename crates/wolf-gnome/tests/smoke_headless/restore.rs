@@ -1128,10 +1128,10 @@ pub(crate) const TWOWIN_READBACK_R2_NAME: &str = "wtwo_run2.txt";
 ///
 /// ## Exit codes
 ///
-/// `11`–`16` are the shared state-persistence vocabulary documented above
-/// `RELAUNCH_RESTORE_SETTLE`; the rest are this scenario's own. This scenario
-/// calls none of `FIND_NVIM_PID_HELPER`'s exiting functions — only
-/// `find_nvim_pid`, through `wait_nvim_count`, which never exits on its own — so
+/// The shared state-persistence vocabulary documented above
+/// `RELAUNCH_RESTORE_SETTLE` keeps its meanings here; the rest are this scenario's
+/// own. This scenario calls none of `FIND_NVIM_PID_HELPER`'s exiting functions —
+/// only `find_nvim_pid`, through `wait_nvim_count`, which never exits on its own — so
 /// that fragment's `16` / `17` / `18` / `20` are unreachable here and `16` means
 /// what the state-persistence table says it means.
 ///

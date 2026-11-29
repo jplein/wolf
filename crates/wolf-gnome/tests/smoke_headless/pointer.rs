@@ -1436,8 +1436,7 @@ fn wheel_scroll_moves_the_viewport_under_cage() {
 
 /// Clicking a pane and then CLOSING that same pane must not wedge keyboard input.
 ///
-/// This is the first ever execution of the fix in `df3bb3d`, which until now has
-/// been a structural argument only.
+/// It executes the fix in `df3bb3d` end to end.
 ///
 /// ## HONEST SCOPE — read this before extending or "simplifying" anything
 ///

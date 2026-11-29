@@ -102,7 +102,7 @@ fn cd_records_directory_at_top_of_recent_dirs() {
 /// Polls until `want` is the NEWEST (rank 0) entry via BOTH read paths, asserting
 /// they agree: `core.recent_dirs()` (the in-process accessor) AND a fresh
 /// `RecentDirs::open(state_dir).recent()` (the physical on-disk row). Panics after
-/// a timeout with the last-seen values. Follows `state_save.rs::wait_for_state_cwd`.
+/// a timeout with the last-seen values.
 fn wait_for_recent_top(core: &WolfCore, state_dir: &Path, want: &Path) {
     let deadline = Instant::now() + RECENT_POLL_TIMEOUT;
     loop {

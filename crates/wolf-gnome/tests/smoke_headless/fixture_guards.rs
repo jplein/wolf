@@ -1108,8 +1108,8 @@ pub(crate) fn assert_fixture_registered(smoke: &str, name: &str) {
 ///
 /// ## Why a comment was promoted to a test
 ///
-/// The invariant is load-bearing, and until now a comment was the only thing holding
-/// it. Were a filler ever named `fillhello.md`, the tree sidebar would render the word
+/// The invariant is load-bearing, and a comment alone cannot hold it. Were a filler
+/// ever named `fillhello.md`, the tree sidebar would render the word
 /// `hello` on a row of its own, `window_renders_typed_text_under_cage`'s OCR
 /// assertion would be satisfied by that sidebar row, and the smoke would pass green
 /// forever — with an editor pane that drew nothing at all. That is precisely the
@@ -1251,11 +1251,9 @@ fn sidebar_filler_names_cannot_satisfy_any_smoke_assertion() {
 /// [`TEMP_CWD_BASENAME`], which the header bar actually draws, and
 /// [`TEMP_CWD_PREFIX`], which it draws only if the home abbreviation regresses.
 ///
-/// ## Why the temp directory's NAME became page text
+/// ## Why the temp directory's NAME is page text
 ///
-/// It did not used to be. The window title was the constant `"Wolf"`, so the only
-/// on-screen text a smoke could not account for came from file names. Since the
-/// window title renders the app's WORKING DIRECTORY, every smoke now draws part of
+/// The window title renders the app's WORKING DIRECTORY, so every smoke draws part of
 /// its own temp-cwd path in the header bar, in the theme font, dark-on-light — i.e.
 /// in the most legible text on the page — and `tesseract` reads it along with
 /// everything else. A basename of `folder` would satisfy

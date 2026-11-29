@@ -1653,7 +1653,7 @@ fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
 
 // === 12. A bind that throws after the validity checks reverts the cursor ===
 
-/// The THIRD way `apply_nav` can fail, and the one that used to be reported as a
+/// The THIRD way `apply_nav` can fail, and the one that can pass for a
 /// SUCCESS: `_G.wolf_history_set_buf`'s guards (`nvim_win_is_valid`,
 /// `nvim_buf_is_valid`) both PASS and the `nvim_win_set_buf` inside
 /// `_G.wolf_switch_buffer` then THROWS.

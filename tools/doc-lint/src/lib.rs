@@ -1,14 +1,17 @@
-//! doc-lint: comment limits, workflow references, code counts, doc-path references, `notes/`
-//! mirrors and Markdown links.
+//! doc-lint: comment limits, workflow references, code counts, history words, registry ranges,
+//! doc-path and item references, `notes/` mirrors and Markdown links.
 //!
 //! The rules, their wording and the CLI are described in `tools/doc-lint/README.md`.
 
 mod cli;
 mod count;
 mod coverage;
+mod history;
+mod items;
 mod lexer;
 mod markdown;
 mod notes;
+mod range;
 mod refs;
 mod rules;
 mod strip;
@@ -38,8 +41,11 @@ pub enum Rule {
     CommentWidth,
     DocRef,
     DocAnchor,
+    ItemRef,
     WorkflowRef,
     CodeCount,
+    HistoryWord,
+    RegistryRange,
     NotesOrphan,
     NotesUnlinked,
     MdLink,
@@ -55,8 +61,11 @@ impl Rule {
             Rule::CommentWidth => "comment-width",
             Rule::DocRef => "doc-ref",
             Rule::DocAnchor => "doc-anchor",
+            Rule::ItemRef => "item-ref",
             Rule::WorkflowRef => "workflow-ref",
             Rule::CodeCount => "code-count",
+            Rule::HistoryWord => "history-word",
+            Rule::RegistryRange => "registry-range",
             Rule::NotesOrphan => "notes-orphan",
             Rule::NotesUnlinked => "notes-unlinked",
             Rule::MdLink => "md-link",
@@ -192,8 +201,8 @@ impl WalkConfig {
     }
 }
 
-/// The comment-limit, `workflow-ref` and `code-count` findings for one source text, with no file
-/// system access.
+/// The comment-limit, `workflow-ref`, `code-count`, `history-word` and `registry-range` findings
+/// for one source text, with no file system access.
 ///
 /// `display_path` is used verbatim in findings.
 pub fn lint_source(display_path: &str, text: &str, lang: Language) -> Vec<Finding> {
@@ -202,8 +211,9 @@ pub fn lint_source(display_path: &str, text: &str, lang: Language) -> Vec<Findin
     comment_findings(display_path, &text, &lexed.comments)
 }
 
-/// The comment limits, `workflow-ref`, `code-count` and `doc-ref` for `files`, against `cwd`; no
-/// `doc-anchor`, which `check_root` alone reports.
+/// The comment limits, `workflow-ref`, `code-count`, `history-word`, `registry-range` and
+/// `doc-ref` for `files`, against `cwd`; no `doc-anchor` or `item-ref`, which `check_root` alone
+/// reports.
 ///
 /// Files with no language are skipped. An unreadable file is an error, not a finding.
 pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Result<Vec<Finding>> {
@@ -218,7 +228,7 @@ pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Resul
             .map_err(|e| io::Error::new(e.kind(), format!("{display}: {e}")))?;
         let text = String::from_utf8_lossy(&bytes);
         findings.extend(source_findings(
-            cwd, &display, &text, lang, cfg, &mut cache, false,
+            cwd, &display, &text, lang, cfg, &mut cache, None,
         ));
     }
     sort_findings(&mut findings);
@@ -229,6 +239,7 @@ pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Resul
 pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
     let files = walk::walk(root, cfg);
     let mut cache = markdown::SlugCache::default();
+    let mut index = items::ItemIndex::new(root, &files);
     let mut findings = Vec::new();
     for rel in &files {
         let Some(text) = read_lossy(&root.join(rel)) else {
@@ -236,12 +247,20 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
         };
         if let Some(lang) = language_for(Path::new(rel)) {
             findings.extend(source_findings(
-                root, rel, &text, lang, cfg, &mut cache, true,
+                root,
+                rel,
+                &text,
+                lang,
+                cfg,
+                &mut cache,
+                Some(&mut index),
             ));
         } else if rel.ends_with(".md") {
             findings.extend(markdown::link_findings(root, rel, &text, &mut cache));
             findings.extend(notes::mirror_findings(root, rel, &text));
             findings.extend(count::markdown_findings(rel, &text));
+            findings.extend(range::markdown_findings(rel, &text));
+            findings.extend(items::markdown_findings(rel, &text, &mut index, cfg));
         }
     }
     findings.extend(coverage::coverage_findings(root, &files));
@@ -249,6 +268,8 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
     findings
 }
 
+/// `index` is `Some` under `check_root` alone, which also turns on `doc-anchor`: a basename in an
+/// item reference resolves against the walk's file list.
 fn source_findings(
     root: &Path,
     display: &str,
@@ -256,23 +277,36 @@ fn source_findings(
     lang: Language,
     cfg: &WalkConfig,
     cache: &mut markdown::SlugCache,
-    anchors: bool,
+    index: Option<&mut items::ItemIndex>,
 ) -> Vec<Finding> {
     let text = lexer::normalize(text);
     let lexed = lexer::lex(&text, lang);
     let mut findings = comment_findings(display, &text, &lexed.comments);
     let found = refs::refs_in(&text, &lexed.comments);
+    let anchors = index.is_some();
     findings.extend(refs::ref_findings(
         root, display, &found, cfg, cache, anchors,
     ));
+    if let Some(index) = index {
+        findings.extend(items::comment_findings(
+            display,
+            &text,
+            &lexed.comments,
+            index,
+            cfg,
+        ));
+    }
     findings
 }
 
-/// The rules that read only the comments: the limits, `workflow-ref` and `code-count`.
+/// The rules that read only the comments: the limits, `workflow-ref`, `code-count`,
+/// `history-word` and `registry-range`.
 fn comment_findings(display: &str, text: &str, comments: &[lexer::Comment]) -> Vec<Finding> {
     let mut findings = rules::limit_findings(display, comments);
     findings.extend(workflow::workflow_findings(display, text, comments));
     findings.extend(count::comment_findings(display, text, comments));
+    findings.extend(history::history_findings(display, text, comments));
+    findings.extend(range::comment_findings(display, text, comments));
     findings
 }
 
