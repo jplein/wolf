@@ -1,8 +1,6 @@
 # runtime/nvim
 
-`init.lua` is the captive Neovim configuration wolf-core launches.
-
-[`nvim.rs::spawn`](../../crates/wolf-core/src/nvim.rs) starts it as:
+[`nvim.rs::spawn`](../../crates/wolf-core/src/nvim.rs) starts [`init.lua`](#initlua) as:
 
 ```
 nvim --embed --clean -u <init.lua> -i NONE
@@ -17,6 +15,12 @@ Which copy is loaded depends on the tree. The macOS app resolves a `WOLF_INIT_LU
 The two treesitter trees resolve sibling first and environment second. With no sibling, the nvim-treesitter tree comes from `WOLF_NVIM_TREESITTER_DIR` and the compiled grammars from `WOLF_PARSERS_DIR`, both exported by the Linux devShell — see [`build.md`](../../build.md), which owns the environment. Sibling first is what keeps a bundle self-contained: a developer with those variables exported who launches the `.app` must not have its Mach-O parsers silently replaced by the Linux-built tree, and a `dlopen` failure inside a `pcall` would be the only symptom. A resolved path that has since vanished falls through to nothing rather than being prepended.
 
 Everything wolf-core reaches is a global on `_G`. Channel ids and arguments travel as Lua varargs to `nvim_exec_lua`, never interpolated into the code string.
+
+## Files
+
+#### `init.lua`
+
+Purpose: the captive Neovim configuration wolf-core launches, loaded and resolved as above. The globals it defines are [the `_G.wolf_*` contract](#the-_gwolf_-contract).
 
 ## The `_G.wolf_*` contract
 

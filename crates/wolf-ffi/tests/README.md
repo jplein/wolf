@@ -31,6 +31,10 @@ Where the wolf-core suite panics without a real nvim, these tests skip loudly th
 
 ## Files
 
+#### `common/mod.rs`
+
+Purpose: not a test, but the shared harness; see [The shared harness](#the-shared-harness--commonmodrs).
+
 #### `app_state.rs`
 
 **Covers** — the application-state bridge end to end: the `wolf_ffi_app_state_*` builder over two windows, every field set through it read back through the `FfiAppState` family's accessors with unset fields reading `UNSET`, `NONE` or `false`, and `wolf_ffi_app_state_project_state` picking the tab the submitted recency names, or not `found`. A second submit pins `wolf_ffi_app_state_window_minimized` marking the last window only, and `FfiAppTab::restored` turning a read-back tab's edit pane on a missing file into an empty edit pane in place and dropping its zoom, while the saved tab keeps both. Headless — target `//crates/wolf-ffi:app_state` stages no nvim and carries no `no-sandbox` tag; the store opens in `WOLF_STATE_DIR` pointed at a tempdir.

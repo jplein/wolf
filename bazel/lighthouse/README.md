@@ -57,3 +57,13 @@ use_repo(lighthouse, "lighthouse")
 3. Set the same `commit` and `sha256` on the `lighthouse` entry of `flake.nix`'s `wolfVendoredPins`, in the same change, or [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/README.md#vendored_pinsrs) fails on Linux.
 4. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 5. Re-run `bazel test //bazel/lighthouse:lighthouse_tree_test`.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `lighthouse_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:lighthouse_tree_test`, whose assertions [Targets](#targets) lists.

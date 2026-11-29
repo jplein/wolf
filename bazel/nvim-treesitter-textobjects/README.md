@@ -50,3 +50,13 @@ use_repo(nvim_treesitter_textobjects, "nvim_treesitter_textobjects")
 2. Recompute the checksum: `curl -L https://github.com/nvim-treesitter/nvim-treesitter-textobjects/archive/<commit>.tar.gz -o txo.tar.gz && shasum -a 256 txo.tar.gz`. Update `_SHA256`.
 3. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 4. Re-run `bazel test //bazel/nvim-treesitter-textobjects:nvim_treesitter_textobjects_tree_test`.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `nvim_treesitter_textobjects_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:nvim_treesitter_textobjects_tree_test`, whose assertions [Targets](#targets) lists.

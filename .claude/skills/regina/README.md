@@ -59,7 +59,7 @@ Purpose: the six agent definitions the flow names.
 - They are not under `.claude/agents/`, where Claude Code would load them as this session's subagents and clash by name with the `/orchestrate` team.
 - Regina's protocol, copied verbatim at regina 7b72b1e from `res/definitions/<agent>.md` or, for the retrospective, `.claude/agents/retrospective.md`, is the opening paragraph, `## What Regina tells you`, `## Why you were invoked`, `## Results`, `## The plan`, `## The gates` and the first `## Rules` bullets, but for the sentences wolf changed, most on its flow's states. The rest is wolf's own. Re-copy the protocol at each regina upgrade, keeping wolf's sentences; the copy must pass this directory's gates.
 - A shared rule is copied into each definition, never linked: both harnesses send a definition verbatim as the system prompt, so a linked rule reaches only an agent that reads it. The table below is the exception, which `## The project` tells every agent to read.
-- [`regina_sections_check.sh`](../../../tools/lint/README.md#files) fails the gate when two copies of a section it lists differ.
+- [`regina_sections_check.sh`](../../../tools/lint/README.md#regina_sections_checksh) fails the gate when two copies of a section it lists differ.
 - The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here, since write sets go by path, and the test writer's under `/orchestrate`.
 
 ## Who writes which document

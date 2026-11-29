@@ -40,3 +40,13 @@ Only `_VERSION` in `extensions.bzl` and `EXPECTED_VERSION` in `nvim_version_test
 3. If the tarball's top-level directory name changes (it has been `nvim-macos-<arch>` for these releases), update the `_build_file(...)` archive root arguments in `_nvim_impl` accordingly.
 4. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 5. Set `EXPECTED_VERSION` in `nvim_version_test.sh`, then re-run `bazel test //bazel/nvim:nvim_version_test` and `//bazel/treesitter-parsers:queries_compile_test`, which compiles the vendored queries with the new Neovim's query parser.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `nvim_version_test.sh`
+
+Purpose: the body of the `sh_test` `:nvim_version_test`, whose assertions [Targets](#targets) lists.

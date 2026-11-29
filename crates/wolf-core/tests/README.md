@@ -55,6 +55,10 @@ These hold for every file below, and an entry repeats none of them.
 
 ## Files
 
+#### `common/mod.rs`
+
+Purpose: not a test, but the shared harness; see [The shared harness](#the-shared-harness--commonmodrs).
+
 #### `app_state_model.rs`
 
 Headless; serde only, no files.

@@ -104,4 +104,6 @@ The pointer smokes in [`crates/wolf-gnome/tests/smoke_headless/`](../../crates/w
 
 ## Files
 
-- `main.c` — the whole program.
+#### `main.c`
+
+Purpose: the whole program.

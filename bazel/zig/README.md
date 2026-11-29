@@ -21,3 +21,13 @@ Anything that runs this Zig gives it an empty global cache through `ZIG_GLOBAL_C
 3. Change `EXPECTED_VERSION` in `zig_version_test.sh`, then run `bazel test //bazel/zig:zig_version_test //crates/wolf-vt:binding`.
 
 A new minor comes with a libghostty-vt bump, and moves the flake's `zig_0_17` on Linux in the same change.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `zig_version_test.sh`
+
+Purpose: the body of the `sh_test` `:zig_version_test`, whose assertions [Targets](#targets) lists.

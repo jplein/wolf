@@ -52,3 +52,13 @@ Bump this **together with** the parser revisions in [`bazel/treesitter-parsers`]
 2. Recompute the checksum: `curl -L https://github.com/nvim-treesitter/nvim-treesitter/archive/<commit>.tar.gz -o nvts.tar.gz && shasum -a 256 nvts.tar.gz`. Update `_SHA256`.
 3. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 4. Re-run `bazel test //bazel/nvim-treesitter:nvim_treesitter_tree_test`, `//bazel/treesitter-parsers:queries_compile_test` (every vendored query compiles against its pinned grammar) and `//crates/wolf-ffi:treesitter_highlight` (the proof that fenced-code injection is live).
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `nvim_treesitter_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:nvim_treesitter_tree_test`, whose assertions [Targets](#targets) lists.

@@ -54,6 +54,14 @@ Two grammars need special handling:
 
 ### Files
 
+#### `extensions.bzl`
+
+Purpose: the module extension that [The `ts_grammar` overlay template](#the-ts_grammar-overlay-template) describes.
+
+#### `parsers_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:parsers_tree_test`, whose assertions [Targets](#targets) lists.
+
 #### `queries_compile_test.sh`
 
 Purpose: the `:queries_compile_test` driver. It finds the pinned `nvim`, the vendored nvim-treesitter tree and the `parser/` dir in runfiles, and runs `queries_compile_probe.lua` once over every `parser/<lang>.so`, with the XDG dirs under `$TEST_TMPDIR`.

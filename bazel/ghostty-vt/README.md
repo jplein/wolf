@@ -52,3 +52,21 @@ On Linux, inside `nix develop`, the built library installs the same headers unde
 4. Re-derive the `LIBRARY_LICENSES` rows in `crates/wolf-core/src/licenses.rs` from the new tarballs. Each row's provenance names a tarball sha256, and the linked third-party code is whatever the new `deps/libghostty-vt-third-party.json` lists.
 5. Re-check `terminfo.zig` against the new `src/terminfo/Source.zig` and `ghostty.zig`: it calls `ghostty.ghostty.encode` and Zig's `std.Io` writer, either of which a release may move. Linux builds the entry from the same tarball in `wolfGhosttyVt`.
 6. Regenerate and commit `MODULE.bazel.lock`, change `PINNED_VERSION` in `crates/wolf-vt/tests/binding.rs`, and run `bazel test //crates/wolf-vt:binding //crates/wolf-core:terminal_terminfo` here and the gate on Linux.
+
+## Files
+
+#### `build_archive.sh`
+
+Purpose: the `ghostty_vt_archive` action's script, which builds `libghostty-vt.a` as [How it works](#how-it-works) describes.
+
+#### `build_terminfo.sh`
+
+Purpose: the `ghostty_terminfo` action's script, which compiles the `xterm-ghostty` entry as [How it works](#how-it-works) describes.
+
+#### `defs.bzl`
+
+Purpose: the `ghostty_vt_archive` and `ghostty_terminfo` rules behind [Targets](#targets).
+
+#### `extensions.bzl`
+
+Purpose: the module extension declaring the `ghostty_vt_src` and `ghostty_vt_deps` `http_file` repos; why they are not `http_archive` is under [Decisions](#decisions).

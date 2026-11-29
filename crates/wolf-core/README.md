@@ -18,7 +18,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | [`src/terminal/`](src/terminal/README.md) | The submodules of `terminal.rs`.                       |
 | [`src/bin/`](src/README.md#binwolfrs)     | The `wolf` command.                                    |
 | [`tests/`](tests/README.md)               | Integration tests, most against a real Neovim process. |
-| `examples/`                               | `grid_dump`, a headless smoke dump.                    |
+| `examples/`                               | `grid_dump`; see [Files](#files).                      |
 
 ## Public API surface
 
@@ -68,3 +68,9 @@ On macOS core builds with Bazel instead, as `//crates/wolf-core:wolf_core`, taki
 The `wolf` command builds as `//crates/wolf-core:wolf` under Bazel and as the `wolf` binary under Cargo; [`build.md`](../../build.md#the-wolf-command) has how to build and run it on each platform.
 
 Bazel does not discover test files. A new `tests/*.rs` needs a matching `rust_test` target in `BUILD.bazel` or it runs only under `cargo test`, making it a silent macOS-only gap.
+
+## Files
+
+#### `examples/grid_dump.rs`
+
+Purpose: a headless smoke dump. It starts the core against the pinned nvim, types a little text, waits for a flush and prints the grid, the cursor and one cell's resolved colours. It runs as [Building and testing](#building-and-testing) shows, and under `bazel run` its `WOLF_NVIM_BIN` and `WOLF_TEST_INIT_LUA` are runfiles-relative paths it resolves before starting.

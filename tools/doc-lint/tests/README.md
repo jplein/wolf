@@ -1,6 +1,6 @@
 # doc-lint/tests
 
-Integration tests for [doc-lint](../README.md). All are headless: no Neovim and no GUI, only the public API of the `doc_lint` library run against fixture files.
+Integration tests for [doc-lint](../README.md). All are headless: no Neovim and no GUI, only the public API of the `doc_lint` library run against fixture files or trees written at run time.
 
 ```sh
 cargo test --manifest-path tools/doc-lint/Cargo.toml   # Linux gate
@@ -64,6 +64,14 @@ Purpose: `run()` in `--files` mode, checking that `doc-ref` targets resolve agai
 
 - It is a separate test binary holding one test, because the test changes the process cwd, which would race with any other test in the same process. Spawning the built binary instead would need `CARGO_BIN_EXE_doc-lint`, which only Cargo provides; Bazel would need the binary in `data` plus an env var.
 - The fixture's `src/` holds a decoy of the missing target and lacks the present one, so resolving against the file's directory moves the one finding to another line rather than hiding it.
+
+#### `structure.rs`
+
+Purpose: `run()` under `--root` over trees of its own: `readme-entry`'s findings, each `--skip-` flag dropping its rule alone and a repeated or unknown one a usage error, and anchored paths in strings and plain-text files, with `tools/doc-lint/` strings and files holding a `\0` byte unread.
+
+**Decisions**
+
+- Every tree is written at run time under a scratch directory, because `readme-entry` must see files named `Cargo.toml` and `BUILD.bazel`, which no committed fixture may be.
 
 #### `api.rs`
 

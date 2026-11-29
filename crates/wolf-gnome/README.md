@@ -12,6 +12,7 @@ The GTK 4 and libadwaita front-end: a runnable multi-window Linux application th
 | [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.          |
 | [`tests/`](tests/README.md)                               | Integration tests.                                  |
 | [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                |
+| `testdata/`                                               | `fonts.conf`; see [Files](#files).                  |
 
 ## Entry point
 
@@ -51,3 +52,15 @@ Running needs a Wayland or X11 session, or the headless compositor the smoke tes
 `cargo test -p wolf-gnome` runs the whole suite, including the end-to-end smokes that drive the real window under a headless compositor — which is why it is slow. The authoritative full check is `./gates.sh`, described under [the verification gate](../../build.md#the-verification-gate).
 
 What each target covers and what is deliberately not smoked are in [`tests/README.md`](tests/README.md), what the smokes prove is in [`tests/smoke_headless/README.md`](tests/smoke_headless/README.md), and what no test proves is in [What is still unproven](../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md).
+
+## Files
+
+#### `testdata/fonts.conf`
+
+Template fontconfig that exposes only the pinned font directories — DejaVu, JetBrains Mono, iA Writer Mono S and Symbols Nerd Font Mono — and deliberately omits every host font dir, so Pango measurement and Cairo rasterization are reproducible across machines. The two editor families are exposed because the shared `wolf-config.yaml` can name either, and the icon face so a painter can resolve Private Use Area icons, which no editor family carries.
+
+Every generic family the application can ask for is aliased to a pinned face, which is what keeps a generic request deterministic with every pinned family visible: `monospace` to DejaVu Sans Mono for a grid request, and `sans-serif` and `sans` to DejaVu Sans for the pane statusbar strip, which asks for the desktop UI family.
+
+The aliases reach generic requests only, and `gtk-font-name` usually names a concrete family the pinned trees lack. A last-resort rule appends `DejaVu Sans` to every pattern at lowest priority: a resolvable request is untouched, an unresolvable one lands on that pinned face, so the strip's face is the same on every host rather than a function of the developer's desktop setting.
+
+The flake's `shellHook` substitutes its placeholders with Nix store paths and points `FONTCONFIG_FILE` at the generated copy, so this file is never consumed directly. Edit it here; the copy is rebuilt on each `nix develop`.

@@ -30,7 +30,7 @@ bazel run   //crates/wolf-macos:InstallWolf        # install the optimized .app 
 
 `:Wolf` is the fast-iteration development build (fastbuild, Swift `-Onone`, Rust unoptimized) and is what the test targets and the Xcode project build against; it is substantially slower at runtime. `:WolfRelease` is the one to build for real use, for installing, and for any performance measurement.
 
-`:InstallWolf` builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. It depends on `:WolfRelease`, so it can only ever install the optimized build. It then registers the installed bundle with Launch Services through `lsregister -f` ([why](../../notes/crates/wolf-macos/install_wolf.sh.md#launch-services-registration)); a missing or failing `lsregister` prints a warning and the install still succeeds. `WOLF_LSREGISTER` overrides the tool's path, which is how `install_wolf_test` stays off the real Launch Services database.
+`:InstallWolf` builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. It depends on `:WolfRelease`, so it can only ever install the optimized build. How it installs is under [`install_wolf.sh`](#install_wolfsh).
 
 Resolve the release `.app` path from `bazel cquery --output=files //crates/wolf-macos:WolfRelease`, never from `bazel-bin`. See [Building Wolf](../../build.md) for the measured penalty and the exact recipe.
 
@@ -84,3 +84,21 @@ The `WOLF_NVIM_BIN`, `WOLF_RG_BIN`, `WOLF_TERMINFO_DIR` and `WOLF_INIT_LUA` deve
 The app listens on the [`wolf` command](../../specs/cli-and-file-open.md)'s channel from launch. Wolf > Install `wolf` Command links `/usr/local/bin/wolf` to the bundled `bin/wolf`, asking for administrator rights when the directory is not writable or missing, and Uninstall `wolf` Command removes that link only. Both leave alone anything at that path that is not Wolf's link ([why](../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
 
 `Info.plist` declares Markdown and folders as document types at `Alternate` rank, so Finder's Open With lists Wolf without making it the default. The Markdown type is imported and names no icon, so Finder keeps its generic document icon. A change to any declaration Launch Services reads also raises the bundle version ([why](../../notes/wolf-macos-decisions.md#why-the-bundle-version-is-raised-by-hand)).
+
+## Files
+
+#### `bundle_layout_test.sh`
+
+Purpose: the `:bundle_layout_test` body. It asserts the `:Wolf` bundle's resources, as [Bundle contents](#bundle-contents) lists them, its `bin/wolf` command, and the document types and bundle version `Info.plist` declares; the app may come as a directory or a zip.
+
+#### `install_wolf.sh`
+
+Purpose: the `:InstallWolf` runner, which installs the `:WolfRelease` zip to `~/Applications/Wolf.app` and then registers the installed bundle with Launch Services through `lsregister -f` ([why](../../notes/crates/wolf-macos/install_wolf.sh.md#launch-services-registration)). A missing or failing `lsregister` prints a warning and the install still succeeds. `WOLF_LSREGISTER` overrides the tool's path. How it stages the archive is in [its notes](../../notes/crates/wolf-macos/install_wolf.sh.md#archive-and-staging).
+
+#### `install_wolf_test.sh`
+
+Purpose: the `:install_wolf_test` body. It runs `install_wolf.sh` on a synthetic `Wolf.zip` with a temporary `HOME` and a fake `lsregister` through `WOLF_LSREGISTER`, which keeps it off the real Launch Services database.
+
+#### `release.bzl`
+
+Purpose: the `opt_bundle` rule behind `:WolfRelease`, an outgoing-edge transition to `-c opt` on its `bundle` dep, so the whole graph builds optimized without `-c opt` on the command line. Why it is a transition, and what it forwards, are in its docstring and [wolf-macos-decisions.md](../../notes/wolf-macos-decisions.md).

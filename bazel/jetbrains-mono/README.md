@@ -54,3 +54,13 @@ use_repo(jetbrains_mono, "jetbrains_mono")
 5. Compare the new archive's `OFL.txt` against `crates/wolf-core/src/licenses/jetbrains-mono-OFL.txt` and replace it if the text moved; that committed copy is what the shipped binary and every rendered preview document carry.
 6. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 7. Re-run `bazel test //bazel/jetbrains-mono:jetbrains_mono_tree_test`.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `jetbrains_mono_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:jetbrains_mono_tree_test`, whose assertions [Targets](#targets) lists.

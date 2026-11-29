@@ -1,6 +1,6 @@
 # tools/doc-lint
 
-`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md) and flags comments that cite planning documents absent from the repo or tell how the code changed. It flags counts of a set of code in comments and `notes/`, and registry ranges in comments and Markdown. It checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, relative links in Markdown and the `<file>.rs::<item>` spans whose item no matching file declares.
+`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md) and flags comments that cite planning documents absent from the repo or tell how the code changed. It flags counts of a set of code in comments and `notes/`, and registry ranges in comments and Markdown. It checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, relative links in Markdown, anchored doc paths in strings and plain-text files, the `<file>.rs::<item>` spans whose item no matching file declares, and that each source file has its entry in its directory's README.
 
 It is a std-only Rust binary in a Cargo workspace of its own. The per-file view of the source is in [`src/README.md`](src/README.md), and the tests are described in [`tests/README.md`](tests/README.md).
 
@@ -8,11 +8,13 @@ It is a std-only Rust binary in a Cargo workspace of its own. The per-file view 
 
 ```sh
 doc-lint --root <dir>            # every rule over the tree under <dir>
-doc-lint --root <dir> --skip-doc-anchor   # every rule but doc-anchor, the implementation gate's run
+doc-lint --root <dir> [--skip-doc-anchor] [--skip-readme-entry]   # every rule but those named
 doc-lint --files <path>...       # comment limits, workflow-ref, code-count, history-word, registry-range and doc-ref, relative to the cwd
 doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
 ```
+
+Each `--skip-` flag may be given once, in any order, and drops its rule's findings; an unknown or repeated flag is a usage error. `gates.sh` passes both, the implementation gate's run.
 
 Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, and 2 is a usage or I/O error. Paths are root-relative under `--root` and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped.
 
@@ -24,8 +26,8 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 | --- | --- | --- | --- |
 | `comment-lines` | both | A non-doc comment block over `MAX_COMMENT_LINES` (2) lines, reported at its first line. | `comment is N lines (max 2): cut it, shorten it, or move the rest to notes/<path>.md under a heading and link it` |
 | `comment-width` | both | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars, counted from the marker, the marker included. | `comment line is N chars (max 100), measured from the comment marker` |
-| `doc-ref` | both | A Markdown or Swift path in any comment, doc comments included, that does not exist. | `<ref> does not exist` |
-| `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path, when it matches no heading of the file. | `comment path <file> has no heading with anchor #x` |
+| `doc-ref` | both | A Markdown or Swift path in any comment, doc comments included, that does not exist; under `--root`, an anchored Markdown path in a string or a plain-text file too, from [References and anchors](#references-and-anchors). | `<ref> does not exist` |
+| `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path in a comment, a string or a plain-text file, when it matches no heading of the file. | `<site> path <file> has no heading with anchor #x`, `<site>` being `comment`, `string` or `text` |
 | `item-ref` | `--root` | A `<file>.rs::<item>` code span in a comment, doc comments included, or in a Markdown prose line outside `notes/retrospectives/`, whose item no file it names declares, from [Item references](#item-references). | `"<span>": no <path> in the tree declares <ident>`, or `"<span>": no .rs file in the tree ends in <path>` when no file matches |
 | `workflow-ref` | both | A comment line, doc comments included, holding a pattern from [Workflow references](#workflow-references). | `workflow reference "<matched text>": it cites a planning document that is not in the repo; state the reason in present tense or delete it` |
 | `code-count` | both; `notes/` Markdown under `--root` | A comment line, doc comments included, or a `notes/` prose line, holding a count from [Counts](#counts). | `count "<match>": it goes false when the next one is added; name the members or drop the count` |
@@ -35,6 +37,7 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 | `notes-unlinked` | `--root` | A `##` heading of a mirror that no comment in `<P>` links to. | `heading "<text>" (#slug) is not linked from any comment in <P>` |
 | `md-link` | `--root` | A relative link, image or reference definition whose target does not exist. | `<target> does not exist` |
 | `md-anchor` | `--root` | A link fragment that matches no heading of the target Markdown file. | `<file> has no heading with anchor #x` |
+| `readme-entry` | `--root`, not under `--skip-readme-entry` | A source file with no entry in its README, or an entry that repeats, leaves its directory, names a missing path or a file a deeper README owns, from [README entries](#readme-entries). | `<file> has no #### entry`, `<path> has a second entry; its first is at line N`, `<path> is outside <dir>/`, `<path> does not exist`, `<path> belongs to <dir>/README.md` |
 | `bazel-coverage` | `--root` | A `BUILD.bazel` whose `//<dir>:comment_srcs` or `//<dir>:markdown_srcs` is not listed in `tools/lint/BUILD.bazel`. | `tools/lint/BUILD.bazel does not list "<label>"` |
 
 `bazel-coverage` runs only when the root has a `tools/lint/BUILD.bazel`, and the root package's labels are written `//:comment_srcs`. A label counts only when quoted in full.
@@ -101,7 +104,19 @@ A reference starts at a line start, whitespace or one of `` ` ' " ( [ < ``, begi
 
 Anchors follow GitHub: `#`-style headings outside fenced code, lowercased, with every char that is not alphanumeric, a space, `-` or `_` dropped and spaces turned into `-`; a repeated anchor takes `-1`, `-2` and so on. `heading_slug` computes one heading's anchor before that suffix.
 
+Under `--root`, the anchored Markdown paths, `<path>.md#<anchor>`, in every string literal of a source file and on every line of a walked file with no language and no `\0` byte are references too. These are where a heading is cited that neither the comment rules nor `md-anchor` read, such as a test's failure message or an allowlist's `#` lines, so a removed heading they cite fails. An anchorless path there is often test data and is no reference. The strings of files under `tools/doc-lint/` are never read, because doc-lint's tests write broken references into strings as the input they lint.
+
+A heading named by its text in prose, as in `under "The verification gate"`, is no reference, and no rule checks it.
+
 Markdown links are inline links and images, including `<…>` destinations, and reference definitions, outside fenced and inline code. A target with a URI scheme such as `https:` or `mailto:` is skipped, a title is dropped and `%XX` escapes are decoded. A target resolves against the file's directory, or the root when it starts with `/`, and must exist as a file or a directory.
+
+### README entries
+
+`readme-entry` checks [CLAUDE.md](../../CLAUDE.md)'s rule that exactly one document describes each file. Each walked `README.md` below the root owns the files under its directory, down to the next directory with a `README.md` of its own. So a helper subdirectory with none, such as `tests/common/`, is described by its parent under a relative path, as `common/mod.rs`, and a source file at a crate root, such as `crates/wolf-test-support/defs.bzl`, gets its entry in the crate's `README.md`. The root's own `README.md` holds no entries: it is the project overview, and the root's files are described in `build.md` and their `notes/` mirrors.
+
+A source file is a walked file with a language from [Languages](#languages), less `Cargo.toml` and `BUILD.bazel`, which get no entry. Markdown, data files such as fonts, licences, PNG goldens and lock files, and files in a language doc-lint cannot lex, such as Python or Zig, need none; an entry for one passes when the file exists.
+
+An entry is a `####` heading outside fenced code whose whole title is one code span holding a path with a `.` or a `/`, so a heading such as `` `wolf.setup(chan)` `` or `` `MAX_LINES` `` is no entry. The path resolves against the README's directory and must stay inside it and exist, and a file must not lie under a deeper README's directory. A path ending in `/` names a directory, which is exempt from that last rule. A missing entry is reported at the README's line 1, a bad one at its heading.
 
 ### Mirrors
 
@@ -125,11 +140,11 @@ Markdown links are inline links and images, including `<…>` destinations, and 
 
 **The Bazel file list must match this table.** `COMMENT_LINT_PATTERNS` in [`tools/lint/defs.bzl`](../lint/defs.bzl) holds the patterns every package globs. The root `BUILD.bazel` adds the root-level names, globs the patterns under the `.claude/` directories the walk reads, and names `regina.conf.template`, which no pattern matches. A file missing from the patterns is checked on Linux and skipped on macOS.
 
-A file with no language is never read. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body, a YAML block scalar's body or a script in a Rust string are not linted.
+A file with no language gets no comment rule; under `--root` only its anchored references are read, as [References and anchors](#references-and-anchors) says. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body, a YAML block scalar's body or a script in a Rust string are not linted.
 
 ## Exclusions
 
-The walk never follows symlinks. It skips directories named `.git`, `target`, `.direnv`, `.worktrees`, `.workspace`, `.claude`, `node_modules`, `.wolf`, `bazel-*` and `*.xcodeproj`, and the prefixes `crates/wolf-ffi/generated/`, `tools/doc-lint/tests/fixtures/` and `tools/lint/testdata/`, which are not references either. The walk still reads `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` in full, never through a symlink, so their Markdown gets `md-link` and `md-anchor` and their sources the comment rules; nothing else under `.claude/` is read. `WalkConfig::repo_default()` holds the three lists.
+The walk never follows symlinks. It skips directories named `.git`, `target`, `.direnv`, `.worktrees`, `.workspace`, `.claude`, `node_modules`, `.wolf`, `bazel-*` and `*.xcodeproj`, and the prefixes `crates/wolf-ffi/generated/`, `tools/doc-lint/tests/fixtures/` and `tools/lint/testdata/`, which are not references either. The walk still reads `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` in full, never through a symlink, so their Markdown gets `md-link` and `md-anchor` and their sources the comment rules; nothing else under `.claude/` is read. `WalkConfig::repo_default()` holds the three lists, and a fourth: `tools/doc-lint/`, whose strings are never read for references.
 
 ## Building and testing
 
@@ -143,12 +158,12 @@ cargo fmt --manifest-path tools/doc-lint/Cargo.toml -- --check
 cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root .
 ```
 
-On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` as `--root <dir> --skip-doc-anchor`; see [`build.md`](../../build.md#the-verification-gate). Plain `--root`, which checks `doc-anchor` too, is the documentation gate's run, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor).
+On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` as `--root <dir> --skip-doc-anchor --skip-readme-entry`; see [`build.md`](../../build.md#the-verification-gate). Plain `--root`, which checks `doc-anchor` and `readme-entry` too, is the documentation gate's run, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor).
 
 ## Decisions
 
 - Rust rather than awk, because finding comments takes per-language string lexing: raw strings, Swift interpolation, Nix `''` strings, Lua long brackets, and shell's `$#`, `${x#y}` and heredocs. The same lexer powers `same-code`.
 - A workspace of its own with no dependencies, so the root `Cargo.lock` and the `crate_universe` repin, which only macOS can run, are untouched, and Bazel builds it with plain `rust_library`. It must compile on rules_rust's rustc 1.85, which is why `Cargo.toml` sets `rust-version` and the code has no let-chains.
 - Width is measured from the marker, the marker included, so indentation never pushes a comment over the limit.
-- `item-ref` runs under `--root` only, because a basename resolves against the walk's file list, which `--files` does not have.
+- `item-ref` runs under `--root` only, because a basename resolves against the walk's file list, which `--files` does not have. So does `readme-entry`, which matches that list against every README.
 - Markdown links are checked under `--root` only, because a Bazel test's runfiles hold only declared inputs, never every link target. For the same reason `//tools/lint:comments` stages every package's Markdown as data, since `--files` resolves references against the cwd, which under Bazel is the runfiles root.

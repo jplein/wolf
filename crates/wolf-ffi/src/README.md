@@ -1,8 +1,8 @@
 # wolf-ffi/src
 
-`lib.rs` is the crate root: one `#[swift_bridge::bridge] mod ffi` plus the hand-written Rust glue behind it. It builds as a `staticlib` (the archive the `.app` links through the generated Swift) and as an `rlib`, so the Rust integration tests link and drive the same surface headlessly with no Swift runtime present. `bin/gen_bindings.rs` regenerates the committed bindings.
+The crate root, `lib.rs`, and the bindings generator, `bin/gen_bindings.rs`; their entries are under [Files](#files), and the surface `lib.rs` exports is below.
 
-Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It holds the durable constraints behind this file — the registered C function pointer that carries the wake, the per-core wake tokens, the wake channels, the append-only discriminant rule, and the generated-bindings workflow — and none of that is repeated here, nor is a rule `lib.rs` states at its item.
+Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It holds the durable constraints behind `lib.rs` — the registered C function pointer that carries the wake, the per-core wake tokens, the wake channels, the append-only discriminant rule, and the generated-bindings workflow — and none of that is repeated here, nor is a rule `lib.rs` states at its item.
 
 **Shapes that repeat across the whole surface.** Knowing these makes the entries below read as signatures rather than as a list of exceptions.
 
@@ -369,6 +369,12 @@ These `u8` values are the ABI: Swift decodes raw integers, so the numbers are co
 | 29    | `SPLIT_VERTICAL`        | Split the active pane side by side, as `:vsplit`.                   |
 | 30    | `ZOOM_PANE`             | Toggle the active pane's zoom; a native-only action.                |
 | 31    | `CLOSE_TAB`             | Close the tab, and its window on its last, once nothing is unsaved. |
+
+## Files
+
+#### `lib.rs`
+
+Purpose: the crate root, one `#[swift_bridge::bridge] mod ffi` plus the hand-written Rust glue behind it. It builds as a `staticlib`, the archive the `.app` links through the generated Swift, and as an `rlib`, so the Rust integration tests link and drive the same surface headlessly with no Swift runtime present. Its entry points are [The bridge surface](#the-bridge-surface), and its discriminants the [Discriminant tables](#discriminant-tables).
 
 #### `bin/gen_bindings.rs`
 

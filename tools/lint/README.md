@@ -4,7 +4,9 @@ Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, s
 
 Each tool has a check target (`bazel test`, reports and fails on violations) and, where a fixer exists, a fix target (`bazel run`, rewrites files in place under `$BUILD_WORKSPACE_DIRECTORY`).
 
-These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). The wolf-core dependency checker has no target of its own: the `wolf-core-deps` gate of [`gates.sh`](../../gates.sh) runs it on both platforms, and only its test is a target. The same holds for `prettier_claude.sh` and `regina_sections_check.sh`, which the `prettier-claude` and `regina-sections` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too.
+These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). The wolf-core dependency checker has no target of its own: the `wolf-core-deps` gate of [`gates.sh`](../../gates.sh) runs it on both platforms, and only its test is a target.
+
+The same holds for `prettier_claude.sh` and `regina_sections_check.sh`, which the `prettier-claude` and `regina-sections` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
 
 The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs it, because Linux has no Bazel, and a test action can neither write its probe into the source tree nor query its own workspace, whose server is busy running that test.
 
@@ -168,7 +170,6 @@ The checker exits 1 on a finding and 2, with an `ERROR:` line, when there is no 
 - The fixers are non-hermetic. `cargo clippy --fix` reaches crates.io (network) and the host cc toolchain. `cargo clippy --fix` is scoped to `-p wolf-core -p wolf-ffi`, because wolf-gnome's GTK stack does not build on macOS. Cargo still builds `wolf-vt` as `wolf-core`'s dependency, and its `build.rs` panics with no `WOLF_GHOSTTY_VT_DIR`, which macOS does not export. So `:clippy.fix` and `:fix` stage the Bazel-built archive, link it into a scratch prefix's `lib/` and export that prefix before the cargo step.
 - swift-format scope. Only hand-written `wolf-macos` Swift is covered: every file under its `Sources/` and `Tests/`. The machine-generated swift-bridge bindings under `crates/wolf-ffi/generated/` are excluded. The file list lives in `//crates/wolf-macos:swift_format_srcs` because Bazel forbids cross-package globbing.
 - swift-format check and fix. `:swift_format` runs `swift-format lint --strict`, which reports the pretty-printer's findings (`Indentation`, `AddLines`, `LineLength`) as well as the lint-category rules, so a file that `format` would re-indent or re-wrap fails it. `:swift_format.fix`, and `:fix` through it, run `format`, which applies no lint-only rule: a `.forEach { }` they leave still fails `ReplaceForEachWithForLoop`. After formatting a file with `bazel run //tools/lint:swift_format.fix -- <file>`, check it as the target does with `xcrun swift-format lint --strict --follow-symlinks <file>`.
-- The vendoring notes under `bazel/*` are in scope for style but carry no per-file entries, so only the line-length, changelog and all-caps rules bite there. `entry-budget` fires on `####` headings, which those files do not use.
 - Two rustfmts. `:rustfmt_files.fix` runs the rules_rust nightly above, while Linux's `fmt` gate runs the devShell's `rustfmt 1.10.0-stable`, and the Linux gate is the judge of wolf-gnome's formatting. Run with `--check` over every tracked `crates/wolf-gnome/*.rs` file, the fixer exits 0 with no diff, so the two agree on the tree as it stands.
 - Two clippies. `:clippy` runs on macOS, under the toolchain [Toolchains and binaries](#toolchains-and-binaries) names, over only the library and binary targets its `rust_clippy` targets list, so it never sees a crate's `tests/`, a `#[cfg(test)]` block, wolf-gnome or code under `cfg(target_os = "linux")`. Linux's `clippy` and `clippy-doc-lint` gate steps run the devShell's stable clippy, whose release follows `flake.lock`, with `--all-targets`. Neither platform's run stands for the other, so check a Rust change on Linux with `cargo clippy -p <crate> --all-targets -- -D warnings` before the gate.
 - `.bazelignore`. Each entry keeps a tree that is not this repository's source out of `//...`, which `bazel build`, `bazel test` and the rustfmt writer's (`:rustfmt.fix`) internal query expand. `.workspace` and `.worktrees` belong to the regina harness, [`.claude/skills/regina`](../../.claude/skills/regina/README.md).
@@ -178,39 +179,150 @@ The checker exits 1 on a finding and 2, with an `ERROR:` line, when there is no 
 
 ## Files
 
-- `BUILD.bazel` — all targets.
-- `defs.bzl` — `COMMENT_LINT_PATTERNS` and the `comment_srcs` macro every package calls.
-- `clippy_fix.bzl` — the `clippy_fix` and `fix_all` toolchain-staging rules.
-- `clippy_fix_launcher.sh.tpl` — launcher template for `clippy_fix`.
-- `fix_all.sh` — launcher template for `fix_all` (the `:fix` aggregate).
-- `clippy_gate.sh` — the `exit 0` body for the `:clippy` gate test.
-- `swift_format_check.sh` — `swift-format lint --strict --follow-symlinks` over the passed files.
-- `swift_format_check_test.sh` — the `:swift_format_check_test` body.
-- `swift_format_fix.sh` — `swift-format format -i` over the given files, or over the wolf-macos sources and tests. It must run under macOS `/bin/bash` 3.2, which its test runs it with through Bazel's test `PATH`, so it reads lists with a `while read` loop, never `mapfile`.
-- `swift_format_fix_test.sh` — the `:swift_format_fix_test` body.
-- `swift_format_lib.sh` — `find_swift_format`, sourced and never run by `swift_format_check.sh` and `swift_format_fix.sh`, so it has no shebang and no executable bit. Each script sources it from beside its own resolved path, so a target that runs either script lists it in `data`. It must run under macOS `/bin/bash` 3.2.
-- `markdown_check.sh` — the documentation rule checks over the passed files.
-- `markdown_check_test.sh` — the `:markdown_check_test` body, also a Linux gate step.
-- `markdown_all.sh` — Linux only: the checker over the Linux scope above. It calls the host `git`, which the devShell inherits from the host `PATH` because it is not a pure shell.
-- `markdown_all_test.sh` — the `:markdown_all_test` body, also the Linux gate step `markdown-all-test`. It must run under macOS `/bin/bash` 3.2.
-- `bazelignore_check.sh` — macOS only, the `bazelignore` gate. It writes a probe package under `.worktrees/` of the checkout, creating `.worktrees` if absent, runs `bazel query --output=package //...`, and on exit removes the probe, and `.worktrees` too if it created it. It prints `FAIL: <package>` per package under `.worktrees/` and exits 1, whatever the query's status, and otherwise prints the package count and exits 0. It exits 2 with an `ERROR:` line on any argument, a probe it cannot write, or a query that failed or listed no package, and it must run under macOS `/bin/bash` 3.2.
-- `doc_lint_check.sh` — the `:comments` body: `doc-lint --files` over the files it is passed.
-- `wolf_core_forbidden_deps.txt` — the patterns no entry of the dependency listing of `wolf-core` and `wolf-test-support` may contain, one per line, with `#` comment lines and blank lines skipped. Each is a case-insensitive substring, so a stem covers its variants: `gtk` covers `gtk4`, and `objc` covers the `objc2-core-*` crates an exact name would miss. It is the one copy both platforms' gates read.
-- `wolf_core_deps_check.sh` — `wolf_core_deps_check.sh [LISTING]` matches a listing, the file or else stdin, against `wolf_core_forbidden_deps.txt` beside it. It prints a `FAIL: <line> matches forbidden pattern <pattern>` line per match and exits 1, or prints a count of the clean lines and exits 0. It exits 2 with an `ERROR:` line on a usage error, an unreadable listing or list, a list with no pattern, or a listing with no non-blank line, so a producer that printed nothing never passes. It must run under macOS `/bin/bash` 3.2.
-- `wolf_core_deps_check_test.sh` — the `:wolf_core_deps_check_test` body, also a Linux gate step.
-- `wolf_gnome_wording_check.sh` — `wolf_gnome_wording_check.sh [ROOT [ALLOWLIST]]` checks the root's `crates/wolf-gnome/src/` against the allowlist [above](#what-wolf_gnome_wording-checks). The root defaults to two directories above the script, not resolved through symlinks, so under Bazel it is the runfiles tree, and the allowlist to the one beside the script. It prints `FAIL: <path>:<line>: <text>` per unexcused hit and `FAIL: stale allowlist entry: <entry>` per stale entry, then a count. It must run under macOS `/bin/bash` 3.2.
-- `wolf_gnome_wording_allowlist.txt` — the accepted sites, each entry under a `#` line naming it. Generate an entry from the checker's `FAIL:` line by dropping the line number, never by retyping it.
-- `wolf_gnome_wording_check_test.sh` — the `:wolf_gnome_wording_check_test` body, also a Linux gate step.
-- `rustfmt_files.sh` — `rustfmt_files.sh RUSTFMT [--check] FILE...`, the `:rustfmt_files.fix` body. It must run under macOS `/bin/bash` 3.2.
-- `rustfmt_files_test.sh` — the `:rustfmt_files_test` body, also a Linux gate step. It takes the rustfmt binary as its argument, or else the one on `PATH`.
-- `dev_shell_test.sh` — the `:dev_shell_test` body, also a Linux gate step, where it checks the Linux shell's debugging tools as well. It must run under macOS `/bin/bash` 3.2.
-- `regina_run_clean_test.sh` — the `:regina_run_clean_test` body, also the Linux gate step `regina-run-clean-test`. It must run under macOS `/bin/bash` 3.2.
-- `prettier_claude.sh` — `prettier --check` over `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` Markdown, run from the checkout root it finds from its own path. `.prettierignore` holds `.claude/` for `/orchestrate`'s scratch, and with the default ignore files prettier 3.9.10 drops every match of its globs and still exits 0. So the script passes `--ignore-path .gitignore`, which keeps a gitignored file out, as `markdown_all.sh` does.
-- `prettier_claude_test.sh` — the `:prettier_claude_test` body, also a Linux gate step. It must run under macOS `/bin/bash` 3.2.
-- `regina_sections_check.sh` — fails when two copies of a section shared by [regina's agent definitions](../../.claude/skills/regina/README.md#agents) differ. Its `check` lines name each `## ` section, or each paragraph by its first words, with the definitions that share it, and compare every copy with the first. It prints `FAIL: <section or paragraph> "<heading>" in <name>.md differs from its copy in <first>.md`, or a line starting `FAIL: <name>.md` for a missing definition or copy, and exits 1; otherwise one success line and 0. It must run under macOS `/bin/bash` 3.2 and BSD awk.
-- `regina_sections_check_test.sh` — the `:regina_sections_check_test` body, also a Linux gate step.
-- `testdata/markdown/` — the fixtures for `markdown_check_test.sh`.
-- `testdata/rustfmt_files/` — `misformatted.rs`, holding an `async fn`, and `formatted.rs`, its rustfmt output under both toolchains. `//tools/lint:comments` lexes them, so they carry no comments.
-- `testdata/swift_format/` — the fixtures for both swift-format tests.
-- `testdata/wolf_core_deps/` — the clean and forbidden listings for `wolf_core_deps_check_test.sh`, crate names plus one Bazel label.
-- `testdata/wolf_gnome_wording/` — fake checkouts for `wolf_gnome_wording_check_test.sh`, each a `crates/wolf-gnome/src/` and its own `allowlist.txt`. `//tools/lint:comments` lexes their `.rs` files, so a plain `//` comment there keeps to the two-line limit; nothing compiles them.
+#### `defs.bzl`
+
+Purpose: `COMMENT_LINT_PATTERNS` and the `comment_srcs` macro every package calls.
+
+#### `clippy_fix.bzl`
+
+Purpose: the `clippy_fix` and `fix_all` toolchain-staging rules.
+
+#### `clippy_fix_launcher.sh.tpl`
+
+Purpose: launcher template for `clippy_fix`.
+
+#### `fix_all.sh`
+
+Purpose: launcher template for `fix_all` (the `:fix` aggregate).
+
+#### `clippy_gate.sh`
+
+Purpose: the `exit 0` body for the `:clippy` gate test.
+
+#### `swift_format_check.sh`
+
+Purpose: `swift-format lint --strict --follow-symlinks` over the passed files.
+
+#### `swift_format_check_test.sh`
+
+Purpose: the `:swift_format_check_test` body.
+
+#### `swift_format_fix.sh`
+
+Purpose: `swift-format format -i` over the given files, or over the wolf-macos sources and tests. It must run under macOS `/bin/bash` 3.2, which its test runs it with through Bazel's test `PATH`, so it reads lists with a `while read` loop, never `mapfile`.
+
+#### `swift_format_fix_test.sh`
+
+Purpose: the `:swift_format_fix_test` body.
+
+#### `swift_format_lib.sh`
+
+Purpose: `find_swift_format`, sourced and never run by `swift_format_check.sh` and `swift_format_fix.sh`, so it has no shebang and no executable bit. Each script sources it from beside its own resolved path, so a target that runs either script lists it in `data`. It must run under macOS `/bin/bash` 3.2.
+
+#### `markdown_check.sh`
+
+Purpose: the documentation rule checks over the passed files.
+
+#### `markdown_check_test.sh`
+
+Purpose: the `:markdown_check_test` body, also a Linux gate step.
+
+#### `markdown_all.sh`
+
+Purpose: Linux only: the checker over the Linux scope above. It calls the host `git`, which the devShell inherits from the host `PATH` because it is not a pure shell.
+
+#### `markdown_all_test.sh`
+
+Purpose: the `:markdown_all_test` body, also the Linux gate step `markdown-all-test`. It must run under macOS `/bin/bash` 3.2.
+
+#### `bazelignore_check.sh`
+
+Purpose: macOS only, the `bazelignore` gate. It writes a probe package under `.worktrees/` of the checkout, creating `.worktrees` if absent, runs `bazel query --output=package //...`, and on exit removes the probe, and `.worktrees` too if it created it. It prints `FAIL: <package>` per package under `.worktrees/` and exits 1, whatever the query's status, and otherwise prints the package count and exits 0. It exits 2 with an `ERROR:` line on any argument, a probe it cannot write, or a query that failed or listed no package, and it must run under macOS `/bin/bash` 3.2.
+
+#### `doc_lint_check.sh`
+
+Purpose: the `:comments` body: `doc-lint --files` over the files it is passed.
+
+#### `wolf_core_forbidden_deps.txt`
+
+Purpose: the patterns no entry of the dependency listing of `wolf-core` and `wolf-test-support` may contain, one per line, with `#` comment lines and blank lines skipped. Each is a case-insensitive substring, so a stem covers its variants: `gtk` covers `gtk4`, and `objc` covers the `objc2-core-*` crates an exact name would miss. It is the one copy both platforms' gates read.
+
+#### `wolf_core_deps_check.sh`
+
+Purpose: `wolf_core_deps_check.sh [LISTING]` matches a listing, the file or else stdin, against `wolf_core_forbidden_deps.txt` beside it. It prints a `FAIL: <line> matches forbidden pattern <pattern>` line per match and exits 1, or prints a count of the clean lines and exits 0. It exits 2 with an `ERROR:` line on a usage error, an unreadable listing or list, a list with no pattern, or a listing with no non-blank line, so a producer that printed nothing never passes. It must run under macOS `/bin/bash` 3.2.
+
+#### `wolf_core_deps_check_test.sh`
+
+Purpose: the `:wolf_core_deps_check_test` body, also a Linux gate step.
+
+#### `wolf_gnome_wording_check.sh`
+
+Purpose: `wolf_gnome_wording_check.sh [ROOT [ALLOWLIST]]` checks the root's `crates/wolf-gnome/src/` against the allowlist [above](#what-wolf_gnome_wording-checks). The root defaults to two directories above the script, not resolved through symlinks, so under Bazel it is the runfiles tree, and the allowlist to the one beside the script. It prints `FAIL: <path>:<line>: <text>` per unexcused hit and `FAIL: stale allowlist entry: <entry>` per stale entry, then a count. It must run under macOS `/bin/bash` 3.2.
+
+#### `wolf_gnome_wording_allowlist.txt`
+
+Purpose: the accepted sites, each entry under a `#` line naming it. Generate an entry from the checker's `FAIL:` line by dropping the line number, never by retyping it.
+
+#### `wolf_gnome_wording_check_test.sh`
+
+Purpose: the `:wolf_gnome_wording_check_test` body, also a Linux gate step.
+
+#### `rustfmt_files.sh`
+
+Purpose: `rustfmt_files.sh RUSTFMT [--check] FILE...`, the `:rustfmt_files.fix` body. It must run under macOS `/bin/bash` 3.2.
+
+#### `rustfmt_files_test.sh`
+
+Purpose: the `:rustfmt_files_test` body, also a Linux gate step. It takes the rustfmt binary as its argument, or else the one on `PATH`.
+
+#### `dev_shell_test.sh`
+
+Purpose: the `:dev_shell_test` body, also a Linux gate step, where it checks the Linux shell's debugging tools as well. It must run under macOS `/bin/bash` 3.2.
+
+#### `regina_run_clean_test.sh`
+
+Purpose: the `:regina_run_clean_test` body, also the Linux gate step `regina-run-clean-test`. It must run under macOS `/bin/bash` 3.2.
+
+#### `prettier_claude.sh`
+
+Purpose: `prettier --check` over `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` Markdown, run from the checkout root it finds from its own path. `.prettierignore` holds `.claude/` for `/orchestrate`'s scratch, and with the default ignore files prettier 3.9.10 drops every match of its globs and still exits 0. So the script passes `--ignore-path .gitignore`, which keeps a gitignored file out, as `markdown_all.sh` does.
+
+#### `prettier_claude_test.sh`
+
+Purpose: the `:prettier_claude_test` body, also a Linux gate step. It must run under macOS `/bin/bash` 3.2.
+
+#### `regina_sections_check.sh`
+
+Purpose: fails when two copies of a section shared by [regina's agent definitions](../../.claude/skills/regina/README.md#agents) differ. Its `check` lines name each `## ` section, or each paragraph by its first words, with the definitions that share it, and compare every copy with the first. It prints `FAIL: <section or paragraph> "<heading>" in <name>.md differs from its copy in <first>.md`, or a line starting `FAIL: <name>.md` for a missing definition or copy, and exits 1; otherwise one success line and 0. It must run under macOS `/bin/bash` 3.2 and BSD awk.
+
+#### `regina_sections_check_test.sh`
+
+Purpose: the `:regina_sections_check_test` body, also a Linux gate step.
+
+#### `rustdoc_links.sh`
+
+Purpose: the Linux `rustdoc-links` gate step: `cargo doc --workspace --no-deps --document-private-items` with broken intra-doc links denied, passing its arguments on to `cargo doc`. Why it documents private items is in [its notes](../../notes/gates.sh.md#linux-gates).
+
+#### `rustdoc_links_test.sh`
+
+Purpose: the Linux gate step `rustdoc-links-test`: runs `rustdoc_links.sh` over scratch crates, where a broken link in a private item must fail and links between a public and a private item must pass. It must run under macOS `/bin/bash` 3.2.
+
+#### `testdata/markdown/`
+
+Purpose: the fixtures for `markdown_check_test.sh`.
+
+#### `testdata/rustfmt_files/`
+
+Purpose: `misformatted.rs`, holding an `async fn`, and `formatted.rs`, its rustfmt output under both toolchains. `//tools/lint:comments` lexes them, so they carry no comments.
+
+#### `testdata/swift_format/`
+
+Purpose: the fixtures for both swift-format tests.
+
+#### `testdata/wolf_core_deps/`
+
+Purpose: the clean and forbidden listings for `wolf_core_deps_check_test.sh`, crate names plus one Bazel label.
+
+#### `testdata/wolf_gnome_wording/`
+
+Purpose: fake checkouts for `wolf_gnome_wording_check_test.sh`, each a `crates/wolf-gnome/src/` and its own `allowlist.txt`. `//tools/lint:comments` lexes their `.rs` files, so a plain `//` comment there keeps to the two-line limit; nothing compiles them.

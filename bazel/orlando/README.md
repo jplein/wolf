@@ -39,3 +39,13 @@ use_repo(orlando, "orlando")
 3. Set the same `commit` and `sha256` on the `orlando` entry of `flake.nix`'s `wolfVendoredPins`, in the same change, or [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/README.md#vendored_pinsrs) fails on Linux.
 4. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 5. Re-run `bazel test //bazel/orlando:orlando_tree_test`.
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `orlando_tree_test.sh`
+
+Purpose: the body of the `sh_test` `:orlando_tree_test`, whose assertions [Targets](#targets) lists.

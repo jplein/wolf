@@ -34,3 +34,13 @@ use_repo(rg, "rg_macos_arm64", "rg_macos_x86_64")
 3. If the tarball's top-level directory name pattern changes (it has been `ripgrep-<v>-<triple>` for these releases), update the `_build_file(...)` archive root arguments in `_rg_impl` accordingly.
 4. Regenerate the lockfile (a plain build does this with `--lockfile_mode=update`) and commit `MODULE.bazel.lock`.
 5. Re-run `bazel test //bazel/rg:rg_version_test` and update its expected version (that lives in the test script, owned by the test author).
+
+## Files
+
+#### `extensions.bzl`
+
+Purpose: the module extension that [How it works](#how-it-works) describes.
+
+#### `rg_version_test.sh`
+
+Purpose: the body of the `sh_test` `:rg_version_test`, whose assertions [Targets](#targets) lists.

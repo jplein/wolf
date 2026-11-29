@@ -18,7 +18,7 @@ The rules themselves are in [`tools/lint/README.md`](../tools/lint/README.md#wha
 
 - Every heading stays byte-identical. Comments, test headers and agent definitions that the writer may not edit link to headings, and `md-anchor` or `doc-anchor` fails on a moved one. Kept so, the link sweep has nothing to do, as in cleanup-14 and cleanup-15. Compare the heading lines with `git show <base>:<file>` to check.
 - Every claim that another file cites stays true. Find the citations by `git grep` of the document's path, `.claude/skills/regina/` included (cleanup-15).
-- Each source file keeps its `####` entry (cleanup-14).
+- Each source file keeps its `####` entry (cleanup-14), which doc-lint's `readme-entry` checks in the documentation gate.
 - A comment found false is the coder's, or the test writer's in a test. A plan routes the known ones to their owner before the writer starts, and the writer batches any further ones into a single rejection (cleanup-14).
 
 ## What is cut, and what moves
@@ -36,7 +36,7 @@ What moves, and where:
 - A rule that many entries restate moves once into a shared section, such as the `## Conventions` that `3de37ec` added to `crates/wolf-core/tests/README.md`.
 - Rationale moves into a `notes/` mirror only under a heading that a comment already links, unless the comment's owner is in the task, the coder for code or the test writer for a test: doc-lint's `notes-unlinked` fails a mirror heading that no comment links (cleanup-15).
 
-A heading that does move has every link into it retargeted, found by `git grep` for `<file>#<anchor>`. A link in a comment is the coder's to retarget in code, and the test writer's in a test. `md-anchor` checks the Markdown links in both gates, and `doc-anchor` checks the comment links in the documentation gate alone.
+A heading that does move has every link into it retargeted, found by `git grep` for `<file>#<anchor>`. A link in a comment is the coder's to retarget in code, and the test writer's in a test. `md-anchor` checks the Markdown links in both gates, and `doc-anchor` checks the comment links in the documentation gate alone, and with them the anchored paths in strings and plain-text files.
 
 ## How the edits are made
 
