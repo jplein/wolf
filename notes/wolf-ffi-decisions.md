@@ -62,6 +62,6 @@ CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-ffi:wolf_ffi     # after a Cargo d
 
 Tests drive a real pinned Neovim, never a mock, because the thing under test is a live RPC round-trip. They carry `tags = ["no-sandbox"]` since spawning a child nvim does not work under the macOS build sandbox; results are still cached.
 
-A test loudly skips only when neither an explicit `WOLF_NVIM_BIN` nor the staged nvim tree is available. Staging is `wolf_nvim_test`'s, so a real-nvim test declared as a plain `rust_test` skips silently on the Bazel host. See [`tests/README.md`](../crates/wolf-ffi/tests/README.md).
+A test loudly skips only when neither an explicit `WOLF_NVIM_BIN` nor the staged nvim tree is available. Staging is `wolf_nvim_test`'s, so a real-nvim test declared as a plain `rust_test` would skip on the Bazel host; [`nvim-test-macro`](../tools/lint/README.md#nvim_test_macro) fails such a declaration. See [`tests/README.md`](../crates/wolf-ffi/tests/README.md).
 
 The harness keeps tests off the user's Wolf state dir by publishing a throwaway `WOLF_STATE_DIR` from `nvim_bin_or_skip()`, not by changing `HOME` or adding a Bazel `env`. A Bazel `env` value cannot expand to a per-run path, so it would share one fixed directory across concurrently running targets, and it does nothing for `cargo test`, which inherits the user's `HOME`. A scratch `HOME` for every target would also break wolf-core's `swap_recovery`, which needs the real one through `env_inherit`. `//crates/wolf-ffi:state_isolation` guards the funnel.

@@ -458,6 +458,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 **Gotchas**
 
 - `config_in` is the state-dir funnel, so build every `CoreConfig` through `config` or `config_in`. [`state_isolation.rs`](#state_isolationrs) is the guard.
+- A file with `mod common;` never defines a name the module re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
 ## Deliberate test gaps
 

@@ -11,7 +11,7 @@ bazel test //crates/wolf-core:file_search   # one target, on the macOS Bazel hos
 
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
-- **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#defsbzl) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `env_inherit`.
+- **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#defsbzl) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `env_inherit`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
 - **Headless** — a plain `rust_test`, carrying only what its test adds, such as a `data` entry and its `env`. It carries `no-sandbox` only when it spawns a process or binds a socket, which the macOS build sandbox refuses too.
 
 Every target is `//crates/wolf-core:<file stem>`, and an entry's first line names its kind and only what its target or its body adds. Under Cargo, a real-nvim test needs `WOLF_NVIM_BIN`, which the flake devShell exports.
@@ -21,6 +21,8 @@ Every target is `//crates/wolf-core:<file stem>`, and an entry's first line name
 Not a test — the shared harness `wolf_nvim_test` compiles into every real-nvim target in this directory. Headless targets do not include it.
 
 It re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: the nvim, `init.lua` and runfile resolution, including why a relative `WOLF_NVIM_BIN` is not trusted; the temp cwd and the hermetic `WOLF_STATE_DIR`; `config` and `config_in`; `FlushWaiter` and its waits; `start_core_sized`; the terminal-session helpers; and `deescape`. `require_nvim_bin()` is the one used here, since these test bodies handle no skip.
+
+A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
 Its own helpers:
 

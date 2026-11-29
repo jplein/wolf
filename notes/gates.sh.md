@@ -48,6 +48,8 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `wolf-gnome-wording` runs [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) over the checkout, and `wolf-gnome-wording-check-test` runs its test. On macOS both are members of `//tools/lint:check`, so they run under `lint`.
 
+`nvim-test-macro`, `falsifier-text`, `shared-helpers` and `macos-test-tmpdir` run [the test-source checks](../tools/lint/README.md#what-the-test-source-checks-check) over the checkout, and each step of the same name plus `-check-test` runs its checker's test. They read text and compile nothing, which is why the Swift checks run on Linux too. On macOS all eight are members of `//tools/lint:check`, under `lint`.
+
 `rustfmt-files-test` runs [the rustfmt fixer's](../tools/lint/README.md#how-each-target-works) test with the devShell's `rustfmt`, since Linux has no Bazel to stage the rules_rust one. On macOS it is a member of `//tools/lint:check` too.
 
 `dev-shell-test` runs [the dev shell check](../tools/lint/README.md#how-each-target-works) in the shell `gates.sh` runs in, so it asserts what that shell's `PATH` holds. On macOS it is a member of `//tools/lint:check` as well.

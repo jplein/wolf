@@ -10,6 +10,8 @@ bazel test //crates/wolf-macos:WolfKeyMapTests
 
 Note that the nearby `swift_format_srcs` glob feeds lint and format only, not test execution, so a new file can look picked up while still being unrun.
 
+A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for [the reason WolfMacOSTests gives](../WolfMacOSTests/README.md#what-renders-under-bazel-test).
+
 ## Files
 
 #### `AppearanceSeamTests.swift`
@@ -356,6 +358,12 @@ The `PreviewSeam` reload gate plus the click-to-focus surface. `winsNeedingReloa
 
 - `isDirectory` is injected and the tests pass a set lookup; that is what keeps the seam free of `FileManager`. A new case must list its real directories in that set, including `home`.
 - A since-deleted directory plans at `home` but its `PlannedTab.cwd` retains the original saved string — `launchCwd` and the retained field differ on purpose.
+
+#### `ScratchDirectory.swift`
+
+Purpose: not a test, but the helper that makes a test's own scratch directory, since this target does not compile `LiveCore.swift`.
+
+**Public API** — `scratchDirectory(_ name: String) throws -> String`: a fresh `<name>-<UUID>` under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty, canonical through `OpenFolderSeam.canonicalDirectory`, as core reports paths. It is the target's only `TEST_TMPDIR` read, which [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) holds it to.
 
 #### `ScrollAccumulatorTests.swift`
 

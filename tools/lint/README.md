@@ -1,6 +1,6 @@
 # tools/lint
 
-Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script and of the check of regina's copied definition sections, and the comment checks of [doc-lint](../doc-lint/README.md).
+Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, [four checks over the test sources](#what-the-test-source-checks-check), a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script and of the check of regina's copied definition sections, and the comment checks of [doc-lint](../doc-lint/README.md).
 
 Each tool has a check target (`bazel test`, reports and fails on violations) and, where a fixer exists, a fix target (`bazel run`, rewrites files in place under `$BUILD_WORKSPACE_DIRECTORY`).
 
@@ -20,36 +20,44 @@ Every check target runs under `bazel test //...`, and any finding fails it. clip
 - `:fix` and `:rustfmt_files.fix` run that rustfmt toolchain's binary, which `:rustfmt_files.fix` stages through `@rules_rust//rust/toolchain:current_rustfmt_toolchain`. The `rust_toolchain`'s own `rustfmt` aborts at load time, unable to find its `librustc_driver`, and `@rules_rust//tools/upstream_wrapper:rustfmt` passes no `--edition`, so rustfmt's default of 2015 rejects `async fn`.
 - swift-format is the host Xcode binary, resolved at runtime by `find_swift_format` in `swift_format_lib.sh`: `xcrun --find swift-format`, then `xcode-select -p`, then the canonical Xcode path, because Bazel test actions run with a scrubbed environment. `swift_format_check.sh` and `swift_format_fix.sh` source it, and `:fix` reaches it through `:swift_format.fix`.
 - The host swift-format is not a Bazel input, so `:swift_format`, `:swift_format_check_test` and `:swift_format_fix_test` are tagged `external`, and Bazel reruns them on every `bazel test`. Without the tag an Xcode upgrade would leave a cached pass standing.
-- The markdown checker, the wolf-core dependency checker and the wolf-gnome wording checker are bash, awk and grep only, so they need no toolchain and run sandboxed.
+- The markdown checker, the wolf-core dependency checker, the wolf-gnome wording checker and the test-source checkers are bash, awk and grep only, so they need no toolchain and run sandboxed.
 - doc-lint is built from `//tools/doc-lint` with plain `rules_rust` rules and has no dependencies.
 
 ## Targets
 
-| Purpose                         | Target                           | Command                                                            |
-| ------------------------------- | -------------------------------- | ------------------------------------------------------------------ |
-| clippy check                    | `:clippy`                        | `bazel test //tools/lint:clippy`                                   |
-| clippy fix                      | `:clippy.fix`                    | `bazel run //tools/lint:clippy.fix`                                |
-| rustfmt check                   | `:rustfmt`                       | `bazel test //tools/lint:rustfmt`                                  |
-| rustfmt fix                     | `:rustfmt.fix`                   | `bazel run //tools/lint:rustfmt.fix [-- <target pattern>…]`        |
-| rustfmt_files fix               | `:rustfmt_files.fix`             | `bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…` |
-| rustfmt fixer test              | `:rustfmt_files_test`            | `bazel test //tools/lint:rustfmt_files_test`                       |
-| swift-format check              | `:swift_format`                  | `bazel test //tools/lint:swift_format`                             |
-| swift-format fix                | `:swift_format.fix`              | `bazel run //tools/lint:swift_format.fix [-- <file.swift>…]`       |
-| markdown check                  | `:markdown`                      | `bazel test //tools/lint:markdown`                                 |
-| markdown checker test           | `:markdown_check_test`           | `bazel test //tools/lint:markdown_check_test`                      |
-| markdown scope test             | `:markdown_all_test`             | `bazel test //tools/lint:markdown_all_test`                        |
-| swift-format checker test       | `:swift_format_check_test`       | `bazel test //tools/lint:swift_format_check_test`                  |
-| swift-format fixer test         | `:swift_format_fix_test`         | `bazel test //tools/lint:swift_format_fix_test`                    |
-| wolf-core deps checker test     | `:wolf_core_deps_check_test`     | `bazel test //tools/lint:wolf_core_deps_check_test`                |
-| wolf-gnome wording check        | `:wolf_gnome_wording`            | `bazel test //tools/lint:wolf_gnome_wording`                       |
-| wolf-gnome wording checker test | `:wolf_gnome_wording_check_test` | `bazel test //tools/lint:wolf_gnome_wording_check_test`            |
-| comment check                   | `:comments`                      | `bazel test //tools/lint:comments`                                 |
-| dev shell check                 | `:dev_shell_test`                | `bazel test //tools/lint:dev_shell_test`                           |
-| regina clean test               | `:regina_run_clean_test`         | `bazel test //tools/lint:regina_run_clean_test`                    |
-| .claude/ prettier test          | `:prettier_claude_test`          | `bazel test //tools/lint:prettier_claude_test`                     |
-| regina sections checker test    | `:regina_sections_check_test`    | `bazel test //tools/lint:regina_sections_check_test`               |
-| all checks                      | `:check`                         | `bazel test //tools/lint:check`                                    |
-| all fixes                       | `:fix`                           | `bazel run //tools/lint:fix`                                       |
+| Purpose                            | Target                           | Command                                                            |
+| ---------------------------------- | -------------------------------- | ------------------------------------------------------------------ |
+| clippy check                       | `:clippy`                        | `bazel test //tools/lint:clippy`                                   |
+| clippy fix                         | `:clippy.fix`                    | `bazel run //tools/lint:clippy.fix`                                |
+| rustfmt check                      | `:rustfmt`                       | `bazel test //tools/lint:rustfmt`                                  |
+| rustfmt fix                        | `:rustfmt.fix`                   | `bazel run //tools/lint:rustfmt.fix [-- <target pattern>…]`        |
+| rustfmt_files fix                  | `:rustfmt_files.fix`             | `bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…` |
+| rustfmt fixer test                 | `:rustfmt_files_test`            | `bazel test //tools/lint:rustfmt_files_test`                       |
+| swift-format check                 | `:swift_format`                  | `bazel test //tools/lint:swift_format`                             |
+| swift-format fix                   | `:swift_format.fix`              | `bazel run //tools/lint:swift_format.fix [-- <file.swift>…]`       |
+| markdown check                     | `:markdown`                      | `bazel test //tools/lint:markdown`                                 |
+| markdown checker test              | `:markdown_check_test`           | `bazel test //tools/lint:markdown_check_test`                      |
+| markdown scope test                | `:markdown_all_test`             | `bazel test //tools/lint:markdown_all_test`                        |
+| swift-format checker test          | `:swift_format_check_test`       | `bazel test //tools/lint:swift_format_check_test`                  |
+| swift-format fixer test            | `:swift_format_fix_test`         | `bazel test //tools/lint:swift_format_fix_test`                    |
+| wolf-core deps checker test        | `:wolf_core_deps_check_test`     | `bazel test //tools/lint:wolf_core_deps_check_test`                |
+| wolf-gnome wording check           | `:wolf_gnome_wording`            | `bazel test //tools/lint:wolf_gnome_wording`                       |
+| wolf-gnome wording checker test    | `:wolf_gnome_wording_check_test` | `bazel test //tools/lint:wolf_gnome_wording_check_test`            |
+| real-nvim declaration check        | `:nvim_test_macro`               | `bazel test //tools/lint:nvim_test_macro`                          |
+| real-nvim declaration checker test | `:nvim_test_macro_check_test`    | `bazel test //tools/lint:nvim_test_macro_check_test`               |
+| falsifier text check               | `:falsifier_text`                | `bazel test //tools/lint:falsifier_text`                           |
+| falsifier text checker test        | `:falsifier_text_check_test`     | `bazel test //tools/lint:falsifier_text_check_test`                |
+| shared helpers check               | `:shared_helpers`                | `bazel test //tools/lint:shared_helpers`                           |
+| shared helpers checker test        | `:shared_helpers_check_test`     | `bazel test //tools/lint:shared_helpers_check_test`                |
+| macOS test tmpdir check            | `:macos_test_tmpdir`             | `bazel test //tools/lint:macos_test_tmpdir`                        |
+| macOS test tmpdir checker test     | `:macos_test_tmpdir_check_test`  | `bazel test //tools/lint:macos_test_tmpdir_check_test`             |
+| comment check                      | `:comments`                      | `bazel test //tools/lint:comments`                                 |
+| dev shell check                    | `:dev_shell_test`                | `bazel test //tools/lint:dev_shell_test`                           |
+| regina clean test                  | `:regina_run_clean_test`         | `bazel test //tools/lint:regina_run_clean_test`                    |
+| .claude/ prettier test             | `:prettier_claude_test`          | `bazel test //tools/lint:prettier_claude_test`                     |
+| regina sections checker test       | `:regina_sections_check_test`    | `bazel test //tools/lint:regina_sections_check_test`               |
+| all checks                         | `:check`                         | `bazel test //tools/lint:check`                                    |
+| all fixes                          | `:fix`                           | `bazel run //tools/lint:fix`                                       |
 
 Internal targets: `:clippy_core`, `:clippy_ffi`, `:clippy_test_support`, `:clippy_vt` and `:clippy_doc_lint` (`rust_clippy`, built as `data` of `:clippy` so a clippy failure fails that test), `:rustfmt_core`, `:rustfmt_ffi`, `:rustfmt_test_support`, `:rustfmt_vt` and `:rustfmt_doc_lint` (`rustfmt_test`, aggregated by the `:rustfmt` and `:check` suites), `:all_markdown_srcs` and `:all_comment_srcs` (every package's filegroups), and this package's own `:markdown_srcs` and `:comment_srcs`.
 
@@ -84,6 +92,8 @@ Internal targets: `:clippy_core`, `:clippy_ffi`, `:clippy_test_support`, `:clipp
 - `:wolf_core_deps_check_test` runs `wolf_core_deps_check_test.sh`, which runs the checker with the real forbidden list over `testdata/wolf_core_deps/`, each fixture as an argument and on stdin. `clean.txt` must pass with every line counted, `forbidden.txt` must fail naming `gtk4` and notify 8.2.1's `objc2-core-foundation` and none of the clean names, and an empty stdin or a missing file must exit 2. It is sandboxed and also a Linux gate step.
 - `:wolf_gnome_wording` is an `sh_test` (`wolf_gnome_wording_check.sh`) over the root package's `//:wolf_gnome_srcs` filegroup, since wolf-gnome has no Bazel package, and `wolf_gnome_wording_allowlist.txt`. The rule is [below](#what-wolf_gnome_wording-checks). On Linux the same script runs as the `wolf-gnome-wording` gate, over the checkout.
 - `:wolf_gnome_wording_check_test` runs `wolf_gnome_wording_check_test.sh` over the fake checkouts in `testdata/wolf_gnome_wording/`, with the cases [below](#checker-cases). It is sandboxed and also the Linux gate step `wolf-gnome-wording-check-test`.
+- `:nvim_test_macro`, `:falsifier_text`, `:shared_helpers` and `:macos_test_tmpdir` are `sh_test`s of their `<name>_check.sh` over `:all_comment_srcs`, with the rules [below](#what-the-test-source-checks-check). The sources each reads span packages, and `:all_comment_srcs` is the list doc-lint's `bazel-coverage` keeps whole, so no package can drop out of their data unnoticed. On Linux each script runs over the checkout as a gate step: `nvim-test-macro`, `falsifier-text`, `shared-helpers` and `macos-test-tmpdir`.
+- `:nvim_test_macro_check_test`, `:falsifier_text_check_test`, `:shared_helpers_check_test` and `:macos_test_tmpdir_check_test` run each checker's `<name>_check_test.sh` over the fake checkouts in `testdata/<name>/` and scratch trees built from them, asserting the exit status, the exact `FAIL:` lines and each error case's `ERROR:` line. Each case's reason is in the script. They are sandboxed and also Linux gate steps, each its check's step name plus `-check-test`.
 - `:comments` is an `sh_test` (`doc_lint_check.sh`) that runs `doc-lint --files` over `:all_comment_srcs`. `:all_markdown_srcs` is staged as data too, so the doc paths written in comments resolve in the runfiles tree. `--files` checks no anchor: the documentation gate's `doc-lint --root` does. The rules are in [doc-lint's README](../doc-lint/README.md#rules).
 - `:dev_shell_test` runs `dev_shell_test.sh`, which asserts that the `python3` on `PATH` is a `/nix/store` path and runs as Python 3, and on Linux that `strace`, `pgrep` and `perl` resolve to `/nix/store` paths too. macOS has its own `/usr/bin/python3`, so the store prefix is what tells the dev shell's apart. The `PATH` is the client's, through `env_inherit`, and the interpreter is no Bazel input, so the target is `external` and fails by design when `bazel` runs outside the dev shell. It is also the Linux gate step `dev-shell-test`.
 - `:regina_run_clean_test` runs `regina_run_clean_test.sh`, which runs [`regina-run.sh clean`](../../.claude/skills/regina/README.md#regina-runsh) against throwaway repositories under a scratch `HOME`, with Bazel stubbed through `PATH`, a process holding a `regina.lock` and fake run wrappers. Each case asserts the exit status, the stdout lines and what is left on disk. The root package exports the script as `data`, and the target is `external` because its `git` and `python3` come from the client `PATH`. It is also the Linux gate step `regina-run-clean-test`.
@@ -164,6 +174,40 @@ The checker exits 1 on a finding and 2, with an `ERROR:` line, when there is no 
 | symlinked source                  | scratch        | Exit 1: a symlinked `.rs` is scanned, as runfiles are.             |
 | no Rust source, no src directory  | scratch        | Exit 2 and an `ERROR:` line each.                                  |
 | missing allowlist, extra argument | `clean/`       | Exit 2 and an `ERROR:` line each.                                  |
+
+## What the test-source checks check
+
+Each makes a rule of a test README a gate, on the model of `:wolf_gnome_wording`. A checker takes `[ROOT]`, defaulting to two directories above the script, and prints `FAIL:` lines and a count, exiting 1, on a finding. It exits 2 with an `ERROR:` line on an extra argument or when the tree holds none of a kind of file it reads, since under Bazel a broken data list would otherwise pass an empty tree.
+
+Each lists files with `find -L`, because runfiles are symlinks, and tells `tests` from `Tests` by the path string, never a glob component, because the macOS file system resolves either spelling to the other. Each runs under macOS `/bin/bash` 3.2 and BSD awk.
+
+### `nvim_test_macro`
+
+A `.rs` file directly under `crates/wolf-core/tests/` or `crates/wolf-ffi/tests/` with a `mod common;` line fails unless its crate's `BUILD.bazel` has a column-0 `wolf_nvim_test(` call whose first `name = "…"` is the file's stem, and such a call fails without that file. The macro is what stages Neovim and drops the sandbox, so a wolf-ffi real-nvim test declared as a plain `rust_test` [skips as a pass](../../notes/wolf-ffi-decisions.md#testing-posture).
+
+- Only top-level files: one in a subdirectory is a module of a test, with no target of its own.
+- `mod common;` must open its line, so a doc comment quoting it does not count.
+- The names are per crate, since a wolf-ffi target stages nothing for a wolf-core file.
+
+### `falsifier_text`
+
+A disabling edit and its red belong to the plan and the coder's report, never the source, where both [go stale on the next change](../../crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions). Two rules keep them out.
+
+- **Headers.** In a `.rs` file at any depth under `crates/*/tests/`, a comment-table header row, a `//`, `///` or `//!` row directly above a separator row, fails on a cell that is, in any case, `revert`, `edit`, `predicted red`, `measured red` or `measured`, or starts `falsif` or `expected red`. Only header rows, because a body cell may read `edit`; only tests, because a `src/` table may have a real `edit` column.
+- **Records.** Any line of a `.rs` file under `crates/*/tests/` or `crates/*/src/` fails on a record label, case-sensitively: `FALSIFYING EDIT`, `Falsify:`, `Falsifier:`, `Falsifiers:`, `Falsifying edit:` or `Falsifying edits:`, `PREDICTED:` or `RED:` as a word, `Red-run revert` and `Measured red run`. It matches labels, never the word, because test-design prose names falsifiers too. So a lowercase mention, a `MEASURED:` reading and a record under another heading, such as a bare `## Falsifiers`, pass.
+
+### `shared_helpers`
+
+A helper of `tests/common/` or of a Swift helper file is not defined again in a test file. There is no allowlist: a helper with another contract takes another name, as `history.rs`'s `wait_for_nonzero_active_win` does, so one name means one contract in a crate's tests.
+
+- **Rust.** For each `crates/<c>/tests/common/mod.rs`, the covered names are its column-0 `pub fn`s and the lowercase names its `pub use` items re-export, after any `as`. A `.rs` file under that crate's `tests/`, outside `common/`, fails on an `fn` of a covered name at any indent, if it declares `mod common;`: only there is the helper in reach.
+- **Swift.** Each directory under `crates/wolf-macos/Tests/` is a target, and a file of it with no `: XCTestCase` line is a helper file. In a test file a column-0 `func` fails, because a file-scope function is shared by nature and belongs in a helper file. So does a `func` at any indent named after a helper file's column-0 `func` that is not `private` or `fileprivate`. A helper file's type members are not covered names: matched by name, members of unrelated types share names such as `shutdown` and `start`.
+
+### `macos_test_tmpdir`
+
+Under `crates/wolf-macos/Tests/`, a Swift line that does not open with `//` fails on `.temporaryDirectory` as an identifier, in any file, because the worker's Seatbelt profile [denies a write there](../../crates/wolf-macos/Tests/WolfMacOSTests/README.md#what-renders-under-bazel-test). It fails too on `"TEST_TMPDIR"`, quotes included so that a doc or a message naming the variable passes, outside the two helpers that read it: `WolfMacOSTests/LiveCore.swift`'s `LiveCore.scratchDirectory()`, and `WolfKeyMapTests/ScratchDirectory.swift`'s `scratchDirectory(_:)` for the target that does not compile `LiveCore.swift`.
+
+The script holds both helper paths, and one that is missing or holds no read fails as stale, so the list stays true. `NSTemporaryDirectory()`, the helpers' fallback, passes.
 
 ## Caveats
 
@@ -267,6 +311,38 @@ Purpose: the accepted sites, each entry under a `#` line naming it. Generate an 
 
 Purpose: the `:wolf_gnome_wording_check_test` body, also a Linux gate step.
 
+#### `nvim_test_macro_check.sh`
+
+Purpose: `nvim_test_macro_check.sh [ROOT]`, the [`nvim_test_macro`](#nvim_test_macro) rule. It prints a `FAIL:` line naming the test file or the `BUILD.bazel` per unmatched side, wolf-core first.
+
+#### `nvim_test_macro_check_test.sh`
+
+Purpose: the `:nvim_test_macro_check_test` body, also a Linux gate step.
+
+#### `falsifier_text_check.sh`
+
+Purpose: `falsifier_text_check.sh [ROOT]`, the [`falsifier_text`](#falsifier_text) rules. It prints `FAIL: <path>:<line>: table header cell "<cell>"` or `FAIL: <path>:<line>: falsifier record: <line>`.
+
+#### `falsifier_text_check_test.sh`
+
+Purpose: the `:falsifier_text_check_test` body, also a Linux gate step.
+
+#### `shared_helpers_check.sh`
+
+Purpose: `shared_helpers_check.sh [ROOT]`, the [`shared_helpers`](#shared_helpers) rules. Each `FAIL: <path>:<line>:` line names the redefined helper and the file that provides it, or the file-scope Swift `func`.
+
+#### `shared_helpers_check_test.sh`
+
+Purpose: the `:shared_helpers_check_test` body, also a Linux gate step.
+
+#### `macos_test_tmpdir_check.sh`
+
+Purpose: `macos_test_tmpdir_check.sh [ROOT]`, the [`macos_test_tmpdir`](#macos_test_tmpdir) rule. It prints a `FAIL: <path>:<line>:` line per read, naming the helper to call, then a `FAIL: stale helper:` line per stale helper.
+
+#### `macos_test_tmpdir_check_test.sh`
+
+Purpose: the `:macos_test_tmpdir_check_test` body, also a Linux gate step.
+
 #### `rustfmt_files.sh`
 
 Purpose: `rustfmt_files.sh RUSTFMT [--check] FILE...`, the `:rustfmt_files.fix` body. It must run under macOS `/bin/bash` 3.2.
@@ -326,3 +402,19 @@ Purpose: the clean and forbidden listings for `wolf_core_deps_check_test.sh`, cr
 #### `testdata/wolf_gnome_wording/`
 
 Purpose: fake checkouts for `wolf_gnome_wording_check_test.sh`, each a `crates/wolf-gnome/src/` and its own `allowlist.txt`. `//tools/lint:comments` lexes their `.rs` files, so a plain `//` comment there keeps to the two-line limit; nothing compiles them.
+
+#### `testdata/nvim_test_macro/`
+
+Purpose: fake checkouts for `nvim_test_macro_check_test.sh`, each a wolf-core and a wolf-ffi with a `BUILD.bazel.in` that the test copies into scratch as `BUILD.bazel`. `.bazelignore` does not list `testdata/`, so a fixture named `BUILD.bazel` would be a package of `//...` calling an undefined `wolf_nvim_test`.
+
+#### `testdata/falsifier_text/`
+
+Purpose: fake checkouts for `falsifier_text_check_test.sh`, each a `crates/demo/` with `tests/` and `src/`. `//tools/lint:comments` lexes their `.rs` files, as it does the other fixtures here; nothing compiles them.
+
+#### `testdata/shared_helpers/`
+
+Purpose: fake checkouts for `shared_helpers_check_test.sh`: two Rust crates with their `tests/common/mod.rs`, and two Swift targets under `crates/wolf-macos/Tests/`. `//tools/lint:comments` lexes their `.rs` and `.swift` files; nothing compiles them.
+
+#### `testdata/macos_test_tmpdir/`
+
+Purpose: fake `crates/wolf-macos/Tests/` trees for `macos_test_tmpdir_check_test.sh`: clean, with misplaced reads, and with stale helpers. `//tools/lint:comments` lexes their `.swift` files; nothing compiles them.

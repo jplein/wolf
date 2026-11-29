@@ -234,6 +234,8 @@ That rule has mechanical guards, because the fixture and the assertion it can di
 
 **A scenario ends at its first failed readback, so a red is measured, never predicted.** A scenario exits as soon as a readback it waits for fails to appear, and the Rust side stops at its first failing assertion, so an edit aimed at one leg can go red at an earlier one. A leg table therefore names each row's ID, assertion and kind, and nothing a run decides. The disabling edit and its red belong to the plan and the coder's report, keyed by the row's ID, because in the source both go stale on the next change.
 
+[`falsifier-text`](../../../../tools/lint/README.md#falsifier_text) fails a banned leg-table header cell under `tests/`, and a falsifier record label in any test source or `src/` file.
+
 Exact readings stay out of a leg table for the same reason: a smoke that compares a reading against a constant prints it on a `<smoke> readings:` line before the assertion that reads it. A floor or ceiling keeps its argument in its constant's doc.
 
 **Frozen evidence is asserted before the exit status.** A frozen file that tells one cause from another is read before `status.success()`, guarded on its existence, because a later failure also exits non-zero and the status assertion would hide the file. `restore.rs`'s `three_tabs_survive_a_relaunch_under_cage` reads run 1's frozen copy first, since a save that drops tabs also exits 24.

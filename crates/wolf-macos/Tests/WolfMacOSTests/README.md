@@ -10,7 +10,7 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 
 [`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items.
 
-**Adding a file means editing `srcs`.** As for [`WolfKeyMapTests`](../WolfKeyMapTests/README.md), the target's `srcs` is a hand-maintained list, not a glob, so a file missing from it never compiles and never runs. Helpers such as `OffscreenRenderer.swift` are listed too.
+**Adding a file means editing `srcs`.** As for [`WolfKeyMapTests`](../WolfKeyMapTests/README.md), the target's `srcs` is a hand-maintained list, not a glob, so a file missing from it never compiles and never runs. Helpers such as `OffscreenRenderer.swift` are listed too. A file-scope function belongs in a helper file, one with no `XCTestCase` subclass, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either.
 
 ## What renders under `bazel test`
 
@@ -25,7 +25,7 @@ Offscreen differs from a shown window where the tests have met it:
 
 **No page loads in a `WKWebView`.** One can be hosted and its responder methods called, but inside the worker's Seatbelt profile WebKit cannot issue the sandbox extensions its WebContent process needs, so no page loads and no script runs. A test must not wait on a page; [`PreviewViewFixture.swift`](#previewviewfixtureswift) never does.
 
-**A live test's own fixture files go in a `LiveCore.scratchDirectory()`**, which is under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
+**A live test's own fixture files go in a `LiveCore.scratchDirectory()`**, which is under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there. [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) fails `.temporaryDirectory` anywhere under `Tests/`, and a `"TEST_TMPDIR"` read outside `LiveCore.swift` and WolfKeyMapTests' [`ScratchDirectory.swift`](../WolfKeyMapTests/README.md#scratchdirectoryswift).
 
 **Do not drop the target's `CFProcessPath` env.** rules_swift places the test binary at `WolfMacOSTests.xctest/Contents/MacOS/`, where AppKit treats it as a bundled app and aborts, with no message, when it cannot check in with LaunchServices, which Seatbelt denies. A flat process path needs no check-in.
 
