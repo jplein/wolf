@@ -464,20 +464,12 @@ fn restart_respawns_and_reopens_open_files() {
 ///
 /// ## Why this matters — MEASURED, not assumed
 ///
-/// The replay of a terminal buffer does not fail harmlessly. Driven through the
-/// production path (`InputEvent::Open { path: "term://…" }` against a real core,
-/// the post-restart analogue) against the Linux flake's nvim 0.12.6:
-///
-/// * **A second shell is spawned.** `ps` bash rows go 1 -> 2 on the replay and back
-///   to 1 after `shutdown()`; Neovim's own `BufReadCmd term://*` autocmd re-runs
-///   `termopen()`.
-/// * **The pid inside the name changes** (`//78473:` -> `//78489:`) — the
-///   conclusive discriminator. It is not the same buffer reopened, it is a NEW job.
-/// * **No error, no toast, no message.** Nothing surfaces to the user.
-/// * **It compounds.** The replayed buffer re-enters the mirror immediately, so
-///   every crash+replay cycle spawns another shell and re-poisons the mirror. And
-///   because `reopen_order` puts `active` LAST so it lands focused, a post-crash
-///   window ends up focused on a freshly spawned shell.
+/// The replay of a terminal buffer does not fail harmlessly. A front-end replays the mirror
+/// through `InputEvent::Open`, whose `:edit` runs through `init.lua`'s `wolf_path_cmd`, and
+/// that helper gives the relative `term://…` name a `./` prefix. Measured with the helper's
+/// call against the pinned nvim 0.12.6, the replay opens an empty ordinary buffer named
+/// `<cwd>/./term://…`, starts no job and reports no error. The restored window then shows a
+/// blank buffer named after the shell instead of the terminal.
 ///
 /// Wolf's own terminals are unnamed `nofile` placeholders and never reach the mirror by
 /// name. A script can still make a Neovim terminal (`jobstart({term=true})`), so the
@@ -575,7 +567,7 @@ fn open_files_omits_special_buffers() {
          which is not a file to reopen, so the mirror must report NO active file. A \
          `Some(\"term://…\")` means the active path is not filtered on `buftype`, and \
          `liveness_ui::reopen_order` puts `active` LAST so a post-crash window would come \
-         back focused on a freshly spawned shell. Full mirror: {:?}",
+         back focused on an empty buffer named after the terminal. Full mirror: {:?}",
         mirror.files
     );
 
@@ -587,9 +579,9 @@ fn open_files_omits_special_buffers() {
     assert!(
         terminal_entries.is_empty(),
         "the crash mirror must carry no terminal buffer at all, but {} of its entries \
-         begin with `{TERMINAL_SCHEME}`: {terminal_entries:?}. Each one is a `:edit \
-         term://…` the front-end would replay after a crash, and each such replay \
-         spawns another shell with no error and no message.",
+         begin with `{TERMINAL_SCHEME}`: {terminal_entries:?}. Each one is a name the \
+         front-end would replay through `InputEvent::Open` after a crash, which opens an \
+         empty buffer named after the terminal in its place, with no error and no message.",
         terminal_entries.len()
     );
     assert!(

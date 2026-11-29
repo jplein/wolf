@@ -912,7 +912,8 @@ impl RedrawHandler {
     /// Special buffers never arrive: the `init.lua` emitter drops every buffer whose
     /// `buftype` is set from `files` and reports an empty `active_path` for one,
     /// because the mirror is REPLAYED as `:edit` after a crash, and a scripted Neovim
-    /// terminal's `term://` name replayed that way spawns a second shell.
+    /// terminal's `term://` name replayed that way opens an empty buffer named after
+    /// it in place of the terminal.
     ///
     /// The new map is built in full BEFORE the write guard is taken (so no
     /// filesystem work happens under the lock), then assigned wholesale. The lock is

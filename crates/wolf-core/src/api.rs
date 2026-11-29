@@ -1011,7 +1011,8 @@ impl WolfCore {
     ///
     /// Blocks briefly on the captive nvim through [`block_on_rpc`](Self::block_on_rpc). No
     /// [`LayoutIntent::Split`] is emitted, so the front-end binds the window it is handed. An
-    /// RPC error, a timeout included, is logged and returns `0`.
+    /// RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
+    /// returns `0` too, its error shown as a toast.
     #[must_use]
     pub fn open_split_left(&self, path: &Path) -> i64 {
         let nvim = self.nvim.borrow();
@@ -1208,7 +1209,9 @@ impl WolfCore {
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_create_tabpage` helper. For a
     /// front-end whose tabs are tabpages of one Neovim, to add a tab. An RPC error
     /// (including a [`NvimError::Timeout`] on a wedged nvim) is logged and returns
-    /// `0` so the caller can drop the would-be tab.
+    /// `0` so the caller can drop the would-be tab. A `cwd` Neovim cannot enter
+    /// leaves the new tab in the directory of the tab it was made from and shows
+    /// the error as a toast; the handle is still returned.
     #[must_use]
     pub fn create_tabpage(&self, cwd: Option<&Path>) -> i64 {
         let cwd = cwd

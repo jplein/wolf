@@ -415,6 +415,9 @@ wolf_nvim_test(name = "redraw_multigrid")
 # Real-nvim: the save / open round-trip through the captive editor.
 wolf_nvim_test(name = "save_open")
 
+# Real-nvim: every Ex command run on a path, over hostile file names.
+wolf_nvim_test(name = "path_commands")
+
 # Real-nvim: spawn a real nvim, attach as an ext_linegrid UI, verify the live
 # round-trip.
 wolf_nvim_test(name = "spawn")

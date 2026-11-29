@@ -692,6 +692,12 @@ local function abbrev(word, replacement)
 	))
 end
 
+-- Echoes a pcall error's `E<n>:` text into the message history, which shows as a toast.
+local function echo_error(err)
+	local msg = tostring(err)
+	vim.api.nvim_echo({ { msg:match("E%d+:.*") or msg, "ErrorMsg" } }, true, {})
+end
+
 -- Whether closing `win` leaves its tab a pane: the drawer is in no pane tree, so it never counts.
 -- See specs/terminal-panes.md#the-drawer
 local function closable(win)
@@ -1098,8 +1104,7 @@ function _G.wolf_setup_layout(chan)
 		end
 		local ok, err = pcall(vim.cmd, native)
 		if not ok then
-			local msg = tostring(err)
-			vim.api.nvim_echo({ { msg:match("E%d+:.*") or msg, "ErrorMsg" } }, true, {})
+			echo_error(err)
 		end
 	end
 	vim.api.nvim_create_user_command("WolfBdelete", function(o)
@@ -1206,13 +1211,32 @@ function _G.wolf_setup_commands(chan, commands)
 	end
 end
 
+-- See runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods.
+function _G.wolf_path_cmd(cmd, path, bang, mods)
+	-- nvim_cmd still reads a leading `+` as +cmd and `++` as ++opt, and :tcd reads `-` and `~`.
+	if path ~= "" and path:sub(1, 1) ~= "/" then
+		path = "./" .. path
+	end
+	local ok, err = pcall(vim.api.nvim_cmd, {
+		cmd = cmd,
+		args = { path },
+		bang = bang == true,
+		mods = mods,
+		magic = { file = false, bar = false },
+	}, {})
+	if not ok then
+		echo_error(err)
+	end
+	return ok
+end
+
 -- Tabpage helpers (one nvim tabpage per front-end view), at module level so setup order is moot.
 
 -- See runtime/nvim/README.md#wolf_create_tabpagecwd.
 function _G.wolf_create_tabpage(cwd)
 	vim.cmd("tabnew")
 	if cwd ~= nil and cwd ~= "" then
-		vim.cmd("tcd " .. vim.fn.fnameescape(cwd))
+		wolf_path_cmd("tcd", cwd)
 	end
 	return vim.api.nvim_get_current_tabpage()
 end
@@ -1268,7 +1292,7 @@ function _G.wolf_rebuild_layout(spec_json)
 				-- on failure the inherited buffer stays and the handle is still returned.
 				wolf_preview_file(win, node.path)
 			elseif node.path ~= nil and node.path ~= "" then
-				vim.cmd("edit " .. vim.fn.fnameescape(node.path))
+				wolf_path_cmd("edit", node.path)
 				local cursor = type(node.cursor) == "table" and node.cursor or {}
 				apply_window_view(win, cursor.line, cursor.col, node.top_line)
 			end
@@ -2038,7 +2062,7 @@ function _G.wolf_edit_source()
 			if win ~= 0 then
 				vim.api.nvim_set_current_win(win)
 			end
-			vim.cmd("edit " .. vim.fn.fnameescape(source_path))
+			wolf_path_cmd("edit", source_path)
 		end
 	end
 
@@ -2196,7 +2220,7 @@ function _G.wolf_edit_in_other(target_win)
 			vim.api.nvim_win_set_buf(win, source_bufnr)
 		else
 			vim.api.nvim_set_current_win(win)
-			vim.cmd("edit " .. vim.fn.fnameescape(source_path))
+			wolf_path_cmd("edit", source_path)
 		end
 	end
 
@@ -2234,7 +2258,9 @@ end
 -- Opens `path` in a new window left of the whole tab, current, and returns its handle. No
 -- wolf_layout: the front-end binds the window itself. A missing path opens as a new buffer.
 function _G.wolf_open_split_left(path)
-	vim.cmd("topleft vsplit " .. vim.fn.fnameescape(path))
+	if not wolf_path_cmd("vsplit", path, false, { split = "topleft" }) then
+		return 0
+	end
 	return vim.api.nvim_get_current_win()
 end
 

@@ -248,9 +248,9 @@ fn start_core_over_an_existing_target() -> OverwriteFixture {
 /// ## What it discriminates
 ///
 /// This is the arm the front end must NOT take, and the reason `force` exists at all:
-/// plain `saveas` fails `E13: File exists`, and `input::apply_batch` degrades that to
-/// a `tracing::warn!` nobody sees. Without a test, the failure is invisible from every
-/// direction — no return value, no message, no changed file.
+/// plain `saveas` fails `E13: File exists`, which `runtime/nvim/init.lua`'s
+/// `wolf_path_cmd` shows only as a message toast: no return value reports it and no
+/// file changes.
 ///
 /// Two observables, and the pair is the point. The NEGATIVE half (the file still holds
 /// [`ORIGINAL_TEXT`] and not [`SAVE_TEXT`]) could be satisfied by a write that merely

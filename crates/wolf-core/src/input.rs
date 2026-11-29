@@ -4,7 +4,9 @@
 //! Front-ends speak in toolkit-neutral [`InputEvent`]s; this module turns them
 //! into Neovim's keystroke notation (`<Esc>`, `<C-w>`, `<CR>`, ...) and the
 //! corresponding generic msgpack-RPC calls (`nvim_input`, `nvim_input_mouse`,
-//! `nvim_ui_try_resize`, `nvim_ui_set_focus`, and Ex commands for open/save).
+//! `nvim_ui_try_resize`, `nvim_ui_set_focus`, `nvim_command` for fixed Ex
+//! commands, and `nvim_exec_lua` calls into init.lua helpers, which take every
+//! path).
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -211,13 +213,14 @@ pub enum InputEvent {
         /// The target Neovim window handle.
         win: i64,
     },
-    /// Open a file (delegated to Neovim's `edit`).
+    /// Open a file (delegated to `:edit` through the init.lua `wolf_path_cmd`
+    /// helper).
     Open {
         /// Path to open.
         path: PathBuf,
     },
     /// Open a file AND jump the cursor to a specific line/column (delegated to
-    /// Neovim's `edit` followed by `nvim_win_set_cursor`).
+    /// `:edit` through `wolf_path_cmd`, then `nvim_win_set_cursor`).
     ///
     /// Used by the sidebar search panel when a matching line is clicked. `line`
     /// is 1-based (ripgrep's `line_number`, the same convention nvim's cursor
@@ -235,7 +238,8 @@ pub enum InputEvent {
     },
     /// Save the current buffer (delegated to Neovim's `write`).
     Save,
-    /// Save the current buffer to a new path (delegated to `saveas`).
+    /// Save the current buffer to a new path (delegated to `:saveas` through
+    /// `wolf_path_cmd`).
     SaveAs {
         /// Destination path.
         path: PathBuf,
@@ -244,13 +248,13 @@ pub enum InputEvent {
         /// `true` is for a caller whose OWN dialog has already confirmed the
         /// overwrite — a native save panel asks the question and then expects the
         /// write to happen. `false` applies plain `saveas`, which fails
-        /// `E13: File exists` on a path that is already on disk; `apply_batch`
-        /// degrades that error to a `tracing::warn!` the user never sees, so a
-        /// confirming caller that passes `false` loses the write silently.
+        /// `E13: File exists` on a path that is already on disk: the write does
+        /// not happen and the error shows only as a message toast, so a
+        /// confirming caller that passes `false` loses the write.
         force: bool,
     },
     /// Change the current tabpage's working directory (delegated to `:tcd`, the
-    /// tab-local cwd).
+    /// tab-local cwd, through `wolf_path_cmd`).
     ///
     /// `:tcd` rather than `:cd` because a front-end whose tabs are tabpages of one
     /// Neovim would see a global `:cd` move every tab. A Neovim that holds one
@@ -614,15 +618,12 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
                 .await?;
             Ok(())
         }
-        InputEvent::Open { path } => command(nvim, &format!("edit {}", fnameescape(path))).await,
+        InputEvent::Open { path } => path_command(nvim, "edit", path, false).await,
         InputEvent::OpenAt { path, line, col } => open_at(nvim, path, *line, *col).await,
         InputEvent::Save => command(nvim, "write").await,
-        InputEvent::SaveAs { path, force } => {
-            let bang = if *force { "!" } else { "" };
-            command(nvim, &format!("saveas{bang} {}", fnameescape(path))).await
-        }
+        InputEvent::SaveAs { path, force } => path_command(nvim, "saveas", path, *force).await,
         InputEvent::Chdir { path } => {
-            command(nvim, &format!("tcd {}", fnameescape(path))).await?;
+            path_command(nvim, "tcd", path, false).await?;
             // Re-homes the untouched anonymous buffer into the new cwd; a no-op for real files.
             name_untitled_current(nvim).await
         }
@@ -723,24 +724,6 @@ async fn split_pane(
     Ok(())
 }
 
-/// Escapes a path for use as an Ex-command argument, mirroring Vim's
-/// `fnameescape`: backslash-escape characters that are special on the command
-/// line (whitespace, `%`, `#`, `|`, `"`, backslash, etc.).
-fn fnameescape(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if matches!(
-            c,
-            ' ' | '\t' | '\\' | '%' | '#' | '|' | '"' | '\'' | '*' | '?' | '[' | '{' | '<' | '>'
-        ) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
-
 /// Sends already-translated key notation to Neovim via `nvim_input`.
 ///
 /// This is the single key-delivery point shared by both the per-event
@@ -773,8 +756,33 @@ async fn command(nvim: &mut impl Rpc, cmd: &str) -> Result<(), Box<CallError>> {
     Ok(())
 }
 
-/// Opens `path` via `:edit` and then jumps the cursor to `line`/`col` via
-/// `nvim_win_set_cursor(0, [line, col])`.
+/// Runs Ex command `cmd` on `path`, with `!` when `bang`, through the init.lua `wolf_path_cmd`
+/// helper. The path travels as an argument, never in command text, so no file name is parsed as
+/// Ex; the helper echoes a failure, which shows as a message toast.
+async fn path_command(
+    nvim: &mut impl Rpc,
+    cmd: &str,
+    path: &Path,
+    bang: bool,
+) -> Result<(), Box<CallError>> {
+    let _ = nvim
+        .request(
+            "nvim_exec_lua",
+            vec![
+                Value::from("wolf_path_cmd(...)"),
+                Value::Array(vec![
+                    Value::from(cmd),
+                    Value::from(path.to_string_lossy().as_ref()),
+                    Value::from(bang),
+                ]),
+            ],
+        )
+        .await?;
+    Ok(())
+}
+
+/// Opens `path` with `:edit` through [`path_command`] and then jumps the
+/// cursor to `line`/`col` via `nvim_win_set_cursor(0, [line, col])`.
 ///
 /// `line` is 1-based (matching both ripgrep's `line_number` and
 /// `nvim_win_set_cursor`'s row convention); `col` is a 0-based byte offset
@@ -788,7 +796,7 @@ async fn open_at(
     line: u64,
     col: u64,
 ) -> Result<(), Box<CallError>> {
-    command(nvim, &format!("edit {}", fnameescape(path))).await?;
+    path_command(nvim, "edit", path, false).await?;
     let _ = nvim
         .request(
             "nvim_win_set_cursor",

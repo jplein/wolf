@@ -309,8 +309,8 @@ pub fn save_dialog_proposal(path: Option<&Path>, cwd: Option<&Path>) -> SaveProp
 ///
 /// `force` is always `true`, and the reason belongs here rather than at the call
 /// site: the dialog has already confirmed the overwrite, and a plain `saveas` would
-/// then fail `E13: File exists` — an error `wolf_core::input` degrades to a
-/// `tracing::warn!` the user never sees, losing the write the user just confirmed.
+/// then fail `E13: File exists`, which reaches the user only as a message toast,
+/// while the write they just confirmed is lost.
 #[must_use]
 pub fn save_as_target(chosen: &Path) -> Option<SaveAsRequest> {
     if !chosen.is_absolute() {
@@ -1895,9 +1895,9 @@ mod tests {
                     got, None,
                     "save_as_target({:?}) must be refused, got {got:?} — {}. A relative path is \
                      resolved by core against the PROCESS working directory rather than Neovim's, \
-                     so the file lands somewhere the user never chose and the buffer is renamed to it. A path with no file name names a \
-                     directory, and `saveas` against one fails in a way the input pump degrades to \
-                     a warning nobody sees.",
+                     so the file lands somewhere the user never chose and the buffer is renamed to \
+                     it. A path with no file name names a directory, and `saveas` against one \
+                     fails, its error shown only as a message toast.",
                     case.chosen, case.desc
                 );
             }
@@ -1915,10 +1915,10 @@ mod tests {
                 request.force,
                 "save_as_target({:?}) requested a NON-forcing saveas. The dialog has ALREADY \
                  confirmed the overwrite by the time this runs, and plain `saveas` fails `E13: \
-                 File exists` on an existing path — an error `wolf_core::input::apply_batch` \
-                 degrades to a `tracing::warn!` the user never sees. The user therefore answers a \
-                 confirmation and nothing is written, with nothing on screen to say so. This pins \
-                 what the front end REQUESTS; that the request has the effect it claims is \
+                 File exists` on an existing path — an error that reaches the user only as a \
+                 message toast. The user therefore answers a confirmation and nothing is \
+                 written, with only a toast to say so. This pins what the front end REQUESTS; \
+                 that the request has the effect it claims is \
                  `crates/wolf-core/tests/save_open.rs`'s pair to prove against a real Neovim.",
                 case.chosen
             );
