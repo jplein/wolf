@@ -115,7 +115,7 @@ A comment or doc never restates a registry's length, its last entry or a range o
 
 A Markdown or Swift path written in a comment is root-relative, and when it starts with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, doc-lint checks that it exists, and for a Markdown path that its anchor matches a heading. There is no suppression comment. Never convert a comment to a doc comment to escape the limit.
 
-The limits are enforced by [doc-lint](tools/doc-lint/README.md), which gates on both platforms through [`gates.sh`](gates.sh): `//tools/lint:comments` under `bazel test //...` and the checkout-wide `doc-lint --root` on macOS, and every rule through Cargo on Linux. The exception is the anchor check, `doc-anchor`, which `gates.sh` skips on both platforms so that a comment can link a README heading the technical writer has yet to write; regina's documentation gate runs it ([why](notes/gates.sh.md#doc-anchor)). Outside regina, run `doc-lint --root .` to check anchors.
+The limits are enforced by [doc-lint](tools/doc-lint/README.md), which gates on both platforms through [`gates.sh`](gates.sh): `//tools/lint:comments` under `bazel test //...` and the checkout-wide `doc-lint --root` on macOS, and every rule through Cargo on Linux. The exceptions are the anchor check, `doc-anchor`, and the entry check, `readme-entry`, which `gates.sh` skips on both platforms so that a comment can link a README heading, and a source file can land before its README entry, while the technical writer has yet to write them; regina's documentation gate runs both ([why](notes/gates.sh.md#doc-anchor)). Outside regina, run `doc-lint --root .` to check them.
 
 ## Markdown
 
