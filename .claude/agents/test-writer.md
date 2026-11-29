@@ -51,7 +51,7 @@ Give every assertion a message that says what a failure would mean, enumerating 
 
 Bazel discovers no test files, so a new one that is not wired into a target is silently skipped on macOS while Cargo still runs it — a green Linux run proves nothing about it. Wiring is part of writing the test, not a follow-up:
 
-- **Rust** — add a matching `rust_test` target in the crate's `BUILD.bazel`, mirroring a sibling of the same kind. A test that drives a real Neovim needs the staged runfiles, the wired `WOLF_*` env and `tags = ["no-sandbox"]`; a headless test needs none of it. The crate's tests README says which kind each existing target is. `wolf-gnome` is the exception: it has no Bazel target at all, so nothing needs wiring there.
+- **Rust** — add a target in the crate's `BUILD.bazel` of the kind its tests README's "Adding a test file" names: a test that drives a real Neovim is a [`wolf_nvim_test`](../../crates/wolf-test-support/README.md#defsbzl) call, and any other a plain `rust_test`. That README also says which kind each existing target is. `wolf-gnome` is the exception: it has no Bazel target at all, so nothing needs wiring there.
 - **Swift** — add the file to the hand-maintained `srcs` of the `swift_test` target that runs its directory, which [`notes/test-discovery.md`](../../notes/test-discovery.md) names. No glob or fallback picks the file up anyway.
 
 ## Your output
