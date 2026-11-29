@@ -28,7 +28,7 @@ Its own helpers:
 
 - `poll_until(waiter, desc, observe, done) -> T` re-runs `observe` every `POLL_INTERVAL`, draining `waiter`, until `done` accepts what it returned, and returns that value. It panics with `desc` and the last value after `FLUSH_TIMEOUT`.
 - `temp_md`, `temp_md_path`, `start_core_at`, `start_core_recording`, and the input constructors.
-- `start_core_with_disk_conflict()` returns a core whose current `note.txt` holds an unsaved edit while its file on disk changed under a future mtime, so Neovim's next check finds both sides changed with no sleep. It raises `updatetime` so `CursorHold`'s `:checktime` cannot find the conflict first, and calls no `block_on_rpc` method, for `nvim_liveness.rs`.
+- `start_core_with_disk_conflict()` returns a core whose current `note.txt` holds an unsaved edit while its file on disk changed under a future mtime, so Neovim's next check finds both sides changed with no sleep. It raises `updatetime` so `CursorHold`'s `:checktime` cannot find the conflict first, and calls no blocking query, for `nvim_liveness.rs`.
 - `start_core_with_temp_md[_sized]` opens a temp `.md` and returns once `FlushWaiter::wait_for_open` sees it current and drawn. It panics naming the file after `FLUSH_TIMEOUT`.
 - `short_tempdir()` returns an owned, canonical temp dir under the first of the OS temp dir and `/tmp` that is writable and at most `SHORT_TEMP_ROOT_MAX` bytes canonical. A swap-bearing fixture placed in it must keep its name within `SHORT_FIXTURE_NAME_MAX`; `SWAP_NAME_MAX` mirrors init.lua's constant.
 - Terminal extras over the shared session helpers: `interactive_sh` and `cat_command` build `/bin/sh` commands. `cat_command(prelude)` prints `prelude`, makes its tty raw without echo, prints `CAT_READY` and becomes `cat -v`, so `cat_output` shows each byte the session was sent. `open_cat`, `run_line`, `term_key`, `term_ctrl` and `settle_for` drive a session; `win_terminal`, `terminal_windows`, `active_window` and `grid_of_win` read the bindings in `win_buffers`; `wait_for_pid`, `pid_alive` and `wait_for_pid_gone` follow a shell's process.
@@ -125,7 +125,7 @@ Headless.
 
 Real Neovim; no `WOLF_RPC_TIMEOUT_MS`, so a call Neovim holds back costs `RPC_TIMEOUT_DEFAULT`.
 
-**Covers** — the close checks while Neovim waits on the user, after `<C-w>`, after a count and at `:write`'s overwrite prompt: `request_close_tab` and `request_unsaved` answer `Waiting`, `window_cursor` `None` and `show_unsaved` `false`, each within `RETURN_BOUND`, with liveness still `Alive`; once the wait is answered nothing is queued to close, and Neovim answers the checks again.
+**Covers** — the close checks while Neovim waits on the user, after `<C-w>`, after a count and at `:write`'s overwrite prompt, including a check queued behind the `Save` while its `BufWritePre` sleeps, before the question shows: `request_close_tab` and `request_unsaved` answer `Waiting`, `window_cursor` `None` and `show_unsaved` `false`, each within `RETURN_BOUND`, with liveness still `Alive`; once the wait is answered nothing is queued to close, and Neovim answers the checks again.
 
 **Gotchas** — The prompt case pins the prompt-mode half of the wait rule, which `blocking` alone misses ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 
@@ -328,7 +328,7 @@ Real Neovim.
 - The pump's own stall marking and clearing, and a `Save` held open by `:write`'s prompt staying `Alive` across many budgets.
 - `liveness::clear_not_responding`, headless with a counting wake.
 
-**Gotchas** — The two pump cases call no `block_on_rpc` method, probes included: one would clear the stall itself, so the polls would pass without the pump.
+**Gotchas** — The two pump cases call no blocking query, its probe included: one would clear the stall itself, so the polls would pass without the pump.
 
 #### `nvim_restart.rs`
 
@@ -398,9 +398,15 @@ Real Neovim.
 
 Real Neovim.
 
-**Covers** — the key answering a Neovim prompt reaching Neovim while the [pump](../src/README.md#pumprs)'s call that raised it is unanswered: `:write`'s y/n after `Save`, W12's `L` and `O` after a refocus, `L` passing a paste held ahead of it, the key completing a `<C-w>` chord, and an ordering guard for typing behind a busy call.
+**Covers** — the key answering a Neovim prompt reaching Neovim while the [pump](../src/README.md#pumprs)'s call that raised it is unanswered: `:write`'s y/n after `Save`, W12's `L` and `O` after a refocus, `L` passing a paste held ahead of it, the key completing a `<C-w>` chord, and ordering guards for typing behind a busy call and behind a call that runs `:sleep`, which answers the probe as not waiting.
 
 **Gotchas** — If an answering key waits behind its call, the poll for its effect runs out `FLUSH_TIMEOUT` and panics, so each answer is sent only once its prompt shows.
+
+#### `query_order.rs`
+
+Real Neovim.
+
+**Covers** — a blocking query called right after `send_input`, with no poll between, seeing what the input did: Copy after a selection key, Preview after a focus move, `request_unsaved` after an edit, and Back after a key, which must edit the buffer it was typed in.
 
 #### `rank_bounded.rs`
 
@@ -461,7 +467,7 @@ Real Neovim.
 
 Real Neovim.
 
-**Covers** — the `block_on_rpc` chokepoint: with a small `WOLF_RPC_TIMEOUT_MS` and nvim wedged in a `vim.uv.sleep`, `current_tabpage` returns within a bound with its `0` fallback, `start_file_search` stays out of band, and a `request_close_tab` that timed out sends nothing once nvim is free, so no `close_tab` follows its `NoAnswer`.
+**Covers** — the blocking queries' timeout: with a small `WOLF_RPC_TIMEOUT_MS` and nvim wedged in a `vim.uv.sleep`, `current_tabpage` returns within a bound with its `0` fallback, `start_file_search` stays out of band, and a `request_close_tab` that timed out sends nothing once nvim is free, so no `close_tab` follows its `NoAnswer`.
 
 #### `runtime_user.rs`
 

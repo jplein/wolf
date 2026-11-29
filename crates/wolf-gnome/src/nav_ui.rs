@@ -459,7 +459,7 @@ mod tests {
                     matches!(got, NavPress::Refuse(_)),
                     "case: {} — nav_press({:?}, {:?}) returned {got:?}, but this input MUST refuse. \
                      A Move here funnels through `WolfCore::history_back`/`history_forward` into \
-                     `block_on_rpc` — a BLOCKING call on the GTK main thread — against a core that \
+                     a blocking query on the GTK main thread, against a core that \
                      is known not to answer or a window that names no pane: every press then \
                      freezes the window for a full `rpc_timeout` budget, which is the exact \
                      regression this guard exists to prevent.",

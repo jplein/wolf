@@ -273,8 +273,8 @@ pub struct DiskConflict {
 /// It raises `updatetime` first, so `CursorHold`'s `:checktime` from `WolfAutoRead` cannot find
 /// the conflict on Neovim's main loop before the test's own trigger does.
 ///
-/// It calls no `block_on_rpc` method of the core (`current_tabpage`, `list_buffers` and the
-/// like), because `nvim_liveness.rs` uses it in a case that asserts the input pump's own stall
+/// It calls no blocking query of the core (`current_tabpage`, `list_buffers` and the like),
+/// because `nvim_liveness.rs` uses it in a case that asserts the input pump's own stall
 /// handling, which one such call would clear behind its back.
 pub fn start_core_with_disk_conflict() -> DiskConflict {
     let dir = tempfile::tempdir().expect("failed to create the conflict test's temp dir");

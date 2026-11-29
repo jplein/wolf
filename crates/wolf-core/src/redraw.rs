@@ -71,8 +71,8 @@ pub type TrackedCwd = Arc<parking_lot::RwLock<Option<PathBuf>>>;
 ///
 /// LOCK ORDER: the fold takes the snapshot write lock FIRST and this mutex second,
 /// with no `.await` or RPC between; the `WolfCore::history_*` side takes this mutex
-/// ALONE (never while holding the snapshot lock, never across a `block_on_rpc`), so
-/// there is no lock-order cycle.
+/// ALONE (never while holding the snapshot lock, never across a blocking query or its
+/// wait for a turn), so there is no lock-order cycle.
 ///
 /// A restart clones the SAME handler but empties this history first, because a
 /// fresh nvim numbers its windows from 1000 again: a kept stack would become the

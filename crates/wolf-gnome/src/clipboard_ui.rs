@@ -301,9 +301,9 @@ mod tests {
                     matches!(got, CopyPress::Refuse(_)),
                     "case: {} — copy_decision({:?}) returned {got:?}, but this input MUST refuse. \
                      A Copy here funnels through `WolfCore::copy_visual_selection` into \
-                     `block_on_rpc` — a BLOCKING call on the GTK main thread — against a core that \
-                     is known not to answer or that has already been taken out: every press then \
-                     freezes the window for a full `rpc_timeout` budget, which is the exact \
+                     `block_on_queued` — a BLOCKING call on the GTK main thread — against a core \
+                     that is known not to answer or that has already been taken out: every press \
+                     then freezes the window for a full `rpc_timeout` budget, which is the exact \
                      regression this guard exists to prevent.",
                     case.desc,
                     case.liveness

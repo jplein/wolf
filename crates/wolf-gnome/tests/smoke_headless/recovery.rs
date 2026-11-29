@@ -321,7 +321,7 @@ pub(crate) const STALL_OCR_PRESENT: &str = "responding";
 /// `grim` fires.
 ///
 /// It is safe to shorten the budget for this run because the buffer picker's
-/// snapshot is the ONLY `block_on_rpc` the scenario reaches: with a fresh
+/// snapshot is the ONLY blocking query the scenario reaches: with a fresh
 /// per-smoke `WOLF_STATE_DIR` there is no saved layout, so
 /// `pane_view::apply_layout_rebuild` never runs, and the scenario moves no focus,
 /// switches no tab and closes no window before its stall, so no cursor capture runs.
@@ -936,9 +936,9 @@ exit 0
 /// ## The lever
 ///
 /// `kill -STOP` on the captive Neovim, then Ctrl+Shift+E. The buffer picker's
-/// candidate snapshot is issued on the GTK main thread through `block_on_rpc`; the
+/// candidate snapshot is issued on the GTK main thread through `block_on_queued`; the
 /// stopped peer cannot answer; the budget ([`STALL_RPC_TIMEOUT_MS`]) elapses;
-/// `block_on_rpc`'s `Err(Timeout)` arm marks the core `NotResponding` and fires the
+/// `block_on_rpc_until`'s `Err(Timeout)` arm marks the core `NotResponding` and fires the
 /// wake; `liveness_ui(NotResponding, _)` yields `OverlayMode::Stalled`, and
 /// `apply_overlay` raises the opaque overlay and closes the empty picker behind it.
 ///
@@ -958,7 +958,7 @@ exit 0
 ///
 /// ## `SIGCONT` is teardown hygiene, not recovery
 ///
-/// The resumed Neovim completes the detached task, but `block_on_rpc` already returned
+/// The resumed Neovim completes the detached task, but `block_on_rpc_until` already returned
 /// `Err(Timeout)` and its `Ok` clear never runs, and no typed batch waits on Neovim for the
 /// pump to clear it with (the chord is an accelerator; the overlay's key guard sends nothing),
 /// so the overlay stays up. The capture precedes the `SIGCONT`, so no assertion rests on it.
@@ -982,7 +982,7 @@ FILE_TRIES=100
 #
 # STALL_WAIT -- how long to wait after the chord before capturing. It must exceed
 # the app's WOLF_RPC_TIMEOUT_MS budget (0.8s) plus a redraw settle, because the
-# frame the assertions read is the one presented AFTER block_on_rpc gives up:
+# frame the assertions read is the one presented AFTER the query gives up:
 # nothing is committed while the main loop is blocked. A timing knob only, but a
 # value below the timeout captures the pre-chord frame and makes both post-stall
 # assertions meaningless rather than red.
@@ -1045,7 +1045,7 @@ kill -STOP "$nvim_pid" 2>/dev/null || true
 # --- Step 7: fire the chord that issues the blocking RPC --------------------
 #
 # Ctrl+Shift+E -> win.buffer-picker -> UiAction::OpenBufferPicker -> the candidate
-# snapshot, which is `WolfCore::list_buffers` through `block_on_rpc` on the GTK
+# snapshot, which is `WolfCore::list_buffers` through `block_on_queued` on the GTK
 # main thread. Against the stopped peer it cannot return, so the timeout budget
 # elapses and the core is marked NotResponding.
 wtype -M ctrl -M shift -k e -m shift -m ctrl
@@ -1053,7 +1053,7 @@ wtype -M ctrl -M shift -k e -m shift -m ctrl
 # --- Step 8: wait out the block ---------------------------------------------
 #
 # Longer than the RPC budget plus a settle. The capture below is the frame
-# presented AFTER block_on_rpc gives up; there is no frame to capture before that.
+# presented AFTER the query gives up; there is no frame to capture before that.
 sleep "$STALL_WAIT"
 
 # --- Step 9: capture the stalled window -------------------------------------
@@ -1069,7 +1069,7 @@ assert_app_alive
 # --- Step 11: let Neovim run again ------------------------------------------
 #
 # Teardown hygiene only, and the capture is already taken. The resumed Neovim
-# completes the detached task, but block_on_rpc has already returned Err(Timeout)
+# completes the detached task, but the query has already returned Err(Timeout)
 # and no typed batch waits on Neovim, so the core stays NotResponding -- evidence
 # that a stall a blocking call marks does not self-clear while no typing is pending.
 kill -CONT "$nvim_pid" 2>/dev/null || true
@@ -1085,7 +1085,7 @@ exit 0
 ///
 /// On the SUCCESS path the crash overlay is a sub-frame transient — shown, then
 /// cleared by the fresh Neovim's `Alive` wake — and this smoke wedges no Neovim, so
-/// neither the buffer picker's `block_on_rpc` nor core's input pump times out and
+/// neither the buffer picker's blocking query nor core's input pump times out and
 /// marks `NotResponding`. The one state in which the overlay genuinely
 /// DWELLS long enough for `grim` to see it is a FAILED respawn, which is also a real
 /// production scenario: Neovim removed or upgraded mid-session, an `exec` failure,
@@ -1648,9 +1648,9 @@ fn nvim_crash_recovers_and_reopens_the_file_under_cage() {
 ///
 /// The stall half of the crash/stall overlay, end to end, against a genuinely
 /// unresponsive Neovim: `SIGSTOP` the captive process, fire Ctrl+Shift+E so the
-/// buffer picker's candidate snapshot goes out through `block_on_rpc`, let the
+/// buffer picker's candidate snapshot goes out through `block_on_queued`, let the
 /// budget elapse, and read the raised overlay off a pixel. The chain it exercises —
-/// `block_on_rpc`'s `Err(Timeout)` arm marking the core `NotResponding` and firing
+/// `block_on_rpc_until`'s `Err(Timeout)` arm marking the core `NotResponding` and firing
 /// the wake, `shell::on_liveness_wake` classifying it, `liveness_ui` yielding
 /// `OverlayMode::Stalled` with `paint: false`, and `apply_overlay` raising the
 /// opaque child and closing the empty picker behind it — has no other end-to-end
@@ -1748,9 +1748,9 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
          Exit 16: THE APP DIED WITH ITS WEDGED NEOVIM. This is the worst possible failure of this \
          feature and has its own code so it can never be confused with a missing overlay: the GTK \
          window must survive a Neovim that stops answering, show the stall overlay, and stay \
-         interactive. A dead app means the main loop blocked forever (is `block_on_rpc` still \
-         bounded by WOLF_RPC_TIMEOUT_MS?) or panicked on the liveness wake — look at the drain \
-         loop and at the restart path's RefCell borrows.\n\
+         interactive. A dead app means the main loop blocked forever (is the blocking query \
+         still bounded by WOLF_RPC_TIMEOUT_MS?) or panicked on the liveness wake — look at the \
+         drain loop and at the restart path's RefCell borrows.\n\
          Exit 17: the scenario could not identify EXACTLY ONE live `nvim` child of the app, so it \
          refused to SIGSTOP anything and the chord below was fired at a healthy editor. 0 means \
          nvim never started or had already gone; 2+ means the scan cannot tell which to stop.\n\
@@ -1806,8 +1806,8 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
          exited 0, so `assert_app_alive` passed), so the overlay simply was not raised. The likely \
          causes, in order: (a) the chord never reached `win.buffer-picker`, so no RPC was issued \
          at all and the core stayed Alive — the buffer-picker smoke would be red too; (b) `open` \
-         issued no blocking call, so nothing could elapse; (c) `block_on_rpc`'s timeout arm no \
-         longer calls `mark_not_responding`, or the wake it fires is not reaching \
+         issued no blocking call, so nothing could elapse; (c) `block_on_rpc_until`'s timeout \
+         arm no longer calls `mark_not_responding`, or the wake it fires is not reaching \
          `shell::on_liveness_wake`; (d) `liveness_ui(NotResponding, _)` no longer yields \
          `OverlayMode::Stalled` — which would also redden `liveness_ui_table` and \
          `not_responding_never_auto_restarts` in the fast suite, so check those first; (e) the \

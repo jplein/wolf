@@ -48,9 +48,10 @@ use crate::terminal::{
 };
 
 /// Default budget for a single interactive synchronous nvim RPC issued through
-/// [`WolfCore::block_on_rpc`]. An RPC that exceeds this elapses to
-/// [`NvimError::Timeout`], converting an unbounded main-thread hang into a
-/// bounded stall that degrades to each call site's documented fallback.
+/// [`WolfCore::block_on_rpc`] or [`WolfCore::block_on_queued`]. An RPC that
+/// exceeds this elapses to [`NvimError::Timeout`], converting an unbounded
+/// main-thread hang into a bounded stall that degrades to each call site's
+/// documented fallback.
 ///
 /// Matches `SHUTDOWN_TIMEOUT`. Overridable at [`WolfCore::start`] via the
 /// `WOLF_RPC_TIMEOUT_MS` env var (invalid / unset / zero → this default).
@@ -206,9 +207,9 @@ pub struct WolfCore {
     /// emit and PRUNES a closed window's stack on `win_close`. Read and moved by the
     /// six `history_*` methods.
     ///
-    /// LOCK DISCIPLINE: this mutex is NEVER held across a
-    /// [`block_on_rpc`](Self::block_on_rpc) and NEVER held while the snapshot lock is
-    /// held from this side. The redraw fold takes them in the OPPOSITE order
+    /// LOCK DISCIPLINE: this mutex is NEVER held across a blocking query or its wait
+    /// for a turn ([`wait_turn`](Self::wait_turn)) and NEVER held while the snapshot
+    /// lock is held from this side. The redraw fold takes them in the OPPOSITE order
     /// (snapshot then nav) but has no `.await`/RPC in between, so there is no
     /// lock-order cycle.
     nav_history: NavHistoryCell,
@@ -234,16 +235,18 @@ pub struct WolfCore {
     /// under the lock is the trivial, self-contained TCP bind during lazy spawn.
     browser_preview: Mutex<Option<BrowserPreview>>,
     /// The per-RPC timeout budget for interactive synchronous nvim calls routed
-    /// through [`block_on_rpc`](Self::block_on_rpc). Resolved ONCE at
-    /// [`WolfCore::start`] from `WOLF_RPC_TIMEOUT_MS` (falling back to
-    /// [`RPC_TIMEOUT_DEFAULT`]), so every guarded call site shares one bound.
+    /// through [`block_on_rpc`](Self::block_on_rpc) or
+    /// [`block_on_queued`](Self::block_on_queued), whose turn and call share the
+    /// budget. Resolved ONCE at [`WolfCore::start`] from `WOLF_RPC_TIMEOUT_MS`
+    /// (falling back to [`RPC_TIMEOUT_DEFAULT`]), so every guarded call site shares
+    /// one bound.
     rpc_timeout: Duration,
     /// The captive nvim's liveness state (`Alive` / `NotResponding` / `Dead`),
     /// backed by an atomic. The supervisor marks `Dead` on an unexpected death;
-    /// [`block_on_rpc`](WolfCore::block_on_rpc) and the input pump each escalate a
-    /// call that outlasts [`rpc_timeout`](Self::rpc_timeout) to `NotResponding`,
-    /// the pump only while no Neovim prompt is showing, and clear it back to
-    /// `Alive` once nvim answers;
+    /// the blocking queries and the input pump each escalate a call, or a query's
+    /// wait for its turn, that outlasts [`rpc_timeout`](Self::rpc_timeout) to
+    /// `NotResponding`, the pump only while no Neovim prompt is showing, and clear it
+    /// back to `Alive` once nvim answers;
     /// [`restart_nvim`](WolfCore::restart_nvim) resets it to `Alive`. Read cheaply
     /// (no RPC) by [`liveness`](WolfCore::liveness).
     liveness: Arc<AtomicU8>,
@@ -2265,7 +2268,8 @@ impl WolfCore {
     /// [`rpc_timeout`](Self::rpc_timeout) budget, delegating to the module-level
     /// [`timeout_block_on`].
     ///
-    /// The central chokepoint for every interactive `block_on` on `self.nvim`:
+    /// The central chokepoint, with [`block_on_queued`](Self::block_on_queued), for every
+    /// interactive `block_on` on `self.nvim`:
     /// on elapse it logs a `warn!` and returns [`NvimError::Timeout`], which each
     /// call site already degrades to its documented fallback (`""`, `0`, `None`,
     /// an empty `Vec`, …) — so a wedged nvim yields a bounded stall instead of an
@@ -2278,8 +2282,8 @@ impl WolfCore {
     /// never sends `fut`. The probe and `fut` share one budget, and a probe answered past it
     /// sends nothing, so a check that timed out never runs once Neovim is free.
     ///
-    /// Liveness is folded in here (one of the two stall detectors, with the input
-    /// pump): a [`NvimError::Timeout`] escalates the shared liveness to
+    /// Liveness is folded in here (a stall detector, as [`wait_turn`](Self::wait_turn) and
+    /// the input pump are): a [`NvimError::Timeout`] escalates the shared liveness to
     /// `NotResponding` (via [`liveness::mark_not_responding`], `Alive ->
     /// NotResponding` only — never downgrading `Dead`); a SUCCESSFUL result, or a
     /// [`NvimError::WaitingOnUser`], whose probe Neovim answered, auto-clears a transient stall

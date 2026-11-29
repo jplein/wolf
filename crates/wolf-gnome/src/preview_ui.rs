@@ -680,12 +680,12 @@ mod tests {
                 WantPress::Refuse => assert!(
                     matches!(got, PreviewPress::Refuse(_)),
                     "preview_press({}, markdown_active = {}) returned {got:?}, but this input MUST \
-                     refuse. An Open funnels through `WolfCore::open_preview` into `block_on_rpc` \
-                     — a BLOCKING call on the GTK main thread — against a core known not to answer \
-                     or already taken out, so every press freezes the window for another full \
-                     `rpc_timeout` budget. With the Markdown gate CLOSED the hazard is different \
-                     and just as real: `wolf_open_preview` returns 0 for a non-Markdown buffer, so \
-                     the RPC is spent to be told nothing happened.",
+                     refuse. An Open funnels through `WolfCore::open_preview` into \
+                     `block_on_queued` — a BLOCKING call on the GTK main thread — against a core \
+                     known not to answer or already taken out, so every press freezes the window \
+                     for another full `rpc_timeout` budget. With the Markdown gate CLOSED the \
+                     hazard is different and just as real: `wolf_open_preview` returns 0 for a \
+                     non-Markdown buffer, so the RPC is spent to be told nothing happened.",
                     liveness_name(case.liveness),
                     case.gate
                 ),
@@ -839,7 +839,7 @@ mod tests {
                 assert!(
                     matches!(got, PreviewFilePress::Refuse(_)),
                     "preview_file_press for {} returned {got:?}, but this input MUST refuse: \
-                     `WolfCore::preview_file` funnels through `block_on_rpc` on the GTK main \
+                     `WolfCore::preview_file` funnels through `block_on_queued` on the GTK main \
                      thread.",
                     liveness_name(liveness)
                 );

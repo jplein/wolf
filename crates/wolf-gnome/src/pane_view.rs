@@ -1086,7 +1086,7 @@ impl PaneInner {
     ///    Folder, on that tab's first wake with a window grid and against that tab's
     ///    own Neovim, bounded at launch by `state_seam::MAX_RESTORE_TABS` and
     ///    `state_seam::MAX_RESTORE_NEOVIMS` — and never on the crash/restart path,
-    ///    see `shell.rs`'s "never call a `block_on_rpc` on the restart path" rule. A
+    ///    see `shell.rs`'s rule against a blocking query on the restart path. A
     ///    wedged nvim at launch marks the core `NotResponding`, and the crash
     ///    overlay presents it.
     /// 4. A handle count that does not match the decoded leaf count aborts,

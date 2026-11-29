@@ -108,7 +108,7 @@
 //!
 //! And a THIRD, which is about liveness rather than borrows but fails just as
 //! loudly: **never call `WolfCore::current_tabpage()` on the restart path.** It is
-//! a `block_on_rpc`, and against a dead nvim it freezes the GTK main loop for the
+//! a blocking query, and against a dead nvim it freezes the GTK main loop for the
 //! whole RPC timeout budget on every single crash. The cheap, RPC-free
 //! `Snapshot::current_tabpage` field carries the same handle.
 //!
@@ -188,7 +188,7 @@
 //! and `spawn_blocking`s, `open_at` is fire-and-forget on the ordered input channel,
 //! and `liveness` is an atomic read. A result activated over a preview pane reaches
 //! `WolfCore::preview_file`, behind [`crate::search_panel::activation_route`]'s
-//! `Alive` arm. `WolfCore::ignorecase()` IS a `block_on_rpc` and is deliberately
+//! `Alive` arm. `WolfCore::ignorecase()` IS a blocking query and is deliberately
 //! never called from this crate.
 
 use std::cell::RefCell;
@@ -928,7 +928,7 @@ impl AppShell {
     /// session's selection instead.
     ///
     /// **The yank is a BLOCKING RPC on the GTK main thread**
-    /// (`WolfCore::copy_visual_selection` over `block_on_rpc`), so it is gated by
+    /// (`WolfCore::copy_visual_selection` over `block_on_queued`), so it is gated by
     /// [`clipboard_ui::copy_decision`] exactly as the buffer picker's candidate
     /// snapshot and a navigation move are; see the module docs. A terminal's
     /// `WolfCore::terminal_selection_text` issues no RPC, which is why that arm is not.
@@ -1150,7 +1150,7 @@ impl AppShell {
     /// why it did not.
     ///
     /// **The open is a BLOCKING RPC on the GTK main thread**
-    /// (`WolfCore::open_preview` over `block_on_rpc`), so it is gated by
+    /// (`WolfCore::open_preview` over `block_on_queued`), so it is gated by
     /// [`preview_ui::preview_press`] exactly as the buffer picker's candidate
     /// snapshot and a navigation move are; see the module docs.
     ///
@@ -1182,7 +1182,7 @@ impl AppShell {
     /// not.
     ///
     /// **The return is a BLOCKING RPC on the GTK main thread**
-    /// (`WolfCore::edit_source` over `block_on_rpc`), gated by
+    /// (`WolfCore::edit_source` over `block_on_queued`), gated by
     /// [`preview_ui::edit_press`]. [`AppShell::open_preview`]'s shape, with the
     /// polarity inverted where the seam inverts it.
     fn edit_source(&self) {
@@ -1211,7 +1211,7 @@ impl AppShell {
     /// source on screen and focused, or prints why it did not.
     ///
     /// **The bind is a BLOCKING RPC on the GTK main thread**
-    /// (`WolfCore::preview_in_other` over `block_on_rpc`), gated by
+    /// (`WolfCore::preview_in_other` over `block_on_queued`), gated by
     /// [`preview_ui::preview_press`] — the SAME decision [`AppShell::open_preview`]
     /// is gated by, because the two differ only in which pane receives the bind and
     /// not in whether the buffer can be previewed at all.
@@ -1690,7 +1690,7 @@ impl AppShell {
     /// Captures `tab`'s Tier-1 open-file mirror BEFORE a restart wipes it. Both
     /// reads are RPC-free.
     ///
-    /// **Never `WolfCore::current_tabpage()`**: that is a `block_on_rpc`, and
+    /// **Never `WolfCore::current_tabpage()`**: that is a blocking query, and
     /// against a dead nvim it would freeze the GTK main loop for the whole timeout
     /// budget on every crash. `Snapshot::current_tabpage` carries the same handle
     /// as a plain field, emitted once at setup by `runtime/nvim/init.lua`'s

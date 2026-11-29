@@ -62,7 +62,7 @@
 //! through [`open_recent_candidates`]' injected predicate — bounded by the store's
 //! own cap — and one walk of the coordinator's window registry. All of it happens
 //! at open, never per keystroke, and none of it is an RPC to Neovim, so this
-//! module adds no `block_on_rpc` route at all (see
+//! module adds no blocking query at all (see
 //! `notes/wolf-gnome/crash-and-stall-recovery.md`). The window walk
 //! in particular reads each window's already-cached persisted entry, so no other
 //! window's cores are touched.

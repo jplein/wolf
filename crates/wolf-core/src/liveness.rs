@@ -1,8 +1,8 @@
 //! Liveness state model for the captive Neovim.
 //!
 //! A single, lock-free `Alive` / `NotResponding` / `Dead` state. The supervisor
-//! (crash detection), and `block_on_rpc`'s timeout path and the input pump (stall
-//! detection), write it from tokio worker threads; the FFI `liveness` accessor
+//! (crash detection), and the timeout paths of `WolfCore`'s blocking queries and the
+//! input pump (stall detection), write it from tokio worker threads; the FFI `liveness` accessor
 //! reads it from the AppKit main thread. Backed by an `Arc<std::sync::atomic::AtomicU8>` so it
 //! never contends the snapshot lock, mutated ONLY through the transition helpers
 //! below, each of which fires the `WakeFn` exactly ONCE per real state change so
@@ -13,8 +13,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use crate::redraw::WakeFn;
 
 /// The captive Neovim's liveness state, written by the supervisor (crash
-/// detection), and `block_on_rpc`'s timeout path and the input pump (stall
-/// detection), and read by the FFI accessor. Backed by an [`AtomicU8`] via the
+/// detection), and the timeout paths of `WolfCore`'s blocking queries and the input
+/// pump (stall detection), and read by the FFI accessor. Backed by an [`AtomicU8`] via the
 /// free transition helpers below.
 ///
 /// The discriminants are STABLE (`0 / 1 / 2`): the FFI `liveness` module mirrors
@@ -96,7 +96,7 @@ pub fn mark_not_responding(state: &AtomicU8, wake: &WakeFn) {
 /// the state actually changed.
 ///
 /// NOTE: the auto-clear of a transient `NotResponding`, after an answered
-/// `block_on_rpc` call or input-pump call, is [`clear_not_responding`], NOT this
+/// blocking query or input-pump call, is [`clear_not_responding`], NOT this
 /// unconditional store.
 pub fn reset_alive(state: &AtomicU8, wake: &WakeFn) {
     let previous = state.swap(Liveness::Alive.to_u8(), Ordering::SeqCst);
@@ -108,8 +108,8 @@ pub fn reset_alive(state: &AtomicU8, wake: &WakeFn) {
 /// Clears a stall: `compare_exchange(NotResponding -> Alive)` ONLY. Never touches
 /// `Dead`, so a late answer from a dying nvim cannot hide its crash, and is silent
 /// on an `Alive` cell. Fires `wake` only on a successful transition, so the stall
-/// overlay dismisses itself. Called by `block_on_rpc` and the input pump after
-/// nvim answers.
+/// overlay dismisses itself. Called by `WolfCore`'s blocking queries and the input
+/// pump after nvim answers.
 pub fn clear_not_responding(state: &AtomicU8, wake: &WakeFn) {
     if state
         .compare_exchange(

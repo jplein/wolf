@@ -59,7 +59,8 @@ pub enum NvimError {
     #[error("nvim RPC '{0}' timed out after {1:?}")]
     Timeout(&'static str, Duration),
     /// A synchronous interactive RPC was not sent, since Neovim waits on the user. Only
-    /// [`crate::api`]'s chokepoint, `block_on_rpc`, returns it.
+    /// [`crate::api`]'s blocking queries return it: from the probe before the call, or when the
+    /// input pump finds Neovim waiting ahead of the query's turn.
     #[error("nvim RPC '{0}' not sent: Neovim waits on the user")]
     WaitingOnUser(&'static str),
 }

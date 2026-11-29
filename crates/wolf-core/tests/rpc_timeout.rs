@@ -8,18 +8,19 @@
 //!
 //! The mechanism under test: `WolfCore` resolves `WOLF_RPC_TIMEOUT_MS` once at
 //! `WolfCore::start` into a `Duration` field and routes each interactive
-//! `runtime.block_on(self.nvim.<rpc>())` through a `block_on_rpc` chokepoint that
-//! wraps the future in `tokio::time::timeout`. When nvim is wedged and never
+//! `runtime.block_on(self.nvim.<rpc>())` through `block_on_rpc_until`, the
+//! chokepoint every blocking query runs through, which bounds the future with
+//! `tokio::time::timeout`. When nvim is wedged and never
 //! replies, the timeout elapses and the method degrades to its documented
 //! fallback (`0` for `current_tabpage`).
 //!
 //! NOTE: `start_file_search` -> `resolve_search_root` is now OUT-OF-BAND — it
 //! reads the tracked `live_cwd()` cell instead of issuing a `current_dir` RPC — so
-//! it no longer routes through `block_on_rpc` at all. Its promptness while wedged
-//! is therefore trivial (there is no RPC to block on), but we still time it below
-//! as a cheap regression guard. `current_tabpage` (api.rs:719, a real
-//! `block_on_rpc` on `nvim_get_current_tabpage`) is the remaining live
-//! demonstration of the RPC-timeout chokepoint in this test.
+//! it issues no blocking query at all. Its promptness while wedged is therefore
+//! trivial (there is no RPC to block on), but we still time it below as a cheap
+//! regression guard. `current_tabpage` (a blocking query of
+//! `nvim_get_current_tabpage`) is the remaining live demonstration of the
+//! RPC-timeout chokepoint in this test.
 //!
 //! ## Timing / coalescing race (READ BEFORE TIGHTENING ANYTHING)
 //!
@@ -42,7 +43,7 @@
 //! ## A timed-out check sends nothing
 //!
 //! [`a_timed_out_close_check_sends_nothing_once_nvim_is_free`] pins the chokepoint's shared
-//! budget: `block_on_rpc` probes `nvim_get_mode` first, and a probe answered past the budget
+//! budget: `block_on_rpc_until` probes `nvim_get_mode` first, and a probe answered past the budget
 //! sends no call. A `wolf_close_tab` left queued behind the wedge would still run once nvim is
 //! free, and notify `close_tab` after the caller has had its `NoAnswer` and acted on it.
 
@@ -79,7 +80,7 @@ fn noop_wake() -> WakeFn {
 /// `start_file_search` and `current_tabpage` return promptly inside a finite
 /// `vim.uv.sleep`.
 ///
-/// `current_tabpage` (a real `block_on_rpc` on `nvim_get_current_tabpage`) is the
+/// `current_tabpage` (a blocking query of `nvim_get_current_tabpage`) is the
 /// live RPC-timeout demonstration: it is asserted to return `< RETURN_BOUND` AND
 /// to degrade to its `0` fallback, showing the timeout mapped onto the documented
 /// no-op value. `start_file_search` -> `resolve_search_root` is now OUT-OF-BAND (a

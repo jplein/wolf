@@ -19,7 +19,7 @@ Crate root. Declares every module and flattens the public surface into root re-e
 **Public API**
 
 - Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
-- A blocking call, `open_terminal`, `bind_terminal` or `rebuild_layout` (the FFI's `rebuild_tab`), reaches Neovim ahead of input queued before it, such as an `InputEvent::Open` or `Chdir`. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([spec](../../../specs/terminal-panes.md#when-neovim-dies)).
+- A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` (the FFI's `rebuild_tab`) reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
 - `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` the snapshot, intents, history and waits start over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 - `kill` force-kills Neovim where `shutdown` sends `qa!`, so an unchecked close keeps the swap files.
@@ -33,11 +33,12 @@ Crate root. Declares every module and flattens the public surface into root re-e
 
 #### `pump.rs`
 
-The input pump, which consumes `send_input`'s channel. While a batch's call is unanswered it keeps taking input, so a key can answer a prompt the call raised ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+The input pump, which consumes `send_input`'s channel and the blocking queries' turns. While a batch's call is unanswered it keeps taking input, so a key can answer a prompt the call raised ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 
 **Decisions**
 
-- Held fast input is released only on a `nvim_get_mode` probe answered before the call, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first.
+- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer, as during a `:sleep`, releases nothing and clears no stall ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
+- A turn is never released, and a waiting answer answers every queued turn `Waiting`: its query would wait behind the call.
 - The first poll writes the call before any probe, unless nvim-rs's writer lock is held. nvim-rs signals no write, so then a released key can land first. The answer waits out any release in flight, so no later key overtakes it.
 - A paste is never released, nor stops a release, so a key lands ahead of an earlier paste ([spec](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)), even in a wait that ends by itself, such as a pending mapping's.
 - The call is pinned, never dropped ([why](#apirs)); probes and releases are spawned tasks, which dropping only detaches.
@@ -52,7 +53,7 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 - `NvimConfig::from_env` resolves the binary and creates the private state root. Its `Arc<TempDir>` keeps those directories while any clone of the config lives.
 - `NvimProcess::handle` yields a cloned RPC handle usable without borrowing the process; the browser-preview server re-renders through one.
 - The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. A respawn re-runs the chain, and a fresh nvim emits nothing until then.
-- `NvimError::Timeout` and `NvimError::WaitingOnUser` come only from `api`'s RPC chokepoint, the second from its `waits_on_user` probe.
+- `NvimError::Timeout` and `NvimError::WaitingOnUser` come only from `api`'s blocking queries, the second when the `waits_on_user` probe, or the input pump's ahead of a query's turn, finds Neovim waiting on the user.
 
 **Decisions**
 

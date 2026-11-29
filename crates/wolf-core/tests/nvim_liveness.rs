@@ -11,11 +11,11 @@
 //!   * `WolfCore::liveness(&self) -> wolf_core::Liveness` — a cheap, lock-free
 //!     read of the atomic liveness cell (NOT an RPC).
 //!   * `wolf_core::Liveness { Alive, NotResponding, Dead }` (re-exported), the
-//!     supervisor marking `Dead` on nvim stdout EOF and `block_on_rpc`'s timeout
+//!     supervisor marking `Dead` on nvim stdout EOF and a blocking query's timeout
 //!     path escalating repeated `Timeout` into `NotResponding`.
 //!   * The input pump's own stall detection: a call Neovim does not answer within
 //!     the RPC budget marks `NotResponding`, and its answer clears it, with no
-//!     `block_on_rpc` call involved.
+//!     blocking query involved.
 //!   * The pump's exception to it: a call held open by a Neovim prompt the user
 //!     has not answered yet is not a stall, however long the prompt stays up.
 //!   * `wolf_core::liveness::clear_not_responding`, the shared auto-clear, tested
@@ -33,7 +33,7 @@
 //!     makes it `:WolfQuitAll!`, whose `do_quit` notifies `close_tab` and leaves
 //!     Neovim running.
 //!   * STALL: `:lua (vim.uv or vim.loop).sleep(<ms>)<CR>` wedges nvim's main loop
-//!     so a subsequent synchronous `block_on_rpc` call elapses to `Timeout`, which
+//!     so a subsequent blocking query elapses to `Timeout`, which
 //!     escalates to `NotResponding`. The wedge is finite and TEARDOWN force-kills
 //!     the wedged child (the `shutdown` reap: bounded `child.wait()` + SIGKILL),
 //!     so nothing hangs for the full sleep.
@@ -49,7 +49,7 @@ use common::{ch, ex_command, key, self_sigkill, DiskConflict, FLUSH_TIMEOUT, POL
 use wolf_core::{liveness, InputEvent, Key, Liveness, WakeFn, WolfCore};
 
 /// A small, deterministic RPC timeout (ms) for the STALL core, so a single wedged
-/// `block_on_rpc` call elapses quickly. Large enough to clear real sub-ms
+/// blocking query elapses quickly. Large enough to clear real sub-ms
 /// round-trips.
 const STALL_RPC_TIMEOUT_MS: &str = "200";
 
@@ -60,9 +60,9 @@ const WEDGE_SLEEP_MS: u64 = 60_000;
 
 /// The finite nvim wedge sleep for the AUTO-CLEAR test (ms). Unlike
 /// [`WEDGE_SLEEP_MS`] this is SHORT — a handful of multiples of the RPC timeout —
-/// so a `block_on_rpc` call issued DURING it times out and escalates to
+/// so a blocking query issued DURING it times out and escalates to
 /// `NotResponding`, yet nvim RECOVERS on its own well within the test, letting a
-/// later successful `block_on_rpc` auto-clear back to `Alive`. Widen (never
+/// later successful blocking query auto-clear back to `Alive`. Widen (never
 /// tighten) if flaky. Matches the proven `rpc_timeout.rs` wedge duration.
 const RECOVERY_WEDGE_SLEEP_MS: u64 = 1_500;
 
@@ -144,7 +144,7 @@ fn crash_marks_dead() {
 }
 
 /// STALL → `NotResponding`: a wedged nvim event loop makes a synchronous
-/// `block_on_rpc` call elapse to `Timeout`, which escalates `liveness()` to
+/// blocking query elapse to `Timeout`, which escalates `liveness()` to
 /// `NotResponding` (NO auto-kill — the front-end drives a manual restart).
 #[test]
 fn stall_marks_not_responding() {
@@ -167,7 +167,7 @@ fn stall_marks_not_responding() {
     );
     sleep(WEDGE_SETTLE);
 
-    // Each `list_buffers()` (a block_on_rpc getbufinfo, empty on timeout) times out; repeating it
+    // Each `list_buffers()` (a blocking getbufinfo query, empty on timeout) times out; repeating it
     // escalates whatever the threshold is, and the finite wedge outlasts the poll window.
     poll_without_draining(
         "liveness() to escalate to NotResponding while wedged",
@@ -189,7 +189,7 @@ fn stall_marks_not_responding() {
 }
 
 /// STALL → recovery AUTO-CLEAR: a transient stall escalates to
-/// `NotResponding`, but once nvim answers again a SUCCESSFUL `block_on_rpc` call
+/// `NotResponding`, but once nvim answers again a SUCCESSFUL blocking query
 /// compare-exchanges `NotResponding -> Alive` (never touching `Dead`) and fires a
 /// wake, so the overlay self-dismisses without a manual restart.
 #[test]
@@ -213,7 +213,7 @@ fn stall_then_recovery_clears_not_responding() {
     );
     sleep(WEDGE_SETTLE);
 
-    // During the sleep a block_on_rpc call times out and escalates to NotResponding, well before
+    // During the sleep a blocking query times out and escalates to NotResponding, well before
     // nvim recovers, since the wedge is several multiples of the timeout.
     poll_without_draining(
         "liveness() to escalate to NotResponding during the transient stall",
@@ -227,8 +227,8 @@ fn stall_then_recovery_clears_not_responding() {
     // to the recovery episode.
     waiter.drain();
 
-    // After the sleep, a successful block_on_rpc auto-clears to Alive: the load-bearing assertion.
-    // No drain, so the auto-clear wake stays queued for the seam assertion.
+    // After the sleep, a successful blocking query auto-clears to Alive: the load-bearing
+    // assertion. No drain, so the auto-clear wake stays queued for the seam assertion.
     poll_without_draining(
         "liveness() to auto-clear back to Alive after recovery",
         || {
@@ -257,10 +257,9 @@ fn stall_then_recovery_clears_not_responding() {
 /// waiting on its call, the pump marks `NotResponding` once the batch outlasts the
 /// RPC budget, and clears it back to `Alive` when nvim answers.
 ///
-/// No `block_on_rpc` method may be called anywhere in this test: `block_on_rpc`
-/// detects stalls and clears them by itself, so one call would make both polls pass
-/// without the pump. That rules out `list_buffers`, `current_tabpage` and the probe
-/// helpers.
+/// No blocking query may be called anywhere in this test: each detects stalls and
+/// clears them by itself, so one call would make both polls pass without the pump.
+/// That rules out `list_buffers`, `current_tabpage` and the probe helpers.
 #[test]
 fn typing_into_a_hung_nvim_marks_not_responding_then_clears() {
     // Read once at start; see `stall_marks_not_responding` for why the process-global var is safe.
@@ -324,7 +323,7 @@ fn save_prompt_showing(core: &WolfCore) -> bool {
 /// `InputEvent::Save` on a modified buffer whose file changed on disk raises `:write`'s y/n
 /// question inside the request, which stays unanswered until the user answers it.
 ///
-/// No `block_on_rpc` method may be called anywhere in this test, as in
+/// No blocking query may be called anywhere in this test, as in
 /// [`typing_into_a_hung_nvim_marks_not_responding_then_clears`]: one would clear a stall by itself.
 #[test]
 fn a_prompt_past_the_budget_is_not_a_stall() {

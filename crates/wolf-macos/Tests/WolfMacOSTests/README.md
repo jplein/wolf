@@ -103,10 +103,7 @@ Purpose: A [`TerminalViewFixture`](#terminalviewfixtureswift) whose container sh
 
 **Public API** — `PreviewViewFixture(initLua:split:)`, `nil` once a premise has failed, with `initLua` passed to the base fixture; `web`, `previewWin`, `probePath`; `container`, `handle` and `window` from the base fixture; `shutdown()`.
 
-**Gotchas**
-
-- The page never loads, for the reason [What renders under `bazel test`](#what-renders-under-bazel-test) gives, so a test may use the web view's responder chain but nothing the page would draw or answer.
-- It opens the probe through [`edit(_:)`](#terminalviewfixtureswift) before `open_preview()`, which Neovim answers ahead of typed keys still queued. Without that wait the preview would show the startup buffer, which the late `:edit` then replaces.
+**Gotchas** — The page never loads, for the reason [What renders under `bazel test`](#what-renders-under-bazel-test) gives, so a test may use the web view's responder chain but nothing the page would draw or answer.
 
 #### `LighthouseColours.swift`
 

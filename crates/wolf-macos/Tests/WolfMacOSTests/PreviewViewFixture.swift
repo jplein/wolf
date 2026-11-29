@@ -64,8 +64,6 @@ final class PreviewViewFixture {
       return nil
     }
 
-    // The probe must be current before open_preview(), which Neovim answers ahead of typed keys
-    // still queued: else the preview shows the startup buffer and the late :edit replaces it.
     guard base.edit(probePath, file: file, line: line) else {
       base.shutdown()
       return nil
