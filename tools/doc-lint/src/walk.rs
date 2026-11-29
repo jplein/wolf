@@ -5,15 +5,15 @@ use std::path::Path;
 
 use crate::WalkConfig;
 
-/// Every regular file under `root`, then every `.md` file under each of `cfg.markdown_prefixes`,
+/// Every regular file under `root`, then every one under each of `cfg.walk_prefixes`,
 /// root-relative with `/` separators, sorted and deduplicated.
 pub(crate) fn walk(root: &Path, cfg: &WalkConfig) -> Vec<String> {
     let mut out = Vec::new();
-    walk_from(root, String::new(), cfg, false, &mut out);
-    for prefix in &cfg.markdown_prefixes {
+    walk_from(root, String::new(), cfg, &mut out);
+    for prefix in &cfg.walk_prefixes {
         let rel_dir = prefix.trim_end_matches('/');
         if is_real_dir(root, rel_dir) {
-            walk_from(root, rel_dir.to_string(), cfg, true, &mut out);
+            walk_from(root, rel_dir.to_string(), cfg, &mut out);
         }
     }
     out.sort();
@@ -34,7 +34,7 @@ fn is_real_dir(root: &Path, rel_dir: &str) -> bool {
     true
 }
 
-fn walk_from(root: &Path, start: String, cfg: &WalkConfig, md_only: bool, out: &mut Vec<String>) {
+fn walk_from(root: &Path, start: String, cfg: &WalkConfig, out: &mut Vec<String>) {
     let mut stack = vec![start];
     while let Some(rel_dir) = stack.pop() {
         let Ok(entries) = fs::read_dir(root.join(&rel_dir)) else {
@@ -54,10 +54,7 @@ fn walk_from(root: &Path, start: String, cfg: &WalkConfig, md_only: bool, out: &
                 if !skips_name(cfg, &name) && !cfg.skips_prefix(&format!("{rel}/")) {
                     stack.push(rel);
                 }
-            } else if kind.is_file()
-                && !cfg.skips_prefix(&rel)
-                && (!md_only || name.ends_with(".md"))
-            {
+            } else if kind.is_file() && !cfg.skips_prefix(&rel) {
                 out.push(rel);
             }
         }

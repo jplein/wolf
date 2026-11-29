@@ -102,6 +102,7 @@ pub enum Language {
     Starlark,
     Nix,
     Toml,
+    Yaml,
     HashLine,
 }
 
@@ -112,6 +113,8 @@ pub fn language_for(path: &Path) -> Option<Language> {
         "BUILD.bazel" | "BUILD" | "MODULE.bazel" => Some(Language::Starlark),
         ".envrc" => Some(Language::Shell),
         ".gitignore" | ".prettierignore" | ".bazelignore" | ".bazelrc" => Some(Language::HashLine),
+        // regina's config parser takes only a line starting with `#` as a comment.
+        "regina.conf.template" => Some(Language::HashLine),
         _ if name.starts_with("WORKSPACE") => Some(Language::Starlark),
         _ if name.ends_with(".sh.tpl") => Some(Language::Shell),
         _ => None,
@@ -130,22 +133,22 @@ pub fn language_for(path: &Path) -> Option<Language> {
         "bzl" => Some(Language::Starlark),
         "nix" => Some(Language::Nix),
         "toml" => Some(Language::Toml),
+        "yaml" | "yml" => Some(Language::Yaml),
         _ => None,
     }
 }
 
 /// Which directories and path prefixes a walk skips, which references are ignored, and which
-/// Markdown it walks all the same.
+/// prefixes it walks all the same.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WalkConfig {
     /// Directory names skipped wherever they occur; a leading or trailing `*` is a wildcard.
     pub skip_dir_names: Vec<String>,
     /// Root-relative prefixes, ending in `/`, that are neither walked nor checked as references.
     pub skip_prefixes: Vec<String>,
-    /// Root-relative prefixes, ending in `/`, whose `.md` files the walk lists even inside a
-    /// skipped directory; it lists no other file of theirs. A prefix reached through a symlink is
-    /// never walked.
-    pub markdown_prefixes: Vec<String>,
+    /// Root-relative prefixes, ending in `/`, walked like the rest of the tree even inside a
+    /// skipped directory. A prefix reached through a symlink is never walked.
+    pub walk_prefixes: Vec<String>,
 }
 
 impl WalkConfig {
@@ -168,12 +171,17 @@ impl WalkConfig {
             "tools/doc-lint/tests/fixtures/",
             "tools/lint/testdata/",
         ];
-        // The gated .claude/ scope, as tools/lint/prettier_claude.sh and markdown_all.sh hold it.
-        let markdown = [".claude/skills/regina/", ".claude/agents/"];
+        // Walked in full; tools/lint/prettier_claude.sh, markdown_all.sh and the root BUILD.bazel
+        // hold the same .claude/ scope.
+        let claude = [
+            ".claude/skills/regina/",
+            ".claude/agents/",
+            ".claude/commands/",
+        ];
         WalkConfig {
             skip_dir_names: names.iter().map(|s| s.to_string()).collect(),
             skip_prefixes: prefixes.iter().map(|s| s.to_string()).collect(),
-            markdown_prefixes: markdown.iter().map(|s| s.to_string()).collect(),
+            walk_prefixes: claude.iter().map(|s| s.to_string()).collect(),
         }
     }
 

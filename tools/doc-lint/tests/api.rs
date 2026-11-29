@@ -72,6 +72,20 @@ fn extensions_map_to_their_languages() {
     assert_maps(&["x.lua", "init.lua"], Some(Language::Lua));
     assert_maps(&["x.nix", "flake.nix"], Some(Language::Nix));
     assert_maps(&["x.toml", "Cargo.toml"], Some(Language::Toml));
+    assert_maps(&["x.yaml", "x.yml", "flow.yaml"], Some(Language::Yaml));
+}
+
+/// The regina config template is matched by its full name, since its extension says nothing
+/// about its comment syntax; `unlinted_files_map_to_none` holds the names it must not catch.
+#[test]
+fn regina_config_template_maps_to_hashline() {
+    assert_maps(
+        &[
+            "regina.conf.template",
+            ".claude/skills/regina/regina.conf.template",
+        ],
+        Some(Language::HashLine),
+    );
 }
 
 #[test]
@@ -87,6 +101,9 @@ fn unlinted_files_map_to_none() {
             "BUILD.md",
             "Makefile",
             "x.rs.expected",
+            "regina.conf",
+            "x.conf.template",
+            "x.template",
         ],
         None,
     );

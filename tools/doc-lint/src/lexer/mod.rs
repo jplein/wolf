@@ -9,6 +9,7 @@ mod shell;
 mod starlark;
 mod swift;
 mod toml;
+mod yaml;
 
 use crate::Language;
 
@@ -130,6 +131,7 @@ pub(crate) fn lex(text: &str, lang: Language) -> Lexed {
         Language::Starlark => starlark::lex(b, &mut sink),
         Language::Nix => nix::lex(b, &mut sink),
         Language::Toml => toml::lex(b, &mut sink),
+        Language::Yaml => yaml::lex(b, &mut sink),
         Language::HashLine => hashline::lex(b, &mut sink),
     }
     let starts = line_starts(text);

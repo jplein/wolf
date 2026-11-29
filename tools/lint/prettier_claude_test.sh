@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs prettier_claude.sh in a scratch tree of formatted and misformatted Markdown, and asserts
-# which files its prettier --check reaches: the regina skill and .claude/agents/. bash 3.2 safe.
+# which files its prettier --check reaches: the gated .claude/ directories. bash 3.2 safe.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -38,10 +38,11 @@ chmod +x "${repo}/tools/lint/prettier_claude.sh"
 printf '{"proseWrap": "never"}\n' >"${repo}/.prettierrc"
 printf '.claude/\n' >"${repo}/.prettierignore"
 printf '/.claude/agents/ignored.md\n' >"${repo}/.gitignore"
-for f in .claude/skills/regina/a.md .claude/skills/regina/agents/b.md .claude/agents/c.md; do
+for f in .claude/skills/regina/a.md .claude/skills/regina/agents/b.md .claude/agents/c.md \
+    .claude/commands/d.md; do
   formatted "${f}"
 done
-outside=".claude/commands/x.md .claude/skills/other/y.md .claude/agents/ignored.md README.md"
+outside=".claude/x.md .claude/skills/other/y.md .claude/agents/ignored.md README.md"
 for f in ${outside}; do
   misformatted "${f}"
 done
@@ -81,7 +82,7 @@ before=${failures}
 if [[ "${status}" -ne 0 ]]; then
   fail "pass: prettier_claude.sh exited ${status}, want 0 over a clean scope"
 fi
-if grep -qxE '\[warn\] \.claude/(commands/x|skills/other/y)\.md' "${log}"; then
+if grep -qxE '\[warn\] \.claude/(skills/other/y|x)\.md' "${log}"; then
   fail "pass: a [warn] names x.md or y.md, so the scope reached the rest of .claude/"
 fi
 if grep -qxF '[warn] .claude/agents/ignored.md' "${log}"; then
@@ -120,6 +121,7 @@ misformatted_case() {
 
 misformatted_case regina .claude/skills/regina/agents/bad.md
 misformatted_case agents .claude/agents/bad.md
+misformatted_case commands .claude/commands/bad.md
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "prettier_claude_test: ${failures} failure(s)" >&2

@@ -1,0 +1,73 @@
+# case: a full-line comment over 100 chars fails, measured from its indented marker
+
+key:
+  # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd
+  value: 1
+
+# case: three comments on consecutive lines fail, whatever their indentation
+
+# one
+  # two
+# three
+other: 2
+
+# case: a # that no blank precedes is plain-scalar text
+
+plain: a# seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd
+
+# case: a quoted scalar holds # text, past its escaped quotes
+
+double: "say \" # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd"
+single: 'it''s # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd'
+
+# case: a double-quoted scalar may span lines, and its # lines are text
+
+spans: "first
+  # not a comment one
+  # not a comment two
+  # not a comment three
+  last"
+
+# case: an apostrophe in a plain scalar opens no quote, so the comment after it counts
+
+apostrophe: it's # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd
+
+# case: a block scalar's lines are text, past a blank one, and its header may end in a comment
+
+literal: | # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd
+  text
+
+  # not a comment one
+  # not a comment two
+  # not a comment three
+# one
+# two
+# three
+folded: >- # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd
+  # not a comment one
+  # not a comment two
+  # not a comment three
+end: 3
+
+# case: a block scalar in a sequence ends at its key's column, or past the entry's dash
+
+steps:
+  - run: |
+      # not a comment one
+      # not a comment two
+      # not a comment three
+    # one
+    # two
+    # three
+    name: x
+  - |
+    # not a comment one
+    # not a comment two
+    # not a comment three
+  - last
+
+# case: a quote after a flow indicator, an anchor or a tag opens a scalar
+
+flow: ["a # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd", 'b # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd']
+anchored: &a "x # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd"
+tagged: !!str 'y # seg01abcd seg02abcd seg03abcd seg04abcd seg05abcd seg06abcd seg07abcd seg08abcd seg09abcd seg10abcd'

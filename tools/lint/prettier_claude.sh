@@ -6,4 +6,5 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 exec prettier --check --ignore-path .gitignore \
   ".claude/skills/regina/**/*.md" \
-  ".claude/agents/**/*.md"
+  ".claude/agents/**/*.md" \
+  ".claude/commands/**/*.md"

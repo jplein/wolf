@@ -6,8 +6,8 @@ target/
 bazel-*/
 node_modules/
 
-# Orchestration scratch, whose dirty files must never fail the Linux gate. The regina skill's and
-# .claude/agents/ Markdown gates through tools/lint/prettier_claude.sh instead.
+# Orchestration scratch, whose dirty files must never fail the Linux gate. The Markdown of the
+# gated .claude/ scope goes through tools/lint/prettier_claude.sh instead.
 .claude/
 
 # Formatted by the workflow it describes; notes/feat-list.md, which that workflow writes, stays in.

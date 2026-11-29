@@ -11,8 +11,8 @@ use doc_lint::{check_root, language_for, lint_source, run, strip_comments, Findi
 
 /// The `Debug` name of every `Language` variant. Each must have at least one fixture under `lang/`,
 /// so a language whose fixtures were deleted or never mapped fails here rather than going untested.
-const ALL_LANGUAGES: [&str; 10] = [
-    "C", "Css", "HashLine", "Lua", "Nix", "Rust", "Shell", "Starlark", "Swift", "Toml",
+const ALL_LANGUAGES: [&str; 11] = [
+    "C", "Css", "HashLine", "Lua", "Nix", "Rust", "Shell", "Starlark", "Swift", "Toml", "Yaml",
 ];
 
 /// The fixture root: `DOC_LINT_FIXTURES` when set (Bazel, relative to the runfiles root), else the
@@ -328,6 +328,7 @@ fn trailing_whitespace_and_carriage_returns_do_not_count_toward_width() {
 // ---- repo mode ----
 
 const THREE_LINE_COMMENT: &str = "// one\n// two\n// three\nfn x() {}\n";
+const THREE_HASH_COMMENT: &str = "# one\n# two\n# three\nx\n";
 
 /// The code-count messages the repo fixture's counts note owes, each quoting its match as the
 /// source spells it.
@@ -344,10 +345,10 @@ const COUNT_THE_ONE_ROUTE: &str =
 /// comment but not from the Markdown in `docs/history.md`, and nothing from skipped dirs, skipped
 /// prefixes or symlinks. A `.swift` path gets doc-ref but never doc-anchor, so `src/a.rs` reports
 /// its missing one alone. code-count reads `notes/` Markdown outside code spans and fences, and
-/// never `notes/retrospectives/` or Markdown outside `notes/`. Under `.claude/`, only the Markdown of `.claude/skills/regina/` and
-/// `.claude/agents/` is checked: their `.md` files get md-link and md-anchor, while a `.rs` file
-/// there and the Markdown of `.claude/commands/`, `.claude/` itself and `.claude/skills/other/`
-/// report nothing.
+/// never `notes/retrospectives/` or Markdown outside `notes/`. Under `.claude/`, every file of
+/// `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` is checked: their `.md`
+/// files get md-link and md-anchor, and their `.rs`, `flow.yaml` and `regina.conf.template` the
+/// comment rules, while the files of `.claude/` itself and `.claude/skills/other/` report nothing.
 ///
 /// The fixture is copied to a scratch dir first, since Bazel's runfiles are symlinks and the
 /// walk never follows them. The space-named dir, `node_modules/`, `.workspace/`, the generated
@@ -387,6 +388,15 @@ fn repo_mode_reports_exactly_the_planted_findings() {
         write_file(&root.join(md), "[m](missing.md)\n");
     }
     write_file(&root.join(".claude/skills/regina/x.rs"), THREE_LINE_COMMENT);
+    for rs in [".claude/x.rs", ".claude/skills/other/o.rs"] {
+        write_file(&root.join(rs), THREE_LINE_COMMENT);
+    }
+    for hash in [
+        ".claude/skills/regina/flow.yaml",
+        ".claude/skills/regina/regina.conf.template",
+    ] {
+        write_file(&root.join(hash), THREE_HASH_COMMENT);
+    }
     write_file(
         &root.join("crates/wolf-ffi/generated/g.swift"),
         THREE_LINE_COMMENT,
@@ -407,7 +417,15 @@ fn repo_mode_reports_exactly_the_planted_findings() {
     got.sort();
     let mut want: Vec<(String, usize, String)> = [
         (".claude/agents/z.md", 1, "md-link"),
+        (".claude/commands/c.md", 1, "md-link"),
         (".claude/skills/regina/agents/y.md", 1, "md-link"),
+        (".claude/skills/regina/flow.yaml", 1, "comment-lines"),
+        (
+            ".claude/skills/regina/regina.conf.template",
+            1,
+            "comment-lines",
+        ),
+        (".claude/skills/regina/x.rs", 1, "comment-lines"),
         (".claude/skills/regina/x.md", 3, "md-link"),
         (".claude/skills/regina/x.md", 5, "md-anchor"),
         ("docs/x.md", 7, "md-link"),
@@ -436,17 +454,18 @@ fn repo_mode_reports_exactly_the_planted_findings() {
          scanned; anything under node_modules, .workspace, crates/wolf-ffi/generated, linked or \
          src/linked_file.rs means a skip rule or the no-symlink rule is broken; a missing \
          src/history.rs:2 means workflow-ref does not run in root mode, and any workflow-ref in \
-         docs/history.md means Markdown is scanned for it. A missing .claude/skills/regina or \
-         .claude/agents finding means that prefix's Markdown is not walked, and a md-link on \
-         .claude/skills/regina/x.md:7 means a link out of it resolves against the wrong \
-         directory; any finding under .claude/commands, .claude/c.md, .claude/skills/other or \
-         on .claude/skills/regina/x.rs means the rest of .claude/ is walked, or files other \
-         than Markdown under a prefix are. A missing src/a.rs:29 means doc-ref skips .swift \
-         paths, and a doc-anchor on src/a.rs:26 means an anchor is taken after .swift. A missing \
-         notes/counts.md:5 or :13 means code-count skips notes/ Markdown; one at :7 means code \
-         spans are not blanked, at :10 that fences are scanned; any code-count in \
-         notes/retrospectives/counts.md or docs/counts.md means the retrospectives prefix is not \
-         exempt or Markdown outside notes/ is scanned. Findings:\n{}",
+         docs/history.md means Markdown is scanned for it. A missing .claude/skills/regina, \
+         .claude/agents or .claude/commands finding means that prefix is not walked, and a \
+         md-link on .claude/skills/regina/x.md:7 means a link out of it resolves against the \
+         wrong directory; a missing .claude/skills/regina x.rs, flow.yaml or \
+         regina.conf.template finding means only a prefix's Markdown is walked, or the YAML or \
+         the template name has no language; any finding on .claude/c.md, .claude/x.rs or under \
+         .claude/skills/other means the rest of .claude/ is walked. A missing src/a.rs:29 means \
+         doc-ref skips .swift paths, and a doc-anchor on src/a.rs:26 means an anchor is taken \
+         after .swift. A missing notes/counts.md:5 or :13 means code-count skips notes/ \
+         Markdown; one at :7 means code spans are not blanked, at :10 that fences are scanned; \
+         any code-count in notes/retrospectives/counts.md or docs/counts.md means the \
+         retrospectives prefix is not exempt or Markdown outside notes/ is scanned. Findings:\n{}",
         render(&findings)
     );
 
@@ -498,12 +517,12 @@ fn repo_mode_reports_exactly_the_planted_findings() {
     let _ = fs::remove_dir_all(&scratch);
 }
 
-/// No `markdown_prefixes` walk starts through a symlink. In root A, `.claude/skills/regina/` is
+/// No `walk_prefixes` walk starts through a symlink. In root A, `.claude/skills/regina/` is
 /// real and `.claude/agents` links to a directory outside the root: only the real file's md-link
 /// is reported, which is the positive control. In root B, `.claude/skills` is itself the link,
 /// so nothing at all is reported. The symlinks are created at run time.
 #[test]
-fn repo_mode_never_follows_a_symlinked_markdown_prefix() {
+fn repo_mode_never_follows_a_symlinked_walk_prefix() {
     let scratch = scratch_dir("prefix-symlink");
     let cfg = WalkConfig::repo_default();
     let broken = "[m](missing.md)\n";

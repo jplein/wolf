@@ -15,6 +15,8 @@ COMMENT_LINT_PATTERNS = [
     "**/*.nix",
     "**/*.toml",
     "**/*.css",
+    "**/*.yaml",
+    "**/*.yml",
 ]
 
 def comment_srcs(name = "comment_srcs", include = COMMENT_LINT_PATTERNS, exclude = None):

@@ -29,6 +29,7 @@ filegroup(
             # tools/lint/prettier_claude.sh and markdown_all.sh hold the same .claude/ scope.
             ".claude/skills/regina/**/*.md",
             ".claude/agents/**/*.md",
+            ".claude/commands/**/*.md",
         ],
         exclude = ["CLAUDE.md"],
         allow_empty = True,
@@ -63,4 +64,13 @@ comment_srcs(include = [
 ] + [
     "tools/" + p
     for p in COMMENT_LINT_PATTERNS
-])
+] + [
+    # The .claude/ scope doc-lint's repo_default() walks in full, and the template it lexes by name.
+    d + p
+    for d in [
+        ".claude/skills/regina/",
+        ".claude/agents/",
+        ".claude/commands/",
+    ]
+    for p in COMMENT_LINT_PATTERNS
+] + [".claude/skills/regina/regina.conf.template"])

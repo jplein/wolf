@@ -18,7 +18,7 @@ sets:
     - "!/tools/doc-lint/tests/README.md"
     - "/tools/lint/*_test.sh"
     - "/tools/lint/testdata/**"
-  # The notes/ mirrors of test files, which hold what a test's comments link to: the test writer's.
+  # The notes/ mirrors of test files, which hold what a test's comments link to: written with it.
   test-notes:
     - "/notes/crates/*/tests/**"
     - "/notes/crates/wolf-macos/Tests/**"
@@ -26,7 +26,7 @@ sets:
     - "/notes/bazel/**/*_test.sh.md"
     - "/notes/tools/doc-lint/tests/**"
     - "/notes/tools/lint/*_test.sh.md"
-  # Where a test is wired into the target that runs it: the test writer's and the coder's both.
+  # Where a test is wired into the target that runs it: written with the test, and by `coder` too.
   wiring: ["BUILD.bazel"]
   # The technical writer's files. Not specs/, which only a task that names a spec may change.
   docs: ["README.md", "/build.md", "/notes/**"]
@@ -145,8 +145,8 @@ states:
     gate: implementation
     next: { zero: commit-implementation, non-zero: architect }
 
-  # Holds the test writer's files too, under the coder's message: a commit takes every dirty file,
-  # and one before the coder could follow no passing gate, as new tests fail until the code exists.
+  # Holds the new tests too, under `coder`'s message: a commit takes every dirty file, and one made
+  # before `coder` could follow no passing gate, as new tests fail until the code exists.
   commit-implementation:
     commit: all-dirty-files
     next: technical-writer
@@ -176,7 +176,7 @@ states:
       failed: architect
 
   # The notes pass: an approval's minor notes, each fixed by its owner, with no second review.
-  # Its `rejected` and `failed` go to the architect, so that work is planned and reviewed again.
+  # Its `rejected` and `failed` go to `architect`, so that work is planned and reviewed again.
   test-writer-notes:
     agent: test-writer
     next: { passed: coder-notes, rejected: architect, failed: architect }

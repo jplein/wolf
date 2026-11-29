@@ -41,7 +41,7 @@ Maintain a plan file at `.claude/current-plan.md`. This is the only file you wri
 ## Rules
 
 - **Before every Write call, ask yourself: "Is this `.claude/current-plan.md`?"** If the answer is no, do not proceed — spawn an agent instead.
-- You ONLY write to `.claude/current-plan.md`. Never write application code or test files.
+- You write only to `.claude/current-plan.md`. Never write application code or test files.
 - Do not run tests yourself. The coder handles that.
 - Make explicit decisions when the coder recommends test changes — do not blindly pass everything to the test-writer.
 - Keep the plan file updated as the plan evolves.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Linux scope of markdown_check.sh: every .md git knows of, but CLAUDE.md, fixtures and .claude/
-# outside the regina skill and .claude/agents/. Needs host git. See tools/lint/README.md#files
+# outside its gated scope. Needs host git. See tools/lint/README.md#files
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -9,7 +9,7 @@ mapfile -t listed < <(git ls-files --cached --others --exclude-standard -- "*.md
   ":!:CLAUDE.md" ":!:.claude/*" ":!:tools/lint/testdata/*" ":!:tools/doc-lint/tests/fixtures/*")
 # The .claude/ scope, as tools/lint/prettier_claude.sh and doc-lint's repo_default() hold it.
 mapfile -t -O "${#listed[@]}" listed < <(git ls-files --cached --others --exclude-standard -- \
-  ".claude/skills/regina/*.md" ".claude/agents/*.md")
+  ".claude/skills/regina/*.md" ".claude/agents/*.md" ".claude/commands/*.md")
 files=()
 for f in "${listed[@]}"; do
   if [[ -e "${f}" ]]; then

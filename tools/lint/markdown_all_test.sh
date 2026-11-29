@@ -99,6 +99,7 @@ fi
 LC_ALL=C sort "${out}" >"${got}"
 LC_ALL=C sort >"${want}" <<'EOF'
 .claude/agents/coder.md
+.claude/commands/orchestrate.md
 .claude/skills/regina/SKILL.md
 .claude/skills/regina/agents/coder.md
 .claude/skills/regina/new.md
