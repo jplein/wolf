@@ -45,8 +45,8 @@ Purpose: regina's five-agent flow less its `final` gate, plus a retrospective ag
 - Sets use gitignore semantics, where a directory a set matches takes every file under it, whatever a later `!` says. So a test directory with a README below its top is named by file, as `/crates/*/tests/**/*.rs` and `/crates/wolf-macos/Tests/**/*.swift`, which keeps every README under it in `docs`; a fixture under `crates/*/tests/` outside `testdata/` is the coder's.
 - `wiring` is the test writer's and the coder's: wiring a test is part of writing it, and the coder needs `BUILD.bazel` for `compile_data` and deps.
 - `specs/` cannot be a set, since a set cannot read the task body: the definitions allow a spec edit only when the task names the spec.
-- `documentation-only` runs `./gates.sh` before the technical writer, as the coder's route does, so a plan of documentation alone reaches review with both gates passed and no coder.
-- An approval with notes runs the `-notes` states from the first owner of a note, then the retrospective with no second review, so a note is fixed before the task lands.
+- `documentation-only` runs `./gates.sh` before the technical writer, so a plan of documentation alone reaches review with both gates passed and no coder.
+- An approval with notes runs the `-notes` states from the first owner of a note, then the retrospective with no second review, so a note is fixed before the task lands. A `changes-covered` check before each of the pass's gates skips it when no file is dirty and every committed path is judged, as when its owners had no note.
 
 #### `agents/`
 
