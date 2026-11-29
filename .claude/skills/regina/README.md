@@ -16,11 +16,11 @@ Purpose: starts and finishes a run with a tool fixed at its start, and removes m
 
 **Decisions**
 
-- The state root, `~/.local/state/wolf-regina/KEY`, is outside the run directory: Bazel's `TEST_TMPDIR` nests under it, and `short_tempdir` (`crates/wolf-core/tests/common/mod.rs`) refuses one over `SHORT_TEMP_ROOT_MAX`. So `start` refuses a canonical root over `state_max` bytes, and `regina.conf` names the canonical path, never the `state` link.
+- The state root, `~/.local/state/wolf-regina/KEY`, is outside the run directory: Bazel's `TEST_TMPDIR` nests under it, and `short_tempdir` (`crates/wolf-core/tests/common/mod.rs`) refuses one over `SHORT_TEMP_ROOT_MAX`. So `start` refuses a canonical root over `state_max` bytes.
 - `clean` compares physical paths, so a symlink under `.worktrees` cannot lead it outside.
-- Merged means an ancestor of local `main`, which a just-started branch is. A `git branch -d` refusal can mean `HEAD` is off `main` or a stale upstream.
+- Merged means an ancestor of local `main`, which a just-started branch is.
 - Untracked files count as changes; ignored ones such as `bazel-*` do not, or no built worktree would qualify.
-- Only a held `<state>/regina.lock` marks a live run, as the file outlives every command; a failing `status --open` skips.
+- Only a held `<state>/regina.lock` marks a live run, as the file outlives every command.
 - A worktree with a missing directory is skipped and stays registered: `git worktree prune` would also drop records `clean` never chose.
 - The run directory and state root stay for a later `start`; remove the state root after `chmod -R u+w`, as its Bazel output roots are read-only.
 
@@ -30,9 +30,8 @@ Purpose: the configuration `start` writes into the run directory.
 
 **Decisions**
 
-- `start` gives the remote its own `--state`, whose lock a `serve` session needs and a `run` on `mugatu` would otherwise hold. Every wolf run shares it, so one runs at a time.
 - `profile = host`: Podman refuses `seatbelt-default`, and under `light` 3 to 6 cage smokes die of `SIGBUS` on Podman's 64 MB `/dev/shm`, which `host` lifts from regina 7b72b1e, and starve on 2 CPUs and 4 GiB.
-- `timeout = 3600` covers session, push and image provisioning besides the gate, measured at about 2 minutes for the first image build and 3m51s for a cold Linux gate. Too tight costs a `retry`, too loose only a slower hang detection.
+- `timeout = 3600` covers session, push and image provisioning besides the gate, measured at about 2 minutes for the first image build and 3m51s for a cold Linux gate.
 - `ssh` gives the session and the push `ConnectTimeout=30`, ample for a local banner's second, and `ServerAliveInterval=30` with `ServerAliveCountMax=4`. A host sending no banner hung requests 20 minutes; against a silent listener ssh failed in 30.00 s, and without `ConnectTimeout` waited past 120 s. `sshd` answers ServerAlive whatever the gate prints, so a lost host fails in 2 minutes, a silent gate never; four misses ride out a blip.
 - Two documentation gates: macOS, with no Cargo and a Linux-only `markdown_all.sh`, runs Bazel on the task's warm output root. Linux's gawk checks every Markdown file git knows of, more than Bazel's filegroups and the macOS awk see, and no implementation gate follows a documentation-only round.
 - The comments never spell a placeholder, which `start`'s `sed` would replace.
@@ -45,8 +44,7 @@ Purpose: regina's five-agent flow less its `final` gate, plus a retrospective ag
 
 - Sets use gitignore semantics, where a directory a set matches takes every file under it, whatever a later `!` says. So a test directory with a README below its top is named by file, as `/crates/*/tests/**/*.rs` and `/crates/wolf-macos/Tests/**/*.swift`, which keeps every README under it in `docs`; a fixture under `crates/*/tests/` outside `testdata/` is the coder's.
 - `wiring` is the test writer's and the coder's: wiring a test is part of writing it, and the coder needs `BUILD.bazel` for `compile_data` and deps.
-- `CLAUDE.md` is in `protected`, which no agent writes. `specs/` cannot be a set, since a set cannot read the task body: the definitions allow a spec edit only when the task names the spec.
-- `test-notes`, the `notes/` mirrors of test files, is the test writer's, not the coder's: a test comment over the limit moves to its mirror. It stays in `docs` for the technical writer.
+- `specs/` cannot be a set, since a set cannot read the task body: the definitions allow a spec edit only when the task names the spec.
 - `documentation-only` runs `./gates.sh` before the technical writer, as the coder's route does, so a plan of documentation alone reaches review with both gates passed and no coder.
 - An approval with notes runs the `-notes` states from the first owner of a note, then the retrospective with no second review, so a note is fixed before the task lands.
 
@@ -60,7 +58,7 @@ Purpose: the six agent definitions the flow names.
 - Regina's protocol, copied verbatim at regina 7b72b1e from `res/definitions/<agent>.md` or, for the retrospective, `.claude/agents/retrospective.md`, is the opening paragraph, `## What Regina tells you`, `## Why you were invoked`, `## Results`, `## The plan`, `## The gates` and the first `## Rules` bullets, but for the sentences wolf changed, most on its flow's states. The rest is wolf's own. Re-copy the protocol at each regina upgrade, keeping wolf's sentences; the copy must pass this directory's gates.
 - A shared rule is copied into each definition, never linked: both harnesses send a definition verbatim as the system prompt, so a linked rule reaches only an agent that reads it. The table below is the exception, which `## The project` tells every agent to read.
 - [`regina_sections_check.sh`](../../../tools/lint/README.md#files) fails the gate when two copies of a section it lists differ.
-- The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here, since write sets go by path, and the test writer's under `/orchestrate`. Falsifier IDs exist only here, since the reviewer joins the plan and the coder's report by ID and by reading alone.
+- The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here, since write sets go by path, and the test writer's under `/orchestrate`.
 
 ## Who writes which document
 
