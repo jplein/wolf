@@ -567,9 +567,6 @@ fn toast_text(core: &WolfCore) -> Vec<String> {
 /// `memline.c` `findswapname` and `_core/defaults.lua`). Every toast line seen from the open
 /// to the end of a settle is collected, and checked before any key is typed: a key dismisses
 /// a toast in the input pump, which would hide the notice this test looks for.
-///
-/// FALSIFYING EDIT: delete `opt.shortmess:append("A")` from `runtime/nvim/init.lua`. RED: the
-/// toast carries `W325`.
 #[test]
 fn second_core_on_a_live_owners_file_shows_no_swap_notice() {
     let (_dir, cwd) = owned_cwd();
@@ -1020,9 +1017,6 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
 /// the cut `.swo`, which no later session offers; recovery of either searches the uncut
 /// name and finds nothing. The short file is the discriminating negative: a guard that
 /// turned swap off everywhere would pass the long half and fail here.
-///
-/// FALSIFYING EDIT: make init.lua's `swap_name_truncates` always return false. RED on the
-/// first sibling's `swapname`, and the swap dir then holds 254-byte entries.
 #[test]
 fn long_path_siblings_get_no_swap_while_short_paths_keep_theirs() {
     let (_dir, cwd) = owned_cwd();
@@ -1131,9 +1125,6 @@ fn long_path_siblings_get_no_swap_while_short_paths_keep_theirs() {
 /// Without the guard, `:saveas!` checks for a swap under the TARGET's name before writing,
 /// finds the source's own live swap there (both cut to one stem) and fails `E768: Swap file
 /// exists`, which the input pump only logs: the save silently never happens.
-///
-/// FALSIFYING EDIT: make init.lua's `swap_name_truncates` always return false. RED: the
-/// target still holds [`SIBLING_TEXT`] after the poll.
 #[test]
 fn save_as_force_between_long_path_siblings_overwrites() {
     let (_dir, cwd) = owned_cwd();
@@ -1175,9 +1166,6 @@ fn save_as_force_between_long_path_siblings_overwrites() {
 ///
 /// The precondition (no swap while long) is what makes this a test of the RESTORE: without
 /// the guard the buffer never lost its swap and the end state would hold trivially.
-///
-/// FALSIFYING EDIT: drop the re-enable branch of init.lua's long-path `BufFilePost` autocmd.
-/// RED: `'swapfile'` stays `0` and `swapname` empty after the rename.
 #[test]
 fn rename_from_long_to_short_path_restores_the_swap() {
     let (_dir, cwd) = owned_cwd();
@@ -1259,14 +1247,10 @@ fn rename_from_long_to_short_path_restores_the_swap() {
 /// [`rename_from_long_to_short_path_restores_the_swap`] is the positive half: with no stale
 /// swap the same rename does get its swap back.
 ///
-/// Premise, from Neovim's `findswapname` and not yet measured under `A`: with the guard
-/// removed the save is written and the buffer gets a `.swo`, so the `'swapfile'` and `.swo`
-/// assertions fail. Measured without `A`, the ATTENTION text ("Found a swap file by the name
-/// …") arrived as a `wmsg` toast and the save was never written; the write and prompt
-/// assertions stay as nets for that outcome.
-///
-/// FALSIFYING EDIT: drop `not _G.wolf_untitled_swap_exists(...)` from init.lua's
-/// `sync_long_path_swap`. RED, expected: the `'swapfile'` assertion.
+/// Premise, from Neovim's `findswapname`: an unguarded re-enable writes the save and gives the
+/// buffer a `.swo`, which the `'swapfile'` and `.swo` assertions catch. Measured without `A`,
+/// the ATTENTION text ("Found a swap file by the name …") arrives as a `wmsg` toast and the save
+/// is never written, which the write and prompt assertions catch.
 #[test]
 fn rename_onto_a_short_path_with_a_stale_swap_keeps_swap_off() {
     let (_dir, cwd) = owned_cwd();
@@ -1447,14 +1431,9 @@ fn rename_onto_a_short_path_with_a_stale_swap_keeps_swap_off() {
 /// with `'swapfile'` on again: the reload-time backstop must still leave the buffer
 /// swap-less.
 ///
-/// Premise, measured before this test was kept: after `:e F`, `:bdelete`, `:e F` with the
-/// `BufReadPost`/`BufNewFile` backstop removed, `&l:swapfile` is `1`. If Neovim stopped
-/// re-initializing options there, falsifier (ii) would no longer turn this test red.
-///
-/// FALSIFYING EDITS: (i) drop the long-path branch of init.lua's `SwapExists` autocmd and
-/// `opt.shortmess:append("A")` — RED, the stale swap is deleted; dropping the branch alone
-/// is expected to stay green, since `A` keeps `SwapExists` from firing. (ii) drop the
-/// backstop autocmd — RED, the reloaded buffer has a swap.
+/// Premise, measured: after `:e F`, `:bdelete`, `:e F`, Neovim re-initializes `&l:swapfile`
+/// to `1`, so the reload keeps no swap only because the `BufReadPost`/`BufNewFile` backstop
+/// turns it off again.
 #[test]
 fn stale_truncated_swap_survives_a_reload_after_bdelete() {
     let (_dir, cwd) = owned_cwd();
@@ -1578,13 +1557,10 @@ fn stale_truncated_swap_survives_a_reload_after_bdelete() {
 /// before it was named, so `BufNew` cannot catch it either, and no file is read, so neither
 /// can `BufReadPost`/`BufNewFile`. Only the direct call in `_G.wolf_name_untitled` covers it.
 ///
-/// Premise, for the falsifier to measure: without the guard Neovim opens the buffer's swap at
-/// the latest on its first change (`changed()` → `ml_open_file`), if the rename has not already
-/// opened it (module docs, case e). The edit typed below is therefore what puts the cut-name
-/// swap on disk when the guard is missing; `'swapfile'` staying `1` fails the test regardless.
-///
-/// FALSIFYING EDIT: drop the `sync_long_path_swap(buf)` call in init.lua's
-/// `_G.wolf_name_untitled`. RED: `'swapfile'` is `1`, and the swap dir holds the cut name.
+/// Premise: without the guard Neovim opens the buffer's swap at the latest on its first change
+/// (`changed()` → `ml_open_file`), if the rename has not already opened it (module docs, case
+/// e). The edit typed below is therefore what puts the cut-name swap on disk when the guard is
+/// missing; `'swapfile'` staying `1` fails the test regardless.
 #[test]
 fn startup_untitled_in_a_long_cwd_gets_no_swap() {
     let (_dir, root) = owned_cwd();

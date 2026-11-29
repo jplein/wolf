@@ -224,14 +224,14 @@ mod tests {
 
     /// Pins the Copy decision for EVERY `Option<Liveness>` input.
     ///
-    /// ## What it discriminates, and the edit that reddens it
+    /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: make the `Some(Liveness::NotResponding)` arm answer
-    /// `CopyPress::Copy`. That is precisely the revert that puts a second full
-    /// `rpc_timeout` budget of frozen GTK main loop on a core already known not to
-    /// answer — every Ctrl+Shift+C after the first stall re-freezes the window.
-    /// The `None` arm is the second one worth naming: a `Copy` there reaches for a
-    /// core the window's close handler has already taken out.
+    /// The `Some(Liveness::NotResponding)` row is the one that matters: a `Copy`
+    /// there puts a second full `rpc_timeout` budget of frozen GTK main loop on a
+    /// core already known not to answer, so every Ctrl+Shift+C after the first stall
+    /// re-freezes the window. The `None` arm is the second one worth naming: a
+    /// `Copy` there reaches for a core the window's close handler has already taken
+    /// out.
     ///
     /// The row-count assertion against [`NAMED_LIVENESS_INPUTS`] is what makes the
     /// table non-vacuous. A row that quietly went missing cannot hide behind the
@@ -349,12 +349,12 @@ mod tests {
 
     /// Pins the Paste decision for EVERY `Option<Liveness>` input.
     ///
-    /// ## What it discriminates, and the edit that reddens it
+    /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: make the `None` arm answer `PastePress::Read`. Nothing on
-    /// this path blocks, so the hazard is not a frozen main loop — it is that the
-    /// read is queued against a core the close handler has already taken out, and
-    /// its callback lands on a shell with nowhere to deliver the text. The
+    /// The `None` row: nothing on this path blocks, so the hazard of a `Read` there
+    /// is not a frozen main loop — it is that the read is queued against a core the
+    /// close handler has already taken out, and its callback lands on a shell with
+    /// nowhere to deliver the text. The
     /// `Dead` / `NotResponding` arms carry the same shape one step earlier: an
     /// opaque overlay is up, the user cannot see what they are pasting into, and
     /// the text would arrive in a RESTARTED Neovim minutes later.
@@ -462,9 +462,6 @@ mod tests {
     /// {reason}`, and giving Copy and Paste the same wedged-core sentence would
     /// make a Ctrl+Shift+V that did nothing read exactly like a Ctrl+Shift+C that
     /// did nothing.
-    ///
-    /// FALSIFYING EDIT: give `Some(Liveness::Dead)` and
-    /// `Some(Liveness::NotResponding)` the same string on either side.
     #[test]
     fn copy_and_paste_refusals_are_distinct_and_non_empty() {
         let probes = [
@@ -589,15 +586,13 @@ mod tests {
     ///
     /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: return `selection` unchanged. `Some("")` then leaks
-    /// through and the front-end writes an empty string to the system clipboard —
-    /// which is worse than it sounds, because it silently destroys whatever the
-    /// user had copied from another application in response to a Ctrl+Shift+C that
-    /// yanked nothing.
+    /// The `Some("")` row keeps the front-end from writing an empty string to the
+    /// system clipboard, which is worse than it sounds: it silently destroys
+    /// whatever the user had copied from another application in response to a
+    /// Ctrl+Shift+C that yanked nothing.
     ///
-    /// The complementary edit — return `None` unconditionally — is what the
-    /// pass-through rows exclude; without them a seam that wrote nothing ever
-    /// would satisfy this test forever.
+    /// The pass-through rows exclude a seam that answers `None` unconditionally;
+    /// without them a seam that wrote nothing ever would satisfy this test forever.
     ///
     /// The final assertion states the rule that is not visible in any row: a
     /// `None` answer means WRITE NOTHING, never CLEAR. No signature can carry
@@ -636,12 +631,11 @@ mod tests {
     ///
     /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: return `read` unchanged. `Some("")` then leaks through,
-    /// `WolfCore::paste` queues an `InputEvent::Paste` carrying nothing, and the
-    /// captive Neovim performs an `nvim_paste` of the empty string — an undo entry
-    /// in the user's buffer in exchange for no text. The complementary edit —
-    /// return `None` unconditionally — is excluded by the pass-through rows, the
-    /// same way it is for [`clipboard_write`].
+    /// The `Some("")` row keeps `WolfCore::paste` from queueing an
+    /// `InputEvent::Paste` carrying nothing, which the captive Neovim performs as an
+    /// `nvim_paste` of the empty string — an undo entry in the user's buffer in
+    /// exchange for no text. The pass-through rows exclude a seam that answers
+    /// `None` unconditionally, the same way they do for [`clipboard_write`].
     ///
     /// The two rules are asserted separately rather than through one shared
     /// function on purpose. They are the same table today, and they are two

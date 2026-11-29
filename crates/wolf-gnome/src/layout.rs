@@ -1767,14 +1767,8 @@ mod tests {
     /// It only threads the `(path, boundary)` identity through. Do not go looking
     /// for a `set_position` in the builder, and do not add one.
     ///
-    /// FALSIFYING EDIT: divide by `weights.len()` instead of by the sum.
-    ///
-    /// MEASURED: the first row to fire is the SINGLE-WEIGHT one — `case a lone
-    /// weight IS the whole slice: split_head_fraction([0.7]) = 0.7, want 1`. A lone
-    /// weight is its own total but only ever one child of one, so the two divisors
-    /// disagree there just as loudly as they do lower down the table; the
-    /// `[0.25, 0.75]` row (`0.125`) and the `[1, 1, 2]` row (`0.333…`) are equally
-    /// wrong under the edit and are simply reached later.
+    /// The single-weight row tells the sum from the count: a lone weight is its own
+    /// total but only ever one child of one.
     #[test]
     fn split_head_fraction_table() {
         let cases: [(&str, &[f64], f64); 8] = [
@@ -1829,12 +1823,8 @@ mod tests {
     /// that suffix keeps its internal proportions; see
     /// [`PaneTree::set_divider_fraction`]'s doc for why.
     ///
-    /// FALSIFYING EDIT: put all of `(1 - clamped) * S` into `weights[boundary + 1]`
-    /// (pair semantics).
-    ///
-    /// MEASURED: `dragging the FIRST divider of equal thirds to 0.5 must yield
-    /// [0.5, 0.25, 0.25], got [0.375, 0.375, 0.25]` — child 2 was never rescaled,
-    /// and the suffix's 1:1 proportion is gone.
+    /// Child 2 must be rescaled too, which is what tells suffix semantics from pair
+    /// semantics, where the whole remainder goes to `weights[boundary + 1]`.
     #[test]
     fn set_divider_fraction_reweights_head_against_the_suffix() {
         let mut tree = flat_row_of_three();
@@ -1890,13 +1880,9 @@ mod tests {
     /// suffix the divider spans is redistributed, and the prefix's weights are not
     /// even read.
     ///
-    /// FALSIFYING EDIT: make the mutator always operate on `boundary = 0`.
-    ///
-    /// MEASURED: the child-0 clause fires first — `child 0 sits BEFORE the dragged
-    /// boundary and must be untouched: was 0.3333333333333333, now 0.75` — so the
-    /// symptom is stated as the prefix moving rather than as the whole row reading
-    /// `[0.75, 0.125, 0.125]`. No divider between children 1 and 2 can reach child
-    /// 0 at all, which is why that clause is the one worth reading first.
+    /// The child-0 clause comes first, so a mutator that ignored the boundary reads
+    /// as the prefix moving. No divider between children 1 and 2 can reach child 0
+    /// at all, which is why that clause is the one worth reading first.
     #[test]
     fn set_divider_fraction_at_an_inner_boundary() {
         let mut tree = flat_row_of_three();
@@ -1930,13 +1916,6 @@ mod tests {
 
     /// The `path` really is walked: a drag on a NESTED split touches that split and
     /// nothing above it.
-    ///
-    /// FALSIFYING EDIT: make `frame_at_mut` ignore its `path` and return the root.
-    ///
-    /// MEASURED: `the OUTER row must be untouched by a drag inside its first child,
-    /// got [0.8, 0.19999999999999996]` — the drag landed on the root instead of the
-    /// nested column, which leaves the inner column at `[0.5, 0.5]` and every rect
-    /// below wrong.
     #[test]
     fn set_divider_fraction_walks_a_path() {
         // Vertical[Horizontal[P1, P3], P2]: a stacked pair in the left half, one full-height pane right.
@@ -1996,17 +1975,9 @@ mod tests {
     /// [`PaneTree::from_layout`] reject the whole tree at the next launch — silent
     /// layout loss rather than a visible bug — so it must never be written.
     ///
-    /// FALSIFYING EDITS, two, one per half.
-    ///
-    /// - Delete the `clamp`. MEASURED: `case 0.0 would collapse the head child to
-    ///   nothing: weight 0 is 0 … Weights were [0.0, 1.0].` — the
-    ///   strictly-positive clause, as expected.
-    /// - Delete the `is_finite` guard. MEASURED: `case NaN is REJECTED, never
-    ///   clamped: set_divider_fraction(.., NaN) returned true`, left `true` and
-    ///   right `false`. So the RETURN VALUE is what fires, one assertion earlier
-    ///   than the bit-identity clause below it — which is the better failure of the
-    ///   two to read, since it says the mutator accepted the fraction rather than
-    ///   only that the weights moved.
+    /// For NaN the RETURN VALUE is asserted before the bit-identity clause, which is
+    /// the better failure of the two to read, since it says the mutator accepted the
+    /// fraction rather than only that the weights moved.
     #[test]
     fn set_divider_fraction_clamps_and_rejects() {
         struct Case {
@@ -2103,14 +2074,9 @@ mod tests {
     /// `install_paned_position` treat `None` as "this paned no longer exists in the
     /// tree" rather than guessing.
     ///
-    /// FALSIFYING EDIT: remove the `boundary + 1 < weights.len()` guard from
-    /// `set_divider_fraction`.
-    ///
-    /// MEASURED: `case the LAST boundary of a two-child split has no child after it:
-    /// set_divider_fraction([], 1, 0.75) must report that it did NOT apply`. The
-    /// reader's `None` clause above it stays green — the edit is in the mutator
-    /// only — so what fires is the mutator claiming a divider the reader says does
-    /// not exist, which is precisely the disagreement this test exists to forbid.
+    /// The last-boundary row of a two-child split is where a mutator without its
+    /// `boundary + 1 < weights.len()` guard claims a divider the reader says does not
+    /// exist, which is precisely the disagreement this test exists to forbid.
     #[test]
     fn set_divider_fraction_is_a_noop_off_the_tree() {
         let cases: Vec<(&str, PaneTree, Vec<usize>, usize)> = vec![
@@ -2177,18 +2143,9 @@ mod tests {
     /// suffix are the same number and a reader that returned the raw weight would
     /// look correct.
     ///
-    /// FALSIFYING EDITS, two:
-    ///
-    /// - Make `divider_fraction` return `weights[boundary]` instead of the head's
-    ///   share of the suffix. Every boundary-1 row fails and every boundary-0 row
-    ///   stays green. MEASURED, on the first boundary-1 row the loop reaches:
-    ///   `set 0.1 at boundary 1, read back 0.06666666666666667` — the raw weight
-    ///   `0.1 * 2/3`, not the head's share of the two-thirds the divider spans.
-    /// - Make it ignore `boundary` whenever `path` is non-empty — answering about
-    ///   the whole nested split. Only the LAST case below fails: the other path
-    ///   case is at boundary 0, where the two agree, and the flat cases have an
-    ///   empty path. MEASURED: `the nested column's INNER divider read back as
-    ///   0.3333333333333333, not the 0.25 it was set to`.
+    /// The LAST case below is the only one with an inner boundary on a nested path,
+    /// so it is what catches a reader that ignores `boundary` whenever `path` is
+    /// non-empty.
     #[test]
     fn divider_fraction_round_trips_set_divider_fraction() {
         const FRACTIONS: [f64; 5] = [0.1, 0.25, 0.5, 0.75, 0.9];
@@ -2279,19 +2236,12 @@ mod tests {
     /// A divider drag emits a `notify::position` per motion event, so a real drag
     /// is tens of these, and a user resizes panes all session.
     ///
-    /// FALSIFYING EDIT: delete the `clamp`. The `1.0` row of the sequence then
-    /// hands the whole split to the head child and leaves the suffix at zero, and
-    /// the strictly-positive assertion fires naming the drag index. The `0.0` row
-    /// two drags later would do the same from the other side, and a drag whose
-    /// suffix sums to zero is also how the zero-tail fallback gets exercised.
+    /// The `1.0` and `0.0` rows are the clamped extremes, and a drag whose suffix
+    /// sums to zero is also how the zero-tail fallback gets exercised.
     ///
-    /// MEASURED: `after drag 2 (fraction 1 at boundary 0) weight 1 is 0. Weights
-    /// were [1.0, 0.0, 0.0].` — the third drag of the sequence, which is the first
-    /// one at a clamped extreme.
-    ///
-    /// NOTE for the red run: deleting the FINAL RENORMALIZATION does NOT falsify
-    /// this test, and it is not claimed to. This tree starts out summing to 1 and
-    /// the suffix arithmetic preserves that analytically, so twenty drags
+    /// This test does not pin the FINAL RENORMALIZATION, and it is not claimed to.
+    /// This tree starts out summing to 1 and the suffix arithmetic preserves that
+    /// analytically, so twenty drags
     /// accumulate a drift of order `1e-15` — seven orders of magnitude inside
     /// [`EPS`]. The renormalization is pinned instead by
     /// `set_divider_fraction_normalizes_a_denormalized_split`, from the one input
@@ -2355,14 +2305,6 @@ mod tests {
     /// was a no-op. What is preserved for an untouched child is its SHARE, not its
     /// raw weight — which is why the three-child case below asserts on a prefix
     /// weight the mutator never wrote.
-    ///
-    /// FALSIFYING EDIT: delete the final renormalization from
-    /// `set_divider_fraction`.
-    ///
-    /// MEASURED: `after one drag the split must sum to 1, got 4 from [1.0, 3.0]` —
-    /// the two-child case's SUM clause, so the three-child case is never reached
-    /// (its sum would stay at 4 too), and both divider fractions still read back
-    /// exactly as requested.
     #[test]
     fn set_divider_fraction_normalizes_a_denormalized_split() {
         // The sum a hand-edited saved state is standing in for. Any positive
@@ -2484,13 +2426,6 @@ mod tests {
     /// evaporates and the renormalization divides by the head alone: BOTH tail panes
     /// are stranded at zero width, and there is no divider left to drag them back
     /// because `pane_rects` gives each of them an empty rect to press.
-    ///
-    /// FALSIFYING EDIT: delete the zero-tail `equalize` branch.
-    ///
-    /// MEASURED: `weight 1 is 0 ([1.0, 0.0, 0.0]). A drag against an all-zero tail
-    /// must REVIVE it` — the strictly-positive clause fires first, so the fraction
-    /// clause (which would read `1.0` rather than the `0.5` requested) and the
-    /// zero-width rect clause are never reached.
     #[test]
     fn set_divider_fraction_revives_an_all_zero_tail() {
         let all_zero_tail = PaneLayout::Split {
@@ -2588,13 +2523,12 @@ mod tests {
     /// bit-identity assertion below would be measuring float arithmetic rather than
     /// "the drag did nothing".
     ///
-    /// FALSIFYING EDIT: return `false` when the run is zero. That is exactly the
-    /// change this test exists to make visible, and no other test in this module
-    /// fires on it. It is also a defensible change rather than a bug — `false`
-    /// would tell `install_paned_position` that its write-back did not land — but
-    /// `false` currently means "this divider does not exist" or "the fraction was
-    /// NaN", and the widget layer treats both as stop-and-do-nothing. Whoever makes
-    /// it should say what the caller then does differently.
+    /// No other test in this module sees a `false` on a zero run. That answer is
+    /// defensible rather than a bug — `false` would tell `install_paned_position`
+    /// that its write-back did not land — but `false` means "this divider does not
+    /// exist" or "the fraction was NaN", and the widget layer treats both as
+    /// stop-and-do-nothing. Whoever changes it should say what the caller then does
+    /// differently.
     #[test]
     fn set_divider_fraction_reports_true_on_a_zero_run() {
         let zero_run = PaneLayout::Split {
@@ -2619,8 +2553,8 @@ mod tests {
         assert!(
             tree.set_divider_fraction(&[], 2, 0.8),
             "boundary 2 of a four-child split names a real divider, so the call reports that it \
-             APPLIED — even though the run it would reweight is empty. A `false` here is the \
-             falsifying edit in this test's doc comment, not a regression to fix silently."
+             APPLIED — even though the run it would reweight is empty. A `false` here tells \
+             the widget layer the divider does not exist; change it only with its caller."
         );
 
         let after = weights_at(&tree, &[]);
@@ -2655,16 +2589,6 @@ mod tests {
     /// The non-equality assertions are what make the round trip mean something: an
     /// EQUAL vector round-trips through any implementation, including one that
     /// re-equalizes at both ends.
-    ///
-    /// FALSIFYING EDIT: call `equalize` on the split's weights before the
-    /// renormalization at the end of `set_divider_fraction`.
-    ///
-    /// MEASURED: `the drag must have taken effect before the round trip is worth
-    /// testing, got [0.3333…, 0.3333…, 0.3333…]` — the first clause, so the "more
-    /// than twice its neighbour" one would have fired next. The round trip ITSELF
-    /// stays green under that edit: both sides are then equalized and agree
-    /// perfectly, which is exactly why the round trip alone would not have been
-    /// enough.
     #[test]
     fn dragged_weights_survive_a_layout_round_trip() {
         let mut tree = flat_row_of_three();
@@ -2727,25 +2651,10 @@ mod tests {
     ///   bottom-right one, which is the smallest shape in which idealized and
     ///   dragged geometry give different answers at all.
     ///
-    /// FALSIFYING EDIT: in [`PaneTree::neighbor`] ONLY, replace the
-    /// `self.pane_rects(width, height)` call with an inline even-division rect
-    /// walk, leaving the public `pane_rects` correct.
-    ///
-    /// MEASURED: the only failing test in the whole 124-test suite is this one, and
-    /// it fires on half 2 — `after the drag the middle top column no longer
-    /// overlaps the bottom-LEFT pane at all, so the pane below it is the
-    /// bottom-RIGHT one`, left `Some(4)` (the bottom-LEFT pane), right `Some(5)`.
-    ///
-    /// The BROADER edit — making `pane_rects` itself ignore its weights — is not
-    /// the one to run, because it never reaches the assertion that discriminates.
-    /// MEASURED: half 1's rect preconditions fire first (`case P1 top-left, widened
-    /// by the drag: got Rect { x: 0.0, y: 0.0, w: 50.0, h: 20.0 }, want (x:0, y:0,
-    /// w:80, h:20)`), and several existing tests in this module go red alongside
-    /// it. That also corrects the standing description of half 1: what a drag
-    /// leaves invariant is its NEIGHBOUR RELATIONS — all eight stayed green under
-    /// the `neighbor`-only edit — and NOT its rect preconditions, which read the
-    /// weights by construction and move with them, which is why the broader edit
-    /// stops there.
+    /// Half 2 is the only check anywhere that [`PaneTree::neighbor`] reads the
+    /// weighted `pane_rects` rather than an even division. What half 1 pins is that
+    /// a drag leaves the NEIGHBOUR RELATIONS invariant, NOT its rect preconditions,
+    /// which read the weights by construction and move with them.
     #[test]
     fn neighbor_resolves_against_a_dragged_divider() {
         // --- Half 1: a 2x2 grid whose vertical divider is dragged far right -----

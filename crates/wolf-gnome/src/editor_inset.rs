@@ -336,41 +336,14 @@ mod tests {
     /// states its arithmetic inline and a reader checks a row against the RULE rather
     /// than against a neighbouring row.
     ///
-    /// FALSIFYING EDITS. Each names the edit, the row it fires on, and the verbatim
-    /// failure measured for it.
-    ///
-    /// - Delete the `max(0, …)` on `w`: row 3 yields `w = -30` instead of `0`
-    ///   (`10 - 2 * 20`, as that row's own inline arithmetic states). That row is the
-    ///   clamp's ONLY discriminator anywhere — see [`grid_size_for_pane_table`]'s
-    ///   non-claim, and do not delete it as redundant. MEASURED: `case: narrower than
-    ///   the chrome clamps w only — grid_rect(10, 682, 30, 20)`, left
-    ///   `(20.0, 50.0, -30.0, 612.0)`, right `(20.0, 50.0, 0.0, 612.0)`.
-    /// - Delete the `max(0, …)` on `h`: row 4 yields `h = -60` instead of `0`.
-    ///   MEASURED: `case: shorter than the chrome clamps h only — grid_rect(840, 10,
-    ///   30, 20)`, left `(20.0, 50.0, 800.0, -60.0)`, right
-    ///   `(20.0, 50.0, 800.0, 0.0)`.
-    /// - Swap `y = statusbar_h + padding` for `y = padding`: row 1 yields `y = 20`.
-    ///   This is what covers the origins; a `max(0, …)` added to `x`/`y` is
-    ///   unobservable, since no row drives either origin negative. MEASURED:
-    ///   `case: typical pane — grid_rect(840, 682, 30, 20)`, left
-    ///   `(20.0, 20.0, 800.0, 612.0)`, right `(20.0, 50.0, 800.0, 612.0)`.
-    /// - Subtract `padding` once instead of twice on `w`: row 1 yields `w = 820`.
-    ///   MEASURED: `case: typical pane`, left `(20.0, 50.0, 820.0, 612.0)`, right
-    ///   `(20.0, 50.0, 800.0, 612.0)`.
-    /// - Delete the non-finite guard: rows 8, 9 and 10 all move, and row 8 fires
-    ///   first. What it produces there is NOT a NaN field: `f64::max` discards a NaN
-    ///   operand, so a NaN `pane_w` yields a `w` of `0.0` and the row fails because
-    ///   the WHOLE-result collapse did not happen, not because a NaN propagated.
-    ///   (Rows 9 and 10 do carry non-finite fields — an infinite `y` and a NaN `x`
-    ///   respectively — but the loop never reaches them.) MEASURED: `case: a NaN pane
-    ///   width collapses the whole result — grid_rect(NaN, 682, 30, 20)`, left
-    ///   `(20.0, 50.0, 0.0, 612.0)`, right `(0.0, 0.0, 0.0, 0.0)`.
-    ///
-    /// The five measurements above quote a four-argument call, while a run prints
-    /// five arguments and the cap's `Debug`. The rows they name and the left/right
-    /// values they report are the ones below: all five drive
-    /// `ColumnCap::uncapped(CELL_W)`, whose whole point is that it changes none of
-    /// them.
+    /// - Row 3 is the only discriminator anywhere for the `max(0, …)` on `w` — see
+    ///   [`grid_size_for_pane_table`]'s non-claim, and do not delete it as redundant.
+    ///   Row 4 is the same for `h`.
+    /// - Row 1 covers the origins; a `max(0, …)` added to `x`/`y` is unobservable,
+    ///   since no row drives either origin negative.
+    /// - Rows 8 to 10 pin the non-finite guard. A NaN `pane_w` would not produce a
+    ///   NaN field without it: `f64::max` discards a NaN operand, so row 8 would get a
+    ///   `w` of `0.0` and fail because the WHOLE-result collapse did not happen.
     ///
     /// ## THE COLUMN CAP AND ITS CENTRING (rows 11-18)
     ///
@@ -384,50 +357,21 @@ mod tests {
     /// why. Row 13 is the only row that
     /// can see it, because it is the only one whose leftover is odd.
     ///
-    /// FALSIFYING EDITS for the cap. Each names the edit, the row it fires on, and
-    /// the verbatim failure measured for it.
-    ///
-    /// - Replace `inset_w.min(max * cell_w)` with `inset_w`: row 11 fires. MEASURED:
-    ///   `case: 11: a pane far wider than the cap is capped and centred`, left
-    ///   `(20.0, 52.0, 2460.0, 608.0)`, right `(890.0, 52.0, 720.0, 608.0)` — BOTH
-    ///   `x` and `w` move, because with no cap the centring leftover is zero and `x`
-    ///   falls back to the padding. Row 12, the uncapped twin of the same pane,
-    ///   carries no cap for the edit to reach; the fail-fast loop aborts at 11 before
-    ///   it runs, so the failure names the CAP rather than the pane arithmetic.
-    /// - Drop the `+ centre` from `x`: row 11's `x` becomes 20 instead of 890. This
-    ///   is the "click lands in the wrong cell" edit, and
-    ///   [`a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns`] is
-    ///   what proves the consequence rather than merely the number. MEASURED:
-    ///   `case: 11`, left `(20.0, 52.0, 720.0, 608.0)`, right
-    ///   `(890.0, 52.0, 720.0, 608.0)` — `w` stays 720 here and moves under the edit
-    ///   above, which is what tells the two apart from their output alone.
-    /// - Drop the `.floor()` on `centre`: row 13 fires. It is the ONLY discriminator
-    ///   for the floor anywhere — row 11's leftover is even, so the two agree there —
-    ///   so do not delete row 13 as a near-duplicate of row 11. MEASURED, and the
-    ///   measurement is what establishes that uniqueness rather than the arithmetic:
-    ///   the failure names row 13, not row 11, which passed under the same edit.
-    ///   `case: 13: an odd leftover floors the centring offset`, left
-    ///   `(890.5, 52.0, 720.0, 608.0)`, right `(890.0, 52.0, 720.0, 608.0)`.
-    /// - Drop the `cap.cell_w > 0.0` guard: row 16's `w` collapses to 0, because
-    ///   `min(2460, 90 * 0.0)` is 0. A zero-width grid hands Neovim a one-column
-    ///   window and reflows the buffer, which is the failure [`min_pane_size`]
-    ///   exists to prevent. MEASURED: `case: 16: a zero cell width discards the cap`,
-    ///   left `(1250.0, 52.0, 0.0, 608.0)`, right `(20.0, 52.0, 2460.0, 608.0)` — the
-    ///   `x` of 1250 is the visible symptom, the centring dutifully centring a
-    ///   zero-width grid in the middle of the pane.
-    /// - Drop the `max > 0` guard: row 17's `w` collapses to 0 the same way.
-    ///   MEASURED: `case: 17: a zero-column cap is discarded, never obeyed`, left
-    ///   `(1250.0, 52.0, 0.0, 608.0)`, right `(20.0, 52.0, 2460.0, 608.0)` — the same
-    ///   pair as row 16 on a different row, so rows 16 and 17 are what tell the two
-    ///   guards apart and neither row alone would.
-    /// - Drop `cap.cell_w` from the non-finite guard: row 18 yields
-    ///   `(20.0, 52.0, 2460.0, 608.0)` instead of the whole-result collapse. Note
-    ///   what it does NOT yield — a NaN field: `NaN > 0.0` is false, so the capping
-    ///   arm is skipped and the row fails because the collapse did not happen, the
-    ///   same shape as row 8. MEASURED, confirming that shape rather than predicting
-    ///   it: `case: 18: a NaN cap cell width collapses the whole result`, left
-    ///   `(20.0, 52.0, 2460.0, 608.0)`, right `(0.0, 0.0, 0.0, 0.0)`, with no NaN
-    ///   field anywhere in the result.
+    /// - Row 11 moves both `x` and `w` when the cap is gone, since the centring
+    ///   leftover is then zero, but only `x` when the `+ centre` term is, which is
+    ///   what tells the two apart from their output alone.
+    ///   [`a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns`] proves
+    ///   the consequence of a missing centre, a click that lands in the wrong cell.
+    /// - Row 13 is the ONLY discriminator for the `.floor()` on `centre` — row 11's
+    ///   leftover is even, so the two agree there — so do not delete it as a
+    ///   near-duplicate of row 11.
+    /// - Rows 16 and 17 pin the `cap.cell_w > 0.0` and `max > 0` guards, and only
+    ///   together tell them apart. Without either guard `w` collapses to 0, and a
+    ///   zero-width grid hands Neovim a one-column window and reflows the buffer,
+    ///   which is the failure [`min_pane_size`] exists to prevent.
+    /// - Row 18 pins `cap.cell_w` in the non-finite guard. `NaN > 0.0` is false, so
+    ///   without it the capping arm is skipped and the row fails because the collapse
+    ///   did not happen, the same shape as row 8, with no NaN field in the result.
     #[test]
     fn grid_rect_table() {
         let cases = [
@@ -711,25 +655,13 @@ mod tests {
     /// default one — would silently measure the cap in the wrong unit, and every
     /// capped grid would come out the wrong width with no other symptom.
     ///
-    /// FALSIFYING EDITS. Each names the edit and the row it fires on.
-    ///
-    /// - Invert the flag in [`column_cap`] (`if full_width { Some(MAX_GRID_COLS) }
-    ///   else { None }`): both flag rows fire and the `false` row goes first, so the
-    ///   failure reads "an ordinary window was handed NO cap" rather than the
-    ///   less-alarming inverse. MEASURED, which is what establishes that ordering:
-    ///   `case: an ordinary window takes the default cap — column_cap(false, 8)
-    ///   produced max_cols None, want Some(90)`, left `None`, right `Some(90)`.
-    /// - Return `ColumnCap::uncapped(cell_w)` unconditionally: the `false` row fires
-    ///   alone, and the `true` row stays green — which names the direction.
-    /// - Substitute any other cell width in the returned cap: both flag rows fire on
-    ///   the echo, at whichever `cell_w` the table reaches first.
-    /// - Replace `ColumnCap::apply`'s `cols.min(max)` with `max`: the `apply(40)`
-    ///   row answers 90 for a pane that only ever had 40 columns, which is the
-    ///   widening direction and the one that would put glyphs outside the rect.
-    /// - Replace it with `cols`: the `apply(200)` row answers 200 and the cap does
-    ///   nothing at all.
-    /// - Drop `apply`'s `max > 0` arm: the `Some(0)` row answers 0, and a
-    ///   zero-column grid reflows the whole buffer to one column.
+    /// - The `false` row comes first, so an inverted flag reads "an ordinary window
+    ///   was handed NO cap" rather than the less-alarming inverse, and the `true` row
+    ///   staying green under a cap never applied names the direction.
+    /// - The `apply(40)` row guards the widening direction, the one that would put
+    ///   glyphs outside the rect; the `apply(200)` row a cap that does nothing; and
+    ///   the `Some(0)` row a zero-column grid, which reflows the whole buffer to one
+    ///   column.
     #[test]
     fn column_cap_table() {
         let flag_cases = [
@@ -854,31 +786,15 @@ mod tests {
     /// The grid-size table: literal pixel sizes proving the grid handed to Neovim
     /// accounts for BOTH the statusbar strip and the four padding gutters.
     ///
-    /// ATTRIBUTION — each falsifying edit leaves a different pair of rows green, so a
-    /// failure names which subtraction went missing rather than merely reporting that
-    /// the arithmetic moved. Each names the edit, the row it fires on, and the
-    /// verbatim failure measured for it.
+    /// ATTRIBUTION — the rows are chosen so a failure names which subtraction went
+    /// missing rather than merely reporting that the arithmetic moved:
     ///
-    /// - Delete the padding subtraction entirely: A gives (105, 40) — 840/8 and
-    ///   floor(648/16) — while C and D still pass, so the failure names the PADDING.
-    ///   MEASURED: `case: A: the chrome costs whole cells in both axes —
-    ///   grid_size_for_pane(840, 680, 32, 20, 16, ColumnCap { max_cols: None,
-    ///   cell_w: 8.0 })`, left `(105, 40)`, right `(100, 38)`.
-    /// - Delete the strip subtraction: A gives (100, 40) — floor(640/16) — while B
-    ///   and D still pass, so the failure names the STRIP. MEASURED: `case: A`, left
-    ///   `(100, 40)`, right `(100, 38)`.
-    /// - Subtract `padding` once instead of twice: A gives (102, 39) and B gives
-    ///   (102, 41); C and D still pass. MEASURED: `case: A`, left `(102, 39)`, right
-    ///   `(100, 38)`. The loop is fail-fast, so B's `(102, 41)` is derived rather
-    ///   than observed — A aborts the run before B is reached.
-    /// - Round instead of floor when converting the rect's `f64` dimensions to `i32`:
-    ///   H gives (100, 38) instead of (100, 37). It is the ONLY row that can catch
-    ///   that edit — see non-claim 2 — and its column axis stays green, so the
-    ///   failure names the axis the fractional input reached. MEASURED: `case: H: a
-    ///   fractional strip height is floored, never rounded — grid_size_for_pane(840,
-    ///   680, 32.5, 20, 16, ColumnCap { max_cols: None, cell_w: 8.0 })`, left
-    ///   `(100, 38)`, right `(100, 37)` — and the column axis is 100 on both sides,
-    ///   as claimed.
+    /// - A missing padding subtraction moves A while C and D still pass.
+    /// - A missing strip subtraction moves A while B and D still pass.
+    /// - A padding subtracted once moves A and B while C and D still pass.
+    /// - Row H is the ONLY row that tells rounding from flooring in the rect's `f64`
+    ///   to `i32` conversion — see non-claim 2 — and only its row axis can move, so a
+    ///   failure names the axis the fractional input reached.
     /// - Row D is the ANCHOR: it is `geometry.rs`'s own first row with no chrome at
     ///   all, so if D ever fails the division changed and this module did not.
     ///
@@ -1152,27 +1068,11 @@ mod tests {
     /// for the defect's whole life; it is cross-referenced here rather than
     /// restated.
     ///
-    /// FALSIFYING EDIT: in [`grid_rect`], cap the width at
-    /// `f64::from(max - 1) * cap.cell_w`. The rect comes out one column narrower
-    /// than the count [`grid_size_for_pane`] reports. MEASURED: `case: a capped pane
-    /// at an integral cell, where the cap binds — grid_size_for_pane asked Neovim
-    /// for 90 columns, which need 720 px at a cell width of 8, but grid_rect
-    /// produced a rectangle only 712 px wide`.
-    ///
-    /// Measured in the same session, under the same edit:
-    /// **[`grid_size_for_pane_table`] stayed GREEN**, run alone (`test result: ok.
-    /// 1 passed`), which is the half of the claim that matters — the count table
-    /// agrees with itself, still answering 90, while the rect has drifted out from
-    /// under it, and that drift is the whole reason this test exists.
-    /// [`grid_rect_table`] does go red on its own literals under that edit, so the
-    /// two per-function tables are not symmetric here; only the count table is blind
-    /// to it. MEASURED: `case: 11: a pane far wider than the cap is capped and
-    /// centred — grid_rect(2500, 680, 32, 20, ColumnCap { max_cols: Some(90),
-    /// cell_w: 8.0 }) as (x, y, w, h)`, left `(894.0, 52.0, 712.0, 608.0)`,
-    /// right `(890.0, 52.0, 720.0, 608.0)`. The two fields move by different amounts,
-    /// which is not obvious from the edit: `w` drops one whole cell (720 → 712) while
-    /// `x` moves RIGHT by half of one (890 → 894), because a narrower capped width
-    /// leaves more leftover to centre.
+    /// A rect one column narrower than the count [`grid_size_for_pane`] reports
+    /// leaves [`grid_size_for_pane_table`] GREEN, still answering 90 while the rect
+    /// drifts out from under it, and that drift is the whole reason this test
+    /// exists. [`grid_rect_table`] pins the rect on its own literals, so only the
+    /// count table is blind to it.
     #[test]
     fn grid_rect_is_wide_enough_for_its_own_grid_size_for_pane() {
         let cases = [
@@ -1321,37 +1221,24 @@ mod tests {
     /// [`cell_at_over_grid_local_never_exceeds_grid_size_for_pane`] proves can never
     /// escape the grid.
     ///
-    /// FALSIFYING EDITS. Each names the edit, the row it fires on, and the verbatim
-    /// failure measured for it.
-    ///
-    /// - Return the pair in the other order, `(y - rect.y, x - rect.x)` — the mistake
+    /// - Rows 2 to 4 catch the pair returned in the other order, the mistake
     ///   `cell_at`'s `(row, col)` return order invites, since this function's is
-    ///   `(x, y)`. Rows 2, 3 and 4 move; row 1 stays GREEN, which is why the origin
-    ///   row alone is not enough. MEASURED, firing on row 2 and so leaving row 1
-    ///   green exactly as claimed: `case: one cell in from the origin — grid_local(28,
-    ///   68, GridRect { x: 20.0, y: 52.0, w: 800.0, h: 608.0 }) = (16.0, 8.0), want
-    ///   (8.0, 16.0)`.
-    /// - Cross the two subtractions instead, `(x - rect.y, y - rect.x)`: every row
-    ///   including row 1 moves. MEASURED, firing on row 1: `case: the grid origin maps
-    ///   to (0, 0) — grid_local(20, 52, …) = (-32.0, 32.0), want (0.0, 0.0)`.
-    /// - Collapse a non-finite coordinate to `0.0` here: rows 5, 6 and 7 all move, and
-    ///   the loop reports row 5 first. That collapse would undo `cell_at`'s
-    ///   drag-past-the-edge rule, which distinguishes a NaN (no direction, treated as
-    ///   the origin) from an infinity (a direction, clamped to the far edge) — see
-    ///   `geometry::cell_at_table`, which this table must not contradict. MEASURED:
-    ///   `case: a NaN x stays NaN — grid_local(NaN, 52, …) = (0.0, 0.0), want
-    ///   (NaN, 0.0)`.
+    ///   `(x, y)`. Row 1 cannot, which is why the origin row alone is not enough.
+    /// - Rows 5 to 7 keep a non-finite coordinate non-finite. Collapsing it to `0.0`
+    ///   here would undo `cell_at`'s drag-past-the-edge rule, which distinguishes a
+    ///   NaN (no direction, treated as the origin) from an infinity (a direction,
+    ///   clamped to the far edge) — see `geometry::cell_at_table`, which this table
+    ///   must not contradict.
     ///
     /// NON-CLAIM, stated because it is the discriminator a reader most expects this
     /// table to carry: **forgetting the strip in [`grid_rect`] — `y = padding`
     /// instead of `statusbar_h + padding` — cannot redden this test, and structurally
     /// cannot.** The rect above is a LITERAL, on purpose, so no edit to `grid_rect`
     /// reaches this table's inputs at all; that is the same property the paragraph
-    /// above claims as a feature, and it cuts both ways. The edit is caught by
-    /// [`grid_rect_table`]'s third falsifying edit, where row 1's `y` moves from 50 to
-    /// 20. Do not "fix" this by building the rect from a `grid_rect` call: that would
-    /// let a bug in `grid_rect` move these inputs underneath the table and leave every
-    /// row here green.
+    /// above claims as a feature, and it cuts both ways. [`grid_rect_table`]'s row 1
+    /// pins the strip in `y`. Do not "fix" this by building the rect from a
+    /// `grid_rect` call: that would let a bug in `grid_rect` move these inputs
+    /// underneath the table and leave every row here green.
     ///
     /// ## The second rect: a CAPPED, CENTRED grid
     ///
@@ -1366,21 +1253,9 @@ mod tests {
     /// constant instead of the rectangle passes all seven rows above and every
     /// pointer smoke — and then puts every click in a capped pane 870 px to the
     /// left, which is a hundred columns. The capped origin row fires on it, reading
-    /// 870 where 0 is expected.
-    ///
-    /// FALSIFYING EDIT for those rows: subtract `EDITOR_PADDING_PX` instead of
-    /// `rect.x`. MEASURED: `case: the capped grid's origin maps to (0, 0) —
-    /// grid_local(890, 52, GridRect { x: 890.0, y: 52.0, w: 720.0, h: 608.0 }) =
-    /// (870.0, 0.0), want (0.0, 0.0)`. **All seven uncapped rows stayed GREEN**, and
-    /// that is measured rather than reasoned: the failure is reported from the
-    /// CAPPED loop's assertion site, so the first loop ran to completion before it
-    /// was reached. The capped rows are therefore not decoration — they are the only
-    /// thing in the file that catches an implementation reading the constant.
-    ///
-    /// FALSIFYING EDIT, additionally: return `(x, y - rect.y)`. Every row in both
-    /// loops moves, and the first loop's row 1 fires first. MEASURED: `case: the
-    /// grid origin maps to (0, 0) — grid_local(20, 52, GridRect { x: 20.0, y: 52.0,
-    /// w: 800.0, h: 608.0 }) = (20.0, 0.0), want (0.0, 0.0)`.
+    /// 870 where 0 is expected. The capped rows are therefore not decoration — they
+    /// are the only thing in the file that catches an implementation reading the
+    /// constant.
     #[test]
     fn grid_local_table() {
         let rect = GridRect {
@@ -1550,25 +1425,20 @@ mod tests {
     /// leaves this test green. The call site is covered by the pointer smokes, whose
     /// derived pane origin moves by exactly the chrome.
     ///
-    /// FALSIFYING EDIT: none is aimed at this test in particular, and none is invented
-    /// for it. It is a property over the pair — any edit that lets a cell escape the
-    /// grid fires it, and no single-line edit to either seam is known to. The edit a
-    /// reader most expects it to catch, removing the `max(0, …)` clamps from
-    /// [`grid_rect`], leaves it GREEN: the negative dimension reaches
-    /// `geometry::grid_size_for`, which collapses to (1, 1) exactly as a clamped zero
-    /// does. That is recorded here rather than dressed up as coverage.
+    /// It is a property over the pair: any change that lets a cell escape the grid
+    /// fails it. Removing the `max(0, …)` clamps from [`grid_rect`] leaves it GREEN:
+    /// the negative dimension reaches `geometry::grid_size_for`, which collapses to
+    /// (1, 1) exactly as a clamped zero does. That is recorded here rather than
+    /// dressed up as coverage.
     ///
     /// **The same is true of the CENTRING, including in the capped row below.**
     /// Deleting the `+ centre` term from [`grid_rect`]'s `x` leaves this test green,
-    /// and that is MEASURED rather than reasoned: the edit was applied and the run
-    /// reported `test cell_at_over_grid_local_never_exceeds_grid_size_for_pane ...
-    /// ok`. The reason it cannot see the edit is that every probe here is on a pane
-    /// edge, in a gutter, or far outside the pane, so it clamps to an edge cell with
-    /// the origin at 890 and with it at 20 alike. What that edit breaks is which
-    /// cell an ordinary click INSIDE the grid names, and
-    /// [`a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns`] is
-    /// measured red under the very same edit, so it is what covers it. The capped
-    /// row here adds the escape property under a cap, not the centring.
+    /// because every probe here is on a pane edge, in a gutter, or far outside the
+    /// pane, so it clamps to an edge cell with the origin at 890 and with it at 20
+    /// alike. What that breaks is which cell an ordinary click INSIDE the grid names,
+    /// and [`a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns`] is
+    /// what covers it. The capped row here adds the escape property under a cap, not
+    /// the centring.
     #[test]
     fn cell_at_over_grid_local_never_exceeds_grid_size_for_pane() {
         let cases = [
@@ -1710,17 +1580,9 @@ mod tests {
     /// back one column wide, `cell_at` would clamp every probe to column 0 and the
     /// first row would pass while proving nothing.
     ///
-    /// FALSIFYING EDIT: delete the `+ centre` term from [`grid_rect`]'s `x`. The
-    /// probe at 894 — four pixels inside the real grid's left edge — translates to
-    /// 874 instead of 4, `floor(874 / 8)` is 109, `cell_at` clamps that to the last
-    /// column, and the col-0 row fires reporting 89. The two right-hand probes stay
-    /// green under it, which is what names the direction. MEASURED, arithmetic and
-    /// all: `probe "just inside the grid's left edge" at pane-local x = 894 named
-    /// column 89, want 0`, left `89`, right `0`, against
-    /// `GridRect { x: 20.0, y: 52.0, w: 720.0, h: 608.0 }`. The `(cols, rows)`
-    /// precondition passed first in that run, so the grid really was 90 columns wide
-    /// and the clamp is what produced 89 — the row is not passing for the
-    /// "one-column grid" reason the precondition exists to rule out.
+    /// Without the centring, the probe at 894 — four pixels inside the real grid's
+    /// left edge — would translate to 874, which `cell_at` clamps to the last column,
+    /// while the right-hand probes stay green; that is what names the direction.
     #[test]
     fn a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns() {
         let cap = ColumnCap {
@@ -1804,24 +1666,13 @@ mod tests {
     /// every degenerate input, so without it a rect of zero extent — which is what a
     /// floor that forgot the strip produces — would satisfy the size assertion.
     ///
-    /// FALSIFYING EDIT: drop the `statusbar_h` term from [`min_pane_size`]. Row 1's
-    /// height becomes `16 + 40 = 56`, and the row's EQUALITY assertion fires on that
-    /// literal before either property assertion is reached — the `h >= cell_h` and
-    /// `> 0.0` checks behind it are what would catch the same edit in a table whose
-    /// literals had been updated to match it. MEASURED: `case: an integer cell with a
-    /// strip and padding — min_pane_size(8, 16, 32, 20) = (48.0, 56.0), want
-    /// (48.0, 88.0)`.
-    ///
-    /// FALSIFYING EDIT: use `floor` or a bare cast instead of `ceil` on the cell.
-    /// Row 2's non-integer cell then yields `(49, 91)` and its equality assertion
-    /// fires first, on the literal. The property assertions behind it are what make
-    /// that literal more than a transcription: `grid_rect(49, 91, 32, 20)` is
-    /// 9 x 19, too small for the 9.37 x 19.51 cell it is supposed to hold, while
-    /// `grid_size_for_pane` still answers (1, 1) from `grid_size_for`'s own clamp —
-    /// so a table whose literals were updated to match the broken floor would still
-    /// go red on `rect.w >= cell_w`. MEASURED: `case: a non-integer cell is ceiled
-    /// before the chrome is added — min_pane_size(9.37, 19.51, 32, 20) = (49.0, 91.0),
-    /// want (50.0, 92.0)`.
+    /// Each row's EQUALITY assertion fires first, on its literal. The property
+    /// assertions behind it are what make that literal more than a transcription: a
+    /// table whose literals were updated to match a floor that forgot the strip, or
+    /// that floored the cell rather than ceiling it, still fails on `h >= cell_h`,
+    /// `> 0.0` or `rect.w >= cell_w`. For row 2's 9.37 x 19.51 cell, a floored
+    /// `(49, 91)` gives a 9 x 19 rect while `grid_size_for_pane` still answers (1, 1)
+    /// from `grid_size_for`'s own clamp.
     #[test]
     fn min_pane_size_leaves_exactly_one_cell() {
         let cases = [

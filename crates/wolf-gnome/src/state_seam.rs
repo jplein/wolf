@@ -1290,11 +1290,10 @@ mod tests {
     /// `AdwTabView`'s own controller. Nothing has measured which one wins. The drag
     /// route alone is what makes this reconciliation load-bearing.
     ///
-    /// FALSIFYING EDIT — strip the positions and return the pairs' tabs in the
-    /// order they were given. That is insertion order restored, which is the bug this
-    /// seam exists to close rather than a hypothetical one; only the rows whose given
-    /// order DIFFERS from their expected order can see it, which is what the first
-    /// non-vacuity guard below keeps true.
+    /// Insertion order is the bug this seam exists to close rather than a
+    /// hypothetical one, and only the rows whose given order DIFFERS from their
+    /// expected order can see it, which is what the first non-vacuity guard below
+    /// keeps true.
     ///
     /// # What the TIE row does and does not discriminate
     ///

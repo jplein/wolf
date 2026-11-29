@@ -1,0 +1,13 @@
+load("@rules_rust//rust:defs.bzl", "rust_test")
+load("//crates/wolf-test-support:defs.bzl", "wolf_nvim_test")
+
+wolf_nvim_test(name = "live")
+
+wolf_nvim_test(
+    name = "wide",
+    data = ["//bazel/rg:rg_tree"],
+)
+
+wolf_nvim_test(name = "headless")
+
+wolf_nvim_test(name = "gone")

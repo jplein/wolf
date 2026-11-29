@@ -637,10 +637,9 @@ mod tests {
     ///    `open_preview`; the other seven inputs refuse and issue nothing.
     /// 2. LIVENESS IS READ FIRST. A dead or wedged core refuses with the SAME reason
     ///    whether or not the Markdown gate is open, which is only true if the gate is
-    ///    never consulted on those arms. Falsifier: test `markdown_active` before the
-    ///    liveness match. The two refusal reasons for a dead core then differ, and a
-    ///    user whose Neovim has crashed is told their buffer is not Markdown — about
-    ///    a snapshot that stopped advancing when the editor did.
+    ///    never consulted on those arms. Otherwise a user whose Neovim has crashed
+    ///    is told their buffer is not Markdown — about a snapshot that stopped
+    ///    advancing when the editor did.
     #[test]
     fn preview_press_table() {
         assert_eq!(
@@ -730,9 +729,6 @@ mod tests {
     /// `preview_active` here: `wolf_edit_source` reads `b:wolf_preview_source` off
     /// the current buffer and returns 0 unless it is a preview scratch, so an Edit
     /// from an ordinary buffer spends a blocking RPC to be told nothing happened.
-    ///
-    /// Falsifier: test `preview_active` before the liveness match, exactly as on the
-    /// preview side.
     #[test]
     fn edit_press_table() {
         // --- 1: the decision itself ------------------------------------------
@@ -796,7 +792,7 @@ mod tests {
     /// `Some(Liveness::Alive)` ALONE, over the whole `Option<Liveness>` domain. Stated
     /// as an exact SET as well as per input — [`may_render_is_alive_only`]'s shape —
     /// because "Alive follows" on its own is satisfied by a seam that follows for
-    /// everything, which is exactly the regression the falsifier below produces.
+    /// everything, the wedged core of the last paragraph below included.
     ///
     /// This seam takes ONE argument, and that is the decision the module docs record:
     /// whether the linked file is Markdown belongs to core's own `preview_file` gate,
@@ -806,11 +802,10 @@ mod tests {
     /// whose ORDER against the liveness read could be got wrong — which is why this
     /// test has no counterpart to [`preview_press_table`]'s property 2.
     ///
-    /// Falsifier: add `Some(Liveness::NotResponding) => PreviewFilePress::Follow`.
-    /// Every link click in every preview then spends a blocking RPC against a Neovim
-    /// known not to answer, freezing the GTK main loop for another full `rpc_timeout`
-    /// budget — and unlike a chord, a click is something a reader does while simply
-    /// reading.
+    /// A wedged core must not follow: every link click in every preview would then
+    /// spend a blocking RPC against a Neovim known not to answer, freezing the GTK
+    /// main loop for another full `rpc_timeout` budget — and unlike a chord, a click
+    /// is something a reader does while simply reading.
     #[test]
     fn preview_file_press_is_alive_only() {
         let following: Vec<Option<Liveness>> = ALL_LIVENESS_INPUTS
@@ -974,11 +969,10 @@ mod tests {
     /// the one the launcher actually consults. Deleting that row would turn its absence
     /// back into something a reader could mistake for an oversight.
     ///
-    /// Falsifier: return `Some(raw)` unconditionally. The empty and all-whitespace rows
-    /// redden, and the behaviour they describe is asking the desktop to open the empty
-    /// URI on each of core's three error paths — an RPC failure, a non-Markdown buffer
-    /// and a failure to bind the loopback socket — every one of which it has already
-    /// logged.
+    /// The empty and all-whitespace rows keep the launcher from asking the desktop to
+    /// open the empty URI on each of core's three error paths — an RPC failure, a
+    /// non-Markdown buffer and a failure to bind the loopback socket — every one of
+    /// which it has already logged.
     #[test]
     fn browser_url_table() {
         let cases = [
@@ -1083,9 +1077,6 @@ mod tests {
     /// [`preview_file_press`]'s `Alive` arm is asserted to FOLLOW rather than skipped
     /// silently, so "this seam contributes three reasons and not four" is measured
     /// rather than assumed — it is the one seam here with no second gate.
-    ///
-    /// Falsifier: give `Some(Liveness::Dead)` and `Some(Liveness::NotResponding)` the
-    /// same string on any one seam, or give two seams' `None` arms the same string.
     #[test]
     fn refusal_reasons_are_distinct_and_mid_sentence() {
         let probes = [
@@ -1269,8 +1260,7 @@ mod tests {
     /// 1 to 5 are ALL satisfied by a gate that compares `source_bufnr` alone, which
     /// would stop reloading on every edit of the file being previewed — the single
     /// most common thing a live preview has to do.
-    ///
-    /// Falsifier: compare `source_tick` alone. Row 4 goes red and nothing else does.
+    /// Row 4 is the only row a gate comparing `source_tick` alone gets wrong.
     #[test]
     fn needs_reload_table() {
         let cases = [
@@ -1612,11 +1602,10 @@ mod tests {
     /// what makes a new `wolf_core::Liveness` variant an `E0004` here rather than a
     /// silently missing row.
     ///
-    /// Falsifier: let `Some(Liveness::NotResponding)` through. `render_preview` is a
-    /// blocking RPC issued from the render path, so every wake against a wedged
-    /// Neovim then freezes the main loop for another full timeout budget — and the
-    /// render path fires far more often than any chord does, which is what makes
-    /// this the worst place in the crate to leak that gate.
+    /// `render_preview` is a blocking RPC issued from the render path, so a wedged
+    /// Neovim let through would freeze the main loop for another full timeout budget
+    /// on every wake — and the render path fires far more often than any chord does,
+    /// which is what makes this the worst place in the crate to leak that gate.
     #[test]
     fn may_render_is_alive_only() {
         let accepting: Vec<Option<Liveness>> = ALL_LIVENESS_INPUTS
@@ -1708,10 +1697,9 @@ mod tests {
     /// contract with `runtime/nvim/init.lua`, which names the preview scratch buffer
     /// the same way, and with the cage smoke that reads it back through OCR.
     ///
-    /// Falsifier: use the whole `source_path` where the basename is called for. Row
-    /// 1's filename becomes `"Preview: /proj/notes/design.md"`, which is what the
-    /// second line already says — so the statusbar shows the path twice and the
-    /// filename line, clipped to its own pane, shows the least useful end of it.
+    /// Row 1's filename is the basename: the whole `source_path` is what the second
+    /// line already says, so the statusbar would show the path twice and the
+    /// filename line, clipped to its own pane, the least useful end of it.
     #[test]
     fn preview_status_table() {
         assert_eq!(
@@ -1841,8 +1829,6 @@ mod tests {
     /// relativized value is a path relative to a working directory the saved state
     /// has no record of: the next launch reopens it against whatever cwd it happens to
     /// have, or fails to reopen it at all.
-    ///
-    /// Falsifier: build the returned `PaneStatus` with `abs_path: display_path`.
     #[test]
     fn preview_status_carries_the_raw_path_for_persistence() {
         assert_ne!(

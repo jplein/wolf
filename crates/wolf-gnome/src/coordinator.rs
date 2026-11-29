@@ -1214,15 +1214,12 @@ mod tests {
     /// dropped from it — and it makes [`Coordinator::raise`] present the wrong
     /// window for a palette row the user picked by its directory.
     ///
-    /// FALSIFYING EDIT: delete the `while live.contains(&id)` loop, leaving
-    /// `next_free_id` returning `next` verbatim. PREDICTED: the four rows whose
-    /// `want` differs from their `next` redden, the first being "an id a live
-    /// window still holds is skipped", which reports `0` where `1` was wanted.
-    /// PREDICTED ISOLATED: yes — [`next_free_id`] has exactly one caller
-    /// ([`Coordinator::mint_id`]), no other test in the workspace calls either, and
-    /// no test opens enough windows for `mint_id` to collide.
+    /// The rows whose `want` differs from their `next` pin the skip over live ids,
+    /// and nothing else does: no other test calls [`next_free_id`] or
+    /// [`Coordinator::mint_id`], and none opens enough windows for `mint_id` to
+    /// collide.
     ///
-    /// The three rows whose `want` EQUALS their `next` are the opposite guard: an
+    /// The rows whose `want` EQUALS their `next` are the opposite guard: an
     /// implementation that incremented unconditionally would pass every other row
     /// here while making the id sequence a function of how often a window was
     /// opened rather than of which ids are free.

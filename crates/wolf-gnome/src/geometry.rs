@@ -778,34 +778,16 @@ mod tests {
     /// numbers here on purpose (see [`SPAN`] and [`TRAVEL`]), so a row cannot pass
     /// by scaling with the wrong one.
     ///
-    /// FALSIFYING EDITS.
-    ///
-    /// - Scale by `max` instead of `span` — the defect this signature exists to fix.
-    ///   Every row whose fraction is neither 0 nor clamped moves: the loop reports
-    ///   "half the SPAN" first, at 500 instead of 532, and the two band-edge rows
-    ///   (0.93 -> 930 rather than 990, 0.95 -> 950 rather than the clamp) go with it.
-    ///   MEASURED: `case: half the SPAN, not half the travel (min 0, max 1000, span
-    ///   1064, fraction 0.5)`, left `500`, right `532`.
-    /// - Change the clamp's lower bound from `min` back to `0`. The `0.0 clamps UP`
-    ///   row gives 0 instead of 100. MEASURED against the PRE-`span` signature, whose
-    ///   message had no `span` field: `case: 0.0 clamps UP to the paned's own minimum
-    ///   position (min 100, max 1000, fraction 0)`, left `0` and right `100`. The
-    ///   outcome is unchanged by the new argument; only the quoted text is stale.
-    /// - Drop the `.min(max)` cap on that lower bound. MEASURED, likewise
-    ///   pre-`span`: not an assertion failure but a PANIC, from inside the standard
-    ///   library — `core/src/num/f64.rs:1503:9: min > max, or either was NaN.
-    ///   min = 900.0, max = 500.0` — which is the whole reason the cap is there.
-    /// - Drop the `span <= 0` collapse: the two `span == 0` rows give 100, because
-    ///   `round(0 * f)` is 0 and the clamp lifts it to the minimum. Those rows carry
-    ///   a NON-ZERO `min` for exactly that reason, and the measured value is that
-    ///   minimum rather than a zero, which is what proves the point. MEASURED:
-    ///   `case: span == 0 with a real travel and a real minimum -> 0 (min 100, max
-    ///   1000, span 0, fraction 0.5)`, left `100`, right `0`.
-    ///
-    /// A further one, aimed at the rounding rows rather than at either clamp:
-    /// replacing `.round()` with `.floor()` fires this table too (MEASURED
-    /// pre-`span`), so `divider_position_and_span_fraction_round_trip` is not the
-    /// only guard on the rounding.
+    /// - The rows whose fraction is neither 0 nor clamped tell `span` from `max`, the
+    ///   defect this signature exists to fix.
+    /// - The `0.0 clamps UP` row pins the lower bound at `min`, not `0`.
+    /// - The `.min(max)` cap on that lower bound is what keeps the standard library's
+    ///   `clamp` from panicking (`min > max, or either was NaN`) when the minimum
+    ///   exceeds the travel.
+    /// - The `span == 0` rows carry a NON-ZERO `min`, so the collapse answers 0 where
+    ///   the clamp alone would lift `round(0 * f)` to that minimum.
+    /// - The rounding rows reach `.round()` too, so
+    ///   `divider_position_and_span_fraction_round_trip` is not the only guard on it.
     #[test]
     fn divider_position_table() {
         // Guards the fixture, not the function: `SPAN` and `TRAVEL` must describe one paned, differing
@@ -1045,23 +1027,9 @@ mod tests {
     /// span's midpoint. It is not slack — widening it past the handle would readmit
     /// the whole defect, whose smallest recorded spread was 22 px.
     ///
-    /// FALSIFYING EDIT: restore `round(max * fraction)`. Row 1 then answers 483,
-    /// giving widths 483 and 545, and row 2 answers 503, giving 503 and 525 — spreads
-    /// of 62 and 22 px against a bound of 2. Both rows go red, and the second is the
-    /// one that says the one-cell floor is not safe either.
-    ///
-    /// MEASURED, in two runs, because the loop is fail-fast and row 1 would otherwise
-    /// abort before row 2 ran — the second scoped the edit to the one-cell floor's
-    /// `max_position` (`if max == 1005 { max } else { span }`) so row 2 could be
-    /// reached:
-    ///
-    /// * `case: the raised floor: a 63 px per-pane minimum — divider_position(63, 965,
-    ///   1029, 0.5) = 483, want 515`;
-    /// * `case: the OLD one-cell floor, which HID the defect — divider_position(23,
-    ///   1005, 1029, 0.5) = 503, want 515`.
-    ///
-    /// The second is the load-bearing one: 503 against 515 is the 22 px spread the
-    /// defect has, measured on the one-cell floor.
+    /// Row 2 is the load-bearing one: it is the one-cell floor, where scaling by
+    /// `max` gives 503 against 515, the defect's 22 px spread, so it says that floor
+    /// is not safe either.
     #[test]
     fn equal_weights_give_equal_widths() {
         let cases = [
@@ -1222,11 +1190,6 @@ mod tests {
     /// "half the SPAN" row. Two rows below use [`TRAVEL`]'s 1000 as a span for exactly
     /// that reason: the function cannot tell, and pretending otherwise by renaming the
     /// literal would suggest coverage that is not here.
-    ///
-    /// FALSIFYING EDIT: return `Some(0.0)` instead of `None` when `span <= 0`.
-    /// MEASURED: `case: span == 0 has nothing to be a fraction OF —
-    /// divider_span_fraction(0, 0) = Some(0.0), want None`, which is the first row of
-    /// the table.
     #[test]
     fn divider_span_fraction_table() {
         let cases = [
@@ -1339,15 +1302,9 @@ mod tests {
     /// across the span change for exactly this reason, which is also the concrete
     /// evidence that the inverse survived it.
     ///
-    /// FALSIFYING EDIT: use `floor` instead of `round` in [`divider_position`]. The
-    /// "just past a .5 pixel boundary" row then floors 1064 * 0.5009 = 532.9576 to
-    /// 532 and reads back 0.5, which is 9e-4 out against a bound of ~4.7e-4. (A bound
-    /// of one whole pixel could NOT catch it: `floor`'s error is always strictly less
-    /// than one pixel, which is why the bound is half of one.)
-    ///
-    /// MEASURED: `case just past a .5 pixel boundary: 0.5009 -> position 532 -> 0.5,
-    /// which is 0.0009000000000000119 out; at most 0.00046992481303007516 (half a
-    /// pixel of a 1064-pixel span) is allowed`.
+    /// The bound is half a pixel because `floor`'s error is always strictly less than
+    /// one pixel, so a whole-pixel bound could not tell `floor` from `round`; the
+    /// "just past a .5 pixel boundary" row is the one that does.
     #[test]
     fn divider_position_and_span_fraction_round_trip() {
         // Forward cases land strictly inside the clamp: a clamped position is not a round trip, and

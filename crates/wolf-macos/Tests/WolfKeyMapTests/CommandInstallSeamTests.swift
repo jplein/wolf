@@ -49,7 +49,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I1: a fresh install
 
   func testInstallWithNothingThereCreatesTheLink() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let link = (dir as NSString).appendingPathComponent("wolf")
     let runner = Runner()
@@ -69,7 +69,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I2: over Wolf's own link
 
   func testInstallOverWolfsLinkRepointsItOrReportsItCurrent() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let older = try makeBundle(in: dir, named: "Old Wolf.app")
     let link = (dir as NSString).appendingPathComponent("wolf")
@@ -97,7 +97,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I3: a foreign file
 
   func testInstallRefusesAForeignLinkAndAFileAndLeavesThem() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let runner = Runner()
 
@@ -132,7 +132,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I4, I5: uninstall
 
   func testUninstallRemovesWolfsLinkOnly() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let link = (dir as NSString).appendingPathComponent("wolf")
     try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: bundled)
@@ -155,7 +155,7 @@ final class CommandInstallSeamTests: XCTestCase {
   }
 
   func testUninstallLeavesAForeignLinkAndAFile() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let runner = Runner()
     let foreignLink = (dir as NSString).appendingPathComponent("linked/wolf")
     let homebrew = (dir as NSString).appendingPathComponent("Cellar/wolf/1.0/bin/wolf")
@@ -181,7 +181,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I6: a directory the user cannot write
 
   func testALockedDirectoryHandsTheStepToTheAdministratorScript() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "My \"Wolf's\" Copy.app")
     let locked = (dir as NSString).appendingPathComponent("locked")
     try FileManager.default.createDirectory(atPath: locked, withIntermediateDirectories: true)
@@ -222,7 +222,7 @@ final class CommandInstallSeamTests: XCTestCase {
   }
 
   func testAFailedAdministratorScriptIsReportedFailed() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let locked = (dir as NSString).appendingPathComponent("locked")
     try FileManager.default.createDirectory(atPath: locked, withIntermediateDirectories: true)
@@ -244,7 +244,7 @@ final class CommandInstallSeamTests: XCTestCase {
   // MARK: - I7: a missing directory
 
   func testAMissingDirectoryIsMadeByTheScriptBeforeTheLink() throws {
-    let dir = try scratch()
+    let dir = try scratchDirectory("install")
     let bundled = try makeBundle(in: dir, named: "Wolf.app")
     let missing = (dir as NSString).appendingPathComponent("usr/local/bin")
     let link = (missing as NSString).appendingPathComponent("wolf")
@@ -278,15 +278,6 @@ final class CommandInstallSeamTests: XCTestCase {
     default:
       return false
     }
-  }
-
-  /// A fresh directory under `TEST_TMPDIR`, canonical.
-  private func scratch() throws -> String {
-    let env = ProcessInfo.processInfo.environment
-    let tmp = env["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
-    let made = (tmp as NSString).appendingPathComponent("install-\(UUID().uuidString)")
-    try FileManager.default.createDirectory(atPath: made, withIntermediateDirectories: true)
-    return OpenFolderSeam.canonicalDirectory(made)
   }
 
   /// Makes `<dir>/<name>/Contents/Resources/bin/wolf`, an executable, and returns its path.

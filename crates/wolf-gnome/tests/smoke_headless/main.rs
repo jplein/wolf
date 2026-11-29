@@ -3119,67 +3119,45 @@ fn cage_is_only_spawned_through_the_isolating_helper() {
 /// It builds two [`CageRuntime`]s on a local [`CageSlots`] and reads, through
 /// `Command::get_envs`, the commands [`cage_command`] and [`packaged_cage_command`]
 /// build over them. There an `.env` shows as `(name, Some(value))`, an `.env_remove`
-/// as `(name, None)`, and an inherited variable not at all. Each falsifying edit
-/// below fires its own check and no earlier one.
+/// as `(name, None)`, and an inherited variable not at all.
 ///
 /// - **Non-vacuity:** `HOME`, `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR` are set, so the
 ///   map really is the one [`cage_command`] builds.
 /// 1. `XDG_RUNTIME_DIR` is set to runtime A's directory, which differs from this
-///    process's own value. Falsify: delete `.env("XDG_RUNTIME_DIR", …)` from
-///    [`cage_command`].
+///    process's own value.
 /// 2. Runtimes A and B have different directories, and B's command carries B's.
-///    Falsify: drop the sequence number from [`CageRuntime::fresh`]'s directory
-///    name. `fresh` itself then fails with `AlreadyExists` building B, which is the
-///    intended first line; adding `.recursive(true)` to its `DirBuilder` as well
-///    reaches this check's own message.
 /// 3. Each directory is a real directory (not a symlink), mode `0700`, owned by the
-///    temp cwd's owner. Falsify: `.mode(0o755)` in [`CageRuntime::fresh`].
-/// 4. Neither directory has a `bus` entry after its command is built. Falsify: in
-///    [`CageRuntime::fresh`], `std::fs::File::create(dir.join("bus"))`, or a symlink
-///    there to the developer's `/run/user/<uid>/bus`.
-/// 5. Each path is at most [`RUNTIME_DIR_MAX_BYTES`]. Falsify: set that const to
-///    `10`. `fresh`'s own length assertion fires first; with it deleted, this one
-///    does.
-/// 6. `DBUS_SESSION_BUS_ADDRESS` is removed. Falsify: delete its `.env_remove`.
-/// 7. `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` and `DISPLAY` are each removed. Falsify:
-///    delete any one of the three `.env_remove`s; all missing ones are reported.
+///    temp cwd's owner.
+/// 4. Neither directory has a `bus` entry after its command is built.
+/// 5. Each path is at most [`RUNTIME_DIR_MAX_BYTES`].
+/// 6. `DBUS_SESSION_BUS_ADDRESS` is removed.
+/// 7. `WAYLAND_DISPLAY`, `WAYLAND_SOCKET` and `DISPLAY` are each removed, and every
+///    missing one is reported.
 /// 8. `WOLF_READY_FILE` lies inside its own runtime's directory, for A and B.
-///    Falsify: set it to `std::env::temp_dir().join(READY_FILE_NAME)`.
 /// 9. Both [`packaged_cage_command`] arms, [`GtkRuntimeEnv::Scrubbed`] and
-///    [`GtkRuntimeEnv::Inherited`], keep checks 1, 6 and 7. Falsify: add
-///    `"XDG_RUNTIME_DIR"` to [`PACKAGED_SCRUB_ALWAYS`].
+///    [`GtkRuntimeEnv::Inherited`], keep checks 1, 6 and 7.
 /// 10. [`cage_command`] over A and over B, and both [`packaged_cage_command`] arms,
 ///     pass `cage` exactly `--`, `dbus-run-session`, one `--config-file=<path>`, `--`,
 ///     `sh`, `-c` and then one argument, the script, so every scenario runs under a
 ///     private session bus that dies with its cage. Without the wrapper GIO
-///     autolaunches a bus through the cage's own Xwayland `DISPLAY`. Falsify: drop
-///     `dbus-run-session` and its `--` from [`cage_command`]; separately, drop the
-///     `.arg(session_conf)` line, which passes on a host with `/etc/dbus-1` and exits
-///     127 in a container without it.
+///     autolaunches a bus through the cage's own Xwayland `DISPLAY`. Without the
+///     `--config-file`, `dbus-run-session` still runs on a host with `/etc/dbus-1` and
+///     exits 127 in a container without it.
 /// 11. Each `<path>` is absolute, a regular file rather than a symlink, and a direct
 ///     child of the runtime directory its command was built over: A's in A, B's in B.
-///     Falsify: make [`smoke_bus_config`] return the `share/dbus-1/session.conf`
-///     installed beside `dbus-run-session`; separately, write the file under
-///     `std::env::temp_dir()` instead of the runtime directory.
 /// 12. Each file's text listens in its own runtime directory, which also says it is
 ///     the generated configuration, and contains no `<servicedir`, no
-///     `<standard_session_servicedirs` and no `<include`. Falsify: add
-///     `<standard_session_servicedirs/>` to [`SMOKE_BUS_CONFIG_TEMPLATE`].
+///     `<standard_session_servicedirs` and no `<include`.
 /// 13. `GSETTINGS_BACKEND` is set to `memory` on [`cage_command`] and on both
-///     [`packaged_cage_command`] arms. Falsify: delete its `.env` line from
-///     [`cage_command`]; separately, add it to [`PACKAGED_SCRUB_ALWAYS`].
+///     [`packaged_cage_command`] arms.
 /// 14. `XDG_CONFIG_DIRS` is set, on all four commands, to one absolute directory
 ///     directly inside the runtime directory the command was built over, holding a
-///     regular `gtk-4.0/settings.ini`. Falsify: delete its `.env` line from
-///     [`cage_command`]; separately, make [`smoke_gtk_config_dirs`] write under
-///     `std::env::temp_dir()`.
+///     regular `gtk-4.0/settings.ini`.
 /// 15. That file's `[Settings]` section holds exactly the five font and xft keys of
 ///     [`SMOKE_GTK_SETTINGS_INI`], re-typed here, and nothing outside it; in
-///     particular it does not set `gtk-xft-dpi`. Falsify: add `gtk-xft-dpi=98304` to
-///     [`SMOKE_GTK_SETTINGS_INI`] (the message names the masked pin); separately,
-///     delete its `gtk-font-name` line.
+///     particular it does not set `gtk-xft-dpi`, and a failure names that masked pin.
 /// 16. `XDG_CONFIG_HOME` is set to the `.config` directory under the `HOME` the same
-///     command sets. Falsify: delete its `.env` line from [`cage_command`].
+///     command sets.
 ///
 /// ## The premise, and what it does not cover
 ///
@@ -3815,10 +3793,9 @@ fn every_cage_gets_a_private_runtime_dir_and_no_host_session() {
 /// [`CageSlots`]. Each holder waits, under a deadline, until every thread has arrived
 /// and the run is full (or everyone has been admitted), then keeps its slot a moment
 /// longer so that a semaphore admitting one more has the time to do it. The most
-/// holders ever inside at once must equal the limit exactly. Falsify: in the wait
-/// predicate of `acquire`, change `running >= limit` to `running > limit`. A
-/// semaphore that admits fewer than its limit, or never wakes a waiter, fails on a
-/// holder's deadline or on the overall one instead.
+/// holders ever inside at once must equal the limit exactly. A semaphore that admits
+/// fewer than its limit, or never wakes a waiter, fails on a holder's deadline or on
+/// the overall one instead.
 ///
 /// ## Timing
 ///
@@ -4180,15 +4157,13 @@ fn enclosing_scenario(lines: &[&str], index: usize) -> String {
 ///   only blank and `#` comment lines between. The first check's scan stops only at a
 ///   line that itself starts with an input command, so a scenario helper that wraps
 ///   input (`fill_buffer`, `probe_winnr`, `wv_chord`, `quit_app`) run before the
-///   wait would slip past it. Falsifying edit: insert a line `true` between any
-///   `app_pid=$!` and its `wait_ready` — only this check fires.
+///   wait would slip past it.
 /// - **There are exactly as many `app_pid=$!` lines as recognised launch lines.**
 ///   Every launch captures its pid, so a surplus capture is a launch the matcher
 ///   misses, such as `"$WOLF_BIN" 2>"$LOG" &`, which every other check here then
 ///   skips. The floor alone catches that only while no new smoke has raised the
 ///   count above it. This runs before the floor check, so its more specific message
-///   is the one a reader sees. Falsifying edit: add a redirect to any launch, e.g.
-///   `"$WOLF_BIN" 2>/dev/null &`.
+///   is the one a reader sees.
 ///
 /// ## What it deliberately does not cover
 ///
@@ -5227,15 +5202,6 @@ fn pane_tails(node: &Node) -> Vec<Option<String>> {
 ///
 /// One pane only. A split makes each pane NARROWER, so it can only widen the margin,
 /// and no smoke ever gives a pane more room than an unsplit one has.
-///
-/// FALSIFYING EDIT: set `editor_inset::MAX_GRID_COLS` to 20. Then
-/// `20 * 22.4765625 = 449.5` px fits inside 989 px, the cap binds in every smoke, and
-/// this guard fires. MEASURED, and the run's own live numbers are the point of the
-/// record: `One pane leaves 989 px of grid (1029 px of pane area, less two 20 px
-/// paddings), while 20 columns of the measured 22.4765625 px cell need only
-/// 449.53125 px`. That 22.4765625 is the cell [`cell_metrics_for_smoke`] really
-/// produced on the measuring host, which is what makes this a comparison against a
-/// real cell rather than between two literals.
 #[test]
 fn the_column_cap_cannot_bind_at_the_ocr_smokes_geometry() {
     let cell = cell_metrics_for_smoke();

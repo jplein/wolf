@@ -276,6 +276,57 @@ sh_test(
     ],
 )
 
+# ---- test-source checks ----
+
+sh_test(
+    name = "falsifier_text_check_test",
+    srcs = ["falsifier_text_check_test.sh"],
+    data = ["falsifier_text_check.sh"] + glob(["testdata/falsifier_text/**"]),
+)
+
+sh_test(
+    name = "macos_test_tmpdir_check_test",
+    srcs = ["macos_test_tmpdir_check_test.sh"],
+    data = ["macos_test_tmpdir_check.sh"] + glob(["testdata/macos_test_tmpdir/**"]),
+)
+
+sh_test(
+    name = "nvim_test_macro_check_test",
+    srcs = ["nvim_test_macro_check_test.sh"],
+    data = ["nvim_test_macro_check.sh"] + glob(["testdata/nvim_test_macro/**"]),
+)
+
+sh_test(
+    name = "shared_helpers_check_test",
+    srcs = ["shared_helpers_check_test.sh"],
+    data = ["shared_helpers_check.sh"] + glob(["testdata/shared_helpers/**"]),
+)
+
+# The checked sources span packages, and :all_comment_srcs is the list bazel-coverage keeps whole.
+sh_test(
+    name = "falsifier_text",
+    srcs = ["falsifier_text_check.sh"],
+    data = [":all_comment_srcs"],
+)
+
+sh_test(
+    name = "macos_test_tmpdir",
+    srcs = ["macos_test_tmpdir_check.sh"],
+    data = [":all_comment_srcs"],
+)
+
+sh_test(
+    name = "nvim_test_macro",
+    srcs = ["nvim_test_macro_check.sh"],
+    data = [":all_comment_srcs"],
+)
+
+sh_test(
+    name = "shared_helpers",
+    srcs = ["shared_helpers_check.sh"],
+    data = [":all_comment_srcs"],
+)
+
 # ---- comments ----
 
 # Every package's comment-checked sources; bazel-coverage guards this list too.
@@ -369,9 +420,15 @@ test_suite(
         ":clippy",
         ":comments",
         ":dev_shell_test",
+        ":falsifier_text",
+        ":falsifier_text_check_test",
+        ":macos_test_tmpdir",
+        ":macos_test_tmpdir_check_test",
         ":markdown",
         ":markdown_all_test",
         ":markdown_check_test",
+        ":nvim_test_macro",
+        ":nvim_test_macro_check_test",
         ":prettier_claude_test",
         ":regina_run_clean_test",
         ":regina_sections_check_test",
@@ -381,6 +438,8 @@ test_suite(
         ":rustfmt_files_test",
         ":rustfmt_test_support",
         ":rustfmt_vt",
+        ":shared_helpers",
+        ":shared_helpers_check_test",
         ":swift_format",
         ":swift_format_check_test",
         ":swift_format_fix_test",

@@ -310,9 +310,6 @@ mod tests {
     /// The other launch tests all expect an `Err`, so without this one a predicate
     /// that never answers `Ok` would pass every one of them while leaving every smoke
     /// waiting 30 s and exiting 40.
-    ///
-    /// Falsifying edit: make `launch_readiness` always return
-    /// `Err(Blocker::NoKeyboard)` — every row fires.
     #[test]
     fn a_settled_single_window_launch_is_ready() {
         let one_pane = WindowReadiness {
@@ -366,9 +363,8 @@ mod tests {
     /// app prints on stderr while a smoke waits, so a condition reported under the
     /// wrong name sends whoever reads a red run after the wrong cause.
     ///
-    /// Falsifying edits: delete any one conjunct and its row answers `Ok` or a later
-    /// blocker. Named case: drop the `bound == 0` check and the zero-pane row answers
-    /// `Ok`, because `sized == bound` holds at 0 == 0.
+    /// The zero-pane row is what the `bound == 0` conjunct is for, since `sized == bound`
+    /// holds at 0 == 0.
     #[test]
     fn each_unmet_condition_names_its_own_blocker() {
         type Flip = fn(&mut WindowReadiness);
@@ -468,10 +464,6 @@ mod tests {
     /// is covered and may get no frame callbacks, so holding it to the input
     /// conditions could hang every multi-window relaunch. Both slice orders are
     /// listed because slice order is not map order.
-    ///
-    /// Falsifying edits: pick `windows.last()` instead of the greatest `first_paint`
-    /// — the first row fires (`NoFocusWidget`); apply the input checks to every
-    /// window — both rows fire.
     #[test]
     fn only_the_last_mapped_window_must_accept_input() {
         let older = WindowReadiness {
@@ -506,9 +498,6 @@ mod tests {
     }
 
     /// T4. The last-mapped window must have a keyboard, whatever an older one has.
-    ///
-    /// Falsifying edit: check `windows.iter().any(|w| w.has_keyboard)` instead of
-    /// the input window's own field — both rows answer `Ok`.
     #[test]
     fn the_last_mapped_window_must_have_a_keyboard() {
         let older = ready_window(1);
@@ -540,9 +529,6 @@ mod tests {
     /// Restore work runs on later wakes in every window and issues blocking RPCs that
     /// interleave with typed keys, so an older window's pending restore delays the
     /// newest window's keys too.
-    ///
-    /// Falsifying edit: run the settle checks on the input window only — every row
-    /// answers `Ok`.
     #[test]
     fn every_launch_window_must_finish_its_restore() {
         let older_layout_pending = WindowReadiness {
@@ -587,9 +573,8 @@ mod tests {
     /// The second row is the discriminating contrast: one ready window answers `Ok`,
     /// so the first row's answer is about emptiness rather than about every input.
     ///
-    /// Falsifying edit: make the `is_empty` arm return `Ok(())` — the empty row
-    /// fires. (Deleting the arm alone does not: the max's `else` also answers
-    /// `NoLaunchWindow` for an empty slice.)
+    /// The `is_empty` arm and the max's `else` both answer `NoLaunchWindow` for an
+    /// empty slice.
     #[test]
     fn an_empty_launch_is_never_ready() {
         let cases = [
@@ -616,9 +601,6 @@ mod tests {
     /// `Option`'s order puts `None` below every `Some`, so a predicate that only
     /// looked for the greatest `first_paint` would pick the painted window and never
     /// notice the other.
-    ///
-    /// Falsifying edit: delete the loop's `first_paint.is_none()` check — both rows
-    /// answer `Ok`.
     #[test]
     fn an_unpainted_window_holds_readiness() {
         let unpainted = WindowReadiness {
@@ -652,9 +634,6 @@ mod tests {
     /// The order decides which label a red run's `wolf-ready: waiting on` line shows
     /// first, and [`Blocker::ALL`] documents itself as being in check order, so the
     /// last assertion ties the two together.
-    ///
-    /// Falsifying edit: swap the `NoFocusWidget` and `GridsUnsized` checks in
-    /// `launch_readiness` — the "focus widget" and "grids" rows fire.
     #[test]
     fn blockers_are_reported_in_check_order() {
         let mut window = WindowReadiness {
@@ -762,9 +741,6 @@ mod tests {
     }
 
     /// T8. A grid is settled only when both sides are known and equal in both axes.
-    ///
-    /// Falsifying edits: answer `requested.is_some()` alone — the missing-actual and
-    /// both mismatch rows fire; compare cols only — the row-mismatch row fires.
     #[test]
     fn grid_settled_table() {
         let cases = [
@@ -836,10 +812,6 @@ mod tests {
 
     /// T10. `WOLF_READY_FILE` resolves by `report_file_path`'s rule: absent or blank
     /// is off, anything else is trimmed.
-    ///
-    /// Falsifying edits: return `raw` untrimmed — the surrounding-whitespace and
-    /// trailing-newline rows fire; drop the `is_empty` arm — the empty and
-    /// whitespace-only rows fire.
     #[test]
     fn ready_file_path_table() {
         let cases = [
@@ -903,9 +875,6 @@ mod tests {
     ///
     /// `wait_ready` reads it with `read -r` and compares the result to the pid it
     /// launched with `=`, so any prefix, suffix or missing newline fails the match.
-    ///
-    /// Falsifying edits: drop the newline, or add a prefix such as `pid=` — every
-    /// row fires.
     #[test]
     fn ready_file_contents_is_the_pid_and_one_newline() {
         let cases: [(u32, &str); 3] = [
@@ -935,8 +904,8 @@ mod tests {
 
     /// T12. A blocker is reported once per change, not once per check.
     ///
-    /// Falsifying edit: always answer `Report` for an `Err` — the same-blocker row
-    /// fires, which in the app would print a stderr line on every wake and frame.
+    /// The same-blocker row keeps the app from printing a stderr line on every wake
+    /// and frame.
     #[test]
     fn next_step_table() {
         let cases = [
@@ -993,10 +962,6 @@ mod tests {
     ///
     /// The labels are what a red smoke run shows (`wolf-ready: waiting on <label>`)
     /// and what the docs tell a reader to look for.
-    ///
-    /// Falsifying edits: give two blockers the same label — the distinctness
-    /// assertion and that label's row fire; add or drop a variant from `ALL` — the
-    /// length assertion fires.
     #[test]
     fn blocker_labels_are_distinct_and_nonempty() {
         let expected: [(Blocker, &str); 9] = [
@@ -1048,8 +1013,6 @@ mod tests {
 
     /// T14. The variable name and the stderr prefix are the contract with the smoke
     /// harness and with whoever reads a red run.
-    ///
-    /// Falsifying edit: rename either constant's value — its row fires.
     #[test]
     fn the_env_var_and_prefix_are_the_harness_contract() {
         let cases: [(&str, &str, &str); 2] = [

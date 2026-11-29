@@ -143,19 +143,12 @@ final class TerminalPaneFixture {
   }
 }
 
-/// A packed `0x00RRGGBB` colour as an sRGB `NSColor`.
-private func srgb(_ packed: UInt32) -> NSColor {
-  NSColor(
-    srgbRed: CGFloat((packed >> 16) & 0xFF) / 255, green: CGFloat((packed >> 8) & 0xFF) / 255,
-    blue: CGFloat(packed & 0xFF) / 255, alpha: 1)
-}
-
 @MainActor
 final class TerminalPaneRenderTests: XCTestCase {
 
   /// The colours the session prints: a crimson background, then bold blue text.
-  private let crimson = srgb(0x00DC_143C)
-  private let blue = srgb(0x0000_00FF)
+  private let crimson = srgbColour(0x00DC_143C)
+  private let blue = srgbColour(0x0000_00FF)
   /// Four crimson-background spaces in cells 0 to 3, then bold blue `WWWW` in cells 4 to 7.
   private let colouredCommand =
     "printf '\\033[48;2;220;20;60m    \\033[0m\\033[1;38;2;0;0;255mWWWW\\033[0m'; exec sleep 600"
@@ -185,8 +178,8 @@ final class TerminalPaneRenderTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line
   ) -> (fg: NSColor, bg: NSColor) {
     let frame = fixture.frame
-    let fg = srgb(frame.default_fg().rgb)
-    let bg = srgb(frame.default_bg().rgb)
+    let fg = srgbColour(frame.default_fg().rgb)
+    let bg = srgbColour(frame.default_bg().rgb)
     for (name, color) in colors {
       XCTAssertGreaterThan(
         colorDistance(bg, color), 0.5,
@@ -285,7 +278,7 @@ final class TerminalPaneRenderTests: XCTestCase {
     }
     let frame = fixture.frame
     let cursorColor = frame.cursor_color()
-    let expected = srgb(cursorColor.set ? cursorColor.rgb : frame.default_fg().rgb)
+    let expected = srgbColour(cursorColor.set ? cursorColor.rgb : frame.default_fg().rgb)
     let defaults = defaultColors(of: fixture, farFrom: [("the cursor colour", expected)])
 
     let capture = fixture.render()

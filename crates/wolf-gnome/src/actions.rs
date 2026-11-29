@@ -1090,36 +1090,13 @@ mod tests {
     /// through the identical sequence is byte-identical, and terminal mode forwards
     /// it with `cat -v` echoing `X^@Y`.
     ///
-    /// FALSIFYING EDITS:
-    ///
-    /// - Widen the fold MASK (`& 0x1F` -> `& 0x7F`): the `grave` row answers
-    ///   `Byte(0x60)` where `Byte(0x00)` was wanted. NOT isolated, for the same
-    ///   reason the two bullets around it are not: `<Control>grave` is the live
-    ///   `win.terminal` row, which declares `Some(0x00)`, so the loop in
-    ///   `no_accel_makes_a_neovim_key_unreachable` reddens beside this test on the
-    ///   WRONG-declaration rule (measured). Predicted to take
-    ///   `a_shifted_ctrl_letter_needs_no_fold_declaration` with it as well, since
-    ///   the same arithmetic makes `<Control><Shift>o` answer `Byte(0x6F)` rather
-    ///   than `Byte(0x0F)`.
-    /// - Widen the folding RANGE (`0x40..=0x7F` -> `0x20..=0x7F`): the three
-    ///   `NoFold` rows start folding — `0` to `Byte(0x10)`, `equal` to `Byte(0x1D)`,
-    ///   `minus` to `Byte(0x0D)`. NOT isolated: those three are the live Reserved
-    ///   font-size rows, so `no_accel_makes_a_neovim_key_unreachable` reddens beside
-    ///   this test on the missing-declaration rule. Nothing else asserts that those
-    ///   three chords stay legal while declaring no `ctrl_fold`.
-    /// - Answer [`CtrlFold::NoFold`] instead of [`CtrlFold::UnknownKey`] for an
-    ///   unresolvable name: only the `<Control>Left` row moves. That isolation is
-    ///   the point — no [`ACTION_TABLE`] row holds `<Control>` over a name
-    ///   [`key_symbol`] cannot resolve, so the loop in
-    ///   `no_accel_makes_a_neovim_key_unreachable` passes whatever that arm does,
-    ///   and the arm is the one thing standing between the checker and the next
-    ///   `<Control>bracketleft`.
-    /// - Delete the `?` special case: the `question` row answers `NoFold`, because
-    ///   `0x3F` sits BELOW the folding range while `Ctrl+?` is still delivered as
-    ///   DEL.
-    /// - Delete the `!p.ctrl` early return: the two `NotCtrl` rows answer
-    ///   `UnknownKey` and `Byte(0x10)`. NOT isolated — `<Alt>Left` is a live Bound
-    ///   row, so the invariant test reddens with them.
+    /// The `<Control>Left` row is the only check on the [`CtrlFold::UnknownKey`]
+    /// arm: no [`ACTION_TABLE`] row holds `<Control>` over a name [`key_symbol`]
+    /// cannot resolve, so the loop in `no_accel_makes_a_neovim_key_unreachable`
+    /// passes whatever that arm does, and the arm is what stands between the checker
+    /// and the next `<Control>bracketleft`. The `question` row pins the `?` special
+    /// case, since `0x3F` sits below the folding range while `Ctrl+?` is still
+    /// delivered as DEL.
     #[test]
     fn ctrl_fold_table() {
         // (accelerator spelling, what Ctrl-folding makes of it)
@@ -2157,18 +2134,8 @@ mod tests {
     /// `command_action::tests::app_scoped_commands_classify_to_an_action_the_coordinator_performs`
     /// is the other half of the rule and the two are read together: this test pins
     /// WHICH rows are `app.`-scoped, that one pins what those rows may mean.
-    ///
-    /// FALSIFYING EDIT: rename `win.close-window` to `app.close-window`.
-    /// PREDICTED: the set gains a third element, `"app.close-window"`, in sorted
-    /// position before `"app.new-window"`. PREDICTED NOT ISOLATED, and by more
-    /// than `action_names_are_valid` (which accepts either namespace and stays
-    /// green): a `MENU_SECTIONS` item still names `"win.close-window"`, so
-    /// `menu_items_reference_declared_actions` reddens and
-    /// `menu_never_lists_a_reserved_action` panics on its lookup, and
-    /// `command_action`'s classification test reddens because `CloseWindow` is not
-    /// an action the coordinator performs. The isolating variant is
-    /// `win.minimize-window`, which no menu item references and no chord binds:
-    /// renaming it reddens this test and the classification test, and nothing else.
+    /// `action_names_are_valid` accepts either namespace, so it cannot stand in for
+    /// this test.
     #[test]
     fn app_scoped_rows_are_performable_without_a_window() {
         // Read the namespace as both installers do, by `split_once('.')` rather than `starts_with("app.")`,
@@ -2219,20 +2186,9 @@ mod tests {
     /// command palette (which offers a live row for every dispatched command), and
     /// `:WolfNewWindow`.
     ///
-    /// FALSIFYING EDIT 1: delete the `"New Window"` item from `MENU_SECTIONS[0]`.
-    /// PREDICTED: the `listed` assertion fails — the row then has no chord and no
-    /// menu entry, leaving only the palette and the Ex command, which is a
-    /// user-visible regression no other test sees.
-    /// PREDICTED ISOLATED: yes — `menu_items_reference_declared_actions` and
-    /// `menu_labels_match_the_registry` both walk MENU_SECTIONS and cannot see an
-    /// item that is not there.
-    ///
-    /// FALSIFYING EDIT 2: give the row `accel: Some("<Control><Shift>n")`.
-    /// PREDICTED: the `accel` assertion below fails, AND `accels_are_unique`
-    /// reddens on the second occurrence of that spelling, naming
-    /// `"app.new-window"`. PREDICTED NOT ISOLATED — and the collision is precisely
-    /// why the row spends no chord, so the pair moving together is the evidence
-    /// rather than noise.
+    /// The `listed` assertion is the only check that the menu item exists:
+    /// `menu_items_reference_declared_actions` and `menu_labels_match_the_registry`
+    /// walk `MENU_SECTIONS` and cannot see an item that is not there.
     #[test]
     fn the_new_window_row_is_menu_only_and_listed() {
         const NEW_WINDOW_ACTION: &str = "app.new-window";
@@ -2327,22 +2283,13 @@ mod tests {
     /// `notes/feat-list.md#navigation-and-file-access`), so the palette — whose rows
     /// come from the registry — never offers it and no `:Wolf` command drains to it.
     /// Delete the menu item and the feature is reachable from nowhere.
+    /// `menu_items_reference_declared_actions` and `menu_labels_match_the_registry`
+    /// walk `MENU_SECTIONS` and cannot see an item that is not there, and the latter
+    /// skips this item anyway because the row carries no command.
     ///
-    /// FALSIFYING EDIT 1: delete the `"Save As…"` item from `MENU_SECTIONS`.
-    /// PREDICTED: the `listed` assertion fails.
-    /// PREDICTED ISOLATED: yes — `menu_items_reference_declared_actions` and
-    /// `menu_labels_match_the_registry` both walk `MENU_SECTIONS` and cannot see an
-    /// item that is not there, and the latter would skip this item anyway because the
-    /// row carries no command.
-    ///
-    /// FALSIFYING EDIT 2: give the row `accel: Some("<Control><Shift>s")`.
-    /// PREDICTED: the `accel` assertion below fails, AND `accels_are_unique` reddens
-    /// on the second occurrence of that spelling. PREDICTED NOT ISOLATED — and the
-    /// collision is precisely why the row spends no chord, so the pair moving together
-    /// is the evidence rather than noise.
-    ///
-    /// What that edit would NOT do is give Save As a working chord, and the reason is
-    /// worth stating because it is the shape a later "just add the accel" would take.
+    /// Giving the row `accel: Some("<Control><Shift>s")` would NOT give Save As a
+    /// working chord, and the reason is worth stating because it is the shape a later
+    /// "just add the accel" would take.
     /// Both the registration path (`shell::install_actions`, which walks
     /// [`bound_bindings`]) and the live matcher ([`action_for_key`], same filter) skip
     /// a MenuOnly row, so the spelling would be a DECLARATION read by nothing — a

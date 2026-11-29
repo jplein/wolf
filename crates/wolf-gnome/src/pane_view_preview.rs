@@ -958,9 +958,7 @@ mod tests {
     /// trip. The payload is JS SOURCE handed to `evaluate_javascript`, never HTML
     /// injected into a `<script>` element, so there is no element for it to close.
     ///
-    /// Falsifier: replace the body with a single `serde_json::to_string`. Every row
-    /// fails at the `assert_ne!`, and the rows carrying `<` fail the second decode as
-    /// well — which is the same pair of symptoms the real defect produced.
+    /// The `assert_ne!` is what tells a double encoding from a single one.
     #[test]
     fn preview_swap_payload_double_encodes_and_round_trips() {
         // The row count is enforced by [`PAYLOAD_CASES`]' own type, so there is no
@@ -1042,9 +1040,6 @@ mod tests {
     /// would leave [`preview_swap_payload_double_encodes_and_round_trips`] green while
     /// the web view was handed JSON text as if it were html — the two halves are only
     /// correct together, so the pairing is asserted rather than assumed.
-    ///
-    /// Falsifier: drop `JSON.parse(` from [`preview_swap_script`], or embed the literal
-    /// through anything that rewrites it.
     #[test]
     fn preview_swap_script_parses_the_literal_it_is_given() {
         let body = "<p>she said \"go\"</p>";
@@ -1110,9 +1105,8 @@ mod tests {
     /// possible document: the head could then change freely and the swap would still
     /// fire, putting a new body under a stylesheet that moved.
     ///
-    /// Falsifier: `html.find("<head>")` — the `starts_with` row fails. Second
-    /// falsifier: `Some(html.find("</head>").unwrap_or(0))`, the "simplify the Option
-    /// away" edit — both `None` rows fail.
+    /// The `starts_with` row tells `</head>` from `<head>`, and the `None` rows keep
+    /// the `Option` from being simplified away into a sentinel.
     #[test]
     fn head_offset_answers_the_head_position_and_never_the_sentinel() {
         let html = rendered(RENDER_SOURCE);
@@ -1177,11 +1171,10 @@ mod tests {
     /// to it. That is why the invariant is `wolf-core`'s to keep, and why adding a
     /// theme or width parameter to `render_preview` costs the swap.
     ///
-    /// Falsifier: return `Some(html.len())`. Every render then records a different
-    /// number, `offset == recorded` never holds on a live edit, and the swap silently
-    /// degrades to the full `load_html` the measurement in this module exists to avoid
-    /// — a regression nothing else here reddens, and one whose only symptom is the
-    /// reader losing their place on every keystroke.
+    /// An offset that moved on every render would never match on a live edit, and
+    /// the swap would silently degrade to the full `load_html` the measurement in
+    /// this module exists to avoid — a regression nothing else here catches, whose
+    /// only symptom is the reader losing their place on every keystroke.
     #[test]
     fn head_offset_moves_only_when_the_head_moves() {
         let one = rendered(RENDER_SOURCE);

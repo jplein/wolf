@@ -1094,9 +1094,9 @@ mod tests {
     /// ## It is not an independent discriminator, and must not be dressed as one
     ///
     /// Half 1 shares [`open_recent_candidates_table`]'s revert — delete the
-    /// `Some(dir) != live_cwd` conjunct and both go red together. Half 2 shares
-    /// [`palette_action_table`]'s `OpenRecent` revert and half 3 its `SwitchWindow`
-    /// one. What this test adds is that the shape has a greppable name and one home,
+    /// `Some(dir) != live_cwd` conjunct and both go red together. Halves 2 and 3
+    /// restate [`palette_action_table`]'s `OpenRecent` and `SwitchWindow` rows. What
+    /// this test adds is that the shape has a greppable name and one home,
     /// not a falsifier the table does not already carry.
     #[test]
     fn open_recent_targets_the_invoking_window() {
@@ -1228,16 +1228,9 @@ mod tests {
     /// would make the palette refuse to raise exactly that window while every other
     /// row worked.
     ///
-    /// FALSIFYING EDIT: restore `PaletteRowKind::SwitchWindow => Unsupported(…)`.
-    /// PREDICTED: the assertion sits inside the loop, so the run reports the first
-    /// failing row — `SwitchWindow + a window index`, expecting `SwitchWindow(7)`.
-    /// PREDICTED NOT ISOLATED: [`open_recent_targets_the_invoking_window`]'s third
-    /// half and [`palette_rows_offer_one_switch_row_per_other_window`] redden beside
-    /// it, both because every switch row then fails [`palette_rows`]' filter and
-    /// disappears from the list.
-    /// [`palette_unsupported_reasons_are_distinct_and_non_empty`] stays GREEN
-    /// through it, and deliberately: its probe passes no window index, so it
-    /// exercises the arm that is `Unsupported` either way.
+    /// [`palette_unsupported_reasons_are_distinct_and_non_empty`] cannot stand in for
+    /// the `SwitchWindow` rows: its probe passes no window index, so it exercises the
+    /// arm that is `Unsupported` either way.
     #[test]
     fn palette_action_table() {
         let undispatched = undispatched_probe();
@@ -1928,14 +1921,9 @@ mod tests {
     /// on a single space. This test would keep passing against a copy that had picked
     /// up a doubled space or a capital on the way across the crate boundary.
     ///
-    /// FALSIFYING EDIT: set [`NEW_WINDOW_PALETTE_QUERY`] to `"new"`. PREDICTED: the
-    /// UNFILTERED count reddens first, reporting 3 candidates and printing `New`,
-    /// `New Tab` and `New Window`; relaxing it, the actionable count reports 3 too,
-    /// since all three are dispatched; and relaxing that, the command assertion names
-    /// `New` / `Command::NewBuffer` as
-    /// the row that would run instead — the smoke would replace the buffer in the
-    /// window it already had and never open a second one, so its `nvim`-child count
-    /// would stay at 1. PREDICTED ISOLATED: yes — no other test reads this constant.
+    /// No other test reads this constant. A query that also matched `New` would let
+    /// the smoke replace the buffer in the window it already had and never open a
+    /// second one, so its `nvim`-child count would stay at 1.
     #[test]
     fn the_new_window_palette_query_selects_the_new_window_row() {
         let key = Command::NewWindow.spec().id;
@@ -2043,19 +2031,11 @@ mod tests {
     /// that block ever stops inverting, the tie-break has changed and the first two
     /// blocks have stopped being statements about ranking at all.
     ///
-    /// Falsifier: rename `Command::Preview`'s title to `Preview the document` — still
-    /// a `prv` subsequence, but 20 characters against `Preview in Browser`'s 18, so
-    /// the `len` tie-break inverts and the empty-MRU block reddens naming
-    /// `Preview in Browser` as the top row. Deleting the classification filter from
-    /// [`palette_rows`] reddens the `actionable_rows` clause instead, which is what
-    /// the unfiltered floor exists to keep meaningful.
-    ///
-    /// Reverting `Command::PreviewInBrowser` to `UiAction::Deferred` reddens the
-    /// `actionable_rows` clause too, and MEASURED it is that clause and not the
-    /// unfiltered floor: `rank_palette` runs before the filter, so the floor of 2 still
-    /// holds while `palette_rows` drops to one row.
-    /// `command_action::tests::dispatched_commands_are_the_expected_set` reddens beside
-    /// it, which is how the pair is told apart from a registry change.
+    /// The `len` tie-break is what the empty-MRU block rests on: a `Preview` title
+    /// longer than `Preview in Browser`'s 18 characters would invert it. The
+    /// `actionable_rows` clause is what catches a lost classification filter or a
+    /// `Command::PreviewInBrowser` demoted to `UiAction::Deferred`: `rank_palette` runs
+    /// before the filter, so the unfiltered floor of 2 holds either way.
     #[test]
     fn palette_rows_for_the_preview_smoke_rank_the_named_command_first() {
         for case in PREVIEW_SMOKE_QUERIES {
@@ -2387,14 +2367,8 @@ mod tests {
     /// exactly one Switch to Window row, carrying that window's id and core's
     /// verbatim label.
     ///
-    /// This is the switch half's primary falsifier, and it is the twin of
-    /// [`palette_rows_include_recent_dirs`]. **Revert:** restore
-    /// `rank_palette(recent_dirs, &[], …)` in [`palette_rows`] — i.e. drop the
-    /// `windows` argument on the floor. PREDICTED: the count assertion reports the
-    /// registry's size instead of one more than it, and the switch-row count reports
-    /// 0. PREDICTED NOT ISOLATED — [`open_recent_targets_the_invoking_window`]'s
-    /// third half reddens beside it, which is the pairing that says the argument was
-    /// dropped rather than that the classification changed.
+    /// It is the twin of [`palette_rows_include_recent_dirs`], and the switch half's
+    /// primary check that [`palette_rows`] passes `windows` to [`rank_palette`].
     ///
     /// The CONTROL case is what makes the rest attributable: with no windows passed,
     /// no switch row exists at all, so a row found afterwards came from the argument

@@ -1580,16 +1580,6 @@ fn temp_cwd_name_cannot_satisfy_any_smoke_assertion() {
 ///
 /// All of them are checked here rather than from guards of their own.
 ///
-/// ## Measured red run
-///
-/// The sidebar-toggle exemption block was demonstrated RED by renaming [`SIDEBARTOGGLE_FILE`]
-/// to `"zzmikeleaf.md"`, i.e. by making the sidebar-toggle smoke's fixture stop
-/// carrying the term that smoke reads off it. The guard failed with
-/// `SIDEBARTOGGLE_FILE = "zzmikeleaf.md" no longer contains SIDEBARTOGGLE_OCR_ABSENT
-/// = "sbtangoleaf"`, naming the consequence — capture A would be VACUOUS, so the
-/// smoke's must-not-contain discriminator would hold permanently while proving
-/// nothing.
-///
 /// PURE, like the other fixture guards: no compositor, no `require_smoke_env`, no
 /// cage slot, no subprocess.
 #[test]

@@ -259,10 +259,6 @@ fn start_core_over_an_existing_target() -> OverwriteFixture {
 /// SUCCESSFUL rename would have moved `Snapshot::current_file` to the target. Reading
 /// it back still on the source's own path says the rename did not happen, rather than
 /// that it has not happened yet.
-///
-/// FALSIFYING EDIT: make `input::apply`'s `SaveAs` arm always emit `saveas!`. RED
-/// here — the file comes back holding `SAVE_TEXT` and `current_file` has moved — while
-/// [`save_as_with_force_overwrites`] stays GREEN. The two isolate each other.
 #[test]
 fn save_as_refuses_to_overwrite_without_force() {
     // Destructured rather than held as one value so `core.shutdown()` can consume the
@@ -348,10 +344,6 @@ fn save_as_refuses_to_overwrite_without_force() {
 /// what the GTK front end requests, because its own dialog has already confirmed the
 /// overwrite (`wolf_gnome::save_ui::save_as_target` pins the request side; only this
 /// test can say the request has the effect it claims).
-///
-/// FALSIFYING EDIT: drop the `!` — i.e. make `input::apply`'s `SaveAs` arm always emit
-/// plain `saveas`. RED here on the poll timeout, while
-/// [`save_as_refuses_to_overwrite_without_force`] stays GREEN.
 #[test]
 fn save_as_with_force_overwrites() {
     let OverwriteFixture {

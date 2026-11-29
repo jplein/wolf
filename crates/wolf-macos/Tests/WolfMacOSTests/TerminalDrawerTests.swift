@@ -6,18 +6,11 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A packed `0x00RRGGBB` colour as an sRGB `NSColor`.
-private func srgb(_ packed: UInt32) -> NSColor {
-  NSColor(
-    srgbRed: CGFloat((packed >> 16) & 0xFF) / 255, green: CGFloat((packed >> 8) & 0xFF) / 255,
-    blue: CGFloat(packed & 0xFF) / 255, alpha: 1)
-}
-
 @MainActor
 final class TerminalDrawerTests: XCTestCase {
 
   /// The background the drawer's shell prints, far from any default terminal colour.
-  private let crimson = srgb(0x00DC_143C)
+  private let crimson = srgbColour(0x00DC_143C)
   /// Eight crimson-background spaces, then a newline. Typed, the line holds no crimson.
   private let crimsonLine = "printf '\\033[48;2;220;20;60m        \\033[0m\\n'"
 

@@ -3657,11 +3657,6 @@ fn file_picker_covers_the_live_preview_under_cage() {
 ///   channel, are not;
 /// - the picker box's fill `(54, 54, 58)` is not.
 ///
-/// Falsify: compare exactly in [`rgb_within`] (the cairo row fails); drop one channel's
-/// comparison (that channel's two-step row fails); write a channel's comparison as
-/// `a.0.saturating_sub(b.0)`, which is one-sided (the reversed order fails); raise the
-/// tolerance to 2 (all three two-step rows fail).
-///
 /// ## What it needs
 ///
 /// No environment at all: no compositor, no [`require_smoke_env`], no subprocess.

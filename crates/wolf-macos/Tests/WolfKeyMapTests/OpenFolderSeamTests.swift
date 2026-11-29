@@ -137,9 +137,7 @@ final class OpenFolderSeamTests: XCTestCase {
   // MARK: - M6: canonical directory
 
   func testCanonicalDirectoryResolvesASymlink() throws {
-    let env = ProcessInfo.processInfo.environment
-    let base = env["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
-    let scratch = (base as NSString).appendingPathComponent("wolf-open-folder-\(UUID().uuidString)")
+    let scratch = try scratchDirectory("wolf-open-folder")
     let target = (scratch as NSString).appendingPathComponent("target")
     let link = (scratch as NSString).appendingPathComponent("link")
     try FileManager.default.createDirectory(atPath: target, withIntermediateDirectories: true)

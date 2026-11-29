@@ -116,7 +116,7 @@ final class SymbolsFallbackTests: XCTestCase {
     else {
       XCTFail(
         "premise: \(Self.jetBrains) and the symbols face share none of "
-          + Self.powerline.map { hex($0) }.joined(separator: ", ")
+          + Self.powerline.map { codePoint($0) }.joined(separator: ", ")
           + ", so no glyph shows which face wins where both map it")
       return
     }
@@ -126,12 +126,12 @@ final class SymbolsFallbackTests: XCTestCase {
     let apart = compare(own, to: direct)
     XCTAssertFalse(
       apart.matches,
-      "premise: \(Self.jetBrains)'s own \(hex(code)) draws like the symbols face's"
+      "premise: \(Self.jetBrains)'s own \(codePoint(code)) draws like the symbols face's"
         + " (\(apart.counts)), so which face painted it cannot be told apart")
     let drawn = compare(draw(code, metrics: metrics, style: style), to: own)
     XCTAssertTrue(
       drawn.matches,
-      "\(hex(code)), which \(Self.jetBrains) maps, does not draw like \(Self.jetBrains)'s own"
+      "\(codePoint(code)), which \(Self.jetBrains) maps, does not draw like \(Self.jetBrains)'s own"
         + " glyph (\(drawn.counts)): the symbols face sits ahead of the configured face, or"
         + " the cascaded face is not the configured face")
   }
@@ -177,7 +177,7 @@ final class SymbolsFallbackTests: XCTestCase {
         to: draw(Self.folder, metrics: plain, style: style))
       XCTAssertFalse(
         apart.matches,
-        "premise: \(family) draws \(hex(Self.folder)) alike with and without the symbols"
+        "premise: \(family) draws \(codePoint(Self.folder)) alike with and without the symbols"
           + " cascade (\(apart.counts)), so the metrics below compare two uncascaded measures")
       XCTAssertEqual(
         cascaded.cellWidth, plain.cellWidth,
@@ -201,15 +201,15 @@ final class SymbolsFallbackTests: XCTestCase {
     let plain = plainFaces(Self.defaultFamily, size: Self.steppedSize)
     XCTAssertFalse(
       maps(plain.regular, Self.hangul),
-      "premise: \(Self.defaultFamily) maps \(hex(Self.hangul)), so the system cascade is"
+      "premise: \(Self.defaultFamily) maps \(codePoint(Self.hangul)), so the system cascade is"
         + " never consulted for it")
     XCTAssertFalse(
       maps(symbolsFont(size: Self.steppedSize), Self.hangul),
-      "premise: the symbols face maps \(hex(Self.hangul)), so it, not the system, paints it")
+      "premise: the symbols face maps \(codePoint(Self.hangul)), so it, not the system, paints it")
     let fallback = runFamilies(Self.hangul, font: plain.regular)
     XCTAssertFalse(
       fallback.isEmpty || fallback.contains("LastResort"),
-      "premise: the plain face's own cascade draws \(hex(Self.hangul)) from \(fallback), not"
+      "premise: the plain face's own cascade draws \(codePoint(Self.hangul)) from \(fallback), not"
         + " a real Hangul face, so a cascade cut short at LastResort draws the same")
     let style = glyphStyle(.regular)
     let drawn = compare(
@@ -217,7 +217,7 @@ final class SymbolsFallbackTests: XCTestCase {
       to: draw(Self.hangul, metrics: faceMetrics(metrics, plain), style: style))
     XCTAssertTrue(
       drawn.matches,
-      "\(hex(Self.hangul)) does not draw as the plain face's system cascade draws it"
+      "\(codePoint(Self.hangul)) does not draw as the plain face's system cascade draws it"
         + " (\(drawn.counts)): the cascade after the symbols face is not the system list")
   }
 
@@ -250,7 +250,7 @@ final class SymbolsFallbackTests: XCTestCase {
     )
     XCTAssertTrue(
       drawn.matches,
-      "with no symbols font, \(hex(Self.folder)) does not draw as the system cascade alone"
+      "with no symbols font, \(codePoint(Self.folder)) does not draw as the system cascade alone"
         + " draws it (\(drawn.counts)): the faces were changed anyway")
   }
 
@@ -276,7 +276,7 @@ final class SymbolsFallbackTests: XCTestCase {
     }
     guard shown, let background else {
       XCTFail(
-        "premise: the active grid never showed \(hex(Self.folder)) in #00FF00 at row 1,"
+        "premise: the active grid never showed \(codePoint(Self.folder)) in #00FF00 at row 1,"
           + " column 0: the typed :lua line did not run, or the highlight did not apply")
       return
     }
@@ -296,12 +296,12 @@ final class SymbolsFallbackTests: XCTestCase {
     let total = reference.kept + reference.right
     XCTAssertGreaterThan(
       reference.right, total / 10,
-      "premise: \(hex(Self.folder)) drawn alone puts \(reference.right) of its \(total) green"
+      "premise: \(codePoint(Self.folder)) drawn alone puts \(reference.right) of its \(total) green"
         + " pixels right of its cell, so overpainting the next cell cannot be seen")
     let threshold = reference.kept + reference.right / 2
     XCTAssertGreaterThanOrEqual(
       grid, threshold,
-      "the editor grid shows \(grid) green pixels of \(hex(Self.folder)); drawn alone it has"
+      "the editor grid shows \(grid) green pixels of \(codePoint(Self.folder)); drawn alone it has"
         + " \(reference.kept) that no later fill covers and \(reference.right) right of its"
         + " cell. Near \(reference.kept): the next cell's background is painted over the icon,"
         + " so the row is not filled before its glyphs. Near 0: the icon is not drawn at all")
@@ -340,7 +340,7 @@ final class SymbolsFallbackTests: XCTestCase {
     file: StaticString = #filePath, line: UInt = #line
   ) {
     let size = CTFontGetSize(metrics.font)
-    let what = "\(family) \(face) at \(size) pt, \(hex(code))"
+    let what = "\(family) \(face) at \(size) pt, \(codePoint(code))"
     let plain = plainFaces(family, size: size)
     XCTAssertFalse(
       maps(plain.font(for: face), code),
@@ -476,12 +476,12 @@ final class SymbolsFallbackTests: XCTestCase {
 
   private func text(_ code: UInt16) -> String {
     guard let scalar = Unicode.Scalar(code) else {
-      preconditionFailure("\(hex(code)) is not a scalar value")
+      preconditionFailure("\(codePoint(code)) is not a scalar value")
     }
     return String(Character(scalar))
   }
 
-  private func hex(_ code: UInt16) -> String {
+  private func codePoint(_ code: UInt16) -> String {
     String(format: "U+%04X", code)
   }
 

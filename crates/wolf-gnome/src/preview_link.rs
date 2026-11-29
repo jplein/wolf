@@ -989,8 +989,6 @@ mod tests {
     /// location, a foreign authority is a security refusal, an empty `file:` path is a
     /// malformed link, and no scheme with no path is an empty `href`. Two sharing a
     /// string collapse two of those into a message that cannot be acted on.
-    ///
-    /// Falsifier: give the `about:` arm and the empty-target arm the same string.
     #[test]
     fn classify_refusal_reasons_are_distinct_and_mid_sentence() {
         /// How many refusing arms [`classify`] has, as a literal.
@@ -1349,9 +1347,9 @@ mod tests {
     /// standup.md` is the real input with a colon in a path segment, and the grammar
     /// rejects it because its first character is not ALPHA.
     ///
-    /// Falsifier: implement `scheme_of` as `uri.split_once(':').map(|(s, _)| s)`. The
-    /// `12:30` row answers `Some("/notes/12")`, and `classify`'s row-9 case for the
-    /// same input becomes an `OpenExternally` handing a local path to the desktop.
+    /// The `12:30` row is what a `uri.split_once(':')` gets wrong: it would answer
+    /// `Some("/notes/12")`, and `classify`'s row-9 case for the same input would hand
+    /// a local path to the desktop as an `OpenExternally`.
     #[test]
     fn scheme_of_follows_the_rfc_grammar() {
         let cases: [(&str, Option<&str>); 9] = [
@@ -1383,10 +1381,9 @@ mod tests {
     /// [`normalize_path`] is LEXICAL and touches no filesystem: symlink resolution
     /// would be a filesystem touch in a pure seam.
     ///
-    /// Falsifier: reach for `std::fs::canonicalize`. Every row below still passes for
-    /// paths that exist and the function starts answering differently for paths that
-    /// do not — and a pure seam gains a filesystem touch that a headless test cannot
-    /// see.
+    /// `std::fs::canonicalize` would pass every row below for paths that exist while
+    /// answering differently for paths that do not, and give a pure seam a
+    /// filesystem touch that a headless test cannot see.
     #[test]
     fn normalize_path_is_lexical_only() {
         let cases: [(&str, &str); 7] = [

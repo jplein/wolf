@@ -1657,8 +1657,6 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
 /// NO environment: no compositor, no [`require_smoke_env`], no cage slot, no
 /// subprocess. It runs in microseconds and still guards on a machine with no smoke
 /// toolchain at all.
-///
-/// Falsifier: raise [`PREVIEW_TYPE_DELAY_MS`] to 200.
 #[test]
 fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
     const GUARD: &str = "preview_burst_delay_stays_below_the_coalescer_trailing_delay";

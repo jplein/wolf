@@ -832,14 +832,6 @@ pub(crate) fn head_width_ratio(head: i64, tail: i64, smoke: &str, what: &str) ->
 /// it comes from a click-to-cell readback, and the per-pane chrome sits between the
 /// two. The pane area's own corner is a separate measurement,
 /// [`OVERLAY_ORIGIN_X_EXPECTED`] / [`OVERLAY_ORIGIN_Y_EXPECTED`].
-///
-/// ## Red-run revert
-///
-/// In `pane_view_pointer.rs::on_pane_press`, delete the
-/// `self.send_pane_mouse(target, MouseAction::Press, button, x, y, g);` line, leaving
-/// `on_pane_clicked` and the grid/button pinning in place. Expected symptom: both
-/// readbacks come back `1 1`, and the `l0 >= 2 && c0 >= 2` precondition fires first
-/// with the message naming "the press never reached Neovim". Restore, re-run, green.
 #[test]
 fn click_positions_the_cursor_under_cage() {
     const SMOKE: &str = "click_positions_the_cursor_under_cage";
@@ -1015,16 +1007,6 @@ fn click_positions_the_cursor_under_cage() {
 /// BY HAND against a real Neovim and never runs a GTK controller. It cannot observe
 /// whether `drag-update` is emitted, whether the offsets reconstruct, or whether the
 /// implicit grab holds — those three are exactly what this smoke adds.
-///
-/// ## Red-run revert
-///
-/// Make `pane_view_pointer.rs::on_pane_drag` an immediate no-op (`fn on_pane_drag(&self, …)
-/// { }`). The assertion that goes RED is **Drag Z's `visualmode() == "v"`**, not Drag
-/// A's: with `on_pane_drag` neutered Drag A and Drag B both still pass (measured —
-/// 3/3), because their press and release are at different cells and `on_pane_release`
-/// alone puts Neovim into visual mode. Expected symptom in `$SEL_Z`: an EMPTY
-/// `visualmode()` and marks `0 0 0 0`, with Drag Z's mode assertion firing first.
-/// Restore, re-run, green.
 #[test]
 fn drag_selects_a_range_under_cage() {
     const SMOKE: &str = "drag_selects_a_range_under_cage";
@@ -1316,14 +1298,6 @@ fn drag_selects_a_range_under_cage() {
 ///
 /// It also does NOT prove `record_pointer`: `on_pane_scroll` names the target grid
 /// explicitly, so a stuck `(0.0, 0.0)` pointer would still scroll the right window.
-///
-/// ## Red-run revert
-///
-/// In `pane_view.rs::make_pane_area`, replace the scroll controller's closure body
-/// with `glib::Propagation::Stop` alone, dropping the `inner.on_pane_scroll(...)`
-/// call. Expected symptom: all three readbacks are `1`, and
-/// `w0_down - w0_before == SCROLL_DETENTS` fails with an observed delta of 0.
-/// Restore, re-run, green.
 #[test]
 fn wheel_scroll_moves_the_viewport_under_cage() {
     const SMOKE: &str = "wheel_scroll_moves_the_viewport_under_cage";
@@ -1463,49 +1437,24 @@ fn wheel_scroll_moves_the_viewport_under_cage() {
 /// adds is the click before the close, and its assertion is on KEYBOARD LIVENESS
 /// AFTERWARDS, not on which pane survived.
 ///
-/// ## Red-run revert — THREE parts, not one
+/// ## What keeps keyboard input alive
 ///
-/// All three, or `$ALIVE2` still appears and the wedge assertion never fires (see
-/// the measured matrix below for what each smaller revert actually produces):
+/// Three things keep it alive: the pane's `DrawingArea` is not focusable
+/// (`pane_view.rs::make_pane_area`), a click grabs focus onto `cmdline_area` rather than
+/// onto the pane (`on_pane_clicked`), and `rebuild_pane_area`'s return-focus guard
+/// re-grabs it after a close. Without the first two the guard still keeps it alive, so
+/// the wedge needs all three gone.
 ///
-/// 1. `pane_view.rs::make_pane_area` — add `.focusable(true)` to the
-///    `gtk::DrawingArea::builder()` chain.
-/// 2. `pane_view.rs::on_pane_clicked` — replace `self.cmdline_area.grab_focus();`
-///    with a `grab_focus()` on the clicked pane's own `area` (the historical code).
-/// 3. `pane_view.rs::rebuild_pane_area` — neuter the return-focus guard, e.g.
-///    `let had_focus = false;` in place of
-///    `let had_focus = self.focus_inside_pane_area();`.
-///
-/// **Why (3) is required.** `detect_closes` removes the closed pane from
+/// **The guard is load-bearing.** `detect_closes` removes the closed pane from
 /// `self.panes` and THEN calls `rebuild_pane_area`, which samples
 /// `focus_inside_pane_area()` BEFORE any unparenting — at which moment the closed
 /// pane's `DrawingArea` is still in the widget tree and still holds GTK focus. So
 /// `had_focus` is `true` and the guard re-grabs focus onto `cmdline_area` after the
-/// rebuild. Reverting only (1)+(2) therefore leaves BOTH `ALIVE` assertions PASSING:
-/// keyboard input survives on the guard alone, which is the finding — the guard is
-/// load-bearing, measured rather than argued.
+/// rebuild, which alone keeps a focusable pane that takes its own clicks from wedging.
 ///
-/// ## The MEASURED revert matrix (2026-08-02) — Run B is NOT "still green"
-///
-/// Run B's two `ALIVE` assertions pass, but the RUN IS NOT GREEN OVERALL: that
-/// deliberately-broken configuration renders the surviving pane BLANK (screenshot
-/// inspected: sidebar and header draw, editor pane empty), so the OCR corroboration
-/// below fails. That is a SECOND, separate defect of a broken build, not the wedge,
-/// and it was reproduced twice. Do not record Run B as green; record it as "both
-/// `ALIVE` assertions pass, OCR fails".
-///
-/// ```text
-/// configuration                          | result
-/// ---------------------------------------|--------------------------------------
-/// revert (1) `.focusable(true)` only      | green
-/// revert (2) `area.grab_focus()` only     | green
-/// revert (1)+(2), guard intact  (Run B)   | ALIVE1 ok, ALIVE2 ok, OCR FAILS — pane blank
-/// revert (1)+(2)+(3)            (Run A)   | ALIVE1 ok, ALIVE2 ABSENT — the wedge
-/// ```
-///
-/// Run A is the headline red evidence and holds: it is the first execution of
-/// `df3bb3d`. The guard's load-bearingness is evidenced by the two `ALIVE`
-/// assertions passing in Run B, NOT by a green overall run.
+/// An OCR failure with both `ALIVE` assertions passing is not the wedge: a focusable
+/// pane that grabs its own focus, with the guard intact, paints the surviving pane
+/// blank, a second and separate defect.
 #[test]
 fn click_then_close_keeps_keyboard_input_alive_under_cage() {
     const SMOKE: &str = "click_then_close_keeps_keyboard_input_alive_under_cage";
@@ -1631,11 +1580,11 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
         "{SMOKE}: OCR did not contain {WEDGE_OCR_STAY:?} — the HEADING of {WEDGE_FILE_STAY}, the \
          pane that must SURVIVE the close. Both `ALIVE` readbacks passed, so keyboard input is \
          alive; this instead says the surviving pane stopped rendering, or that the wrong pane was \
-         closed. MEASURED PRECEDENT: this is exactly the shape of Run B in this smoke's revert \
-         matrix — with `.focusable(true)` and `area.grab_focus()` both reverted but the \
-         `rebuild_pane_area` guard intact, the surviving pane renders BLANK while keyboard input \
-         keeps working. If a revert is in flight, check for a half-reverted focus setup before \
-         suspecting the renderer. PNG kept at {} for inspection. OCR output was:\n{ocr_text}",
+         closed. MEASURED PRECEDENT: with `.focusable(true)` and `area.grab_focus()` both \
+         reverted but the `rebuild_pane_area` guard intact, the surviving pane renders BLANK \
+         while keyboard input keeps working. If a revert is in flight, check for a \
+         half-reverted focus setup before suspecting the renderer. PNG kept at {} for \
+         inspection. OCR output was:\n{ocr_text}",
         out_png.display()
     );
     assert!(

@@ -744,8 +744,6 @@ mod tests {
     /// a duplicate is a wrong-slot write rather than a cosmetic defect. The label is
     /// the report-table name, which the documented report surface fixes, so both
     /// halves are contract.
-    ///
-    /// Falsifying edit: change `DrawGrid`'s label to `"draw.cells"`.
     #[test]
     fn bucket_indices_and_labels_table() {
         let cases: [(Bucket, usize, &str); 15] = [
@@ -814,8 +812,6 @@ mod tests {
     /// width-14 field: a 14-character label fills it and butts against the
     /// right-aligned count, so the table stops being column-aligned and the two
     /// front-ends' reports stop being `diff`-able.
-    ///
-    /// Falsifying edit: make `WakeTree` return `"wake.tabs"`.
     #[test]
     fn bucket_labels_are_unique_and_fit_the_report_column() {
         assert_eq!(
@@ -878,8 +874,7 @@ mod tests {
     /// The spellings are the documented report surface's. The parser takes the RAW
     /// value rather than a map, so this test touches no process environment.
     ///
-    /// Falsifying edit: drop the `trim()` (row `" on "` fires) or
-    /// drop the lowercasing (rows `"TRUE"` and `"Yes"` fire).
+    /// Row `" on "` pins the `trim()`, and rows `"TRUE"` and `"Yes"` the lowercasing.
     #[test]
     fn is_enabled_table() {
         let cases = [
@@ -990,8 +985,8 @@ mod tests {
     /// applied to the same input the production code sees: an expectation derived
     /// through the function under test holds whatever that function does.
     ///
-    /// Falsifying edit: delete the `v > 0.0` guard — rows `"0"` and
-    /// `"-1"` fire, the second by panicking rather than by comparing.
+    /// Rows `"0"` and `"-1"` pin the `v > 0.0` guard; without it the second panics
+    /// rather than comparing.
     ///
     /// "At most one hour" is INCLUSIVE: `"3600"` is accepted and `"3600.5"` is not.
     #[test]
@@ -1104,8 +1099,7 @@ mod tests {
     /// `File::open("")` fails with `ENOENT` rather than degrading, and the documented
     /// report surface rejects both.
     ///
-    /// Falsifying edits: return `raw` untrimmed — the surrounding-whitespace row
-    /// fires; drop the `is_empty` arm — the empty and whitespace-only rows fire.
+    /// The surrounding-whitespace row pins the trim.
     #[test]
     fn report_file_path_table() {
         let cases = [
@@ -1181,8 +1175,7 @@ mod tests {
     /// decision is a comparison between two values, and testing it against a real
     /// clock would measure the scheduler instead.
     ///
-    /// Falsifying edit: change `>=` to `>` — the exactly-equal rows
-    /// fire, and nothing else does.
+    /// The exactly-equal rows are the only ones that tell `>=` from `>`.
     #[test]
     fn interval_elapsed_table() {
         let cases = [
@@ -1326,9 +1319,8 @@ mod tests {
     /// makes the p95 column trustworthy as a frame-budget reading; an interpolating
     /// variant would report a frame time no frame ever took.
     ///
-    /// Falsifying edits: change `ceil` to `floor` — the `[10, 20]`
-    /// p95 row and the `1..=100` p95 row fire; drop the `- 1` — the `[10, 20, 30]`
-    /// p50 row and the `1..=100` rows fire.
+    /// The `[10, 20]` p95 row and the `1..=100` p95 row pin the `ceil`; the
+    /// `[10, 20, 30]` p50 row and the `1..=100` rows pin the `- 1`.
     #[test]
     fn percentile_nearest_rank_table() {
         let one_to_hundred: Vec<u64> = (1..=100).collect();
@@ -1468,9 +1460,8 @@ mod tests {
     /// — can. That case is the second half of this test and is the clamp's only
     /// falsifier in the suite.
     ///
-    /// Falsifying edit: delete the `rank >= len` arm — `percentile(&[1, 2, 3], 1.5)`
-    /// then computes index `ceil(4.5) - 1 == 4` into a three-element slice and
-    /// panics.
+    /// Without the `rank >= len` arm, `percentile(&[1, 2, 3], 1.5)` would compute
+    /// index `ceil(4.5) - 1 == 4` into a three-element slice and panic.
     #[test]
     fn percentile_p95_never_exceeds_max() {
         for n in 1_u64..=50 {
@@ -1529,8 +1520,6 @@ mod tests {
     /// with no preview open, `prev.render` and `prev.load` must be ABSENT from the
     /// file, which is the only thing separating "the labels are wired" from "the
     /// formatter prints all fifteen labels whatever was recorded".
-    ///
-    /// Falsifying edit: delete the `count == 0` skip in `summarize`.
     #[test]
     fn recording_one_bucket_leaves_others_empty() {
         let mut stats = FrameStats::new();
@@ -1572,8 +1561,6 @@ mod tests {
     /// array shows up as a missing row or as a value landing under the wrong label,
     /// rather than as a silently-equal duplicate. This is the tripwire for the
     /// storage ever ceasing to derive its size from `Bucket::ALL.len()`.
-    ///
-    /// Falsifying edit: make two variants return the same `index()`.
     #[test]
     fn every_bucket_round_trips_through_record_and_summarize() {
         let mut stats = FrameStats::new();
@@ -1638,9 +1625,6 @@ mod tests {
     /// the capacity is re-typed locally, because a rank recomputed from
     /// `SAMPLE_CAPACITY` with the same formula the implementation uses would hold
     /// for whatever formula that was.
-    ///
-    /// Falsifying edit: keep the FIRST capacity samples instead of
-    /// the last.
     #[test]
     fn ring_bound_keeps_exact_count_and_windowed_percentiles() {
         assert_eq!(
@@ -1736,8 +1720,6 @@ mod tests {
     /// percentiles are exact and the row must NOT claim otherwise; one sample later
     /// it must. Both arms are asserted, because a `>=` implementation passes the
     /// first-arm-only version of this test in the wrong direction.
-    ///
-    /// Falsifying edit: change `>` to `>=`.
     #[test]
     fn exactly_capacity_samples_is_not_truncated() {
         let capacity = u64::try_from(SAMPLE_CAPACITY).expect("SAMPLE_CAPACITY fits in a u64");
@@ -1828,8 +1810,6 @@ mod tests {
     /// The ratio itself is an UPPER BOUND on wakes attributable to typing — mouse,
     /// scroll, resize and out-of-band core notifications all inflate it — which is
     /// why nothing here or in the cage smoke asserts on its VALUE against a live run.
-    ///
-    /// Falsifying edit: relax the `keystrokes > 0` guard.
     #[test]
     fn wakes_per_keystroke_table() {
         let cases = [
@@ -1918,8 +1898,6 @@ mod tests {
     /// behind would make every report after the first cumulative — and the
     /// measurement's "before and after" comparison would be between one interval and
     /// a growing prefix of the whole session.
-    ///
-    /// Falsifying edit: drop `samples.clear()`.
     #[test]
     fn reset_zeroes_everything() {
         let mut stats = FrameStats::new();
@@ -1966,8 +1944,6 @@ mod tests {
     /// a stale write index — a ring that resumed mid-buffer and left old entries live
     /// — shows up as a max or a p95 far outside the small range rather than as a
     /// value that merely looks a little off.
-    ///
-    /// Falsifying edit: drop the write-index reset.
     #[test]
     fn reset_starts_a_fresh_window_with_no_leakage() {
         let mut stats = FrameStats::new();
@@ -2023,8 +1999,6 @@ mod tests {
     ///
     /// The zero-nanosecond row states one reading explicitly: a sample of zero is
     /// still a SAMPLE, so `is_empty` is count-based rather than sum-based.
-    ///
-    /// Falsifying edit: make `is_empty` ignore the keystroke counter.
     #[test]
     fn is_empty_tracks_all_three_mutators() {
         let fresh = FrameStats::new();
@@ -2095,9 +2069,6 @@ mod tests {
     /// `prev.render` (8) so that the emitted order 0, 8, 10 can only come from a
     /// sort. Their labels are 4, 9 and 11 characters and their counts 3, 2 and 3
     /// digits, so no single width can satisfy all three by coincidence.
-    ///
-    /// Falsifying edits: change any width by one, drop the `*`, or
-    /// drop the sort.
     #[test]
     fn format_produces_the_exact_pinned_table() {
         assert_eq!(
@@ -2242,8 +2213,6 @@ mod tests {
     ///
     /// The `n/a` matters because the alternative spellings are all lies: `0.00` says
     /// the user typed and nothing woke, `NaN` and `inf` say the guard is missing.
-    ///
-    /// Falsifying edit: print `0.00` for the `None` ratio.
     #[test]
     fn format_emits_header_and_footer_with_no_buckets() {
         let report = Report {
@@ -2277,8 +2246,6 @@ mod tests {
     /// The prefix is what makes a report recoverable from an interleaved stderr, so a
     /// footer or a header that lost it is invisible to `grep wolf-frame-stats` and
     /// invisible to the cage smoke's parser. The `+ 3` is header, column row, footer.
-    ///
-    /// Falsifying edit: drop the prefix from the footer.
     #[test]
     fn every_formatted_line_carries_the_grep_prefix() {
         let mut stats = FrameStats::new();
@@ -2327,8 +2294,6 @@ mod tests {
     /// for each label in turn: a forward scan is satisfied by a duplicated label
     /// re-matching an earlier row, and every `wake.*` label carries `wake` as a
     /// prefix, so a substring scan is the weaker check here.
-    ///
-    /// Falsifying edit: remove the sort in `format_report`.
     #[test]
     fn formatted_bucket_rows_are_in_index_order() {
         let mut stats = FrameStats::new();

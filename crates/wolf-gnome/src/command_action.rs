@@ -496,15 +496,6 @@ mod tests {
     ///
     /// The length assertion against `COMMAND_SPECS` is what makes the table
     /// non-vacuous: a newly appended core command cannot be absorbed silently.
-    ///
-    /// FALSIFYING EDIT for the row that carries the content-width cap: classify
-    /// `Command::FullWidth` as `UiAction::Deferred`. MEASURED: `` case: 22 FullWidth:
-    /// toggles the focused buffer's content width — ui_action_for(FullWidth)
-    /// returned Deferred("the ~90-column content cap is a front-end feature
-    /// wolf-gnome does not implement"), which does not match the classification
-    /// pinned in `CASES` ``. This test was run ALONE under that edit, so the failure
-    /// above is its own and not
-    /// [`dispatched_commands_are_the_expected_set`]'s showing through it.
     #[test]
     fn ui_action_table() {
         assert_eq!(
@@ -556,19 +547,9 @@ mod tests {
 
     /// The set of commands `wolf-gnome` actually dispatches is exactly
     /// [`EXPECTED_DISPATCHED_IDS`] — no more (nothing quietly promoted) and no
-    /// fewer (nothing quietly demoted to `Deferred`).
-    ///
-    /// FALSIFYING EDIT: classify `Command::PreviewInBrowser` as `UiAction::Deferred`,
-    /// and run this test ALONE so its evidence is its own. Expected: the sorted `left`
-    /// comes back one element short of `right`, the missing element being
-    /// `"preview_in_browser"` in sorted position between `"preview"` and
-    /// `"quit_application"`.
-    ///
-    /// MEASURED with the same shape on a different row, which is what says the diff
-    /// really is one element and really names the command rather than reporting that
-    /// "the set changed": classifying `Command::FullWidth` as `UiAction::Deferred` puts
-    /// `"full_width"` in sorted position between `"edit"` and `"go_to_file"` and
-    /// changes nothing else.
+    /// fewer (nothing quietly demoted to `Deferred`). Both sides are sorted, so a
+    /// demoted command shows as the one id missing from `left`, named, rather than
+    /// as a report that "the set changed".
     #[test]
     fn dispatched_commands_are_the_expected_set() {
         let mut dispatched: Vec<&'static str> = Vec::new();
@@ -823,16 +804,9 @@ mod tests {
     /// `crate::actions::tests::app_scoped_rows_are_performable_without_a_window`
     /// is the other half of the same rule and the two are read together: that one
     /// pins WHICH rows are `app.`-scoped, this one pins what those rows may mean.
-    ///
-    /// FALSIFYING EDIT: point the `app.new-window` row at `Command::NewBuffer`.
-    /// PREDICTED: this test reddens naming `app.new-window` and
-    /// `NewUntitledBuffer`. PREDICTED NOT ISOLATED —
-    /// `the_new_window_row_is_menu_only_and_listed` reddens on its `command`
-    /// assertion, `menu_labels_match_the_registry` on the "New Window" label
-    /// against the `New` title, and `command_action_round_trip` on two rows
-    /// claiming `Command::NewBuffer`. The pairing is the disclosure: a red here
-    /// ALONE would mean the row kept its command and the CLASSIFICATION of that
-    /// command moved, which is a different bug in a different file.
+    /// A red here alone, with the `actions` row tests green, means the row kept its
+    /// command and the CLASSIFICATION of that command moved, which is a different
+    /// bug in a different file.
     #[test]
     fn app_scoped_commands_classify_to_an_action_the_coordinator_performs() {
         use crate::actions::ACTION_TABLE;

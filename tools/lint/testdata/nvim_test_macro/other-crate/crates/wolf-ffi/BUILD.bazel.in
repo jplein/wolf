@@ -1,0 +1,5 @@
+load("//crates/wolf-test-support:defs.bzl", "wolf_nvim_test")
+
+wolf_nvim_test(name = "bridge")
+
+wolf_nvim_test(name = "shared")

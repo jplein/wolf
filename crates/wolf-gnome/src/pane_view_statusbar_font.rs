@@ -268,24 +268,15 @@ mod tests {
     /// rather than a literal tuned until it passed, which would bury the rounding
     /// instead of naming it.
     ///
-    /// FALSIFYING EDITS. Each names the edit and the rows it fires on.
-    ///
-    /// - Delete `set_family` from [`strip_font`]: loop-2 rows 2, 3 and 4 fail on
-    ///   FAMILY while row 1 stays green, which is what names the failure as the
-    ///   OVERRIDE rather than as a base that went missing.
-    /// - Delete `set_absolute_size`: all four loop-2 rows fail on SIZE, the clone
-    ///   carrying the base's point size — which SIZE UNIT would catch as well, were the
-    ///   row to get that far. Family and weight stay green, naming the size alone.
-    /// - Drop the `* pango::SCALE`: all four rows fail on SIZE with the pixel count
-    ///   itself, a strip a thousandth of its intended height.
-    /// - Hardcode `set_weight(Bold)`: loop-2 rows 1, 2 and 4 fail on WEIGHT and row 3
-    ///   stays green — bold is not a constant, and an inactive pane's filename must not
-    ///   be bold.
-    /// - Drop the trim-and-empty guard in [`ui_font_family`]: loop-1 row 5 fails, and
-    ///   rows 2, 3 and 4 stay green. Read the first non-claim before reading anything
-    ///   more into that.
-    /// - Replace the Pango parse with `split_whitespace().next()`: loop-1 row 9 fails,
-    ///   a two-word family arriving as its first word.
+    /// - Loop-2 row 1 is a base the override must not disturb, so a missing
+    ///   `set_family` reads as the OVERRIDE failing rather than as a base that went
+    ///   missing.
+    /// - Loop-2 row 3 is bold and the others are not: bold is not a constant, and an
+    ///   inactive pane's filename must not be bold.
+    /// - Loop-1 row 5 pins the trim-and-empty guard in [`ui_font_family`]; read the
+    ///   first non-claim before reading anything more into rows 2 to 4.
+    /// - Loop-1 row 9 pins the Pango parse: a two-word family must not arrive as its
+    ///   first word.
     ///
     /// THREE NON-CLAIMS, so nobody reads more into these rows than they hold.
     ///

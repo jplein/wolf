@@ -152,6 +152,14 @@ if [ "$platform" = linux ]; then
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
+  run nvim-test-macro ./tools/lint/nvim_test_macro_check.sh
+  run nvim-test-macro-check-test ./tools/lint/nvim_test_macro_check_test.sh
+  run falsifier-text ./tools/lint/falsifier_text_check.sh
+  run falsifier-text-check-test ./tools/lint/falsifier_text_check_test.sh
+  run shared-helpers ./tools/lint/shared_helpers_check.sh
+  run shared-helpers-check-test ./tools/lint/shared_helpers_check_test.sh
+  run macos-test-tmpdir ./tools/lint/macos_test_tmpdir_check.sh
+  run macos-test-tmpdir-check-test ./tools/lint/macos_test_tmpdir_check_test.sh
   run rustfmt-files-test ./tools/lint/rustfmt_files_test.sh
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh

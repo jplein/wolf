@@ -365,10 +365,6 @@ mod tests {
 
     /// With BOTH bits set the answer is the wave, stated on its own so a
     /// regression names the rule rather than four table rows.
-    ///
-    /// Falsifier: swap the two arms in `glyph_decoration` so `underline` is tested
-    /// first. This case reddens ahead of the table, and reports `Single`: a
-    /// straight line where Neovim asked for a wave.
     #[test]
     fn undercurl_wins_over_a_plain_underline() {
         for special in [NO_SPECIAL, SPECIAL] {
@@ -389,10 +385,9 @@ mod tests {
     /// An unset `special` leaves the underline colour to Pango, and a style that
     /// draws no underline names no colour either.
     ///
-    /// Falsifier: `underline_color: style.special.or(style.fg)`. Every row below
-    /// then reports `Some(#eeeeee)` — the fixture's foreground is `Some` and
-    /// distinct precisely so that revert is observable rather than
-    /// indistinguishable from the correct answer.
+    /// The fixture's foreground is `Some` and distinct precisely so that a fallback
+    /// to `style.fg` is observable rather than indistinguishable from the correct
+    /// answer.
     #[test]
     fn an_unset_special_leaves_the_underline_colour_to_pango() {
         let plain = glyph_decoration(&style_with(true, false, false, NO_SPECIAL));
@@ -430,10 +425,8 @@ mod tests {
     /// The expectations are LITERALS, never `255 * PANGO_CHANNEL_SCALE`: written
     /// that way they would move with the constant they exist to pin. The mid row
     /// carries three DIFFERENT channels, so a transposed return (`(b, g, r)`)
-    /// fails it too.
-    ///
-    /// Falsifier: change the scale to 256. The white row then reports 65280, a
-    /// visibly off-white for every decoration drawn in a saturated channel.
+    /// fails it too. The white row pins the top: a scale of 256 would give 65280,
+    /// a visibly off-white for every decoration drawn in a saturated channel.
     #[test]
     fn pango_channels_scale_a_byte_to_the_full_range() {
         let white = pango_channels(Rgb {

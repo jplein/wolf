@@ -277,6 +277,7 @@ swift_test(
         "Tests/WolfKeyMapTests/PreviewSeamTests.swift",
         "Tests/WolfKeyMapTests/PreviewWidthSeamTests.swift",
         "Tests/WolfKeyMapTests/RestoreSeamTests.swift",
+        "Tests/WolfKeyMapTests/ScratchDirectory.swift",
         "Tests/WolfKeyMapTests/ScrollAccumulatorTests.swift",
         "Tests/WolfKeyMapTests/ScrollbarGeometryTests.swift",
         "Tests/WolfKeyMapTests/SearchBudgetSeamTests.swift",

@@ -237,13 +237,11 @@ final class FileOpenSeamTests: XCTestCase {
   /// A fresh repository under `TEST_TMPDIR`, canonical as core reports paths: a directory with a
   /// `.git` directory.
   private func repository() throws -> String {
-    let env = ProcessInfo.processInfo.environment
-    let tmp = env["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
-    let made = (tmp as NSString).appendingPathComponent("file-open-repo-\(UUID().uuidString)")
+    let made = try scratchDirectory("file-open-repo")
     try FileManager.default.createDirectory(
       atPath: (made as NSString).appendingPathComponent(".git"),
       withIntermediateDirectories: true)
-    return OpenFolderSeam.canonicalDirectory(made)
+    return made
   }
 
   /// A current tab's id, or `nil`.

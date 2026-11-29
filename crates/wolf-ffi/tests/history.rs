@@ -102,7 +102,7 @@ fn edit_and_wait_for_top_row(handle: &wolf_ffi::WolfCoreHandle, win: i64, name: 
 }
 
 /// Blocks until `handle.active_win()` reports a real (non-zero) handle.
-fn wait_for_active_win(handle: &wolf_ffi::WolfCoreHandle) -> i64 {
+fn wait_for_nonzero_active_win(handle: &wolf_ffi::WolfCoreHandle) -> i64 {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     let mut win = handle.active_win();
     while Instant::now() < deadline {
@@ -149,7 +149,7 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
 
     // --- 1. Attach; visit a.md -> b.md -> c.md in the one pane ---------------
     wait_for_attach(&handle);
-    let win = wait_for_active_win(&handle);
+    let win = wait_for_nonzero_active_win(&handle);
 
     edit_and_wait_for_top_row(&handle, win, "a.md");
     edit_and_wait_for_top_row(&handle, win, "b.md");
@@ -280,7 +280,7 @@ fn history_bridge_is_neutral_for_unknown_windows_the_drawer_and_after_shutdown()
     .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
 
     wait_for_attach(&handle);
-    let win = wait_for_active_win(&handle);
+    let win = wait_for_nonzero_active_win(&handle);
     edit_and_wait_for_top_row(&handle, win, "a.md");
 
     // --- 1. An UNKNOWN window handle is neutral -----------------------------

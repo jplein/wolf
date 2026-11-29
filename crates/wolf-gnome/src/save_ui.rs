@@ -972,39 +972,19 @@ mod tests {
 
     /// Pins the Save decision for EVERY `(Option<Liveness>, SaveTarget)` input.
     ///
-    /// ## What it discriminates, and the edits that redden it
+    /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT 1 (behaviour 1) — change the `save_name(..) == None` arm from
-    /// `Choose` to `Write`. That is the arm that turns Save on a nameless buffer into
-    /// an `E32: No file name` the input pump degrades to a `tracing::warn!` nobody
-    /// sees. MEASURED: red, and ISOLATED — this test alone, 366 passed / 1 failed —
-    /// `save_press(Some(Alive), UNNAMED) must be Choose, got Write`, `left: Write`,
-    /// `right: Choose`.
-    ///
-    /// FALSIFYING EDIT 2 (behaviour 2) — add an existence probe and redirect a
-    /// named-but-absent buffer to `Choose`, which the save rule rejects.
-    /// `wolf_name_untitled` has already picked a collision-checked name that is on
-    /// screen in the pane statusbar and the window's file row, so Save
-    /// writes it; Ctrl+S and a typed `:w` must not disagree. MEASURED with
-    /// `Some(_) if target.path.is_some_and(Path::exists) => Write` and a `Choose`
-    /// fall-through: red, and isolated to this test — `save_press(Some(Alive), NAMED)
-    /// must be Write, got Choose`, `left: Choose`, `right: Write`. **Not a ROW-level
-    /// isolation**, and the difference matters to anyone reading this table: the row
-    /// loop aborts at its first failure, and `NAMED_NESTED` takes the same wrong
-    /// answer, since neither fixture path exists on any host. This table's paths are
-    /// synthetic, so no row of it can tell "absent from disk" from "present".
-    ///
-    /// FALSIFYING EDIT 3 (behaviour 5) — delete the `is_terminal` arm. The
-    /// `TERMINAL_WITH_PATH` row under `Alive` answers `Write`, because its path IS a
-    /// usable file name; the write then goes to a placeholder with nothing to write,
-    /// and the failure is again a warning nobody sees. MEASURED: red, and **not isolated** — several tests
-    /// fail together (362 passed / 5 failed), and the set is the diagnosis. This one;
-    /// [`only_a_live_core_may_save`], whose accepting set grows by exactly
-    /// `(0, "TERMINAL_WITH_PATH")`; [`save_press_reasons_are_distinct_and_non_empty`]
-    /// and [`the_two_presses_share_four_causes_and_split_the_wedged_one`], which lose
-    /// a probe; and [`liveness_is_decided_before_the_buffers_shape`], on its premise
-    /// panic `save_press(Alive, TERMINAL_WITH_PATH) must refuse, or the pane arms are
-    /// not reached at all`.
+    /// - Behaviour 1: the `save_name(..) == None` arm answers `Choose`. A `Write`
+    ///   there turns Save on a nameless buffer into an `E32: No file name` the input
+    ///   pump degrades to a `tracing::warn!` nobody sees.
+    /// - Behaviour 2: a named buffer writes, with no existence probe.
+    ///   `wolf_name_untitled` has already picked a collision-checked name that is on
+    ///   screen in the pane statusbar and the window's file row, so Save writes it;
+    ///   Ctrl+S and a typed `:w` must not disagree. This table's paths are synthetic,
+    ///   so no row of it can tell "absent from disk" from "present".
+    /// - Behaviour 5: the `TERMINAL_WITH_PATH` row under `Alive` refuses, though its
+    ///   path IS a usable file name; a write would go to a placeholder with nothing to
+    ///   write, and the failure would again be a warning nobody sees.
     #[test]
     fn save_press_table() {
         let cases = SAVE_PRESS_CASES;
@@ -1068,20 +1048,11 @@ mod tests {
     /// enums: a NAMED buffer is what Save As exists to RENAME, so it opens the dialog
     /// rather than writing.
     ///
-    /// FALSIFYING EDIT (behaviour 4) — make the `Some(Liveness::Dead)` or
-    /// `Some(Liveness::NotResponding)` arm fall through to the live behaviour. Seven
-    /// rows fail apiece, and the sharp one is the modal-over-the-stall-overlay case:
-    /// a native modal opening over the opaque overlay covers the Restart button,
-    /// which `liveness_ui` records as the only route out of a stall, while inviting
-    /// the user to name a file that will never be written. MEASURED on the `Dead`
-    /// arm: red, and **not isolated** — several tests fail together (362 passed / 5
-    /// failed). This one, on `save_as_press(Some(Dead), NAMED) must be Refuse, got
-    /// Choose`; [`only_a_live_core_may_open_the_save_dialog`], whose accepting set
-    /// grows by the whole `(2, …)` row of the domain;
-    /// [`save_as_press_reasons_are_distinct_and_non_empty`];
-    /// [`the_two_presses_share_four_causes_and_split_the_wedged_one`]; and
-    /// [`liveness_is_decided_before_the_buffers_shape`] on its baseline panic
-    /// `save_as_press(Some(Dead), NAMED) accepted, so this test has no baseline`.
+    /// Behaviour 4: the `Dead` and `NotResponding` rows refuse. The sharp one is the
+    /// modal-over-the-stall-overlay case: a native modal opening over the opaque
+    /// overlay covers the Restart button, which `liveness_ui` records as the only
+    /// route out of a stall, while inviting the user to name a file that will never
+    /// be written.
     #[test]
     fn save_as_press_table() {
         let cases = SAVE_AS_PRESS_CASES;
@@ -1125,18 +1096,9 @@ mod tests {
     /// table row, so a failure names the rule instead of quoting an index — the
     /// `nav_ui::only_a_live_core_with_a_real_window_may_move` convention.
     ///
-    /// FALSIFYING EDIT (behaviour 3) — make the `Some(Liveness::Dead)` arm fall
-    /// through to the live behaviour. The accepting set gains four entries here, and
-    /// `save_press_table` reddens on the same rows; the PAIR moving together is what
-    /// says the classification changed rather than this list. MEASURED: red, and
-    /// **not isolated** by design — several tests fail together (362 passed / 5 failed),
-    /// and here `left` reads `[(0, "NAMED"), (0, "NAMED_NESTED"), (0, "UNNAMED"),
-    /// (0, "EMPTY_PATH"), (2, "NAMED"), (2, "NAMED_NESTED"), (2, "UNNAMED"),
-    /// (2, "EMPTY_PATH")]` against a `right` of the four `(0, …)` entries alone. The
-    /// four companions are `save_press_table` (`save_press(Some(Dead), NAMED) must be
-    /// Refuse, got Write`), [`save_press_reasons_are_distinct_and_non_empty`],
-    /// [`the_two_presses_share_four_causes_and_split_the_wedged_one`], and
-    /// [`liveness_is_decided_before_the_buffers_shape`].
+    /// Behaviour 3. It moves together with `save_press_table`'s `Dead` rows, and the
+    /// PAIR moving together is what says the classification changed rather than this
+    /// list.
     ///
     /// The non-vacuity assertion is what stops a `save_press` of `|_, _| Refuse(..)`
     /// satisfying it while Save never saves anything again.
@@ -1180,13 +1142,6 @@ mod tests {
     }
 
     /// The same rule for Save As, stated over the whole domain.
-    ///
-    /// FALSIFYING EDIT (behaviour 4) — make `save_as_press` accept on `Dead`. The
-    /// accepting set gains four entries, and `save_as_press_table` reddens with it.
-    /// MEASURED: red, `left` reading `[(0, "NAMED"), (0, "NAMED_NESTED"),
-    /// (0, "UNNAMED"), (0, "EMPTY_PATH"), (2, "NAMED"), (2, "NAMED_NESTED"),
-    /// (2, "UNNAMED"), (2, "EMPTY_PATH")]`. Not isolated, and the companion set is
-    /// [`save_as_press_table`]'s — see it for the whole list.
     #[test]
     fn only_a_live_core_may_open_the_save_dialog() {
         let mut accepting: Vec<(u8, &'static str)> = Vec::new();
@@ -1232,17 +1187,11 @@ mod tests {
     /// both orderings answer `Refuse`, so the class says nothing and only the string
     /// distinguishes which arm won.
     ///
-    /// FALSIFYING EDIT (behaviour 5) — move the `is_preview` (or `is_terminal`) check
-    /// ABOVE the liveness match. This test fails on that row alone; every table row
-    /// stays green, because they compare classes. The cost of the wrong order is that
-    /// the printed line blames the pane for a hazard that belongs to the core, and a
-    /// user reading it goes looking at the wrong thing while a wedged Neovim goes
-    /// unnamed. MEASURED with the `is_preview` check hoisted: red, and ISOLATED —
-    /// this test alone, 366 passed / 1 failed —
-    /// `save_press(Some(NotResponding), PREVIEW_WITH_PATH) blamed a preview pane
-    /// rather than the CORE`, with `left` the preview string and `right` the wedged
-    /// one. That the whole rest of the module stays green is the point: no class
-    /// comparison can see an ordering change.
+    /// Behaviour 5. Every table row compares classes, so no class comparison can see
+    /// an ordering change, and this test is the only one that does. The cost of the
+    /// wrong order is that the printed line blames the pane for a hazard that belongs
+    /// to the core, and a user reading it goes looking at the wrong thing while a
+    /// wedged Neovim goes unnamed.
     #[test]
     fn liveness_is_decided_before_the_buffers_shape() {
         // Both probes carry a path: a pane-shaped refusal over a nameless target would look like the
@@ -1345,15 +1294,10 @@ mod tests {
     /// has crashed" — two states with completely different routes back, one of which
     /// resolves by itself.
     ///
-    /// FALSIFYING EDIT (behaviour 6) — give the `Dead` and `NotResponding` arms the
-    /// same string. MEASURED: red, and **not isolated** — another test fails with it (365 passed
-    /// / 2 failed). Here: `the refusal reason for a dead core ("the captive Neovim is
-    /// already known not to be responding, …") duplicates another arm's reason`.
-    /// With it [`the_two_presses_share_four_causes_and_split_the_wedged_one`], on `a
-    /// dead core produces a DIFFERENT reason on the Save and Save As paths` — the
-    /// Save path having taken the wedged string while Save As kept [`CORE_DEAD`]. The
-    /// pair is the diagnosis: this test says two causes collapsed, and the other says
-    /// which side moved.
+    /// Behaviour 6. A collapsed pair also fails
+    /// [`the_two_presses_share_four_causes_and_split_the_wedged_one`], and the two are
+    /// read together: this test says two causes collapsed, and the other says which
+    /// side moved.
     #[test]
     fn save_press_reasons_are_distinct_and_non_empty() {
         let probes = [
@@ -1507,22 +1451,10 @@ mod tests {
     /// the only route out of `NotResponding` (a `Dead` core restarts itself; a stalled
     /// one does not). The `clipboard_ui` convention for Copy and Paste, applied here.
     ///
-    /// FALSIFYING EDIT 1 — give `save_as_press`'s `NotResponding` arm
-    /// `SAVE_NOT_RESPONDING`. The union drops to five and the split assertion names it.
-    /// MEASURED: red, and ISOLATED — this test alone, 366 passed / 1 failed — on
-    /// `assertion left != right failed: the wedged-core reason is the SAME string on
-    /// both paths`, with both sides printing [`SAVE_NOT_RESPONDING`]. Nothing else can
-    /// see it: every other test compares refusal CLASSES or probes one seam at a time.
-    ///
-    /// FALSIFYING EDIT 2 — give either path a second copy of a shared reason rather
-    /// than the shared const. The union grows to seven and the sharing assertion names
-    /// which cause diverged. MEASURED with `save_as_press`'s preview arm given a
-    /// hand-written string: red, and ISOLATED — this test alone, 366 passed / 1
-    /// failed — `a preview scratch produces a DIFFERENT reason on the Save and Save As
-    /// paths, but a preview pane has nothing to write and nothing to rename`, `left`
-    /// [`PREVIEW_PANE`] and `right` the hand-written twin. Isolation is the finding
-    /// here: the two `reasons_are_distinct` tests probe one seam each, so a divergence
-    /// BETWEEN the seams is invisible to both.
+    /// Nothing else sees either half: every other test compares refusal CLASSES or
+    /// probes one seam at a time, so the wedged split, and a shared reason that one
+    /// path spells with its own copy rather than the shared const, are both invisible
+    /// to the two `reasons_are_distinct` tests.
     #[test]
     fn the_two_presses_share_four_causes_and_split_the_wedged_one() {
         let shared = [
@@ -1628,34 +1560,19 @@ mod tests {
     /// What the native save dialog opens with, for every shape the buffer's path and
     /// the window's cwd can take.
     ///
-    /// FALSIFYING EDIT 1 (behaviour 7) — replace `path.parent()` with `cwd` in the
-    /// named branch. The `NAMED_NESTED` row fails ALONE, which is what makes it the
-    /// isolating one: the `NAMED` row's parent IS the cwd, deliberately, because that
-    /// is why the divergence costs a fresh Untitled buffer nothing. What the wrong
-    /// answer costs is that Save As on `src/deep/thing.md` opens at the project root,
-    /// so "save a copy beside it" becomes a navigation task. MEASURED: red, and
-    /// ISOLATED — this test alone, 366 passed / 1 failed — got
-    /// `SaveProposal { folder: Some("/home/u/proj"), name: "thing.md" }` where
-    /// `Some("/home/u/proj/src/deep")` belongs.
-    ///
-    /// FALSIFYING EDIT 2 (behaviour 8) — blank the fallback NAME (`name:
-    /// String::new()` in the nameless branch). MEASURED: red, and ISOLATED — this
-    /// test alone, 366 passed / 1 failed — `save_dialog_proposal(None,
-    /// Some("/home/u/proj")) must be SaveProposal { folder: Some("/home/u/proj"),
-    /// name: "Untitled.md" }, got SaveProposal { … name: "" }`, i.e. a dialog opening
-    /// with a blank entry. **Re-pinning [`UNTITLED_SAVE_NAME`] is NOT a falsifier for
-    /// this table** — measured, only
-    /// [`the_untitled_save_name_is_the_new_buffer_spelling`] reddens on it — because
-    /// four of these rows spell their expected name with that same const, so the
-    /// answer and the expectation move together. That is precisely the tautology the
-    /// tripwire exists to cover, and the two must not be conflated.
-    ///
-    /// FALSIFYING EDIT 3 (the approved extra row) — drop the `!parent.is_empty()`
-    /// filter. The bare-name row answers `Some("")` for the folder, which GTK reads as
-    /// a directory that is not there rather than as "use your default", so the dialog
-    /// opens somewhere the user did not ask for. MEASURED: red, and ISOLATED — this
-    /// test alone, 366 passed / 1 failed — `save_dialog_proposal(Some("notes.md"),
-    /// Some("/home/u/proj"))` got `SaveProposal { folder: Some(""), name: "notes.md" }`.
+    /// - Behaviour 7: the `NAMED_NESTED` row is the one that tells `path.parent()`
+    ///   from `cwd`. The `NAMED` row's parent IS the cwd, deliberately, because that
+    ///   is why the divergence costs a fresh Untitled buffer nothing. What the wrong
+    ///   answer costs is that Save As on `src/deep/thing.md` opens at the project
+    ///   root, so "save a copy beside it" becomes a navigation task.
+    /// - Behaviour 8: the nameless rows propose a non-blank name. Four of them spell
+    ///   it with [`UNTITLED_SAVE_NAME`] itself, so re-pinning that const moves the
+    ///   answer and the expectation together; that tautology is what
+    ///   [`the_untitled_save_name_is_the_new_buffer_spelling`] exists to cover, and
+    ///   the two must not be conflated.
+    /// - The bare-name row keeps the `!parent.is_empty()` filter: a `Some("")` folder
+    ///   is a directory GTK cannot find rather than "use your default", so the dialog
+    ///   would open somewhere the user did not ask for.
     ///
     /// The premise assertions come first: three rows rest on `Path::parent` and
     /// `Path::file_name`'s behaviour for the root, the empty path and a bare name, and
@@ -1854,38 +1771,25 @@ mod tests {
 
     /// What a path chosen in the dialog becomes, for every shape it can take.
     ///
-    /// Every edit below reddens THIS TEST ALONE, 366 passed / 1 failed each: nothing
-    /// else in the crate calls [`save_as_target`] but [`crate::shell`]'s dialog
-    /// callback, which no headless test reaches.
+    /// Nothing else in the crate calls [`save_as_target`] but [`crate::shell`]'s
+    /// dialog callback, which no headless test reaches, so this table is its whole
+    /// coverage.
     ///
-    /// FALSIFYING EDIT 1 (behaviour 10) — append `.md` when `extension()` is `None`.
-    /// The extension-less row fails alone. Its real cost is not cosmetic: GTK's
-    /// overwrite confirmation was asked about the path the user typed, so writing a
-    /// DIFFERENT one turns a confirmed save into an unconfirmed clobber of a file
-    /// nobody was asked about. MEASURED: `save_as_target("/home/u/proj/notes")` got
-    /// `Some(SaveAsRequest { path: "/home/u/proj/notes.md", force: true })`.
-    ///
-    /// FALSIFYING EDIT 2 (behaviour 11) — drop the `is_absolute()` filter. The two
-    /// relative rows are accepted, and `wolf_core::input` then resolves them against
-    /// the PROCESS working directory rather than Neovim's, so the file lands somewhere
-    /// the user did not choose. MEASURED:
-    /// `save_as_target("notes.md") must be refused, got Some(SaveAsRequest { path:
-    /// "notes.md", force: true })`.
-    ///
-    /// FALSIFYING EDIT 3 (behaviour 12) — change `force` to `false`. EVERY accepting
-    /// row fails. **State honestly what that pins**: it is what the front end
-    /// REQUESTS, because the dialog has already confirmed the overwrite. That the
-    /// request has the effect it claims — `saveas!` replacing an existing file where
-    /// plain `saveas` fails `E13` — is `crates/wolf-core/tests/save_open.rs`'s to
-    /// prove against a real Neovim, and nothing here can. MEASURED: the first
-    /// accepting row reddens, `save_as_target("/home/u/proj/notes.md")` got
-    /// `Some(SaveAsRequest { path: "/home/u/proj/notes.md", force: false })`.
-    ///
-    /// FALSIFYING EDIT 4 (the approved extra row) — drop the `file_name` check. The
-    /// `/` row and the trailing-`..` row are accepted, and they are the only two that
-    /// tell that check apart from the `is_absolute` one, since both are absolute.
-    /// MEASURED: `save_as_target("/") must be refused, got Some(SaveAsRequest { path:
-    /// "/", force: true })`.
+    /// - Behaviour 10: the extension-less row keeps its path. Its cost is not
+    ///   cosmetic: GTK's overwrite confirmation was asked about the path the user
+    ///   typed, so writing a DIFFERENT one turns a confirmed save into an
+    ///   unconfirmed clobber of a file nobody was asked about.
+    /// - Behaviour 11: the relative rows are refused, since `wolf_core::input` would
+    ///   resolve them against the PROCESS working directory rather than Neovim's, so
+    ///   the file would land somewhere the user did not choose.
+    /// - Behaviour 12: every accepting row asks for `force`. **State honestly what
+    ///   that pins**: it is what the front end REQUESTS, because the dialog has
+    ///   already confirmed the overwrite. That the request has the effect it claims —
+    ///   `saveas!` replacing an existing file where plain `saveas` fails `E13` — is
+    ///   `crates/wolf-core/tests/save_open.rs`'s to prove against a real Neovim, and
+    ///   nothing here can.
+    /// - The `/` row and the trailing-`..` row are the only ones that tell the
+    ///   `file_name` check apart from the `is_absolute` one, since both are absolute.
     #[test]
     fn save_as_target_table() {
         assert!(

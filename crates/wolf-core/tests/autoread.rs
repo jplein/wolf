@@ -302,10 +302,6 @@ const SAVED_BY_A: &str = "SAVEDBYA ";
 /// reload it while the test waits, and B enters no buffer, so `BufEnter` cannot either. The
 /// premise that B still shows the old text after A's save is asserted before the trigger, so
 /// a reload with no trigger fails the test rather than passing it.
-///
-/// FALSIFYING EDITS: (a) make `WolfCore::set_ui_focus` send nothing; (b) set
-/// `opt.autoread = false` in `runtime/nvim/init.lua`. RED in both: B's row 0 never shows
-/// A's text.
 #[test]
 fn a_save_in_one_core_reloads_in_another_after_the_focus_trigger() {
     let _ = common::require_nvim_bin();

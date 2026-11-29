@@ -300,19 +300,18 @@ mod tests {
 
     /// Pins all three output fields for EVERY `(configured, os_dark)` input.
     ///
-    /// ## What it discriminates, and the edits that redden it
+    /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: return `dark: true` for `Appearance::Light`. That is the
-    /// revert the compositor smoke
-    /// `configured_appearance_reaches_neovims_background_under_cage` also catches,
-    /// and the pair is a DIAGNOSTIC: a red smoke over a red fast suite means the
-    /// rule itself is wrong here, while a red smoke over a green fast suite means
-    /// the rule is right and `apply_at_launch` is not carrying it out.
+    /// The `Light` rows are also what the compositor smoke
+    /// `configured_appearance_reaches_neovims_background_under_cage` reads, and the
+    /// pair is a DIAGNOSTIC: a red smoke over a red fast suite means the rule itself
+    /// is wrong here, while a red smoke over a green fast suite means the rule is
+    /// right and `apply_at_launch` is not carrying it out.
     ///
-    /// SECOND FALSIFYING EDIT: give every arm `color_scheme:
-    /// adw::ColorScheme::Default`. Rows 3 to 6 go red, and that is exactly the
-    /// pre-declared fallback shape — if it is ever taken deliberately, this table
-    /// is the file that records it, not an assertion that was weakened.
+    /// Rows 3 to 6 pin a forced `color_scheme`. `adw::ColorScheme::Default` in
+    /// every arm is the pre-declared fallback shape, and if it is ever taken
+    /// deliberately, this table is the file that records it, not an assertion that
+    /// was weakened.
     ///
     /// The row-count assertion is what makes the table non-vacuous: a row that
     /// quietly went missing cannot hide behind the five that remain, and the rows
@@ -375,17 +374,15 @@ mod tests {
     ///
     /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: map `Auto` to `ForceDark` / `ForceLight` according to
-    /// `os_dark`. Every `dark` value stays correct, so a table that pinned only
-    /// `dark` would stay green — and the app would pin its chrome to whatever the
-    /// desktop read at launch, defeating the live following libadwaita already
-    /// does for free and putting the shipped default into the "forcing" mode
-    /// libadwaita reserves for a user who explicitly asked. `ColorScheme::Default`
-    /// IS "follow the desktop", which is why `auto`'s chrome half is a deliberate
-    /// no-op rather than an omission.
+    /// It pins the chrome as well as `dark`. Mapping `Auto` to `ForceDark` /
+    /// `ForceLight` according to `os_dark` keeps every `dark` value correct, and
+    /// would pin the chrome to whatever the desktop read at launch, defeating the
+    /// live following libadwaita already does for free and putting the shipped
+    /// default into the "forcing" mode libadwaita reserves for a user who explicitly
+    /// asked. `ColorScheme::Default` IS "follow the desktop", which is why `auto`'s
+    /// chrome half is a deliberate no-op rather than an omission.
     ///
-    /// SECOND FALSIFYING EDIT: return a constant `dark` for `Auto`. The two rows
-    /// collapse, and `auto` stops meaning "follow" at all.
+    /// The `auto` rows must also differ, or `auto` stops meaning "follow" at all.
     #[test]
     fn auto_follows_the_os_and_leaves_the_chrome_to_libadwaita() {
         for os_dark in ALL_OS_READINGS {
@@ -426,18 +423,16 @@ mod tests {
     ///
     /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT 1: resolve `dark` from `os_dark` in the forced arms. The
-    /// crossed rows go red — a user who wrote `appearance: dark` on a light
-    /// desktop is the whole point of the setting, and this is the shape that
-    /// silently ignores them.
+    /// The crossed rows are the ones that matter: a user who wrote `appearance:
+    /// dark` on a light desktop is the whole point of the setting, and a forced arm
+    /// that resolved `dark` from `os_dark` would silently ignore them.
     ///
-    /// FALSIFYING EDIT 2: use `adw::ColorScheme::PreferDark` /
-    /// `PreferLight`. This is the look-alike that matters, and it is why the
-    /// negative is asserted rather than left implied: `Prefer*` yields to the
-    /// desktop's own preference, so a forced appearance would be quietly
-    /// overridden by exactly the setting the user wrote the config line to
-    /// override. `Force*` is the only pair that means what `appearance: dark`
-    /// says.
+    /// `adw::ColorScheme::PreferDark` / `PreferLight` is the look-alike that
+    /// matters, and it is why the negative is asserted rather than left implied:
+    /// `Prefer*` yields to the desktop's own preference, so a forced appearance
+    /// would be quietly overridden by exactly the setting the user wrote the config
+    /// line to override. `Force*` is the only pair that means what `appearance:
+    /// dark` says.
     #[test]
     fn a_forced_appearance_overrides_the_os_in_both_directions() {
         let forced = [
@@ -506,14 +501,13 @@ mod tests {
     ///
     /// ## What it discriminates
     ///
-    /// FALSIFYING EDIT: `observe_os: true` in every arm. The handler is then armed
-    /// with a forced appearance in effect, so a desktop toggle re-pushes a
-    /// `background` that contradicts the user's own config line — the exact reason
-    /// the forced arms leave the handler disarmed.
+    /// A handler armed with a forced appearance in effect would re-push, on a
+    /// desktop toggle, a `background` that contradicts the user's own config line,
+    /// which is why the forced arms leave the handler disarmed.
     ///
-    /// COMPLEMENTARY EDIT: `observe_os: false` in every arm. `auto` then becomes a
-    /// launch-time snapshot: correct until the desktop changes, and stale
-    /// afterwards with no way for the user to tell why.
+    /// An `auto` that left it disarmed would be a launch-time snapshot: correct
+    /// until the desktop changes, and stale afterwards with no way for the user to
+    /// tell why.
     ///
     /// The whole-domain shape is the one
     /// `nav_ui::only_a_live_core_with_a_real_window_may_move` uses: a failure names
@@ -554,8 +548,7 @@ mod tests {
     /// which is a window whose chrome and whose grid are in opposite themes. The
     /// rule stated here is the one a reader can check by looking at a screenshot.
     ///
-    /// FALSIFYING EDIT: pair `ColorScheme::ForceDark` with `dark: false` (or the
-    /// mirror). The message names the outcome rather than the row.
+    /// Its message names the outcome rather than the row.
     ///
     /// The `Default` arm carries the same rule in the only form it can take there:
     /// the chrome follows the desktop, so the pushed `background` must be the

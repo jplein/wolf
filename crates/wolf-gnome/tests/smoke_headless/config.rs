@@ -164,17 +164,9 @@ exit 0
 /// calibration at risk for no added confidence — `tests/paint_golden.rs` covers
 /// family resolution headlessly. And not that a configured `line-height` reaches a
 /// pixel: its arithmetic is unit-tested and [`cell_metrics_for_smoke`] demonstrably
-/// feeds it, but no capture reads a cell height.
-///
-/// ## Red-run reverts
-///
-/// In `app.rs::measure_metrics`, ignore the config and pass literals
-/// (`14.0` / `"DejaVu Sans Mono"` / `100.0`) to `CellMetrics::for_font`: both
-/// launches then report the same width and assertion 2 fires. A second, INDEPENDENT
-/// revert — making `resolve_font_pt` prefer `config_font_size` over the override —
-/// leaves this smoke green, since the override is absent here anyway. That is worth
-/// recording as a known non-discriminator: the precedence rule is pinned by
-/// `config_seam`'s own tests, not by this smoke.
+/// feeds it, but no capture reads a cell height. Nor that `WOLF_FONT_PT` wins over
+/// the file's `font-size`, since the override is absent here: the precedence rule is
+/// pinned by `config_seam`'s own tests, not by this smoke.
 #[test]
 fn config_font_size_changes_the_grid_under_cage() {
     const SMOKE: &str = "config_font_size_changes_the_grid_under_cage";
@@ -774,34 +766,17 @@ exit 0
 /// `editor_inset::a_capped_grid_maps_the_margins_and_its_own_edges_to_real_columns`'s
 /// job, headlessly, with literal probe coordinates.
 ///
-/// ## Red-run reverts, one per assertion
+/// ## Reading a failure of assertion 3
 ///
-/// Assertion 2: in `editor_inset::grid_size_for_pane`, return `cols` instead of
-/// `cap.apply(cols)` — readback 1 comes back around 123 instead of 90. MEASURED:
-/// `the captive Neovim reported winwidth(0) = 123, want exactly 90`, left `123`,
-/// right `90`. The uncapped count is 123 on the nose, which is the figure
-/// [`FULLWIDTH_SMOKE_FONT_PT`]'s own arithmetic predicts from `floor(989 / 8.03)` —
-/// a live readback confirming that constant's reasoning rather than restating it.
+/// It pins the resize issued with no allocation change: `PaneInner::on_render_wake`
+/// calls `sync_pane_grids` because `connect_resize` never fires while the widget keeps
+/// its size, and a later reader is likely to simplify that call away as redundant.
 ///
-/// Assertion 3, three independent ones. In `command_action::ui_action_for`, restore
-/// `Command::FullWidth => UiAction::Deferred(…)`: the toggle never becomes an action
-/// and readback 2 stays 90. In `editor_inset::column_cap`, ignore the flag and always
-/// answer `Some(MAX_GRID_COLS)`: the flag flips and changes nothing. And delete
-/// `self.sync_pane_grids();` from `PaneInner::on_render_wake`: the flag flips, the
-/// paint re-clips, but no `resize_grid` is ever issued because the widget allocation
-/// did not change and `connect_resize` therefore never fires. **That third one is the
-/// only falsifier anywhere for the no-allocation-change resize path**, which is the
-/// mechanism a later reader is most likely to simplify away as redundant.
-///
-/// All three were MEASURED, and the measurement's lesson is that the panic text does
-/// NOT tell them apart: each reports `winwidth(0) = 90` against a capped 90 and
-/// prints the same four-cause message. What separates them is everything around it.
-/// The `ui_action_for` revert — and only that one — emits the app's own
-/// `wolf-gnome: command FullWidth not dispatched: …` line on stderr first. The
-/// `column_cap` revert additionally reddens `editor_inset::tests::column_cap_table`
-/// in the fast suite, while the `sync_pane_grids` revert leaves every headless test
-/// green: a red smoke over a green fast suite is the signature of that deletion, and
-/// is the most useful thing to know when this assertion fires.
+/// The panic text is the same whatever the cause: `winwidth(0) = 90` against a capped
+/// 90. A `wolf-gnome: command FullWidth not dispatched: …` line on stderr before it
+/// means the toggle never became an action in `command_action::ui_action_for`. A red
+/// `editor_inset::tests::column_cap_table` in the fast suite means `column_cap` ignores
+/// the flag. A red smoke over a green fast suite means no `resize_grid` followed the flip.
 #[test]
 fn column_cap_and_full_width_toggle_change_the_grid_under_cage() {
     const SMOKE: &str = "column_cap_and_full_width_toggle_change_the_grid_under_cage";

@@ -1070,11 +1070,6 @@ fn topmost_reddish_rows(
 
 /// An undercurl paints below the glyph box, and it paints there in `special`.
 ///
-/// Falsifiers: (a) delete the `AttrColor::new_underline_color` insert in
-/// `draw_glyph` — the undercurl column keeps its ink and loses its red; (b) return
-/// `Underline::None` for `undercurl` in `glyph_style::glyph_decoration` — that
-/// column loses all sub-baseline ink.
-///
 /// This case also measures whether Pango honours an underline colour on
 /// `PANGO_UNDERLINE_ERROR` as it does on `Single`. A red here that reports ink but
 /// no reddish pixel is that answer, not a broken test: the recorded response is to
@@ -1154,9 +1149,6 @@ fn undercurl_draws_ink_below_the_glyph_box_in_the_special_colour() {
 /// amplitude, no period and no shape — only that the two decorations differ over
 /// the same rectangle. The two columns are sampled at the same inset and the same
 /// width, and the comparison is elementwise.
-///
-/// Falsifier: map `undercurl` to `pango::Underline::Single` in
-/// `glyph_style::glyph_decoration` and the two bands become identical.
 #[test]
 fn undercurl_and_underline_do_not_draw_the_same_thing() {
     let (mut surface, metrics) = render_decoration_fixture();
@@ -1196,12 +1188,6 @@ fn undercurl_and_underline_do_not_draw_the_same_thing() {
 ///
 /// The second half is the colour half: `AttrColor::new_strikethrough_color` is
 /// deliberately never called, so Pango strikes in the layout foreground.
-///
-/// Falsifiers: (a) drop the `AttrInt::new_strikethrough(true)` insert in
-/// `draw_glyph` — the two ink counts converge to within antialiasing noise, well
-/// under [`MIN_STRIKE_INK_PX`]; (b) add
-/// `AttrColor::new_strikethrough_color(special)` — a reddish pixel appears and the
-/// colour half reddens.
 #[test]
 fn strikethrough_adds_foreground_ink_across_the_glyph() {
     let (mut surface, metrics) = render_decoration_fixture();
@@ -1266,10 +1252,6 @@ fn strikethrough_adds_foreground_ink_across_the_glyph() {
 /// the hazard it defends against. It reads one row per column, so it is blind to
 /// the wave's thickness and to its period: what it discriminates is a decoration
 /// whose top edge is CONSTANT across the cell.
-///
-/// Falsifier: map `undercurl` to `pango::Underline::Single` in
-/// `glyph_style::glyph_decoration` — a rectangle's top edge is the same row in
-/// every column, so the spread collapses to 0.
 #[test]
 fn the_undercurl_is_wavy_rather_than_straight() {
     let (mut surface, metrics) = render_decoration_fixture();
@@ -1333,10 +1315,6 @@ fn the_undercurl_is_wavy_rather_than_straight() {
 /// of any decoration at all, including one drawn in the layout foreground — the
 /// shape [`UNDERCURL_NO_SPECIAL_COL`] would produce — and that readout rests on
 /// the control band being empty, which is asserted rather than assumed.
-///
-/// Falsifier: delete the `self.layout.set_attributes(None);` line in
-/// `render::GlyphPainter::draw`. [`LEAK_SOURCE_COL`]'s red underline then survives
-/// onto [`TRAILING_CONTROL_COL`] and both assertions redden.
 #[test]
 fn a_decoration_does_not_leak_onto_the_cell_after_it() {
     let (mut surface, metrics) = render_decoration_fixture();
@@ -1475,16 +1453,16 @@ const MIN_RESTORED_INK_PERCENT: usize = 50;
 ///
 /// MEASURED under the devShell's pinned `FONTCONFIG_FILE`, not derived: the
 /// oblique face this stack resolves for [`FACE_GLYPH`] at [`SMOKE_PROBE_SIZE_PT`]
-/// drifts 3 px in [`ITALIC_COL`], and 4 px in [`PLAIN_AFTER_ITALIC_COL`] when the
-/// restore falsifier named below leaves that column oblique too. The same face at
+/// drifts 3 px in [`ITALIC_COL`], and 4 px in [`PLAIN_AFTER_ITALIC_COL`] when a
+/// missing restore leaves that column oblique too. The same face at
 /// a different sub-pixel phase, so what the pinned stack produces is a 3–4 px
 /// RANGE rather than a single number.
 ///
 /// Two, one pixel under the low end of that range. A floor sitting ON the
 /// measurement reddens a correct build on any fontconfig or rasterizer nudge that
 /// costs a pixel, and it buys nothing: two is still strictly above
-/// [`MAX_UPRIGHT_SLANT_PX`], so an upright stem can never satisfy it, and the
-/// falsifier that deletes `set_style` drives the drift to 0 rather than to 2. The
+/// [`MAX_UPRIGHT_SLANT_PX`], so an upright stem can never satisfy it, and a
+/// painter that never sets the italic style drives the drift to 0 rather than to 2. The
 /// margin costs this constant no discrimination at all.
 ///
 /// A drift of 0 on the italic cell while the bold case is green is a reading about
@@ -1783,15 +1761,6 @@ fn bold_is_applied_and_then_restored_within_one_paint() {
 /// [`leftmost_ink_columns`] is reading something other than a stem — clipping at
 /// the band edge, or a glyph whose left edge is not vertical — and the italic
 /// threshold below would then be describing the sampler rather than the face.
-///
-/// Falsifiers: (a) delete `font.set_style(pango::Style::Italic);` in
-/// `render::GlyphPainter::draw` and the italic cell draws upright, which reddens
-/// the second assertion alone; (b) delete the
-/// `self.layout.set_font_description(Some(&metrics.font));` inside the
-/// `face == (false, false)` arm and the cell after the italic one stays slanted,
-/// which reddens the third — the same one-line revert the bold case's direction
-/// two names, so the two cases redden together under it and separately under
-/// everything else.
 #[test]
 fn italic_is_applied_and_then_restored_within_one_paint() {
     let (mut surface, metrics) = render_face_fixture();

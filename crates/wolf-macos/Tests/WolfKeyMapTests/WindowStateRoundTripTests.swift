@@ -10,10 +10,12 @@ import XCTest
 /// `wolf_ffi_app_state_*` call; no other file in this target touches the store.
 private enum StateDirFence {
   static let directory: String = {
-    let env = ProcessInfo.processInfo.environment
-    let base = env["TEST_TMPDIR"].flatMap { $0.isEmpty ? nil : $0 } ?? NSTemporaryDirectory()
-    let dir = (base as NSString).appendingPathComponent("wolf-window-state-\(UUID().uuidString)")
-    try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+    let dir: String
+    do {
+      dir = try scratchDirectory("wolf-window-state")
+    } catch {
+      preconditionFailure("could not make the WOLF_STATE_DIR fence: \(error)")
+    }
     setenv("WOLF_STATE_DIR", dir, 1)
     return dir
   }()

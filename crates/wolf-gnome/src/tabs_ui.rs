@@ -364,9 +364,9 @@ mod tests {
 
     /// What closing a page does, for every count of pages the view might hold.
     ///
-    /// FALSIFYING EDIT: test `live_pages == 0` instead of `live_pages <= 1`. The
-    /// `1` row then reports [`TabClose::CloseTab`], which is the exact wrong
-    /// answer: the window would be left holding a tab bar and no editor.
+    /// The `1` row is the one a `live_pages == 0` test gets wrong: a
+    /// [`TabClose::CloseTab`] there would leave the window holding a tab bar and no
+    /// editor.
     #[test]
     fn close_outcome_table() {
         let cases = [

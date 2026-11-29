@@ -332,20 +332,13 @@ mod tests {
     /// puts its winner in the middle, so an implementation that simply kept the
     /// first entry — or the last — cannot pass them.
     ///
-    /// FALSIFYING EDITS:
-    ///
-    /// - Flip `bottom > best_bottom` to `<`: the stacked pair returns the TOP leaf.
-    /// - Compare `r.y` instead of `r.y + r.h`: the "a SMALLER y can still be
-    ///   bottom-most" row returns the short lower leaf, because the tall leaf that
-    ///   actually reaches further down starts higher.
-    /// - Delete the `r.x < best_x` clause: the side-by-side tie returns the RIGHT
-    ///   leaf (id 3) rather than the left one (id 9). The left leaf deliberately
-    ///   carries the GREATER id, so the row cannot come out right through the id
-    ///   tie-break instead.
-    /// - Delete the `id < best_id` clause: the identical-rect tie returns 9 rather
-    ///   than 3. That clause is unreachable through
-    ///   [`PaneTree::pane_rects`] — which is exactly why it needs a row, or it gets
-    ///   deleted as dead the first time somebody reads it.
+    /// - The "a SMALLER y can still be bottom-most" row tells `y + h` from `y`: the
+    ///   tall leaf that reaches further down starts higher.
+    /// - In the side-by-side tie the left leaf deliberately carries the GREATER id,
+    ///   so the row cannot come out right through the id tie-break instead of `x`.
+    /// - The identical-rect tie is the only check on the `id < best_id` clause. That
+    ///   clause is unreachable through [`PaneTree::pane_rects`], which is exactly why
+    ///   it needs a row, or it gets deleted as dead the first time somebody reads it.
     #[test]
     fn bottom_most_leaf_table() {
         /// The greater of the two tie-break ids.
@@ -472,24 +465,16 @@ mod tests {
     /// has no neighbour below it and the top leaf really has one, and that is a
     /// property of [`PaneTree`], not of this module.
     ///
-    /// FALSIFYING EDITS:
-    ///
-    /// - Delete the `dir == FocusDir::Down` guard on the bridge arm: the "editor,
-    ///   Up, no neighbour" row returns `Some(9)` — the drawer — where `None` was
-    ///   wanted, so `<C-w>k` from the top row would jump past the whole tree into
-    ///   the bottom of the window. The two sideways rows go with it.
-    /// - Delete the drawer branch's `if dir != FocusDir::Up { return None; }` guard:
-    ///   the "drawer, Down" row returns `Some(1)`, the MRU editor leaf, so `<C-w>j`
-    ///   pressed INSIDE the drawer would eject the user upward.
-    /// - Delete the whole `state.is_drawer(origin)` branch instead: the three
-    ///   drawer-origin `Up` rows return `None` — the drawer is not in the tree, so
-    ///   `neighbor` finds nothing and only `Down` has a fallback. That is exactly
-    ///   the trap this seam exists to remove.
-    /// - Drop the MRU preference in [`drawer_up_target`]: the live-MRU row returns
-    ///   the BOTTOM leaf rather than the top one the user came from.
-    /// - Drop the `leaves.contains(&mru)` liveness check: the stale-MRU row returns
-    ///   `Some(4)`, a pane that no longer exists, and the focus move silently does
-    ///   nothing.
+    /// - The "editor, Up, no neighbour" row and the sideways rows keep `<C-w>k` from
+    ///   the top row from jumping past the whole tree into the bottom of the window.
+    /// - The "drawer, Down" row keeps `<C-w>j` pressed INSIDE the drawer from
+    ///   ejecting the user upward to the MRU editor leaf.
+    /// - The drawer-origin `Up` rows pin the drawer branch itself: the drawer is not
+    ///   in the tree, so `neighbor` finds nothing from it and only `Down` has a
+    ///   fallback. That is exactly the trap this seam exists to remove.
+    /// - The live-MRU row wants the top leaf the user came from, not the bottom one,
+    ///   and the stale-MRU row a live leaf rather than `Some(4)`, a pane that no
+    ///   longer exists, which would make the focus move silently do nothing.
     ///
     /// ## The second pass, at [`EDITOR_REGION_H`]
     ///
@@ -747,16 +732,10 @@ mod tests {
     /// against a dead Neovim's pane, and the drawer could never be opened again for
     /// the rest of the session.
     ///
-    /// FALSIFYING EDITS:
-    ///
-    /// - Make `clear()` reset only the MRU: `id()` is `Some(7)` after the clear,
-    ///   where `None` was wanted.
-    /// - Make `clear()` reset only the drawer: `last_editor()` survives as `Some(3)`.
-    /// - Drop `!self.is_drawer(pane)` from `record_active`: the MRU becomes the
-    ///   drawer itself, so `<C-w>k` from the drawer would target the drawer.
-    /// - Drop the `is_leaf` guard: the MRU becomes a non-leaf pane, and
-    ///   `drawer_up_target`'s liveness check is the only thing left between it and a
-    ///   focus move to a pane that is not on screen.
+    /// `record_active` refuses the drawer, or `<C-w>k` from the drawer would target
+    /// the drawer itself, and refuses a non-leaf pane, or `drawer_up_target`'s
+    /// liveness check would be the only thing left between it and a focus move to a
+    /// pane that is not on screen.
     #[test]
     fn drawer_state_records_only_editor_leaves_and_clear_empties_both() {
         /// The pane bound to the drawer.

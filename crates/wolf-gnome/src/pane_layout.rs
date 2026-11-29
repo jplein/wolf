@@ -616,10 +616,10 @@ mod tests {
     /// on the first two — neither could be mistaken for a topology or weight
     /// failure, since those are pinned by the same value.
     ///
-    /// FALSIFYING EDIT: write `preview: false` on every leaf. The preview pane then
-    /// persists as an ordinary editor leaf, so the next launch reopens the source
-    /// file in what was the preview pane — and, worse, `is_empty_leaf` starts
-    /// matching an unnamed preview pane, which restore would then not rebuild.
+    /// A preview pane persisted as an ordinary editor leaf would make the next launch
+    /// reopen the source file in what was the preview pane — and, worse,
+    /// `is_empty_leaf` would match an unnamed preview pane, which restore would then
+    /// not rebuild.
     #[test]
     fn encode_maps_ids_to_paths() {
         let mut contents = HashMap::new();
@@ -809,17 +809,12 @@ mod tests {
     /// Every leaf's content is carried onto its own [`LeafContent`], and any
     /// unresolvable leaf collapses the whole answer.
     ///
-    /// FALSIFYING EDIT 1 — swap the two resolved arms' `preview` flag. Rows 1 and 4
-    /// fail: a preview pane would persist as an ordinary editor leaf, so the next
-    /// launch `:edit`s the source file into what was a preview, and an unnamed
-    /// preview leaf starts being matched by `is_empty_leaf`, so restore skips it.
-    ///
-    /// FALSIFYING EDIT 2 — route `Preview(p)` through the buffer arm. Same rows, same
-    /// cost.
-    ///
-    /// FALSIFYING EDIT 3 — map `Unknown` to `LeafContent::default()`. The three
-    /// refusal rows fail; [`an_unresolved_leaf_refuses_the_whole_gather`] is where
-    /// that cost is spelled out.
+    /// Rows 1 and 4 pin the `preview` flag of each resolved arm: a preview pane
+    /// persisted as an ordinary editor leaf makes the next launch `:edit` the source
+    /// file into what was a preview, and an unnamed preview leaf would be matched by
+    /// `is_empty_leaf`, so restore skips it. The refusal rows pin the collapse on
+    /// `Unknown`; [`an_unresolved_leaf_refuses_the_whole_gather`] is where that cost
+    /// is spelled out.
     #[test]
     fn resolve_leaves_table() {
         let cases = resolve_cases();
@@ -883,10 +878,6 @@ mod tests {
     /// rebuilds a tab of blank panes where the files were. Nothing on screen says so
     /// and no arity guard can catch it — which is why the refusal lives here, at the
     /// only point where the difference is still visible.
-    ///
-    /// FALSIFYING EDIT: in [`resolve_leaves`], map `WinContent::Unknown` to
-    /// `LeafContent { path: String::new(), preview: false }` instead of collapsing to
-    /// `None`.
     #[test]
     fn an_unresolved_leaf_refuses_the_whole_gather() {
         let with_unknown = [
@@ -948,9 +939,6 @@ mod tests {
     ///
     /// The positive half of the rule above, on the smallest input there is, so a
     /// failure names the confusion directly rather than through a three-leaf fixture.
-    ///
-    /// FALSIFYING EDIT: treat an empty path as [`WinContent::Unknown`] — i.e. refuse
-    /// when `path.is_empty()`.
     #[test]
     fn an_unnamed_buffer_resolves_rather_than_refusing() {
         let Some(contents) = resolve_leaves(&[(P0, WinContent::Buffer(String::new()))]) else {
@@ -1430,12 +1418,7 @@ mod tests {
     /// reads the same property off a real saved window state; this one is what says WHERE
     /// to look when it goes red.
     ///
-    /// FALSIFYING EDIT: in [`encode`], replace `weights: weights.clone()` with
-    /// `vec![0.5; children.len()]`.
-    ///
-    /// MEASURED: the persisted-weights assertion fires with left `[0.5, 0.5]` and
-    /// right `[0.7, 0.30000000000000004]` — the live tree's own vector, which is
-    /// what makes the exact comparison the right one here.
+    /// The comparison is exact because the expected vector is the live tree's own.
     #[test]
     #[allow(
         clippy::float_cmp,
@@ -1497,11 +1480,6 @@ mod tests {
     /// on purpose: that is the call `install_paned_position` makes on every
     /// `max-position` notify, so it is the value a restored divider is really placed
     /// from.
-    ///
-    /// FALSIFYING EDIT: in `to_layout`, replace `weights: weights.clone()` with an
-    /// equalized vector.
-    ///
-    /// MEASURED: `the restored divider fraction is 0.5, not the dragged 0.7`.
     #[test]
     fn decode_restores_a_dragged_weight_vector() {
         let node = encode(&dragged_two_leaf_tree().layout(), &dragged_contents());

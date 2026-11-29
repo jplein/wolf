@@ -6,13 +6,6 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// A packed `0x00RRGGBB` colour as an sRGB `NSColor`.
-private func srgb(_ packed: UInt32) -> NSColor {
-  NSColor(
-    srgbRed: CGFloat((packed >> 16) & 0xFF) / 255, green: CGFloat((packed >> 8) & 0xFF) / 255,
-    blue: CGFloat(packed & 0xFF) / 255, alpha: 1)
-}
-
 /// Only the focused terminal pane paints the frame's cursor style; every other terminal pane,
 /// the drawer included, paints a hollow block. Focus needs the window to be key, which the
 /// offscreen window reports through `OffscreenWindow.reportsKey`.
@@ -53,8 +46,8 @@ final class TerminalCursorFocusTests: XCTestCase {
     of frame: FfiTerminalFrame, file: StaticString = #filePath, line: UInt = #line
   ) -> (cursor: NSColor, bg: NSColor) {
     let set = frame.cursor_color()
-    let cursor = srgb(set.set ? set.rgb : frame.default_fg().rgb)
-    let bg = srgb(frame.default_bg().rgb)
+    let cursor = srgbColour(set.set ? set.rgb : frame.default_fg().rgb)
+    let bg = srgbColour(frame.default_bg().rgb)
     XCTAssertGreaterThan(
       colorDistance(cursor, bg), 0.5,
       "premise: the cursor colour \(cursor) must be far from the default background \(bg), or"
