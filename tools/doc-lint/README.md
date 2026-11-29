@@ -104,7 +104,9 @@ A reference starts at a line start, whitespace or one of `` ` ' " ( [ < ``, begi
 
 Anchors follow GitHub: `#`-style headings outside fenced code, lowercased, with every char that is not alphanumeric, a space, `-` or `_` dropped and spaces turned into `-`; a repeated anchor takes `-1`, `-2` and so on. `heading_slug` computes one heading's anchor before that suffix.
 
-Under `--root`, the anchored Markdown paths, `<path>.md#<anchor>`, in every string literal of a source file and on every line of a walked file with no language and no `\0` byte are references too. These are where a heading is cited that neither the comment rules nor `md-anchor` read, such as a test's failure message or an allowlist's `#` lines, so a removed heading they cite fails. An anchorless path there is often test data and is no reference. The strings of files under `tools/doc-lint/` are never read, because doc-lint's tests write broken references into strings as the input they lint.
+Under `--root`, the anchored Markdown paths, `<path>.md#<anchor>`, in every string literal of a source file and on every line of a walked file that has no language, is not Markdown and holds no `\0` byte are references too. These are where a heading is cited that neither the comment rules nor `md-anchor` read, such as a test's failure message or an allowlist's `#` lines, so a removed heading they cite fails. A Markdown file gets `md-link` and `md-anchor` instead, and its prose and code spans are not read for anchored paths.
+
+An anchorless path in a string or a text file is often test data and is no reference. The strings of files under `tools/doc-lint/` are never read, because doc-lint's tests write broken references into strings as the input they lint.
 
 A heading named by its text in prose, as in `under "The verification gate"`, is no reference, and no rule checks it.
 
@@ -140,7 +142,7 @@ An entry is a `####` heading outside fenced code whose whole title is one code s
 
 **The Bazel file list must match this table.** `COMMENT_LINT_PATTERNS` in [`tools/lint/defs.bzl`](../lint/defs.bzl) holds the patterns every package globs. The root `BUILD.bazel` adds the root-level names, globs the patterns under the `.claude/` directories the walk reads, and names `regina.conf.template`, which no pattern matches. A file missing from the patterns is checked on Linux and skipped on macOS.
 
-A file with no language gets no comment rule; under `--root` only its anchored references are read, as [References and anchors](#references-and-anchors) says. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body, a YAML block scalar's body or a script in a Rust string are not linted.
+A file with no language gets no comment rule. Under `--root`, a Markdown file gets the Markdown rules, and of any other file only its anchored references are read, as [References and anchors](#references-and-anchors) says. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body, a YAML block scalar's body or a script in a Rust string are not linted.
 
 ## Exclusions
 
