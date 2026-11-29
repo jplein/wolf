@@ -99,8 +99,8 @@ final class WindowCloseSeamTests: XCTestCase {
       XCTAssertEqual(
         pulled, row.pulled,
         "\(row.name) must ask the tabs \(row.pulled) in tab order and stop at the first"
-          + " .unsaved or .waiting: a later index means the answers were collected before deciding, so a"
-          + " wedged tab after the shown one costs another RPC timeout")
+          + " .unsaved or .waiting: a later index means the answers were collected before"
+          + " deciding, so a wedged tab after the shown one costs another RPC timeout")
     }
   }
 
@@ -142,13 +142,15 @@ final class WindowCloseSeamTests: XCTestCase {
       XCTAssertEqual(
         got, row.want,
         "\(row.name) \(row.windows) must give \(row.want): .quit with an .unsaved or .waiting"
-          + " tab quits over its edits or its pending key; .show for an .unreachable tab keeps the app open for a wedged tab; a"
-          + " .show of another window means the windows are walked out of the order given, and"
-          + " window and tab traded means the fields are swapped")
+          + " tab quits over its edits or its pending key; .show for an .unreachable tab keeps"
+          + " the app open for a wedged tab; a .show of another window means the windows are"
+          + " walked out of the order given, and window and tab traded means the fields are"
+          + " swapped")
       XCTAssertEqual(
         pulled, row.pulled,
         "\(row.name) must ask the windows \(row.pulled) in the order given and stop at the"
-          + " first with an .unsaved or .waiting tab: a later window means it asked every window first"
+          + " first with an .unsaved or .waiting tab: a later window means it asked every"
+          + " window first"
       )
     }
   }

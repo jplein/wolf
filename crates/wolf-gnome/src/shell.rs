@@ -2244,9 +2244,10 @@ impl AppShell {
     }
 
     /// Quits through [`crate::coordinator::Coordinator::quit`], which refuses while a tab
-    /// holds unsaved changes, and otherwise commits the whole tree once while every core
-    /// is still alive and only then closes every window — for the same clean-shutdown
-    /// reason as [`AppShell::close_window`].
+    /// holds unsaved changes or its Neovim waits on the user, and while a tab moves between
+    /// windows, and otherwise commits the whole tree once while every core is still alive and
+    /// only then closes every window — for the same clean-shutdown reason as
+    /// [`AppShell::close_window`].
     ///
     /// Routing the drained `Command::QuitApplication` and the palette's Quit Wolf
     /// row through the coordinator is what makes them take the same funnel as the

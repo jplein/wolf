@@ -7,17 +7,19 @@
 //! `Waiting`, `None` and `false`; that `liveness()` stays `Alive`; that once the wait is answered
 //! nothing closes or is queued to close; and that Neovim answers the checks again.
 //!
-//! ## Measured premises (pinned Neovim 0.12.6, plan 1's Probes A–C)
+//! ## Measured premises (pinned Neovim 0.12.6)
+//!
+//! Recorded in `notes/wolf-core-decisions.md#threading-and-locking`.
 //!
 //! - After `<C-w>` and after a count, `nvim_get_mode` answers at once with `blocking: true`,
-//!   while any other request on the channel waits for the next key (Probes A and B). With a
-//!   `<C-w>` mapping defined, `blocking` stays `true` past `timeoutlen` (Probe C).
+//!   while any other request on the channel waits for the next key. With a `<C-w>` mapping
+//!   defined, `blocking` stays `true` past `timeoutlen`.
 //! - At `:write`'s overwrite question, `nvim_get_mode` answers `r?` with `blocking: false`, and
-//!   an ordinary request is answered but runs inside the prompt (Probes A and B). So the prompt
-//!   case pins the prompt-mode half of the wait rule, which `blocking` alone misses.
+//!   an ordinary request is answered but runs inside the prompt. So the prompt case pins the
+//!   prompt-mode half of the wait rule, which `blocking` alone misses.
 //!
-//! On the code before the probe, every check here waits out the five-second budget, marks the
-//! tab `NotResponding`, and leaves the call queued, so it runs once the wait is answered.
+//! Without the probe, every check here would wait out the five-second budget, mark the tab
+//! `NotResponding`, and leave the call queued, to run once the wait is answered.
 
 mod common;
 

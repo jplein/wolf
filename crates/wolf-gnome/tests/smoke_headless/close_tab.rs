@@ -415,7 +415,7 @@ fn close_tab_asks_the_tabs_neovim_under_cage() {
 ///   boolean (exit 221).
 /// - Unmeasured until the green run: the app exits 0 when its window closes over a modified
 ///   buffer whose Neovim it kills. No other smoke shows an unchecked close end to end.
-/// - Measured in plan 1's Probe D, outside Wolf: Neovim's `qa!` over a modified buffer deletes
+/// - Measured outside Wolf, on Neovim 0.12.6: Neovim's `qa!` over a modified buffer deletes
 ///   its swap file, and a SIGKILL leaves it; so on a `qa!` CW23 fails.
 ///
 /// ## Assertions

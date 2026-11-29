@@ -342,8 +342,9 @@ fn window_close_table() {
         assert_eq!(
             got, want,
             "{case} {tabs:?} must give {want:?}. CloseAll with an Unsaved or Waiting tab closes \
-             over its edits or its pending key; Show for an Unreachable tab keeps a wedged tab's window open; Show of a later \
-             index shows the last unsaved tab rather than the first in tab order"
+             over its edits or its pending key; Show for an Unreachable tab keeps a wedged tab's \
+             window open; Show of a later index shows the last unsaved tab rather than the first \
+             in tab order"
         );
         assert_eq!(
             pulled.into_inner(),
@@ -409,15 +410,16 @@ fn quit_table() {
         assert_eq!(
             got, want,
             "{case} {windows:?} must give {want:?}. QuitAll with an Unsaved or Waiting tab quits \
-             over its edits or its pending key; Show for an Unreachable tab keeps the app open for a wedged tab; a Show of \
-             another window means the windows are walked out of the order given, and window and \
-             tab traded means the fields are swapped"
+             over its edits or its pending key; Show for an Unreachable tab keeps the app open \
+             for a wedged tab; a Show of another window means the windows are walked out of the \
+             order given, and window and tab traded means the fields are swapped"
         );
         assert_eq!(
             pulled.into_inner(),
             want_pulled,
             "{case} must ask the windows {want_pulled:?} in the order given and stop at the first \
-             with an Unsaved or Waiting tab; a later window means it asked every window before deciding"
+             with an Unsaved or Waiting tab; a later window means it asked every window before \
+             deciding"
         );
     }
 }

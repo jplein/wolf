@@ -463,9 +463,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// Quit's check, which a logout or shutdown also reaches: every tab of every window is asked,
-  /// windows frontmost first and tabs in tab order (`WindowCloseSeam.quit`). The first unsaved
-  /// tab is raised and shows E37 or E162, and the quit is cancelled. Otherwise it terminates,
-  /// and `applicationWillTerminate` commits the session.
+  /// windows frontmost first and tabs in tab order (`WindowCloseSeam.quit`). The first tab that
+  /// is unsaved, or whose Neovim waits on the user, is raised, an unsaved one showing E37 or
+  /// E162, and the quit is cancelled. Otherwise it terminates, and `applicationWillTerminate`
+  /// commits the session.
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     let groups = liveGroups()
     let ordered = stacking.order(groups.map { $0.members.map(\.tabId) }).map { groups[$0] }
@@ -480,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   }
 
   /// Close Window: asks every tab of `window`'s tab group (`WindowCloseSeam.closeWindow`), and
-  /// shows the first unsaved one, closing nothing, or closes the whole group.
+  /// shows the first unsaved or waiting one, closing nothing, or closes the whole group.
   func closeWindow(_ window: NSWindow) {
     closeGroup(Self.group(of: window))
   }
