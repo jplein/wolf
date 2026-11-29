@@ -83,7 +83,7 @@ fn copy_visual_selection_yields_the_selected_text() {
     core.send_input(ch('0'));
     core.send_input(ch('v'));
     core.send_input(ch('e'));
-    // copy_visual_selection() bypasses the input pump, so poll until visual mode lands.
+    // Poll until visual mode lands, so this case pins the yank alone; query_order.rs pins its order.
     poll_until(
         &waiter,
         "is_visual_mode() true after gg0ve; never means the keys were not applied, so the copy \

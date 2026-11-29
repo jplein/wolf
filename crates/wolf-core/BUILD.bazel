@@ -287,6 +287,8 @@ wolf_nvim_test(name = "autoread")
 
 wolf_nvim_test(name = "prompt_input")
 
+wolf_nvim_test(name = "query_order")
+
 wolf_nvim_test(name = "recent_dirs_records")
 
 wolf_nvim_test(name = "recent_dirs_launch")

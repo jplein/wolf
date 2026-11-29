@@ -17,6 +17,10 @@
 //! - At `:write`'s overwrite question, `nvim_get_mode` answers `r?` with `blocking: false`, and
 //!   an ordinary request is answered but runs inside the prompt. So the prompt case pins the
 //!   prompt-mode half of the wait rule, which `blocking` alone misses.
+//! - `:write` runs `BufWritePre` before its overwrite question (`src/nvim/bufwrite.c` at
+//!   `v0.12.6`). While that autocmd runs `:sleep`, `nvim_get_mode` answers at once with mode `n`
+//!   and `blocking: false`, which reads as not waiting, so a check sent then waits until the
+//!   question shows.
 //!
 //! Without the probe, every check here would wait out the five-second budget, mark the tab
 //! `NotResponding`, and leave the call queued, to run once the wait is answered.
@@ -35,6 +39,15 @@ const RETURN_BOUND: Duration = Duration::from_secs(1);
 /// How long a case drains after answering the wait before it asserts nothing was queued to
 /// close, long enough for a call held back by the wait to have run and notified `close_tab`.
 const ANSWER_SETTLE: Duration = Duration::from_millis(500);
+
+/// How long [`close_checks_wait_when_the_prompt_follows_a_pumping_call`]'s `BufWritePre` sleeps
+/// before the overwrite question. It must outlast [`SAVE_GAP`], so the check is asked mid-sleep,
+/// and stay well under [`RETURN_BOUND`].
+const WRITE_PRE_SLEEP_MS: u64 = 500;
+
+/// How long [`close_checks_wait_when_the_prompt_follows_a_pumping_call`] waits after `Save`
+/// before it checks, long enough for the pump to have sent the `Save`.
+const SAVE_GAP: Duration = Duration::from_millis(150);
 
 /// An unmodified file, so a Close Tab check Neovim runs would answer `Closing` and notify
 /// `close_tab`.
@@ -209,6 +222,63 @@ fn close_checks_wait_at_the_overwrite_prompt() {
         save_prompt_showing(&c.core),
         "the prompt must still be up after the checks, or they did not run while Neovim waited"
     );
+
+    c.core.send_input(ch('n'));
+    poll_until(
+        &c.waiter,
+        "the prompt to close after `n`",
+        || save_prompt_showing(&c.core),
+        |&up| !up,
+    );
+    assert_nothing_closes(&c.core, &c.waiter, WAIT);
+
+    let after = unsaved_once_answered(&c.core, &c.waiter, WAIT);
+    assert_eq!(
+        after,
+        UnsavedAnswer::Unsaved,
+        "once `n` declines the save, request_unsaved() must answer Unsaved, since the edit is \
+         still unwritten; Clean means the save went through, NoAnswer that Neovim still holds \
+         requests back"
+    );
+
+    let DiskConflict { core, .. } = c;
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// T4. A check asked while `:write`'s `BufWritePre` sleeps, before the overwrite question shows,
+/// answers `Waiting` once the question shows, and the declined save leaves the tab unsaved.
+#[test]
+fn close_checks_wait_when_the_prompt_follows_a_pumping_call() {
+    const WAIT: &str = "`:write`'s overwrite prompt behind a sleeping `BufWritePre`";
+    let c = common::start_core_with_disk_conflict();
+    let win = common::active_window(&c.core, &c.waiter);
+    let _ = c.core.drain_commands();
+
+    common::ex_command(
+        &c.core,
+        &format!("autocmd BufWritePre * sleep {WRITE_PRE_SLEEP_MS}m"),
+    );
+    c.core.send_input(InputEvent::Save);
+    std::thread::sleep(SAVE_GAP);
+
+    let (close, took) = timed(|| c.core.request_close_tab());
+    assert_eq!(
+        close,
+        CloseTabAnswer::Waiting,
+        "request_close_tab(), asked while `BufWritePre` sleeps before the overwrite question, \
+         must answer Waiting once the question shows. NoAnswer means the pump stopped asking \
+         Neovim after the sleep's `blocking: false` answer, so the check waited out the RPC \
+         budget; Refused or Closing means Neovim ran it, inside the sleep or the prompt"
+    );
+    assert_prompt("request_close_tab()", WAIT, took);
+
+    poll_until(
+        &c.waiter,
+        "`:write`'s (y/n) prompt for a file changed on disk, after `BufWritePre`'s sleep",
+        || save_prompt_showing(&c.core),
+        |&up| up,
+    );
+    assert_checks_wait(&c.core, win, WAIT);
 
     c.core.send_input(ch('n'));
     poll_until(

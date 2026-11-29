@@ -30,10 +30,10 @@ use crate::input::{InputEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
 use crate::mru::{FileEntry, MruStore};
-use crate::nav_history::{MenuRow, NavMove, NavTarget, MAX_MENU_ROWS};
+use crate::nav_history::{MenuRow, NavHistory, NavMove, NavTarget, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
-use crate::pump::{Pump, PumpTarget, QueuedInput};
+use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recent_dirs::RecentDirs;
 use crate::redraw::{CommandQueue, IntentQueue, NavHistoryCell, RedrawHandler, TrackedCwd, WakeFn};
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
@@ -546,6 +546,12 @@ impl WolfCore {
     /// queued when a [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim
     /// is dropped, never delivered to it; state input still applies.
     pub fn send_input(&self, event: InputEvent) {
+        self.enqueue(Queued::Input(event));
+    }
+
+    /// Stamps `event` with the current restart generation and queues it for the input pump.
+    /// Returns whether the pump took it.
+    fn enqueue(&self, event: Queued) -> bool {
         let generation = self.shared_handle.read().generation;
         if self
             .input_tx
@@ -553,7 +559,9 @@ impl WolfCore {
             .is_err()
         {
             tracing::warn!("input dropped: core input pump is gone");
+            return false;
         }
+        true
     }
 
     /// Hands `wait` to this tab: the command ends when the buffer showing `path` closes, with
@@ -582,8 +590,8 @@ impl WolfCore {
     ///
     /// Blocks briefly on the captive nvim to yank the selection (see
     /// [`crate::nvim::NvimProcess::yank_visual_selection`]) via
-    /// [`block_on_rpc`](Self::block_on_rpc) (same pattern as
-    /// [`resolve_search_root`](Self::resolve_search_root)), bounded by
+    /// [`block_on_queued`](Self::block_on_queued), so the yank waits behind input queued before it and
+    /// takes the selection the last key made, bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`). An RPC error, a [`NvimError::Timeout`] on a wedged
     /// nvim, a `None` result (not in visual mode), or an empty selection all map
@@ -591,7 +599,7 @@ impl WolfCore {
     #[must_use]
     pub fn copy_visual_selection(&self) -> Option<String> {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("yank_visual_selection", nvim.yank_visual_selection()) {
+        match self.block_on_queued("yank_visual_selection", nvim.yank_visual_selection()) {
             Ok(Some(text)) if !text.is_empty() => Some(text),
             Ok(_) => None,
             Err(e) => {
@@ -621,15 +629,15 @@ impl WolfCore {
     /// Reads the captive nvim's global `ignorecase` option (a one-shot seed for
     /// the sidebar search panel's "case sensitive" toggle).
     ///
-    /// Blocks briefly on the captive nvim via [`block_on_rpc`](Self::block_on_rpc)
-    /// (the same bounded pattern [`copy_visual_selection`](Self::copy_visual_selection)
-    /// uses), bounded by [`rpc_timeout`](Self::rpc_timeout). An RPC error or a
+    /// Blocks briefly on the captive nvim via [`block_on_queued`](Self::block_on_queued),
+    /// behind input queued before it, such as a typed `:set ic`, bounded by
+    /// [`rpc_timeout`](Self::rpc_timeout). An RPC error or a
     /// [`NvimError::Timeout`] on a wedged nvim degrades to `false`, so the toggle
     /// simply defaults to case-sensitive rather than hanging.
     #[must_use]
     pub fn ignorecase(&self) -> bool {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("ignorecase", nvim.ignorecase()) {
+        match self.block_on_queued("ignorecase", nvim.ignorecase()) {
             Ok(value) => value,
             Err(e) => {
                 tracing::warn!("ignorecase query failed: {e}");
@@ -653,9 +661,8 @@ impl WolfCore {
     ///
     /// Blocks briefly on the captive nvim to query `getbufinfo({'buflisted': 1})`
     /// (see [`crate::nvim::NvimProcess::list_buffers`]) via
-    /// [`block_on_rpc`](Self::block_on_rpc), the same bounded blocking pattern
-    /// [`copy_visual_selection`](Self::copy_visual_selection) and
-    /// [`resolve_search_root`](Self::resolve_search_root) use — bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it, such as an
+    /// [`Open`](InputEvent::Open), bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`). An RPC error (including a [`NvimError::Timeout`] on a
     /// wedged nvim) is logged and yields an empty list (the picker just shows no
@@ -663,7 +670,7 @@ impl WolfCore {
     #[must_use]
     pub fn list_buffers(&self) -> Vec<BufInfo> {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("list_buffers", nvim.list_buffers()) {
+        match self.block_on_queued("list_buffers", nvim.list_buffers()) {
             Ok(buffers) => buffers,
             Err(e) => {
                 tracing::warn!("list_buffers failed: {e}");
@@ -676,8 +683,7 @@ impl WolfCore {
     /// document (empty string on error).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (the same bounded pattern
-    /// [`list_buffers`](Self::list_buffers) uses, bounded by
+    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to read the buffer lines and render them via
     /// [`crate::markdown::render_html`] (see
@@ -685,6 +691,8 @@ impl WolfCore {
     /// closed/unloaded buffer, a [`NvimError::Timeout`] on a wedged nvim, or after
     /// shutdown) is logged and yields an empty string, which the front-end web view
     /// loads as a blank document rather than failing.
+    ///
+    /// The call reaches Neovim at once, ahead of queued input (notes/wolf-core-decisions.md#threading-and-locking).
     #[must_use]
     pub fn render_preview(&self, source_bufnr: i64) -> String {
         let nvim = self.nvim.borrow();
@@ -703,8 +711,8 @@ impl WolfCore {
     /// buffer is unnamed) — or the EMPTY string when the active buffer is not
     /// Markdown / on error.
     ///
-    /// All captive-nvim queries run via [`block_on_rpc`](Self::block_on_rpc)
-    /// FIRST — OUTSIDE the `browser_preview` lock — so no lock is ever held across
+    /// All captive-nvim queries run via [`block_on_queued`](Self::block_on_queued),
+    /// behind input queued before them, FIRST — OUTSIDE the `browser_preview` lock — so no lock is ever held across
     /// a `block_on` (the crate's locking invariant), each bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) so a wedged nvim degrades to `""` (or, for the cwd
@@ -727,7 +735,7 @@ impl WolfCore {
         // borrow to a local, so no `Ref` guard is held across the `.await`.
         let bufnr = {
             let nvim = self.nvim.borrow();
-            match self.block_on_rpc("current_markdown_bufnr", nvim.current_markdown_bufnr()) {
+            match self.block_on_queued("current_markdown_bufnr", nvim.current_markdown_bufnr()) {
                 Ok(bufnr) => bufnr,
                 Err(e) => {
                     tracing::warn!("open_in_browser: current_markdown_bufnr failed: {e}");
@@ -741,12 +749,12 @@ impl WolfCore {
 
         let pinned_raw = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("buffer_path", nvim.buffer_path(bufnr))
+            self.block_on_queued("buffer_path", nvim.buffer_path(bufnr))
                 .unwrap_or_default()
         };
         let cwd = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("current_dir", nvim.current_dir()).ok()
+            self.block_on_queued("current_dir", nvim.current_dir()).ok()
         };
         let target = browser_preview::build_target(bufnr, cwd, &pinned_raw);
 
@@ -788,7 +796,7 @@ impl WolfCore {
     /// or when the active buffer is not Markdown).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_open_preview` helper (see
     /// [`crate::nvim::NvimProcess::open_preview`]). The bind never creates a pane;
@@ -799,7 +807,7 @@ impl WolfCore {
     #[must_use]
     pub fn open_preview(&self) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("open_preview", nvim.open_preview()) {
+        match self.block_on_queued("open_preview", nvim.open_preview()) {
             Ok(bufnr) => bufnr,
             Err(e) => {
                 tracing::warn!("open_preview() failed: {e}");
@@ -812,8 +820,8 @@ impl WolfCore {
     /// through the `wolf_close_tab` helper (see
     /// [`crate::nvim::NvimProcess::close_tab`]).
     ///
-    /// Blocks through [`block_on_rpc`](Self::block_on_rpc), so a wedged Neovim costs
-    /// [`rpc_timeout`](Self::rpc_timeout) and is marked
+    /// Blocks through [`block_on_queued`](Self::block_on_queued), behind input queued before it, so a
+    /// wedged Neovim costs [`rpc_timeout`](Self::rpc_timeout) and is marked
     /// [`Liveness::NotResponding`]. [`CloseTabAnswer::Closing`] means Neovim has
     /// notified `close_tab`, so the tab closes on that command's drain, not on this
     /// answer. [`CloseTabAnswer::Refused`] means it showed E37 or E162, and
@@ -824,7 +832,7 @@ impl WolfCore {
     pub fn request_close_tab(&self) -> CloseTabAnswer {
         let asked = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("close_tab", nvim.close_tab())
+            self.block_on_queued("close_tab", nvim.close_tab())
         };
         match asked {
             Ok(true) => CloseTabAnswer::Closing,
@@ -843,14 +851,15 @@ impl WolfCore {
     /// Close Window and Quit ask every tab this way and then show one, through
     /// [`show_unsaved`](Self::show_unsaved), once it is selected: an echo here would show in
     /// every unsaved tab, background ones included. Blocks through
-    /// [`block_on_rpc`](Self::block_on_rpc); an error, a timeout or a non-boolean is
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it, so it counts the last
+    /// edit; an error, a timeout or a non-boolean is
     /// [`UnsavedAnswer::NoAnswer`], logged. While Neovim waits on the user it answers
     /// [`UnsavedAnswer::Waiting`] at once, unasked.
     #[must_use]
     pub fn request_unsaved(&self) -> UnsavedAnswer {
         let asked = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("has_unsaved", nvim.has_unsaved())
+            self.block_on_queued("has_unsaved", nvim.has_unsaved())
         };
         match asked {
             Ok(true) => UnsavedAnswer::Unsaved,
@@ -872,7 +881,7 @@ impl WolfCore {
     pub fn show_unsaved(&self) -> bool {
         let shown = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("refuse_unsaved", nvim.refuse_unsaved())
+            self.block_on_queued("refuse_unsaved", nvim.refuse_unsaved())
         };
         shown.unwrap_or_else(|e| {
             tracing::warn!("show_unsaved failed: {e}");
@@ -885,7 +894,7 @@ impl WolfCore {
     /// number (`0` on error or when the active buffer is not a preview pane).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_edit_source` helper (see
     /// [`crate::nvim::NvimProcess::edit_source`]). The bind never creates a pane;
@@ -896,7 +905,7 @@ impl WolfCore {
     #[must_use]
     pub fn edit_source(&self) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("edit_source", nvim.edit_source()) {
+        match self.block_on_queued("edit_source", nvim.edit_source()) {
             Ok(bufnr) => bufnr,
             Err(e) => {
                 tracing::warn!("edit_source() failed: {e}");
@@ -910,7 +919,7 @@ impl WolfCore {
     /// with the linked file's, and returns the linked file's SOURCE bufnr.
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_file` helper (see
     /// [`crate::nvim::NvimProcess::preview_file`]).
@@ -928,7 +937,7 @@ impl WolfCore {
     #[must_use]
     pub fn preview_file(&self, win: i64, path: &str) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("preview_file", nvim.preview_file(win, path)) {
+        match self.block_on_queued("preview_file", nvim.preview_file(win, path)) {
             Ok(bufnr) => bufnr,
             Err(e) => {
                 tracing::warn!("preview_file({win}, {path}) failed: {e}");
@@ -942,7 +951,7 @@ impl WolfCore {
     /// returns the source bufnr — the preview-mode buffer-picker activation path.
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_buffer` helper (see
     /// [`crate::nvim::NvimProcess::preview_buffer`]). Returns the source bufnr
@@ -953,7 +962,7 @@ impl WolfCore {
     #[must_use]
     pub fn preview_buffer(&self, win: i64, bufnr: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("preview_buffer", nvim.preview_buffer(win, bufnr)) {
+        match self.block_on_queued("preview_buffer", nvim.preview_buffer(win, bufnr)) {
             Ok(source) => source,
             Err(e) => {
                 tracing::warn!("preview_buffer({win}, {bufnr}) failed: {e}");
@@ -968,7 +977,7 @@ impl WolfCore {
     /// error or when the active buffer is not Markdown).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_preview_in_other` helper (see
     /// [`crate::nvim::NvimProcess::preview_in_other`]). The helper gates before
@@ -979,7 +988,7 @@ impl WolfCore {
     #[must_use]
     pub fn preview_in_other(&self, target_win: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("preview_in_other", nvim.preview_in_other(target_win)) {
+        match self.block_on_queued("preview_in_other", nvim.preview_in_other(target_win)) {
             Ok(bufnr) => bufnr,
             Err(e) => {
                 tracing::warn!("preview_in_other({target_win}) failed: {e}");
@@ -995,7 +1004,7 @@ impl WolfCore {
     /// when the active pane is not a preview).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_edit_in_other` helper (see
     /// [`crate::nvim::NvimProcess::edit_in_other`]). The helper gates before any
@@ -1005,7 +1014,7 @@ impl WolfCore {
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("edit_in_other", nvim.edit_in_other(target_win)) {
+        match self.block_on_queued("edit_in_other", nvim.edit_in_other(target_win)) {
             Ok(bufnr) => bufnr,
             Err(e) => {
                 tracing::warn!("edit_in_other({target_win}) failed: {e}");
@@ -1020,7 +1029,8 @@ impl WolfCore {
     /// `specs/cli-and-file-open.md#52-choosing-the-pane`. A missing `path` opens as a new
     /// buffer for it.
     ///
-    /// Blocks briefly on the captive nvim through [`block_on_rpc`](Self::block_on_rpc). No
+    /// Blocks briefly on the captive nvim through [`block_on_queued`](Self::block_on_queued), behind
+    /// input queued before it. No
     /// [`LayoutIntent::Split`] is emitted, so the front-end binds the window it is handed. An
     /// RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
     /// returns `0` too, its error shown as a toast.
@@ -1028,7 +1038,7 @@ impl WolfCore {
     pub fn open_split_left(&self, path: &Path) -> i64 {
         let nvim = self.nvim.borrow();
         let text = path.to_string_lossy();
-        match self.block_on_rpc("open_split_left", nvim.open_split_left(&text)) {
+        match self.block_on_queued("open_split_left", nvim.open_split_left(&text)) {
             Ok(win) => win,
             Err(e) => {
                 tracing::warn!("open_split_left({}) failed: {e}", path.display());
@@ -1058,36 +1068,26 @@ impl WolfCore {
     /// Moves pane `win` one entry BACK in its navigation history and returns
     /// whether the pane actually moved.
     ///
-    /// The cursor moves (and the pane's feedback-loop `expected` is armed) BEFORE
-    /// the nvim RPC is issued, so a redraw fold racing that RPC's autocmds already
+    /// The cursor moves (and the pane's feedback-loop `expected` is armed) at the turn,
+    /// BEFORE the nvim RPC is issued, so a redraw fold racing that RPC's autocmds already
     /// sees it and ABSORBS the resulting `wolf_buffers` emit instead of pushing a
     /// duplicate entry. When the nvim-side helper reports failure (a `:bwipeout`ed
     /// buffer, a deleted or non-Markdown preview source) the cursor is REVERTED —
     /// see [`crate::nav_history`].
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// Waits through [`navigate`](Self::navigate) for its turn behind input queued before it,
+    /// then blocks briefly on the captive nvim (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout)). Returns `false` at the bottom of the
     /// stack, for an unknown window, and on RPC error.
     pub fn history_back(&self, win: i64) -> bool {
-        // The nav mutex is taken, used, and RELEASED before the RPC below; it is
-        // never held across `block_on_rpc` and never held with the snapshot lock.
-        let mv = self.nav_history.lock().back(win);
-        match mv {
-            Some(mv) => self.apply_nav(win, &mv),
-            None => false,
-        }
+        self.navigate(win, |history| history.back(win))
     }
 
     /// Moves pane `win` one entry FORWARD in its navigation history and returns
     /// whether the pane actually moved. Mirrors [`history_back`](Self::history_back)
     /// exactly.
     pub fn history_forward(&self, win: i64) -> bool {
-        let mv = self.nav_history.lock().forward(win);
-        match mv {
-            Some(mv) => self.apply_nav(win, &mv),
-            None => false,
-        }
+        self.navigate(win, |history| history.forward(win))
     }
 
     /// Moves pane `win` to the STACK index `index` (a [`MenuRow::index`] handed back
@@ -1098,11 +1098,7 @@ impl WolfCore {
     /// CURSOR'S OWN index, so clicking the checkmarked History-menu row does
     /// nothing. Otherwise identical to [`history_back`](Self::history_back).
     pub fn history_jump(&self, win: i64, index: usize) -> bool {
-        let mv = self.nav_history.lock().jump(win, index);
-        match mv {
-            Some(mv) => self.apply_nav(win, &mv),
-            None => false,
-        }
+        self.navigate(win, |history| history.jump(win, index))
     }
 
     /// Renders pane `win`'s History-menu rows: NEWEST-FIRST, capped at
@@ -1117,6 +1113,24 @@ impl WolfCore {
         self.nav_history
             .lock()
             .menu_rows(win, MAX_MENU_ROWS, canonical_home())
+    }
+
+    /// Waits for a turn behind the input queued before the call, then moves pane `win` by the
+    /// move `step` takes from its history, and returns whether the pane moved.
+    ///
+    /// The cursor moves at the turn, not before it: input applied ahead of the turn is folded
+    /// against the pane's history, and a cursor moved earlier would arm an `expected` that this
+    /// input's opens then push spurious entries against. The nav mutex is taken, used and
+    /// released before the RPC; it is never held across a block and never with the snapshot
+    /// lock.
+    fn navigate(&self, win: i64, step: impl FnOnce(&mut NavHistory) -> Option<NavMove>) -> bool {
+        let deadline = std::time::Instant::now() + self.rpc_timeout;
+        if let Err(e) = self.wait_turn("history_move", deadline) {
+            tracing::warn!("history navigation for win {win} failed: {e}");
+            return false;
+        }
+        let mv = step(&mut self.nav_history.lock());
+        mv.is_some_and(|mv| self.apply_nav(win, &mv, deadline))
     }
 
     /// Issues the nvim RPC that actually moves pane `win` to `mv.target`, and
@@ -1134,20 +1148,22 @@ impl WolfCore {
     /// across the RPC. A helper result of `0` (or an RPC error) reverts the cursor —
     /// but only if a racing fold has not already reconciled the pane — and returns
     /// `false`.
-    fn apply_nav(&self, win: i64, mv: &NavMove) -> bool {
+    fn apply_nav(&self, win: i64, mv: &NavMove, deadline: std::time::Instant) -> bool {
         let nvim = self.nvim.borrow();
         let outcome = match &mv.target {
             NavTarget::Edit { path } => {
                 let path = path.to_string_lossy().into_owned();
-                self.block_on_rpc("history_open", nvim.history_open(win, &path))
+                self.block_on_rpc_until("history_open", nvim.history_open(win, &path), deadline)
             }
             NavTarget::Preview { source } => {
                 let path = source.to_string_lossy().into_owned();
-                self.block_on_rpc("preview_file", nvim.preview_file(win, &path))
+                self.block_on_rpc_until("preview_file", nvim.preview_file(win, &path), deadline)
             }
-            NavTarget::Untitled { bufnr } => {
-                self.block_on_rpc("history_set_buf", nvim.history_set_buf(win, *bufnr))
-            }
+            NavTarget::Untitled { bufnr } => self.block_on_rpc_until(
+                "history_set_buf",
+                nvim.history_set_buf(win, *bufnr),
+                deadline,
+            ),
         };
         drop(nvim);
 
@@ -1214,8 +1230,7 @@ impl WolfCore {
     /// returns its stable HANDLE (`0` on error).
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (the same bounded pattern
-    /// [`list_buffers`](Self::list_buffers) uses, bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_create_tabpage` helper. For a
     /// front-end whose tabs are tabpages of one Neovim, to add a tab. An RPC error
@@ -1229,7 +1244,7 @@ impl WolfCore {
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("create_tabpage", nvim.create_tabpage(&cwd)) {
+        match self.block_on_queued("create_tabpage", nvim.create_tabpage(&cwd)) {
             Ok(handle) => handle,
             Err(e) => {
                 tracing::warn!("create_tabpage failed: {e}");
@@ -1244,9 +1259,9 @@ impl WolfCore {
     /// the front-end `PaneTree.leaves()` / `PaneTree.rebuilt`.
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (the same bounded pattern
-    /// [`create_tabpage`](Self::create_tabpage) uses, bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout)) to run the `wolf_rebuild_layout` helper.
+    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`rpc_timeout`](Self::rpc_timeout)) to run the `wolf_rebuild_layout` helper, which
+    /// reaches Neovim at once, ahead of queued input (notes/wolf-core-decisions.md#threading-and-locking).
     /// nvim produces only the window COUNT + TOPOLOGY + per-window BUFFER, plus the
     /// cursor and top line an edit leaf carries as `cursor` and `top_line`, with the
     /// line clamped to the buffer; sizes come from the front-end's weights. An RPC
@@ -1310,7 +1325,7 @@ impl WolfCore {
     /// window's. `None` for `win <= 0` with no RPC, since Neovim reads window `0` as
     /// the current one; for a window Neovim does not know; and for an RPC error or
     /// timeout, which is logged, and at once, unsent, while Neovim waits on the user. Blocks
-    /// through [`block_on_rpc`](Self::block_on_rpc), so a wedged Neovim costs
+    /// through [`block_on_queued`](Self::block_on_queued), behind input queued before it, so a wedged Neovim costs
     /// [`rpc_timeout`](Self::rpc_timeout). The snapshot's
     /// viewport mirror is not used: it lags Neovim by a flush and carries no column.
     #[must_use]
@@ -1320,7 +1335,7 @@ impl WolfCore {
         }
         let read = {
             let nvim = self.nvim.borrow();
-            self.block_on_rpc("window_cursor", nvim.window_cursor(win))
+            self.block_on_queued("window_cursor", nvim.window_cursor(win))
         };
         match read {
             Ok(Some((line, col, top_line))) => Some(WindowCursor {
@@ -1358,7 +1373,7 @@ impl WolfCore {
     /// authoritative bind-time value.
     ///
     /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
+    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
     /// `WOLF_RPC_TIMEOUT_MS`, degrading to `0` on [`NvimError::Timeout`]) via
     /// `nvim_get_current_tabpage`. Contrast [`Snapshot::current_tabpage`] (the
@@ -1367,7 +1382,7 @@ impl WolfCore {
     #[must_use]
     pub fn current_tabpage(&self) -> i64 {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("current_tabpage", nvim.current_tabpage()) {
+        match self.block_on_queued("current_tabpage", nvim.current_tabpage()) {
             Ok(handle) => handle,
             Err(e) => {
                 tracing::warn!("current_tabpage failed: {e}");
@@ -1830,7 +1845,8 @@ impl WolfCore {
     ///
     /// The session starts in the tabpage cwd of the target window, falling back to the
     /// live and then the configured cwd. Blocks on Neovim through
-    /// [`block_on_rpc`](Self::block_on_rpc); when it returns, the binding is in
+    /// [`block_on_rpc`](Self::block_on_rpc), reaching it at once, ahead of queued input
+    /// (notes/wolf-core-decisions.md#threading-and-locking); when it returns, the binding is in
     /// [`Snapshot::win_buffers`](crate::render::Snapshot::win_buffers) and the session's
     /// first frame is published.
     #[must_use]
@@ -1866,7 +1882,8 @@ impl WolfCore {
     /// Neovim has one. Returns whether it was bound; `false` for an id with no running
     /// session. Front-ends rebind every [`live_terminals`](Self::live_terminals) entry this
     /// way after a [`restart_nvim`](Self::restart_nvim). Blocks as
-    /// [`open_terminal`](Self::open_terminal) does.
+    /// [`open_terminal`](Self::open_terminal) does, reaching Neovim at once, ahead of queued
+    /// input (notes/wolf-core-decisions.md#threading-and-locking); [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
     #[must_use]
     pub fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
         self.terminals.is_live(id) && self.bind_placeholder(id, target)
@@ -2273,8 +2290,22 @@ impl WolfCore {
         F: std::future::Future<Output = Result<T, NvimError>> + Send + 'static,
         T: Send + 'static,
     {
-        let budget = self.rpc_timeout;
-        let deadline = std::time::Instant::now() + budget;
+        self.block_on_rpc_until(what, fut, std::time::Instant::now() + self.rpc_timeout)
+    }
+
+    /// [`block_on_rpc`](Self::block_on_rpc) with its budget ending at `deadline`, so a call that
+    /// first waited for its turn spends only what is left of one budget.
+    fn block_on_rpc_until<F, T>(
+        &self,
+        what: &'static str,
+        fut: F,
+        deadline: std::time::Instant,
+    ) -> Result<T, NvimError>
+    where
+        F: std::future::Future<Output = Result<T, NvimError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let budget = deadline.saturating_duration_since(std::time::Instant::now());
         let waits = self.nvim.borrow().waits_on_user();
         let guarded = async move {
             if waits.await? {
@@ -2296,6 +2327,58 @@ impl WolfCore {
             Err(_) => {}
         }
         result
+    }
+
+    /// Runs `fut` as [`block_on_rpc`](Self::block_on_rpc) does, but only once the input pump has
+    /// applied every input queued before the call, so the query sees what that input did.
+    ///
+    /// `fut` is not polled before its turn. The wait for the turn and the call share one
+    /// [`rpc_timeout`](Self::rpc_timeout) budget. When the pump finds Neovim waiting on the user
+    /// behind a call still ahead of the turn, this returns [`NvimError::WaitingOnUser`] at once
+    /// and never sends `fut`.
+    fn block_on_queued<F, T>(&self, what: &'static str, fut: F) -> Result<T, NvimError>
+    where
+        F: std::future::Future<Output = Result<T, NvimError>> + Send + 'static,
+        T: Send + 'static,
+    {
+        let deadline = std::time::Instant::now() + self.rpc_timeout;
+        self.wait_turn(what, deadline)?;
+        self.block_on_rpc_until(what, fut, deadline)
+    }
+
+    /// Queues a turn for `what` and blocks until the input pump reaches it or `deadline` passes.
+    ///
+    /// A timeout marks the core [`NotResponding`](Liveness::NotResponding), as
+    /// [`block_on_rpc`](Self::block_on_rpc)'s does. Its detached task keeps the receiver, so the
+    /// pump's late answer lands there and sends nothing.
+    fn wait_turn(&self, what: &'static str, deadline: std::time::Instant) -> Result<(), NvimError> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        if !self.enqueue(Queued::Turn(tx)) {
+            return Err(NvimError::Rpc(format!(
+                "nvim RPC '{what}' has no turn: core input pump is gone"
+            )));
+        }
+        let budget = deadline.saturating_duration_since(std::time::Instant::now());
+        let turn = async move {
+            rx.await.map_err(|_| {
+                NvimError::Rpc(format!(
+                    "nvim RPC '{what}' lost its turn: core input pump is gone"
+                ))
+            })
+        };
+        match timeout_block_on(&self.runtime, budget, what, turn) {
+            Ok(Turn::Go) => Ok(()),
+            Ok(Turn::Waiting) => {
+                liveness::clear_not_responding(&self.liveness, &self.wake);
+                Err(NvimError::WaitingOnUser(what))
+            }
+            Err(e) => {
+                if matches!(e, NvimError::Timeout(_, _)) {
+                    liveness::mark_not_responding(&self.liveness, &self.wake);
+                }
+                Err(e)
+            }
+        }
     }
 }
 

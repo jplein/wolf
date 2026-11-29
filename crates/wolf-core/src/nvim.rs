@@ -1986,9 +1986,10 @@ fn decode_window_cursor(value: &Value) -> Option<(u32, u32, u32)> {
     }
 }
 
-/// Reads [`NvimProcess::waits_on_user`]'s answer from `nvim_get_mode`'s `{ mode, blocking }`; a
-/// missing field reads as not waiting.
-fn decode_waits_on_user(value: &Value) -> bool {
+/// Reads whether Neovim waits on the user from `nvim_get_mode`'s `{ mode, blocking }`; a missing
+/// field reads as not waiting. [`NvimProcess::waits_on_user`] and the input pump's probe both
+/// read their answer through it, so a query and a held key agree on when Neovim waits.
+pub(crate) fn decode_waits_on_user(value: &Value) -> bool {
     let field = |key: &str| {
         value
             .as_map()?

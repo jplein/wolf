@@ -4,6 +4,10 @@
 //! It applies events in batches through [`input::apply_batch`], and keeps taking input while one
 //! of a batch's calls waits on Neovim, so the key that answers a prompt the call raised can reach
 //! Neovim past it.
+//!
+//! A blocking query takes its place in the same queue as a [`Queued::Turn`]: the pump answers it
+//! [`Turn::Go`] once everything ahead of it is applied, so the query reaches Neovim behind that
+//! input, or [`Turn::Waiting`] when it finds Neovim waiting on the user first.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -16,18 +20,28 @@ use std::time::Duration;
 use parking_lot::RwLock;
 use rmpv::Value;
 use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::oneshot;
 use tokio::task::{JoinError, JoinHandle};
 
 use crate::input::{self, CallResult, InputEvent, Nvim, Rpc};
 use crate::liveness;
 use crate::mru::MruStore;
+use crate::nvim::decode_waits_on_user;
 use crate::redraw::{TrackedCwd, WakeFn};
 use crate::render::{SharedSnapshot, Snapshot};
 
 /// How long the input pump waits after the first event of a burst for siblings
 /// to enqueue, so a synchronous run of `send_input` calls coalesces into one
 /// applied batch (one RPC for fused keys, hence one redraw flush).
+///
+/// A [`Queued::Turn`] that arrives first is not delayed: its caller is blocked on it, and
+/// `WolfCore` is used from one thread, so nothing can follow it in the same burst.
 pub(crate) const INPUT_COALESCE_DELAY: Duration = Duration::from_millis(8);
+
+/// How long the input pump waits to probe again after Neovim answered that it does not wait on
+/// the user. The call it is driving may still raise a prompt, as `:write` does after its
+/// `BufWritePre`, and a held key or a queued turn must then learn of it.
+pub(crate) const PROBE_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 /// The handle the input pump applies batches to, and the restart generation it
 /// belongs to. [`WolfCore::restart_nvim`](crate::WolfCore::restart_nvim) swaps both in one
@@ -38,11 +52,38 @@ pub(crate) struct PumpTarget {
     pub(crate) generation: u64,
 }
 
-/// An input event as queued by [`WolfCore::send_input`](crate::WolfCore::send_input), stamped
-/// with the restart generation current when it was sent.
+/// An item of the input queue, stamped with the restart generation current when it was sent.
 pub(crate) struct QueuedInput {
     pub(crate) generation: u64,
-    pub(crate) event: InputEvent,
+    pub(crate) event: Queued,
+}
+
+/// What [`WolfCore`](crate::WolfCore) queues for the pump.
+pub(crate) enum Queued {
+    /// An event from [`WolfCore::send_input`](crate::WolfCore::send_input).
+    Input(InputEvent),
+    /// A blocking query's place in the queue, answered once the pump reaches it.
+    Turn(oneshot::Sender<Turn>),
+}
+
+/// The pump's answer to a [`Queued::Turn`].
+pub(crate) enum Turn {
+    /// Everything queued ahead of the turn is applied; send the query.
+    Go,
+    /// Neovim waits on the user behind a call still ahead of the turn; send nothing.
+    Waiting,
+}
+
+impl Queued {
+    /// Whether this is typing, which a restart drops; a turn is not.
+    fn is_typing(&self) -> bool {
+        matches!(self, Queued::Input(event) if event.is_typing())
+    }
+
+    /// Whether the pump may send this past a call that waits on the user; a turn never passes.
+    fn is_fast_input(&self) -> bool {
+        matches!(self, Queued::Input(event) if event.is_fast_input())
+    }
 }
 
 /// The pump's state. [`WolfCore::start`](crate::WolfCore::start) builds it from a struct literal
@@ -71,9 +112,9 @@ pub(crate) struct Pump {
 impl Pump {
     /// Runs until the input channel closes and every event received is applied.
     ///
-    /// A batch is the run of fast inputs at the front of the queue plus the one event after it,
-    /// so it holds at most one event that is not a fast input, and that event comes last. Every
-    /// event behind it waits in the queue, in arrival order, while its calls are driven.
+    /// A batch is the run of fast inputs at the front of the queue plus the one event or turn
+    /// after it, so it holds at most one item that is not a fast input, and that item comes last.
+    /// Every item behind it waits in the queue, in arrival order, while its calls are driven.
     pub(crate) async fn run(mut self) {
         let mut queue: VecDeque<QueuedInput> = VecDeque::new();
         let mut closed = false;
@@ -82,9 +123,12 @@ impl Pump {
                 let Some(first) = self.rx.recv().await else {
                     return;
                 };
+                let turn = matches!(first.event, Queued::Turn(_));
                 queue.push_back(first);
-                // Let any siblings enqueued in the same synchronous burst arrive.
-                tokio::time::sleep(INPUT_COALESCE_DELAY).await;
+                if !turn {
+                    // Let any siblings enqueued in the same synchronous burst arrive.
+                    tokio::time::sleep(INPUT_COALESCE_DELAY).await;
+                }
             }
             while let Ok(ev) = self.rx.try_recv() {
                 queue.push_back(ev);
@@ -100,59 +144,81 @@ impl Pump {
             // Typing sent before the last restart's swap is dropped, so a half-typed `:` cannot
             // reach the fresh nvim as normal-mode keys; state input still applies.
             let queued_len = queued.len();
-            let batch: Vec<InputEvent> = queued
-                .into_iter()
-                .filter(|q| q.generation == target.generation || !q.event.is_typing())
-                .map(|q| q.event)
-                .collect();
-            if batch.len() < queued_len {
+            let mut batch: Vec<InputEvent> = Vec::with_capacity(queued_len);
+            let mut turn = None;
+            for q in queued {
+                if q.generation != target.generation && q.event.is_typing() {
+                    continue;
+                }
+                match q.event {
+                    Queued::Input(event) => batch.push(event),
+                    Queued::Turn(tx) => turn = Some(tx),
+                }
+            }
+            let kept = batch.len() + usize::from(turn.is_some());
+            if kept < queued_len {
                 tracing::debug!(
-                    dropped = queued_len - batch.len(),
+                    dropped = queued_len - kept,
                     "dropped typing queued before a restart"
                 );
             }
-            if batch.is_empty() {
-                continue;
-            }
 
-            if batch.iter().any(InputEvent::is_toast_dismissing) {
-                clear_dismissable_toast(&self.snapshot).await;
+            if !batch.is_empty() {
+                self.apply_inputs(&mut queue, &mut closed, &target, &batch)
+                    .await;
             }
-            let entering = {
-                let snap = self.snapshot.read();
-                batch.iter().any(|event| enters_terminal(event, &snap))
-            };
-            if entering {
-                dismiss_toast_and_wake(&self.snapshot, &self.wake).await;
+            if let Some(tx) = turn {
+                // A receiver gone past its budget sends nothing, so its closure is ignored.
+                let _ = tx.send(Turn::Go);
             }
+        }
+    }
 
-            let mut driver = Driver {
-                target: &target,
-                rx: &mut self.rx,
-                queue: &mut queue,
-                closed: &mut closed,
-                shared_handle: &self.shared_handle,
-                snapshot: &self.snapshot,
-                liveness: &self.liveness,
-                wake: &self.wake,
-                rpc_timeout: self.rpc_timeout,
-            };
-            let answered = input::apply_batch(&mut driver, &batch).await;
-            if answered && self.shared_handle.read().generation == target.generation {
-                liveness::clear_not_responding(&self.liveness, &self.wake);
-            }
+    /// Applies one batch's inputs, taking input meanwhile into `queue`, and records its opens.
+    async fn apply_inputs(
+        &mut self,
+        queue: &mut VecDeque<QueuedInput>,
+        closed: &mut bool,
+        target: &PumpTarget,
+        batch: &[InputEvent],
+    ) {
+        if batch.iter().any(InputEvent::is_toast_dismissing) {
+            clear_dismissable_toast(&self.snapshot).await;
+        }
+        let entering = {
+            let snap = self.snapshot.read();
+            batch.iter().any(|event| enters_terminal(event, &snap))
+        };
+        if entering {
+            dismiss_toast_and_wake(&self.snapshot, &self.wake).await;
+        }
 
-            // Record opens under nvim's live cwd, resolved per batch to follow `:cd`/`:tcd`;
-            // the path is cloned out so the guard is not held across the record.
-            for ev in &batch {
-                if let InputEvent::Open { path } | InputEvent::OpenAt { path, .. } = ev {
-                    let record_cwd = self
-                        .tracked_cwd
-                        .read()
-                        .clone()
-                        .unwrap_or_else(|| self.fallback_cwd.clone());
-                    self.mru.record(&record_cwd, path);
-                }
+        let mut driver = Driver {
+            target,
+            rx: &mut self.rx,
+            queue,
+            closed,
+            shared_handle: &self.shared_handle,
+            snapshot: &self.snapshot,
+            liveness: &self.liveness,
+            wake: &self.wake,
+            rpc_timeout: self.rpc_timeout,
+        };
+        let answered = input::apply_batch(&mut driver, batch).await;
+        if answered && self.shared_handle.read().generation == target.generation {
+            liveness::clear_not_responding(&self.liveness, &self.wake);
+        }
+
+        // Record opens under nvim's live cwd, resolved per batch to follow `:cd`/`:tcd`;
+        // the path is cloned out so the guard is not held across the record.
+        for ev in batch {
+            if let InputEvent::Open { path } | InputEvent::OpenAt { path, .. } = ev {
+                let record_cwd = self
+                    .tracked_cwd
+                    .read()
+                    .clone()
+                    .unwrap_or_else(|| self.fallback_cwd.clone());
+                self.mru.record(&record_cwd, path);
             }
         }
     }
@@ -197,7 +263,8 @@ pub(crate) fn prompt_showing(snap: &Snapshot) -> bool {
 
 /// The index in `queue` of the event a probe answer may release: the oldest fast input of
 /// `generation`, past any state event or paste held ahead of it. Typing of another generation is
-/// stale and skipped, and state events are never released.
+/// stale and skipped, and state events are never released. A queued turn is passed like a state
+/// event: its query must not reach Neovim past the call ahead of it.
 ///
 /// A paste is never released: its answer waits on the call, and as the release in flight it
 /// would hold back every key behind it. A paste never stops a release either: the key that ends
@@ -218,7 +285,7 @@ async fn join_slot<T>(slot: &mut Option<JoinHandle<T>>) -> Result<T, JoinError> 
 }
 
 /// The [`Rpc`] one batch is applied through. While a call is unanswered it keeps receiving input,
-/// and releases held fast input to a Neovim that waits on a keystroke.
+/// releases held fast input to a Neovim that waits on a keystroke, and answers a queued turn then.
 ///
 /// See notes/wolf-core-decisions.md#threading-and-locking
 struct Driver<'a> {
@@ -243,7 +310,9 @@ impl Driver<'_> {
     /// nothing is releasable.
     fn release(&mut self) -> Option<JoinHandle<()>> {
         let index = releasable(self.queue, self.target.generation)?;
-        let event = self.queue.remove(index)?.event;
+        let Queued::Input(event) = self.queue.remove(index)?.event else {
+            return None;
+        };
         let mut nvim = self.target.nvim.clone();
         let snapshot = self.snapshot.clone_handle();
         Some(tokio::spawn(async move {
@@ -255,10 +324,40 @@ impl Driver<'_> {
             }
         }))
     }
+
+    /// Whether the queue holds a turn, which a probe must answer when Neovim waits on the user.
+    fn turn_queued(&self) -> bool {
+        self.queue
+            .iter()
+            .any(|q| matches!(q.event, Queued::Turn(_)))
+    }
+
+    /// Answers every queued turn [`Turn::Waiting`] and takes it out of the queue, since its query
+    /// would wait behind a call that waits on the user.
+    fn withdraw_turns(&mut self) {
+        let mut kept = VecDeque::with_capacity(self.queue.len());
+        for q in self.queue.drain(..) {
+            match q.event {
+                // A receiver gone past its budget sends nothing, so its closure is ignored.
+                Queued::Turn(tx) => drop(tx.send(Turn::Waiting)),
+                event => kept.push_back(QueuedInput {
+                    generation: q.generation,
+                    event,
+                }),
+            }
+        }
+        *self.queue = kept;
+    }
 }
 
 impl Rpc for Driver<'_> {
     /// Issues the call, and drives it to its answer while taking input.
+    ///
+    /// While a fast input or a turn is held, it asks Neovim for its mode, read as
+    /// [`decode_waits_on_user`] reads it. An answer that reads as waiting on the user releases the
+    /// oldest held fast input and answers every queued turn [`Turn::Waiting`]. Any other answer,
+    /// as from a call that runs `:sleep` or `vim.wait`, releases nothing and clears no stall, and
+    /// it asks again after [`PROBE_RETRY_DELAY`].
     ///
     /// The call is pinned and never dropped, since dropping a pending nvim-rs call kills the io
     /// loop. Probes and releases are spawned tasks, which a dropped `JoinHandle` only detaches.
@@ -270,6 +369,9 @@ impl Rpc for Driver<'_> {
         let mut probe: Option<JoinHandle<CallResult>> = None;
         let mut in_flight: Option<JoinHandle<()>> = None;
         let mut probing = true;
+        let retry = tokio::time::sleep(PROBE_RETRY_DELAY);
+        let mut retry = std::pin::pin!(retry);
+        let mut retrying = false;
 
         // Poll once before any probe: the first poll writes the request unless another writer
         // holds the pipe, so a probe follows the call to Neovim.
@@ -287,9 +389,10 @@ impl Rpc for Driver<'_> {
             }
             if answer.is_none()
                 && probing
+                && !retrying
                 && probe.is_none()
                 && in_flight.is_none()
-                && releasable(self.queue, self.target.generation).is_some()
+                && (releasable(self.queue, self.target.generation).is_some() || self.turn_queued())
             {
                 let nvim = self.target.nvim.clone();
                 probe = Some(tokio::spawn(async move {
@@ -303,17 +406,25 @@ impl Rpc for Driver<'_> {
                 _ = join_slot(&mut in_flight), if in_flight.is_some() => in_flight = None,
                 result = join_slot(&mut probe), if probe.is_some() && answer.is_none() => {
                     probe = None;
-                    if let Ok(Ok(_)) = result {
-                        // Answered before the call, so Neovim waits for input.
-                        if self.current() {
-                            liveness::clear_not_responding(self.liveness, self.wake);
+                    match result {
+                        Ok(Ok(mode)) if mode.as_ref().is_ok_and(decode_waits_on_user) => {
+                            // Neovim waits on the user, so a held key may answer it.
+                            if self.current() {
+                                liveness::clear_not_responding(self.liveness, self.wake);
+                            }
+                            in_flight = self.release();
+                            self.withdraw_turns();
                         }
-                        in_flight = self.release();
-                    } else {
+                        Ok(Ok(_)) => {
+                            // Busy or running its event loop: hold everything and ask again.
+                            retry.as_mut().reset(tokio::time::Instant::now() + PROBE_RETRY_DELAY);
+                            retrying = true;
+                        }
                         // A transport failure answers the call too; stop probing until it does.
-                        probing = false;
+                        _ => probing = false,
                     }
                 }
+                () = &mut retry, if retrying => retrying = false,
                 received = self.rx.recv(), if !*self.closed => match received {
                     Some(q) => self.queue.push_back(q),
                     None => *self.closed = true,
@@ -340,7 +451,9 @@ impl Rpc for Driver<'_> {
 mod tests {
     use std::collections::VecDeque;
 
-    use super::{prompt_showing, releasable, QueuedInput};
+    use tokio::sync::oneshot;
+
+    use super::{prompt_showing, releasable, Queued, QueuedInput};
     use crate::input::{InputEvent, Key, KeyEvent, ScrollDirection, ScrollEvent};
     use crate::render::{Message, Snapshot};
 
@@ -355,7 +468,10 @@ mod tests {
     }
 
     fn queued(generation: u64, event: InputEvent) -> QueuedInput {
-        QueuedInput { generation, event }
+        QueuedInput {
+            generation,
+            event: Queued::Input(event),
+        }
     }
 
     fn queue(events: Vec<QueuedInput>) -> VecDeque<QueuedInput> {
@@ -428,6 +544,19 @@ mod tests {
             Some(1)
         );
         assert_eq!(releasable(&queue(vec![paste()]), 3), None);
+    }
+
+    #[test]
+    fn release_passes_a_queued_turn() {
+        let turn = || QueuedInput {
+            generation: 3,
+            event: Queued::Turn(oneshot::channel().0),
+        };
+        assert_eq!(releasable(&queue(vec![turn()]), 3), None);
+        assert_eq!(
+            releasable(&queue(vec![turn(), queued(3, key('y'))]), 3),
+            Some(1)
+        );
     }
 
     #[test]

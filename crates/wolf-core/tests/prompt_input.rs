@@ -20,6 +20,10 @@
 //!   key, and `nvim_get_mode` reports `blocking: true` meanwhile.
 //! - `nvim_get_mode` is answered at once while Neovim waits on a key, and in order behind a call
 //!   that is merely busy. Neovim runs typeahead before queued requests.
+//! - A call that runs Neovim's event loop without waiting on input, as `:sleep` in an autocmd
+//!   does, gets `nvim_get_mode` answered at once with mode `n` and `blocking: false`. A key sent
+//!   then lands ahead of every request queued behind the call, measured over an RPC channel with
+//!   no UI attached.
 //!
 //! Without a pump that keeps input flowing, the answering key waits behind the call that waits on
 //! it, so every `poll_until` below for the answer's effect runs out its deadline and panics.
@@ -42,15 +46,17 @@ const GLOBAL_GRID: u64 = 1;
 /// applied the step before, and well inside Neovim's default 1000 ms `timeoutlen`.
 const STEP_GAP: Duration = Duration::from_millis(100);
 
-/// The gap between the steps of [`typing_behind_a_busy_call_waits_for_it`]. Widen it if the case
-/// flakes; never tighten it.
+/// The gap between the steps of [`typing_behind_a_busy_call_waits_for_it`] and
+/// [`typing_behind_a_call_that_pumps_events_waits_for_it`]. Widen it if a case flakes; never
+/// tighten it.
 const BUSY_STEP_GAP: Duration = Duration::from_millis(150);
 
 /// What [`refocus_w12_answered_load_past_a_held_paste`] pastes. It shares no word with
 /// [`CONFLICT_ORIGINAL`], [`CONFLICT_EDIT`] or [`CONFLICT_DISK`].
 const PASTE_TEXT: &str = "PASTED";
 
-/// How long [`typing_behind_a_busy_call_waits_for_it`] keeps Neovim's main loop busy. It must
+/// How long [`typing_behind_a_busy_call_waits_for_it`] and
+/// [`typing_behind_a_call_that_pumps_events_waits_for_it`] keep Neovim's call running. It must
 /// outlast both [`BUSY_STEP_GAP`]s, so the open and the typing arrive while Neovim sleeps.
 const BUSY_SLEEP_MS: u64 = 800;
 
@@ -402,6 +408,68 @@ fn typing_behind_a_busy_call_waits_for_it() {
         values[2], "alpha line",
         "a.txt must be untouched; TYPED there means the typing reached Neovim before the queued \
          open, i.e. it was released while Neovim was busy rather than waiting on input"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Typing sent while a call runs Neovim's event loop without waiting on input lands after that
+/// call and after the open held behind it: the open of `b.txt` happens first, and the typing
+/// edits `b.txt`.
+///
+/// The call is the open of `c.txt`, whose `BufReadPost` runs `:sleep`, so Neovim answers the
+/// probe at once with `blocking: false`. A pump that reads every answer as a wait releases the
+/// typing then, and Neovim runs it in `c.txt`, ahead of the held open.
+#[test]
+fn typing_behind_a_call_that_pumps_events_waits_for_it() {
+    let dir = tempfile::tempdir().expect("failed to create temp dir");
+    let cwd = std::fs::canonicalize(dir.path()).expect("failed to canonicalize temp dir");
+    let c = cwd.join("c.txt");
+    let b = cwd.join("b.txt");
+    std::fs::write(&c, "charlie line\n").expect("failed to write c.txt");
+    std::fs::write(&b, "bravo line\n").expect("failed to write b.txt");
+
+    let (wake, waiter) = common::wake_channel();
+    let core = WolfCore::start(
+        common::config_in(cwd.clone(), common::DEFAULT_COLS, common::DEFAULT_ROWS),
+        wake,
+    )
+    .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
+
+    ex_command(
+        &core,
+        &format!("autocmd BufReadPost c.txt sleep {BUSY_SLEEP_MS}m"),
+    );
+    core.send_input(InputEvent::Open { path: c.clone() });
+    std::thread::sleep(BUSY_STEP_GAP);
+    core.send_input(InputEvent::Open { path: b.clone() });
+    std::thread::sleep(BUSY_STEP_GAP);
+    core.send_input(ch('i'));
+    type_str(&core, "TYPED");
+    core.send_input(key(Key::Esc));
+
+    let probe = cwd.join("probe.out");
+    let values = probe_values(
+        &core,
+        &["expand('%:t')", "getline(1)", "getbufline('c.txt', 1)[0]"],
+        &probe,
+    );
+    assert_eq!(
+        values[2], "charlie line",
+        "c.txt must be untouched; TYPED there means a key was released while Neovim ran the \
+         `:sleep`, which answers the probe with `blocking: false`, so the typing overtook the \
+         held open of b.txt (got {values:?})"
+    );
+    assert_eq!(
+        values[0], "b.txt",
+        "the open sent before the typing must have run; c.txt still current means the typing, \
+         or the probe's own command, overtook the open (got {values:?})"
+    );
+    assert!(
+        values[1].contains("TYPED"),
+        "the typing must land in b.txt, the buffer opened before it; got line 1 {:?}",
+        values[1]
     );
 
     core.shutdown().expect("shutdown should be Ok");
