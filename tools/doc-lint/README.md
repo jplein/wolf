@@ -76,26 +76,27 @@ Markdown links are inline links and images, including `<…>` destinations, and 
 
 ## Languages
 
-| Language   | Files                                                         | Line marker            | Block comment            | Exempt doc forms                                                   |
-| ---------- | ------------------------------------------------------------- | ---------------------- | ------------------------ | ------------------------------------------------------------------ |
-| `Rust`     | `*.rs`                                                        | `//`                   | `/* */`, nesting         | `///` (not `////`), `//!`, `/** */` (not `/**/`, `/***`), `/*! */` |
-| `Swift`    | `*.swift`                                                     | `//`                   | `/* */`, nesting         | `///`, `/** */`                                                    |
-| `C`        | `*.c`, `*.h`                                                  | `//`                   | `/* */`                  | none                                                               |
-| `Css`      | `*.css`                                                       | none                   | `/* */`                  | none                                                               |
-| `Lua`      | `*.lua`                                                       | `--`, `---` included   | `--[[ ]]`, `--[==[ ]==]` | none                                                               |
-| `Shell`    | `*.sh`, `*.sh.tpl`, `.envrc`                                  | `#` at a word start    | none                     | none                                                               |
-| `Starlark` | `BUILD.bazel`, `BUILD`, `*.bzl`, `MODULE.bazel`, `WORKSPACE*` | `#`                    | none                     | none                                                               |
-| `Nix`      | `*.nix`                                                       | `#`                    | `/* */`                  | none                                                               |
-| `Toml`     | `*.toml`                                                      | `#`                    | none                     | none                                                               |
-| `HashLine` | `.bazelrc`, `.bazelignore`, `.gitignore`, `.prettierignore`   | `#` as first non-space | none                     | none                                                               |
+| Language   | Files                                                                               | Line marker                          | Block comment            | Exempt doc forms                                                   |
+| ---------- | ----------------------------------------------------------------------------------- | ------------------------------------ | ------------------------ | ------------------------------------------------------------------ |
+| `Rust`     | `*.rs`                                                                              | `//`                                 | `/* */`, nesting         | `///` (not `////`), `//!`, `/** */` (not `/**/`, `/***`), `/*! */` |
+| `Swift`    | `*.swift`                                                                           | `//`                                 | `/* */`, nesting         | `///`, `/** */`                                                    |
+| `C`        | `*.c`, `*.h`                                                                        | `//`                                 | `/* */`                  | none                                                               |
+| `Css`      | `*.css`                                                                             | none                                 | `/* */`                  | none                                                               |
+| `Lua`      | `*.lua`                                                                             | `--`, `---` included                 | `--[[ ]]`, `--[==[ ]==]` | none                                                               |
+| `Shell`    | `*.sh`, `*.sh.tpl`, `.envrc`                                                        | `#` at a word start                  | none                     | none                                                               |
+| `Starlark` | `BUILD.bazel`, `BUILD`, `*.bzl`, `MODULE.bazel`, `WORKSPACE*`                       | `#`                                  | none                     | none                                                               |
+| `Nix`      | `*.nix`                                                                             | `#`                                  | `/* */`                  | none                                                               |
+| `Toml`     | `*.toml`                                                                            | `#`                                  | none                     | none                                                               |
+| `Yaml`     | `*.yaml`, `*.yml`                                                                   | `#` at a line start or after a blank | none                     | none                                                               |
+| `HashLine` | `.bazelrc`, `.bazelignore`, `.gitignore`, `.prettierignore`, `regina.conf.template` | `#` as first non-space               | none                     | none                                                               |
 
-**The Bazel file list must match this table.** `COMMENT_LINT_PATTERNS` in [`tools/lint/defs.bzl`](../lint/defs.bzl) holds the patterns every package globs, and the root `BUILD.bazel` adds the root-only names. A file missing from the patterns is checked on Linux and skipped on macOS.
+**The Bazel file list must match this table.** `COMMENT_LINT_PATTERNS` in [`tools/lint/defs.bzl`](../lint/defs.bzl) holds the patterns every package globs. The root `BUILD.bazel` adds the root-level names, globs the patterns under the `.claude/` directories the walk reads, and names `regina.conf.template`, which no pattern matches. A file missing from the patterns is checked on Linux and skipped on macOS.
 
-A file with no language is never read. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body or a script in a Rust string are not linted.
+A file with no language is never read. Text inside a string is string content, so shell comments in a Nix `''` string, a generated `BUILD` file in a Starlark `"""` string, a heredoc body, a YAML block scalar's body or a script in a Rust string are not linted.
 
 ## Exclusions
 
-The walk never follows symlinks. It skips directories named `.git`, `target`, `.direnv`, `.worktrees`, `.workspace`, `.claude`, `node_modules`, `.wolf`, `bazel-*` and `*.xcodeproj`, and the prefixes `crates/wolf-ffi/generated/`, `tools/doc-lint/tests/fixtures/` and `tools/lint/testdata/`, which are not references either. The walk still lists the `.md` files under `.claude/skills/regina/` and `.claude/agents/`, never through a symlink, so `md-link` and `md-anchor` check them; nothing else under `.claude/` is read. `WalkConfig::repo_default()` holds the three lists.
+The walk never follows symlinks. It skips directories named `.git`, `target`, `.direnv`, `.worktrees`, `.workspace`, `.claude`, `node_modules`, `.wolf`, `bazel-*` and `*.xcodeproj`, and the prefixes `crates/wolf-ffi/generated/`, `tools/doc-lint/tests/fixtures/` and `tools/lint/testdata/`, which are not references either. The walk still reads `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` in full, never through a symlink, so their Markdown gets `md-link` and `md-anchor` and their sources the comment rules; nothing else under `.claude/` is read. `WalkConfig::repo_default()` holds the three lists.
 
 ## Building and testing
 

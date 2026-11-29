@@ -2,7 +2,9 @@
 
 This directory runs wolf's tasks through regina, checked out at `~/dev/jplein/regina`, with this Mac as the primary worker and `mugatu` as a Linux secondary. [`SKILL.md`](SKILL.md) is the procedure; [build.md](../../../build.md#under-regina) has what `gates.sh` needs from a regina environment.
 
-The Markdown here and under `.claude/agents/` gates on both workers: prettier, the markdown checker, and doc-lint's `md-link` and `md-anchor`. Prettier reaches it through `tools/lint/prettier_claude.sh`, which `gates.sh`'s `prettier-claude` step and both documentation gates run, since `.prettierignore` keeps `.claude/` out of the tree-wide step. Nothing checks the comment limits of `regina-run.sh`, `flow.yaml` and `regina.conf.template`, nor any file of the rest of `.claude/`. Format a file here with `prettier --ignore-path /dev/null --write <file>`.
+The Markdown here and under `.claude/agents/` and `.claude/commands/` gates on both workers: prettier, the markdown checker, and doc-lint's `md-link` and `md-anchor`. Prettier reaches it through `tools/lint/prettier_claude.sh`, which `gates.sh`'s `prettier-claude` step and both documentation gates run, since `.prettierignore` keeps `.claude/` out of the tree-wide step. Format a file here with `prettier --ignore-path /dev/null --write <file>`.
+
+doc-lint's comment rules check `regina-run.sh` as shell, `flow.yaml` as YAML and `regina.conf.template` as an [rc file](../../../tools/doc-lint/README.md#languages), matched by its full name, since regina's config parser takes only a full-line `#` as a comment. `workflow-ref` reads those comments too, so one names an agent by its id, never `test-writer`, or names its work. No gate runs `regina flow validate`: the dev shell has no `regina`, and the flake cannot fetch one, since regina's source is only a checkout on each machine, which no worker can read. Nothing checks the rest of `.claude/`.
 
 #### `SKILL.md`
 

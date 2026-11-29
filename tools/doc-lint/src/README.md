@@ -83,7 +83,7 @@ Purpose: `bazel-coverage`, reported against each package's `BUILD.bazel`.
 
 #### `walk.rs`
 
-Purpose: the sorted, root-relative file list for `--root`. Symlinks, to files or directories, are never followed, so a `result` link into the Nix store is never walked. Under each `WalkConfig::markdown_prefixes` entry it then lists `.md` files only, even inside a skipped directory, and never starts there when any component of the prefix is a symlink.
+Purpose: the sorted, root-relative file list for `--root`. Symlinks, to files or directories, are never followed, so a `result` link into the Nix store is never walked. Under each `WalkConfig::walk_prefixes` entry it then lists every file, even inside a skipped directory, and never starts there when any component of the prefix is a symlink.
 
 #### `strip.rs`
 
@@ -149,6 +149,16 @@ Purpose: Nix comments, `"…"` and `''…''` strings with their escapes, and `${
 #### `lexer/toml.rs`
 
 Purpose: TOML comments and its four string forms; a multi-line closer may absorb up to two extra quotes.
+
+#### `lexer/yaml.rs`
+
+Purpose: YAML comments, quoted scalars and block scalar bodies.
+
+**Gotchas**
+
+- A quote, `|` or `>` opens a scalar only where a node starts, so the `'` of `it's` is text.
+- A block scalar's body is every later line that is blank or indented past the column of its line's first node, or one column before the indicator when the indicator is that node.
+- So a `--- |` document scalar, and a body indented one column past the dash of a bare `- |`, are lexed as code.
 
 #### `lexer/hashline.rs`
 

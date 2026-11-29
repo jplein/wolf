@@ -37,7 +37,7 @@ Purpose: the data-driven runner over `fixtures/`, plus the repo-mode, `same-code
 **Covers**
 
 - Every `lang/` fixture against its sidecar through `lint_source`. It fails when there are no fixtures, a fixture lacks a sidecar, a sidecar is stray, a `Language` variant has no fixture, or the `notes.txt` control is missing.
-- `check_root` over `repo/`: the exact `(path, line, rule)` set, `code-count` and Swift paths included, and each message's wording. Under `.claude/`, only the `.md` files of `.claude/skills/regina/` and `.claude/agents/` report, and a `markdown_prefixes` walk never starts through a symlinked prefix or component of one.
+- `check_root` over `repo/`: the exact `(path, line, rule)` set, `code-count` and Swift paths included, and each message's wording. Under `.claude/`, only the files of `repo_default()`'s `walk_prefixes` report, and such a walk never starts through a symlinked prefix or component of one.
 - `strip_comments` and the `same-code` subcommand over `same_code/`; `run()` exit codes, the exact finding line, and path order.
 - `--files` running `workflow-ref` and `code-count` over `cli/`, quoting each match in its source case.
 - `--root --skip-doc-anchor` passing a missing anchor that plain `--root` fails, but not a missing file.
