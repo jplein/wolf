@@ -20,7 +20,7 @@ Every new test must actually be run by the command that runs its suite: Bazel do
 Last verified at commit `<40-hex sha>`.
 ```
 
-The SHA is the commit whose tree you checked the file against — `git rev-parse HEAD` at the moment you verified it — never the commit that adds your edit. Bump it only after re-checking the whole file, not the one paragraph you touched. A file moved into `notes/` keeps the SHA of the last commit that touched it.
+The SHA is the commit whose tree you checked the file against — `git rev-parse HEAD` at the moment you verified it — never the commit that adds your edit. Bump it only after re-checking the whole file, not the one paragraph you touched. A file moved into `notes/` keeps the SHA of the last commit that touched it. A note whose subject the same change creates, such as the mirror of a new source file, also names `HEAD` at the moment you verified it, and you check it against the working tree, because no commit holds its subject yet.
 
 Layout:
 
@@ -42,7 +42,7 @@ Documentation has exactly two jobs. Content that serves neither is the thing to 
 - `specs/architecture.md` — the cross-crate view only: component boundaries, the contracts that cross them, and decisions that only make sense at the system level. It names a crate's local constraints and links; it never restates them.
 - `specs/<topic>.md` — authoritative, one topic per file, owning the normative content for the files it names; `specs/command-lifecycle.md` and `specs/markdown-stylesheet.md` are examples. A spec may cover a contract internal to one crate, and that crate's README then links it.
 - `build.md` — how to build, run and test, per platform: commands, environment, workflows. What a given test target covers belongs in that directory's README, not here.
-- `crates/<crate>/README.md` — the outside view only: what the crate is, its public entry points, how it is built and tested, and links to the rest. No per-file entries.
+- `crates/<crate>/README.md` — the outside view only: what the crate is, its public entry points, how it is built and tested, and links to the rest. Its one kind of per-file entry is for a source file at the crate root itself, such as `defs.bzl`, which no other README can hold; `Cargo.toml` and `BUILD.bazel` get none.
 - `notes/<crate>-decisions.md` — the durable "why": cross-cutting constraints, threading model, and decisions with a multi-year half-life. Read this before changing anything in the crate, and verify it like any note.
 - `<source-dir>/README.md` — the files in that directory only, one entry each.
 - `notes/<path>.md` — the line-level rationale moved out of the comments of the source file at `<path>`. Never that file's purpose or API, which its directory's README owns.
@@ -82,6 +82,7 @@ Rule of thumb: if 30 seconds of reading the source answers it, do not write it. 
 
 - Private methods, internal call ordering, or control flow the code shows plainly
 - Layout constants, colors, timings, magic numbers — cite the named constant instead
+- How many callers, routes, tests or entries use a thing, as in "the one route to a terminal pane". The next one makes the count false; name or link them instead
 - Restatements of a signature in prose
 - History: what something used to be, was renamed from, or no longer does. Present tense only; git holds the past. Never write "now", "no longer", "the old", "previously", "this increment". There is no such thing as a limitation "in this increment" — real limitations are present-tense limitations.
 - Anything documented in another README. Link to it instead
