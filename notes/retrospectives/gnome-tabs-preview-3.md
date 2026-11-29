@@ -1,0 +1,28 @@
+# Retrospective: six plan-checking rules in regina's architect definition
+
+Last verified at commit `7937c806dd5f1c6390433cad0435bf547d738b45`.
+
+The task added six rules, each drawn from earlier `cleanup-*` recommendations, to `.claude/skills/regina/agents/architect.md`. The coder's commit `7937c80` inserted nine paragraphs, 18 lines, into that one file, and no other file changed. The technical writer found nothing to document.
+
+Four invocations cost about $7.43 and 29 minutes of agent time, with no round trip: one plan, one review that approved with no notes to fix, and every gate passing on both workers on its first run. `architect-1` was $4.43, 52 turns and 16 minutes of that, `coder-1` $0.61, `technical-writer-1` $0.33 and `reviewer-1` $2.05.
+
+## What went well
+
+- **A plan that gave every paragraph verbatim, with a text anchor, made the edit cheap.** Plan 1 §3.1 quoted all nine paragraphs and placed each after an existing paragraph named by its opening words. `coder-1` inserted them in 19 turns for $0.61, and `reviewer-1` matched all nine against the file with `grep -xF`. This is the same shape that made [`gnome-tabs-preview-2`](gnome-tabs-preview-2.md)'s coder cheap.
+- **The plan's text was checked in a scratch copy before the coder saw it.** `architect-1` inserted the nine paragraphs into a scratch copy of the definitions and ran prettier, `markdown_check.sh` and `regina_sections_check.sh` over it (plan 1 probe P5). The markdown checker caught "no longer" in its first draft of S there, so the gate never did. That `markdown_check.sh` runs on any path outside Bazel is what made the check possible.
+- **Measuring premises caught two false claims in the task's own instructions.** Item 3 dictated `rustfmt_files.fix -- --check` on a scratch file, which `tools/lint/rustfmt_files.sh` refuses outside the checkout (P1, D1). Item 6 said a falsifier that times out a poll "proves nothing", which `cleanup-6`'s accepted red contradicts (D3). `reviewer-1` confirmed both from the probe logs and the code, so neither false sentence landed.
+
+## What did not go well
+
+- **The architect had to work out how to run rustfmt and doc-lint on a scratch file, and the definition keeps the workaround.** `//tools/lint:rustfmt_files.fix` refuses a path outside the checkout, so `architect-1` spent four Bash calls resolving the staged rustfmt by hand, and F1 in `architect.md` holds that `bazel build`, `bazel info` and `bazel cquery` line. Nothing checks it, so a change to the rules_rust toolchain label would break it silently.
+- **`doc-lint --files` cannot check a scratch file's references under `bazel run`.** It resolves them against the runfiles root, so a scratch file gives a false `doc-ref` (plan 1 P3), and F2 tells the architect to ignore that rule's findings.
+- **The resolve-a-Bazel-tool pattern is kept in three places.** `architect.md` resolves the pinned Neovim and, from this task, rustfmt with the same `nix develop --command sh -c 'bazel build --symlink_prefix=/ … && echo …'` shape, and `test-writer.md` § The Linux worker repeats the Neovim one. The Neovim copies use `bazel info execution_root` and the rustfmt one `output_base`, so the three already differ, and a fix to one does not reach the others.
+- **A command the plan dictated was not run as written.** Plan 1 §7 step 2 lists `./tools/lint/prettier_claude.sh` without `nix develop`, and `coder-1` found it exits 127 outside the dev shell, since the worker's own `PATH` has no `prettier`. The coder simply reran it in the dev shell, so it cost a turn. Review 1's first note counts it as one more case of the gap this task's rule 1 closes.
+- **Two of review 1's notes are left for later.** `test-writer.md` still says a check over harness code "needs a disabling edit in code the coder may write: without one, leave the check out", which plan 1 D4 kept, so a test writer may not propose the remote helper edit that the new G paragraph lets a plan name. `.claude/agents/architect.md`, the `/orchestrate` architect, has no counterpart to P, the poll falsifier rule. The task opened neither file.
+
+## Recommendations
+
+1. **Let `rustfmt_files.sh` check a file outside the checkout.** Under `--check` it writes nothing, so it could accept any path, or a new `--scratch` flag could. F1 in `architect.md` would then shrink to `bazel run //tools/lint:rustfmt_files.fix -- --check "$p/q.rs"`, the command `cleanup-17` recommendation 1 and this task's item 3 assumed already worked, saving `architect-1`'s four resolve calls and dropping an unchecked command from the definition.
+2. **Make `doc-lint --files` resolve references against the workspace under `bazel run`.** Reading `BUILD_WORKSPACE_DIRECTORY` when it is set, or accepting `--root <dir>` alongside `--files`, would make a scratch file's `See notes/…` link checkable. F2 could then drop its "a `doc-ref` finding means nothing", and an architect could prove a comment's mirror link before dictating it, which is half of this task's rule 4.
+3. **Put the resolve-a-Bazel-tool pattern in one script.** A `tools/lint/` script that builds a label with `--symlink_prefix=/` and prints its file path would replace the three inline copies in `architect.md` and `test-writer.md`, and a test could keep it true. If recommendation 1 lands, only the two Neovim copies remain, which still drift apart.
+4. **Decide whether `test-writer.md` and `.claude/agents/architect.md` take this task's falsifier rules.** These are review 1's second and third notes: align the test writer's "leave the check out" sentence with G, and add P to the `/orchestrate` architect. Each is one sentence, and the person who owns the definitions should decide, because plan 1 D4 argued the test writer's sentence covers a different case.
