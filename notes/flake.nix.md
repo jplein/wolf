@@ -102,7 +102,7 @@ The fragment ends with a last-resort `<match target="pattern">` that appends the
 
 That is measured on regina's Linux worker with `the_packaged_binary_opens_a_preview_under_cage`, one rule apart on the same store build. A `serif` alias to JetBrains Mono paints, as does this match; aliases for `sans-serif` or `monospace` alone do not, nor does a `serif` alias to an absent face, nor an added DejaVu directory whose installed DejaVu Serif no rule names.
 
-`fc-match` answers JetBrains Mono for every query there with or without the rule, so the rule changes no face Pango picks; it only names the face in the pattern. One inference, unmeasured, is that WebKit's Skia font manager rejects a match whose family the pattern never named.
+There `fc-match` answers JetBrains Mono for every generic family and every family the package does not install, with or without the rule, so the rule changes no face `fc-match` answers; it only names the face in the pattern. iA Writer Mono S, which the package installs, answers as itself. One inference, unmeasured, is that WebKit's Skia font manager rejects a match whose family the pattern never named.
 
 `append_last` after the include keeps a host's own choices first: under a host configuration with DejaVu and fontconfig's `conf.d`, `fc-match` answers the same for every generic family with and without the rule. A `serif` alias with `<prefer>` would instead put the bundled face ahead of the host's serif choices. JetBrains Mono is the face fontconfig already returns on a host with no rules.
 
