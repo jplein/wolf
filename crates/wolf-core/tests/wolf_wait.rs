@@ -733,8 +733,9 @@ fn poll_still_waiting(core: &WolfCore, waiter: &FlushWaiter) -> String {
     .expect("poll_until returned only once a line was found")
 }
 
-/// W8: the unchecked close of the tab, a bare core shutdown as Close Window, the app's quit or a
-/// dead Neovim's close gives, ends the wait with `1`.
+/// W8: a checked close's shutdown of the tab's core, as Close Window and Quit give once the tab is
+/// clean, ends the wait with `1`. An unchecked close takes `WolfCore::kill`, which ends each wait
+/// through the same `end_all`.
 #[test]
 fn closing_the_tab_exits_1() {
     let case = new_case();

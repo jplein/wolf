@@ -10,8 +10,8 @@
 //! `tab_view.rs` and [`crate::shell`].
 //!
 //! Its pure seams are `close_outcome`, `close_page_now`, `tab_label`, `tab_unsaved`,
-//! `window_close`, `quit`, `focused_tab`, `focus_edges`, `page_detached`, `page_attached`
-//! and `emptied_window_closes`.
+//! `window_close`, `quit`, `close_waits_for_move`, `focused_tab`, `focus_edges`,
+//! `page_detached`, `page_attached` and `emptied_window_closes`.
 //!
 //! Every tab runs its own captive Neovim
 //! (`specs/application-state.md#8-one-neovim-per-tab`), so no rule here routes a
@@ -31,8 +31,9 @@
 //! [`close_page_now`] refuses the page and asks it, and Neovim notifies `close_tab`
 //! once nothing is unsaved. That drained `close_tab` is Neovim's own verdict, so it
 //! arrives confirmed and closes without asking again. A dead, stalled or gone core, or
-//! one that gives no answer, closes unchecked: a wedged tab must stay closable, and its
-//! swap files keep its edits recoverable.
+//! one that gives no answer, closes unchecked: a wedged tab must stay closable. An
+//! unchecked close kills its Neovim, so its swap files keep its edits recoverable. A
+//! Neovim that waits on the user is not asked, and its page is kept.
 //!
 //! ## Closing a window and quitting ask every tab
 //!
@@ -40,8 +41,12 @@
 //! [`tab_unsaved`]; [`window_close`] and [`quit`] then pick the first unsaved tab to
 //! show, or close everything. A dead, stalled or gone core, or one that gives no answer,
 //! counts as clean, as for Close Tab. A tab whose own close is already confirmed counts
-//! as clean unasked, since its check has passed. Only the tab shown is then asked to
-//! echo E37 or E162, once it is selected, so the message shows in the tab it names.
+//! as clean unasked, since its check has passed. A tab whose Neovim waits on the user
+//! refuses as an unsaved one does. Only the tab shown is then asked to echo E37 or E162,
+//! once it is selected, so the message shows in the tab it names.
+//!
+//! While a tab moves between windows, [`close_waits_for_move`] refuses Quit and the last
+//! window's close: the tab is in no window, so nothing could ask it.
 //!
 //! ## The focus trigger
 //!
@@ -103,30 +108,45 @@ pub fn close_outcome(live_pages: usize) -> TabClose {
     }
 }
 
+/// What the `close-page` veto does with a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosePage {
+    /// Keep the page open.
+    Keep,
+    /// Close the page; its Neovim quits with `qa!`, since its check passed or was forced.
+    Close,
+    /// Close the page without its Neovim's check; its shutdown kills its Neovim, so its
+    /// swap files survive.
+    CloseUnchecked,
+}
+
 /// Whether the `close-page` veto closes a page at once, rather than refusing it and
-/// leaving the close to the tab's Neovim. See the module docs.
+/// leaving the close to the tab's Neovim, and whether that Neovim checked the close. See
+/// the module docs.
 ///
 /// `confirmed` is a drained `close_tab` or a programmatic close, and closes without
-/// asking. `liveness` is `None` when the tab has no core. Only an
-/// [`Liveness::Alive`] core is asked, once, through `ask`: [`CloseTabAnswer::Refused`]
-/// and [`CloseTabAnswer::Closing`] keep the page, since a `Closing` tab closes on its
-/// drained `close_tab`, and [`CloseTabAnswer::NoAnswer`] closes it unchecked.
+/// asking. `liveness` is `None` when the tab has no core; a core that is not
+/// [`Liveness::Alive`] closes unchecked. Only an [`Liveness::Alive`] core is asked, once,
+/// through `ask`: [`CloseTabAnswer::Refused`] and [`CloseTabAnswer::Closing`] keep the
+/// page, since a `Closing` tab closes on its drained `close_tab`, as does
+/// [`CloseTabAnswer::Waiting`], and [`CloseTabAnswer::NoAnswer`] closes it unchecked.
 #[must_use]
 pub fn close_page_now(
     confirmed: bool,
     liveness: Option<Liveness>,
     ask: impl FnOnce() -> CloseTabAnswer,
-) -> bool {
+) -> ClosePage {
     if confirmed {
-        return true;
+        return ClosePage::Close;
     }
     match liveness {
         Some(Liveness::Alive) => {}
-        Some(Liveness::NotResponding | Liveness::Dead) | None => return true,
+        Some(Liveness::NotResponding | Liveness::Dead) | None => return ClosePage::CloseUnchecked,
     }
     match ask() {
-        CloseTabAnswer::Refused | CloseTabAnswer::Closing => false,
-        CloseTabAnswer::NoAnswer => true,
+        CloseTabAnswer::Refused | CloseTabAnswer::Closing => ClosePage::Keep,
+        CloseTabAnswer::Waiting => ClosePage::Keep,
+        CloseTabAnswer::NoAnswer => ClosePage::CloseUnchecked,
     }
 }
 
@@ -137,6 +157,8 @@ pub enum TabUnsaved {
     Unsaved,
     /// Nothing is unsaved, or the tab's close is already confirmed.
     Clean,
+    /// The tab's Neovim waits on the user: the close is refused and the tab raised.
+    Waiting,
     /// The tab's Neovim is dead, stalled, gone or gave no answer: counted as clean.
     Unreachable,
 }
@@ -186,20 +208,21 @@ pub fn tab_unsaved(
     match ask() {
         UnsavedAnswer::Unsaved => TabUnsaved::Unsaved,
         UnsavedAnswer::Clean => TabUnsaved::Clean,
+        UnsavedAnswer::Waiting => TabUnsaved::Waiting,
         UnsavedAnswer::NoAnswer => TabUnsaved::Unreachable,
     }
 }
 
 /// Close Window's decision over the window's tabs, in page order:
-/// [`WindowClose::Show`] for the first [`TabUnsaved::Unsaved`], else
-/// [`WindowClose::CloseAll`].
+/// [`WindowClose::Show`] for the first [`TabUnsaved::Unsaved`] or [`TabUnsaved::Waiting`]
+/// tab, else [`WindowClose::CloseAll`].
 ///
-/// `tabs` is pulled lazily and not past the first unsaved tab, so no tab after it is
-/// asked and a wedged one there costs no RPC timeout.
+/// `tabs` is pulled lazily and not past the tab shown, so no tab after it is asked and a
+/// wedged one there costs no RPC timeout.
 #[must_use]
 pub fn window_close(tabs: impl IntoIterator<Item = TabUnsaved>) -> WindowClose {
     tabs.into_iter()
-        .position(|tab| tab == TabUnsaved::Unsaved)
+        .position(|tab| matches!(tab, TabUnsaved::Unsaved | TabUnsaved::Waiting))
         .map_or(WindowClose::CloseAll, WindowClose::Show)
 }
 
@@ -222,6 +245,17 @@ where
             WindowClose::CloseAll => None,
         })
         .unwrap_or(Quit::QuitAll)
+}
+
+/// Whether a close waits for a tab moving between windows: `moving` is
+/// `SharedTabs::is_moving`, and `ends_the_app` holds for a Quit and for the last window's
+/// close. See the module docs.
+///
+/// A tab in flight is in no window, so no window's ask reaches it; only a close that ends
+/// the app would take it along, unasked.
+#[must_use]
+pub fn close_waits_for_move(moving: bool, ends_the_app: bool) -> bool {
+    moving && ends_the_app
 }
 
 /// The tab whose Neovim holds the UI focus: the `selected` tab while the window
@@ -284,7 +318,8 @@ pub enum Attached {
     Opened,
     /// A tab in transit has landed: the window takes it.
     Arrived,
-    /// A tab in transit has landed on a closing window: its Neovim is shut down.
+    /// A tab in transit has landed on a closing window: its Neovim is killed, unasked, so its
+    /// swap files survive.
     ShutDown,
 }
 

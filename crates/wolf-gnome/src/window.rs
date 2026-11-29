@@ -1308,12 +1308,14 @@ struct CloseParts<'a> {
 }
 
 /// Installs the close handler: ask every tab for unsaved changes, tell the
-/// coordinator, then shut every tab's core down cleanly ([`TabsHandle::shutdown_all`]).
+/// coordinator, then shut every tab's core down ([`TabsHandle::shutdown_all`]).
 ///
-/// The check comes first ([`TabsHandle::unsaved_tab`]). When a tab holds unsaved
-/// changes, it is shown and the close is refused before anything is committed or
-/// taken; it is skipped while the coordinator quits, since [`Coordinator::quit`] has
-/// already asked every window. It only borrows each tab's core.
+/// The checks come first. The last window's close is refused, showing nothing, while a
+/// tab moves between windows ([`Coordinator::close_waits_for_move`]). When a tab holds
+/// unsaved changes or waits on the user ([`TabsHandle::unsaved_tab`]), it is shown and the
+/// close is refused before anything is committed or taken. Both are skipped while the
+/// coordinator quits, since [`Coordinator::quit`] has already asked every window. They
+/// only borrow each tab's core.
 ///
 /// **The `coordinator.on_window_closing(id)` call is the first thing after that
 /// check, and that ordering is load-bearing.** It must run while the cores and
@@ -1353,6 +1355,13 @@ fn wire_close(parts: CloseParts<'_>) {
         let coordinator = coordinator::upgrade(&weak);
         // A quit has already asked every window's tabs before it latched.
         if !coordinator.as_ref().is_some_and(Coordinator::is_quitting) {
+            // The last window's close waits for a tab in flight, which no window's close reaches.
+            if coordinator
+                .as_ref()
+                .is_some_and(|c| c.close_waits_for_move(id))
+            {
+                return glib::Propagation::Stop;
+            }
             if let Some(tab) = tabs.unsaved_tab() {
                 tabs.show_unsaved(&tab);
                 return glib::Propagation::Stop;

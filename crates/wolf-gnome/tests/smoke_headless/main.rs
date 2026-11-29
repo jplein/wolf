@@ -2124,6 +2124,9 @@ exit_bands! {
     Q_EXITS = 210..=219;
     /// The exit codes `close_tab::CLOSE_TAB_NO_ANSWER_BODY` adds to [`POINTER_PREAMBLE`]'s.
     CTN_EXITS = 220..=223;
+    /// The exit code of `close_tab::CLOSE_TAB_NO_ANSWER_BODY`'s swap readback, past
+    /// [`DD_RESIZE_EXITS`], since the codes after [`CTN_EXITS`] are taken.
+    CTN_SWAP_EXITS = 231..=231;
     /// The exit codes `drawer_divider::DRAWER_RESIZE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15
     /// and 40, [`RESIZE_OUTPUT_FRAGMENT`]'s two included.
     DD_RESIZE_EXITS = 224..=230;

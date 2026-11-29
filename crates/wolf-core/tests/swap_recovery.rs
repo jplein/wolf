@@ -1637,3 +1637,91 @@ fn startup_untitled_in_a_long_cwd_gets_no_swap() {
 
     core.shutdown().expect("shutdown should be Ok");
 }
+
+/// A core in a fresh short cwd with `name` open, an unsaved edit typed and `:preserve`d, and the
+/// swap file Neovim reports for it: what [`kill_keeps_the_swap_for_recovery`] and
+/// [`shutdown_deletes_the_swap`] close. Returns the cwd's guard, the cwd, the fixture, the core,
+/// its waiter and the swap path.
+fn preserved_edit(
+    name: &str,
+) -> (
+    tempfile::TempDir,
+    PathBuf,
+    PathBuf,
+    WolfCore,
+    FlushWaiter,
+    PathBuf,
+) {
+    let (dir, cwd) = owned_cwd();
+    let fixture = cwd.join(name);
+    std::fs::write(&fixture, CLEAN_DOC).expect("failed to write fixture");
+    let probe = cwd.join("probe.txt");
+
+    let (core, waiter) = start_core_in(&cwd);
+    open_fixture(&core, &waiter, &fixture);
+    type_unsaved_edit(&core, &waiter);
+    ex_command(&core, "preserve");
+    sleep(PRESERVE_SETTLE);
+
+    let state = current_swap_state(&core, &probe);
+    let swap = PathBuf::from(&state.swapname);
+    assert!(
+        state.name.ends_with(name) && swap.is_file(),
+        "premise: {name} must hold a swap file on disk before the close, or what the close does \
+         to it proves nothing; the probe saw buffer {:?} with swap {:?}. Swap dir is {}",
+        state.name,
+        state.swapname,
+        swap_dir_report(&cwd)
+    );
+    (dir, cwd, fixture, core, waiter, swap)
+}
+
+/// T5. `WolfCore::kill`, an unchecked close's shutdown, force-kills Neovim, so the swap file of
+/// its unsaved edit survives and the next open of the file recovers the edit.
+#[test]
+fn kill_keeps_the_swap_for_recovery() {
+    let (_dir, cwd, fixture, core, _waiter, swap) = preserved_edit("kill.md");
+
+    core.kill();
+    assert!(
+        swap.is_file(),
+        "the swap file {} must survive WolfCore::kill, so the unsaved edit stays recoverable; it \
+         is gone, so kill asked Neovim to quit, and `qa!` discards the buffer and deletes its \
+         swap. Swap dir is {}",
+        swap.display(),
+        swap_dir_report(&cwd)
+    );
+
+    let (core, waiter) = start_core_in(&cwd);
+    open_fixture(&core, &waiter, &fixture);
+    let row0 = poll_until(
+        &waiter,
+        "the reopened fixture to show the killed core's unsaved edit on row 0",
+        || core.read_snapshot().active_grid().row_text(0),
+        |row0| row0.contains("WOLFEDIT"),
+    );
+    assert!(
+        row0.contains("WOLFEDIT"),
+        "the edit the killed core never saved must be recovered from its swap; got row0 = \
+         {row0:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// T6. `WolfCore::shutdown`, a checked or forced close's shutdown, quits Neovim with `qa!`,
+/// which discards the unsaved edit and deletes its swap file.
+#[test]
+fn shutdown_deletes_the_swap() {
+    let (_dir, cwd, _fixture, core, _waiter, swap) = preserved_edit("quit.md");
+
+    core.shutdown().expect("shutdown should be Ok");
+    assert!(
+        !swap.is_file(),
+        "the swap file {} must be gone after WolfCore::shutdown, which quits Neovim with `qa!`; \
+         it is still there, so shutdown killed Neovim instead, and a checked close would leave a \
+         stale swap whose edit the next open recovers over the file. Swap dir is {}",
+        swap.display(),
+        swap_dir_report(&cwd)
+    );
+}

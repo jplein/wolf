@@ -13,34 +13,51 @@ public enum CloseTabAnswer: UInt8 {
   case refused = 1
   /// Nothing is unsaved, and Neovim notified `close_tab`, whose drain closes the tab.
   case closing = 2
+  /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked: the
+  /// raised tab stays.
+  case waiting = 3
 }
 
 /// Whether `windowShouldClose(_:)` lets a tab's window close. A namespace (`enum` with only
 /// static members), mirroring the other seams.
 public enum CloseTabSeam {
-  /// `true` when the window closes now, `false` when it stays open.
+  /// What `windowShouldClose(_:)` does with the tab's window.
+  public enum Decision: Equatable {
+    /// Close the window; its Neovim quits with `qa!`, since its check passed or was forced.
+    case close
+    /// Close the window without its Neovim's check; the tab's teardown kills its Neovim, so its
+    /// swap files survive.
+    case closeUnchecked
+    /// Leave the window open.
+    case keep
+  }
+
+  /// Whether the window closes now, and whether its Neovim checked the close.
   ///
   /// A `confirmed` close, a drained `close_tab` or termination the user has confirmed, closes
-  /// without asking, as does a Neovim that is not `.alive`, so a wedged tab stays closable.
-  /// Otherwise `ask` runs once: `.refused` keeps the window, `.closing` keeps it too, since the
-  /// drained `close_tab` closes it confirmed, and `.noAnswer` closes it unchecked.
-  public static func shouldClose(
+  /// without asking. A Neovim that is not `.alive` closes unchecked, so a wedged tab stays
+  /// closable. Otherwise `ask` runs once: `.refused` keeps the window, `.closing` keeps it too,
+  /// since the drained `close_tab` closes it confirmed, `.waiting` keeps it, and `.noAnswer`
+  /// closes it unchecked.
+  public static func decision(
     confirmed: Bool, liveness: NvimLiveness, ask: () -> CloseTabAnswer
-  ) -> Bool {
+  ) -> Decision {
     if confirmed {
-      return true
+      return .close
     }
     switch liveness {
     case .alive:
       break
     case .notResponding, .dead:
-      return true
+      return .closeUnchecked
     }
     switch ask() {
     case .refused, .closing:
-      return false
+      return .keep
     case .noAnswer:
-      return true
+      return .closeUnchecked
+    case .waiting:
+      return .keep
     }
   }
 }

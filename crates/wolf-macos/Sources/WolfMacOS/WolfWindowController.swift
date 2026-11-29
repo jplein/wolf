@@ -107,6 +107,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Set for a drained `close_tab`, Neovim's own verdict, so `windowShouldClose(_:)` does not
   /// ask again.
   private var closeConfirmed = false
+  /// Set when this tab closes without its Neovim's check, so `teardown()` kills its Neovim and
+  /// its swap files survive; cleared by a drained `close_tab`.
+  private var closeUnchecked = false
   private var paneContainer: PaneContainerView?
   /// Accessed by `WakeBridge` / `TreeWakeBridge` (via `WindowRegistry`) to
   /// refresh the sidebar on render/tree wakes.
@@ -457,7 +460,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     guard let handle else { return }
     for cmd in handle.drain_commands() {
       guard let kind = CommandKind(ffi: cmd.kind()) else { continue }
-      if kind == .closeTab { closeConfirmed = true }
+      if kind == .closeTab {
+        closeConfirmed = true
+        closeUnchecked = false
+      }
       CommandDispatcher.dispatch(
         kind, window: window, coordinator: coordinator, originatingCwd: currentCwd,
         controller: self)
@@ -1015,7 +1021,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// drained `close_tab` or a confirmed termination closes at once. A window of a tab group with
   /// several windows answers no and files the request with the coordinator's `CloseScopeSeam`,
   /// which tells the red button, sent to every window of the group, from one tab's close. A
-  /// one-tab window takes Close Tab's check here, decided by `CloseTabSeam`.
+  /// one-tab window takes Close Tab's check here, decided by `CloseTabSeam`: it stays open while
+  /// its Neovim refuses or waits on the user, and a close its Neovim did not check kills it.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     if closeConfirmed || coordinator?.isTerminating == true {
       return true
@@ -1029,17 +1036,27 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// Close Tab's check through `CloseTabSeam`: an unconfirmed close of a live tab answers no
-  /// and asks the tab's Neovim, after raising the tab so its refusal shows; its drained
-  /// `close_tab` then closes the window.
+  /// and asks the tab's Neovim, after raising the tab so its refusal, or the key it waits on,
+  /// shows; its drained `close_tab` then closes the window. A close without the check marks the
+  /// tab, so its teardown kills its Neovim.
   private func closeTabCheck() -> Bool {
     let handle = self.handle
-    return CloseTabSeam.shouldClose(
+    let decision = CloseTabSeam.decision(
       confirmed: closeConfirmed || coordinator?.isTerminating == true, liveness: liveness(),
       ask: {
         raise()
         guard let handle else { return .noAnswer }
         return CloseTabAnswer(rawValue: handle.request_close_tab()) ?? .noAnswer
       })
+    switch decision {
+    case .close:
+      return true
+    case .closeUnchecked:
+      closeUnchecked = true
+      return true
+    case .keep:
+      return false
+    }
   }
 
   /// `CloseScopeSeam`'s `.tab` decision, one tab's own close in a group of several: Close Tab's
@@ -1051,19 +1068,23 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).
-  /// A gone handle or an unknown discriminant is `.noAnswer`.
+  /// A gone handle or an unknown discriminant is `.noAnswer`. An `.unreachable` answer marks the
+  /// tab, so its teardown kills its Neovim; Close Window and Quit ask every tab they close.
   func unsavedAnswer() -> TabUnsaved {
     let handle = self.handle
-    return WindowCloseSeam.tabUnsaved(
+    let answer = WindowCloseSeam.tabUnsaved(
       liveness: liveness(),
       ask: {
         guard let handle else { return .noAnswer }
         return UnsavedAnswer(rawValue: handle.request_unsaved()) ?? .noAnswer
       })
+    closeUnchecked = answer == .unreachable
+    return answer
   }
 
   /// Shows a refused Close Window's or Quit's tab: raises it, which selects it and activates
   /// the app, and only then has its Neovim echo E37 or E162, so the message shows in this tab.
+  /// A Neovim that waits on the user echoes nothing: core answers `false` at once, unsent.
   func showUnsaved() {
     raise()
     _ = handle?.show_unsaved()
@@ -1144,7 +1165,11 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paletteHost = nil
     bufferPickerHost = nil
 
-    tabCore.shutdown()
+    if closeUnchecked {
+      tabCore.kill()
+    } else {
+      tabCore.shutdown()
+    }
     handle = nil
 
     // Remove on the next runloop turn: the coordinator holds the last strong ref, and removing now

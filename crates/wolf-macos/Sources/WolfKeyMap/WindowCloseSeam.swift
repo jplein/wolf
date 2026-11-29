@@ -14,6 +14,8 @@ public enum UnsavedAnswer: UInt8 {
   case unsaved = 1
   /// Nothing is unsaved.
   case clean = 2
+  /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked.
+  case waiting = 3
 }
 
 /// One tab's answer for Close Window and Quit.
@@ -22,6 +24,8 @@ public enum TabUnsaved: Equatable {
   case unsaved
   /// Nothing is unsaved.
   case clean
+  /// The tab's Neovim waits on the user, so the close is refused and the tab raised.
+  case waiting
   /// The tab's Neovim is dead, stalled, gone or gave no answer: counted as clean, so a wedged
   /// tab never keeps its window or the app open.
   case unreachable
@@ -49,6 +53,8 @@ public enum WindowCloseSeam {
       return .unsaved
     case .clean:
       return .clean
+    case .waiting:
+      return .waiting
     case .noAnswer:
       return .unreachable
     }
@@ -58,16 +64,18 @@ public enum WindowCloseSeam {
   public enum WindowClose: Equatable {
     /// Close every tab, and the window with them.
     case closeAll
-    /// Close nothing, and show the tab at this index of the order given.
+    /// Close nothing, and show the tab at this index of the order given: raise it, and echo E37
+    /// or E162 unless its Neovim waits on the user, where core's `show_unsaved` answers `false`
+    /// at once, unsent.
     case show(tab: Int)
   }
 
   /// Close Window's decision over the window's tabs, in tab order: `.show` for the first
-  /// `.unsaved`, else `.closeAll`. `tabs` is pulled lazily and not past the first unsaved tab, so
-  /// no tab after it is asked and a wedged one there costs no RPC timeout.
+  /// `.unsaved` or `.waiting` tab, else `.closeAll`. `tabs` is pulled lazily and not past the tab
+  /// shown, so no tab after it is asked and a wedged one there costs no RPC timeout.
   public static func closeWindow<Tabs: Sequence>(_ tabs: Tabs) -> WindowClose
   where Tabs.Element == TabUnsaved {
-    for (index, tab) in tabs.enumerated() where tab == .unsaved {
+    for (index, tab) in tabs.enumerated() where tab == .unsaved || tab == .waiting {
       return .show(tab: index)
     }
     return .closeAll
@@ -77,7 +85,8 @@ public enum WindowCloseSeam {
   public enum Quit: Equatable {
     /// Quit: commit the session and shut every Neovim down.
     case quit
-    /// Quit nothing, and show tab `tab` of window `window`, both indices of the order given.
+    /// Quit nothing, and show tab `tab` of window `window`, both indices of the order given, as
+    /// `WindowClose.show` shows it.
     case show(window: Int, tab: Int)
   }
 

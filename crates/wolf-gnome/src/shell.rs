@@ -1883,6 +1883,8 @@ impl AppShell {
             // Neovim notifies close_tab only once its own check passed, so the close asks no more.
             if command == Command::CloseTab {
                 tab.confirm_close();
+                // Neovim's own verdict, a `!` included, so its shutdown quits it rather than killing it.
+                tab.set_close_unchecked(false);
             }
             self.dispatch_command(command);
         }

@@ -954,9 +954,9 @@ impl Coordinator {
             }
         }
         if others == 0 {
-            // A tab still in flight goes with the app, unasked, and its unsaved edits with it: its
-            // Neovim exits through `qa!`, which deletes its swap files.
-            self.inner.shared_tabs.shutdown_all();
+            // A tab in flight goes with the app, unasked; the close is refused while one is, so this
+            // is a backstop that kills its Neovim, leaving its swap files.
+            self.inner.shared_tabs.kill_all();
         }
         self.deregister(id);
     }
@@ -971,10 +971,13 @@ impl Coordinator {
     /// Quits: commits the WHOLE tree once, while every core and every pane is
     /// still alive, and only then closes the windows.
     ///
-    /// First it asks every tab of every window, the windows frontmost first and each
-    /// window's tabs in page order ([`tabs_ui::quit`]). When one holds unsaved changes,
-    /// that tab is selected and shows E37 or E162, its window is presented (best-effort),
-    /// and nothing quits: nothing is latched, committed or closed.
+    /// While a tab moves between windows nothing quits, and nothing is shown
+    /// ([`tabs_ui::close_waits_for_move`]): the tab is in no window, so nothing could ask it.
+    /// Then it asks every tab of every window, the windows frontmost first and each
+    /// window's tabs in page order ([`tabs_ui::quit`]). When one holds unsaved changes or
+    /// waits on the user, that tab is selected and shows E37 or E162 unless it waits, its
+    /// window is presented (best-effort), and nothing quits: nothing is latched, committed or
+    /// closed.
     ///
     /// Every step of the order after the check is load-bearing. `shutting_down` is latched first so
     /// each window's close handler answers [`CloseCommit::Skip`] and does not
@@ -998,6 +1001,9 @@ impl Coordinator {
     /// Deliberately not `gio::Application::quit()`, which bypasses
     /// `close-request` and leaves every captive Neovim orphaned.
     pub fn quit(&self, app: &gtk::Application) {
+        if tabs_ui::close_waits_for_move(self.inner.shared_tabs.is_moving(), true) {
+            return;
+        }
         if let Some((window, tab)) = self.unsaved_tab() {
             window.show_unsaved(&tab);
             return;
@@ -1016,8 +1022,21 @@ impl Coordinator {
         for window in app.windows() {
             window.close();
         }
-        // A tab still in flight is in no window, so no close above shut it down.
-        self.inner.shared_tabs.shutdown_all();
+        // A backstop: no close above reaches a tab in flight, which the check refuses, so kill any.
+        self.inner.shared_tabs.kill_all();
+    }
+
+    /// Whether the close of window `id` waits for a tab moving between windows: it does
+    /// while one is, when `id` is the last window ([`tabs_ui::close_waits_for_move`]).
+    #[must_use]
+    pub fn close_waits_for_move(&self, id: WindowId) -> bool {
+        let last = self
+            .inner
+            .windows
+            .borrow()
+            .iter()
+            .all(|handle| handle.id() == id);
+        tabs_ui::close_waits_for_move(self.inner.shared_tabs.is_moving(), last)
     }
 
     /// How many windows are live.
@@ -1082,7 +1101,7 @@ impl Coordinator {
         state_seam::active_size(&windows, &self.inner.stacking.borrow())
     }
 
-    /// The tab a refused Quit shows: the first unsaved one, the windows in stacking
+    /// The tab a refused Quit shows: the first unsaved or waiting one, the windows in stacking
     /// order and each window's tabs in page order, or `None` when the app may quit.
     fn unsaved_tab(&self) -> Option<(WindowHandle, TabHandle)> {
         let handles = self.handles();
@@ -1094,11 +1113,9 @@ impl Coordinator {
             .filter_map(|id| handles.iter().find(|h| h.id() == *id))
             .map(|h| (h.clone(), h.tabs_in_page_order()))
             .collect();
-        let answers = windows.iter().map(|(_, tabs)| {
-            tabs.iter().map(|t| {
-                tabs_ui::tab_unsaved(t.close_confirmed(), t.liveness(), || t.request_unsaved())
-            })
-        });
+        let answers = windows
+            .iter()
+            .map(|(_, tabs)| tabs.iter().map(TabHandle::unsaved_answer));
         match tabs_ui::quit(answers) {
             tabs_ui::Quit::Show { window, tab } => {
                 let (handle, tabs) = windows.get(window)?;

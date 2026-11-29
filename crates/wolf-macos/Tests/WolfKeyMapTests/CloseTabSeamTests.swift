@@ -4,51 +4,56 @@ import XCTest
 
 @testable import WolfKeyMap
 
-/// `CloseTabSeam.shouldClose(confirmed:liveness:ask:)`, the decision `windowShouldClose(_:)`
+/// `CloseTabSeam.decision(confirmed:liveness:ask:)`, the decision `windowShouldClose(_:)`
 /// makes, and `CloseTabAnswer`'s raw values, which mirror wolf-ffi's `mod close_tab_answer`.
 final class CloseTabSeamTests: XCTestCase {
 
-  /// One row per case: the inputs, then the answer the seam must give and how many times it
+  /// One row per case: the inputs, then the decision the seam must give and how many times it
   /// must ask the tab's Neovim.
   private struct Row {
     let name: String
     let confirmed: Bool
     let liveness: NvimLiveness
     let answer: CloseTabAnswer
-    let closes: Bool
+    let want: CloseTabSeam.Decision
     let asks: Int
   }
 
-  func testShouldCloseTable() {
+  func testDecisionTable() {
     let rows: [Row] = [
       // S1: Neovim refused, and has echoed E37 or E162 in the tab.
       Row(
         name: "a modified tab", confirmed: false, liveness: .alive, answer: .refused,
-        closes: false, asks: 1),
+        want: .keep, asks: 1),
       // S2: Neovim notified close_tab, whose drain closes the window confirmed.
       Row(
         name: "an unmodified tab", confirmed: false, liveness: .alive, answer: .closing,
-        closes: false, asks: 1),
+        want: .keep, asks: 1),
       // S3: the ask failed or timed out, so a wedged tab stays closable.
       Row(
         name: "a tab whose Neovim gives no answer", confirmed: false, liveness: .alive,
-        answer: .noAnswer, closes: true, asks: 1),
+        answer: .noAnswer, want: .closeUnchecked, asks: 1),
       // S4: a crashed or restarting Neovim is never asked.
       Row(
         name: "a dead Neovim", confirmed: false, liveness: .dead, answer: .refused,
-        closes: true, asks: 0),
+        want: .closeUnchecked, asks: 0),
       // S5: a stalled Neovim is not asked, which would stall the UI for another timeout.
       Row(
         name: "a stalled Neovim", confirmed: false, liveness: .notResponding, answer: .refused,
-        closes: true, asks: 0),
+        want: .closeUnchecked, asks: 0),
       // S6: a drained close_tab, or termination the user has confirmed.
       Row(
         name: "a confirmed close", confirmed: true, liveness: .alive, answer: .refused,
-        closes: true, asks: 0),
+        want: .close, asks: 0),
+      // S7: Neovim waits on the user, after a half-typed command or at a prompt, so nothing was
+      // asked and the raised tab stays.
+      Row(
+        name: "a tab whose Neovim waits on the user", confirmed: false, liveness: .alive,
+        answer: .waiting, want: .keep, asks: 1),
     ]
     for row in rows {
       var asks = 0
-      let closes = CloseTabSeam.shouldClose(
+      let got = CloseTabSeam.decision(
         confirmed: row.confirmed, liveness: row.liveness,
         ask: {
           asks += 1
@@ -57,11 +62,14 @@ final class CloseTabSeamTests: XCTestCase {
       let inputs: String =
         "\(row.name) (confirmed \(row.confirmed), \(row.liveness), answer \(row.answer))"
       let outcomes: String =
-        "true for .refused closes over unsaved edits, true for .closing closes before Neovim's"
-        + " close_tab drains, and false for .noAnswer, a dead or stalled Neovim or a confirmed"
-        + " close leaves the tab unclosable"
+        "a close for .refused closes over unsaved edits, for .waiting closes a tab whose Neovim"
+        + " waits on the user, and for .closing closes before Neovim's close_tab drains; .keep"
+        + " for .noAnswer or a dead or stalled Neovim leaves a wedged tab unclosable; .close"
+        + " where .closeUnchecked is due quits a Neovim that was only busy with `qa!`, which"
+        + " deletes its swap files; .closeUnchecked for a confirmed close kills a Neovim whose"
+        + " check passed, leaving stale swap files"
       XCTAssertEqual(
-        closes, row.closes, "\(inputs) must answer \(row.closes): \(outcomes)")
+        got, row.want, "\(inputs) must decide \(row.want): \(outcomes)")
       XCTAssertEqual(
         asks, row.asks,
         "\(row.name) must ask Neovim \(row.asks) time(s): an ask of a dead or stalled Neovim, or"
@@ -71,15 +79,15 @@ final class CloseTabSeamTests: XCTestCase {
 
   func testAnswerRawValuesMatchTheBridge() {
     let rows: [(raw: UInt8, answer: CloseTabAnswer?)] = [
-      (0, .noAnswer), (1, .refused), (2, .closing), (3, nil),
+      (0, .noAnswer), (1, .refused), (2, .closing), (3, .waiting), (4, nil),
     ]
     for row in rows {
       XCTAssertEqual(
         CloseTabAnswer(rawValue: row.raw), row.answer,
         "raw \(row.raw) must decode to \(String(describing: row.answer)), as wolf-ffi's"
           + " close_tab_answer numbers it: another case means a raw value moved or two traded,"
-          + " so a refusal could read as closing; a value for 3 means a case the bridge never"
-          + " sends")
+          + " so a refusal could read as closing or a wait as no answer; a value for 4 means a"
+          + " case the bridge never sends")
     }
   }
 }

@@ -1,15 +1,17 @@
 //! Table-driven tests for the tab-move seams of `wolf_gnome::tabs_ui`: what a page's
-//! `page-detached` and `page-attached` mean for its tab, and whether a window whose last tab
-//! has left closes.
+//! `page-detached` and `page-attached` mean for its tab, whether a window whose last tab
+//! has left closes, and whether a Quit or the last window's close waits for a tab in flight.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand,
 //! never computed by the function under test, and each table first checks that its rows hold
 //! every answer, so a constant body cannot pass it. Whether `tab_view.rs` feeds these seams the
 //! registry, the transit hold and the closing flag, and carries out their answers, is the
-//! question of `smoke_headless/tab_move.rs`.
+//! question of `smoke_headless/tab_move.rs`. No smoke holds a tab in flight, since
+//! `transfer_page` is synchronous, so whether `Coordinator::quit` and a window's close consult
+//! `close_waits_for_move` runs in no test.
 
 use wolf_gnome::tabs_ui::{
-    emptied_window_closes, page_attached, page_detached, Attached, Detached,
+    close_waits_for_move, emptied_window_closes, page_attached, page_detached, Attached, Detached,
 };
 
 /// `answer`'s variant name, matched exhaustively so the test needs no derive on the enum.
@@ -208,6 +210,67 @@ fn emptied_window_closes_table() {
             row.tabs,
             row.transferring,
             row.window_closing,
+            row.case,
+            row.want
+        );
+    }
+}
+
+/// One `close_waits_for_move` row: whether a tab is in flight between windows, whether the
+/// close ends the app, and the answer.
+struct MoveRow {
+    case: &'static str,
+    moving: bool,
+    ends_the_app: bool,
+    want: bool,
+}
+
+/// U4.
+#[test]
+fn close_waits_for_move_table() {
+    const ROWS: &[MoveRow] = &[
+        MoveRow {
+            case: "a Quit, or the last window's close, while a tab is in flight",
+            moving: true,
+            ends_the_app: true,
+            want: true,
+        },
+        MoveRow {
+            case: "another window's close while a tab is in flight",
+            moving: true,
+            ends_the_app: false,
+            want: false,
+        },
+        MoveRow {
+            case: "a Quit, or the last window's close, with no tab in flight",
+            moving: false,
+            ends_the_app: true,
+            want: false,
+        },
+        MoveRow {
+            case: "another window's close with no tab in flight",
+            moving: false,
+            ends_the_app: false,
+            want: false,
+        },
+    ];
+    for want in [true, false] {
+        assert!(
+            ROWS.iter().any(|row| row.want == want),
+            "no row of the close_waits_for_move table expects {want}, so a constant body would \
+             pass it"
+        );
+    }
+    for row in ROWS {
+        assert_eq!(
+            close_waits_for_move(row.moving, row.ends_the_app),
+            row.want,
+            "close_waits_for_move(moving: {}, ends_the_app: {}), {}, must be {}. false while a \
+             tab is in flight at a close that ends the app shuts that tab down unasked, since it \
+             is in no window; true for any other close refuses a Quit or a window's close that \
+             nothing in flight could lose",
+            row.moving,
+            row.ends_the_app,
             row.case,
             row.want
         );

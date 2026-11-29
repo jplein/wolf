@@ -132,6 +132,9 @@ pub enum CloseTabAnswer {
     /// Nothing is unsaved: Neovim notified `close_tab`, whose drain closes the tab. No
     /// `wolf --wait` ends here: the tab's shutdown ends each with `1`.
     Closing,
+    /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked
+    /// and nothing closes: the front-end keeps the tab and raises it.
+    Waiting,
 }
 
 /// What the tab's Neovim answers [`WolfCore::request_unsaved`], Close Window's and
@@ -145,6 +148,9 @@ pub enum UnsavedAnswer {
     Unsaved,
     /// Nothing is unsaved.
     Clean,
+    /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked:
+    /// the front-ends refuse the close and raise the tab, as on [`Unsaved`](Self::Unsaved).
+    Waiting,
 }
 
 /// The live core: tokio runtime + captive Neovim + shared snapshot.
@@ -812,7 +818,8 @@ impl WolfCore {
     /// notified `close_tab`, so the tab closes on that command's drain, not on this
     /// answer. [`CloseTabAnswer::Refused`] means it showed E37 or E162, and
     /// [`CloseTabAnswer::NoAnswer`], logged, means the caller closes the tab
-    /// unchecked.
+    /// unchecked. While Neovim waits on the user it answers [`CloseTabAnswer::Waiting`] at
+    /// once, unasked.
     #[must_use]
     pub fn request_close_tab(&self) -> CloseTabAnswer {
         let asked = {
@@ -822,6 +829,7 @@ impl WolfCore {
         match asked {
             Ok(true) => CloseTabAnswer::Closing,
             Ok(false) => CloseTabAnswer::Refused,
+            Err(NvimError::WaitingOnUser(_)) => CloseTabAnswer::Waiting,
             Err(e) => {
                 tracing::warn!("request_close_tab failed: {e}");
                 CloseTabAnswer::NoAnswer
@@ -836,7 +844,8 @@ impl WolfCore {
     /// [`show_unsaved`](Self::show_unsaved), once it is selected: an echo here would show in
     /// every unsaved tab, background ones included. Blocks through
     /// [`block_on_rpc`](Self::block_on_rpc); an error, a timeout or a non-boolean is
-    /// [`UnsavedAnswer::NoAnswer`], logged.
+    /// [`UnsavedAnswer::NoAnswer`], logged. While Neovim waits on the user it answers
+    /// [`UnsavedAnswer::Waiting`] at once, unasked.
     #[must_use]
     pub fn request_unsaved(&self) -> UnsavedAnswer {
         let asked = {
@@ -846,6 +855,7 @@ impl WolfCore {
         match asked {
             Ok(true) => UnsavedAnswer::Unsaved,
             Ok(false) => UnsavedAnswer::Clean,
+            Err(NvimError::WaitingOnUser(_)) => UnsavedAnswer::Waiting,
             Err(e) => {
                 tracing::warn!("request_unsaved failed: {e}");
                 UnsavedAnswer::NoAnswer
@@ -856,8 +866,9 @@ impl WolfCore {
     /// Echoes E37 or E162 for the tab's first modified buffer, through the
     /// `wolf_refuse_unsaved` helper (see [`crate::nvim::NvimProcess::refuse_unsaved`]).
     ///
-    /// `true` when it echoed; `false` when nothing is unsaved, or on an error, logged. It
-    /// notifies nothing and ends no `wolf --wait`.
+    /// `true` when it echoed; `false` when nothing is unsaved, or on an error, logged. While
+    /// Neovim waits on the user it answers `false` at once, unsent. It notifies nothing and ends
+    /// no `wolf --wait`.
     pub fn show_unsaved(&self) -> bool {
         let shown = {
             let nvim = self.nvim.borrow();
@@ -1298,8 +1309,9 @@ impl WolfCore {
     /// Any window of any tabpage answers with its own values, not the current
     /// window's. `None` for `win <= 0` with no RPC, since Neovim reads window `0` as
     /// the current one; for a window Neovim does not know; and for an RPC error or
-    /// timeout, which is logged. Blocks through [`block_on_rpc`](Self::block_on_rpc),
-    /// so a wedged Neovim costs [`rpc_timeout`](Self::rpc_timeout). The snapshot's
+    /// timeout, which is logged, and at once, unsent, while Neovim waits on the user. Blocks
+    /// through [`block_on_rpc`](Self::block_on_rpc), so a wedged Neovim costs
+    /// [`rpc_timeout`](Self::rpc_timeout). The snapshot's
     /// viewport mirror is not used: it lags Neovim by a flush and carries no column.
     #[must_use]
     pub fn window_cursor(&self, win: i64) -> Option<WindowCursor> {
@@ -1996,8 +2008,11 @@ impl WolfCore {
         self.terminals.selection_text(id)
     }
 
-    /// Cleanly shuts down the terminal sessions and the captive Neovim, and tears down the
-    /// runtime.
+    /// Shuts down the terminal sessions and the captive Neovim, and tears down the runtime.
+    ///
+    /// Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file, so
+    /// this is for a close whose check passed or that the user forced; a close Neovim did not
+    /// check takes [`kill`](Self::kill), which leaves the swap files.
     ///
     /// Every wait handed to [`wait_on`](Self::wait_on) that is still held ends with `1` first.
     /// Every session is hung up first, and this returns only once every shell is reaped,
@@ -2018,6 +2033,27 @@ impl WolfCore {
         let nvim = nvim.into_inner();
         runtime.block_on(async move { nvim.shutdown().await })?;
         Ok(())
+    }
+
+    /// Shuts down as [`shutdown`](Self::shutdown) does, every wait ended with `1` and every
+    /// session hung up, but force-kills Neovim, as
+    /// [`NvimProcess::kill_in_place`](crate::nvim::NvimProcess::kill_in_place) does, rather than
+    /// sending `qa!`, so the swap files of its unsaved buffers survive.
+    ///
+    /// It is for a close the tab's Neovim did not check: one that is not alive, or gave no
+    /// answer. A Neovim that was only busy would obey a `qa!` once free.
+    pub fn kill(self) {
+        let WolfCore {
+            runtime,
+            nvim,
+            terminals,
+            waits,
+            ..
+        } = self;
+        waits.end_all();
+        terminals.shutdown();
+        let mut nvim = nvim.into_inner();
+        runtime.block_on(nvim.kill_in_place());
     }
 
     /// The captive nvim's current [`Liveness`] — a cheap, lock-free atomic read
@@ -2219,21 +2255,39 @@ impl WolfCore {
     /// unbounded main-thread hang. Deliberately NOT used for startup or shutdown
     /// (those have their own bounds).
     ///
+    /// It first asks `nvim_get_mode`, through [`NvimProcess::waits_on_user`], because Neovim
+    /// answers no ordinary request while it waits on a half-typed command, and runs one inside a
+    /// prompt. When Neovim waits on the user it returns [`NvimError::WaitingOnUser`] at once and
+    /// never sends `fut`. The probe and `fut` share one budget, and a probe answered past it
+    /// sends nothing, so a check that timed out never runs once Neovim is free.
+    ///
     /// Liveness is folded in here (one of the two stall detectors, with the input
     /// pump): a [`NvimError::Timeout`] escalates the shared liveness to
     /// `NotResponding` (via [`liveness::mark_not_responding`], `Alive ->
-    /// NotResponding` only — never downgrading `Dead`); a SUCCESSFUL result
-    /// auto-clears a transient stall through [`liveness::clear_not_responding`],
-    /// which never touches `Dead`, so a crashed core stays `Dead` until
-    /// [`restart_nvim`](Self::restart_nvim).
+    /// NotResponding` only — never downgrading `Dead`); a SUCCESSFUL result, or a
+    /// [`NvimError::WaitingOnUser`], whose probe Neovim answered, auto-clears a transient stall
+    /// through [`liveness::clear_not_responding`], which never touches `Dead`, so a crashed
+    /// core stays `Dead` until [`restart_nvim`](Self::restart_nvim).
     fn block_on_rpc<F, T>(&self, what: &'static str, fut: F) -> Result<T, NvimError>
     where
         F: std::future::Future<Output = Result<T, NvimError>> + Send + 'static,
         T: Send + 'static,
     {
-        let result = timeout_block_on(&self.runtime, self.rpc_timeout, what, fut);
+        let budget = self.rpc_timeout;
+        let deadline = std::time::Instant::now() + budget;
+        let waits = self.nvim.borrow().waits_on_user();
+        let guarded = async move {
+            if waits.await? {
+                return Err(NvimError::WaitingOnUser(what));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err(NvimError::Timeout(what, budget));
+            }
+            fut.await
+        };
+        let result = timeout_block_on(&self.runtime, budget, what, guarded);
         match &result {
-            Ok(_) => {
+            Ok(_) | Err(NvimError::WaitingOnUser(_)) => {
                 liveness::clear_not_responding(&self.liveness, &self.wake);
             }
             Err(NvimError::Timeout(_, _)) => {

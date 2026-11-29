@@ -58,6 +58,10 @@ pub enum NvimError {
     /// A synchronous interactive RPC exceeded the configured timeout budget.
     #[error("nvim RPC '{0}' timed out after {1:?}")]
     Timeout(&'static str, Duration),
+    /// A synchronous interactive RPC was not sent, since Neovim waits on the user. Only
+    /// [`crate::api`]'s chokepoint, `block_on_rpc`, returns it.
+    #[error("nvim RPC '{0}' not sent: Neovim waits on the user")]
+    WaitingOnUser(&'static str),
 }
 
 /// The durable, Wolf-owned directories resolved from `state_dir()` that
@@ -583,6 +587,23 @@ impl NvimProcess {
         &self,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
         self.bool_helper("wolf_refuse_unsaved")
+    }
+
+    /// Whether Neovim waits on the user, from `nvim_get_mode`: `blocking`, as after `<C-w>` or a
+    /// count, or a prompt mode, `r`, `rm` or `r?`, as at `:write`'s overwrite question. Answered
+    /// at once even then; an RPC error is propagated as [`NvimError::Rpc`].
+    pub fn waits_on_user(
+        &self,
+    ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
+        let nvim = self.nvim.clone();
+        async move {
+            let value = nvim
+                .call("nvim_get_mode", Vec::new())
+                .await
+                .map_err(|e| NvimError::Rpc(e.to_string()))?
+                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
+            Ok(decode_waits_on_user(&value))
+        }
     }
 
     /// Runs `return <helper>()` over `nvim_exec_lua` and reads its boolean answer.
@@ -1654,8 +1675,12 @@ impl NvimProcess {
         Ok(())
     }
 
-    /// Cleanly shuts down: asks nvim to quit, awaits the io loop (bounded), then
-    /// ensures the child is reaped.
+    /// Shuts down: asks nvim to quit, awaits the io loop (bounded), then ensures the child is
+    /// reaped.
+    ///
+    /// Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file.
+    /// Only a force-kill, as [`kill_in_place`](Self::kill_in_place) does, leaves the swap files
+    /// that recover unsaved edits.
     ///
     /// A front-end may hold a snapshot read guard across this call; that is safe
     /// because the redraw handler acquires the snapshot write lock cooperatively
@@ -1959,6 +1984,23 @@ fn decode_window_cursor(value: &Value) -> Option<(u32, u32, u32)> {
         3 => Some((field(0)?, field(1)?, field(2)?)),
         _ => None,
     }
+}
+
+/// Reads [`NvimProcess::waits_on_user`]'s answer from `nvim_get_mode`'s `{ mode, blocking }`; a
+/// missing field reads as not waiting.
+fn decode_waits_on_user(value: &Value) -> bool {
+    let field = |key: &str| {
+        value
+            .as_map()?
+            .iter()
+            .find(|(k, _)| k.as_str() == Some(key))
+            .map(|(_, v)| v)
+    };
+    let blocking = field("blocking").and_then(Value::as_bool).unwrap_or(false);
+    let prompt = field("mode")
+        .and_then(Value::as_str)
+        .is_some_and(|mode| mode.starts_with('r'));
+    blocking || prompt
 }
 
 /// Interprets an optional msgpack [`Value`] as a boolean flag, tolerating either a

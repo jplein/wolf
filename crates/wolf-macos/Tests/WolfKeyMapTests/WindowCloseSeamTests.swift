@@ -38,6 +38,9 @@ final class WindowCloseSeamTests: XCTestCase {
       UnsavedRow(
         name: "a live Neovim with nothing modified", liveness: .alive, answer: .clean,
         want: .clean, asks: 1),
+      UnsavedRow(
+        name: "a live Neovim that waits on the user, asked nothing", liveness: .alive,
+        answer: .waiting, want: .waiting, asks: 1),
     ]
     for row in rows {
       var asks = 0
@@ -51,7 +54,8 @@ final class WindowCloseSeamTests: XCTestCase {
         got, row.want,
         "\(row.name) (\(row.liveness), answer \(row.answer)) must give \(row.want): .unsaved for"
           + " .noAnswer or a dead or stalled Neovim keeps a wedged tab's window and the app open;"
-          + " .clean or .unreachable for .unsaved closes over unsaved edits")
+          + " .clean or .unreachable for .unsaved closes over unsaved edits, and for .waiting"
+          + " closes a tab whose Neovim waits on the user")
       XCTAssertEqual(
         asks, row.asks,
         "\(row.name) must ask Neovim \(row.asks) time(s): an ask of a dead or stalled Neovim"
@@ -75,6 +79,8 @@ final class WindowCloseSeamTests: XCTestCase {
         "the first of two unsaved tabs", [.clean, .unsaved, .unsaved], .show(tab: 1),
         [0, 1]
       ),
+      ("a tab waiting on the user, in the background", [.clean, .waiting], .show(tab: 1), [0, 1]),
+      ("a waiting tab before an unsaved one", [.waiting, .unsaved], .show(tab: 0), [0]),
     ]
     for row in rows {
       var pulled: [Int] = []
@@ -85,14 +91,15 @@ final class WindowCloseSeamTests: XCTestCase {
       let got = WindowCloseSeam.closeWindow(lazy)
       XCTAssertEqual(
         got, row.want,
-        "\(row.name) \(row.tabs) must give \(row.want): .closeAll with an .unsaved tab closes"
-          + " over its edits; .show for an .unreachable tab keeps a wedged tab's window open;"
+        "\(row.name) \(row.tabs) must give \(row.want): .closeAll with an .unsaved or .waiting"
+          + " tab closes over its edits or its pending key; .show for an .unreachable tab keeps a"
+          + " wedged tab's window open;"
           + " .show of a later index shows the last unsaved tab rather than the first in tab"
           + " order")
       XCTAssertEqual(
         pulled, row.pulled,
         "\(row.name) must ask the tabs \(row.pulled) in tab order and stop at the first"
-          + " .unsaved: a later index means the answers were collected before deciding, so a"
+          + " .unsaved or .waiting: a later index means the answers were collected before deciding, so a"
           + " wedged tab after the shown one costs another RPC timeout")
     }
   }
@@ -120,6 +127,10 @@ final class WindowCloseSeamTests: XCTestCase {
         "an unsaved first tab of the third window",
         [[.clean], [.clean, .clean], [.unsaved, .clean]], .show(window: 2, tab: 0), [0, 1, 2]
       ),
+      (
+        "the second window's only tab waiting on the user", [[.clean], [.waiting]],
+        .show(window: 1, tab: 0), [0, 1]
+      ),
     ]
     for row in rows {
       var pulled: [Int] = []
@@ -130,29 +141,30 @@ final class WindowCloseSeamTests: XCTestCase {
       let got = WindowCloseSeam.quit(lazy)
       XCTAssertEqual(
         got, row.want,
-        "\(row.name) \(row.windows) must give \(row.want): .quit with an .unsaved tab quits over"
-          + " its edits; .show for an .unreachable tab keeps the app open for a wedged tab; a"
+        "\(row.name) \(row.windows) must give \(row.want): .quit with an .unsaved or .waiting"
+          + " tab quits over its edits or its pending key; .show for an .unreachable tab keeps the app open for a wedged tab; a"
           + " .show of another window means the windows are walked out of the order given, and"
           + " window and tab traded means the fields are swapped")
       XCTAssertEqual(
         pulled, row.pulled,
         "\(row.name) must ask the windows \(row.pulled) in the order given and stop at the"
-          + " first with an .unsaved tab: a later window means it asked every window first")
+          + " first with an .unsaved or .waiting tab: a later window means it asked every window first"
+      )
     }
   }
 
   /// CW14.
   func testUnsavedAnswerRawValuesMatchTheBridge() {
     let rows: [(raw: UInt8, answer: UnsavedAnswer?)] = [
-      (0, .noAnswer), (1, .unsaved), (2, .clean), (3, nil),
+      (0, .noAnswer), (1, .unsaved), (2, .clean), (3, .waiting), (4, nil),
     ]
     for row in rows {
       XCTAssertEqual(
         UnsavedAnswer(rawValue: row.raw), row.answer,
         "raw \(row.raw) must decode to \(String(describing: row.answer)), as wolf-ffi's"
           + " unsaved_answer numbers it: another case means a raw value moved or two traded, so"
-          + " an unsaved tab could read as clean; a value for 3 means a case the bridge never"
-          + " sends")
+          + " an unsaved tab could read as clean or a wait as no answer; a value for 4 means a"
+          + " case the bridge never sends")
     }
   }
 

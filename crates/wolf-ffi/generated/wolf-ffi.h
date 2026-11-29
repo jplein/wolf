@@ -505,6 +505,7 @@ bool __swift_bridge__$WolfCoreHandle$restart(void* self);
 void* __swift_bridge__$WolfCoreHandle$open_files_for_tabpage(void* self, int64_t tab);
 void __swift_bridge__$WolfCoreHandle$set_ui_focus(void* self, bool gained);
 void __swift_bridge__$WolfCoreHandle$shutdown(void* self);
+void __swift_bridge__$WolfCoreHandle$kill(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_file_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_tree_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_search(void* self, void* query, bool use_regex, bool case_sensitive, bool all_files);

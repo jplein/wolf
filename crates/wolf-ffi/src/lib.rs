@@ -396,6 +396,8 @@ mod close_tab_answer {
     pub const REFUSED: u8 = 1;
     /// Nothing is unsaved: the tab closes on its drained `close_tab`.
     pub const CLOSING: u8 = 2;
+    /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
+    pub const WAITING: u8 = 3;
 }
 
 /// The answer discriminants of [`WolfCoreHandle::request_unsaved`], mapped from
@@ -411,6 +413,8 @@ mod unsaved_answer {
     pub const UNSAVED: u8 = 1;
     /// Nothing is unsaved.
     pub const CLEAN: u8 = 2;
+    /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
+    pub const WAITING: u8 = 3;
 }
 
 /// The `target` discriminants of [`WolfCoreHandle::open_terminal`] and
@@ -665,6 +669,9 @@ mod ffi {
         // `:checktime`), false when it loses it. nvim fires the autocmd on every call.
         fn set_ui_focus(&self, gained: bool);
         fn shutdown(&self);
+        // Like `shutdown`, but kills Neovim rather than asking it to quit, so the swap files of its
+        // unsaved buffers survive: for a close the tab's Neovim did not check.
+        fn kill(&self);
         // A streaming file search over the core's cwd, fed by the file-search wake. Infallible:
         // empty-backed when the core is gone.
         fn start_file_search(&self) -> FfiFileSearch;
@@ -715,11 +722,11 @@ mod ffi {
         // Window `win`'s cursor and top line, read from Neovim for the state capture. Blocks
         // briefly; not found for `win <= 0`, an unknown window, an error or a shut-down core.
         fn window_cursor(&self, win: i64) -> FfiWindowCursor;
-        // Close Tab's check in the tab's Neovim, as `mod close_tab_answer`. Blocks up to the RPC
-        // timeout; NO_ANSWER on an error, a timeout or a shut-down core.
+        // Close Tab's check in the tab's Neovim, as `mod close_tab_answer`: WAITING at once while
+        // Neovim waits on the user, else it blocks up to the RPC timeout; NO_ANSWER on a failure.
         fn request_close_tab(&self) -> u8;
-        // Close Window's and Quit's silent ask of the tab's Neovim, as `mod unsaved_answer`.
-        // Blocks up to the RPC timeout; NO_ANSWER on an error, a timeout or a shut-down core.
+        // Close Window's and Quit's silent ask of the tab's Neovim, as `mod unsaved_answer`. It
+        // answers WAITING and blocks as `request_close_tab` does.
         fn request_unsaved(&self) -> u8;
         // Echoes E37 or E162 for the tab's first modified buffer: true when it echoed, false
         // when nothing is unsaved, on an error or for a shut-down core. Blocks like the ask.
@@ -3236,16 +3243,29 @@ impl WolfCoreHandle {
         }
     }
 
-    /// Cleanly shuts down the captive Neovim and tears down the runtime.
+    /// Shuts down the captive Neovim and tears down the runtime.
     ///
     /// Takes the core out of the handle (so a second call is a no-op) and consumes
     /// it via [`WolfCore::shutdown`]; any shutdown error is logged, not returned
-    /// (the bridge signature is infallible).
+    /// (the bridge signature is infallible). Neovim quits with `qa!`, which discards
+    /// every unsaved buffer and deletes its swap file.
     pub fn shutdown(&self) {
         if let Some(core) = self.core.borrow_mut().take() {
             if let Err(e) = core.shutdown() {
                 tracing::warn!("wolf-ffi: core shutdown failed: {e}");
             }
+        }
+    }
+
+    /// Shuts down like [`shutdown`](Self::shutdown), but force-kills the captive Neovim
+    /// through [`WolfCore::kill`], so the swap files of its unsaved buffers survive.
+    ///
+    /// Takes the core out of the handle, so a second call, or a later `shutdown`, is a
+    /// no-op. It is for a close the tab's Neovim did not check.
+    pub fn kill(&self) {
+        let taken = self.core.borrow_mut().take();
+        if let Some(core) = taken {
+            core.kill();
         }
     }
 
@@ -3528,9 +3548,10 @@ impl WolfCoreHandle {
     /// Asks the tab's Neovim whether Close Tab may close it, through
     /// [`WolfCore::request_close_tab`], answering with `mod close_tab_answer`.
     ///
-    /// Blocks up to the core's RPC timeout. `CLOSING` means the tab closes on its
-    /// drained `close_tab`; `NO_ANSWER`, which a shut-down core also gives, means the
-    /// caller closes the tab unchecked.
+    /// Blocks up to the core's RPC timeout, but answers `WAITING` at once, unasked, while
+    /// Neovim waits on the user. `CLOSING` means the tab closes on its drained `close_tab`;
+    /// `NO_ANSWER`, which a shut-down core also gives, means the caller closes the tab
+    /// unchecked.
     #[must_use]
     pub fn request_close_tab(&self) -> u8 {
         let answer = self.core.borrow().as_ref().map(WolfCore::request_close_tab);
@@ -3538,14 +3559,16 @@ impl WolfCoreHandle {
             None | Some(CloseTabAnswer::NoAnswer) => close_tab_answer::NO_ANSWER,
             Some(CloseTabAnswer::Refused) => close_tab_answer::REFUSED,
             Some(CloseTabAnswer::Closing) => close_tab_answer::CLOSING,
+            Some(CloseTabAnswer::Waiting) => close_tab_answer::WAITING,
         }
     }
 
     /// Asks the tab's Neovim whether it holds a modified buffer, silently, through
     /// [`WolfCore::request_unsaved`], answering with `mod unsaved_answer`.
     ///
-    /// Blocks up to the core's RPC timeout. `NO_ANSWER`, which a shut-down core also
-    /// gives, is counted as clean by the caller.
+    /// Blocks up to the core's RPC timeout, but answers `WAITING` at once, unasked, while
+    /// Neovim waits on the user. `NO_ANSWER`, which a shut-down core also gives, is counted
+    /// as clean by the caller.
     #[must_use]
     pub fn request_unsaved(&self) -> u8 {
         let answer = self.core.borrow().as_ref().map(WolfCore::request_unsaved);
@@ -3553,6 +3576,7 @@ impl WolfCoreHandle {
             None | Some(UnsavedAnswer::NoAnswer) => unsaved_answer::NO_ANSWER,
             Some(UnsavedAnswer::Unsaved) => unsaved_answer::UNSAVED,
             Some(UnsavedAnswer::Clean) => unsaved_answer::CLEAN,
+            Some(UnsavedAnswer::Waiting) => unsaved_answer::WAITING,
         }
     }
 

@@ -100,7 +100,7 @@ use crate::search_panel::SearchFields;
 use crate::shell;
 use crate::sidebar::SidebarPage;
 use crate::stacking::TabRecency;
-use crate::tabs_ui::{self, Attached, Detached, TabClose, TabId};
+use crate::tabs_ui::{self, Attached, ClosePage, Detached, TabClose, TabId, TabUnsaved};
 use crate::titlebar_background::{empty_state_background, EmptyStateStyle};
 use crate::CellMetrics;
 
@@ -239,6 +239,9 @@ struct TabInner {
     /// Set by [`TabHandle::confirm_close`]: the `close-page` veto closes this tab without
     /// asking its Neovim.
     close_confirmed: Cell<bool>,
+    /// Set by [`TabHandle::set_close_unchecked`]: this tab's next shutdown kills its Neovim,
+    /// so its swap files survive.
+    close_unchecked: Cell<bool>,
 }
 
 /// A cloneable handle to ONE tab.
@@ -306,6 +309,29 @@ impl TabHandle {
     #[must_use]
     pub fn close_confirmed(&self) -> bool {
         self.inner.close_confirmed.get()
+    }
+
+    /// Marks whether this tab closes without its Neovim's check, so that
+    /// [`TabHandle::shutdown`] kills its Neovim rather than asking it to quit.
+    pub fn set_close_unchecked(&self, unchecked: bool) {
+        self.inner.close_unchecked.set(unchecked);
+    }
+
+    /// This tab's answer for Close Window and Quit, through [`tabs_ui::tab_unsaved`].
+    ///
+    /// An unconfirmed tab's answer also marks it: an unreachable one closes unchecked, as
+    /// [`TabHandle::set_close_unchecked`]. A confirmed tab keeps its mark, since the last
+    /// tab's own close confirms a tab that may have just closed unchecked.
+    #[must_use]
+    pub fn unsaved_answer(&self) -> TabUnsaved {
+        let confirmed = self.close_confirmed();
+        let answer = tabs_ui::tab_unsaved(confirmed, self.liveness(), || self.request_unsaved());
+        if !confirmed {
+            self.inner
+                .close_unchecked
+                .set(answer == TabUnsaved::Unreachable);
+        }
+        answer
     }
 
     /// Asks this tab's Neovim for Close Tab's check through
@@ -558,7 +584,8 @@ impl TabHandle {
 
     /// Shuts this tab's Neovim down: closes the wake channel, which ends the drain,
     /// uninstalls the empty state's provider ([`EmptyStateStyle::uninstall`]), then takes
-    /// the core out and runs [`WolfCore::shutdown`]. Idempotent.
+    /// the core out and runs [`WolfCore::shutdown`], or [`WolfCore::kill`] for a tab
+    /// marked by [`TabHandle::set_close_unchecked`], so its swap files survive. Idempotent.
     ///
     /// The core is taken in a statement of its own, so the cell's borrow is released
     /// before `shutdown()` consumes the core and blocks on its teardown.
@@ -567,7 +594,9 @@ impl TabHandle {
         self.inner.empty_style.uninstall();
         let taken = self.inner.core.borrow_mut().take();
         if let Some(core) = taken {
-            if let Err(err) = core.shutdown() {
+            if self.inner.close_unchecked.get() {
+                core.kill();
+            } else if let Err(err) = core.shutdown() {
                 eprintln!("wolf-gnome: core shutdown error: {err}");
             }
         }
@@ -616,12 +645,16 @@ impl SharedTabs {
         !self.in_transit.borrow().is_empty()
     }
 
-    /// Takes every tab in transit out and shuts its Neovim down, without asking about
-    /// unsaved changes. A tab's unsaved edits are lost: its Neovim exits through `qa!`,
-    /// which deletes its swap files.
-    pub fn shutdown_all(&self) {
+    /// Takes every tab in transit out and kills its Neovim. The tab was never asked about
+    /// unsaved changes, so its Neovim is killed rather than asked to quit, and its swap files
+    /// survive.
+    ///
+    /// A backstop: Quit and the last window's close are refused while a tab is in transit
+    /// ([`tabs_ui::close_waits_for_move`]).
+    pub fn kill_all(&self) {
         let tabs = std::mem::take(&mut *self.in_transit.borrow_mut());
         for tab in tabs {
+            tab.set_close_unchecked(true);
             tab.shutdown();
         }
     }
@@ -779,6 +812,7 @@ impl TabsInner {
                 empty_style,
                 new_tab_sidebar: parts.new_tab_sidebar,
                 close_confirmed: Cell::new(false),
+                close_unchecked: Cell::new(false),
             }),
         };
         // The real title arrives with this tab's first refresh; until then the bar
@@ -837,16 +871,21 @@ impl TabsInner {
     fn on_close_page(&self, page: &adw::TabPage) -> glib::Propagation {
         // No borrow outlives the ask: the arms below take the core with `borrow_mut`.
         if let Some(entry) = self.entry_for(page) {
-            let closes = tabs_ui::close_page_now(entry.close_confirmed(), entry.liveness(), || {
-                // Commands drain from the selected tab only, and its refusal must show.
-                if !entry.is_selected() {
-                    self.view.set_selected_page(page);
+            let decision =
+                tabs_ui::close_page_now(entry.close_confirmed(), entry.liveness(), || {
+                    // Commands drain from the selected tab only, and its refusal must show.
+                    if !entry.is_selected() {
+                        self.view.set_selected_page(page);
+                    }
+                    entry.request_close_tab()
+                });
+            match decision {
+                ClosePage::Keep => {
+                    self.view.close_page_finish(page, false);
+                    return glib::Propagation::Stop;
                 }
-                entry.request_close_tab()
-            });
-            if !closes {
-                self.view.close_page_finish(page, false);
-                return glib::Propagation::Stop;
+                ClosePage::CloseUnchecked => entry.set_close_unchecked(true),
+                ClosePage::Close => {}
             }
         }
         // Bound in its own statement: the arms below take `borrow_mut`.
@@ -887,7 +926,15 @@ impl TabsInner {
                     .root()
                     .and_then(|root| root.downcast::<gtk::Window>().ok())
                 {
-                    Some(window) => window.close(),
+                    Some(window) => {
+                        window.close();
+                        // A close refused while a tab is in flight leaves this tab asked at its next close.
+                        if !self.closing.get() {
+                            if let Some(entry) = self.entry_for(page) {
+                                entry.inner.close_confirmed.set(false);
+                            }
+                        }
+                    }
                     None => eprintln!(
                         "wolf-gnome: last tab closed but the tab view has no toplevel to close; \
                          the tab keeps its captive Neovim"
@@ -938,6 +985,7 @@ impl TabsInner {
             Attached::Opened => {}
             Attached::ShutDown => {
                 if let Some(tab) = tab {
+                    tab.set_close_unchecked(true);
                     tab.shutdown();
                 }
             }
@@ -1196,16 +1244,15 @@ impl TabsHandle {
     }
 
     /// The tab Close Window shows: the first in page order whose Neovim holds a modified
-    /// buffer, through [`tabs_ui::window_close`], or `None` when the window may close.
-    /// Each tab is asked in turn, and none after the first unsaved one.
+    /// buffer or waits on the user, through [`tabs_ui::window_close`], or `None` when the
+    /// window may close. Each tab is asked in turn through [`TabHandle::unsaved_answer`], and
+    /// none after the one shown.
     ///
     /// No core borrow may be held across this call, since each ask borrows a tab's core.
     #[must_use]
     pub fn unsaved_tab(&self) -> Option<TabHandle> {
         let tabs = self.in_page_order();
-        let answers = tabs.iter().map(|t| {
-            tabs_ui::tab_unsaved(t.close_confirmed(), t.liveness(), || t.request_unsaved())
-        });
+        let answers = tabs.iter().map(TabHandle::unsaved_answer);
         match tabs_ui::window_close(answers) {
             tabs_ui::WindowClose::Show(index) => tabs.get(index).cloned(),
             tabs_ui::WindowClose::CloseAll => None,

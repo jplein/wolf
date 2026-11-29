@@ -297,6 +297,13 @@ final class TabCore {
     WindowRegistry.shared.unregister(token: wakeToken)
   }
 
+  /// Kills the captive Neovim, so the swap files of its unsaved buffers survive, and unregisters
+  /// the wake token. Called by the teardown of a tab that closed without its Neovim's check.
+  func kill() {
+    handle.kill()
+    WindowRegistry.shared.unregister(token: wakeToken)
+  }
+
   // MARK: - Bundled-Neovim resolution (the sole `wolf_ffi_start` call site)
 
   /// Resolves the bundled Neovim binary at `Contents/Resources/nvim/bin/nvim`,

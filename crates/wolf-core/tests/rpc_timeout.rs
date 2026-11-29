@@ -38,13 +38,21 @@
 //! race this test exists to pin. The finite `vim.uv.sleep` (NOT `while true do
 //! end`) is deliberate so nvim RECOVERS on its own and teardown/`shutdown` do not
 //! block.
+//!
+//! ## A timed-out check sends nothing
+//!
+//! [`a_timed_out_close_check_sends_nothing_once_nvim_is_free`] pins the chokepoint's shared
+//! budget: `block_on_rpc` probes `nvim_get_mode` first, and a probe answered past the budget
+//! sends no call. A `wolf_close_tab` left queued behind the wedge would still run once nvim is
+//! free, and notify `close_tab` after the caller has had its `NoAnswer` and acted on it.
 
 mod common;
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wolf_core::{Key, WakeFn};
+use common::{poll_until, settle_for};
+use wolf_core::{CloseTabAnswer, Command, Key, UnsavedAnswer, WakeFn};
 
 /// Small, deterministic RPC timeout for the wedged core (milliseconds, as the env
 /// var is read as a string). Large enough to clear real sub-ms round-trips, small
@@ -132,5 +140,59 @@ fn start_file_search_returns_within_timeout_while_wedged() {
 
     // nvim's finite sleep has (or soon will) elapsed, so it recovers on its own and
     // this shutdown does not block.
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// How long the T4 case drains once nvim is free before it asserts nothing was queued to
+/// close, long enough for a call held back by the wedge to have run and notified `close_tab`.
+const FREE_SETTLE: Duration = Duration::from_millis(500);
+
+/// T4. A Close Tab check that times out against a wedged nvim answers `NoAnswer` within the
+/// bound, and once nvim is free nothing notifies `close_tab`: the check was never sent.
+///
+/// The core's startup buffer is unmodified, so a `wolf_close_tab` that did reach nvim would
+/// answer by notifying `close_tab`, which the drain would show.
+#[test]
+fn a_timed_out_close_check_sends_nothing_once_nvim_is_free() {
+    // Read once at start; the other case in this binary sets the same value.
+    std::env::set_var("WOLF_RPC_TIMEOUT_MS", RPC_TIMEOUT_MS);
+
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let _ = core.drain_commands();
+
+    core.send_input(common::ch(':'));
+    common::type_str(&core, "lua vim.uv.sleep(1500)");
+    core.send_input(common::key(Key::Enter));
+    std::thread::sleep(WEDGE_SETTLE);
+
+    let start = Instant::now();
+    let answer = core.request_close_tab();
+    let took = start.elapsed();
+    assert_eq!(
+        answer,
+        CloseTabAnswer::NoAnswer,
+        "request_close_tab() against a wedged nvim must time out to NoAnswer; Closing or Refused \
+         means nvim answered, so the wedge had not started and this case proves nothing"
+    );
+    assert!(
+        took < RETURN_BOUND,
+        "request_close_tab() must return within {RETURN_BOUND:?} while nvim is wedged; took \
+         {took:?}"
+    );
+
+    poll_until(
+        &waiter,
+        "request_unsaved() to answer Clean once the wedge ends",
+        || core.request_unsaved(),
+        |answer| *answer == UnsavedAnswer::Clean,
+    );
+    settle_for(&waiter, FREE_SETTLE);
+    let drained = core.drain_commands();
+    assert!(
+        !drained.contains(&Command::CloseTab),
+        "once nvim is free nothing may notify close_tab; got {drained:?}. A CloseTab means the \
+         timed-out check's call was still sent, behind the wedge, and ran once nvim woke"
+    );
+
     core.shutdown().expect("shutdown should be Ok");
 }

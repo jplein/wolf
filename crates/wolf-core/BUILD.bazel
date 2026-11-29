@@ -277,6 +277,8 @@ wolf_nvim_test(name = "empty_state_cwd")
 
 wolf_nvim_test(name = "rpc_timeout")
 
+wolf_nvim_test(name = "close_waiting")
+
 wolf_nvim_test(name = "tabpage_cwd")
 
 wolf_nvim_test(name = "search_root_out_of_band")

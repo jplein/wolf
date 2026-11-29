@@ -1,6 +1,7 @@
 //! Tests for Close Tab's two pure seams: `wolf_gnome::tabs_ui::close_page_now`, which decides
-//! whether the tab bar's `close-page` closes a page at once or asks the tab's Neovim first, and
-//! the `win.close-tab` row of `wolf_gnome::actions`, a menu-only action beside Close Window.
+//! whether the tab bar's `close-page` closes a page at once, checked or unchecked, or keeps it,
+//! asking the tab's Neovim first where it can, and the `win.close-tab` row of
+//! `wolf_gnome::actions`, a menu-only action beside Close Window.
 //! Also Close Window's and Quit's seams in `wolf_gnome::tabs_ui`: `tab_unsaved`, a tab's answer,
 //! and `window_close` and `quit`, which pick the tab a refusal shows or close everything.
 //!
@@ -18,17 +19,17 @@ use wolf_gnome::actions::{
     action_for_command, binding_for_action, BindingStatus, MenuItemSpec, MENU_SECTIONS,
 };
 use wolf_gnome::tabs_ui::{
-    close_page_now, quit, tab_unsaved, window_close, Quit, TabUnsaved, WindowClose,
+    close_page_now, quit, tab_unsaved, window_close, ClosePage, Quit, TabUnsaved, WindowClose,
 };
 
-/// One row of the `close_page_now` table: its inputs, then whether the page closes at once and
-/// how many times the tab's Neovim is asked.
+/// One row of the `close_page_now` table: its inputs, then what happens to the page and how
+/// many times the tab's Neovim is asked.
 struct Row {
     case: &'static str,
     confirmed: bool,
     liveness: Option<Liveness>,
     answer: CloseTabAnswer,
-    closes: bool,
+    want: ClosePage,
     asks: usize,
 }
 
@@ -41,7 +42,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: Some(Liveness::Alive),
             answer: CloseTabAnswer::Refused,
-            closes: false,
+            want: ClosePage::Keep,
             asks: 1,
         },
         Row {
@@ -49,7 +50,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: Some(Liveness::Alive),
             answer: CloseTabAnswer::Closing,
-            closes: false,
+            want: ClosePage::Keep,
             asks: 1,
         },
         Row {
@@ -57,7 +58,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: Some(Liveness::Alive),
             answer: CloseTabAnswer::NoAnswer,
-            closes: true,
+            want: ClosePage::CloseUnchecked,
             asks: 1,
         },
         Row {
@@ -65,7 +66,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: Some(Liveness::Dead),
             answer: CloseTabAnswer::Refused,
-            closes: true,
+            want: ClosePage::CloseUnchecked,
             asks: 0,
         },
         Row {
@@ -73,7 +74,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: Some(Liveness::NotResponding),
             answer: CloseTabAnswer::Refused,
-            closes: true,
+            want: ClosePage::CloseUnchecked,
             asks: 0,
         },
         Row {
@@ -81,7 +82,7 @@ fn close_page_now_table() {
             confirmed: false,
             liveness: None,
             answer: CloseTabAnswer::Refused,
-            closes: true,
+            want: ClosePage::CloseUnchecked,
             asks: 0,
         },
         Row {
@@ -89,23 +90,33 @@ fn close_page_now_table() {
             confirmed: true,
             liveness: Some(Liveness::Alive),
             answer: CloseTabAnswer::Refused,
-            closes: true,
+            want: ClosePage::Close,
             asks: 0,
+        },
+        Row {
+            case: "a tab whose Neovim waits on the user, which was asked nothing",
+            confirmed: false,
+            liveness: Some(Liveness::Alive),
+            answer: CloseTabAnswer::Waiting,
+            want: ClosePage::Keep,
+            asks: 1,
         },
     ];
     for row in rows {
         let mut asks = 0;
-        let closes = close_page_now(row.confirmed, row.liveness, || {
+        let got = close_page_now(row.confirmed, row.liveness, || {
             asks += 1;
             row.answer
         });
         assert_eq!(
-            closes, row.closes,
-            "{} ({}, {:?}, {:?}) must close at once: {}. true for Refused closes over unsaved \
-             edits, true for Closing closes before Neovim's close_tab drains, and false for \
-             NoAnswer, a dead, stalled or gone core, or a confirmed close leaves the page \
-             unclosable",
-            row.case, row.confirmed, row.liveness, row.answer, row.closes
+            got, row.want,
+            "{} ({}, {:?}, {:?}) must be {:?}. A close for Refused closes over unsaved edits, for \
+             Waiting closes a tab whose Neovim waits on the user, and for Closing closes before \
+             Neovim's close_tab drains; Keep for NoAnswer, a dead, stalled or gone core leaves a \
+             wedged page unclosable; Close where CloseUnchecked is due quits a Neovim that was \
+             only busy with `qa!`, which deletes its swap files; CloseUnchecked for a confirmed \
+             close kills a Neovim whose check passed, leaving stale swap files",
+            row.case, row.confirmed, row.liveness, row.answer, row.want
         );
         assert_eq!(
             asks, row.asks,
@@ -233,6 +244,14 @@ fn tab_unsaved_table() {
             want: TabUnsaved::Clean,
             asks: 1,
         },
+        UnsavedRow {
+            case: "a live Neovim that waits on the user, which was asked nothing",
+            confirmed: false,
+            liveness: Some(Liveness::Alive),
+            answer: UnsavedAnswer::Waiting,
+            want: TabUnsaved::Waiting,
+            asks: 1,
+        },
     ];
     for row in rows {
         let mut asks = 0;
@@ -244,7 +263,8 @@ fn tab_unsaved_table() {
             got, row.want,
             "{} ({}, {:?}, {:?}) must answer {:?}. Unsaved for NoAnswer, a dead, stalled or gone \
              core keeps a wedged tab's window and the app open; Clean or Unreachable for Unsaved \
-             closes over unsaved edits; anything but Clean for a confirmed tab refuses a close \
+             closes over unsaved edits, and for Waiting closes a tab whose Neovim waits on the \
+             user; anything but Clean for a confirmed tab refuses a close \
              that has already passed its check",
             row.case, row.confirmed, row.liveness, row.answer, row.want
         );
@@ -275,9 +295,9 @@ type QuitRow<'a> = (&'a str, &'a [&'a [TabUnsaved]], Quit, &'a [usize]);
 /// CW9.
 #[test]
 fn window_close_table() {
-    use TabUnsaved::{Clean, Unreachable, Unsaved};
+    use TabUnsaved::{Clean, Unreachable, Unsaved, Waiting};
     // (case, each tab's answer in tab order, the decision, the indices pulled)
-    let rows: [(&str, &[TabUnsaved], WindowClose, &[usize]); 5] = [
+    let rows: [(&str, &[TabUnsaved], WindowClose, &[usize]); 7] = [
         ("a window with no tabs", &[], WindowClose::CloseAll, &[]),
         (
             "two clean tabs",
@@ -303,20 +323,33 @@ fn window_close_table() {
             WindowClose::Show(1),
             &[0, 1],
         ),
+        (
+            "a tab waiting on the user, in the background",
+            &[Clean, Waiting],
+            WindowClose::Show(1),
+            &[0, 1],
+        ),
+        (
+            "a waiting tab before an unsaved one",
+            &[Waiting, Unsaved],
+            WindowClose::Show(0),
+            &[0],
+        ),
     ];
     for (case, tabs, want, want_pulled) in rows {
         let pulled = RefCell::new(Vec::new());
         let got = window_close(recorded(tabs, &pulled));
         assert_eq!(
             got, want,
-            "{case} {tabs:?} must give {want:?}. CloseAll with an Unsaved tab closes over its \
-             edits; Show for an Unreachable tab keeps a wedged tab's window open; Show of a later \
+            "{case} {tabs:?} must give {want:?}. CloseAll with an Unsaved or Waiting tab closes \
+             over its edits or its pending key; Show for an Unreachable tab keeps a wedged tab's window open; Show of a later \
              index shows the last unsaved tab rather than the first in tab order"
         );
         assert_eq!(
             pulled.into_inner(),
             want_pulled,
-            "{case} must ask the tabs {want_pulled:?} in tab order and stop at the first Unsaved; \
+            "{case} must ask the tabs {want_pulled:?} in tab order and stop at the first Unsaved \
+             or Waiting; \
              a later index means it asked every tab before deciding, so a wedged tab after the \
              shown one costs another RPC timeout"
         );
@@ -326,8 +359,8 @@ fn window_close_table() {
 /// CW10.
 #[test]
 fn quit_table() {
-    use TabUnsaved::{Clean, Unreachable, Unsaved};
-    let rows: [QuitRow<'_>; 6] = [
+    use TabUnsaved::{Clean, Unreachable, Unsaved, Waiting};
+    let rows: [QuitRow<'_>; 7] = [
         ("no windows", &[], Quit::QuitAll, &[]),
         (
             "every tab clean",
@@ -359,6 +392,12 @@ fn quit_table() {
             Quit::Show { window: 2, tab: 0 },
             &[0, 1, 2],
         ),
+        (
+            "the second window's only tab waiting on the user",
+            &[&[Clean], &[Waiting]],
+            Quit::Show { window: 1, tab: 0 },
+            &[0, 1],
+        ),
     ];
     for (case, windows, want, want_pulled) in rows {
         let pulled = RefCell::new(Vec::new());
@@ -369,8 +408,8 @@ fn quit_table() {
         let got = quit(lazy);
         assert_eq!(
             got, want,
-            "{case} {windows:?} must give {want:?}. QuitAll with an Unsaved tab quits over its \
-             edits; Show for an Unreachable tab keeps the app open for a wedged tab; a Show of \
+            "{case} {windows:?} must give {want:?}. QuitAll with an Unsaved or Waiting tab quits \
+             over its edits or its pending key; Show for an Unreachable tab keeps the app open for a wedged tab; a Show of \
              another window means the windows are walked out of the order given, and window and \
              tab traded means the fields are swapped"
         );
@@ -378,7 +417,7 @@ fn quit_table() {
             pulled.into_inner(),
             want_pulled,
             "{case} must ask the windows {want_pulled:?} in the order given and stop at the first \
-             with an Unsaved tab; a later window means it asked every window before deciding"
+             with an Unsaved or Waiting tab; a later window means it asked every window before deciding"
         );
     }
 }

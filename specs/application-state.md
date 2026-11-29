@@ -208,4 +208,8 @@ Close Window and the window's own close button close every tab of the window, an
 
 Each first asks every tab it would close whether its Neovim holds a modified buffer, shown or hidden, as `:qa` checks. If one does, nothing closes: the first such tab is selected, its window is raised, and it shows Neovim's E37 or E162. Close Window takes the first in tab order, and Quit takes windows in the stacking order of §3, frontmost first, then tabs in tab order. A refused Quit also cancels a macOS logout or shutdown.
 
-A tab whose Neovim has crashed, is restarting or gives no answer within core's RPC timeout counts as having nothing unsaved. A wedged tab never keeps its window or the app open, and its swap files keep its edits recoverable ([architecture.md](architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only)).
+A tab whose Neovim waits on the user refuses Close Window and Quit the same way, and its own Close Tab too, but shows no message: its Neovim is not asked, since the user must answer it first. Neovim waits on the user after a half-typed command, such as `<C-w>` or a count, and at a prompt, such as `:write`'s question about a file changed on disk.
+
+While a tab is moving between windows, Quit and the close of the last window are refused, and nothing is raised: the tab is in no window, so nothing could ask it.
+
+A tab whose Neovim has crashed, is restarting or gives no answer within core's RPC timeout counts as having nothing unsaved, and closes unchecked, so a wedged tab never keeps its window or the app open. An unchecked close kills its Neovim rather than asking it to quit, so its swap files survive and keep its edits recoverable ([architecture.md](architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only)). A Neovim that was only busy would obey a quit once free, discarding its buffers and deleting their swap files.

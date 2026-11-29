@@ -9,13 +9,15 @@
 //!
 //! [`close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage`]: Close Tab on a
 //! modified last tab whose Neovim gives no answer closes the window, because the last page's
-//! close confirms its tab and the window's check does not ask it again. Its launch restores one
-//! planted window of one tab, and it clicks nothing.
+//! close confirms its tab and the window's check does not ask it again, and the unchecked close
+//! kills that Neovim, so the tab's swap file survives. Its launch restores one planted window of
+//! one tab, and it clicks nothing.
 //!
 //! Each launch's tabs are on files of the project. Every observable is a count of the app's live
-//! Neovims, a readback a Neovim writes about itself, or the app's exit. Nothing is OCRed, so no
-//! fixture name can satisfy an assertion. The pointer helper's files and every readback live
-//! under the runtime dir, never in the project the tabs are rooted at.
+//! Neovims, a readback a Neovim writes about itself, the app's exit, or whether a file a readback
+//! names exists. Nothing is OCRed, so no fixture name can satisfy an assertion. The pointer
+//! helper's files and every readback live under the runtime dir, never in the project the tabs
+//! are rooted at.
 
 use super::extras::{plant_window_state, planted_window, tab_bar_y, two_tab_x, EXTRAS_HELPERS};
 use super::open_folder::canonical;
@@ -82,6 +84,11 @@ const CTN_CODES: &str = "Exit 220: the launch did not restore exactly one Neovim
      `on_close_page`'s `CloseWindow` arm no longer confirms its tab, or `close_page_now` kept a \
      `NoAnswer` page.\n\
      Exit 223: the app exited non-zero after Close Tab on the last tab; the cage log says why.";
+
+/// What the exit code in [`CTN_SWAP_EXITS`] means, for the failure message.
+const CTN_SWAP_CODES: &str = "Exit 231: setup: the swap readback is missing or empty, so the \
+     modified tab has no swap file and CW23 has nothing to look for. A deep TMPDIR puts the file \
+     past SWAP_NAME_MAX, where Wolf gives it none. Fix the smoke, not the code.";
 
 /// Shell helpers that read a Neovim's state back through files, for [`CLOSE_TAB_BODY`] and
 /// `close_pane::CLOSE_PANE_BODY`. They call `nvim_ex` and `wait_file`, so they follow
@@ -201,7 +208,8 @@ exit 0
 /// 1. One restored Neovim, then the restore's settle.
 /// 2. `o` and Escape, then `_G.wolf_close_tab` redefined to answer a string, and readback S of
 ///    `&modified`, the file and the type the helper answers.
-/// 3. Close Tab from the palette, and the app's exit.
+/// 3. Readback W of `swapname('%')`, which must not be empty.
+/// 4. Close Tab from the palette, and the app's exit.
 const CLOSE_TAB_NO_ANSWER_BODY: &str = r#"
 wait_nvim_count 1 220 "at launch, with one restored tab"
 sleep "$RESTORE_SETTLE"
@@ -212,6 +220,12 @@ sleep "$SETTLE"
 nvim_ex "lua _G.wolf_close_tab = function() return 'unanswered' end"
 nvim_ex "call writefile([&modified . ' ' . expand('%:t') . ' ' . luaeval('type(_G.wolf_close_tab())')], '$CTN_READ_S')"
 expect_read "$CTN_READ_S" "1 $CTN_FILE string" 221
+nvim_ex "call writefile([swapname('%')], '$CTN_READ_SWAP')"
+wait_file "$CTN_READ_SWAP" || exit 231
+if [ -z "$(cat "$CTN_READ_SWAP")" ]; then
+    echo "wolf-gnome close-tab smoke: the modified tab has no swap file." >&2
+    exit 231
+fi
 
 # --- Close Tab on the modified last tab, which answers no boolean -------------
 close_tab_from_palette
@@ -371,7 +385,8 @@ fn close_tab_asks_the_tabs_neovim_under_cage() {
     }
 }
 
-/// **Close Tab on a modified last tab that gives no answer closes the window.**
+/// **Close Tab on a modified last tab that gives no answer closes the window, and leaves the
+/// tab's swap file.**
 ///
 /// The planted window holds one tab on [`CTN_FILE`], rooted at the temp cwd `project`. The setup
 /// modifies it and redefines its Neovim's `_G.wolf_close_tab` to answer a string, so the ask in
@@ -384,7 +399,12 @@ fn close_tab_asks_the_tabs_neovim_under_cage() {
 /// - Without it, the window's check asks `wolf_has_unsaved`, which answers `Unsaved`: it shows
 ///   E37 and keeps the window, so the app stays alive.
 ///
-/// The exit codes are in [`CTN_CODES`].
+/// The page closed unchecked, so the tab's shutdown kills its Neovim rather than sending `qa!`,
+/// which would discard the modified buffer and delete its swap file. The setup reads the swap
+/// file's path back from that Neovim, and CW23 asserts the file is still there once the app has
+/// exited.
+///
+/// The exit codes are in [`CTN_CODES`] and [`CTN_SWAP_CODES`].
 ///
 /// Premises:
 ///
@@ -394,14 +414,17 @@ fn close_tab_asks_the_tabs_neovim_under_cage() {
 /// - Measured by the scenario: the redefinition holds, since the original helper answers a
 ///   boolean (exit 221).
 /// - Unmeasured until the green run: the app exits 0 when its window closes over a modified
-///   buffer. `NvimProcess::shutdown` sends `qa!`, but no other smoke shows this end to end.
+///   buffer whose Neovim it kills. No other smoke shows an unchecked close end to end.
+/// - Measured in plan 1's Probe D, outside Wolf: Neovim's `qa!` over a modified buffer deletes
+///   its swap file, and a SIGKILL leaves it; so on a `qa!` CW23 fails.
 ///
 /// ## Assertions
 ///
 /// | ID | assertion |
 /// | --- | --- |
-/// | — | precondition: one Neovim at launch, the tab modified, its `wolf_close_tab` answering a string |
+/// | — | precondition: one Neovim at launch, the tab modified, its `wolf_close_tab` answering a string, a swap file named |
 /// | CW22 | the app exits 0 within the wait |
+/// | CW23 | the swap file the tab's Neovim named still exists after the app's exit |
 #[test]
 fn close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage() {
     const SMOKE: &str = "close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage";
@@ -420,8 +443,10 @@ fn close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage() {
 
     let rt: &Path = &runtime_dir;
     let read_s = rt.join("ctn_read_s.txt");
+    let read_swap = rt.join("ctn_read_swap.txt");
     let out_png = rt.join("wolf_gnome_close_tab_no_answer_unused.png");
     clear_evidence(&read_s, SMOKE);
+    clear_evidence(&read_swap, SMOKE);
 
     let body = with_nvim_pid_helper(&format!(
         "{EXTRAS_HELPERS}\n{READBACK_HELPERS}\n{PALETTE_CLOSE_TAB_HELPER}\n\
@@ -435,14 +460,38 @@ fn close_tab_with_no_answer_on_the_last_tab_closes_the_window_under_cage() {
         .env("CTN_FILE", CTN_FILE)
         .env("CT_QUERY", CT_QUERY)
         .env("CTN_READ_S", &read_s)
+        .env("CTN_READ_SWAP", &read_swap)
         .status()
         .expect("failed to spawn `cage` for the headless Close Tab no-answer scenario");
 
     assert!(
-        !status.code().is_some_and(|code| CTN_EXITS.contains(&code)),
+        !status
+            .code()
+            .is_some_and(|code| CTN_EXITS.contains(&code) || CTN_SWAP_EXITS.contains(&code)),
         "{SMOKE}: the cage Close Tab no-answer scenario exited with one of its own codes \
          ({status}). The cage log in the runtime dir carries the scenario's own lines.\n\
-         {CTN_CODES}"
+         {CTN_CODES}\n{CTN_SWAP_CODES}"
     );
     assert_pointer_scenario_succeeded(SMOKE, status, rt, &out_png);
+
+    let named = std::fs::read_to_string(&read_swap).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: the scenario passed, so {} must exist: {e}",
+            read_swap.display()
+        )
+    });
+    let swap = Path::new(named.trim_end());
+    assert!(
+        swap.is_absolute(),
+        "{SMOKE}: premise: the tab's Neovim must name its swap file by an absolute path, or it \
+         cannot be found from here; it named {named:?}"
+    );
+    assert!(
+        swap.is_file(),
+        "{SMOKE}: CW23: the swap file {} of the tab closed without its Neovim's answer must \
+         survive the app's exit, so its unsaved edit stays recoverable. It is gone, so the tab's \
+         shutdown sent `qa!`, which discards the buffer and deletes its swap, rather than \
+         killing its Neovim.",
+        swap.display()
+    );
 }

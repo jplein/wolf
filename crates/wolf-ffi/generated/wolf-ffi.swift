@@ -406,6 +406,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$shutdown(ptr)
     }
 
+    public func kill() {
+        __swift_bridge__$WolfCoreHandle$kill(ptr)
+    }
+
     public func start_file_search() -> FfiFileSearch {
         FfiFileSearch(ptr: __swift_bridge__$WolfCoreHandle$start_file_search(ptr))
     }

@@ -114,6 +114,8 @@ wolf_nvim_test(
     deps = ["//crates/wolf-core:wolf_core"],
 )
 
+wolf_nvim_test(name = "close_answers")
+
 wolf_nvim_test(name = "full_width")
 
 wolf_nvim_test(name = "close_pane")
