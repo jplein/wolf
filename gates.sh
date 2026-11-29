@@ -132,9 +132,9 @@ core_deps_bazel() {
     | ./tools/lint/wolf_core_deps_check.sh
 }
 
-# Anchors are checked by the documentation gate, after the README headings exist.
+# Anchors and README entries are checked by the documentation gate, after the docs are written.
 # See notes/gates.sh.md#doc-anchor
-doc_lint_scope=(--skip-doc-anchor)
+doc_lint_scope=(--skip-doc-anchor --skip-readme-entry)
 
 # Fast to slow, so a formatting slip fails in seconds. See notes/gates.sh.md#gate-order
 if [ "$platform" = linux ]; then
@@ -162,8 +162,8 @@ if [ "$platform" = linux ]; then
     "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_cargo
   run clippy cargo clippy --workspace --all-targets -- -D warnings
-  run rustdoc-links env RUSTDOCFLAGS='-D rustdoc::broken_intra_doc_links' \
-    cargo doc --workspace --no-deps
+  run rustdoc-links-test ./tools/lint/rustdoc_links_test.sh
+  run rustdoc-links ./tools/lint/rustdoc_links.sh
   run build cargo build --workspace --all-targets
   # Flush the build's output first, or the tests' file operations stall behind its writeback.
   # See notes/gates.sh.md#linux-gates

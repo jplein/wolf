@@ -70,6 +70,14 @@ rust_test(
     deps = [":doc_lint_lib"],
 )
 
+rust_test(
+    name = "doc_lint_structure_test",
+    size = "small",
+    srcs = ["tests/structure.rs"],
+    edition = "2021",
+    deps = [":doc_lint_lib"],
+)
+
 # Its own binary because the test changes the process cwd, which would race any sibling test.
 rust_test(
     name = "doc_lint_files_mode_test",

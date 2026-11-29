@@ -1514,13 +1514,13 @@ fn win_viewport(snap: &mut Snapshot, params: &[Value]) {
 /// — into `(text, attr_id)` pairs, tolerating BOTH chunk forms:
 ///
 /// * `msg_show` / `msg_history_show`: `[attr_id, text_chunk, hl_id]` — `attr_id`
-///   (elem[0]) is an integer highlight-attr id (resolved against the
+///   (`elem[0]`) is an integer highlight-attr id (resolved against the
 ///   [`HighlightTable`](crate::render::HighlightTable) like a cell).
-/// * `cmdline_show`: `[attrs, text]` — elem[0] may be an ATTRS-DICT (a map)
+/// * `cmdline_show`: `[attrs, text]` — `elem[0]` may be an ATTRS-DICT (a map)
 ///   rather than an int; in that case the attr id defaults to 0.
 ///
-/// So elem[0] is read via [`Value::as_u64`] with a `0` fallback (covering the
-/// map form), and elem[1] is the text. Tuples with no text are skipped.
+/// So `elem[0]` is read via [`Value::as_u64`] with a `0` fallback (covering the
+/// map form), and `elem[1]` is the text. Tuples with no text are skipped.
 fn parse_content_chunks(content: &Value) -> Vec<(String, u64)> {
     let Some(chunks) = content.as_array() else {
         return Vec::new();

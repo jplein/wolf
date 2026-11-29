@@ -285,7 +285,7 @@ mod mouse_button {
     pub const RIGHT: u8 = 1;
     /// The middle mouse button.
     pub const MIDDLE: u8 = 2;
-    /// No button: motion with nothing held, for [`WolfCoreHandle::terminal_mouse`] only.
+    /// No button: motion with nothing held, for [`crate::WolfCoreHandle::terminal_mouse`] only.
     pub const NONE: u8 = 3;
 }
 
@@ -372,7 +372,7 @@ mod scroll_dir {
 ///
 /// The single source of truth shared with the Swift front-end's
 /// `NvimStatusOverlayView` (which drives the "crashed" / "not responding" overlay
-/// off this value). A shut-down core reads as [`DEAD`].
+/// off this value). A shut-down core reads as [`DEAD`](liveness::DEAD).
 mod liveness {
     /// The captive nvim is responding normally.
     pub const ALIVE: u8 = 0;
@@ -387,8 +387,8 @@ mod liveness {
 /// [`wolf_core::CloseTabAnswer`].
 ///
 /// The single source of truth shared with the Swift `CloseTabAnswer` in `WolfKeyMap`.
-/// A shut-down core answers [`NO_ANSWER`], the neutral fallback on which the
-/// front-end closes the tab unchecked.
+/// A shut-down core answers [`NO_ANSWER`](close_tab_answer::NO_ANSWER), the neutral
+/// fallback on which the front-end closes the tab unchecked.
 mod close_tab_answer {
     /// The request failed or timed out, or the core is gone: close unchecked.
     pub const NO_ANSWER: u8 = 0;
@@ -402,7 +402,8 @@ mod close_tab_answer {
 /// [`wolf_core::UnsavedAnswer`].
 ///
 /// The single source of truth shared with the Swift `UnsavedAnswer` in `WolfKeyMap`.
-/// A shut-down core answers [`NO_ANSWER`], which the front-end counts as clean.
+/// A shut-down core answers [`NO_ANSWER`](unsaved_answer::NO_ANSWER), which the
+/// front-end counts as clean.
 mod unsaved_answer {
     /// The request failed or timed out, or the core is gone: counted as clean.
     pub const NO_ANSWER: u8 = 0;
@@ -5806,8 +5807,8 @@ impl FfiToastChunk {
 /// drops the inner [`FileSearch`], cancelling its background traversal.
 pub struct FfiFileSearch {
     search: Option<FileSearch>,
-    /// A version-keyed cache of the per-directory [`TreeIndex`], so AppKit's
-    /// numberOfChildren / child:index callback storm — many `children_of` calls
+    /// A version-keyed cache of the per-directory
+    /// [`TreeIndex`](wolf_core::tree::TreeIndex), so AppKit's numberOfChildren / child:index callback storm — many `children_of` calls
     /// per reload at a single snapshot version — rebuilds the index at most once
     /// per snapshot instead of re-scanning the flat entry list per call.
     tree_cache: RefCell<wolf_core::tree::TreeIndexCache>,

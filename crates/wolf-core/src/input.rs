@@ -673,7 +673,7 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
 ///
 /// nvim-rs accepts the plain `i64` tabpage handle over generic RPC (same form
 /// the redraw stream decodes tabpage handles into; see
-/// [`crate::redraw::apply_tabpage`]).
+/// [`crate::redraw::RedrawHandler::apply_tabpage`]).
 async fn set_current_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallError>> {
     let _ = nvim
         .request("nvim_set_current_tabpage", vec![Value::from(handle)])

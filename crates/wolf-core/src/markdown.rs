@@ -1044,7 +1044,7 @@ fn build_highlighted_html(text: &str, block: &BlockHighlight) -> String {
 /// Appends `s` to `out`, escaping the three HTML-significant characters
 /// (`&`→`&amp;`, `<`→`&lt;`, `>`→`&gt;`).
 ///
-/// A local helper so the module does not depend on [`pulldown_cmark::escape`]
+/// A local helper so the module does not depend on `pulldown_cmark::escape`
 /// visibility. Order matters: `&` is escaped first so an already-escaped entity is
 /// not double-escaped by a later pass — here each char is handled exactly once, so
 /// a single left-to-right walk is correct.

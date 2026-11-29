@@ -2252,8 +2252,8 @@ impl WolfCore {
 /// `Ok` or a real RPC `Err`) passes through verbatim.
 ///
 /// `fut` is SPAWNED as a runtime task (hence the `Send + 'static` bounds) rather
-/// than driven inline, and on a timeout the task's [`JoinHandle`] is DROPPED —
-/// which DETACHES the task, letting it run to completion in the background. This
+/// than driven inline, and on a timeout the task's
+/// [`JoinHandle`](tokio::task::JoinHandle) is DROPPED — which DETACHES the task, letting it run to completion in the background. This
 /// is load-bearing for stall recovery: an nvim-rs call whose response channel
 /// receiver is dropped mid-flight makes the io loop fail with "Could not send
 /// response" and DIE (which the supervisor would misread as a crash). By detaching

@@ -1,11 +1,12 @@
 //! doc-lint: comment limits, workflow references, code counts, history words, registry ranges,
-//! doc-path and item references, `notes/` mirrors and Markdown links.
+//! doc-path and item references, `notes/` mirrors, Markdown links and README entries.
 //!
 //! The rules, their wording and the CLI are described in `tools/doc-lint/README.md`.
 
 mod cli;
 mod count;
 mod coverage;
+mod entries;
 mod history;
 mod items;
 mod lexer;
@@ -51,6 +52,7 @@ pub enum Rule {
     MdLink,
     MdAnchor,
     BazelCoverage,
+    ReadmeEntry,
 }
 
 impl Rule {
@@ -71,6 +73,7 @@ impl Rule {
             Rule::MdLink => "md-link",
             Rule::MdAnchor => "md-anchor",
             Rule::BazelCoverage => "bazel-coverage",
+            Rule::ReadmeEntry => "readme-entry",
         }
     }
 }
@@ -158,6 +161,9 @@ pub struct WalkConfig {
     /// Root-relative prefixes, ending in `/`, walked like the rest of the tree even inside a
     /// skipped directory. A prefix reached through a symlink is never walked.
     pub walk_prefixes: Vec<String>,
+    /// Root-relative prefixes, ending in `/`, whose files hold string literals that are lint
+    /// input, never references: their strings are not read for anchored paths.
+    pub string_skip_prefixes: Vec<String>,
 }
 
 impl WalkConfig {
@@ -187,15 +193,24 @@ impl WalkConfig {
             ".claude/agents/",
             ".claude/commands/",
         ];
+        // doc-lint's tests write broken references into strings as the input they lint.
+        let strings = ["tools/doc-lint/"];
         WalkConfig {
             skip_dir_names: names.iter().map(|s| s.to_string()).collect(),
             skip_prefixes: prefixes.iter().map(|s| s.to_string()).collect(),
             walk_prefixes: claude.iter().map(|s| s.to_string()).collect(),
+            string_skip_prefixes: strings.iter().map(|s| s.to_string()).collect(),
         }
     }
 
     fn skips_prefix(&self, rel: &str) -> bool {
         self.skip_prefixes
+            .iter()
+            .any(|p| rel.starts_with(p.as_str()))
+    }
+
+    fn skips_strings(&self, rel: &str) -> bool {
+        self.string_skip_prefixes
             .iter()
             .any(|p| rel.starts_with(p.as_str()))
     }
@@ -261,9 +276,13 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
             findings.extend(count::markdown_findings(rel, &text));
             findings.extend(range::markdown_findings(rel, &text));
             findings.extend(items::markdown_findings(rel, &text, &mut index, cfg));
+        } else if !text.contains('\0') {
+            let found = refs::text_refs(&text);
+            findings.extend(refs::ref_findings(root, rel, &found, cfg, &mut cache, true));
         }
     }
     findings.extend(coverage::coverage_findings(root, &files));
+    findings.extend(entries::entry_findings(root, &files));
     sort_findings(&mut findings);
     findings
 }
@@ -282,8 +301,11 @@ fn source_findings(
     let text = lexer::normalize(text);
     let lexed = lexer::lex(&text, lang);
     let mut findings = comment_findings(display, &text, &lexed.comments);
-    let found = refs::refs_in(&text, &lexed.comments);
+    let mut found = refs::refs_in(&text, &lexed.comments);
     let anchors = index.is_some();
+    if anchors && !cfg.skips_strings(display) {
+        found.extend(refs::string_refs(&text, &lexed.strings));
+    }
     findings.extend(refs::ref_findings(
         root, display, &found, cfg, cache, anchors,
     ));

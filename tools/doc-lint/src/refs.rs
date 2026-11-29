@@ -1,5 +1,5 @@
-//! Root-relative Markdown and Swift paths written in comments: the `doc-ref` and `doc-anchor`
-//! rules.
+//! Root-relative Markdown and Swift paths written in comments, and anchored Markdown paths in
+//! string literals and plain-text files: the `doc-ref` and `doc-anchor` rules.
 
 use std::path::Path;
 
@@ -18,12 +18,15 @@ const PREFIXES: [&str; 7] = [
     "resources/",
 ];
 
-/// A Markdown or Swift path found in a comment, with the optional `#anchor` of a Markdown one.
+/// A Markdown or Swift path found in a comment, a string or a text file, with the optional
+/// `#anchor` of a Markdown one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DocRef {
     pub line: usize,
     pub path: String,
     pub anchor: Option<String>,
+    /// Where it was found: `"comment"`, `"string"` or `"text"`, as the `doc-anchor` message says.
+    pub site: &'static str,
 }
 
 /// Every reference in `comments` (doc comments included) of the normalized `text`.
@@ -32,13 +35,44 @@ pub(crate) fn refs_in(text: &str, comments: &[Comment]) -> Vec<DocRef> {
     for comment in comments {
         let body = &text[comment.byte_span.0..comment.byte_span.1];
         for (offset, line) in body.split('\n').enumerate() {
-            scan_line(line, comment.start_line + offset, &mut out);
+            scan_line(line, comment.start_line + offset, "comment", &mut out);
         }
     }
     out
 }
 
-fn scan_line(line: &str, line_no: usize, out: &mut Vec<DocRef>) {
+/// The anchored references in the `strings` byte spans of the normalized `text`, sorted and
+/// disjoint as the lexer reports them.
+pub(crate) fn string_refs(text: &str, strings: &[(usize, usize)]) -> Vec<DocRef> {
+    let mut out = Vec::new();
+    let mut line = 1;
+    let mut at = 0;
+    for &(start, end) in strings {
+        line += text[at..start].matches('\n').count();
+        at = start;
+        for (offset, part) in text[start..end].split('\n').enumerate() {
+            scan_line(part, line + offset, "string", &mut out);
+        }
+    }
+    anchored(out)
+}
+
+/// The anchored references on every line of a file doc-lint has no language for.
+pub(crate) fn text_refs(text: &str) -> Vec<DocRef> {
+    let mut out = Vec::new();
+    for (index, line) in text.lines().enumerate() {
+        scan_line(line, index + 1, "text", &mut out);
+    }
+    anchored(out)
+}
+
+/// An anchorless path in a string or a text file is often test data, so only anchored ones count.
+fn anchored(mut refs: Vec<DocRef>) -> Vec<DocRef> {
+    refs.retain(|r| r.anchor.is_some());
+    refs
+}
+
+fn scan_line(line: &str, line_no: usize, site: &'static str, out: &mut Vec<DocRef>) {
     let b = line.as_bytes();
     let mut i = 0;
     while i < b.len() {
@@ -67,6 +101,7 @@ fn scan_line(line: &str, line_no: usize, out: &mut Vec<DocRef>) {
                 line: line_no,
                 path: line[i..path_end].to_string(),
                 anchor,
+                site,
             });
         }
         i = end.max(i + 1);
@@ -98,7 +133,7 @@ fn is_boundary(c: u8) -> bool {
     c.is_ascii_whitespace() || matches!(c, b'`' | b'\'' | b'"' | b'(' | b'[' | b'<')
 }
 
-fn is_path_byte(c: u8) -> bool {
+pub(crate) fn is_path_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'.' | b'@' | b'+' | b'/' | b'-')
 }
 
@@ -125,8 +160,8 @@ pub(crate) fn ref_findings(
                 Some(anchor) if anchors && !cache.has(&target, anchor) => (
                     Rule::DocAnchor,
                     format!(
-                        "comment path {} has no heading with anchor #{anchor}",
-                        r.path
+                        "{} path {} has no heading with anchor #{anchor}",
+                        r.site, r.path
                     ),
                 ),
                 _ => continue,
