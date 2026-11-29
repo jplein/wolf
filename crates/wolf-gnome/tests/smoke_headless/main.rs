@@ -185,6 +185,7 @@ mod pointer;
 mod preview;
 mod preview_margins;
 mod preview_render;
+mod preview_trust;
 mod recovery;
 mod restore;
 mod scrub_lists;
@@ -2109,6 +2110,8 @@ exit_bands! {
     PM_EXITS = 150..=153;
     /// The exit codes of `extras::RV_SCENARIO`, past its 40 and `quit_app`'s 241 and 242.
     RV_EXITS = 154..=155;
+    /// The exit codes `preview_trust::PT_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    PT_EXITS = 156..=157;
     /// The exit codes `tab_bar::TAB_BAR_BODY` adds to [`POINTER_PREAMBLE`]'s.
     TB_EXITS = 160..=163;
     /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to

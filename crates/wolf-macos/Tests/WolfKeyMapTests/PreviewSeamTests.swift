@@ -163,4 +163,61 @@ final class PreviewSeamTests: XCTestCase {
       js.contains("window.webkit.messageHandlers.wolfPaneFocus"),
       "the JS must post to the `wolfPaneFocus` script message handler: \(js)")
   }
+
+  // MARK: - AppLoads: a preview admits only a navigation that answers a load it issued
+
+  private let issuedBase = URL(fileURLWithPath: "/w/doc.md")
+  private let foreignURL = URL(fileURLWithPath: "/w/elsewhere.html")
+
+  func testAnIssuedLoadIsAdmittedOnce() {
+    var loads = PreviewSeam.AppLoads()
+    loads.issue(baseURL: issuedBase)
+    XCTAssertTrue(
+      loads.admit(url: issuedBase, isOther: true),
+      "an `.other` navigation to the base of a load the container issued must be admitted;"
+        + " refused, the preview never shows the document it was handed")
+    XCTAssertFalse(
+      loads.admit(url: issuedBase, isOther: true),
+      "a second navigation to the same base must be refused: the one load was answered, so"
+        + " a page that navigates to its own URL again would replace itself unchecked")
+  }
+
+  func testAForeignURLIsRefusedAndLeavesTheLoadPending() {
+    var loads = PreviewSeam.AppLoads()
+    loads.issue(baseURL: issuedBase)
+    XCTAssertFalse(
+      loads.admit(url: foreignURL, isOther: true),
+      "an `.other` navigation to a URL no load was issued for, a meta refresh's target, must"
+        + " be refused even while a load is pending")
+    XCTAssertTrue(
+      loads.admit(url: issuedBase, isOther: true),
+      "refusing a foreign URL must leave the issued load pending; refused here, a page's"
+        + " navigation would cancel the app's next document")
+  }
+
+  func testANonOtherNavigationToTheBaseIsRefused() {
+    var loads = PreviewSeam.AppLoads()
+    loads.issue(baseURL: issuedBase)
+    XCTAssertFalse(
+      loads.admit(url: issuedBase, isOther: false),
+      "a non-`.other` navigation to the base, such as a reload or a form, must be refused:"
+        + " a meta refresh to the document itself arrives as a reload")
+  }
+
+  func testALoadWithoutABaseIsAdmittedAsAboutBlank() {
+    var loads = PreviewSeam.AppLoads()
+    loads.issue(baseURL: nil)
+    XCTAssertTrue(
+      loads.admit(url: URL(string: "about:blank"), isOther: true),
+      "a load issued with no base, an unsaved buffer's, must be admitted as `about:blank`,"
+        + " the URL WebKit reports for it; refused, an unsaved buffer previews nothing")
+  }
+
+  func testNothingIsAdmittedBeforeALoad() {
+    var loads = PreviewSeam.AppLoads()
+    XCTAssertFalse(
+      loads.admit(url: issuedBase, isOther: true),
+      "with no load issued nothing may be admitted, or any `.other` navigation a page makes"
+        + " replaces it")
+  }
 }

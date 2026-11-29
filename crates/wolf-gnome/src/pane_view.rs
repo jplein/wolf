@@ -127,7 +127,7 @@ use crate::other_pane_seam::{self, Side, Target};
 use crate::pane_layout::{self, LiveLayout, PaneView};
 use crate::pane_zoom::{self, RestoreTarget, RestoreTargets, ZoomEvent};
 use crate::preview_coalescer::PreviewCoalescer;
-use crate::preview_ui::{self, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::render::{draw_glyph, draw_text_line, FALLBACK_BG, FALLBACK_FG};
 use crate::scrollbar;
@@ -285,6 +285,10 @@ struct PaneWidgets {
     /// The root style ([`crate::preview_width::root_style`]) the view's page carries or was last
     /// sent, or empty for none. It belongs to the view and is cleared beside `head_len`.
     root_style: RefCell<String>,
+    /// The loads [`PaneInner::load_preview_document`] handed the view that WebKit has not yet
+    /// asked about, which its `decide-policy` handler admits. It belongs to the view and is
+    /// cleared with it.
+    app_loads: RefCell<AppLoads>,
     /// The fragment a CROSS-FILE link click asked to scroll to, waiting for the
     /// linked document's `LoadEvent::Finished` edge.
     ///
@@ -357,6 +361,7 @@ impl PaneWidgets {
             current_load: Cell::new(None),
             head_len: Cell::new(0),
             root_style: RefCell::new(String::new()),
+            app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
             reported_scroll: Cell::new(None),
             pending_scroll: Cell::new(None),

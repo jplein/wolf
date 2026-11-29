@@ -18,7 +18,8 @@
 //!     the pinned buffer, with an injected auto-reload `<script>` (see
 //!     [`reload_script`]) that polls `GET /tick` every second and calls
 //!     `location.reload()` when the buffer's `changedtick` advances past the
-//!     render-time baseline. This is the ONLY live page.
+//!     render-time baseline. It is the one script [`crate::markdown::PREVIEW_CSP`]
+//!     admits, by hash. This is the ONLY live page.
 //!   * `GET /<other.md>` (a linked Markdown file under `root`) — a STATIC snapshot
 //!     rendered from DISK via [`crate::markdown::render_html`], with NO reload
 //!     script (`/tick` tracks only the pinned buffer).
@@ -322,38 +323,45 @@ fn render_page(html: &str, tick: u64) -> String {
     html.replacen("</body>", &format!("{script}</body>"), 1)
 }
 
-/// The injected live-reload `<script>`: polls `GET /tick` every 1000ms with
+/// The text of the live-reload `<script>`: polls `GET /tick` every 1000ms with
 /// `fetch(..., {cache:'no-store'})`, `parseInt`s the reply, and calls
 /// `location.reload()` when it is a number that differs from the render-time
-/// `baseline`. A fetch error is swallowed so polling continues.
+/// `baseline`, read from the element's `data-wolf-tick`. A fetch error is swallowed so
+/// polling continues.
+///
+/// The text is constant so that the one `script-src` hash of
+/// [`crate::markdown::PREVIEW_CSP`] admits it: editing a byte of it means re-hashing it there.
+const RELOAD_SCRIPT: &str = "\n\
+     (function() {\n\
+     var baseline = parseInt(document.currentScript.dataset.wolfTick, 10);\n\
+     setInterval(function() {\n\
+     fetch('/tick', { cache: 'no-store' })\n\
+     .then(function(r) { return r.text(); })\n\
+     .then(function(t) {\n\
+     var n = parseInt(t, 10);\n\
+     if (!isNaN(n) && n !== baseline) { location.reload(); }\n\
+     })\n\
+     .catch(function() {});\n\
+     }, 1000);\n\
+     })();\n";
+
+/// The injected live-reload `<script>`: [`RELOAD_SCRIPT`], with the render-time tick in its
+/// `data-wolf-tick` attribute rather than its text, so the policy's hash still matches.
 fn reload_script(tick: u64) -> String {
-    format!(
-        "<script>\n\
-         (function() {{\n\
-         var baseline = {tick};\n\
-         setInterval(function() {{\n\
-         fetch('/tick', {{ cache: 'no-store' }})\n\
-         .then(function(r) {{ return r.text(); }})\n\
-         .then(function(t) {{\n\
-         var n = parseInt(t, 10);\n\
-         if (!isNaN(n) && n !== baseline) {{ location.reload(); }}\n\
-         }})\n\
-         .catch(function() {{}});\n\
-         }}, 1000);\n\
-         }})();\n\
-         </script>"
-    )
+    format!("<script data-wolf-tick=\"{tick}\">{RELOAD_SCRIPT}</script>")
 }
 
 /// A minimal document served when rendering the source buffer fails (e.g. the
 /// buffer was unloaded, or the core is tearing down). Still carries the
 /// [`reload_script`], so the tab recovers automatically once the buffer renders
-/// again.
+/// again, and the same [`crate::markdown::PREVIEW_CSP`] as every rendered page.
 fn fallback_page(tick: u64) -> String {
     let script = reload_script(tick);
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\"></head>\
-         <body class=\"wolf-markdown\">{script}</body></html>"
+        "<!doctype html><html><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{csp}\"></head>\
+         <body class=\"wolf-markdown\">{script}</body></html>",
+        csp = crate::markdown::PREVIEW_CSP,
     )
 }
 
@@ -654,7 +662,7 @@ mod tests {
         );
 
         let script_at = page
-            .find("<script>")
+            .find("<script ")
             .expect("the injected reload <script> must be present");
         let body_close_at = page
             .find("</body>")
@@ -677,14 +685,14 @@ mod tests {
         );
     }
 
-    /// `reload_script` embeds the passed tick as the JS baseline and references the
+    /// `reload_script` embeds the passed tick as its `data-wolf-tick` and references the
     /// `/tick` poll endpoint and the `location.reload` refresh call.
     #[test]
     fn reload_script_embeds_tick_and_markers() {
         let script = reload_script(BASELINE_TICK);
         assert!(
-            script.contains(&format!("baseline = {BASELINE_TICK}")),
-            "the reload script must embed the tick {BASELINE_TICK} as its JS baseline: {script:?}"
+            script.contains(&format!("data-wolf-tick=\"{BASELINE_TICK}\"")),
+            "the reload script must embed the tick {BASELINE_TICK} as its data-wolf-tick: {script:?}"
         );
         assert!(
             script.contains("/tick"),
@@ -712,6 +720,10 @@ mod tests {
         assert!(
             page.contains(&BASELINE_TICK.to_string()),
             "the fallback page must embed the baseline tick {BASELINE_TICK}: {page:?}"
+        );
+        assert!(
+            page.contains(crate::markdown::PREVIEW_CSP),
+            "the fallback page must carry the preview's content security policy: {page:?}"
         );
     }
 

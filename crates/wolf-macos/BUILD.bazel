@@ -327,6 +327,7 @@ swift_test(
         "Tests/WolfMacOSTests/OtherPaneFlowTests.swift",
         "Tests/WolfMacOSTests/PreviewKeyEquivalentTests.swift",
         "Tests/WolfMacOSTests/PreviewMarginTests.swift",
+        "Tests/WolfMacOSTests/PreviewTrustTests.swift",
         "Tests/WolfMacOSTests/PreviewViewFixture.swift",
         "Tests/WolfMacOSTests/SessionRestoreTests.swift",
         "Tests/WolfMacOSTests/SidebarToolbarTests.swift",

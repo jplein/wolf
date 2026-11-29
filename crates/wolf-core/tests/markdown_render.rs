@@ -3101,3 +3101,169 @@ fn the_licence_notices_sit_in_the_document_head() {
         );
     }
 }
+
+// --- The content security policy in the document head (specs/preview-trust.md) ---
+
+/// A document carrying each hostile construct a previewed file may hold, one block
+/// each: an inline script, a handler attribute, a meta refresh, a form, and a script
+/// smuggled through math's `\text{}`.
+const HOSTILE_SOURCE: &str = "# Hostile\n\n\
+    <script>document.title = 'ran';</script>\n\n\
+    <img src=\"missing.png\" onerror=\"document.title = 'ran'\">\n\n\
+    <meta http-equiv=\"refresh\" content=\"0;url=https://example.invalid/\">\n\n\
+    <form action=\"https://example.invalid/\"><button>go</button></form>\n\n\
+    Math $\\text{<script>document.title = 'ran'</script>}$ here.\n";
+
+/// The hostile meta refresh exactly as [`HOSTILE_SOURCE`] writes it.
+const HOSTILE_REFRESH: &str =
+    "<meta http-equiv=\"refresh\" content=\"0;url=https://example.invalid/\">";
+
+/// What the head must open with: the charset, then the policy meta.
+const POLICY_HEAD_PREFIX: &str = "<!doctype html><html><head><meta charset=\"utf-8\">\
+    <meta http-equiv=\"Content-Security-Policy\" content=\"";
+
+/// The text of `html` through its first `</head>`, inclusive.
+fn document_head(html: &str) -> &str {
+    let end = html.find("</head>").unwrap_or_else(|| {
+        panic!("the rendered document has no `</head>`, so it has no head to judge: {html}")
+    });
+    &html[..end + "</head>".len()]
+}
+
+/// The policy's directives as `(name, sources)`, sorted by name, from the `content`
+/// of the head's policy meta, split on `;` and whitespace.
+fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
+    let rest = head.strip_prefix(POLICY_HEAD_PREFIX).unwrap_or_else(|| {
+        panic!(
+            "the head does not open with the charset and then the policy meta \
+             ({POLICY_HEAD_PREFIX:?}). No policy meta means a previewed document's script, \
+             frames and forms are refused by nothing in the page; a meta after other head \
+             content means it is no longer the first thing the head says: {head}"
+        )
+    });
+    let value = &rest[..rest.find('"').unwrap_or_else(|| {
+        panic!("the policy meta's `content` attribute is never closed: {head}")
+    })];
+    let mut directives: Vec<(String, Vec<String>)> = value
+        .split(';')
+        .map(str::split_whitespace)
+        .filter_map(|mut words| {
+            let name = words.next()?.to_owned();
+            Some((name, words.map(str::to_owned).collect()))
+        })
+        .collect();
+    directives.sort();
+    directives
+}
+
+/// Whether `source` is a `'sha256-…'` source: 43 base64 characters and one `=`, quoted.
+fn is_sha256_source(source: &str) -> bool {
+    let Some(digest) = source
+        .strip_prefix("'sha256-")
+        .and_then(|s| s.strip_suffix('\''))
+    else {
+        return false;
+    };
+    digest.len() == 44
+        && digest.ends_with('=')
+        && digest[..43]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
+}
+
+#[test]
+fn hostile_document_renders_with_the_policy_in_its_head() {
+    let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default, WidthMode::Full);
+    let head = document_head(&html);
+
+    assert!(
+        head.starts_with(POLICY_HEAD_PREFIX),
+        "the head must open with the charset and then the content security policy meta \
+         ({POLICY_HEAD_PREFIX:?}). Without it every script, frame and form a previewed \
+         document carries is refused by nothing in the page itself: {head}"
+    );
+
+    let directives = policy_directives(head);
+    let script_src = directives
+        .iter()
+        .find(|(name, _)| name == "script-src")
+        .map(|(_, sources)| sources.clone());
+    let others: Vec<(String, Vec<String>)> = directives
+        .iter()
+        .filter(|(name, _)| name != "script-src")
+        .cloned()
+        .collect();
+    let expected_others: Vec<(String, Vec<String>)> = [
+        ("base-uri", "'none'"),
+        ("font-src", "data:"),
+        ("form-action", "'none'"),
+        ("frame-src", "'none'"),
+        ("object-src", "'none'"),
+        ("style-src", "'unsafe-inline'"),
+    ]
+    .iter()
+    .map(|(name, source)| ((*name).to_owned(), vec![(*source).to_owned()]))
+    .collect();
+    assert_eq!(
+        others, expected_others,
+        "the policy's directives other than `script-src` must be exactly these, each with \
+         its one source. A missing directive leaves that kind of load unrestricted; a \
+         widened source (`*`, `'self'`, `'unsafe-inline'` for fonts) admits what a \
+         document embeds; an extra directive such as `default-src` would block the \
+         document's own images. Policy: {directives:?}"
+    );
+    let script_src = script_src.unwrap_or_else(|| {
+        panic!("the policy has no `script-src`, so it restricts no script at all: {directives:?}")
+    });
+    assert!(
+        script_src.len() == 1 && is_sha256_source(&script_src[0]),
+        "`script-src` must hold exactly one source, a `'sha256-<44 base64>'` hash (the \
+         browser preview's reload script). A second source such as `'unsafe-inline'` \
+         re-admits every inline script a document carries, and a non-hash source admits \
+         scripts by origin: {script_src:?}"
+    );
+
+    let lower_head = head.to_ascii_lowercase();
+    assert!(
+        !lower_head.contains("<script") && !lower_head.contains("http-equiv=\"refresh\""),
+        "the head must carry no `<script` and no meta refresh: the document's raw HTML \
+         belongs in the body, and a head copy of it would be read before the policy \
+         applies to anything: {head}"
+    );
+    let body = &html[head.len()..];
+    assert!(
+        body.contains(HOSTILE_REFRESH),
+        "the hostile meta refresh must still reach the body verbatim. If it does not, the \
+         raw HTML never reached the page, so this test no longer shows the policy \
+         standing in front of it; change the fixture, not the assertion: {body}"
+    );
+}
+
+#[test]
+fn rendered_head_is_identical_across_documents() {
+    let hostile = render_html(HOSTILE_SOURCE, PreviewTheme::Default, WidthMode::Full);
+    let plain = render_html("# Title\n\nhello\n", PreviewTheme::Default, WidthMode::Full);
+    let (hostile_head, plain_head) = (document_head(&hostile), document_head(&plain));
+
+    if let Some(at) = hostile_head
+        .bytes()
+        .zip(plain_head.bytes())
+        .position(|(a, b)| a != b)
+    {
+        let from = at.saturating_sub(40);
+        panic!(
+            "the heads of two different documents differ at byte {at}: {:?} against {:?}. \
+             The head must be a constant, because a front-end swaps only the body on an \
+             edit (specs/architecture.md), so a head that varies with the document goes \
+             stale in place",
+            &hostile_head[from..(at + 40).min(hostile_head.len())],
+            &plain_head[from..(at + 40).min(plain_head.len())],
+        );
+    }
+    assert_eq!(
+        hostile_head.len(),
+        plain_head.len(),
+        "the heads of two different documents agree up to the shorter one but differ in \
+         length, so one head carries document-dependent text at its end"
+    );
+}

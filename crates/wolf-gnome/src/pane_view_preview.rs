@@ -34,7 +34,7 @@ use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
 use crate::preview_coalescer::RenderDecision;
 use crate::preview_link::{self, PreviewLink};
-use crate::preview_ui::{self, DocumentUpdate, PreviewFilePress, PreviewLoad};
+use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
 
 use super::{launch_uri, px, PaneInner};
@@ -253,12 +253,16 @@ impl PaneInner {
     ///
     /// The signal handlers are connected HERE, on the one path that creates a view, so
     /// a view can never exist without them: `decide-policy` routes a clicked link
-    /// through [`Self::on_preview_link`], `load-changed` applies a waiting cross-file
+    /// through [`Self::on_preview_link`] and cancels every other navigation the pane did not
+    /// issue, as [`Self::admit_preview_navigation`] decides (`specs/preview-trust.md`),
+    /// `load-changed` applies a waiting cross-file
     /// fragment or saved scroll through [`Self::on_preview_load_finished`], and the
     /// view's own `webkit6::UserContentManager` runs [`preview_ui::SCROLL_REPORT_JS`]
     /// and hands each report to [`Self::on_scroll_report`], and a capture-phase primary
     /// `gtk::GestureClick` runs [`Self::on_pane_clicked`] on a press in the page (see the
-    /// module's "A press on the page"). Each captures a [`Weak`]
+    /// module's "A press on the page"). The view is built with
+    /// [`preview_ui::preview_settings`], so a document's own script never runs. Each captures a
+    /// [`Weak`]
     /// rather than the `Rc`, since the view outlives nothing but is owned by a
     /// `PaneWidgets` this `PaneInner` owns.
     ///
@@ -298,6 +302,7 @@ impl PaneInner {
             }
             let view = webkit6::WebView::builder()
                 .user_content_manager(&content)
+                .settings(&preview_ui::preview_settings())
                 .build();
             // No focus may enter the view, matching its host: a focusable widget under `pane_area` that a
             // rebuild destroys is the wedge `focus_inside_pane_area` guards against.
@@ -313,28 +318,41 @@ impl PaneInner {
                     }
                     let Some(nav) = decision.downcast_ref::<webkit6::NavigationPolicyDecision>()
                     else {
-                        return false;
+                        decision.ignore();
+                        return true;
                     };
                     let Some(action) = nav.navigation_action() else {
-                        return false;
+                        decision.ignore();
+                        return true;
                     };
-                    // `Other` is the initial `load_html`'s type, so filtering on `LinkClicked` lets every non-click
-                    // through untouched.
-                    if action.navigation_type() != webkit6::NavigationType::LinkClicked {
+                    let kind = action.navigation_type();
+                    let uri = action
+                        .request()
+                        .and_then(|r| r.uri())
+                        .map(|u| u.to_string())
+                        .unwrap_or_default();
+                    if kind == webkit6::NavigationType::LinkClicked && !uri.is_empty() {
+                        // Answer first, act second: `on_preview_link` can issue the blocking
+                        // `preview_file`, which would hold WebKit's signal emission open.
+                        decision.ignore();
+                        if let Some(inner) = weak.upgrade() {
+                            inner.on_preview_link(pane_id, &uri);
+                        }
+                        return true;
+                    }
+                    // Only the pane's own `load_html` goes through: `Other`, to the base it was
+                    // handed, once. See specs/preview-trust.md
+                    let admitted = weak.upgrade().is_some_and(|inner| {
+                        let is_other = kind == webkit6::NavigationType::Other;
+                        inner.admit_preview_navigation(pane_id, is_other, &uri)
+                    });
+                    if admitted {
+                        // `false` lets the default handler `use_()` the decision; `true` here
+                        // would leave the pane's own load unanswered and the preview blank.
                         return false;
                     }
-                    let uri = action.request().and_then(|r| r.uri());
-                    let Some(uri) = uri.filter(|u| !u.is_empty()) else {
-                        return false;
-                    };
-                    // Answer first, act second: `on_preview_link` can issue the blocking `preview_file`, which would
-                    // hold WebKit's signal emission open for a timeout budget.
+                    // `true` means this handler answered the decision.
                     decision.ignore();
-                    if let Some(inner) = weak.upgrade() {
-                        inner.on_preview_link(pane_id, &uri);
-                    }
-                    // `true` means this handler answered; `false` lets the default `use_()` an answered decision, and
-                    // an unconditional `true` leaves the initial load unanswered and the preview blank.
                     true
                 });
             }
@@ -379,11 +397,23 @@ impl PaneInner {
                 p.loaded.set(None);
                 p.head_len.set(0);
                 p.root_style.borrow_mut().clear();
+                *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
                 p.reported_scroll.set(None);
                 p.pending_scroll.set(None);
             }
         }
+    }
+
+    /// Whether a navigation of pane `pane_id`'s view to `uri` answers a load
+    /// [`Self::load_preview_document`] handed it, consuming that load; `is_other` is whether its
+    /// type is `Other`. `decide-policy` is emitted after `load_html` returns, so no `panes`
+    /// borrow is live here.
+    fn admit_preview_navigation(&self, pane_id: PaneId, is_other: bool, uri: &str) -> bool {
+        self.panes
+            .borrow()
+            .get(&pane_id)
+            .is_some_and(|p| p.app_loads.borrow_mut().admit(is_other, uri))
     }
 
     /// Carries out what a click on a link inside pane `pane_id`'s preview means,
@@ -691,8 +721,9 @@ impl PaneInner {
     /// evidence.
     ///
     /// **By that method the signal fired in none of the eleven.** Every run reached
-    /// `LoadEvent::Finished` with the preview still bound and the app alive; the
-    /// out-of-base image rendered, and the stylesheet and script both applied. That
+    /// `LoadEvent::Finished` with the preview still bound and the app alive, and the
+    /// out-of-base image rendered. That run had no content security policy: the one every
+    /// render carries refuses the stylesheet and the script. That
     /// worker's container cannot run bubblewrap, so WebKit runs the web process
     /// unsandboxed there and says so on stderr (`Bubblewrap does not work inside of
     /// this container, sandboxing will be disabled.`), and the reading says nothing
@@ -705,14 +736,11 @@ impl PaneInner {
     /// No smoke takes this reading, so it speaks for the WebKitGTK the method last ran
     /// against, and only running the method again re-checks it.
     ///
-    /// ## The one behavioural asymmetry between the two paths
+    /// ## Neither path runs the document's script
     ///
-    /// A `<script>` element created by `DOMParser` is flagged "already started" and
-    /// does NOT run when it is adopted into the live document, whereas `load_html`
-    /// runs it. pulldown-cmark passes raw HTML straight through, so a Markdown source
-    /// containing a literal `<script>` behaves differently on the two paths. The
-    /// in-place behaviour is the safer of the two, and making them uniform is not
-    /// worth trading the measurement above for.
+    /// Page script is off in the view and refused by the document's policy
+    /// (`specs/preview-trust.md`), and a `<script>` adopted by the body swap would not run
+    /// regardless, being flagged "already started" by `DOMParser`.
     fn load_preview_document(
         &self,
         pane_id: PaneId,
@@ -771,9 +799,14 @@ impl PaneInner {
             }
         }
 
+        let base = preview_link::file_uri_for(source_path);
+        // Recorded before the load, so the `decide-policy` it raises finds it pending.
+        if let Some(p) = self.panes.borrow().get(&pane_id) {
+            p.app_loads.borrow_mut().issue(base.as_deref());
+        }
         view.load_html(
             &preview_width::styled_document(html, &root_style),
-            preview_link::file_uri_for(source_path).as_deref(),
+            base.as_deref(),
         );
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.head_len.set(head.unwrap_or(0));

@@ -6,6 +6,28 @@ import WolfFFI
 import WolfKeyMap
 
 extension PaneContainerView {
+  /// The private content world every preview user script, script message handler and script
+  /// evaluation runs in, which a previewed document's own script cannot reach.
+  static let previewWorld = WKContentWorld.world(name: PreviewSeam.contentWorldName)
+
+  /// Evaluates the app's own `js` in `web`'s main frame, in `previewWorld`.
+  private func evaluatePreviewJS(_ js: String, in web: WKWebView?) {
+    web?.evaluateJavaScript(js, in: nil, in: Self.previewWorld, completionHandler: nil)
+  }
+
+  /// Loads core's `html` into preview window `win`'s `web`, recording the load first so that
+  /// `admitPreviewNavigation` lets WebKit's navigation for it through, once.
+  func loadPreviewDocument(_ html: String, into web: WKWebView, win: Int64, baseURL: URL?) {
+    previewAppLoads[win, default: PreviewSeam.AppLoads()].issue(baseURL: baseURL)
+    web.loadHTMLString(html, baseURL: baseURL)
+  }
+
+  /// Whether a main-frame navigation of preview window `win` to `url` answers a load
+  /// `loadPreviewDocument` issued, consuming it; `isOther` is whether its type is `.other`.
+  func admitPreviewNavigation(win: Int64, url: URL?, isOther: Bool) -> Bool {
+    previewAppLoads[win]?.admit(url: url, isOther: isOther) ?? false
+  }
+
   /// The root style preview window `win`'s page carries or has last been sent, or `nil` when
   /// it has none: `PreviewWidthSeam.rootStyle` for the pane's placement and source width.
   func previewRootStyle(forWin win: Int64) -> String? {
@@ -151,7 +173,7 @@ extension PaneContainerView {
         padding: EditorInset.padding, placement: placement)
       if previewRootStyles[win] != style {
         previewRootStyles[win] = style
-        web.evaluateJavaScript(PreviewWidthSeam.applyRootStyleJS(style), completionHandler: nil)
+        evaluatePreviewJS(PreviewWidthSeam.applyRootStyleJS(style), in: web)
       }
     }
 
@@ -280,9 +302,9 @@ extension PaneContainerView {
             PreviewScrollSeam.inPlaceUpdateArgumentNames.col: Int(cursor.col),
           ],
           in: nil,
-          // Must be `.page`, where `addUserScript` put `__wolfUpdate`. Another world returns
-          // the 0 sentinel every call and silently pins every window on full reloads.
-          in: .page,
+          // Must be `previewWorld`, where `addUserScript` put `__wolfUpdate`. Another world
+          // returns the 0 sentinel every call and silently pins every window on full reloads.
+          in: Self.previewWorld,
           completionHandler: { [weak self] result in
             guard let self else { return }
             switch result {
@@ -336,9 +358,9 @@ extension PaneContainerView {
       let htmlStart = FrameMetrics.begin()
       // The style rides the `<html>` tag, so the load never paints uncapped; the descriptors above
       // read the raw `html`, so head lengths compare raw to raw.
-      web.loadHTMLString(
+      loadPreviewDocument(
         PreviewWidthSeam.styledDocument(html, rootStyle: previewRootStyles[win] ?? ""),
-        baseURL: base)
+        into: web, win: win, baseURL: base)
       FrameMetrics.end(.previewLoadHTML, htmlStart)
     }
   }
@@ -351,37 +373,42 @@ extension PaneContainerView {
     // Install the click-to-focus script and handler before the web view exists: the web view
     // swallows mouse events. The controller retains the proxy, so the proxy holds `self` weakly.
     let config = WKWebViewConfiguration()
+    // A previewed document's own script never runs; the app's runs in `previewWorld`.
+    // See specs/preview-trust.md
+    config.defaultWebpagePreferences.allowsContentJavaScript = false
     let proxy = PreviewClickFocusHandler(win: win, container: self)
     previewFocusHandlers[win] = proxy
-    config.userContentController.add(proxy, name: PreviewSeam.clickFocusHandlerName)
+    config.userContentController.add(
+      proxy, contentWorld: Self.previewWorld, name: PreviewSeam.clickFocusHandlerName)
     config.userContentController.addUserScript(
       WKUserScript(
         source: PreviewSeam.clickFocusJS(),
         injectionTime: .atDocumentStart,
-        forMainFrameOnly: true))
+        forMainFrameOnly: true, in: Self.previewWorld))
 
     // The scroll-state channel, on the same content controller under its own name; its cache is
     // the race-free source for the pre-reload capture. `removePreviewWebView` removes all three.
     let scrollProxy = PreviewScrollStateHandler(win: win, container: self)
     previewScrollHandlers[win] = scrollProxy
-    config.userContentController.add(scrollProxy, name: PreviewScrollSeam.stateHandlerName)
+    config.userContentController.add(
+      scrollProxy, contentWorld: Self.previewWorld, name: PreviewScrollSeam.stateHandlerName)
     config.userContentController.addUserScript(
       WKUserScript(
         source: PreviewScrollSeam.stateScriptJS(),
         injectionTime: .atDocumentStart,
-        forMainFrameOnly: true))
+        forMainFrameOnly: true, in: Self.previewWorld))
 
     // The selection channel, the third on this controller under its own name. A push, because
     // `validateMenuItem` is synchronous and cannot await `evaluateJavaScript`.
     let selectionProxy = PreviewSelectionHandler(win: win, container: self)
     previewSelectionHandlers[win] = selectionProxy
     config.userContentController.add(
-      selectionProxy, name: PreviewCopySeam.selectionHandlerName)
+      selectionProxy, contentWorld: Self.previewWorld, name: PreviewCopySeam.selectionHandlerName)
     config.userContentController.addUserScript(
       WKUserScript(
         source: PreviewCopySeam.selectionScriptJS(),
         injectionTime: .atDocumentStart,
-        forMainFrameOnly: true))
+        forMainFrameOnly: true, in: Self.previewWorld))
 
     let web = WKWebView(frame: .zero, configuration: config)
     previewWebViews[win] = web
@@ -458,26 +485,16 @@ extension PaneContainerView {
         previewLoadedWins.contains(win)
       else { continue }
       lastPreviewCursors[win] = cursor
-      web.evaluateJavaScript(
-        PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), completionHandler: nil)
+      evaluatePreviewJS(PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), in: web)
     }
   }
 
   /// Tears down the hosted web view + last-load entry for window
   /// `win` (it is no longer a preview, or its pane closed).
   func removePreviewWebView(_ win: Int64) {
-    // Remove each handler on the still-live controller before dropping the web view, so the
-    // controller releases its strong ref to the proxy.
-    previewWebViews[win]?.configuration.userContentController
-      .removeScriptMessageHandler(forName: PreviewSeam.clickFocusHandlerName)
-    // The SECOND handler on that same controller. Missing this removal would leak
-    // the scroll proxy (the controller retains its handlers strongly).
-    previewWebViews[win]?.configuration.userContentController
-      .removeScriptMessageHandler(forName: PreviewScrollSeam.stateHandlerName)
-    // And the THIRD, for the same reason: the controller retains the selection proxy
-    // strongly too.
-    previewWebViews[win]?.configuration.userContentController
-      .removeScriptMessageHandler(forName: PreviewCopySeam.selectionHandlerName)
+    // Remove every handler on the still-live controller before dropping the web view, so it
+    // releases its strong refs to the proxies. A per-name removal clears only the page world.
+    previewWebViews[win]?.configuration.userContentController.removeAllScriptMessageHandlers()
     previewWebViews[win]?.removeFromSuperview()
     previewWebViews[win] = nil
     lastPreviewLoads[win] = nil
@@ -497,6 +514,7 @@ extension PaneContainerView {
     // Leftover in-place bookkeeping would pin a recreated window on the full path, judge it against
     // a document it never committed, or arm a reload for a window that no longer exists.
     previewLoadsInFlight[win] = nil
+    previewAppLoads[win] = nil
     pendingPreviewDocuments[win] = nil
     previewLiveDocuments[win] = nil
     previewForcedReloads.remove(win)
@@ -538,8 +556,8 @@ extension PaneContainerView {
   /// same-file `[x](#anchor)` case, and the post-load scroll of a cross-file
   /// `other.md#anchor`). Runs the pure `PreviewLinkSeam.scrollIntoViewJS`.
   func scrollPreview(win: Int64, toFragment fragment: String) {
-    previewWebViews[win]?.evaluateJavaScript(
-      PreviewLinkSeam.scrollIntoViewJS(fragmentId: fragment), completionHandler: nil)
+    evaluatePreviewJS(
+      PreviewLinkSeam.scrollIntoViewJS(fragmentId: fragment), in: previewWebViews[win])
   }
 
   /// Repoints the preview `win` at the linked file `path` (a clicked `file://`
@@ -598,15 +616,14 @@ extension PaneContainerView {
     // Also before the branches: a style changed while this load was in flight is not in its
     // `<html>` tag, and it must land before any restore measures the page.
     if let style = previewRootStyles[win] {
-      previewWebViews[win]?.evaluateJavaScript(
-        PreviewWidthSeam.applyRootStyleJS(style), completionHandler: nil)
+      evaluatePreviewJS(PreviewWidthSeam.applyRootStyleJS(style), in: previewWebViews[win])
     }
 
     if let fragment = pendingPreviewFragments.removeValue(forKey: win) {
       pendingPreviewRestores[win] = nil
       pendingSavedScrolls[win] = nil
-      previewWebViews[win]?.evaluateJavaScript(
-        PreviewLinkSeam.scrollIntoViewJS(fragmentId: fragment), completionHandler: nil)
+      evaluatePreviewJS(
+        PreviewLinkSeam.scrollIntoViewJS(fragmentId: fragment), in: previewWebViews[win])
       return
     }
 
@@ -614,8 +631,7 @@ extension PaneContainerView {
     // recorded so the follow coalescer does not re-follow over it.
     if let fraction = pendingSavedScrolls.removeValue(forKey: win) {
       pendingPreviewRestores[win] = nil
-      previewWebViews[win]?.evaluateJavaScript(
-        PreviewScrollSeam.scrollFractionJS(fraction), completionHandler: nil)
+      evaluatePreviewJS(PreviewScrollSeam.scrollFractionJS(fraction), in: previewWebViews[win])
       for preview in handle.previews() where preview.win() == win {
         let cursor = PreviewScrollSeam.CursorPos(
           line: preview.source_cursor_line(), col: preview.source_cursor_col())
@@ -626,8 +642,7 @@ extension PaneContainerView {
     }
 
     if let restore = pendingPreviewRestores.removeValue(forKey: win) {
-      previewWebViews[win]?.evaluateJavaScript(
-        PreviewScrollSeam.restoreJS(restore), completionHandler: nil)
+      evaluatePreviewJS(PreviewScrollSeam.restoreJS(restore), in: previewWebViews[win])
       lastPreviewCursors[win] = restore.cursor
       return
     }
@@ -638,8 +653,8 @@ extension PaneContainerView {
         line: preview.source_cursor_line(), col: preview.source_cursor_col())
       guard cursor.isKnown else { break }
       lastPreviewCursors[win] = cursor
-      previewWebViews[win]?.evaluateJavaScript(
-        PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), completionHandler: nil)
+      evaluatePreviewJS(
+        PreviewScrollSeam.followJS(line: cursor.line, col: cursor.col), in: previewWebViews[win])
       break
     }
   }

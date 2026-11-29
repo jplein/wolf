@@ -1,11 +1,11 @@
-// The `WKNavigationDelegate` glue that routes a clicked preview link.
+// The `WKNavigationDelegate` glue that routes a clicked preview link and cancels foreign loads.
 
 import AppKit
 import WebKit
 import WolfKeyMap
 
 /// Routes a preview web view's clicked links through `PreviewLinkSeam` back into
-/// its `PaneContainerView`.
+/// its `PaneContainerView`, and cancels every other navigation the container did not issue.
 final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   /// The preview WINDOW handle this delegate serves (identifies the pane in the
   /// container's per-window maps).
@@ -19,10 +19,12 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
     super.init()
   }
 
-  /// WebKit's navigation-policy gate. Only USER-CLICKED links (`.linkActivated`)
-  /// are intercepted; the initial `loadHTMLString` and any programmatic
-  /// `evaluateJavaScript` scrolls pass through with `.allow`. A clicked link is
-  /// classified and `.cancel`led — the web view never navigates itself.
+  /// WebKit's navigation-policy gate. A USER-CLICKED link (`.linkActivated`) is
+  /// classified through `PreviewLinkSeam`, `.cancel`led, and followed out of band. Every
+  /// other navigation is `.cancel`led unless it answers a load the container issued through
+  /// `loadPreviewDocument`, as `admitPreviewNavigation` decides, so a meta refresh, a
+  /// scripted location change or a form cannot replace the document (specs/preview-trust.md).
+  /// Every decision is answered synchronously.
   func webView(
     _ webView: WKWebView,
     decidePolicyFor navigationAction: WKNavigationAction,
@@ -31,7 +33,11 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
     guard navigationAction.navigationType == .linkActivated,
       let url = navigationAction.request.url
     else {
-      decisionHandler(.allow)
+      let admitted =
+        container?.admitPreviewNavigation(
+          win: win, url: navigationAction.request.url,
+          isOther: navigationAction.navigationType == .other) ?? false
+      decisionHandler(admitted ? .allow : .cancel)
       return
     }
 

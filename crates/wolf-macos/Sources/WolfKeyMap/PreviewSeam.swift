@@ -1,4 +1,4 @@
-// Pure Markdown-preview reload arithmetic and the click-to-focus script.
+// Pure Markdown-preview reload arithmetic, navigation admission and the click-to-focus script.
 
 import Foundation
 
@@ -69,5 +69,37 @@ public enum PreviewSeam {
       }, true);
     })();
     """
+  }
+
+  /// The name of the private `WKContentWorld` the app's preview scripts and script message
+  /// handlers live in, out of reach of any script a previewed document carries. See
+  /// `specs/preview-trust.md`.
+  public static let contentWorldName = "wolf-preview"
+
+  /// The loads a container issued into one preview web view that WebKit has not yet asked
+  /// about, by URL. A preview web view admits a navigation only when it answers one of them,
+  /// so a meta refresh, a scripted location change or a form cannot replace the document.
+  public struct AppLoads: Equatable {
+    private var pending: [String] = []
+
+    public init() {}
+
+    /// Records a load issued with `baseURL`. A nil base is recorded as `about:blank`, the URL
+    /// WebKit reports for a document loaded with none: measured on WebKitGTK, unmeasured on
+    /// macOS.
+    public mutating func issue(baseURL: URL?) {
+      pending.append(baseURL?.absoluteString ?? "about:blank")
+    }
+
+    /// Whether a navigation to `url` answers a pending load: an `.other` navigation
+    /// (`isOther`) to a pending base is admitted once, and that load is no longer pending.
+    /// Anything else is refused and leaves every load pending.
+    public mutating func admit(url: URL?, isOther: Bool) -> Bool {
+      guard isOther, let url, let at = pending.firstIndex(of: url.absoluteString) else {
+        return false
+      }
+      pending.remove(at: at)
+      return true
+    }
   }
 }

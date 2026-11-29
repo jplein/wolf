@@ -11,7 +11,15 @@
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `may_render`, `preview_file_press`,
 //! `browser_press`, `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
-//! `scroll_to_fraction_js`, `browser_url` and `PreviewLoad`.
+//! `scroll_to_fraction_js`, `browser_url`, `PreviewLoad` and `AppLoads`.
+//!
+//! ## What a previewed document may do
+//!
+//! A previewed document is untrusted, and `specs/preview-trust.md` is the contract.
+//! [`preview_settings`] builds the settings every preview view is created with, page script
+//! markup off; it is the one object this module builds, and it needs no display. [`AppLoads`]
+//! is the rule [`crate::pane_view`]'s `decide-policy` handler applies: a navigation goes
+//! through only when it answers a load the pane issued.
 //!
 //! ## Placement is not this seam's decision
 //!
@@ -497,6 +505,54 @@ pub fn preview_status(source_path: &str, display_path: &str) -> PaneStatus {
         // the saved state records no working directory to resolve a relativized one against.
         abs_path: source_path.to_string(),
     }
+}
+
+/// The URI WebKit reports for a document loaded with no base URI, measured on WebKitGTK: the
+/// base [`AppLoads::issue`] records for an unsaved buffer's load.
+pub const BLANK_BASE_URI: &str = "about:blank";
+
+/// The loads a preview view was handed that WebKit has not yet asked about, by base URI.
+///
+/// A navigation is admitted only when it answers one of them: its type is `Other`, which is what
+/// the pane's own `load_html` asks as, and its URI is that load's base, once. A meta refresh to
+/// another URI, or one to the document itself, which asks as `Reload`, matches nothing.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct AppLoads {
+    pending: Vec<String>,
+}
+
+impl AppLoads {
+    /// Records a load handed to the view with `base_uri`, [`BLANK_BASE_URI`] when it has none.
+    pub fn issue(&mut self, base_uri: Option<&str>) {
+        self.pending
+            .push(base_uri.unwrap_or(BLANK_BASE_URI).to_owned());
+    }
+
+    /// Whether a navigation to `uri` answers a pending load, `is_other` being whether its type is
+    /// `Other`. An admitted load is no longer pending; a refusal leaves every load pending.
+    pub fn admit(&mut self, is_other: bool, uri: &str) -> bool {
+        if !is_other {
+            return false;
+        }
+        let Some(at) = self.pending.iter().position(|pending| pending == uri) else {
+            return false;
+        };
+        self.pending.remove(at);
+        true
+    }
+}
+
+/// The settings every preview view is created with: page script markup off, so a document's
+/// script elements and handler attributes never run, while the scripts the app injects and
+/// evaluates keep running.
+///
+/// Built through `glib::Object::builder` rather than a gtk-rs constructor, so it needs no
+/// initialised GTK and no display.
+#[must_use]
+pub fn preview_settings() -> webkit6::Settings {
+    gtk::glib::Object::builder::<webkit6::Settings>()
+        .property("enable-javascript-markup", false)
+        .build()
 }
 
 #[cfg(test)]

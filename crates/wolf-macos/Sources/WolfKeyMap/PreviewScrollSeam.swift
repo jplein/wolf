@@ -593,15 +593,9 @@ public enum PreviewScrollSeam {
   /// interleave and no frame at scrollY 0 can ever be painted. That is a structural
   /// guarantee, not a race won on average.
   ///
-  /// ONE DELIBERATE ASYMMETRY BETWEEN THE TWO PATHS: `<script>` elements in the body
-  /// do NOT execute on the in-place path. A `DOMParser`-created script element is
-  /// flagged "already started" by the HTML spec and does not run when it is adopted
-  /// into another document, whereas `loadHTMLString` runs it. The wrapper emits no
-  /// scripts of its own, but pulldown-cmark passes raw HTML through, so a source file
-  /// containing a literal `<script>` can reach the body — and it will run on a full
-  /// load and not on a body swap. Nothing in the rendered document relies on script
-  /// execution and the in-place behavior is the SAFER of the two, so this is recorded
-  /// rather than fixed: it is a known asymmetry, not a bug to be diagnosed later.
+  /// Neither path runs a `<script>` the document carries: page script is off in the preview
+  /// web view (specs/preview-trust.md), and a `DOMParser`-created script adopted by the
+  /// in-place swap is flagged "already started" by the HTML spec and would not run regardless.
   ///
   /// `__wolfUpdate` deliberately does NOT touch `__wolfUserScrolled`. `__wolfRestore`
   /// clears it only to re-open the gate on ``restoreJS(_:)``'s rAF /

@@ -580,3 +580,235 @@ fn non_markdown_buffer_returns_empty_url() {
     drop(dir);
     core.shutdown().expect("shutdown should be Ok");
 }
+
+/// The text of `html` through its first `</head>`, inclusive.
+fn page_head(html: &str) -> &str {
+    let end = html
+        .find("</head>")
+        .unwrap_or_else(|| panic!("the served page has no `</head>`: {html}"));
+    &html[..end + "</head>".len()]
+}
+
+/// The sources of the `script-src` directive in `head`'s content security policy meta.
+fn served_script_sources(head: &str) -> Vec<String> {
+    const OPEN: &str = "<meta http-equiv=\"Content-Security-Policy\" content=\"";
+    let start = head.find(OPEN).unwrap_or_else(|| {
+        panic!("the served head carries no content security policy meta: {head}")
+    }) + OPEN.len();
+    let value = &head[start..start + head[start..].find('"').expect("unclosed policy content")];
+    value
+        .split(';')
+        .map(|directive| directive.split_whitespace().collect::<Vec<_>>())
+        .find(|words| words.first() == Some(&"script-src"))
+        .unwrap_or_else(|| panic!("the served policy has no `script-src`: {value:?}"))[1..]
+        .iter()
+        .map(|source| (*source).to_owned())
+        .collect()
+}
+
+/// The SHA-256 round constants, FIPS 180-4 section 4.2.2.
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+/// SHA-256 of `data`, written out here because no hash crate is a test dependency.
+fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut message = data.to_vec();
+    message.push(0x80);
+    while message.len() % 64 != 56 {
+        message.push(0);
+    }
+    message.extend_from_slice(&((data.len() as u64) * 8).to_be_bytes());
+
+    for start in (0..message.len()).step_by(64) {
+        let block = &message[start..start + 64];
+        let mut w = [0u32; 64];
+        for (i, word) in w.iter_mut().take(16).enumerate() {
+            let at = 4 * i;
+            *word = u32::from_be_bytes([block[at], block[at + 1], block[at + 2], block[at + 3]]);
+        }
+        for i in 16..64 {
+            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for i in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let choice = (e & f) ^ (!e & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(choice)
+                .wrapping_add(SHA256_K[i])
+                .wrapping_add(w[i]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let majority = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(majority);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (state, add) in h.iter_mut().zip([a, b, c, d, e, f, g, hh]) {
+            *state = state.wrapping_add(add);
+        }
+    }
+
+    let mut digest = [0u8; 32];
+    for (i, word) in h.iter().enumerate() {
+        digest[4 * i..4 * i + 4].copy_from_slice(&word.to_be_bytes());
+    }
+    digest
+}
+
+/// Standard, padded base64 of `data`, the encoding a `'sha256-…'` source uses.
+fn base64_standard(data: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in data.chunks(3) {
+        let bytes = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = u32::from_be_bytes([0, bytes[0], bytes[1], bytes[2]]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(ALPHABET[((n >> (18 - 6 * i)) & 0x3f) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// The hash helpers agree with SHA-256's published digests, so a hash the browser
+/// test computes from a served script can be trusted.
+#[test]
+fn sha256_helper_matches_known_digests() {
+    for (input, expected) in [
+        ("", "47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="),
+        ("abc", "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="),
+        (
+            "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+            "JI1qYdIGOLjlwCaTDD5gOaM85Flk/yFn9uzt1BnbBsE=",
+        ),
+    ] {
+        assert_eq!(
+            base64_standard(&sha256(input.as_bytes())),
+            expected,
+            "the test-local SHA-256 or base64 of {input:?} disagrees with its published \
+             digest, so the reload script's hash check below cannot be trusted either way"
+        );
+    }
+}
+
+/// Every page the server renders carries the in-app head, policy included, and the
+/// pinned page's one script is the one that policy admits by hash.
+#[test]
+fn browser_pages_carry_the_policy_head_and_admit_their_reload_script() {
+    let (core, waiter, dir) = start_core_in_dir(DOC);
+    wait_for_markdown_active(&core, &waiter);
+    std::fs::write(dir.path().join("build.md"), BUILD_DOC).expect("failed to write build.md");
+
+    let url = core.open_in_browser();
+    assert!(
+        url.starts_with(URL_PREFIX),
+        "open_in_browser() must return a loopback url; got {url:?}"
+    );
+    let port = port_from_url(&url);
+    let path = path_from_url(&url);
+
+    let expected = wolf_core::markdown::render_html(
+        "",
+        wolf_core::PreviewTheme::Default,
+        wolf_core::WidthMode::Capped,
+    );
+    let expected_head = page_head(&expected);
+
+    // A tick read on each side of the page, so the page's tick is the one /tick reports.
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let (tick, pinned) = loop {
+        let before = fetch_tick(port);
+        let (status, body) = http_get(port, &path);
+        assert_eq!(
+            status, HTTP_OK,
+            "GET {path} must return 200; body: {body:?}"
+        );
+        if fetch_tick(port) == before {
+            break (before, body);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "GET /tick never held still across a page fetch with nothing editing the buffer"
+        );
+    };
+
+    assert!(
+        page_head(&pinned) == expected_head,
+        "the pinned page's head must equal the head `render_html` emits, policy included. \
+         A difference means the server served another head, or injected something into \
+         it, such as its reload script ahead of the policy. Served head: {:?}",
+        page_head(&pinned)
+    );
+
+    let (status, sibling) = http_get(port, "/build.md");
+    assert_eq!(
+        status, HTTP_OK,
+        "GET /build.md must return 200; body: {sibling:?}"
+    );
+    assert!(
+        page_head(&sibling) == expected_head,
+        "a linked sibling's head must equal the in-app head too. A difference means a \
+         static page is rendered with another width mode or theme, or without the policy. \
+         Served head: {:?}",
+        page_head(&sibling)
+    );
+
+    let open = format!("<script data-wolf-tick=\"{tick}\">");
+    assert_eq!(
+        pinned.matches("<script").count(),
+        1,
+        "the pinned page must carry exactly one script, the reload script: none means live \
+         reload is gone, more means the server or the document added one: {pinned:?}"
+    );
+    let start = pinned.find(&open).unwrap_or_else(|| {
+        panic!(
+            "the pinned page's one script must open `{open}`, its tick in the attribute and \
+             equal to GET /tick. A tick written into the script text instead changes the \
+             text, and so its hash, on every edit: {pinned:?}"
+        )
+    }) + open.len();
+    let text = &pinned[start..start + pinned[start..].find("</script>").expect("unclosed script")];
+    let computed = format!("'sha256-{}'", base64_standard(&sha256(text.as_bytes())));
+    let served = served_script_sources(page_head(&pinned));
+    assert_eq!(
+        served,
+        vec![computed.clone()],
+        "the policy's `script-src` must be exactly the hash of the reload script, \
+         {computed}. A different hash means the script text and `PREVIEW_CSP` disagree, so \
+         the browser refuses the reload script and the tab never reloads; another source \
+         alongside it admits what a document embeds. Script text: {text:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}

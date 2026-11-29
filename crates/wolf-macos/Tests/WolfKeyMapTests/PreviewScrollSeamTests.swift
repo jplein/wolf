@@ -1884,7 +1884,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// parenthesized wrapper — is therefore rejected at CALL time, not at Swift compile
   /// time.
   ///
-  /// This is the same silent-degradation class as the `.page` content world,
+  /// This is the same silent-degradation class as a wrong content world,
   /// and the reason it needs its own test is that NOTHING else here would catch it:
   /// `testInPlaceUpdateJSUsesExactlyTheDeclaredArgumentNames` would happily pass a body
   /// wrapped in `function (h, l, c) { … }`, because the wrapper's own parameters are

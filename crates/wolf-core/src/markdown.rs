@@ -205,9 +205,9 @@
 //!    That body-only swap is sound ONLY because the in-app preview's `<head>` is
 //!    INVARIANT: [`crate::nvim::NvimProcess::render_preview`] pins
 //!    [`PreviewTheme::Default`] + [`WidthMode::Full`], and everything
-//!    [`render_html`] puts in the head is a compile-time constant — the CSS, the
-//!    two inlined faces, and the HTML comment carrying
-//!    [`crate::licenses::FONT_LICENSE_NOTICES`] — so the head is
+//!    [`render_html`] puts in the head is a compile-time constant — the
+//!    [`PREVIEW_CSP`] policy, the CSS, the two inlined faces, and the HTML comment
+//!    carrying [`crate::licenses::FONT_LICENSE_NOTICES`] — so the head is
 //!    byte-identical on every render, INCLUDING across a dark/light flip (that flip
 //!    is a `prefers-color-scheme` media query inside the constant CSS; only the
 //!    body's inline `style="color:#…"` highlight spans change). It also matters
@@ -321,6 +321,18 @@ const MATH_FONT_FACE: &str = concat!(
 /// plain elements, and a final `Latin Modern Math` font pin appended). Embedded
 /// AFTER [`BASE_CSS`] in the rendered document. See `markdown/math.css`.
 const MATH_CSS: &str = include_str!("markdown/math.css");
+
+/// The content security policy every document [`render_html`] emits carries, first in its head
+/// after the charset: no page script, frame, plugin, form action or `<base>`, inline style and
+/// `data:` fonts only. See `specs/preview-trust.md`.
+///
+/// The one `script-src` hash is that of [`crate::browser_preview`]'s reload script, so editing
+/// that script's text means re-hashing it here.
+pub const PREVIEW_CSP: &str = concat!(
+    "script-src 'sha256-weVv9HiATIMa4gaTWlBs8uPY5Eu+sHgN3xzG2/drcj4='; ",
+    "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; ",
+    "style-src 'unsafe-inline'; font-src data:"
+);
 
 /// The available preview HTML/CSS themes.
 ///
@@ -517,7 +529,7 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
 /// forward-compatible per-line / per-100-column position markers embedded.
 ///
 /// The rendered Markdown body is wrapped as
-/// `<!doctype html><html><head><meta charset="utf-8"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}{width_css}</style></head><body class="wolf-markdown">{body}</body></html>`
+/// `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}{width_css}</style></head><body class="wolf-markdown">{body}</body></html>`
 /// so the front-end web view can load the string directly. The comment carries
 /// [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the bundled fonts'
 /// attribution reaches a reader of the preview. See the module docs for the marker
@@ -587,6 +599,7 @@ pub fn render_html_with_highlights(
     // The leading `\n` stops a notice starting with `>` or `->` from closing the `<!--` at once.
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_CSP}\">\
          <!--\n{licenses}\n-->\
          <style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}{width_css}</style>\
          </head><body class=\"wolf-markdown\">{body}</body></html>",

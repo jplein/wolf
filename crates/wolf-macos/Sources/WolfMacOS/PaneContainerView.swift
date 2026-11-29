@@ -275,6 +275,9 @@ final class PaneContainerView: NSView {
   /// through `PreviewScrollSeam.loadCommitOutcome`. Reaching zero drops the entry
   /// entirely, so an absent key and a zero count are the same thing.
   var previewLoadsInFlight: [Int64: Int] = [:]
+  /// The loads issued into each preview web view that WebKit has not yet asked about, recorded
+  /// by `loadPreviewDocument` and consumed by `admitPreviewNavigation`.
+  var previewAppLoads: [Int64: PreviewSeam.AppLoads] = [:]
   /// What the MOST RECENTLY issued `loadHTMLString` for each preview window will
   /// commit. Absent when the HTML could not be split — an unsplittable document must
   /// never become a live one.
