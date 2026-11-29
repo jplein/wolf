@@ -374,6 +374,18 @@ Real Neovim and the vendored nvim-treesitter and parsers trees, staged as `data`
 
 **Gotchas** — `get_install_dir('parser')` mkdirs its target and appends to the runtimepath itself, so the on-disk and runtimepath assertions run before that probe.
 
+#### `path_commands.rs`
+
+Real Neovim.
+
+**Covers**
+
+- Every Ex command core or `init.lua` runs on a path reaching exactly the named path and running nothing, for names holding a backtick pair, a newline, a relative leading `+`, `$`, a space, `%`, `#`, `|` and `!`.
+- The callers: core's `Open`, `OpenAt`, `SaveAs` and `Chdir`; `wolf_create_tabpage`; `wolf_rebuild_layout`; the stale-bufnr `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`; and `wolf_open_split_left`.
+- A failed `Chdir` showing its `E344` as a toast, and `create_tabpage` into a missing directory keeping the tab.
+
+**Gotchas** — The names are payloads: a form that builds Ex text from the name runs `./x.md`, an executable in the core's working directory that creates a marker file. The backtick case comes first, so a form whose escape misses backticks fails the marker check.
+
 #### `prompt_input.rs`
 
 Real Neovim.

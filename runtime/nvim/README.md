@@ -94,7 +94,7 @@ Core wholesale-replaces `Snapshot.tab_cwds`, since `TabClosed` cannot name the c
 
 Backs the crash-restart file restore. Notifies **`wolf_open_files`** with a list of `{ tabpage_handle, active_path, files }` triples, one per tabpage, on `BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`/`TabEnter`/`TabNewEntered`/`TabClosed`. Core wholesale-replaces `Snapshot.open_files`, which the front-end reads before a restart and replays after.
 
-`files` is the whole instance's file-backed buflisted buffer set, with preview scratch, unnamed buffers and every buffer with a `buftype` excluded. `active_path` is the tabpage's active window's buffer name, empty for an unnamed buffer, a preview scratch or a buffer with a `buftype`. The `buftype` filter keeps a scripted Neovim terminal's `term://` name out of the mirror, since replaying it after a crash would spawn a shell. See Limitations for what the global file set costs.
+`files` is the whole instance's file-backed buflisted buffer set, with preview scratch, unnamed buffers and every buffer with a `buftype` excluded. `active_path` is the tabpage's active window's buffer name, empty for an unnamed buffer, a preview scratch or a buffer with a `buftype`. The `buftype` filter keeps a scripted Neovim terminal's `term://` name out of the mirror, since replaying it after a crash would open an empty buffer named after the terminal in its place. See Limitations for what the global file set costs.
 
 #### `wolf_setup_fs_events(chan)`
 
@@ -144,9 +144,19 @@ Highlights the Markdown preview's fenced and indented code blocks. Takes one arr
 
 It is defined at module level, outside the conditional treesitter block, so it runs on every platform and gates per language: a fence in a language the pinned Neovim ships highlights with nothing vendored.
 
+#### `wolf_path_cmd(cmd, path, bang, mods)`
+
+Runs Ex command `cmd` on the file or directory `path` through `nvim_cmd`, with `!` when `bang` is `true` and `mods` as its modifier table, such as `{ split = "topleft" }`. Returns whether the command succeeded. A failure echoes its `E<n>:` text into the message history, which shows as a toast, as the [`:bd` interception](#decisions) does. Core's `Open`, `OpenAt`, `SaveAs` and `Chdir` call it, and so does every helper here that runs an Ex command on a path.
+
+**Decisions**
+
+- The path is an argument, with `magic = { file = false, bar = false }`, never Ex text built from it: no escaped string is safe. `vim.cmd` reads its string as lines, so a newline opens another file even through `vim.fn.fnameescape`, and an escape that misses a backtick or `$` lets a name run a shell command or open another file.
+- A relative path is given a `./` prefix, because `nvim_cmd` still parses a leading `+` as `+cmd` and `++` as `++opt`, and `:tcd` reads `-` and `~` as the previous and the home directory.
+- It never raises, so a caller carries on past a failure: `wolf_rebuild_layout` keeps a leaf whose `:edit` fails in its inherited buffer and still returns its handle.
+
 #### `wolf_create_tabpage(cwd)`
 
-Runs `tabnew`, roots the new tabpage at `cwd` via `:tcd` when `cwd` is non-empty, and returns the tabpage's stable handle. An empty or nil `cwd` leaves the tab at the global working directory, which is the empty-state view.
+Runs `tabnew`, which starts the new tab in the directory of the tab current at the time, then roots it at `cwd` with `:tcd` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods) when `cwd` is non-empty, and returns the tabpage's stable handle. An empty or nil `cwd`, or one `:tcd` cannot enter, keeps the directory `tabnew` gave. A failed `:tcd` shows its error as a toast, and the handle is still returned.
 
 #### `wolf_rebuild_layout(spec_json)`
 
@@ -284,7 +294,7 @@ A target `wolf_preview_in_other` would use has the source bound into it, as `wol
 
 #### `wolf_open_split_left(path)`
 
-Opens `path` with `topleft vsplit`, a new window left of the whole tab, and returns that window, which is current. It emits no `wolf_layout` split, because a front-end applies a split intent to the pane it came from, never to the whole tab; the caller binds the window it is handed. A missing `path` opens as a new buffer for it.
+Opens `path` with `topleft vsplit` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods), a new window left of the whole tab, and returns that window, which is current, or `0` when the split fails, its error shown as a toast. It emits no `wolf_layout` split, because a front-end applies a split intent to the pane it came from, never to the whole tab; the caller binds the window it is handed. A missing `path` opens as a new buffer for it.
 
 #### `wolf_wait_register(path, id)`
 
