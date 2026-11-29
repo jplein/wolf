@@ -77,6 +77,10 @@ A premise about AppKit or WebKit is settled by a scratch Swift program in `p`, b
 
 `regina on linux -- <command>` runs one command in the Linux dev shell, in the task's one workspace there, which holds a snapshot of yours and which the gate reuses. Run there only a command that reads: one that writes nothing outside a directory it makes with `mktemp -d /tmp/p.XXXXXX`, so nothing in the workspace or under `target/`, and no `cargo` command that compiles or fetches. Such are `stat -f /tmp`, `cat /proc/mounts`, a one-off GTK probe built in that directory, and the pinned Neovim, `$WOLF_NVIM_BIN`, run from that directory as the macOS one is above.
 
+Check text the plan quotes in `p`, in a scratch file of its kind. `//tools/lint:rustfmt_files.fix` refuses a file outside the checkout, so run the rustfmt it runs, resolved with `rustfmt=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ @rules_rust//rust/toolchain:current_rustfmt_toolchain && echo "$(bazel info output_base)/$(bazel cquery --output=files @rules_rust//rust/toolchain:current_rustfmt_toolchain)"')`, as `"$rustfmt" --edition 2021 --check "$p/q.rs"`, with the line nested as deep as at its site.
+
+Check a comment with `nix develop --command bazel run --symlink_prefix=/ //tools/doc-lint:doc_lint -- --files "$p/q.rs"`, where a `doc-ref` finding means nothing, since it resolves a path against Bazel's runfiles. Check Markdown with `nix develop --command prettier --config .prettierrc --check "$p/q.md"` and `./tools/lint/markdown_check.sh "$p/q.md"`.
+
 ## How much plan
 
 The plan is only as long as the change needs. For a change of a few lines, each section below is a sentence or two, and a section with nothing to say is the one word `None`. A plan's length is not its care: the test writer, the coder and the reviewer each read all of it, and each pays for every line.
@@ -85,9 +89,19 @@ Name the files and the edits. Do not restate what the task instructions already 
 
 A premise a planned test or rule rests on is no such detail, whatever it is about: it is measured, or marked unmeasured for the coder to measure before anything is built on it. That holds for AppKit, through a scratch `swiftc` program; for WebKitGTK, the compositor `cage`, GTK and libadwaita, through a probe on Linux; for SQLite as the linked `rusqlite` builds it, never the host's `sqlite3`; and for an upstream project's documentation, which its source at the pinned version can contradict. You cannot build `rusqlite`, so mark a SQLite premise unmeasured for the coder to probe through `regina on linux -- cargo test`.
 
+Wording the plan gives an agent to write rests on evidence too, since a review note on it costs a notes pass and the gates after it. Each sentence claims no more than the decision or the measurement it carries out, and matches the code it names, read there rather than recalled. A comment passes `CLAUDE.md`'s comment rules, the width counted from the marker, the two lines and the ban on counts among them.
+
+Rust the plan quotes that the change creates, as code to write or as the line a disabling edit replaces, is the shape rustfmt gives it, or the plan says it is to be formatted: a line rustfmt rewraps can fail the gate, and a disabling edit quoting it then matches nothing. Quoted Markdown passes prettier and the markdown checker. Check quoted text as "Before you plan" says.
+
 A sweep, one rule applied at many sites, is planned by rule and check, not by line. When a check exists, the plan names the rule, its allowlist and the check, and leaves the sites to the check's output. Without one, it lists each site by the exact text to match, not by a line number, which moves with every edit above it.
 
+Nor does the plan ask a rewrite at such a site to keep its line count: the text locates the site, so a kept count protects nothing and can leave lines past the width, and the owner rewraps it. A rewrite the plan dictates is a suggestion, and the plan has its owner reread the whole sentence in its paragraph after the swap and mend what the swap broke, such as a stray article or a lost antecedent.
+
+Whether a link meets its heading has a check of its own: doc-lint's `md-anchor` rule fails a Markdown link whose fragment matches no heading, `doc-anchor` a comment's, and the documentation gate's `doc-lint --root` runs both. For a link the plan has an agent write, or a heading it has one remove, the plan names that run as the proof, never a `git grep` of slugs, which can match an unrelated heading's.
+
 A rename or a change of behavior sweeps more than comments: strings and failure messages; the `///` and `//!` docs of `crates/*/src` and `crates/wolf-macos/Sources`, in files the plan does not otherwise edit too; the call path through a name the change leaves in place; the files the code moves out of; and, for each identifier a decision changes, the tests under `crates/*/tests/` and `crates/wolf-macos/Tests/` and the `#[cfg(test)]` blocks under `crates/*/src` that name it. Each hit the plan's search finds becomes an edit it assigns, with what the site must come to say or assert, never a list left for the next agent to sort.
+
+A claim the plan cuts from a README as false is swept the same way, through the comments, doc comments included, and the `notes/` files that repeat it. Each `git grep` you run for sites, or give an agent as a check, passes `--untracked`: until Regina commits, a file the task creates is untracked, and a search without the flag passes over it.
 
 ## Plan contents
 
@@ -99,6 +113,8 @@ A rename or a change of behavior sweeps more than comments: strings and failure 
 
 4. **Test plan**: per behavior, the test, the target that runs it, which worker runs it, and the smallest edit to code that would falsify it: the coder applies it and writes no test file, so it never touches a test, its shared harness such as `tests/common/mod.rs`, or its fixtures. A test that asserts both a true and a false case needs one such edit per direction, and an assertion that something is absent needs one per position the forbidden item could take, such as before, between and after.
 
+   A guard whose subject is a harness helper, such as `cage_log_tail_lines_follow_their_variable` over `parse_cage_log_lines` in `crates/wolf-gnome/tests/smoke_headless/main.rs`, gets such an edit too. The helper is then the code under test rather than the guard's harness, so the edit goes to the helper, and the coder applies it inside its `regina on linux -- sh -c` command: the edit lives only in the remote snapshot, and the coder still writes no test file.
+
    Bazel on macOS runs wolf-core, wolf-ffi, wolf-macos and the tools; Cargo on Linux runs everything but wolf-macos, and wolf-gnome runs there alone. A behavior with no such edit is reformulated. Prefer a real Neovim over a mock. New tests go in the test directories; an in-source test only for a private function nothing else reaches, assigned to the coder.
 
    A value a planned test expects is cited from an assertion or a named constant, such as `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`; one read from a comment, a note or a doc is marked unmeasured, for the coder to confirm before it implements. An existing test the plan cites as covering a behavior is read for the condition it runs under, which the plan states: a test that reads the view before the grids are resized covers nothing about the resize.
@@ -106,6 +122,8 @@ A rename or a change of behavior sweeps more than comments: strings and failure 
    Each pair of one test and one such edit is a falsifier with an ID of its own: `C9a`, `C9b` and so on. The coder's report and the review key that falsifier's red, the failure output verbatim of its test under its edit, by this ID. One ID never covers several tests, and a test with an edit per direction gets an ID per edit. A later plan keeps the ID of every falsifier that stands, and never reuses an ID for a different test.
 
    A disabling edit quotes the line it replaces, unique in its file, and the line that replaces it, which must still compile. Each falsifier the plan names is caught by a row its own test plan lists, and a smoke's falsifier is listed under the assertion its edit fails first. The plan names the edit and the assertion it should trip, never the text or the reading of its red, which goes stale in a test's table: the red is the coder's to record.
+
+   Under an assertion that polls until a match, such as `assert_palette` in `crates/wolf-ffi/tests/terminal_lighthouse.rs`, the edit leaves no state the poll can read matching, the one from before the action included. An edit to the expected value alone can be met by that stale state, and the poll passes at its first look.
 
 5. **Documentation**: every README, decisions note, mirror and `build.md` passage, and every spec sentence, that the change makes wrong, and what each must come to say. Give each to the agent that the table "The project" links names for it, which is not always the technical writer.
 
