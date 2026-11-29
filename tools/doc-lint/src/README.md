@@ -10,8 +10,8 @@ Purpose: the public API, the language table in code, and the two drivers that co
 
 **Public API**
 
-- `lint_source(display_path, text, lang) -> Vec<Finding>`: the comment limits, `workflow-ref` and `code-count`, with no file system access.
-- `check_files(cwd, files, cfg) -> io::Result<Vec<Finding>>`: the comment limits, `workflow-ref`, `code-count` and `doc-ref`, references resolved against `cwd`. It reports no `doc-anchor`, which `check_root` alone does. An unreadable file is an error rather than a finding.
+- `lint_source(display_path, text, lang) -> Vec<Finding>`: the comment limits, `workflow-ref`, `code-count`, `history-word` and `registry-range`, with no file system access.
+- `check_files(cwd, files, cfg) -> io::Result<Vec<Finding>>`: the rules of `lint_source` and `doc-ref`, references resolved against `cwd`. It reports no `doc-anchor` or `item-ref`, which `check_root` alone does. An unreadable file is an error rather than a finding.
 - `check_root(root, cfg) -> Vec<Finding>`: every rule over a walk of `root`; unreadable files are skipped.
 - `language_for(path)`, `WalkConfig::repo_default()`, `Finding`, `Rule::id()`, `MAX_COMMENT_LINES` and `MAX_COMMENT_WIDTH`, plus the re-exported `run`, `strip_comments`, `heading_slug` and `missing_coverage`.
 
@@ -60,6 +60,26 @@ Purpose: `code-count`, over every comment line and, from `check_root`, the prose
 **Decisions**
 
 - The words live only in its tables of string literals. `--root .` scans doc-lint's own comments, its tests' included, so a comment that spells a count, even to explain the rule, is a finding; an expected count goes in a string.
+
+#### `history.rs`
+
+Purpose: `history-word`, over every comment line.
+
+**Decisions**
+
+- The phrases live only in its `PHRASES` table of string literals, as `workflow.rs`'s patterns do, and it splits words with `count.rs`'s `words`, so the two rules agree on what a word is.
+
+#### `range.rs`
+
+Purpose: `registry-range`, over every comment line and, from `check_root`, the prose lines of every Markdown file outside `notes/retrospectives/`.
+
+#### `items.rs`
+
+Purpose: `item-ref`, from `check_root` alone, over comment lines and Markdown prose lines, against an `ItemIndex` of the walk's `.rs` files.
+
+**Decisions**
+
+- A candidate's declarations are read from its lexed code, comments and strings blanked, and cached, so a file cited from many places is lexed once.
 
 #### `markdown.rs`
 

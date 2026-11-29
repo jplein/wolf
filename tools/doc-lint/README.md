@@ -1,13 +1,15 @@
 # tools/doc-lint
 
-`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md), flags comments that cite planning documents absent from the repo, flags counts of a set of code in comments and `notes/`, checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, checks relative links in Markdown. It is a std-only Rust binary in a Cargo workspace of its own. The per-file view of the source is in [`src/README.md`](src/README.md), and the tests are described in [`tests/README.md`](tests/README.md).
+`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md) and flags comments that cite planning documents absent from the repo or tell how the code changed. It flags counts of a set of code in comments and `notes/`, and registry ranges in comments and Markdown. It checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, relative links in Markdown and the `<file>.rs::<item>` spans whose item no matching file declares.
+
+It is a std-only Rust binary in a Cargo workspace of its own. The per-file view of the source is in [`src/README.md`](src/README.md), and the tests are described in [`tests/README.md`](tests/README.md).
 
 ## Command line
 
 ```sh
 doc-lint --root <dir>            # every rule over the tree under <dir>
 doc-lint --root <dir> --skip-doc-anchor   # every rule but doc-anchor, the implementation gate's run
-doc-lint --files <path>...       # comment limits, workflow-ref, code-count and doc-ref, relative to the cwd
+doc-lint --files <path>...       # comment limits, workflow-ref, code-count, history-word, registry-range and doc-ref, relative to the cwd
 doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
 ```
@@ -24,8 +26,11 @@ Findings go to stdout as `path:line: [rule] message`, sorted by path and then li
 | `comment-width` | both | A non-doc comment line over `MAX_COMMENT_WIDTH` (100) chars, counted from the marker, the marker included. | `comment line is N chars (max 100), measured from the comment marker` |
 | `doc-ref` | both | A Markdown or Swift path in any comment, doc comments included, that does not exist. | `<ref> does not exist` |
 | `doc-anchor` | `--root`, not under `--skip-doc-anchor` | The `#anchor` of a Markdown path, when it matches no heading of the file. | `comment path <file> has no heading with anchor #x` |
+| `item-ref` | `--root` | A `<file>.rs::<item>` code span in a comment, doc comments included, or in a Markdown prose line outside `notes/retrospectives/`, whose item no file it names declares, from [Item references](#item-references). | `"<span>": no <path> in the tree declares <ident>`, or `"<span>": no .rs file in the tree ends in <path>` when no file matches |
 | `workflow-ref` | both | A comment line, doc comments included, holding a pattern from [Workflow references](#workflow-references). | `workflow reference "<matched text>": it cites a planning document that is not in the repo; state the reason in present tense or delete it` |
 | `code-count` | both; `notes/` Markdown under `--root` | A comment line, doc comments included, or a `notes/` prose line, holding a count from [Counts](#counts). | `count "<match>": it goes false when the next one is added; name the members or drop the count` |
+| `history-word` | both | A comment line, doc comments included, holding a phrase from [History words](#history-words). | `history word "<match>": it tells how the code changed, which git records; state what it does in present tense or delete it` |
+| `registry-range` | both; Markdown under `--root` | A comment line, doc comments included, or a Markdown prose line outside `notes/retrospectives/`, holding a range from [Registry ranges](#registry-ranges). | `range "<match>": it goes false when the registry gains a member; name or link the registry instead` |
 | `notes-orphan` | `--root` | A mirror `notes/<P>.md` whose `<P>` does not exist. | `notes/<P>.md mirrors <P>, which does not exist` |
 | `notes-unlinked` | `--root` | A `##` heading of a mirror that no comment in `<P>` links to. | `heading "<text>" (#slug) is not linked from any comment in <P>` |
 | `md-link` | `--root` | A relative link, image or reference definition whose target does not exist. | `<target> does not exist` |
@@ -61,6 +66,34 @@ A count of a set of code, such as its callers or a registry's members, goes fals
 Each line gets at most one finding, quoting its leftmost match as the source spells it. Strings are never scanned. Under `--root` the rule also reads every `.md` file under `notes/`, outside fenced code and with inline code blanked, so a count written as code is not one. `notes/retrospectives/` is exempt: a retrospective reports one task's commits, a fixed past that no new member makes false, and the gates would otherwise fail it on counts that are correct. There is no per-site allowlist.
 
 These are deliberately not patterns, because most of their hits are not counts of code: `first`, which mostly gives run order; `one` without `the`, which nearly always means "a single"; the nouns `block`, `sibling` and `body`, which mostly name Markdown blocks, sibling files and HTML bodies; and digits, as in `§7 smokes` or `row 13 tests`.
+
+### History words
+
+A comment that tells how the code changed states what git records, and goes stale with the next change, so `history-word` flags these phrases: `this change`, `pre-change`, `this increment`, `earlier decision`, `used to be`, `until now` and `previously`. Matching ignores ASCII case and stays within one line. Words are split as in [Counts](#counts) and each step between two words is exactly one space, so `previously-seen` and `pre-changed` do not match. Each line gets at most one finding, quoting its leftmost match as the source spells it.
+
+`previously` after `the`, `a`, `an` or `no` is no match, because it then describes a runtime state, as in `the previously cached selection`. Strings and Markdown are never scanned: a README's history wording is the Markdown checker's `changelog` rule's, and `notes/` is exempt from that rule.
+
+These are deliberately not patterns. Most comment hits of `now`, `no longer` and `the old` describe a runtime change of state, as in `a path that no longer exists`, and their history sense is written in the same construction, so no pattern narrower than `until now` separates the two. `pre-existing` names a file present before a test runs, `renamed from` a buffer renamed by `:saveas`, and `base commit` a git object that regina's documents name.
+
+There is no per-site allowlist. For the excluded words it would list most of their comment hits, each correct in its runtime sense, and every new such comment would fail the gate until it was listed or reworded.
+
+### Registry ranges
+
+A comment or doc that restates a registry's range of discriminants goes false when the registry gains a member, so `registry-range` flags two code spans on one line joined as a range. Each span holds one token, `[A-Za-z0-9_]` runs optionally joined by `::` as in `Rule::A`, and between them, spaces trimmed, is `…`, `...` or `..`. An en dash `–` or a hyphen `-` joins them too, but only when both spans are all digits, because between names a dash is a subtraction or a pair.
+
+A range is no match when `"` directly precedes its first backtick and directly follows its last, so a rule can quote its example, as `CLAUDE.md` quotes "`0` … `30`". A single span such as `0..n` is code, bare numbers in prose are not spans, and a span holding anything but a token, such as an HTML tag, does not match. Each line gets at most one finding, the leftmost, quoted from the first span's opening backtick to the second's closing one.
+
+Strings are never scanned. Under `--root` the rule also reads the prose lines of every walked `.md` file, outside fenced code and with code spans kept, except under `notes/retrospectives/`, which reports a fixed past.
+
+### Item references
+
+A reference is a code span whose whole content is `<file>.rs::<item>`, optionally followed by `()`. The path runs over `[A-Za-z0-9_.@+/-]` and does not start with `/`, and the item is one Rust identifier. A span with a second segment, naming a variant, field or method, is not a reference, since none of those has a declaring keyword; neither is a path into an excluded prefix.
+
+`item-ref` reads every comment line of a walked source file, doc comments included, and the prose lines of every walked `.md` file outside fenced code. `notes/retrospectives/` is exempt, because a retrospective cites the tree at its own commit.
+
+The candidates are the walked `.rs` files whose root-relative path is the span's path or ends in `/` and it, and the reference passes when any candidate declares the item. The match is tree-wide because citations cross directories and crates: resolving against the citing file's directory or crate fails correct spans. Where a basename names two files, the item tells them apart.
+
+A file declares a name that directly follows `fn`, `struct`, `enum`, `union`, `trait`, `type`, `const`, `static`, `static mut`, `mod` or `macro_rules!` in its code, with comments and strings blanked, so a name written only in a comment or a string is no declaration.
 
 ### References and anchors
 
@@ -117,4 +150,5 @@ On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:co
 - Rust rather than awk, because finding comments takes per-language string lexing: raw strings, Swift interpolation, Nix `''` strings, Lua long brackets, and shell's `$#`, `${x#y}` and heredocs. The same lexer powers `same-code`.
 - A workspace of its own with no dependencies, so the root `Cargo.lock` and the `crate_universe` repin, which only macOS can run, are untouched, and Bazel builds it with plain `rust_library`. It must compile on rules_rust's rustc 1.85, which is why `Cargo.toml` sets `rust-version` and the code has no let-chains.
 - Width is measured from the marker, the marker included, so indentation never pushes a comment over the limit.
+- `item-ref` runs under `--root` only, because a basename resolves against the walk's file list, which `--files` does not have.
 - Markdown links are checked under `--root` only, because a Bazel test's runfiles hold only declared inputs, never every link target. For the same reason `//tools/lint:comments` stages every package's Markdown as data, since `--files` resolves references against the cwd, which under Bazel is the runfiles root.

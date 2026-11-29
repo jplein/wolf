@@ -66,7 +66,7 @@ The step costs about 60 s net on a relinking run, since the same writeback other
 
 ## macOS gates
 
-`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` is one too, since a Bazel target would need the agent definitions staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `code-count` over `notes/` — run only from the `doc-lint` gate's `--root`.
+`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` is one too, since a Bazel target would need the agent definitions staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `item-ref`, and `code-count` and `registry-range` over Markdown — run only from the `doc-lint` gate's `--root`.
 
 `lint` runs `//tools/lint:check` alone, so a lint failure is named as one, and `build` separates a compile failure from a test failure; `test` reuses both. `WolfRelease` and `InstallWolf` stay out: both are `manual`, and the first rebuilds the whole graph at `-c opt`.
 
