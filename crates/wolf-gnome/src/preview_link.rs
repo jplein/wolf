@@ -1081,8 +1081,8 @@ mod tests {
             };
             assert!(
                 !reason.trim().is_empty(),
-                "the refusal reason for {what} is empty. `pane_view` prints it as \
-                 \"wolf-gnome: preview link not followed: {{reason}}\", so an empty one makes a \
+                "the refusal reason for {what} is empty. `crate::refusal::refuse` reports it as \
+                 \"wolf-gnome: Preview link not followed: {{reason}}\", so an empty one makes a \
                  deliberate refusal indistinguishable from a click that was never delivered."
             );
             assert!(

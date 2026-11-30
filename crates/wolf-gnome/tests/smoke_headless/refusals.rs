@@ -22,8 +22,8 @@ const RF_BODY_MD: &str = "# Heron\n\nA file the refusal smoke cannot write.";
 /// The first line of the `:messages` readback, so an empty history still writes the file.
 const RF_MARKER: &str = "rf readback";
 
-/// The Ex error Neovim fails `write` with on a file that was read-only when it was opened, as
-/// the plan's probe of the pinned Neovim measured: `'readonly'` is set at the open.
+/// The Ex error Neovim fails `write` with on a file that was read-only when it was opened.
+/// Measured on the pinned Neovim: `'readonly'` is set at the open.
 const RF_WRITE_ERROR: &str = "E45";
 
 /// The text `tracing`'s warning for an error answer to `nvim_command` holds.

@@ -398,8 +398,8 @@ pub struct BufferPickerHandle {
 
 impl BufferPickerHandle {
     /// Opens the picker (idempotent), snapshotting the listed buffers — unless
-    /// [`open_decision`] refuses, in which case it prints the reason and does
-    /// nothing.
+    /// [`open_decision`] refuses, in which case it does nothing and says why through
+    /// [`refusal::refuse`], which logs the reason and shows it in the message toast.
     pub fn open(&self) {
         self.inner.open();
     }

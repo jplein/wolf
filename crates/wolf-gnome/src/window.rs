@@ -723,7 +723,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
     let header = adw::HeaderBar::new();
 
     // Both start insensitive until the first render wake's `refresh_nav_buttons`: with no snapshot
-    // `nav_press` refuses every press, so a sensitive button would only print a refusal.
+    // `nav_press` refuses every press, so a sensitive button would only log and toast a refusal.
     let nav_back_button = gtk::Button::builder()
         .icon_name(HISTORY_BACK_ICON)
         .tooltip_text("Back (Alt+Left)")

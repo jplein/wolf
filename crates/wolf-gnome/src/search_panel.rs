@@ -1022,8 +1022,9 @@ impl PanelInner {
     }
 
     /// Opens a location through [`activation_route`], then returns focus to the
-    /// editor. A refusal prints its reason and moves nothing; a route it admits hands
-    /// the location to the opener first.
+    /// editor. A refusal moves nothing and says why through [`refusal::refuse`], which
+    /// logs it and shows it in the message toast; a route it admits hands the location
+    /// to the opener first.
     ///
     /// The snapshot guard is bound to a local inside one scope, dropped before any
     /// core call: `preview_file` and `open_at` take core locks of their own.

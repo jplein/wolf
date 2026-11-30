@@ -106,8 +106,9 @@ pub fn nav_query_win(active_win: Option<i64>) -> Option<i64> {
 ///
 /// TOTAL by construction: a `match` over `Option<Liveness>` with **no `_` arm**
 /// (see the module docs). Only [`Liveness::Alive`] with a window
-/// [`nav_query_win`] accepts yields [`NavPress::Move`]; every other input refuses,
-/// prints its reason, and issues no RPC.
+/// [`nav_query_win`] accepts yields [`NavPress::Move`]; every other input refuses with
+/// a reason and issues no RPC; the caller says why through [`crate::refusal::refuse`],
+/// which logs it and shows it in the message toast.
 #[must_use]
 pub fn nav_press(liveness: Option<Liveness>, active_win: Option<i64>) -> NavPress {
     match liveness {

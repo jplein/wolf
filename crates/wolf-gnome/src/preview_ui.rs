@@ -1117,7 +1117,7 @@ mod tests {
     /// Distinctness is the load-bearing half, and it is asserted ACROSS the four seams
     /// as well as within each. The reason is the whole of what a reader sees when a
     /// command appears to do nothing, and it is printed as `preview not opened:
-    /// {reason}` / `source not edited: {reason}` / `preview link not followed:
+    /// {reason}` / `source not edited: {reason}` / `Preview link not followed:
     /// {reason}` / `preview in browser not opened: {reason}`. Two arms sharing a string
     /// make "the editor is wedged" indistinguishable from "the editor has crashed" —
     /// two states with completely different routes back, one of which resolves by

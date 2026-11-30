@@ -2178,7 +2178,7 @@ impl AppShell {
             new_tab_sidebar: Some(shown),
             ..window::tab_parts(tab)
         };
-        // A refusal has already printed why; the window keeps its tabs as they were.
+        // A refusal has already logged and toasted why; the window keeps its tabs as they were.
         let _ = self.inner.tabs.open_tab(parts);
     }
 

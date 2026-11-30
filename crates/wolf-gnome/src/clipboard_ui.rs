@@ -92,7 +92,8 @@ pub enum PastePress {
 /// TOTAL by construction: a `match` over `Option<Liveness>` with **no `_` arm**
 /// (see the module docs). A terminal pane yields [`CopyPress::Terminal`] whenever a
 /// core exists. Otherwise only [`Liveness::Alive`] yields [`CopyPress::Copy`]; every
-/// other input refuses, prints its reason, and issues no RPC.
+/// other input refuses with a reason and issues no RPC; the caller says why through
+/// [`crate::refusal::refuse`], which logs it and shows it in the message toast.
 #[must_use]
 pub fn copy_decision(liveness: Option<Liveness>, terminal: Option<TerminalId>) -> CopyPress {
     match (liveness, terminal) {
