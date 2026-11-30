@@ -734,6 +734,9 @@ mod ffi {
         // Opens `path` (an absolute filesystem path) in Neovim via
         // `InputEvent::Open`; the core's input pump records the MRU.
         fn open(&self, path: String);
+        // `WolfCore::echo_error`: `message` shows in the message toast as an error and stays in
+        // `:messages`. A no-op when the core is gone.
+        fn echo_error(&self, message: String);
         // Changes the current tabpage's cwd to absolute `path` via `InputEvent::Chdir`, which is
         // `:tcd`; a core with one tabpage, as a macOS tab's is, moves as a whole.
         fn chdir(&self, path: String);
@@ -3596,6 +3599,15 @@ impl WolfCoreHandle {
             core.send_input(InputEvent::Open {
                 path: PathBuf::from(path),
             });
+        }
+    }
+
+    /// Shows `message` in the message toast as an error through
+    /// [`WolfCore::echo_error`], keeping it in `:messages`. A no-op once the core has
+    /// been shut down.
+    pub fn echo_error(&self, message: String) {
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.echo_error(&message);
         }
     }
 

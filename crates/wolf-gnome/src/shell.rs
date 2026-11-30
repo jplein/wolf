@@ -1309,8 +1309,8 @@ impl AppShell {
     /// observation.
     ///
     /// The launch itself is asynchronous and its failure is printed by
-    /// [`pane_view::launch_uri`], the same function a foreign-scheme link clicked
-    /// inside the preview goes through.
+    /// [`pane_view::launch_uri`], the same function an `http`, `https` or `mailto`
+    /// link a user clicked inside a preview goes through.
     fn preview_in_browser(&self) {
         let liveness = self.read_liveness();
         let shape = self.preview_shape();

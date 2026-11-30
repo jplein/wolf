@@ -138,6 +138,30 @@ fn messages_command_populates_toast_from_history() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// C1: `WolfCore::echo_error` shows its message in the toast, which is how a front-end says
+/// why it refused what the user asked. The core is fresh, so no earlier toast can hold it.
+#[test]
+fn echo_error_shows_its_message_in_the_toast() {
+    const MARKER: &str = "echo error marker kilo";
+
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+
+    core.echo_error(MARKER);
+    let shown = poll_until(
+        &waiter,
+        "the echo_error message to surface in Snapshot.toast",
+        || toast_text(&core),
+        |text| text.contains(MARKER),
+    );
+    assert!(
+        shown.contains(MARKER),
+        "echo_error({MARKER:?}) must put its message in the toast; it reads {shown:?}. Empty \
+         means the input was never dispatched to `nvim_echo`, or Neovim refused its arguments"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// The toast is cleared on the next user input: once a message is visible, a plain
 /// movement key dismisses it (`Snapshot.toast.visible` -> false).
 #[test]

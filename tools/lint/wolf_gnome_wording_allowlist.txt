@@ -17,10 +17,6 @@ crates/wolf-gnome/src/layout.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/READM
 crates/wolf-gnome/src/mouse.rs:/// `scroll_direction_is_inverted_from_macos`, which exists solely to stop this
 crates/wolf-gnome/src/mouse.rs:fn scroll_direction_is_inverted_from_macos() {
 
-# A6: preview_link.rs, the refused rows.
-crates/wolf-gnome/src/preview_link.rs://! Rows 2, 4, 5 and 10 refuse where the macOS seam launches or reads through
-crates/wolf-gnome/src/preview_link.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift`), because
-
 # A7: refresh_coalescer.rs, adopted by the sidebar only.
 crates/wolf-gnome/src/refresh_coalescer.rs://! Only the sidebar adopts it, unlike the macOS coalescer the picker shares
 crates/wolf-gnome/src/refresh_coalescer.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift`):

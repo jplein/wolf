@@ -1,15 +1,21 @@
-//! A preview of a hostile document: none of the document's script runs, its stylesheet file is
-//! refused, its scripted navigation and its meta refresh leave the pane on its document, and the
-//! app's own scroll report still runs on it (specs/preview-trust.md).
+//! Smokes of the preview's trust rules (specs/preview-trust.md):
 //!
-//! Every observable is raw pixels of one capture, and the scroll the frozen window state saved.
-//! Nothing is OCRed, so no fixture name can satisfy an assertion, and the fixture has no
-//! `RELAUNCH_FIXTURE_NAMES` row.
+//! - [`hostile_preview_runs_no_script_and_keeps_its_document_under_cage`]: in a preview of a
+//!   hostile document none of the document's script runs, its stylesheet file is refused, its
+//!   scripted navigation and its meta refresh leave the pane on its document, and the app's own
+//!   scroll report still runs on it.
+//! - [`refused_preview_link_says_why_in_the_toast_under_cage`]: a real click on a link of a
+//!   scheme the policy refuses is refused, and the message toast says why.
+//!
+//! The observables are raw pixels, the frozen window state, the cage log and Neovim's
+//! `:messages`. Nothing is OCRed, so no fixture name can satisfy an assertion, and no fixture
+//! has a `RELAUNCH_FIXTURE_NAMES` row.
 
 use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
 use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG};
 use super::*;
+use wolf_gnome::preview_link::{refusal_message, SCHEME_REFUSAL};
 
 /// The hostile Markdown source the smoke previews in place. Its name carries no asserted term.
 const PT_FILE: &str = "ptsrc.md";
@@ -338,6 +344,169 @@ fn hostile_preview_runs_no_script_and_keeps_its_document_under_cage() {
         failures.len(),
         png_a.display(),
         state.display(),
+        failures.join("\n")
+    );
+}
+
+/// The Markdown source the refused-link smoke previews in place. Its name carries no asserted
+/// term.
+const LR_FILE: &str = "lrsrc.md";
+
+/// The body of [`LR_FILE`]: one paragraph holding a link of a scheme outside `LAUNCH_SCHEMES`,
+/// drawn as a block twice the viewport's height, so the pane's centre is on it whatever the
+/// page's margins. The policy's `style-src 'unsafe-inline'` admits the inline style.
+const LR_BODY_MD: &str =
+    "<a href=\"ssh://example.invalid/lr\" style=\"display:block;height:200vh\">Refused link</a>";
+
+/// What each of [`LR_BODY`]'s exit codes means, for failure messages.
+const LR_CODES: &str = "Exit 158: Neovim did not answer the `:messages` readback after the \
+     click, so keys went to the web view or Neovim is stuck.";
+
+/// Body of [`refused_preview_link_says_why_in_the_toast_under_cage`], appended to
+/// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`].
+///
+/// Preview [`LR_FILE`] in place, park the pointer, then click the pane's centre, capture the
+/// screen for post-mortem and write Neovim's `:messages` to `$LR_READ`, after a first line of
+/// its own so an empty history still writes the file.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// | code | meaning |
+/// | --- | --- |
+/// | `158` | Neovim did not answer the readback |
+const LR_BODY: &str = r#"
+PREVIEW_SETTLE=3.0
+
+nvim_ex "e $LR_SOURCE"
+nvim_ex "WolfPreview"
+sleep "$PREVIEW_SETTLE"
+hsend motion 1 1
+sleep "$SETTLE"
+
+# The motion from (1, 1) crosses into the pane, so the press lands on a pointer WebKit tracked.
+hsend motion "$LR_CLICK_X" "$LR_CLICK_Y"
+hsend press "$BTN_LEFT"
+hsend release "$BTN_LEFT"
+sleep "$SETTLE"
+grim "$OUT_PNG"
+
+wtype -- ":call writefile(['lr readback'] + split(execute('messages'), \"\\n\"), '$LR_READ')"
+wtype -k Return
+wait_file "$LR_READ" || exit 158
+
+hsend quit
+exit 0
+"#;
+
+/// **A real click on a preview link whose scheme the policy refuses is refused, and the message
+/// toast says why.**
+///
+/// ## The scenario
+///
+/// One launch. [`LR_BODY`] previews [`LR_FILE`] in place with `:WolfPreview`, parks the pointer,
+/// clicks the centre of [`preview_theme_pane_area`], which the fixture's link covers, and writes
+/// Neovim's `:messages` back. The toast is Neovim's `ext_messages`, and an `ErrorMsg`
+/// `nvim_echo` with history on is kept in `:messages`, which is what LR2 reads.
+///
+/// No smoke clicks an `http`, `https` or `mailto` link: under `cage` the launcher invokes
+/// nothing, and on a developer's host it would open their browser.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The two assertions are each evaluated and collected, and the test
+/// fails at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | the scenario ran, the readback exists, the click is on screen | precondition |
+/// | LR1 | the cage log holds [`SCHEME_REFUSAL`] | discriminator |
+/// | LR2 | the `:messages` readback holds [`refusal_message`] of [`SCHEME_REFUSAL`] | discriminator |
+///
+/// LR1 is also the smoke's measure of its own premise, that the click lands on the link: the
+/// pane prints the refusal only for a navigation WebKit raised from it. Under `cage` a launch
+/// does nothing observable, so a link handed to the launcher leaves LR1 red, not a browser up.
+#[test]
+fn refused_preview_link_says_why_in_the_toast_under_cage() {
+    const SMOKE: &str = "refused_preview_link_says_why_in_the_toast_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    write_relaunch_fixtures(SMOKE, &cwd, &[(LR_FILE, LR_BODY_MD)]);
+
+    let png = runtime_dir.join("wolf_gnome_lr.png");
+    let read = runtime_dir.join("wolf_gnome_lr_read.txt");
+    for path in [&png, &read] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let (area_x, area_y, area_w, area_h) = preview_theme_pane_area();
+    let click_x = pixel_target(area_x + area_w / 2.0, "the click's x");
+    let click_y = pixel_target(area_y + area_h / 2.0, "the click's y");
+    let script = format!("{EXTRAS_HELPERS}\n{LR_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &png);
+    cmd.env("LR_SOURCE", LR_FILE)
+        .env("LR_CLICK_X", click_x.to_string())
+        .env("LR_CLICK_Y", click_y.to_string())
+        .env("LR_READ", &read);
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless refused-link scenario");
+    if !status.code().is_some_and(|code| LR_EXITS.contains(&code)) {
+        assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &png);
+    }
+
+    let evidence = Evidence {
+        smoke: SMOKE,
+        status,
+        files: &[&read],
+        codes: LR_CODES,
+    };
+
+    // --- Preconditions ----------------------------------------------------------------
+    evidence.require(&[&read], "the readback");
+    let extents = read_output_extents(&cwd, SMOKE);
+    assert_inside_extents(SMOKE, "the click", (click_x, click_y), extents);
+    let messages = std::fs::read_to_string(&read).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: could not read the `:messages` readback {}: {e}",
+            read.display()
+        )
+    });
+    let log_path = runtime_dir.join(CAGE_LOG_NAME);
+    let log = std::fs::read_to_string(&log_path).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: could not read the cage log {}: {e}. `cage_command` sends the app's stderr \
+             there, so this smoke cannot see what the pane printed.",
+            log_path.display()
+        )
+    });
+
+    // --- The two assertions, collected -------------------------------------------------
+    let mut failures = Vec::new();
+    pt_check(&mut failures, "LR1", log.contains(SCHEME_REFUSAL), || {
+        format!(
+            "the cage log {} does not hold the scheme refusal {SCHEME_REFUSAL:?}. Either the \
+             click at ({click_x}, {click_y}) missed the link, so WebKit raised no navigation, or \
+             the `ssh:` link was handed to the launcher, which does nothing under `cage`. Capture \
+             kept at {}.",
+            log_path.display(),
+            png.display()
+        )
+    });
+    let expected = refusal_message(SCHEME_REFUSAL);
+    pt_check(&mut failures, "LR2", messages.contains(&expected), || {
+        format!(
+            "the `:messages` readback does not hold {expected:?}; it reads {messages:?}. With \
+             LR1 green, the pane refused the link but never echoed why through core's \
+             `echo_error`; with LR1 red too, nothing was refused."
+        )
+    });
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the two assertions failed. Readback at {}.\n{}",
+        failures.len(),
+        read.display(),
         failures.join("\n")
     );
 }

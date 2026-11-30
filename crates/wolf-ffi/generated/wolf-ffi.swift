@@ -486,6 +486,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$open(ptr, { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 
+    public func echo_error<GenericIntoRustString: IntoRustString>(_ message: GenericIntoRustString) {
+        __swift_bridge__$WolfCoreHandle$echo_error(ptr, { let rustString = message.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
     public func chdir<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString) {
         __swift_bridge__$WolfCoreHandle$chdir(ptr, { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }

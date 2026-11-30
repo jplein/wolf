@@ -327,6 +327,7 @@ impl PaneInner {
                         return true;
                     };
                     let kind = action.navigation_type();
+                    let user_gesture = action.is_user_gesture();
                     let uri = action
                         .request()
                         .and_then(|r| r.uri())
@@ -337,7 +338,7 @@ impl PaneInner {
                         // `preview_file`, which would hold WebKit's signal emission open.
                         decision.ignore();
                         if let Some(inner) = weak.upgrade() {
-                            inner.on_preview_link(pane_id, &uri);
+                            inner.on_preview_link(pane_id, &uri, user_gesture);
                         }
                         return true;
                     }
@@ -430,9 +431,12 @@ impl PaneInner {
     /// both move when the pane is rebound, and following the previous binding would
     /// repoint a pane the user is no longer looking at.
     ///
-    /// A `file:` link core declines is PRINTED and never handed to the desktop's
-    /// default handler; [`crate::preview_link`] states why.
-    fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str) {
+    /// `user_gesture` is the navigation's `is_user_gesture()`, and a launch needs it
+    /// ([`preview_link::require_gesture`]). A link the seam refuses is printed and its
+    /// reason shown in the message toast through [`WolfCore::echo_error`]. A `file:` link
+    /// core declines is PRINTED only, and never handed to the desktop's default handler;
+    /// [`crate::preview_link`] states why.
+    fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         let Some(win) = win else {
             return;
@@ -450,7 +454,8 @@ impl PaneInner {
             })
             .unwrap_or_default();
 
-        match preview_link::classify(uri, &source_path) {
+        let link = preview_link::classify(uri, &source_path);
+        match preview_link::require_gesture(link, user_gesture) {
             PreviewLink::OpenExternally { uri } => {
                 let parent = self.toplevel_window();
                 launch_uri(parent.as_ref(), &uri, "preview link");
@@ -494,6 +499,9 @@ impl PaneInner {
             }
             PreviewLink::Refuse(reason) => {
                 eprintln!("wolf-gnome: preview link not followed: {reason}");
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.echo_error(&preview_link::refusal_message(reason));
+                }
             }
         }
     }

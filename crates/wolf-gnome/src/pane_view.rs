@@ -3083,8 +3083,8 @@ fn cell_floor(cell_px: f64) -> i32 {
 /// that has one, `xdg-open`'s equivalent otherwise — and PRINTS on failure.
 ///
 /// Shared by the two places that ask the desktop to open something: this module's
-/// [`PaneInner::on_preview_link`], for a foreign-scheme link clicked inside a
-/// preview ([`crate::preview_link::PreviewLink::OpenExternally`]), and
+/// [`PaneInner::on_preview_link`], for an `http`, `https` or `mailto` link a user
+/// clicked inside a preview ([`crate::preview_link::PreviewLink::OpenExternally`]), and
 /// `shell::AppShell::preview_in_browser`, for core's loopback address. One function
 /// rather than two because the failure diagnostic is the whole observable behaviour
 /// on a host with no browser, and two copies would drift into two different

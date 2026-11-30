@@ -588,6 +588,16 @@ impl WolfCore {
         });
     }
 
+    /// Shows `message` in the message toast as an error and keeps it in `:messages`.
+    ///
+    /// Queued like [`send_input`](Self::send_input), so it lands behind input queued before
+    /// it. A front-end uses it to say why it refused what the user asked.
+    pub fn echo_error(&self, message: &str) {
+        self.send_input(InputEvent::EchoError {
+            message: message.to_string(),
+        });
+    }
+
     /// Copies the current visual-mode selection to text, or `None` if there is
     /// nothing to copy.
     ///
@@ -934,9 +944,9 @@ impl WolfCore {
     /// `0` means CORE DECLINED and carries no instruction about what to do next: it
     /// does not distinguish a missing file from a readable non-Markdown one, so a
     /// caller that wants that distinction must make it itself. What follows a `0` is
-    /// each front-end's own policy and the two deliberately differ — one hands an
-    /// existing-but-non-previewable file to the desktop's default application, the
-    /// other refuses and prints. Neither is this function's contract.
+    /// each front-end's own policy and the two deliberately differ — macOS opens a
+    /// text file in the clicked pane and reveals anything else in Finder, GNOME
+    /// refuses and prints. Neither is this function's contract.
     #[must_use]
     pub fn preview_file(&self, win: i64, path: &str) -> i64 {
         let nvim = self.nvim.borrow();

@@ -19,14 +19,13 @@
 //! and this table never has to do it.
 //!
 //! The rows are in EVALUATION order, which is load-bearing twice: `about` is tested
-//! before the foreign-scheme row, and the same-path comparison before the
-//! different-path one.
+//! before the scheme row, and the same-path comparison before the different-path one.
 //!
 //! | # | URI shape | Answer |
 //! | --- | --- | --- |
 //! | 1 | `about:blank` with a non-empty fragment | [`PreviewLink::ScrollToFragment`] |
 //! | 2 | any other `about:` URI | [`PreviewLink::Refuse`] |
-//! | 3 | a scheme that is present and not `file` (`http`, `https`, `mailto`, `tel`, …) | [`PreviewLink::OpenExternally`] |
+//! | 3 | a scheme that is present and not `file` | [`PreviewLink::OpenExternally`] for a [`LAUNCH_SCHEMES`] scheme, else [`PreviewLink::Refuse`] |
 //! | 4 | `file`, an authority that is neither empty nor `localhost` | [`PreviewLink::Refuse`] |
 //! | 5 | `file` with an empty path (`file://`) | [`PreviewLink::Refuse`] |
 //! | 6 | `file`, the same path as the source, a non-empty fragment | [`PreviewLink::ScrollToFragment`] |
@@ -47,12 +46,12 @@
 //! `webkit_web_view_load_html` (WebKit-6.0) is explicit that a `NULL` base
 //! "defaults to `about:blank`", so a FRAGMENT-ONLY href is expected to arrive as
 //! `about:blank#intro` — carrying an `about` scheme, which without row 1 would fall
-//! through to row 3 and be handed to `gtk::UriLauncher`. Asking the desktop to open
-//! a browser on `about:blank#intro` is wrong in a way that has no upside, which is
-//! why `about` is refused outright, and row 1 is the useful half: an anchor in a
-//! document with no location is still an anchor, and scrolling to it needs the
-//! element id and nothing else. That expectation is why both rows are kept. It has
-//! not been observed here, and the citation is the whole of its support.
+//! through to row 3 and be refused as a scheme outside [`LAUNCH_SCHEMES`]. An `about:`
+//! URI names nothing a handler could open, which is why row 2 refuses it with a reason
+//! of its own, and row 1 is the useful half: an anchor in a document with no location
+//! is still an anchor, and scrolling to it needs the element id and nothing else.
+//! That expectation is why both rows are kept. It has not been observed here, and the
+//! citation is the whole of its support.
 //!
 //! **Rows 9 and 10 are MEASURED, and what arrives is not `about:` at all.** With
 //! `load_html(html, None)` a RELATIVE href reaches the handler RAW — observed
@@ -94,12 +93,14 @@
 //!
 //! ## What this seam refuses
 //!
-//! Rows 2, 4, 5 and 10 refuse where the macOS seam launches or reads through
-//! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift`), because
-//! on GNOME the "hand it to the default handler" path can start an arbitrary
-//! process, the trigger is a string in a document the user merely previewed, and
-//! there is no quarantine to lean on. A refusal is the conservative end of a
-//! decision a later unit can reverse with its own evidence; a launch is not.
+//! What may reach the launcher, and why, is the policy in
+//! `specs/preview-trust.md#5-following-a-clicked-link`: a launch runs whatever claims
+//! the link, and the document holding it is one the user merely previewed.
+//!
+//! **Row 3 REFUSES every scheme outside [`LAUNCH_SCHEMES`]**, since its handler can be
+//! any installed application, so only `http`, `https` and `mailto` reach
+//! `gtk::UriLauncher`. [`require_gesture`] then refuses even those for a navigation no
+//! user gesture caused.
 //!
 //! **Rows 2, 5 and 10 REFUSE.** An `about:` URI, a `file:` URI with nothing after the
 //! scheme, and a target with neither scheme nor path all name no file and no
@@ -171,11 +172,25 @@ use std::path::{Component, Path, PathBuf};
 /// byte and needs no `as` cast to get at either half.
 const HEX_UPPER: [u8; 16] = *b"0123456789ABCDEF";
 
+/// The schemes [`classify`] hands to the platform launcher, matched case-insensitively.
+///
+/// Every other scheme but `file` and `about` is refused with [`SCHEME_REFUSAL`]: its handler
+/// can be any installed application (`specs/preview-trust.md#5-following-a-clicked-link`).
+pub const LAUNCH_SCHEMES: &[&str] = &["http", "https", "mailto"];
+
+/// Row 3's refusal, for a scheme outside [`LAUNCH_SCHEMES`].
+pub const SCHEME_REFUSAL: &str = "the link's scheme is not http, https or mailto, the only \
+                                  schemes handed to another application";
+
+/// [`require_gesture`]'s refusal, for a launch no user gesture caused.
+pub const NO_GESTURE_REFUSAL: &str = "the navigation came from no user gesture, and only a \
+                                      user's click hands a link to another application";
+
 /// What a click on a link inside the preview means.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PreviewLink {
-    /// A foreign scheme: hand the whole URI, fragment included, to the platform URI
-    /// launcher — the browser, the mail client, whatever claims it.
+    /// An `http`, `https` or `mailto` link: hand the whole URI, fragment included, to
+    /// the platform URI launcher, which opens the browser or the mail client.
     OpenExternally {
         /// The resolved URI verbatim.
         uri: String,
@@ -205,8 +220,8 @@ pub enum PreviewLink {
 /// document's base — against `source_path`, the absolute path of the file the pane
 /// is currently previewing.
 ///
-/// The ten rows, their evaluation order, and what this seam refuses are in the
-/// module docs. An empty `source_path` (a nameless buffer) can never compare equal
+/// The rows, their evaluation order, and what this seam refuses are in the module
+/// docs. An empty `source_path` (a nameless buffer) can never compare equal
 /// to a link path, which is exactly why rows 6 and 7 are unreachable there.
 #[must_use]
 pub fn classify(uri: &str, source_path: &str) -> PreviewLink {
@@ -227,7 +242,7 @@ pub fn classify(uri: &str, source_path: &str) -> PreviewLink {
         };
     };
 
-    // Rows 1 and 2, before row 3, which would launch an `about` URI. WebKit's docs (not observation)
+    // Rows 1 and 2, ahead of row 3's scheme refusal. WebKit's docs (not observation)
     // imply a fragment-only href in a base-less document arrives as `about:blank#x`; see module docs.
     if scheme.eq_ignore_ascii_case("about") {
         let anchor = fragment.filter(|_| before_fragment.eq_ignore_ascii_case("about:blank"));
@@ -241,13 +256,18 @@ pub fn classify(uri: &str, source_path: &str) -> PreviewLink {
         };
     }
 
-    // Schemes are case-insensitive (RFC 3986): a `FILE:` URI reaching the external launcher is the
-    // row-3 hazard this gate keeps local.
-    if !scheme.eq_ignore_ascii_case("file") {
-        // Row 3. The WHOLE uri, fragment included: the handler resolves it, not us.
+    // Row 3. Schemes are case-insensitive (RFC 3986), so `HTTPS:` launches and `FILE:` stays local.
+    // The WHOLE uri goes, fragment included: the handler resolves it, not us.
+    if LAUNCH_SCHEMES
+        .iter()
+        .any(|s| scheme.eq_ignore_ascii_case(s))
+    {
         return PreviewLink::OpenExternally {
             uri: uri.to_string(),
         };
+    }
+    if !scheme.eq_ignore_ascii_case("file") {
+        return PreviewLink::Refuse(SCHEME_REFUSAL);
     }
 
     // Row 4.
@@ -277,6 +297,29 @@ pub fn classify(uri: &str, source_path: &str) -> PreviewLink {
         };
     }
     PreviewLink::PreviewFile { path, fragment }
+}
+
+/// `link` as it is, or a refusal with [`NO_GESTURE_REFUSAL`] when it is an
+/// [`PreviewLink::OpenExternally`] no user gesture caused.
+///
+/// `user_gesture` is the navigation's `is_user_gesture()`. WebKitGTK reports one for a real
+/// click and none for a document's scripted click, but it counts a click the app's own script
+/// makes as a gesture, so no app script may click a link.
+#[must_use]
+pub fn require_gesture(link: PreviewLink, user_gesture: bool) -> PreviewLink {
+    match link {
+        PreviewLink::OpenExternally { .. } if !user_gesture => {
+            PreviewLink::Refuse(NO_GESTURE_REFUSAL)
+        }
+        other => other,
+    }
+}
+
+/// The message-toast text for a refused link, where `reason` is a
+/// [`PreviewLink::Refuse`] clause.
+#[must_use]
+pub fn refusal_message(reason: &str) -> String {
+    format!("Preview link not followed: {reason}")
 }
 
 /// The base URI a preview document is loaded against, or `None` when there is none
@@ -363,9 +406,9 @@ fn split_fragment(uri: &str) -> (&str, Option<&str>) {
 ///
 /// The grammar rather than "the text before the first colon", because a PATH may
 /// contain a colon: `/notes/12:30 standup.md` would otherwise report a scheme of
-/// `/notes/12` and be handed to an external launcher. The first character must be
-/// alphabetic and every later one must be in the set, so any `/`, space or digit
-/// leading character ends the scan with `None`.
+/// `/notes/12`, and the local file would be refused rather than previewed. The first
+/// character must be alphabetic and every later one must be in the set, so any `/`,
+/// space or digit leading character ends the scan with `None`.
 fn scheme_of(uri: &str) -> Option<&str> {
     let mut end = None;
     for (index, ch) in uri.char_indices() {
@@ -644,11 +687,11 @@ mod tests {
     /// Never `cases.len()`: a comparison between a table's length and the length of
     /// the same table is a tautology that shrinks with it, which is the
     /// `preview_ui::tests::NAMED_LIVENESS_INPUTS` precedent.
-    const NAMED_CLASSIFY_ROWS: usize = 26;
+    const NAMED_CLASSIFY_ROWS: usize = 27;
 
     /// Pins what a click on a link inside the preview means, one row per named shape.
     ///
-    /// Property 1: every row answers what the module's ten-row table says it does —
+    /// Property 1: every row answers what the module's row table says it does —
     /// PAYLOAD INCLUDED for the three acting variants, since the path and the fragment
     /// ARE the decision, and by CLASS for a refusal (see [`WantLink`]). Property 2
     /// (non-vacuity): the RANGE over the whole sweep is exactly the four variants. It
@@ -700,12 +743,11 @@ mod tests {
     /// carries.
     ///
     /// Falsifiers, one clause each:
-    /// * Delete the `!scheme.eq_ignore_ascii_case("file")` arm — the `https` and
-    ///   `mailto` rows redden.
+    /// * Delete the `LAUNCH_SCHEMES` arm — the `https` and `mailto` rows redden.
     /// * Compare the two paths raw instead of through [`normalize_path`] — the
     ///   `/a/./x.md` rows redden from both sides.
-    /// * Answer [`PreviewLink::PreviewFile`] where a refusal is due — the five
-    ///   refusing rows redden.
+    /// * Answer [`PreviewLink::PreviewFile`] where a refusal is due — the refusing
+    ///   rows redden.
     ///
     /// ## The bare-`#` row has NO individual falsifier, and that is a property of the
     /// code rather than of the row
@@ -773,7 +815,7 @@ mod tests {
                 want: external("https://example.com/docs#install"),
             },
             ClassifyCase {
-                desc: "row 3: a non-http foreign scheme is the launcher's business too",
+                desc: "row 3: mailto is a launch scheme, so the mail client gets it",
                 uri: "mailto:team@example.com",
                 source: SOURCE,
                 want: external("mailto:team@example.com"),
@@ -786,8 +828,15 @@ mod tests {
                 want: external("HTTPS://example.com/docs"),
             },
             ClassifyCase {
+                desc: "row 3: a scheme outside LAUNCH_SCHEMES is refused, since its handler can \
+                       be any installed application",
+                uri: "ssh://example.invalid/x",
+                source: SOURCE,
+                want: WantLink::Refuse,
+            },
+            ClassifyCase {
                 desc: "row 8 through an UPPERCASE file scheme: it must stay LOCAL rather than \
-                       fall through to the launcher",
+                       be refused as a foreign scheme",
                 uri: "FILE:///a/beta.md",
                 source: SOURCE,
                 want: preview("/a/beta.md", None),
@@ -913,7 +962,7 @@ mod tests {
                 desc: "module row 9 (defensive only because `file_uri_for` answers Some for \
                        every real source path — a schemeless target IS produced when the base \
                        is None): a colon inside a PATH SEGMENT is not a scheme, so the \
-                       file is previewed rather than handed to an external launcher — the \
+                       file is previewed rather than refused as a foreign scheme — the \
                        grammar itself is pinned on reachable inputs by \
                        scheme_of_follows_the_rfc_grammar",
                 uri: "/notes/12:30 standup.md",
@@ -935,8 +984,8 @@ mod tests {
             NAMED_CLASSIFY_ROWS,
             "the classification table must carry its {NAMED_CLASSIFY_ROWS} named rows, not {}. \
              They are not a sample: each names one clause of the module's ten-row table or one \
-             edge the URI grammar has, and the five REFUSING rows — which carry four DISTINCT \
-             reasons between them — are what stop `Refuse` from being unreachable in the range \
+             edge the URI grammar has, and the REFUSING rows — which carry DISTINCT reasons \
+             between them — are what stop `Refuse` from being unreachable in the range \
              assertion below.",
             cases.len()
         );
@@ -980,19 +1029,20 @@ mod tests {
         );
     }
 
-    /// The four refusal reasons [`classify`] can answer with are non-empty, read as a
+    /// The refusal reasons [`classify`] can answer with are non-empty, read as a
     /// mid-sentence clause, and are pairwise DISTINCT.
     ///
     /// The reason is the whole of what a reader sees when a click appears to do
-    /// nothing — [`crate::pane_view`] prints it — and the four name four different
-    /// situations with four different responses: an `about:` URI is a document with no
-    /// location, a foreign authority is a security refusal, an empty `file:` path is a
-    /// malformed link, and no scheme with no path is an empty `href`. Two sharing a
-    /// string collapse two of those into a message that cannot be acted on.
+    /// nothing — [`crate::pane_view`] prints it and the toast shows it — and each names
+    /// a different situation: an `about:` URI is a document with no location, a foreign
+    /// authority is a security refusal, an empty `file:` path is a malformed link, no
+    /// scheme with no path is an empty `href`, and a scheme outside [`LAUNCH_SCHEMES`]
+    /// has a handler that could be anything. Two sharing a string collapse two of those
+    /// into a message that cannot be acted on.
     #[test]
     fn classify_refusal_reasons_are_distinct_and_mid_sentence() {
         /// How many refusing arms [`classify`] has, as a literal.
-        const NAMED_REFUSALS: usize = 4;
+        const NAMED_REFUSALS: usize = 5;
 
         let probes = [
             ("an about: URI naming no anchor", "about:blank", ""),
@@ -1003,6 +1053,11 @@ mod tests {
             ),
             ("a file: URI with an empty path", "file://", SOURCE),
             ("a target with neither scheme nor path", "", SOURCE),
+            (
+                "a scheme outside LAUNCH_SCHEMES",
+                "ssh://example.invalid/x",
+                SOURCE,
+            ),
         ];
         assert_eq!(
             probes.len(),
@@ -1041,8 +1096,9 @@ mod tests {
                 seen.insert(reason),
                 "the refusal reason for {what} ({reason:?}) duplicates another arm's. All \
                  {NAMED_REFUSALS} must be DISTINCT: a document with no location, a link to \
-                 another host, a malformed file: URI and an empty href are four different \
-                 situations, and only the printed string tells the user which one they hit."
+                 another host, a malformed file: URI, an empty href and a scheme outside \
+                 LAUNCH_SCHEMES are different situations, and only the printed string tells the \
+                 user which one they hit."
             );
         }
 
@@ -1338,8 +1394,8 @@ mod tests {
     // === The private helpers, exercised through their own edges ===
 
     /// [`scheme_of`] implements RFC 3986's grammar rather than "the text before the
-    /// first colon", and the difference decides whether a LOCAL path is handed to an
-    /// external launcher.
+    /// first colon", and the difference decides whether a LOCAL path is previewed or
+    /// refused.
     ///
     /// There is deliberately NO `C:\…` row. This crate runs only on Linux, so a
     /// drive letter is not an input this function can receive, and pinning one would
@@ -1348,8 +1404,8 @@ mod tests {
     /// rejects it because its first character is not ALPHA.
     ///
     /// The `12:30` row is what a `uri.split_once(':')` gets wrong: it would answer
-    /// `Some("/notes/12")`, and `classify`'s row-9 case for the same input would hand
-    /// a local path to the desktop as an `OpenExternally`.
+    /// `Some("/notes/12")`, and `classify`'s row-9 case for the same input would refuse
+    /// the local file as a foreign scheme rather than preview it.
     #[test]
     fn scheme_of_follows_the_rfc_grammar() {
         let cases: [(&str, Option<&str>); 9] = [
@@ -1368,12 +1424,11 @@ mod tests {
             assert_eq!(
                 scheme_of(uri),
                 want,
-                "scheme_of({uri:?}) must be {want:?}. A FALSE scheme is the dangerous \
-                 direction: `classify` hands anything with a non-file scheme to the platform \
-                 URI launcher, so a path segment mistaken for one would ask the desktop to open \
-                 a handler for a string out of a document the user merely previewed. A MISSED \
-                 scheme is the quiet direction: an `https` link would be previewed as a local \
-                 file, core would answer 0, and the click would appear to do nothing."
+                "scheme_of({uri:?}) must be {want:?}. A FALSE scheme refuses a local file: \
+                 `classify` refuses every scheme outside LAUNCH_SCHEMES, so a path segment \
+                 mistaken for one makes a link to a file the user can preview do nothing but \
+                 print. A MISSED scheme is quiet too: an `https` link would be previewed as a \
+                 local file, core would answer 0, and the click would appear to do nothing."
             );
         }
     }

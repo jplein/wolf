@@ -562,23 +562,52 @@ extension PaneContainerView {
 
   /// Repoints the preview `win` at the linked file `path` (a clicked `file://`
   /// link). Asks core to `preview_file`; on success (`src > 0`) stashes any
-  /// `fragment` to scroll after the reload and requests a coalesced reload. On `0`,
-  /// an existing-but-non-previewable file is handed to the OS default
-  /// app (`NSWorkspace.open`); a missing file is a no-op.
+  /// `fragment` to scroll after the reload and requests a coalesced reload. On `0`
+  /// the file goes to `openDeclinedFile(_:inPane:)`, which never hands it to its
+  /// default application (specs/preview-trust.md#5-following-a-clicked-link).
   func previewFile(win: Int64, path: String, fragment: String?) {
     let src = handle.preview_file(win, path)
     if src == 0 {
-      // Not previewable. If the file exists, let the OS default app open
-      // it; if it is missing, do nothing (keep the preview view-only).
-      if FileManager.default.fileExists(atPath: path) {
-        NSWorkspace.shared.open(URL(fileURLWithPath: path))
-      }
+      openDeclinedFile(path, inPane: win)
       return
     }
     if let fragment {
       pendingPreviewFragments[win] = fragment
     }
     previewReloadCoalescer.request()
+  }
+
+  /// Opens a local file core declined to preview, as
+  /// `PreviewLinkSeam.declinedFile(exists:isRegularFile:prefix:)` decides: a text file
+  /// is edited in the clicked pane `paneWin`, anything else is revealed in Finder, and a
+  /// missing file is a no-op. Only a regular file is read, so a FIFO or a tty never blocks.
+  func openDeclinedFile(_ path: String, inPane paneWin: Int64) {
+    let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath()
+    let exists = FileManager.default.fileExists(atPath: resolved.path)
+    let isRegularFile =
+      (try? resolved.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile ?? false
+    var prefix = Data()
+    if isRegularFile, let file = try? FileHandle(forReadingFrom: resolved) {
+      prefix = (try? file.read(upToCount: PreviewLinkSeam.textSniffLength)) ?? Data()
+      try? file.close()
+    }
+    switch PreviewLinkSeam.declinedFile(
+      exists: exists, isRegularFile: isRegularFile, prefix: prefix)
+    {
+    case .openInEditor:
+      handle.focus_win(paneWin)
+      handle.open(path)
+    case .revealInFinder:
+      NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    case .ignore:
+      break
+    }
+  }
+
+  /// Shows why a clicked preview link was refused in the message toast, where
+  /// `reason` is a `PreviewLinkSeam.Action.refuse` payload.
+  func refusePreviewLink(reason: String) {
+    handle.echo_error(PreviewLinkSeam.refusalMessage(reason))
   }
 
   /// A preview web view finished loading: mark the window as having loaded content

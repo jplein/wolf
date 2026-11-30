@@ -525,6 +525,7 @@ uint8_t __swift_bridge__$WolfCoreHandle$request_close_tab(void* self);
 uint8_t __swift_bridge__$WolfCoreHandle$request_unsaved(void* self);
 bool __swift_bridge__$WolfCoreHandle$show_unsaved(void* self);
 void __swift_bridge__$WolfCoreHandle$open(void* self, void* path);
+void __swift_bridge__$WolfCoreHandle$echo_error(void* self, void* message);
 void __swift_bridge__$WolfCoreHandle$chdir(void* self, void* path);
 void __swift_bridge__$WolfCoreHandle$set_background(void* self, bool dark);
 void __swift_bridge__$WolfCoreHandle$close_pane(void* self);

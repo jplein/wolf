@@ -2112,6 +2112,8 @@ exit_bands! {
     RV_EXITS = 154..=155;
     /// The exit codes `preview_trust::PT_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
     PT_EXITS = 156..=157;
+    /// The exit code `preview_trust::LR_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40.
+    LR_EXITS = 158..=158;
     /// The exit codes `tab_bar::TAB_BAR_BODY` adds to [`POINTER_PREAMBLE`]'s.
     TB_EXITS = 160..=163;
     /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to

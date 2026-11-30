@@ -384,6 +384,12 @@ pub enum InputEvent {
         /// The wait's id in the core's registry.
         id: u64,
     },
+    /// Show `message` in the message toast as an error and keep it in `:messages`, through
+    /// `nvim_echo` with the `ErrorMsg` highlight. Sent by [`crate::WolfCore::echo_error`].
+    EchoError {
+        /// The text to show.
+        message: String,
+    },
 }
 
 impl InputEvent {
@@ -441,7 +447,8 @@ impl InputEvent {
             | InputEvent::BindTerminal { .. }
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
-            | InputEvent::RegisterWait { .. } => false,
+            | InputEvent::RegisterWait { .. }
+            | InputEvent::EchoError { .. } => false,
         }
     }
 
@@ -476,7 +483,8 @@ impl InputEvent {
             | InputEvent::BindTerminal { .. }
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
-            | InputEvent::RegisterWait { .. } => false,
+            | InputEvent::RegisterWait { .. }
+            | InputEvent::EchoError { .. } => false,
         }
     }
 }
@@ -648,7 +656,27 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::ToggleFullWidth => toggle_full_width(nvim).await,
         InputEvent::SetUiFocus { gained } => set_ui_focus(nvim, *gained).await,
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
+        InputEvent::EchoError { message } => echo_error(nvim, message).await,
     }
+}
+
+/// Echoes `message` as an `ErrorMsg` into the message history, which shows as a toast: the call
+/// `init.lua`'s `echo_error` makes.
+async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
+    let _ = nvim
+        .request(
+            "nvim_echo",
+            vec![
+                Value::Array(vec![Value::Array(vec![
+                    Value::from(message),
+                    Value::from("ErrorMsg"),
+                ])]),
+                Value::from(true),
+                Value::Map(vec![]),
+            ],
+        )
+        .await?;
+    Ok(())
 }
 
 /// Registers wait `id` on `path`'s buffer through the init.lua `wolf_wait_register` helper,

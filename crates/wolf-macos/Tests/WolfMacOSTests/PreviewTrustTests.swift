@@ -40,6 +40,11 @@ private final class StubNavigationAction: WKNavigationAction {
 /// | M2 | `testEveryPreviewUserScriptRunsInThePreviewWorld` | configuration |
 /// | M3 | `testTheDelegateCancelsNavigationsTheContainerDidNotIssue` | policy |
 /// | M4 | `testTheDelegateAdmitsALoadTheContainerIssuedOnce` | policy |
+/// | M5 | `testAClickedTextFileCoreDeclinesOpensInTheClickedPane` | link |
+/// | M6 | `testARefusedSchemeIsCancelledAndSaysSoInTheToast` | link |
+///
+/// M5 and M6 read what the delegate's link handling left in core, a window's buffer and the
+/// toast, never the page.
 @MainActor
 final class PreviewTrustTests: XCTestCase {
 
@@ -72,6 +77,16 @@ final class PreviewTrustTests: XCTestCase {
     case .some(.cancel): return ".cancel"
     case .some(let other): return "policy \(other.rawValue)"
     }
+  }
+
+  /// Core's toast lines, each its chunks' text, joined with newlines, as `TerminalToastTests`
+  /// reads them.
+  private func toastText(_ fixture: PreviewViewFixture) -> String {
+    let lines = fixture.handle.toast().lines()
+    return (0..<lines.len()).map { index in
+      let chunks = lines[index].chunks()
+      return (0..<chunks.len()).map { chunks[$0].text().toString() }.joined()
+    }.joined(separator: "\n")
   }
 
   // MARK: - M1: page script is off
@@ -163,5 +178,79 @@ final class PreviewTrustTests: XCTestCase {
       "a second `.other` navigation to the same base must be cancelled, but the delegate"
         + " answered \(describe(again)). `.allow` means one load admits any number of"
         + " navigations, so a page can reload itself to its own URL")
+  }
+
+  // MARK: - M5: a clicked text file core declines opens in the clicked pane
+
+  /// M5. The source window is made active first, so a file opened without focusing the clicked
+  /// preview lands in the source pane, which the last assertion tells apart.
+  func testAClickedTextFileCoreDeclinesOpensInTheClickedPane() {
+    guard let fixture = PreviewViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let handle = fixture.handle
+    let previewWin = fixture.previewWin
+    let cwd = (fixture.probePath as NSString).deletingLastPathComponent
+    let notesPath = (cwd as NSString).appendingPathComponent("notes.txt")
+    do {
+      try "Plain notes, not Markdown.\n".write(toFile: notesPath, atomically: true, encoding: .utf8)
+    } catch {
+      XCTFail("premise: could not write \(notesPath): \(error)")
+      return
+    }
+    guard let sourceWin = handle.windows().map({ $0.win() }).first(where: { $0 != previewWin })
+    else {
+      XCTFail("premise: the split fixture must hold a source window beside preview \(previewWin)")
+      return
+    }
+    handle.focus_win(sourceWin)
+    guard fixture.base.wake(until: { fixture.container.activeWin == sourceWin }) else {
+      XCTFail(
+        "premise: focus_win(\(sourceWin)) must make the source window active; active is"
+          + " \(fixture.container.activeWin)")
+      return
+    }
+
+    let answer = verdict(fixture, .linkActivated, URL(fileURLWithPath: notesPath))
+    XCTAssertEqual(
+      answer, .cancel,
+      "a clicked link must be cancelled and followed out of band, but the delegate answered"
+        + " \(describe(answer))")
+    var shown = ""
+    let opened = fixture.base.wake(until: {
+      shown = handle.win_buffer(previewWin).abs_path().toString()
+      return shown == notesPath
+    })
+    XCTAssertTrue(
+      opened,
+      "a clicked .txt link core declines to preview must open as text in the clicked preview"
+        + " window \(previewWin), but it shows \(shown.debugDescription). Premise: core's"
+        + " `preview_file` answers 0 for a .txt file; if it previews one, this window shows a"
+        + " preview scratch instead. Unchanged, the file was never opened, or it opened in the"
+        + " source pane because the clicked pane was not focused first")
+    let source = handle.win_buffer(sourceWin).abs_path().toString()
+    XCTAssertEqual(
+      source, fixture.probePath,
+      "the source window \(sourceWin) must keep \(fixture.probePath); showing \(notesPath), the"
+        + " declined file opened in whichever pane was active rather than in the clicked one")
+  }
+
+  // MARK: - M6: a refused scheme is cancelled and the toast says why
+
+  /// M6.
+  func testARefusedSchemeIsCancelledAndSaysSoInTheToast() {
+    guard let fixture = PreviewViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let expected = PreviewLinkSeam.refusalMessage(PreviewLinkSeam.schemeRefusal)
+    let answer = verdict(fixture, .linkActivated, URL(string: "ssh://example.invalid/x")!)
+    XCTAssertEqual(
+      answer, .cancel,
+      "a clicked `ssh:` link must be cancelled, but the delegate answered \(describe(answer))")
+    let said = fixture.base.wake(until: { self.toastText(fixture).contains(expected) })
+    XCTAssertTrue(
+      said,
+      "a clicked `ssh:` link must say why it was refused in the toast,"
+        + " \(expected.debugDescription), but core's toast reads \(toastText(fixture).debugDescription). Empty means the"
+        + " refusal never reached core's `echo_error`; another refusal means the seam refused it"
+        + " for something other than its scheme")
   }
 }
