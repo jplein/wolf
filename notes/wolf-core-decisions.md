@@ -50,7 +50,7 @@ The last two are the pattern to follow when adding a capability: prefer a subpro
 
 The embedded runtime — nvim, `init.lua`, the vendored plugins and parsers — is Wolf's and is replaced wholesale on upgrade; nothing under it is user-writeable. Everything under `state_dir()` is the user's. Wolf keeps its own state there, `wolf.sqlite`, and deletes the files it replaces ([§1](../specs/application-state.md#files-wolf-removes)), but never modifies the user's `runtime_user/` and `parsers_user/`, with one exception: `seed_runtime_user_dir` writes the `init_user.lua` template into a missing or empty `runtime_user/`, and never again once the directory has anything in it — even when the template file itself is absent, because a non-empty directory is the user's and a deleted template may be a decision.
 
-Core resolves the durable directories (`swap`, `spell`, `runtime_user`, `parsers_user`) and hands them to `init.lua` as `WOLF_*` environment variables, so `init.lua` needs no platform knowledge. Seeding happens in `WolfCore::start`, not in `spawn`, so the crash-respawn path carries no new failure surface; a seed failure warns and startup continues.
+Core resolves the durable directories (`swap`, `spell`, `backup`, `runtime_user`, `parsers_user`) and hands them to `init.lua` as `WOLF_*` environment variables, so `init.lua` needs no platform knowledge. Seeding happens in `WolfCore::start`, not in `spawn`, so the crash-respawn path carries no new failure surface; a seed failure warns and startup continues.
 
 ## Liveness and restart
 

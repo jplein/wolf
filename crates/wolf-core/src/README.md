@@ -138,7 +138,7 @@ Resolves the platform state directory, which holds `wolf.sqlite`, and the direct
 **Public API**
 
 - `state_dir()` — `WOLF_STATE_DIR` overrides the platform default; `swap_dir_for(cwd)` derives a stable per-project swap dir under it, so a fresh nvim finds a dead one's swaps.
-- `spell_dir()` / `runtime_user_dir()` / `parsers_user_dir()` — global subdirs of `state_dir()`, not per-project, exported as matching `WOLF_*` env vars; `None` when unresolvable. `seed_runtime_user_dir(dir)` seeds the `INIT_USER_FILE_NAME` template into a missing or empty dir only; a non-empty dir is never touched, even without the template ([why](../../../notes/wolf-core-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
+- `spell_dir()` / `backup_dir()` / `runtime_user_dir()` / `parsers_user_dir()` — global subdirs of `state_dir()`, not per-project, exported as matching `WOLF_*` env vars; `None` when unresolvable. `seed_runtime_user_dir(dir)` seeds the `INIT_USER_FILE_NAME` template into a missing or empty dir only; a non-empty dir is never touched, even without the template ([why](../../../notes/wolf-core-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
 
 #### `app_state.rs`
 

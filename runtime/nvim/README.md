@@ -6,7 +6,7 @@
 nvim --embed --clean -u <init.lua> -i NONE
 ```
 
-with `NVIM_APPNAME=wolf`, the `XDG_*` dirs pinned under a private temp dir, `WOLF_SWAP_DIR` and `WOLF_SPELL_DIR` always exported, and `WOLF_RUNTIME_USER_DIR` / `WOLF_PARSERS_USER_DIR` exported when the platform state dir resolves (see [`state.rs`](../../crates/wolf-core/src/README.md#staters) for the resolvers).
+with `NVIM_APPNAME=wolf`, the `XDG_*` dirs pinned under a private temp dir, `WOLF_SWAP_DIR`, `WOLF_SPELL_DIR` and `WOLF_BACKUP_DIR` always exported, and `WOLF_RUNTIME_USER_DIR` / `WOLF_PARSERS_USER_DIR` exported when the platform state dir resolves (see [`state.rs`](../../crates/wolf-core/src/README.md#staters) for the resolvers).
 
 Which copy is loaded depends on the tree. The macOS app resolves a `WOLF_INIT_LUA` override first, then the bundled `Contents/Resources/init.lua`, then the in-repo `runtime/nvim/init.lua` (see [`TabCore.swift`](../../crates/wolf-macos/Sources/WolfMacOS/TabCore.swift)'s `initLuaPath`).
 
@@ -340,6 +340,14 @@ That encoding holds only while both the full path and its resolved path fit in `
 
 **The `SwapExists` autocmd never lets the blocking E325 prompt show**: a dead owner's swap is recovered with `v:swapchoice = "r"` and then deleted, and any other is edited past with `"e"`. It fires only on the file-load path, where nvim arms the choice machinery, so the naming path is defended by name avoidance, below.
 
+**A save copies the file into `WOLF_BACKUP_DIR` first, and keeps the copy only when the write fails.** With `'writebackup'` off, a write that stops partway leaves the file truncated. `'backup'` is off, so a write that succeeds deletes its copy. `'backupcopy'` is `yes`, so the file is overwritten in place, never renamed away, keeping its inode, hard links, extended attributes and the file watcher's view of it.
+
+`'backupskip'` is empty, since its default skips `$TMPDIR` and exists for a renaming backup. `'backupdir'` never holds the default's `.`, which puts a `file~` beside the user's file, and its trailing `//` names each copy by its file's full path, so one global directory serves every project. Core creates it before launch, because one Neovim cannot create fails every save with `E303` ([measurements](../../notes/captive-nvim-options.md#write-backups)).
+
+**Modelines are off, so a document sets no option.** With them on, prose such as `Some notes, ex: buy milk` in a file's first or last five lines reads as a modeline and raises `E518`, which refuses [`wolf_open_split_left`](#wolf_open_split_leftpath) and shows as a toast on an open or a restore. A real modeline could also turn the document's swap file off or make its buffer `nofile`.
+
+**Neovim's built-in EditorConfig plugin stays on, and a project's `.editorconfig` applies each property as EditorConfig defines it, with two exceptions.** `trim_trailing_whitespace` spares Markdown, where two trailing spaces are a hard break: init.lua's handler reads the filetype at write time, since a new untitled buffer is named before its filetype is set. `spelling_language` wins over the `en` that `WolfSpell` sets ([mechanism](../../notes/captive-nvim-options.md#editorconfig-overrides)).
+
 **`autoread` alone re-reads only on some triggers**, so the `WolfAutoRead` augroup drives `:checktime` on focus regain, buffer entry and idle. Focus regain is the `FocusGained` that `WolfCore::set_ui_focus(true)` fires, so a file one tab saves reloads in another when that tab gains focus.
 
 **A colorscheme on `runtimepath` does nothing on its own**, unlike a plugin, so the lighthouse block both prepends its directory and runs `:colorscheme`.
@@ -348,9 +356,13 @@ That encoding holds only while both the full path and its resolved path fit in `
 
 **What the gate buys is injected fenced-language highlighting, not markdown highlighting.** Neovim starts treesitter on a markdown buffer with no gate at all, so `vim.treesitter.highlighter.active` cannot witness the gate, and only an injected child langtree for the fenced language can ([measurement](../../notes/runtime/nvim/init.lua.md#vendored-tree-resolution)).
 
-**Spell checking is prose-only, from a `WolfSpell` FileType autocmd registered before `syntax on`.** Measured on the pinned nvim, one registered after `syntax on` never fires for a markdown startup file argument. Its pattern is `*`, setting `'spell'` off for every other filetype, because nvim's reset from the global value on a buffer switch turns spell on everywhere once anything sets `vim.o.spell`. `'spelllang'` is `en`, the only `.spl` the pinned runtime ships, since a missing one opens a blocking download prompt with nowhere to draw under `ext_messages`.
+**Spell checking is prose-only, from a `WolfSpell` FileType autocmd registered before `syntax on`.** Measured on the pinned nvim, one registered after `syntax on` never fires for a markdown startup file argument. Its pattern is `*`, setting `'spell'` off for every other filetype, because nvim's reset from the global value on a buffer switch turns spell on everywhere once anything sets `vim.o.spell`. `'spelllang'` defaults to `en`, the only `.spl` the pinned runtime ships.
 
 The durable dictionary is the global `'spellfile'` at `WOLF_SPELL_DIR/en.utf-8.add` ([why global](../../notes/runtime/nvim/init.lua.md#spellfile-is-global)). Core creates that directory before launch, because nvim never creates an explicitly set spellfile's parent and `zg` would fail with E484 silently.
+
+**A missing spell file is offered through Wolf's own `SpellFileMissing` handler, which replaces the spellfile plugin's.** Neovim raises the event inside the core call that enters a buffer whose language has no spell file, such as an open, a split or a restore, and can raise it again afterwards. The handler defers the download prompt until that call has returned, so a front-end blocked on a split or a restore can answer it, and asks once per language in each Neovim, because the plugin asks again after a decline. The prompt shows on the command line and takes an answer, on both platforms.
+
+With no `curl` on `PATH` for the download, the handler toasts a warning instead of prompting, and the wolf-gnome package adds none of its own ([mechanism](../../notes/captive-nvim-options.md#spell-file-downloads)). After a download it puts back the `'spell'` the plugin's reload toggles off. The file lands in `WOLF_SPELL_DIR` through a `stdpath("data")/site/spell` link, since that data dir is private, and `stdpath("data")/site` on `'runtimepath'` is where Neovim finds it.
 
 **`init_user.lua` loads last, and its errors warn instead of failing startup**, so user settings override every Wolf default and a broken user file costs a `:messages` warning rather than the editor. Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
 
@@ -386,6 +398,7 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 - Nothing reaps a stale swap file, because a wrong staleness predicate would silently delete the only copy of someone's unsaved edits; the one delete is the `SwapExists` recover branch's, after the contents are in a buffer. Repeated crashes in one project therefore accumulate stale swaps, so a later launch may name its startup buffer `Untitled 3.md`, until the recovered buffers are opened and consume their swaps.
 - Fenced-code injection depends on the two vendored trees resolving. A host with neither the bundle's siblings nor the devShell's exports still gets base markdown highlighting from the pinned Neovim, but no injections, and every fence outside the seven parsers Neovim ships renders plain in the preview.
 - `nvim-treesitter-textobjects` ships bundled and inert: it is on `runtimepath` with no setup and no keymaps. It deliberately has no environment fallback: nothing off the bundle produces such a tree, and, the tree being inert, no test could tell a fallback from its absence.
+- A spell language with no installed spell file, such as one a project's EditorConfig names, checks nothing until its file is downloaded. A declined language is not asked again until that tab's Neovim restarts.
 - A Markdown LSP and a formatter are not wired.
 - `:checktime` on focus regain depends on the front-end reporting focus through `WolfCore::set_ui_focus`. The macOS front-end reports each tab's; the GNOME one does not, so there the reload is driven by buffer entry and idle.
 - `:saveas` of a buffer that has a swap, onto a name where a crashed session left a swap, shows that swap's `ATTENTION` text as a toast. It is never a prompt ([why](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).

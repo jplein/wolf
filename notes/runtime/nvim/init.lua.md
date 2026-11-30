@@ -6,7 +6,7 @@ Last verified at commit `3a62e0a429331b259be6cf829d920fdd22556c56`.
 
 `'spellfile'` is local to the buffer, but its global value seeds every new buffer, verified on all three open paths: a startup file argument, `:edit`, and `:enew` followed by `set ft=markdown`. Moving the assignment into a FileType autocmd registered later in the file fails for a markdown startup file argument, for the same `syntax on` ordering reason as the `WolfSpell` autocmd. If a buffer-local value is ever needed, set it inside the existing `WolfSpell` callback rather than registering a new autocmd.
 
-Left unset, nvim derives `'spellfile'` from the first writable runtimepath entry, which sits under the private `XDG_DATA_HOME` wolf-core pins for hermeticity, so a taught word would die with the process. nvim names the dictionary from `'spelllang'` and `'encoding'` (`<lang>.utf-8.add`), so a filename that disagrees with `SPELL_LANG` makes `zg` write a file nvim never reads back.
+Left unset, nvim derives `'spellfile'` from the first writable runtimepath directory, which need not be `WOLF_SPELL_DIR`'s, so a taught word could land where it dies with the process. nvim names the dictionary from `'spelllang'` and `'encoding'` (`<lang>.utf-8.add`), so a filename that disagrees with `SPELL_LANG` makes `zg` write a file nvim never reads back.
 
 ## Vendored tree resolution
 

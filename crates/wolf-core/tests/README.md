@@ -35,6 +35,7 @@ Its own helpers:
 - `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s abbreviations: `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
 - `self_sigkill` crashes nvim from its own `:lua` line, so what the command line shows afterwards is not pinned: a dying nvim's last frames may be lost ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC. Its timeout names the active window and its `win_buffers` entry.
+- `shipped_en_spell_file(core)` returns the live nvim's `$VIMRUNTIME/spell/en.utf-8.spl`, the only `.spl` the pinned Neovim ships, which a test copies as another language's spell file. It panics naming the path when the file is missing.
 - The browser preview's loopback HTTP client. `http_request` sends a `GET` with a chosen `Host` or none, `http_get` with the server's `own_host`, and returns an `HttpResponse`, which has no `Debug`, so that a failure message quotes its `summary()` rather than a page whose head inlines about 1 MB of fonts. `loopback_connect` returns `None` only for a refused connection, and a connection it makes counts as the server's activity. `port_from_url`, `path_from_url`, `prefix_from_url` and `wait_for_markdown_active` go with it.
 
 **Gotchas**
@@ -199,6 +200,17 @@ Real Neovim and the default shell, pinned to `/bin/sh`, in the drawer's pty; `si
 - `:q`, `:wq`, `:x`, `ZZ`, `ZQ` and `InputEvent::ClosePane` draining `CloseTab`; `:close`, `<C-w>c` and `<C-w>q` refused.
 - `<C-w>q` and `ClosePane` on the drawer closing only the drawer, its session live.
 
+#### `editorconfig.rs`
+
+Real Neovim.
+
+**Covers** — a project `.editorconfig` setting `trim_trailing_whitespace` and `spelling_language = de`: a Markdown save keeping its two-space hard break, for an opened file and a new untitled buffer; a text file still trimmed on save; and `'spelllang'` taking `de` over `WolfSpell`'s `en` on both paths.
+
+**Gotchas**
+
+- Each test first installs a copy of the shipped `en.utf-8.spl` as `de` in the durable spell dir, through a temp file and a rename since the binary's tests share it, so no download prompt takes the keys a test types.
+- A kept hard break is asserted only once `b:editorconfig` holds the trim property, so it cannot pass with EditorConfig off.
+
 #### `empty_state_cwd.rs`
 
 Real Neovim.
@@ -292,6 +304,12 @@ Headless; no filesystem.
 Real Neovim.
 
 **Covers** — the `ext_messages` fold into `Snapshot.toast`: `nvim_echo`, `:messages` and `WolfCore::echo_error` filling it, a message replacing the last, `search_count` suppressed, the next key clearing the toast, and a `confirm` prompt kept until answered and never brought back.
+
+#### `modelines.rs`
+
+Real Neovim; cwds from `short_tempdir()`, so each fixture has a swap file.
+
+**Covers** — a file whose last line is a real modeline keeping its swap file and an empty `'buftype'`, opened and restored by `rebuild_layout`, and prose shaped like a modeline, `ex: buy milk`, opening a split through `open_split_left`.
 
 #### `mru.rs`
 
@@ -534,7 +552,7 @@ Real Neovim, in a binary of its own because it sets the process-wide `SIGPIPE` d
 
 Real Neovim. The suite's smoke test: if it fails, nothing else in the real-nvim set is meaningful.
 
-**Covers** — attaching as an `ext_linegrid` UI: grid 1 at the requested size, the highlight defaults, a non-empty `mode_infos`, and a clean `shutdown`; and every start creating the durable user directories under `state_dir()` and exporting each into the captive nvim's environment.
+**Covers** — attaching as an `ext_linegrid` UI: grid 1 at the requested size, the highlight defaults, a non-empty `mode_infos`, and a clean `shutdown`; and every start creating the durable user directories under `state_dir()` and exporting each into the captive nvim's environment, with `'backupdir'` at the backup directory and its trailing `//`.
 
 #### `spell.rs`
 
@@ -544,11 +562,19 @@ Real Neovim.
 
 **Gotchas** — Each `:e`-driven spell assertion is paired with a `&filetype` precondition, so a failure points at the prose set rather than at filetype detection.
 
+#### `spell_download.rs`
+
+Real Neovim and the real `curl`, which downloads from a `file://` directory that `require('nvim.spellfile').config` names, since no gate has network.
+
+**Covers** — a typed `'spelllang'` with no spell file prompting on the command line, and `y` downloading the file into `WOLF_SPELL_DIR` with the window's `'spell'` back on; a spell file in `WOLF_SPELL_DIR` found on the runtime path; no `curl` on `PATH` toasting a warning instead of prompting; and a two-leaf restore in a project whose EditorConfig names a missing language returning its windows, then prompting once, a later buffer asking nothing.
+
+**Gotchas** — Each test uses its own language, because the binary's tests share one `WOLF_SPELL_DIR`. A project `.editorconfig` holding only `root = true` keeps any file above the temp dir from naming a language.
+
 #### `spell_durable.rs`
 
 Real Neovim.
 
-**Covers** — a `zg`-added word landing in `<state_dir>/spell/en.utf-8.add` and reading back good in a second core over the same state dir, and a state dir with a comma in its path still receiving the swap file and the `zg` write, which pins init.lua's escaping of `'directory'` and `'spellfile'`.
+**Covers** — a `zg`-added word landing in `<state_dir>/spell/en.utf-8.add` and reading back good in a second core over the same state dir, and a state dir with a comma in its path still receiving the swap file and the `zg` write and reading back `'backupdir'` escaped, which pins init.lua's escaping of `'directory'`, `'spellfile'` and `'backupdir'`.
 
 **Gotchas** — Its cwds come from `short_tempdir()`, or under a deep `TMPDIR` the comma case finds no swap file.
 
@@ -564,7 +590,7 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 
 Headless; explicit `tempfile` dirs.
 
-**Covers** — `state`'s directories: `state_dir` under `WOLF_STATE_DIR`, `swap_dir_for` per canonical cwd, the `spell_dir`, `runtime_user_dir` and `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time seed, and `NvimConfig::from_env` falling back to ephemeral swap and spell dirs.
+**Covers** — `state`'s directories: `state_dir` under `WOLF_STATE_DIR`, `swap_dir_for` per canonical cwd, the `spell_dir`, `backup_dir`, `runtime_user_dir` and `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time seed, and `NvimConfig::from_env` falling back to ephemeral swap, spell and backup dirs.
 
 #### `swap_recovery.rs`
 
@@ -685,3 +711,14 @@ The real `wolf` binary, against a real `OpenListener` or a raw `UnixListener` th
 **Covers** — exit `0` on each close of the waited buffer's pane or buffer, and on `:q` after a hide by `:e other`; exit `1` after `:cq` in the waited window, on any tab close, on a crash or a restart, and for a path no buffer shows; a hung-up command leaving other waits alone; and `git commit` with `wolf --wait` as its editor.
 
 **Gotchas** — A case closing the last pane shuts the core down once `CloseTab` drains, so the `0` must arrive first.
+
+#### `write_backup.rs`
+
+Real Neovim, its own binary: it points the process-global `WOLF_NVIM_BIN` at a wrapper script that runs the pinned Neovim under `ulimit -f 64` with `SIGXFSZ` ignored, so a large write fails partway.
+
+**Covers** — a save that fails with `E514` leaving the file's text and inode and its copy in `<state_dir>/backup`, and a save that succeeds leaving no copy and keeping the inode.
+
+**Gotchas**
+
+- The failing case turns the buffer's swap off, because with it on the limit trips first in the swap file and the write never starts.
+- The succeeding case reads the backup dir only after a probe, because the file holds the new text before Neovim deletes its copy, inside the same `:write`.
