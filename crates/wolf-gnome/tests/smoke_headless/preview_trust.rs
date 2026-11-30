@@ -423,8 +423,9 @@ exit 0
 /// | LR2 | the `:messages` readback holds [`refusal_message`] of [`SCHEME_REFUSAL`] | discriminator |
 ///
 /// LR1 is also the smoke's measure of its own premise, that the click lands on the link: the
-/// pane prints the refusal only for a navigation WebKit raised from it. Under `cage` a launch
-/// does nothing observable, so a link handed to the launcher leaves LR1 red, not a browser up.
+/// pane prints the refusal only for a navigation WebKit raised from it. Under `cage` the launcher
+/// fails an `ssh:` link, and `launch_uri` prints only its "launch failed" line, which does not
+/// hold [`SCHEME_REFUSAL`]; so a link handed to the launcher leaves LR1 red, not a handler run.
 #[test]
 fn refused_preview_link_says_why_in_the_toast_under_cage() {
     const SMOKE: &str = "refused_preview_link_says_why_in_the_toast_under_cage";
@@ -487,8 +488,9 @@ fn refused_preview_link_says_why_in_the_toast_under_cage() {
         format!(
             "the cage log {} does not hold the scheme refusal {SCHEME_REFUSAL:?}. Either the \
              click at ({click_x}, {click_y}) missed the link, so WebKit raised no navigation, or \
-             the `ssh:` link was handed to the launcher, which does nothing under `cage`. Capture \
-             kept at {}.",
+             the `ssh:` link was handed to the launcher, which fails it under `cage`, so \
+             `launch_uri` printed a \"launch failed\" line instead of the refusal. Capture kept \
+             at {}.",
             log_path.display(),
             png.display()
         )
