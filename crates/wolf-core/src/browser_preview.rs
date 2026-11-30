@@ -704,8 +704,9 @@ mod tests {
         );
     }
 
-    /// `fallback_page` (served when a render fails) still carries the reload poller,
-    /// so the tab recovers automatically once the buffer renders again.
+    /// `fallback_page` (served when a render fails) carries a head of only the charset and
+    /// the preview's content security policy, and still carries the reload poller, so the
+    /// tab recovers automatically once the buffer renders again.
     #[test]
     fn fallback_page_carries_reload_script() {
         let page = fallback_page(BASELINE_TICK);
@@ -721,9 +722,18 @@ mod tests {
             page.contains(&BASELINE_TICK.to_string()),
             "the fallback page must embed the baseline tick {BASELINE_TICK}: {page:?}"
         );
-        assert!(
-            page.contains(crate::markdown::PREVIEW_CSP),
-            "the fallback page must carry the preview's content security policy: {page:?}"
+        let head_end = page
+            .find("</head>")
+            .expect("the fallback page must have a </head>");
+        let policy = crate::markdown::PREVIEW_CSP;
+        let expected_head = format!(
+            "<!doctype html><html><head><meta charset=\"utf-8\">\
+             <meta http-equiv=\"Content-Security-Policy\" content=\"{policy}\">"
+        );
+        assert_eq!(
+            &page[..head_end],
+            expected_head,
+            "the fallback page's head must hold only the charset and the preview's policy"
         );
     }
 

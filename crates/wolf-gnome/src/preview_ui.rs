@@ -17,9 +17,9 @@
 //!
 //! A previewed document is untrusted, and `specs/preview-trust.md` is the contract.
 //! [`preview_settings`] builds the settings every preview view is created with, page script
-//! markup off; it is the one object this module builds, and it needs no display. [`AppLoads`]
-//! is the rule [`crate::pane_view`]'s `decide-policy` handler applies: a navigation goes
-//! through only when it answers a load the pane issued.
+//! markup off; it needs no display. [`AppLoads`] is the rule [`crate::pane_view`]'s
+//! `decide-policy` handler applies: a navigation goes through only when it answers a load
+//! the pane issued.
 //!
 //! ## Placement is not this seam's decision
 //!

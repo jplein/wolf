@@ -723,12 +723,11 @@ impl PaneInner {
     ///
     /// **By that method the signal fired in none of the eleven.** Every run reached
     /// `LoadEvent::Finished` with the preview still bound and the app alive, and the
-    /// out-of-base image rendered. That run had no content security policy: the one every
-    /// render carries refuses the stylesheet and the script. That
-    /// worker's container cannot run bubblewrap, so WebKit runs the web process
-    /// unsandboxed there and says so on stderr (`Bubblewrap does not work inside of
-    /// this container, sandboxing will be disabled.`), and the reading says nothing
-    /// about a sandboxed one.
+    /// out-of-base image rendered. Those runs had no content security policy: the one every
+    /// render carries refuses the stylesheet and the script. That worker's container cannot
+    /// run bubblewrap, so WebKit runs the web process unsandboxed there and says so on
+    /// stderr (`Bubblewrap does not work inside of this container, sandboxing will be
+    /// disabled.`), and the reading says nothing about a sandboxed one.
     ///
     /// Pixels are NOT a reading of this and a re-measurement must not use them: after
     /// that deliberate kill the capture was byte-identical to the healthy one, because
