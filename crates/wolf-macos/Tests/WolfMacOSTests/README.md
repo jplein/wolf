@@ -203,6 +203,8 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 **Covers** — over [`PreviewViewFixture.swift`](#previewviewfixtureswift), the macOS half of [Preview trust](../../../../specs/preview-trust.md): the preview web view's `allowsContentJavaScript` is off, and every user script on its controller is in the world `PreviewSeam.contentWorldName` names. The fixture's navigation delegate cancels an `.other` navigation to a foreign URL and a reload, form submission or history step to the base. It cancels an `.other` navigation to a base before `loadPreviewDocument` issues it, allows one after, and cancels a second.
 
+Over a real core, a clicked `.txt` link core declines to preview is cancelled and opens in the clicked preview window, not the active source window, and a clicked `ssh:` link is cancelled and its refusal shows in the toast. These read core's window buffer and toast, never the page.
+
 **Gotchas**
 
 - No page loads, so each navigation is a test-local `WKNavigationAction` subclass handed to the delegate directly, under URLs nothing else loads. That WebKit asks about `loadHTMLString` as `.other` with its base URL, and that the app's scripts run in the named world with page script off, are a person's checks.

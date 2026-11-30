@@ -256,6 +256,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `toast(&self) -> FfiToast` — `ext_messages`.
 - `FfiToast::visible/kind/lines` — `kind` is the last message's kind. Every message's lines are flattened in order.
 - `FfiToastLine::chunks`, `FfiToastChunk::text/fg/bg/special/flags` — Unlike the command line, message color is load-bearing, so each chunk's colors are resolved in Rust against the same highlight table the frame uses.
+- `echo_error(&self, message: String)` — `WolfCore::echo_error`: shows `message` in the toast as an error and keeps it in `:messages`. macOS says through it why a preview link was refused.
 
 ### Appearance and theme
 

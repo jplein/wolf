@@ -138,9 +138,11 @@ Preview rendering smokes read from raw pixels: fenced-code highlighting, the cod
 
 #### `preview_trust.rs`
 
-The preview-trust smoke, read from raw pixels of one capture and the frozen window state, with no OCR ([Preview trust](../../../../specs/preview-trust.md)). It previews a document whose script and `onerror` attribute each paint a box, whose linked stylesheet file paints another, and which aims a timed scripted navigation and a meta refresh at a page of a third colour. No marker colour may show, the page's background must span the pane, and a wheel over the page must still save a scroll, so the app's scroll report runs on it; every failed assertion is reported by its ID.
+The preview-trust smokes, read from raw pixels, the cage log and the frozen window state, with no OCR ([Preview trust](../../../../specs/preview-trust.md)). `hostile_preview_runs_no_script_and_keeps_its_document_under_cage` previews a document whose script and `onerror` attribute each paint a box, whose linked stylesheet file paints another, and which aims a timed scripted navigation and a meta refresh at a page of a third colour. No marker colour may show, the page's background must span the pane, and a wheel over the page must still save a scroll, so the app's scroll report runs on it; every failed assertion is reported by its ID.
 
 The markers paint boxes, not the page, so the background check judges the navigation alone. The policy and markup-off each stop the script alone, so the script check reddens only with both removed ([why](../../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md)).
+
+`refused_preview_link_says_why_in_the_toast_under_cage` clicks an `ssh:` link with a real pointer. LR1 finds `SCHEME_REFUSAL` in the cage log, so the click landed and was refused, and LR2 finds its `refusal_message` in a `:messages` readback, so core echoed why. No smoke clicks a link the launcher takes: under `cage` it does nothing observable, and on a developer's host it would open their browser.
 
 #### `recovery.rs`
 

@@ -399,6 +399,7 @@ Purpose: The Markdown previews: the hosted web views, their loads, scroll and se
 - Grids are skipped only under an opaque, loaded preview web view; the flag survives reloads: WebKit shows the outgoing document.
 - Page script is off (`allowsContentJavaScript = false`), and every app user script, script-message handler and evaluation runs in `previewWorld`, `PreviewSeam.contentWorldName`'s world. A call that names no world runs in the page world, where none of the app's scripts are ([Preview trust](../../../../specs/preview-trust.md#2-page-script-is-off)).
 - Every load goes through `loadPreviewDocument`, which records it for `admitPreviewNavigation`. The navigation delegate cancels a bare `loadHTMLString`, which leaves the pane on its last document.
+- A clicked local file core declines to preview never opens with its default application, since a cloned `.command` file or app bundle would run ([Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link)). `openDeclinedFile(_:inPane:)` calls `focus_win` before `open`, so a text file converts the clicked pane to an editor rather than opening in the active source pane, and it reveals anything else in Finder.
 - Teardown removes the handlers with `removeAllScriptMessageHandlers()`, never per name ([why](../../../../notes/wolf-macos-decisions.md#how-a-preview-reaches-its-web-view)).
 
 #### `PaneContainerView+Restart.swift`

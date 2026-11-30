@@ -308,7 +308,9 @@ Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neov
 
 #### `pane_view_preview.rs`
 
-Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
+Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
+
+The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). A clicked link launches only on the navigation's `is_user_gesture()`, and a refused one is printed and its reason echoed into the toast through `WolfCore::echo_error`.
 
 #### `pane_view_statusbar_font.rs`
 
@@ -353,11 +355,12 @@ Purpose: the pure state machine behind the preview's coalesced render; every ent
 
 #### `preview_link.rs`
 
-Purpose: the pure URI rulebook for a link clicked in the preview: what it means (`classify`, over the URI WebKit already resolved against the base), the base URI a document loads against (`file_uri_for`, whose exact form [Following a link in the preview](../../../notes/wolf-gnome/following-a-link-in-the-preview.md) states), and the fragment-scroll script (`scroll_into_view_js`). [`preview_ui.rs`](#preview_uirs) owns the gates and load strategy.
+Purpose: the pure URI rulebook for a link clicked in the preview: what it means (`classify`, over the URI WebKit already resolved against the base), the base URI a document loads against (`file_uri_for`, whose exact form [Following a link in the preview](../../../notes/wolf-gnome/following-a-link-in-the-preview.md) states), the fragment-scroll script (`scroll_into_view_js`), and a refusal's toast text (`refusal_message`). [`preview_ui.rs`](#preview_uirs) owns the gates and load strategy.
 
 **Decisions**
 
-- Four shapes are refused where the [macOS seam](../../wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift) launches or reads through: a non-anchor `about:` URI, a `file:` URI with an empty path, a target with neither scheme nor path, and a `file:` authority other than empty or `localhost` ([why](../../../notes/wolf-gnome/following-a-link-in-the-preview.md)).
+- Only a `LAUNCH_SCHEMES` scheme answers `OpenExternally`, every other scheme but `file` and `about` is refused, and so is a `file:` authority other than empty or `localhost`: the policy the [macOS seam](../../wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift) shares ([Preview trust §5](../../../specs/preview-trust.md#5-following-a-clicked-link)).
+- Where it diverges from the macOS seam ([why](../../../notes/wolf-gnome/following-a-link-in-the-preview.md)): `require_gesture` refuses a launch the navigation's `is_user_gesture()` does not vouch for, and a `file:` link core declines is refused by the pane, where macOS edits or reveals it.
 - A linked file's Markdown-ness needs the filesystem, so this module always answers `PreviewFile` and core's gate declines.
 
 #### `preview_ui.rs`

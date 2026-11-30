@@ -209,7 +209,7 @@ The toolkit-neutral input vocabulary and its translation into Neovim keystroke n
 
 **Public API**
 
-- `InputEvent` — the events a front-end sends, with `Key`, `KeyEvent`, `MouseButton`, `MouseAction`, `MouseEvent`, `ScrollDirection` and `ScrollEvent`. `RegisterWait` is `WolfCore::wait_on`'s alone.
+- `InputEvent` — the events a front-end sends, with `Key`, `KeyEvent`, `MouseButton`, `MouseAction`, `MouseEvent`, `ScrollDirection` and `ScrollEvent`. `RegisterWait` is `WolfCore::wait_on`'s alone, and `EchoError` is `WolfCore::echo_error`'s: an `ErrorMsg` `nvim_echo` kept in `:messages`, which shows as the message toast.
 - `key_to_notation(&KeyEvent) -> String` — follows the shift contract its doc states.
 - `InputEvent::is_toast_dismissing()` — whether the event is Neovim input that dismisses a showing message toast. The whole rule is in [Input: events](../../../specs/architecture.md#input-events-front-end--core).
 

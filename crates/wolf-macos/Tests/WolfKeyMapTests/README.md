@@ -312,7 +312,9 @@ The three pure file-picker seams, each as a table of cases: `isPickerTrigger` (t
 
 **Covers**
 
-`PreviewLinkSeam.classify(url:sourcePath:)` across every branch — a non-`file` scheme goes to the browser, a same-file fragment scrolls, and a cross-file link previews with or without its fragment — plus the detail that a same-file link with no fragment previews the file rather than scrolling. Path comparison runs through `standardizedFileURL`, so `/a/./x.md` and `/a/x.md` are the same file. It also pins that `scrollIntoViewJS(fragmentId:)` JSON-escapes the id before interpolating it.
+`PreviewLinkSeam.classify(url:sourcePath:)` across every branch. `http`, `https` and `mailto` go to the browser whatever their case, and every other scheme is refused, as are a `file:` host other than `localhost` and an empty link. A relative link to a `.command` file, an app bundle or an executable is previewed, never launched. A same-file fragment scrolls, a same-file link with no fragment previews the file, and a cross-file link previews with or without its fragment.
+
+Path comparison runs through `standardizedFileURL`, so `/a/./x.md` and `/a/x.md` are the same file. It pins `declinedFile(exists:isRegularFile:prefix:)`: a script opens as text, an app bundle and a Mach-O prefix are revealed, and a missing file is ignored. It also pins that `scrollIntoViewJS(fragmentId:)` JSON-escapes the id before interpolating it.
 
 #### `PreviewScrollSeamTests.swift`
 

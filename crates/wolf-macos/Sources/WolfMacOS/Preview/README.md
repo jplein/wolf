@@ -29,10 +29,10 @@ Purpose: The `WKNavigationDelegate` that routes a preview web view's clicked lin
 
 **Decisions**
 
-- Every `.linkActivated` navigation is cancelled and handled out of band: open in the browser, scroll to a fragment, or preview another file. Every other navigation is cancelled unless it answers a load the container recorded through `loadPreviewDocument`, as `PreviewSeam.AppLoads` decides, so a meta refresh, a scripted location change or a form cannot replace the document ([Preview trust](../../../../../specs/preview-trust.md#3-navigation)). A load issued any other way, such as a bare `loadHTMLString`, is cancelled, and the pane stays on its last document.
-- Link classification lives in `WolfKeyMap.PreviewLinkSeam`; this file only dispatches the resulting action.
+- Every `.linkActivated` navigation is cancelled and handled out of band: open in the browser, scroll to a fragment, preview another file, or refuse, saying why in the message toast ([Preview trust §5](../../../../../specs/preview-trust.md#5-following-a-clicked-link)). Every other navigation is cancelled unless it answers a load the container recorded through `loadPreviewDocument`, as `PreviewSeam.AppLoads` decides, so a meta refresh, a scripted location change or a form cannot replace the document ([Preview trust](../../../../../specs/preview-trust.md#3-navigation)). A load issued any other way, such as a bare `loadHTMLString`, is cancelled, and the pane stays on its last document.
+- This file only dispatches the action `WolfKeyMap.PreviewLinkSeam` classifies.
 - `container` is weak because the container retains this delegate (`WKWebView.navigationDelegate` is itself weak).
-- The two `didFail…` callbacks are routine bookkeeping, not an error path: they decrement that window's outstanding-navigation count — see [wolf-macos-decisions.md](../../../../../notes/wolf-macos-decisions.md) for why it is a count. A cancelled policy decision, a clicked link's or a foreign navigation's, can also arrive here, so the container ignores a callback for which it counted no navigation.
+- The two `didFail…` callbacks are routine bookkeeping, not an error path: they decrement that window's outstanding-navigation count ([why a count](../../../../../notes/wolf-macos-decisions.md)). A cancelled policy decision, a clicked link's or a foreign navigation's, can also arrive here, so the container ignores a callback for which it counted no navigation.
 
 #### `PreviewScrollStateHandler.swift`
 

@@ -507,12 +507,14 @@ Purpose: The pure rules behind Copy from a Markdown preview pane — the selecti
 
 #### `PreviewLinkSeam.swift`
 
-Purpose: Classifies a link clicked in the Markdown preview web view into one of three actions, and synthesizes the JavaScript that scrolls a fragment into view.
+Purpose: Classifies a link clicked in the Markdown preview web view, decides what becomes of a local file core declined to preview, both under [Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link), and synthesizes the JavaScript that scrolls a fragment into view.
 
 **Public API**
 
-- `Action` — `.openInBrowser(URL)`, `.scrollToFragment(String)`, `.previewFile(path:fragment:)`, whose path is absolute.
-- `classify(url:sourcePath:)` — `sourcePath` is the absolute path of the file the pane currently shows. Both sides compare through `standardizedFileURL.path`, so `/a/./x.md` matches `/a/x.md`. An empty fragment counts as no fragment, and a URL with no scheme is defensively previewed when it names a path.
+- `Action` — `.openInBrowser(URL)`, `.scrollToFragment(String)`, `.previewFile(path:fragment:)`, whose path is absolute, and `.refuse(String)`, a mid-sentence reason such as `schemeRefusal`.
+- `classify(url:sourcePath:)` — `sourcePath` is the absolute path of the file the pane currently shows. Only a `launchSchemes` scheme opens externally. Paths compare through `standardizedFileURL.path`, so `/a/./x.md` matches `/a/x.md`.
+- `refusalMessage(_:)` — the toast text for a `.refuse` payload.
+- `declinedFile(exists:isRegularFile:prefix:) -> DeclinedFile` — `.openInEditor`, `.revealInFinder` or `.ignore`. `prefix` is the file's first `textSniffLength` bytes, empty for anything but a regular file.
 - `scrollIntoViewJS(fragmentId:) -> String`.
 
 **Decisions**

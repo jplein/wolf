@@ -281,7 +281,7 @@ Headless; no filesystem.
 
 Real Neovim.
 
-**Covers** — the `ext_messages` fold into `Snapshot.toast`: `nvim_echo` and `:messages` filling it, a message replacing the last, `search_count` suppressed, the next key clearing the toast, and a `confirm` prompt kept until answered and never brought back.
+**Covers** — the `ext_messages` fold into `Snapshot.toast`: `nvim_echo`, `:messages` and `WolfCore::echo_error` filling it, a message replacing the last, `search_count` suppressed, the next key clearing the toast, and a `confirm` prompt kept until answered and never brought back.
 
 #### `mru.rs`
 
