@@ -89,6 +89,8 @@ Wolf ships its own Neovim, tuned for Markdown. It must not read the user's `~/.c
 
 The captive `init.lua` lives in this repo at `runtime/nvim/init.lua` and is referenced by the build, so editor behavior is version-controlled alongside the code that depends on it. Swap files are deliberately left enabled, because they are what recovers unsaved edits after a crash restart. The one exception is a file whose path is too long for Neovim to name its swap uniquely, which gets none ([`runtime/nvim/README.md`](../runtime/nvim/README.md#decisions)).
 
+A save first copies the file into a private directory and then overwrites the file in place, so a write that fails partway leaves the file as it was, and the copy stays behind; a write that succeeds deletes its copy ([`runtime/nvim/README.md`](../runtime/nvim/README.md#decisions)).
+
 Each platform pins the binary its own way: the Nix devShell on Linux, and a sha256-pinned Neovim tree bundled into the `.app` on macOS, alongside the vendored plugin, colorscheme, treesitter parsers, and fonts. [Building Wolf](../build.md) holds the pinned versions and how each asset is downloaded and assembled.
 
 ### 9. The macOS UI: AppKit, Swift, Tahoe-only, all-Bazel — locked

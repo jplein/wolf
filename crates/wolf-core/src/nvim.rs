@@ -68,14 +68,16 @@ pub enum NvimError {
 /// The durable, Wolf-owned directories resolved from `state_dir()` that
 /// [`NvimConfig::from_env`] folds into the config (grouped so `from_env` stays
 /// under clippy's `too_many_arguments`). Every field is `Option`: `None` means
-/// `state_dir()` was unresolvable — swap and spell then fall back to ephemeral
-/// dirs under the private state root, and the user dirs are skipped entirely.
+/// `state_dir()` was unresolvable — swap, spell and backup then fall back to
+/// ephemeral dirs under the private state root, and the user dirs are skipped entirely.
 #[derive(Clone, Debug, Default)]
 pub struct DurableDirs {
     /// The per-project swap dir ([`crate::state::swap_dir_for`]).
     pub swap_dir: Option<PathBuf>,
     /// The global spell dir ([`crate::state::spell_dir`]).
     pub spell_dir: Option<PathBuf>,
+    /// The global backup dir ([`crate::state::backup_dir`]).
+    pub backup_dir: Option<PathBuf>,
     /// The user override dir ([`crate::state::runtime_user_dir`]).
     pub runtime_user_dir: Option<PathBuf>,
     /// The user parser dir ([`crate::state::parsers_user_dir`]).
@@ -104,6 +106,10 @@ pub struct NvimConfig {
     /// [`crate::state::spell_dir`]; already fallback-applied like
     /// [`swap_dir`](Self::swap_dir), so it is always a concrete path.
     pub spell_dir: PathBuf,
+    /// The DURABLE, GLOBAL backup directory (`'backupdir'` inside nvim, via the
+    /// `WOLF_BACKUP_DIR` env var). Resolved like [`crate::state::backup_dir`];
+    /// already fallback-applied like [`swap_dir`](Self::swap_dir).
+    pub backup_dir: PathBuf,
     /// The user override dir ([`crate::state::runtime_user_dir`], exported as
     /// `WOLF_RUNTIME_USER_DIR`). `None` = skip: no creation, no export,
     /// init.lua no-ops.
@@ -129,11 +135,12 @@ impl NvimConfig {
     /// directory the captive nvim will be launched in (see [`spawn`]).
     ///
     /// `dirs` carries the DURABLE, Wolf-owned directories (see [`DurableDirs`]).
-    /// A `None` swap or spell dir (an unresolvable `state_dir()`) falls back to
-    /// an EPHEMERAL `state_root/swap` / `state_root/spell` under the private temp
-    /// dir (documented — recovery and `zg` still work within one session, nothing
-    /// survives a process exit, and nothing panics). A `None` user dir stays
-    /// `None`: [`spawn`] then skips its creation and export, and init.lua no-ops.
+    /// A `None` swap, spell or backup dir (an unresolvable `state_dir()`) falls back
+    /// to an EPHEMERAL `state_root/swap` / `state_root/spell` / `state_root/backup`
+    /// under the private temp dir (documented — recovery and `zg` still work within
+    /// one session, nothing survives a process exit, and nothing panics). A `None`
+    /// user dir stays `None`: [`spawn`] then skips its creation and export, and
+    /// init.lua no-ops.
     pub fn from_env(
         init_lua: PathBuf,
         cwd: PathBuf,
@@ -153,6 +160,7 @@ impl NvimConfig {
         let state_root = temp.path().to_path_buf();
         let swap_dir = dirs.swap_dir.unwrap_or_else(|| state_root.join("swap"));
         let spell_dir = dirs.spell_dir.unwrap_or_else(|| state_root.join("spell"));
+        let backup_dir = dirs.backup_dir.unwrap_or_else(|| state_root.join("backup"));
 
         Ok(Self {
             nvim_bin: PathBuf::from(bin),
@@ -161,6 +169,7 @@ impl NvimConfig {
             state_root,
             swap_dir,
             spell_dir,
+            backup_dir,
             runtime_user_dir: dirs.runtime_user_dir,
             parsers_user_dir: dirs.parsers_user_dir,
             cwd,
@@ -2024,7 +2033,8 @@ fn value_is_true(value: Option<&Value>) -> bool {
 /// and the `XDG_*` dirs under `cfg.state_root`, exporting `WOLF_SWAP_DIR`
 /// (`cfg.swap_dir`, the durable per-project swap dir init.lua points `'directory'`
 /// at), `WOLF_SPELL_DIR` (`cfg.spell_dir`, the durable spell dir init.lua points
-/// `'spellfile'` into), and — when `Some` — `WOLF_RUNTIME_USER_DIR`
+/// `'spellfile'` into), `WOLF_BACKUP_DIR` (`cfg.backup_dir`, the durable dir
+/// init.lua points `'backupdir'` at), and — when `Some` — `WOLF_RUNTIME_USER_DIR`
 /// (`cfg.runtime_user_dir`, the user override dir init.lua sources last) and
 /// `WOLF_PARSERS_USER_DIR` (`cfg.parsers_user_dir`, the durable `:TSInstall`
 /// target). Sets the child's working directory to `cfg.cwd` (so its `getcwd()`
@@ -2055,6 +2065,9 @@ pub async fn spawn(
     // Fatal too: nvim never creates the parent of an explicitly set 'spellfile', so a missing
     // one makes `zg` fail with E484 and silently drop the word.
     std::fs::create_dir_all(&cfg.spell_dir).map_err(NvimError::StateDir)?;
+    // Fatal too: nvim makes a missing 'backupdir' on the first save, but one it cannot make fails
+    // every save with E303.
+    std::fs::create_dir_all(&cfg.backup_dir).map_err(NvimError::StateDir)?;
     // Fatal too: init.lua gates all of nvim-treesitter on an fs_stat of this `:TSInstall` dir,
     // so it must exist before launch.
     if let Some(d) = &cfg.parsers_user_dir {
@@ -2077,6 +2090,7 @@ pub async fn spawn(
         .env("XDG_CACHE_HOME", &cache_home)
         .env("WOLF_SWAP_DIR", &cfg.swap_dir)
         .env("WOLF_SPELL_DIR", &cfg.spell_dir)
+        .env("WOLF_BACKUP_DIR", &cfg.backup_dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());

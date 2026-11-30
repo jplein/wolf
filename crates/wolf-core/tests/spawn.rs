@@ -66,6 +66,11 @@ fn durable_dirs_created_and_exported() {
          of an explicit 'spellfile', so a missing dir makes zg fail silently (E484)"
     );
     assert!(
+        state.join("backup").is_dir(),
+        "spawn must create <state_dir>/backup before launch: no test here writes a file, so only \
+         core can have made it, and a 'backupdir' Neovim cannot create fails every save (E303)"
+    );
+    assert!(
         state.join("parsers_user").is_dir(),
         "spawn must create <state_dir>/parsers_user before launch (it is the durable \
          :TSInstall target)"
@@ -85,6 +90,8 @@ fn durable_dirs_created_and_exported() {
             "$WOLF_SPELL_DIR",
             "$WOLF_RUNTIME_USER_DIR",
             "$WOLF_PARSERS_USER_DIR",
+            "$WOLF_BACKUP_DIR",
+            "&backupdir",
         ],
         &probe_dir.path().join("env.txt"),
     );
@@ -104,6 +111,18 @@ fn durable_dirs_created_and_exported() {
         state.join("parsers_user").to_string_lossy(),
         "WOLF_PARSERS_USER_DIR must be exported to the captive nvim and point at \
          <state_dir>/parsers_user"
+    );
+    assert_eq!(
+        vals[3],
+        state.join("backup").to_string_lossy(),
+        "WOLF_BACKUP_DIR must be exported to the captive nvim and point at <state_dir>/backup"
+    );
+    assert_eq!(
+        vals[4],
+        format!("{}//", state.join("backup").to_string_lossy()),
+        "'backupdir' must be <state_dir>/backup with nvim's trailing // full-path marker. The \
+         default `.,…` puts a file~ copy in the project; no trailing // names each copy by its \
+         leaf alone, so two projects' same-named files share one copy"
     );
 
     core.shutdown().expect("shutdown should be Ok");

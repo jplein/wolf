@@ -9,10 +9,11 @@
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
-//! [`self_sigkill`] and [`probe_values`], the terminal extras built on the shared session
-//! helpers, and the browser preview's loopback HTTP client: [`HttpResponse`], [`own_host`],
-//! [`loopback_connect`], [`http_request`], [`http_get`], the URL splitters [`port_from_url`],
-//! [`path_from_url`] and [`prefix_from_url`], and [`wait_for_markdown_active`].
+//! [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the terminal extras built
+//! on the shared session helpers, and the browser preview's loopback HTTP client:
+//! [`HttpResponse`], [`own_host`], [`loopback_connect`], [`http_request`], [`http_get`], the URL
+//! splitters [`port_from_url`], [`path_from_url`] and [`prefix_from_url`], and
+//! [`wait_for_markdown_active`].
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
@@ -453,6 +454,29 @@ pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String
         }
         std::thread::sleep(PROBE_POLL_INTERVAL);
     }
+}
+
+/// The `en.utf-8.spl` the live nvim's `$VIMRUNTIME` ships, read through [`probe_values`].
+///
+/// It is the only `.spl` the pinned Neovim ships, so it is the fixture a test copies as another
+/// language's spell file: measured on the pinned 0.12.6, Neovim loads a copy named
+/// `de.utf-8.spl` for `'spelllang'` `de`. Panics naming the path when the file is missing.
+pub fn shipped_en_spell_file(core: &WolfCore) -> PathBuf {
+    let probe_dir = tempfile::tempdir().expect("failed to create the $VIMRUNTIME probe dir");
+    let vals = probe_values(
+        core,
+        &["$VIMRUNTIME"],
+        &probe_dir.path().join("vimruntime.txt"),
+    );
+    let spl = Path::new(&vals[0]).join("spell").join("en.utf-8.spl");
+    assert!(
+        spl.is_file(),
+        "premise: the pinned Neovim ships {}, the fixture copied as another language's spell \
+         file; $VIMRUNTIME read {:?}",
+        spl.display(),
+        vals[0]
+    );
+    spl
 }
 
 // --- Terminal sessions --------------------------------------------------------

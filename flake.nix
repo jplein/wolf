@@ -435,6 +435,9 @@
             pkgs.strace
             pkgs.procps
             pkgs.perl
+            # The captive Neovim's spell-file download runs curl, which spell_download.rs drives
+            # against a file:// URL. See runtime/nvim/README.md#decisions
+            pkgs.curl
           ];
 
           # gates.sh reads WOLF_DEV_SHELL to skip entering the shell again.

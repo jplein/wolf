@@ -3,9 +3,9 @@
 //! [`state_dir`] resolves the per-platform application-state directory (macOS
 //! `~/Library/Application Support/Wolf`, Linux `~/.local/state/wolf`), which holds
 //! `wolf.sqlite` ([`crate::db`]). The other resolvers name the per-project swap
-//! directories, the global spell directory and the user override and parser
-//! directories under it, and [`seed_runtime_user_dir`] seeds the override directory
-//! once.
+//! directories, the global spell and backup directories and the user override and
+//! parser directories under it, and [`seed_runtime_user_dir`] seeds the override
+//! directory once.
 
 use std::path::{Path, PathBuf};
 
@@ -70,6 +70,20 @@ pub fn swap_dir_for(cwd: &Path) -> Option<PathBuf> {
 #[must_use]
 pub fn spell_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join("spell"))
+}
+
+/// Resolves the durable, GLOBAL backup directory: `state_dir()/backup`.
+///
+/// init.lua points `'backupdir'` here through the `WOLF_BACKUP_DIR` env var, so a save
+/// copies the file here before overwriting it in place, and a write that fails partway
+/// leaves the copy behind. Global, unlike [`swap_dir_for`]: the trailing `//` names
+/// each copy by its file's full path.
+///
+/// `None` only when [`state_dir`] cannot be resolved; [`crate::nvim::NvimConfig::from_env`]
+/// then falls back to an ephemeral `state_root/backup`.
+#[must_use]
+pub fn backup_dir() -> Option<PathBuf> {
+    state_dir().map(|d| d.join("backup"))
 }
 
 /// Resolves the user override directory: `state_dir()/runtime_user`.

@@ -1,6 +1,6 @@
 //! Integration tests for SPELL CHECKING on prose filetypes: the `WolfSpell`
 //! FileType autocmd turns window-local `'spell'` ON for markdown/text/gitcommit
-//! and OFF for everything else, `'spelllang'` is pinned to `en`, and the global
+//! and OFF for everything else, `'spelllang'` defaults to `en`, and the global
 //! `'spellfile'` points at `<state_dir()>/spell/en.utf-8.add` (via spawn's
 //! `WOLF_SPELL_DIR` export). Drives a REAL, hermetic nvim (via `WOLF_NVIM_BIN`)
 //! — no mocks.
@@ -17,7 +17,7 @@
 
 mod common;
 
-/// Opening a `.md` file must enable window-local spell with the pinned language
+/// Opening a `.md` file must enable window-local spell with the default language
 /// and the durable spellfile. `'spelllang' == "en"` is nvim's default too, so
 /// the discriminating assertions are `&l:spell` (the autocmd) and `&spellfile`
 /// (the export + `opt.spellfile` assignment).
@@ -40,9 +40,8 @@ fn spell_enables_for_markdown_on_open() {
     );
     assert_eq!(
         vals[1], "en",
-        "'spelllang' must be pinned to en — the only language whose .spl the pinned \
-         nvim ships; any other value would raise a blocking download prompt that has \
-         nowhere to draw under ext_messages"
+        "'spelllang' must default to en, the only language whose .spl the pinned nvim \
+         ships"
     );
     let expected = common::hermetic_state_dir()
         .join("spell")

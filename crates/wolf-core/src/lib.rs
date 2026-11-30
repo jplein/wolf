@@ -150,7 +150,7 @@ pub use render::{
 pub use search::{SearchMatch, SearchOptions, SearchReadGuard, SearchSession};
 pub use search_tree::{context_window, file_label, project, ContextWindow, SearchFileGroup};
 pub use state::{
-    parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
+    backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,
 };
 pub use tab_id::{TabId, WOLF_TAB_ID_ENV};

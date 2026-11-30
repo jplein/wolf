@@ -2,7 +2,7 @@
 
 local opt = vim.opt
 
--- 'directory' and 'spellfile' are comma-separated lists, so a raw comma silently splits the value.
+-- 'directory', 'backupdir' and 'spellfile' are comma-separated lists: a raw comma splits the value.
 -- Spaces need no escaping; the parentheses drop gsub's second return value.
 local function escape_option_path(p)
 	return (p:gsub(",", "\\,"))
@@ -182,8 +182,20 @@ vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold", "CursorHo
 
 opt.shadafile = "NONE"
 opt.undofile = false
+
+-- A failed write restores the file from its copy in WOLF_BACKUP_DIR; see the backup entry in
+-- runtime/nvim/README.md#decisions. The trailing "//" names each copy by the file's full path.
+opt.writebackup = true
 opt.backup = false
-opt.writebackup = false
+opt.backupcopy = "yes"
+opt.backupskip = ""
+local backup_dir = vim.env.WOLF_BACKUP_DIR
+if backup_dir ~= nil and backup_dir ~= "" then
+	opt.backupdir = escape_option_path(backup_dir) .. "//"
+end
+
+-- A document's modelines set no option; see runtime/nvim/README.md#decisions.
+opt.modeline = false
 
 -- Suppress the intro message so it does not pollute the initial grid.
 opt.shortmess:append("I")
@@ -232,7 +244,11 @@ vim.api.nvim_create_autocmd("FileType", {
 		local prose = spell_prose[args.match] == true
 		vim.opt_local.spell = prose
 		if prose then
-			vim.opt_local.spelllang = SPELL_LANG
+			-- A project's EditorConfig spelling_language wins; naming a new buffer applies it before this.
+			local editorconfig = vim.b[args.buf].editorconfig
+			if type(editorconfig) ~= "table" or editorconfig.spelling_language == nil then
+				vim.opt_local.spelllang = SPELL_LANG
+			end
 		end
 	end,
 })
@@ -242,6 +258,70 @@ vim.api.nvim_create_autocmd("FileType", {
 local spell_dir = vim.env.WOLF_SPELL_DIR
 if spell_dir ~= nil and spell_dir ~= "" then
 	opt.spellfile = escape_option_path(spell_dir) .. "/" .. SPELL_LANG .. ".utf-8.add"
+	-- Neovim's spell-file download lands in stdpath("data")/site/spell, private here: link it to
+	-- WOLF_SPELL_DIR, and put site on 'runtimepath', where Neovim finds spell files.
+	local site = vim.fn.stdpath("data") .. "/site"
+	if vim.uv.fs_lstat(site .. "/spell") == nil then
+		vim.fn.mkdir(site, "p")
+		vim.uv.fs_symlink(spell_dir, site .. "/spell")
+	end
+	opt.runtimepath:append(site)
+end
+
+-- Neovim's spellfile download, behind a check for the curl it runs, putting back the 'spell'
+-- that the plugin's reload toggles off. See the spell entry in runtime/nvim/README.md#decisions.
+local function ask_spell_download(lang)
+	if vim.fn.executable("curl") == 0 then
+		vim.notify(
+			("No spell file for %s, and no curl on PATH to download one"):format(lang),
+			vim.log.levels.WARN
+		)
+		return
+	end
+	local spell = vim.wo.spell
+	require("nvim.spellfile").get(lang)
+	vim.opt_local.spell = spell
+end
+
+-- Stands in for the plugin's handler, which prompts inside the core call that set the language,
+-- where a front-end blocked on that call cannot answer. Scheduled, it prompts afterwards.
+vim.g.loaded_spellfile_plugin = true
+local spell_asked = {}
+vim.api.nvim_create_autocmd("SpellFileMissing", {
+	group = spell_group,
+	pattern = "*",
+	callback = function(args)
+		local lang = args.match
+		if spell_asked[lang] then
+			return
+		end
+		spell_asked[lang] = true
+		vim.schedule(function()
+			ask_spell_download(lang)
+		end)
+	end,
+})
+
+-- EditorConfig's trim_trailing_whitespace, except on Markdown, where two trailing spaces are a
+-- hard break. Read at write time: wolf_name_untitled sets markdown after EditorConfig applies.
+local trim_group = vim.api.nvim_create_augroup("WolfTrimWhitespace", { clear = true })
+require("editorconfig").properties.trim_trailing_whitespace = function(bufnr, val)
+	assert(val == "true" or val == "false", 'trim_trailing_whitespace must be either "true" or "false"')
+	vim.api.nvim_clear_autocmds({ group = trim_group, buffer = bufnr })
+	if val == "true" then
+		vim.api.nvim_create_autocmd("BufWritePre", {
+			group = trim_group,
+			buffer = bufnr,
+			callback = function(args)
+				if vim.bo[args.buf].filetype ~= "markdown" then
+					local view = vim.fn.winsaveview()
+					vim.cmd("silent! undojoin")
+					vim.cmd("silent keepjumps keeppatterns %s/\\s\\+$//e")
+					vim.fn.winrestview(view)
+				end
+			end,
+		})
+	end
 end
 
 -- The highlight source for buffers treesitter does not attach to. Not markdown's: nvim starts

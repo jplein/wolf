@@ -1,6 +1,6 @@
 //! Headless coverage for the directory surface of `wolf_core::state`: `state_dir` and its
-//! `WOLF_STATE_DIR` override, `swap_dir_for`, the `spell_dir` / `runtime_user_dir` /
-//! `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time-seed contract, and
+//! `WOLF_STATE_DIR` override, `swap_dir_for`, the `spell_dir` / `backup_dir` /
+//! `runtime_user_dir` / `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time-seed contract, and
 //! `NvimConfig::from_env`'s ephemeral fallback when `DurableDirs` is empty.
 //!
 //! Everything asserted is public behavior, so the cases run as an integration-style binary
@@ -16,7 +16,7 @@ use std::sync::Mutex;
 use tempfile::tempdir;
 use wolf_core::nvim::{DurableDirs, NvimConfig};
 use wolf_core::{
-    parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
+    backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,
 };
 
@@ -119,7 +119,7 @@ fn swap_dir_for_is_stable_per_cwd_and_distinct_across_cwds() {
 
 // === spell / runtime_user / parsers_user resolvers (env-mutating, serialized) ===
 
-/// The three durable-dir resolvers are `state_dir()` joined with a fixed leaf.
+/// The four durable-dir resolvers are `state_dir()` joined with a fixed leaf.
 /// The leaf names are the contract with `runtime/nvim/init.lua` and the
 /// `WOLF_*` env exports, so a changed `join` argument fails here.
 #[test]
@@ -130,6 +130,7 @@ fn spell_runtime_parsers_dirs_resolve_under_state_dir() {
     std::env::set_var("WOLF_STATE_DIR", dir.path());
 
     let spell = spell_dir();
+    let backup = backup_dir();
     let runtime_user = runtime_user_dir();
     let parsers_user = parsers_user_dir();
 
@@ -140,6 +141,12 @@ fn spell_runtime_parsers_dirs_resolve_under_state_dir() {
         Some(dir.path().join("spell")),
         "spell_dir() must resolve to <state_dir>/spell (a different leaf breaks the \
          WOLF_SPELL_DIR contract with init.lua)"
+    );
+    assert_eq!(
+        backup,
+        Some(dir.path().join("backup")),
+        "backup_dir() must resolve to <state_dir>/backup (a different leaf breaks the \
+         WOLF_BACKUP_DIR contract with init.lua)"
     );
     assert_eq!(
         runtime_user,
@@ -248,8 +255,8 @@ fn seed_runtime_user_never_touches_non_empty_dir() {
 
 /// With every `DurableDirs` field `None` (an unresolvable `state_dir()`),
 /// `from_env` must fall back to EPHEMERAL dirs under its private `state_root`
-/// for swap and spell — so `zg` and swap recovery still work within one session
-/// and nothing panics — and carry `None` for the optional dirs, so spawn skips
+/// for swap, spell and backup — so `zg`, swap recovery and a save's backup still
+/// work within one session and nothing panics — and carry `None` for the optional dirs, so spawn skips
 /// their creation and exports and init.lua no-ops.
 #[test]
 fn from_env_falls_back_to_ephemeral_spell_dir() {
@@ -285,6 +292,12 @@ fn from_env_falls_back_to_ephemeral_spell_dir() {
         cfg.swap_dir,
         cfg.state_root.join("swap"),
         "with no durable swap dir, from_env must fall back to the ephemeral state_root/swap"
+    );
+    assert_eq!(
+        cfg.backup_dir,
+        cfg.state_root.join("backup"),
+        "with no durable backup dir, from_env must fall back to the ephemeral \
+         state_root/backup (without it 'backupdir' would point nowhere spawn created)"
     );
     assert!(
         cfg.runtime_user_dir.is_none(),

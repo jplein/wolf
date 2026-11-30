@@ -373,6 +373,15 @@ wolf_nvim_test(name = "spell")
 
 wolf_nvim_test(name = "spell_durable")
 
+wolf_nvim_test(name = "spell_download")
+
+wolf_nvim_test(name = "modelines")
+
+wolf_nvim_test(name = "editorconfig")
+
+# Own binary: it points the process-global `WOLF_NVIM_BIN` at a wrapper that limits file size.
+wolf_nvim_test(name = "write_backup")
+
 wolf_nvim_test(name = "runtime_user")
 
 wolf_nvim_test(

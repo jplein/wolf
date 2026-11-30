@@ -39,7 +39,8 @@ use crate::redraw::{CommandQueue, IntentQueue, NavHistoryCell, RedrawHandler, Tr
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::state::{
-    parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir, swap_dir_for,
+    backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
+    swap_dir_for,
 };
 use crate::tab_id::TabId;
 use crate::terminal::{
@@ -432,6 +433,7 @@ impl WolfCore {
         // Seeded here, not in spawn, so the respawn path adds no failure surface; a seed failure
         // only warns.
         let spell_dir = spell_dir();
+        let backup_dir = backup_dir();
         let runtime_user_dir = runtime_user_dir();
         let parsers_user_dir = parsers_user_dir();
         if let Some(dir) = &runtime_user_dir {
@@ -446,6 +448,7 @@ impl WolfCore {
         let dirs = DurableDirs {
             swap_dir,
             spell_dir,
+            backup_dir,
             runtime_user_dir,
             parsers_user_dir,
         };

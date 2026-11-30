@@ -17,6 +17,8 @@ All persistent state lives in one SQLite database, `wolf.sqlite`, in `wolf_core:
 
 The window state and each project state are JSON columns rather than normalized tables, because each tree is always read and written whole. Splitting tabs, layouts and panes into rows would add joins and buy nothing.
 
+Beside the database, core keeps the captive Neovims' own files in directories it creates before each launch: swap files in one directory per project, the spell dictionary and any spell files Neovim downloads, and the copy a save makes of a file before overwriting it. They are Neovim's files rather than tables of the database, and [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users) names them.
+
 ### Versioning and recovery
 
 Each table carries its own version in `schema`, so one table's schema change never touches another's rows. What a mismatch does depends on the table's class:

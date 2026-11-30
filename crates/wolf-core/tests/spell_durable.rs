@@ -1,8 +1,8 @@
 //! Integration tests for the DURABLE spell dictionary: a `zg`-added
 //! word lands in `<state_dir()>/spell/en.utf-8.add` and survives a full core
 //! restart, and a state dir whose path contains a literal comma still gets a
-//! working swap `'directory'` AND `'spellfile'` — pinning init.lua's
-//! comma-escaping, because both options are comma-separated lists that an
+//! working swap `'directory'`, `'spellfile'` AND `'backupdir'` — pinning init.lua's
+//! comma-escaping, because the options are comma-separated lists that an
 //! unescaped comma silently splits into two nonexistent paths. Drives a REAL,
 //! hermetic nvim (via `WOLF_NVIM_BIN`) — no mocks.
 //!
@@ -112,10 +112,10 @@ fn zg_word_survives_core_restart() {
     core2.shutdown().expect("second core shutdown should be Ok");
 }
 
-/// A state dir with a literal comma in its path: `'directory'` and
-/// `'spellfile'` are comma-separated option lists, so WITHOUT init.lua's
-/// escaping the value silently splits in two and both the swap file and the
-/// `zg` write land nowhere. Each half pins one gsub site.
+/// A state dir with a literal comma in its path: `'directory'`, `'spellfile'`
+/// and `'backupdir'` are comma-separated option lists, so WITHOUT init.lua's
+/// escaping the value silently splits in two and the swap file, the `zg` write
+/// and a save's backup land nowhere. Each part pins one escape site.
 #[test]
 fn comma_state_dir_swap_and_spellfile_escaped() {
     let _guard = ENV_LOCK.lock().expect("ENV_LOCK poisoned");
@@ -125,7 +125,7 @@ fn comma_state_dir_swap_and_spellfile_escaped() {
     std::fs::create_dir_all(&state).expect("create comma'd state dir");
     std::env::set_var("WOLF_STATE_DIR", &state);
 
-    // Short root, or the swap half below finds no swap under a deep TMPDIR.
+    // Short root, or the swap part below finds no swap under a deep TMPDIR.
     let (_cwd_guard, cwd) = common::short_tempdir();
     let fixture = cwd.join("probe.md");
     std::fs::write(&fixture, "zzcommaqx body words\n").expect("write fixture");
@@ -133,7 +133,24 @@ fn comma_state_dir_swap_and_spellfile_escaped() {
     let (core, waiter) = start_core_in(&cwd);
     open_fixture(&core, &waiter, &fixture);
 
-    // Spell half: `zg` the first word; the write landing under the comma'd
+    // Backup part: nvim reads back an escaped comma as `\,`, so the escape shows in the value.
+    let probe_dir = tempfile::tempdir().expect("create probe dir");
+    let vals = common::probe_values(
+        &core,
+        &["&backupdir"],
+        &probe_dir.path().join("backupdir.txt"),
+    );
+    assert_eq!(
+        vals[0],
+        format!(
+            "{}//",
+            state.join("backup").to_string_lossy().replace(',', "\\,")
+        ),
+        "'backupdir' must hold the comma'd backup dir with its comma escaped (an unescaped comma \
+         splits it into two nonexistent dirs, so a save's backup lands nowhere)"
+    );
+
+    // Spell part: `zg` the first word; the write landing under the comma'd
     // state dir pins the 'spellfile' escape.
     type_str(&core, "zg");
     let addfile = state.join("spell").join("en.utf-8.add");
@@ -145,7 +162,7 @@ fn comma_state_dir_swap_and_spellfile_escaped() {
         |&ok| ok,
     );
 
-    // Swap half: an unsaved edit plus `:preserve` must land a swap under swap_dir_for(cwd), inside
+    // Swap part: an unsaved edit plus `:preserve` must land a swap under swap_dir_for(cwd), inside
     // the comma'd state dir, pinning the 'directory' escape.
     core.send_input(ch('i'));
     type_str(&core, "WOLFEDIT ");
