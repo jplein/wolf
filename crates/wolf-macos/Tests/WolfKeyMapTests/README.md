@@ -350,6 +350,10 @@ The `PreviewSeam` reload gate, the navigation admission, and the click-to-focus 
 
 **Gotchas** — no page loads under `bazel test`, so the box is `contentBox`'s CSS model.
 
+#### `RefusalSeamTests.swift`
+
+**Covers** — `RefusalSeam.showsInToast(_:)` over the three liveness cases: `.alive` shows a refusal, and `.notResponding` and `.dead` do not.
+
 #### `RestoreSeamTests.swift`
 
 **Covers**

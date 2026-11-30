@@ -374,13 +374,14 @@ The libghostty-vt release is pinned twice, in `//bazel/ghostty-vt` and as `wolfG
 
 ## Logging (`WOLF_LOG`)
 
-`wolf-core` emits `tracing` diagnostics gated by `WOLF_LOG`, using standard [`EnvFilter`](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) directive syntax and defaulting to `warn`. The process-global subscriber writes to stderr and is installed on the first `wolf_ffi_start` call. Because `bazel run` launches the inner binary with stderr inherited, the lines land in the terminal:
+`wolf-core` emits `tracing` diagnostics gated by `WOLF_LOG`, using standard [`EnvFilter`](https://docs.rs/tracing-subscriber/latest/tracing_subscriber/filter/struct.EnvFilter.html) directive syntax and defaulting to `warn`. The process-global subscriber writes to stderr. It is installed by the first `wolf_ffi_start` call on macOS, where `bazel run` launches the inner binary with stderr inherited, and by `wolf_gnome::app::run` on Linux, so in both the lines land in the terminal:
 
 ```sh
-WOLF_LOG=wolf_core=debug bazel run //crates/wolf-macos:Wolf
+WOLF_LOG=wolf_core=debug bazel run //crates/wolf-macos:Wolf                  # macOS
+WOLF_LOG=wolf_core=debug nix develop --command cargo run -p wolf-gnome    # Linux
 ```
 
-The default `warn` level surfaces the RPC-timeout warning naming the wedged call. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers. See [`crates/wolf-core/src/README.md`](crates/wolf-core/src/README.md) for what the subscriber carries.
+The default `warn` level surfaces the RPC-timeout warning naming the wedged call, and every error Neovim answers an input event's request with. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers. See [`crates/wolf-core/src/README.md`](crates/wolf-core/src/README.md) for what the subscriber carries.
 
 ## Frame-time instrumentation
 

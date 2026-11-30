@@ -217,6 +217,7 @@ The toolkit-neutral input vocabulary and its translation into Neovim keystroke n
 
 - `is_typing` decides what survives a restart ([`api.rs`](#apirs)), and `is_fast_input` what the [pump](#pumprs) may send past a waiting call.
 - `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, never through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
+- Every request an event makes logs Neovim's error answer and echoes the Ex error in it, since Neovim shows none a request raised ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 
 **Gotchas**
 

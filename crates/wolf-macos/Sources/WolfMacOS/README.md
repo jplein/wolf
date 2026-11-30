@@ -335,7 +335,8 @@ Purpose: The editor area: one flipped first-responder `NSView` painting every pa
 **Public API**
 
 - `activeWin` — the active pane's window, `0` before one binds.
-- `otherPaneTarget(prefer:)` — `0` splits, `nil` no-ops.
+- `otherPaneTarget(prefer:)` — `0` splits, and its callers refuse a `nil`.
+- `refuse(_:)` — says why a user action did not happen: it logs the message through `NSLog` and, while the tab's Neovim is alive (`RefusalSeam.showsInToast`), echoes it into the toast. A site that refuses or fails a user action calls it; a programming error or a developer diagnostic keeps `NSLog` alone.
 - `closeActivePane()`, `splitActivePane(_:)` — Close Pane's action and the splits' ([why](../../../../notes/wolf-macos-decisions.md#terminal-panes)).
 
 **Decisions**
@@ -387,7 +388,7 @@ Purpose: What the window state saves of the panes, and the launch rebuild of a s
 
 #### `PaneContainerView+Preview.swift`
 
-Purpose: The Markdown previews: the hosted web views, their loads, scroll and selection reports, and link handling.
+Purpose: The Markdown previews: the preview commands, the hosted web views, their loads, scroll and selection reports, and link handling.
 
 **Public API**
 
@@ -706,6 +707,7 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 - `canCopy` — Copy's gate; a terminal pane copies through its session.
 - `drainAndDispatchCommands()` — apart from `onRenderWake()`, so the core drains in every state ([why](../WolfKeyMap/README.md#livenessseamswift)).
 - `captureViewports()` — a no-op once torn down.
+- `refuse(_:)` — [`PaneContainerView.refuse(_:)`](#panecontainerviewswift), a no-op once the container is gone.
 
 **Decisions**
 

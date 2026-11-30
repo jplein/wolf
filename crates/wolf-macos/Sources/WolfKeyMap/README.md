@@ -578,6 +578,19 @@ Purpose: Where a Markdown preview's web view sits in its pane, and the inline st
 - Nothing from `<head>` on is touched, so `PreviewScrollSeam.splitDocument` and `updateStrategy` keep reading the raw document and compare head lengths raw to raw.
 - The script's literal goes through [`PreviewLinkSeam`](#previewlinkseamswift)'s JSON escaper, never raw interpolation.
 
+#### `RefusalSeam.swift`
+
+Purpose: When a refused or failed user action shows in the message toast, and the texts it shows, for [`PaneContainerView.refuse(_:)`](../WolfMacOS/README.md#panecontainerviewswift), under [§7](../../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes). Foundation only.
+
+**Public API**
+
+- `showsInToast(_:)` — `true` for `.alive` alone.
+- One `static let` text per refusal, and `launchFailed(_:)` and `folderNotOpened(_:)` for the texts that name a URL or a path.
+
+**Decisions**
+
+- A stalled or dead Neovim shows no refusal: it is under its overlay, which already says why, and an echo queued to it would survive a restart and show out of context.
+
 #### `ScrollAccumulator.swift`
 
 Purpose: Accumulates the sub-cell `deltaY` values that trackpads and high-resolution wheels deliver into discrete whole-cell line steps, so the caller can forward a whole number of line-scroll events to Neovim.

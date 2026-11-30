@@ -210,6 +210,12 @@ Over a real core, a clicked `.txt` link core declines to preview is cancelled an
 - No page loads, so each navigation is a test-local `WKNavigationAction` subclass handed to the delegate directly, under URLs nothing else loads. That WebKit asks about `loadHTMLString` as `.other` with its base URL, and that the app's scripts run in the named world with page script off, are a person's checks.
 - A user script's world is read through the private `_contentWorld` key, guarded by `responds(to:)` so a WebKit without it fails as a premise. Nothing reads the world `callAsyncJavaScript` runs in.
 
+#### `RefusalToastTests.swift`
+
+**Covers** — over a [`TerminalViewFixture`](#terminalviewfixtureswift)'s live core, `PaneContainerView.editSource()` on an edit pane refused, and `RefusalSeam.sourceNotEdited` in core's toast.
+
+**Gotchas** — That `wolf_edit_source` answers `0` for a buffer with no `b:wolf_preview_source` is read from `init.lua`, not measured.
+
 #### `InstallCommandMenuTests.swift`
 
 **Covers** — `AppMenu.install(target:)` over a bare `AppDelegate`: the application menu carries Install and Uninstall `wolf` Command after About, side by side between separators, each targeting the delegate with its action. No item is fired; what the actions do is [`CommandInstallSeam`](../WolfKeyMapTests/README.md#commandinstallseamtestsswift)'s and a person check's.
@@ -230,7 +236,7 @@ Over a real core, a clicked `.txt` link core declines to preview is cancelled an
 
 **Gotchas**
 
-- Each test repeats `WolfWindowController`'s composition, target then bridge call then wake, over a [`TerminalViewFixture`](#terminalviewfixtureswift), because AppKit routes no event to an offscreen window; the controller itself reaches no test here. No page loads, and nothing waits on one.
+- Each test repeats the composition of `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`, target then bridge call then wake, over a [`TerminalViewFixture`](#terminalviewfixtureswift), because AppKit routes no event to an offscreen window. No page loads, and nothing waits on one.
 - `otherPaneTarget` resolves from the container's active pane, which follows Neovim only on a wake, so each read first waits for `container.activeWin` to match.
 
 #### `TerminalDrawerLastPaneTests.swift`

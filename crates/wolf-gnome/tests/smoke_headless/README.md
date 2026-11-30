@@ -148,6 +148,10 @@ The markers paint boxes, not the page, so the background check judges the naviga
 
 Recovery smokes: a crashed Neovim restarted with its file, a stalled one raising the stall overlay, the crash overlay's Restart button, and a background tab's Neovim killed while another tab is selected, which must restart that tab alone with its file while the other tab's Neovim lives on and the window keeps both tabs.
 
+#### `refusals.rs`
+
+The refusal smoke, one launch over a fixture made read-only before the app starts: Ctrl+Shift+S on it, then `:WolfEdit` on its edit pane. RF1 finds the write's `E45` in a `:messages` readback, so core echoed Neovim's error answer, and RF2 a cage-log line holding both `nvim_command failed` and `E45`, so core's `tracing` warning reached stderr. RF3 finds `edit_press`'s refusal in the readback, so the front-end's refusal reached the toast. Nothing is OCRed, and a process that may write the fixture anyway, such as root's, fails a precondition rather than an assertion.
+
 #### `restore.rs`
 
 Session-restore smokes, each two launches in one cage, the second reading what the first saved: the pane layout, a lone file, tabs, each restored with a Neovim of its own that holds its own file, dragged divider weights, and two windows, saved in stacking order with their tabs, active tabs and a zoom, and restored with the frontmost in front on its saved active tab.

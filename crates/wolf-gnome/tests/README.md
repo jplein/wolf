@@ -246,6 +246,17 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 - Pure: no display, no Neovim and no compositor. The content box comes from `content_box`, a model of CSS block layout for a `border-box` root; whether WebKitGTK lays the page out so is [`smoke_headless/preview_margins.rs`](smoke_headless/README.md#preview_marginsrs)'s question.
 
+#### `refusal.rs`
+
+**Covers**
+
+- `refusal::shows_in_toast` over each liveness: `Alive` shows a refusal, and `NotResponding`, `Dead` and a gone core do not.
+- `refusal::refuse` on a real Neovim's `CoreCell` putting the site's text, its first character uppercased, in the message toast.
+
+**Gotchas**
+
+- Requires `WOLF_NVIM_BIN`, which `common::require_nvim_bin` panics without. No display and no compositor: `refuse` takes the tab's core cell, not a widget.
+
 #### `release_profile.rs`
 
 **Covers**

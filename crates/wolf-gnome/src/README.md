@@ -30,6 +30,7 @@ Purpose: the entry point. The first activate builds the coordinator, installs it
 **Decisions**
 
 - Every activate sets an unset `gtk-xft-dpi` to `FALLBACK_XFT_DPI`: with no portal it is unset, and WebKitGTK draws a preview created on an unallocated host blank for good ([measured](../../../notes/crates/wolf-gnome/src/app.rs.md#pinning-gtk-xft-dpi)). Once fired, the pin outranks a dpi a late portal or `xsettingsd` supplies.
+- `run` installs core's `tracing` subscriber before any core starts, or core's warnings reach no stderr.
 
 **Gotchas**
 
@@ -310,7 +311,7 @@ Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neov
 
 Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
 
-The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). A clicked link launches only on the navigation's `is_user_gesture()`, and a refused one is printed and its reason echoed into the toast through `WolfCore::echo_error`.
+The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). A clicked link launches only on the navigation's `is_user_gesture()`. A refused one, and a `file:` link core declines, say why through [`refusal::refuse`](#refusalrs), and a declined link never reaches the desktop's default handler.
 
 #### `pane_view_statusbar_font.rs`
 
@@ -383,6 +384,17 @@ Purpose: the pure state machine (`RefreshCoalescer`) behind the sidebar's traili
 
 - `fire` clears the armed flag before answering, so a batch during a refresh arms a fresh fire. That puts a traversal's last batch in some later fire, and is why this is a trailing timer, not a frame budget, which would drop a wake with nothing armed.
 - **The picker deliberately does not share it**, unlike the [macOS coalescer](../../wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift): widening it would risk the picker smokes for nothing this crate needs.
+
+#### `refusal.rs`
+
+Purpose: the surface that says why a user action did not happen ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)). `refuse` logs `wolf-gnome: <message>` and, when `shows_in_toast` holds for the Neovim of `core`, the tab the user acted in, shows `toast_text(message)`, its first letter uppercased, in its toast.
+
+**Decisions**
+
+- A refused or failed user action reports through `refuse`; a programming error or a developer diagnostic writes stderr alone.
+- Only an `Alive` Neovim shows one: a stalled or dead one is under its overlay, which says why, and a queued `EchoError` is state, not typing, so it would show after a restart.
+- The log keeps each site's text verbatim, since smokes, [`build.md`](../../../build.md) and test hints quote it.
+- It writes through `write_all`, never the print macro, which panics on a failed stderr write, and names that macro nowhere, so a count of it under `src/` lists only the stderr-only sites.
 
 #### `render.rs`
 

@@ -160,6 +160,7 @@ Real Neovim; the `COMMAND_SPECS` registry tests at the bottom start no core.
 
 - The command channel's two faces, `:Wolf<Pascal>` and `require('wolf').<snake>()`, each enqueueing its `Command`; the `:q`/`:q!`/`:wq`/`:qa`/`:qa!`/`:wqa` overrides draining `CloseTab`; `ZZ` and `ZQ` closing the last pane's tab with Neovim alive; and the registry's invariants.
 - The quits' tab-wide refusals, E37 for the current buffer and E162 for any other, and that no quit notifies `CloseWindow`.
+- `:wq` on a file made read-only after it opened showing the write's `E505` in the toast and draining no `CloseTab`.
 - `request_close_tab()`, `request_unsaved()` and `show_unsaved()` over each answer, `NoAnswer` from a killed Neovim included.
 - `InputEvent::ClosePane` closing a split, and draining `CloseTab` on the tab's last pane.
 
@@ -493,6 +494,7 @@ Real Neovim.
 
 - Opening an existing Markdown file, with a heading-versus-body `hl_id` check, `InputEvent::Save`, and `InputEvent::SaveAs` creating a new path.
 - Both arms of `SaveAs`'s `force` against an existing file: without it the file and the buffer's name are left alone, and with it both are replaced.
+- A failed `Save` showing Neovim's error in the toast: `E505` for a file made read-only after it opened, and `E212` into an unwritable directory, where no file appears.
 
 #### `search.rs`
 
