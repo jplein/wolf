@@ -228,8 +228,8 @@ pub struct WolfCore {
     cwd: PathBuf,
     /// The lazily-started, loopback-only browser-preview HTTP server (one per
     /// core). `None` until the user first runs the "Preview in Browser" command
-    /// ([`WolfCore::open_in_browser`]); once started it is reused (and re-pointed
-    /// at the active markdown buffer) on subsequent invocations. Guarded by a
+    /// ([`WolfCore::open_in_browser`]); it is reused while it runs (and re-pointed
+    /// at the active markdown buffer) and replaced once it stopped idle. Guarded by a
     /// `Mutex` that is NEVER held across the slow/contended nvim RPC `block_on`
     /// (bufnr resolution runs before the lock is taken); the only `block_on`
     /// under the lock is the trivial, self-contained TCP bind during lazy spawn.
@@ -720,9 +720,10 @@ impl WolfCore {
 
     /// Opens (or reuses) the loopback-only browser-preview server rooted at the
     /// project (a tiny static site) and returns the loopback URL of the pinned
-    /// Markdown buffer — `http://127.0.0.1:<port>/<relpath>` (or `.../` when the
-    /// buffer is unnamed) — or the EMPTY string when the active buffer is not
-    /// Markdown / on error.
+    /// Markdown buffer — `http://127.0.0.1:<port>/<prefix>/<relpath>` (or
+    /// `.../<prefix>/` when the buffer is unnamed), `<prefix>` the server's random
+    /// path segment — or the EMPTY string when the active buffer is not Markdown /
+    /// on error.
     ///
     /// All captive-nvim queries run via [`block_on_queued`](Self::block_on_queued),
     /// behind input queued before them, FIRST — OUTSIDE the `browser_preview` lock — so no lock is ever held across
@@ -737,9 +738,10 @@ impl WolfCore {
     /// ([`crate::nvim::NvimProcess::current_dir`]). These build the
     /// [`browser_preview::Target`] (root + relpath) via
     /// [`browser_preview::build_target`]. Then the `browser_preview` slot is
-    /// locked: an existing server is re-pointed at the new target and reused (same
-    /// port); otherwise a server is lazily started (bound `127.0.0.1:0`, random
-    /// port). A bind failure is logged and yields `""`. The front-end opens the
+    /// locked: a running server is re-pointed at the new target and reused (same
+    /// URL); otherwise, at first use or once the server has stopped idle, a server
+    /// is started (bound `127.0.0.1:0`, random port and prefix), so the URL then
+    /// changes. A bind failure is logged and yields `""`. The front-end opens the
     /// returned URL in the system default browser; the browser resolves relative
     /// links against it, and the server serves the linked files.
     #[must_use]
@@ -772,35 +774,25 @@ impl WolfCore {
         let target = browser_preview::build_target(bufnr, cwd, &pinned_raw);
 
         let mut slot = self.browser_preview.lock();
-        let port = if let Some(server) = slot.as_ref() {
+        if let Some(server) = slot.as_ref().filter(|server| server.is_running()) {
             server.set_target(target.clone());
-            server.port()
-        } else {
-            match browser_preview::spawn(
-                &self.runtime,
-                self.shared_handle.read().nvim.clone(),
-                self.snapshot.clone_handle(),
-                target.clone(),
-            ) {
-                Ok(server) => {
-                    let port = server.port();
-                    *slot = Some(server);
-                    port
-                }
-                Err(e) => {
-                    tracing::warn!("open_in_browser: failed to start preview server: {e}");
-                    return String::new();
-                }
+            return server.url(&target.pinned_relpath);
+        }
+        match browser_preview::spawn(
+            &self.runtime,
+            self.shared_handle.read().nvim.clone(),
+            self.snapshot.clone_handle(),
+            target.clone(),
+        ) {
+            Ok(server) => {
+                let url = server.url(&target.pinned_relpath);
+                *slot = Some(server);
+                url
             }
-        };
-
-        if target.pinned_relpath.is_empty() {
-            format!("http://127.0.0.1:{port}/")
-        } else {
-            format!(
-                "http://127.0.0.1:{port}/{}",
-                browser_preview::encode_url_path(&target.pinned_relpath)
-            )
+            Err(e) => {
+                tracing::warn!("open_in_browser: failed to start preview server: {e}");
+                String::new()
+            }
         }
     }
 

@@ -329,7 +329,7 @@ const MATH_CSS: &str = include_str!("markdown/math.css");
 /// The one `script-src` hash is that of [`crate::browser_preview`]'s reload script, so editing
 /// that script's text means re-hashing it here.
 pub const PREVIEW_CSP: &str = concat!(
-    "script-src 'sha256-weVv9HiATIMa4gaTWlBs8uPY5Eu+sHgN3xzG2/drcj4='; ",
+    "script-src 'sha256-DyCd8amn/SGsG4MrgMJH26k2+ZAURtJRPl52mvohEts='; ",
     "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; ",
     "style-src 'unsafe-inline'; font-src data:"
 );

@@ -9,11 +9,15 @@
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
-//! [`self_sigkill`] and [`probe_values`], and the terminal extras built on the shared session
-//! helpers.
+//! [`self_sigkill`] and [`probe_values`], the terminal extras built on the shared session
+//! helpers, and the browser preview's loopback HTTP client: [`HttpResponse`], [`own_host`],
+//! [`loopback_connect`], [`http_request`], [`http_get`], the URL splitters [`port_from_url`],
+//! [`path_from_url`] and [`prefix_from_url`], and [`wait_for_markdown_active`].
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
+use std::io::{ErrorKind, Read as _};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -625,4 +629,190 @@ pub fn term_ctrl(key: Key) -> KeyEvent {
 pub fn run_line(core: &WolfCore, id: TerminalId, line: &str) {
     core.terminal_text(id, line);
     core.terminal_key(id, term_key(Key::Enter));
+}
+
+// --- The browser preview's loopback HTTP client ---------------------------------
+
+/// What every URL `open_in_browser` returns starts with; the port follows it.
+pub const LOOPBACK_URL_PREFIX: &str = "http://127.0.0.1:";
+
+/// The HTTP head/body separator, matched byte-wise in a raw response.
+const HTTP_HEAD_END: &[u8] = b"\r\n\r\n";
+
+/// The most body characters [`HttpResponse::summary`] quotes. A rendered page's head inlines
+/// about 1 MB of fonts, which a whole-body failure message would put past any log cap.
+const BODY_EXCERPT_CHARS: usize = 160;
+
+/// One HTTP response, read to EOF: its status code, its head as text (status line and
+/// headers, without the blank line), and its body's raw bytes, never transcoded.
+///
+/// It has no `Debug`, so that no failure message prints a whole page by accident: use
+/// [`HttpResponse::summary`].
+pub struct HttpResponse {
+    /// The code of the status line, e.g. `200`.
+    pub status: u16,
+    /// The status line and the header lines, joined by `\r\n`.
+    pub head: String,
+    /// The body's bytes.
+    pub body: Vec<u8>,
+}
+
+impl HttpResponse {
+    /// The body, lossily decoded as UTF-8.
+    pub fn text(&self) -> String {
+        String::from_utf8_lossy(&self.body).into_owned()
+    }
+
+    /// The trimmed value of the first header named `name`, in any case, or `None`.
+    pub fn header(&self, name: &str) -> Option<String> {
+        self.head.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim().to_owned())
+        })
+    }
+
+    /// Whether one header line of the head is exactly `line`.
+    pub fn has_header_line(&self, line: &str) -> bool {
+        self.head.lines().skip(1).any(|candidate| candidate == line)
+    }
+
+    /// The status, the body's length and at most [`BODY_EXCERPT_CHARS`] of its text, for a
+    /// failure message.
+    pub fn summary(&self) -> String {
+        let text = self.text();
+        let excerpt: String = text.chars().take(BODY_EXCERPT_CHARS).collect();
+        format!(
+            "status {}, {} body bytes, starting {excerpt:?}",
+            self.status,
+            self.body.len()
+        )
+    }
+}
+
+/// The `Host` value the preview server answers: its own address and port.
+pub fn own_host(port: u16) -> String {
+    format!("127.0.0.1:{port}")
+}
+
+/// Connects to `127.0.0.1:<port>`, with every socket operation bounded by [`FLUSH_TIMEOUT`].
+///
+/// `None` means the port refused the connection, so nothing listens there any more. Any
+/// other connect error panics, since it says nothing about whether the server runs. A
+/// connection the kernel accepts is accepted by the server too, which counts as activity.
+pub fn loopback_connect(port: u16) -> Option<TcpStream> {
+    let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    let stream = match TcpStream::connect_timeout(&addr, FLUSH_TIMEOUT) {
+        Ok(stream) => stream,
+        Err(e) if e.kind() == ErrorKind::ConnectionRefused => return None,
+        Err(e) => panic!(
+            "connecting to 127.0.0.1:{port} failed with neither an accept nor a refusal, so \
+             it cannot tell whether the preview server runs: {e}"
+        ),
+    };
+    stream
+        .set_read_timeout(Some(FLUSH_TIMEOUT))
+        .expect("failed to set read timeout");
+    stream
+        .set_write_timeout(Some(FLUSH_TIMEOUT))
+        .expect("failed to set write timeout");
+    Some(stream)
+}
+
+/// Sends `GET <path> HTTP/1.1` with `Connection: close` and, when `host` is `Some`, that
+/// `Host` header, then reads the response to EOF. `None` when the port refused the connection.
+///
+/// Hand-rolled on `std::net`: an HTTP-client crate is denylisted from the Bazel test deps.
+/// `path` is sent verbatim, so a `..` or `%2e%2e` in it reaches the server as written.
+pub fn http_request(port: u16, path: &str, host: Option<&str>) -> Option<HttpResponse> {
+    let mut stream = loopback_connect(port)?;
+    let host_line = host.map_or_else(String::new, |host| format!("Host: {host}\r\n"));
+    let request = format!("GET {path} HTTP/1.1\r\n{host_line}Connection: close\r\n\r\n");
+    stream
+        .write_all(request.as_bytes())
+        .unwrap_or_else(|e| panic!("failed to write GET {path}: {e}"));
+    stream
+        .flush()
+        .unwrap_or_else(|e| panic!("failed to flush GET {path}: {e}"));
+
+    let mut raw = Vec::new();
+    stream
+        .read_to_end(&mut raw)
+        .unwrap_or_else(|e| panic!("failed to read the response to GET {path}: {e}"));
+
+    let sep = raw
+        .windows(HTTP_HEAD_END.len())
+        .position(|w| w == HTTP_HEAD_END)
+        .unwrap_or_else(|| {
+            panic!(
+                "the response to GET {path} has no head/body separator ({} bytes)",
+                raw.len()
+            )
+        });
+    let head = String::from_utf8_lossy(&raw[..sep]).into_owned();
+    let body = raw[sep + HTTP_HEAD_END.len()..].to_vec();
+    let status_line = head.lines().next().unwrap_or_default();
+    let status = status_line
+        .split_whitespace()
+        .nth(1)
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or_else(|| panic!("no status code in {status_line:?} for GET {path}"));
+    Some(HttpResponse { status, head, body })
+}
+
+/// [`http_request`] with the server's [`own_host`], panicking when the port refuses.
+pub fn http_get(port: u16, path: &str) -> HttpResponse {
+    http_request(port, path, Some(&own_host(port))).unwrap_or_else(|| {
+        panic!(
+            "127.0.0.1:{port} refused the connection for GET {path}: the preview server is \
+             not listening"
+        )
+    })
+}
+
+/// The part of a loopback URL after [`LOOPBACK_URL_PREFIX`], panicking on another shape.
+fn after_loopback_prefix(url: &str) -> &str {
+    url.strip_prefix(LOOPBACK_URL_PREFIX)
+        .unwrap_or_else(|| panic!("url {url:?} must start with {LOOPBACK_URL_PREFIX:?}"))
+}
+
+/// The port of an `http://127.0.0.1:<port>/…` URL.
+pub fn port_from_url(url: &str) -> u16 {
+    let rest = after_loopback_prefix(url);
+    let port = rest.split('/').next().unwrap_or_default();
+    port.parse::<u16>()
+        .unwrap_or_else(|e| panic!("port {port:?} in url {url:?} is not a u16: {e}"))
+}
+
+/// The path of an `http://127.0.0.1:<port>/…` URL, from the `/` after the port.
+pub fn path_from_url(url: &str) -> String {
+    let rest = after_loopback_prefix(url);
+    let slash = rest
+        .find('/')
+        .unwrap_or_else(|| panic!("url {url:?} has no path after the port"));
+    rest[slash..].to_owned()
+}
+
+/// `/<segment>`, the first segment of the URL's path: the preview server's path prefix.
+/// Panics when the path has no non-empty first segment.
+pub fn prefix_from_url(url: &str) -> String {
+    let path = path_from_url(url);
+    let segment = path[1..].split('/').next().unwrap_or_default();
+    assert!(
+        !segment.is_empty(),
+        "url {url:?} has no first path segment, so it carries no path prefix"
+    );
+    format!("/{segment}")
+}
+
+/// Polls until `core.is_markdown_active()` is true. The markdown gate is fed by the
+/// out-of-band `wolf_current_file` notification, so it may lag the open's flush.
+pub fn wait_for_markdown_active(core: &WolfCore, waiter: &FlushWaiter) {
+    poll_until(
+        waiter,
+        "is_markdown_active() to become true after opening a .md buffer",
+        || core.is_markdown_active(),
+        |&active| active,
+    );
 }

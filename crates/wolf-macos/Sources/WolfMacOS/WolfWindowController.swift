@@ -995,7 +995,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// browser (`:WolfPreviewInBrowser`).
   ///
   /// Core lazily starts a loopback-only HTTP server pinned at the active markdown
-  /// buffer and returns its `http://127.0.0.1:<port>/` URL (an empty string when
+  /// buffer and returns its loopback URL (an empty string when
   /// the active buffer is not markdown / on error). On a non-empty, parseable URL
   /// the front-end hands it to `NSWorkspace.shared.open`, which opens the user's
   /// default browser. A no-op when the handle is gone or the URL is empty/invalid.

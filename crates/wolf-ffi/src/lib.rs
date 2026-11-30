@@ -796,7 +796,7 @@ mod ffi {
         // Blocks briefly; empty on error or when the core is gone.
         fn render_preview(&self, source_bufnr: i64) -> String;
         // Starts or reuses the loopback-only preview server pinned at the active Markdown buffer and
-        // returns its `http://127.0.0.1:<port>/<relpath>` URL. Blocks briefly; empty on failure.
+        // returns its `http://127.0.0.1:<port>/<token>/<relpath>` URL. Blocks briefly; empty on failure.
         fn open_in_browser(&self) -> String;
         // Repoints preview window `win` at the Markdown file at absolute `path` (a clicked link) and
         // returns its source bufnr. Blocks briefly; 0 on failure, and the front-end falls back.
@@ -3832,7 +3832,7 @@ impl WolfCoreHandle {
     }
 
     /// Opens (or reuses) the loopback-only browser-preview HTTP server pinned at
-    /// the active Markdown buffer and returns its `http://127.0.0.1:<port>/<relpath>`
+    /// the active Markdown buffer and returns its `http://127.0.0.1:<port>/<token>/<relpath>`
     /// URL (the pinned file's root-relative path), which the front-end opens in the
     /// system default browser.
     ///

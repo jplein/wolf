@@ -3,44 +3,60 @@
 //!
 //! One server per [`crate::api::WolfCore`]. It binds
 //! `127.0.0.1:0` — a random OS-assigned port, LOOPBACK ONLY, never `0.0.0.0` (a
-//! hard security requirement) — and serves a tiny STATIC SITE rooted at the
-//! project root (`getcwd()`, falling back to the pinned file's parent directory),
-//! so relative links in the rendered Markdown resolve in URL space. The server is
-//! hand-rolled HTTP/1.1 on the core's existing tokio runtime (only tokio's `net`
-//! feature; NO HTTP-server crate), honoring the crate's one hard rule (no GUI
-//! toolkit in the dependency tree).
+//! hard security requirement) — and serves the pinned document and the files it
+//! links from a root (the project root, `getcwd()`, falling back to the pinned
+//! file's parent directory), so relative links in the rendered Markdown resolve in
+//! URL space. The server is hand-rolled HTTP/1.1 on the core's existing tokio
+//! runtime (only tokio's `net` and `time` features; NO HTTP-server crate), honoring
+//! the crate's one hard rule (no GUI toolkit in the dependency tree). Its rules are
+//! `specs/preview-trust.md`, section 6.
+//!
+//! It answers only a request carrying one `Host` header equal to its own
+//! `127.0.0.1:<port>`; any other gets `403 Forbidden`. Every route sits under
+//! `<prefix>`, `/` plus [`TOKEN_BYTES`] random bytes in hex drawn at [`spawn`], which
+//! the URL [`BrowserPreview::url`] returns carries; a path without it is `404`.
 //!
 //! Routes (`root` = the server's canonical root; `relpath` = the pinned file's
 //! root-relative path):
-//!   * `GET /` — 302-redirects to `/<relpath>` (or, when the pinned buffer is
-//!     unnamed so `relpath` is empty, renders the pinned buffer live in place).
-//!   * `GET /<relpath>` (the PINNED file) — [`crate::nvim::render_source_html`] of
-//!     the pinned buffer, with an injected auto-reload `<script>` (see
-//!     [`reload_script`]) that polls `GET /tick` every second and calls
+//!   * `GET <prefix>/` — 302-redirects to `<prefix>/<relpath>` (or, when `relpath` is
+//!     empty, as for an unnamed buffer, renders the pinned buffer live in place).
+//!   * `GET <prefix>/<relpath>` (the PINNED file) — [`crate::nvim::render_source_html`]
+//!     of the pinned buffer, with an injected auto-reload `<script>` (see
+//!     [`reload_script`]) that polls `GET <prefix>/tick` every second and calls
 //!     `location.reload()` when the buffer's `changedtick` advances past the
 //!     render-time baseline. It is the one script [`crate::markdown::PREVIEW_CSP`]
-//!     admits, by hash. This is the ONLY live page.
-//!   * `GET /<other.md>` (a linked Markdown file under `root`) — a STATIC snapshot
-//!     rendered from DISK via [`crate::markdown::render_html`], with NO reload
-//!     script (`/tick` tracks only the pinned buffer).
-//!   * `GET /<asset>` (any other existing file under `root`) — the RAW bytes with a
-//!     content type guessed from the extension ([`content_type_for`]), so linked
-//!     images/CSS/etc. load. The write path is `Vec<u8>` end-to-end so binary
-//!     assets are never lossily transcoded.
-//!   * `GET /tick` — the pinned buffer's current `changedtick`
+//!     admits, by hash. This is the ONLY live page, and it is served at its own path
+//!     even when that path has a dot segment.
+//!   * `GET <prefix>/<other.md>` (a linked Markdown file under `root`) — a STATIC
+//!     snapshot rendered from DISK via [`crate::markdown::render_html`], with NO
+//!     reload script (`tick` tracks only the pinned buffer).
+//!   * `GET <prefix>/<asset>` (an image or font under `root`, of a type
+//!     [`content_type_for`] names) — the RAW bytes. The write path is `Vec<u8>`
+//!     end-to-end so binary assets are never lossily transcoded.
+//!   * `GET <prefix>/tick` — the pinned buffer's current `changedtick`
 //!     ([`crate::render::Snapshot::markdown_ticks`]) as plain text.
-//!   * anything else, or any target that escapes `root` (the path-traversal guard,
-//!     a hard security requirement) — `404 Not Found`.
+//!   * anything else — `404 Not Found`: a file of any other type, a path with a
+//!     segment starting with `.` (in the request, or below `root` once canonical),
+//!     a target that escapes `root` (the path-traversal guard, a hard security
+//!     requirement), and every file at all when the target has no root
+//!     ([`Target::root`] is `None`).
+//!
+//! Every framed response carries [`crate::markdown::PREVIEW_CSP`] as a
+//! `Content-Security-Policy` header, so an SVG opened as a page runs no script. The
+//! server stops once it has accepted no connection and had no re-point for
+//! [`IDLE_TIMEOUT`] (or `WOLF_BROWSER_PREVIEW_IDLE_MS`, read at [`spawn`]).
 //!
 //! The pinned target is an [`Arc<Mutex<Target>>`]: each `open_in_browser` STORES a
 //! fresh [`Target`] (via [`BrowserPreview::set_target`]) and returns the
 //! root-relative URL, so the server re-points on each invocation but does not
 //! live-follow between them.
 
-use std::io;
+use std::fmt::Write as _;
+use std::io::{self, Read};
 use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -56,6 +72,18 @@ use crate::render::SharedSnapshot;
 /// is tiny; anything larger is malformed or hostile, so we stop reading).
 const MAX_HEAD_BYTES: usize = 8 * 1024;
 
+/// How long the server runs with no accepted connection and no re-point before its
+/// accept loop returns and the port closes. [`IDLE_ENV`] overrides it.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// The environment variable that overrides [`IDLE_TIMEOUT`], in milliseconds, read once
+/// at [`spawn`]. An unset, unparsable or zero value keeps the default.
+const IDLE_ENV: &str = "WOLF_BROWSER_PREVIEW_IDLE_MS";
+
+/// How many random bytes the URL's path prefix carries, hex-encoded, so a local process
+/// that finds the port cannot name a file.
+const TOKEN_BYTES: usize = 16;
+
 /// The pinned target the loopback server serves: the source buffer to render
 /// live, the canonical root the static site is served from, and the pinned file's
 /// absolute path plus its root-relative URL path.
@@ -64,32 +92,49 @@ const MAX_HEAD_BYTES: usize = 8 * 1024;
 /// [`BrowserPreview::set_target`].
 #[derive(Clone)]
 pub(crate) struct Target {
-    /// The PINNED Markdown source buffer the server re-renders live at `/<relpath>`.
+    /// The PINNED Markdown source buffer the server re-renders live at `<prefix>/<relpath>`.
     pub bufnr: i64,
     /// The canonical root the static site is served from (the traversal guard's
-    /// containment boundary).
-    pub root: PathBuf,
+    /// containment boundary). `None` when no root resolves: only the pinned buffer
+    /// is then served.
+    pub root: Option<PathBuf>,
     /// The pinned file's canonical absolute path (empty for an unnamed buffer).
     pub pinned_abs: PathBuf,
     /// The pinned file's `/`-joined path relative to `root` (empty when the buffer
-    /// is unnamed or not under `root`).
+    /// is unnamed or there is no root).
     pub pinned_relpath: String,
 }
 
-/// A live loopback preview server: its bound port, the pinned target, and a handle
-/// to abort the accept loop.
+/// What every connection of one server shares: the RPC handle and snapshot it
+/// renders from, the pinned target, and the `Host` and path prefix it answers.
+struct Server {
+    nvim: Nvim,
+    snapshot: SharedSnapshot,
+    target: Arc<Mutex<Target>>,
+    /// The one `Host` header value answered: `127.0.0.1:<port>`.
+    host: String,
+    /// `/` and the hex token every served path starts with.
+    prefix: String,
+}
+
+/// A loopback preview server: its bound port and path prefix, the pinned target,
+/// its last activity, and a handle on the accept loop.
 ///
 /// Owned by [`crate::api::WolfCore`] so it outlives any single `open_in_browser`
 /// call; dropping the core's runtime cancels the accept task.
 pub struct BrowserPreview {
     /// The OS-assigned loopback port the server is listening on.
     port: u16,
+    /// `/` and the hex token every served path starts with.
+    prefix: String,
     /// The PINNED target the server serves. Behind a `Mutex` so `open_in_browser`
     /// can re-point it; the accept loop clones it out under a SHORT lock (never
     /// held across an `.await`).
     target: Arc<Mutex<Target>>,
-    /// Aborts the accept loop (cheap idempotent cancellation). The runtime drop
-    /// also cancels it; this is the explicit path used by `shutdown`.
+    /// The last accepted connection or re-point, from which the idle period runs.
+    activity: Arc<Mutex<Instant>>,
+    /// The accept loop, read by [`BrowserPreview::is_running`]. It ends by itself
+    /// once idle, and the core runtime's drop cancels it.
     task: AbortHandle,
 }
 
@@ -101,26 +146,41 @@ impl BrowserPreview {
         self.port
     }
 
-    /// Re-points the server at `target` (a short-lived lock; no coordination with
-    /// the accept loop needed — each connection clones the current target out).
-    pub(crate) fn set_target(&self, target: Target) {
-        *self.target.lock() = target;
+    /// The URL of `relpath` on this server, `http://127.0.0.1:<port><prefix>/<relpath>`,
+    /// with `relpath` percent-encoded; an empty `relpath` gives the prefix's `/`.
+    pub(crate) fn url(&self, relpath: &str) -> String {
+        format!(
+            "http://127.0.0.1:{}{}/{}",
+            self.port,
+            self.prefix,
+            encode_url_path(relpath)
+        )
     }
 
-    /// Aborts the accept loop. Idempotent; also happens implicitly when the core's
-    /// runtime is dropped.
-    pub fn abort(&self) {
-        self.task.abort();
+    /// Whether the accept loop still runs: `false` once it stopped idle, after
+    /// which the server answers nothing and must be replaced.
+    pub(crate) fn is_running(&self) -> bool {
+        !self.task.is_finished()
+    }
+
+    /// Re-points the server at `target` and renews its idle period (a short-lived
+    /// lock; no coordination with the accept loop needed — each connection clones
+    /// the current target out).
+    pub(crate) fn set_target(&self, target: Target) {
+        *self.target.lock() = target;
+        *self.activity.lock() = Instant::now();
     }
 }
 
 /// Starts the loopback preview server on `runtime`, pinned initially at `initial`.
 ///
 /// Binds `127.0.0.1:0` (loopback only, random port), reads the assigned port back
-/// from `local_addr()`, and spawns the accept loop on `runtime`. `nvim` is a clone
-/// of the captive Neovim RPC handle (see [`crate::nvim::NvimProcess::handle`]) used
-/// to re-render the pinned buffer; `snapshot` supplies the live `changedtick`. Bind
-/// failure is surfaced as an [`io::Error`] (the caller logs it and returns no URL).
+/// from `local_addr()`, draws the path prefix, and spawns the accept loop on
+/// `runtime`. `nvim` is a clone of the captive Neovim RPC handle (see
+/// [`crate::nvim::NvimProcess::handle`]) used to re-render the pinned buffer;
+/// `snapshot` supplies the live `changedtick`. A bind failure, or a failure to read
+/// the system's random source, is surfaced as an [`io::Error`] (the caller logs it
+/// and returns no URL).
 pub(crate) fn spawn(
     runtime: &Runtime,
     nvim: Nvim,
@@ -130,58 +190,113 @@ pub(crate) fn spawn(
     // Loopback ONLY, random port. NEVER 0.0.0.0.
     let listener = runtime.block_on(async { TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await })?;
     let port = listener.local_addr()?.port();
+    let idle = idle_timeout();
+    let prefix = format!("/{}", random_token()?);
 
     let target = Arc::new(Mutex::new(initial));
-    let accept_target = target.clone();
-    let handle = runtime.spawn(accept_loop(listener, nvim, snapshot, accept_target));
+    let activity = Arc::new(Mutex::new(Instant::now()));
+    let server = Arc::new(Server {
+        nvim,
+        snapshot,
+        target: target.clone(),
+        host: format!("{}:{port}", Ipv4Addr::LOCALHOST),
+        prefix: prefix.clone(),
+    });
+    let handle = runtime.spawn(accept_loop(listener, server, activity.clone(), idle));
     let task = handle.abort_handle();
 
-    Ok(BrowserPreview { port, target, task })
+    Ok(BrowserPreview {
+        port,
+        prefix,
+        target,
+        activity,
+        task,
+    })
 }
 
-/// Accepts connections forever, spawning a per-connection [`handle_conn`] task.
-/// A transient accept error is logged and the loop continues (a single failed
-/// accept must not tear down the whole server).
+/// The idle period: [`IDLE_ENV`] in milliseconds when it is set to a positive
+/// integer, else [`IDLE_TIMEOUT`].
+fn idle_timeout() -> Duration {
+    std::env::var(IDLE_ENV)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|&ms| ms > 0)
+        .map_or(IDLE_TIMEOUT, Duration::from_millis)
+}
+
+/// [`TOKEN_BYTES`] bytes of `/dev/urandom` in lowercase hex. The system's random
+/// source, so the token cannot be worked out from the time the server started.
+fn random_token() -> io::Result<String> {
+    let mut bytes = [0u8; TOKEN_BYTES];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    let mut hex = String::with_capacity(2 * TOKEN_BYTES);
+    for b in bytes {
+        let _ = write!(hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+/// Accepts connections, spawning a per-connection [`handle_conn`] task, until
+/// `idle` passes with no accepted connection and no re-point; returning drops the
+/// listener, so the port then refuses. A transient accept error is logged and the
+/// loop continues (a single failed accept must not tear down the whole server).
 async fn accept_loop(
     listener: TcpListener,
-    nvim: Nvim,
-    snapshot: SharedSnapshot,
-    target: Arc<Mutex<Target>>,
+    server: Arc<Server>,
+    activity: Arc<Mutex<Instant>>,
+    idle: Duration,
 ) {
     loop {
-        match listener.accept().await {
-            Ok((stream, _addr)) => {
-                let nvim = nvim.clone();
-                let snapshot = snapshot.clone();
-                let target = target.clone();
-                tokio::spawn(handle_conn(stream, nvim, snapshot, target));
+        let quiet = activity.lock().elapsed();
+        if quiet >= idle {
+            tracing::info!("browser preview stopped after {idle:?} with no request");
+            return;
+        }
+        match tokio::time::timeout(idle - quiet, listener.accept()).await {
+            Ok(Ok((stream, _addr))) => {
+                *activity.lock() = Instant::now();
+                tokio::spawn(handle_conn(stream, server.clone()));
             }
-            Err(e) => {
-                tracing::warn!("browser preview accept failed: {e}");
-            }
+            Ok(Err(e)) => tracing::warn!("browser preview accept failed: {e}"),
+            // Checked again at the top, since a re-point may have renewed the period.
+            Err(_elapsed) => {}
         }
     }
 }
 
-/// Serves one HTTP/1.1 request: reads the head, routes on the parsed target, and
-/// writes the response (best-effort; a broken pipe is ignored).
-async fn handle_conn(
-    mut stream: TcpStream,
-    nvim: Nvim,
-    snapshot: SharedSnapshot,
-    target: Arc<Mutex<Target>>,
-) {
+/// Serves one HTTP/1.1 request: reads the head, refuses a foreign `Host`, routes
+/// on the parsed target, and writes the response (best-effort; a broken pipe is
+/// ignored).
+async fn handle_conn(mut stream: TcpStream, server: Arc<Server>) {
     let Some(head) = read_head(&mut stream).await else {
         return;
     };
 
-    let response = match parse_request_target(&head) {
-        Some(raw_target) => route(raw_target, &nvim, &snapshot, &target).await,
-        None => not_found_response(),
+    let response = if host_matches(&head, &server.host) {
+        match parse_request_target(&head) {
+            Some(raw_target) => route(raw_target, &server).await,
+            None => not_found_response(),
+        }
+    } else {
+        forbidden_response()
     };
 
     let _ = stream.write_all(&response).await;
     let _ = stream.flush().await;
+}
+
+/// Whether the request `head` carries exactly one `Host` header (its name in any
+/// case) whose trimmed value is `host`. A page whose name an attacker rebinds to
+/// `127.0.0.1` sends its own name here, so this is what keeps it out.
+fn host_matches(head: &str, host: &str) -> bool {
+    let mut values = head
+        .lines()
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("host"))
+        .map(|(_, value)| value.trim());
+    matches!((values.next(), values.next()), (Some(value), None) if value == host)
 }
 
 /// Routes a parsed request `raw_target` to a framed `Vec<u8>` response.
@@ -190,16 +305,18 @@ async fn handle_conn(
 /// any `.await` — locking a `parking_lot::Mutex` across an await point can deadlock
 /// a concurrent [`BrowserPreview::set_target`] and is flagged by
 /// `clippy::await_holding_lock`.
-async fn route(
-    raw_target: &str,
-    nvim: &Nvim,
-    snapshot: &SharedSnapshot,
-    target: &Arc<Mutex<Target>>,
-) -> Vec<u8> {
-    // `/tick` reads only the pinned bufnr; keep the lock SHORT and release it here.
-    if raw_target == "/tick" {
-        let bufnr = target.lock().bufnr;
-        let tick = current_tick(snapshot, bufnr);
+async fn route(raw_target: &str, server: &Server) -> Vec<u8> {
+    let Some(rest) = raw_target
+        .strip_prefix(server.prefix.as_str())
+        .filter(|rest| rest.starts_with('/'))
+    else {
+        return not_found_response();
+    };
+
+    // `tick` reads only the pinned bufnr; keep the lock SHORT and release it here.
+    if rest == "/tick" {
+        let bufnr = server.target.lock().bufnr;
+        let tick = current_tick(&server.snapshot, bufnr);
         return http_response("200 OK", "text/plain; charset=utf-8", &tick.to_string());
     }
 
@@ -209,30 +326,39 @@ async fn route(
         root,
         pinned_abs,
         pinned_relpath,
-    } = target.lock().clone();
+    } = server.target.lock().clone();
 
     // `/` -> render the pinned buffer live when it is unnamed (empty relpath),
     // else redirect to its root-relative URL.
-    if raw_target == "/" {
+    if rest == "/" {
         if pinned_relpath.is_empty() {
-            return render_pinned_live(nvim, snapshot, bufnr).await;
+            return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
         }
-        return redirect_response(&format!("/{}", encode_url_path(&pinned_relpath)));
+        let location = format!("{}/{}", server.prefix, encode_url_path(&pinned_relpath));
+        return redirect_response(&location);
     }
 
-    // The pinned file itself is served live (matched on its stored relpath).
-    let rel = percent_decode(raw_target.trim_start_matches('/'));
+    // The pinned file itself is served live (matched on its stored relpath), before
+    // the dot rule, so a pinned `.github/README.md` is still served.
+    let no_query = rest.split(['?', '#']).next().unwrap_or("");
+    let rel = percent_decode(no_query.trim_start_matches('/'));
     if !pinned_relpath.is_empty() && rel == pinned_relpath {
-        return render_pinned_live(nvim, snapshot, bufnr).await;
+        return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
+    }
+    if has_dot_segment(&rel) {
+        return not_found_response();
     }
 
     // Everything else resolves against the root (with the traversal guard).
-    let Some(path) = resolve_path(&root, raw_target) else {
+    let Some(root) = root else {
+        return not_found_response();
+    };
+    let Some(path) = resolve_path(&root, rest) else {
         return not_found_response();
     };
     // Defensive: the pinned file reached by any other URL form is still live.
     if !pinned_abs.as_os_str().is_empty() && path == pinned_abs {
-        return render_pinned_live(nvim, snapshot, bufnr).await;
+        return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
     }
     if is_markdown_path(&path) {
         match std::fs::read_to_string(&path) {
@@ -246,12 +372,20 @@ async fn route(
             }
             Err(_) => not_found_response(),
         }
-    } else {
+    } else if let Some(content_type) = content_type_for(&path) {
         match std::fs::read(&path) {
-            Ok(bytes) => http_response_bytes("200 OK", content_type_for(&path), &bytes),
+            Ok(bytes) => http_response_bytes("200 OK", content_type, &bytes),
             Err(_) => not_found_response(),
         }
+    } else {
+        not_found_response()
     }
+}
+
+/// Whether any `/`-separated segment of `path` starts with `.`: `.git`, `.env`, `.`
+/// and `..` alike. It splits the string because `Path::components` drops a `.`.
+fn has_dot_segment(path: &str) -> bool {
+    path.split('/').any(|segment| segment.starts_with('.'))
 }
 
 /// Renders the pinned source buffer `bufnr` live (with the injected auto-reload
@@ -323,11 +457,11 @@ fn render_page(html: &str, tick: u64) -> String {
     html.replacen("</body>", &format!("{script}</body>"), 1)
 }
 
-/// The text of the live-reload `<script>`: polls `GET /tick` every 1000ms with
+/// The text of the live-reload `<script>`: polls `GET <prefix>/tick` every 1000ms with
 /// `fetch(..., {cache:'no-store'})`, `parseInt`s the reply, and calls
 /// `location.reload()` when it is a number that differs from the render-time
-/// `baseline`, read from the element's `data-wolf-tick`. A fetch error is swallowed so
-/// polling continues.
+/// `baseline`, read from the element's `data-wolf-tick`. The prefix is the first segment
+/// of the page's `location.pathname`. A fetch error is swallowed so polling continues.
 ///
 /// The text is constant so that the one `script-src` hash of
 /// [`crate::markdown::PREVIEW_CSP`] admits it: editing a byte of it means re-hashing it there.
@@ -335,7 +469,7 @@ const RELOAD_SCRIPT: &str = "\n\
      (function() {\n\
      var baseline = parseInt(document.currentScript.dataset.wolfTick, 10);\n\
      setInterval(function() {\n\
-     fetch('/tick', { cache: 'no-store' })\n\
+     fetch('/' + location.pathname.split('/')[1] + '/tick', { cache: 'no-store' })\n\
      .then(function(r) { return r.text(); })\n\
      .then(function(t) {\n\
      var n = parseInt(t, 10);\n\
@@ -373,6 +507,7 @@ fn http_response(status: &str, content_type: &str, body: &str) -> Vec<u8> {
 
 /// Frames `body` bytes as a complete HTTP/1.1 response with `status` (e.g.
 /// `"200 OK"`), the given `content_type`, a byte-accurate `Content-Length`, and
+/// [`crate::markdown::PREVIEW_CSP`] as a `Content-Security-Policy` header, and
 /// `Connection: close` (the client reads to EOF).
 ///
 /// The head is ASCII; the raw `body` bytes are appended VERBATIM after the
@@ -382,9 +517,11 @@ fn http_response_bytes(status: &str, content_type: &str, body: &[u8]) -> Vec<u8>
         "HTTP/1.1 {status}\r\n\
          Content-Type: {content_type}\r\n\
          Content-Length: {len}\r\n\
+         Content-Security-Policy: {csp}\r\n\
          Connection: close\r\n\
          \r\n",
-        len = body.len()
+        len = body.len(),
+        csp = crate::markdown::PREVIEW_CSP,
     );
     let mut response = Vec::with_capacity(head.len() + body.len());
     response.extend_from_slice(head.as_bytes());
@@ -409,16 +546,21 @@ fn not_found_response() -> Vec<u8> {
     http_response("404 Not Found", "text/plain; charset=utf-8", "not found")
 }
 
+/// A `403 Forbidden` response for a request whose `Host` is not the server's own.
+fn forbidden_response() -> Vec<u8> {
+    http_response("403 Forbidden", "text/plain; charset=utf-8", "forbidden")
+}
+
 /// Builds the [`Target`] the server serves from the pinned `bufnr`, the captive
 /// nvim's `cwd` (`getcwd()`, `None` when the query failed), and the pinned file's
 /// raw absolute path `pinned_raw` (empty for an unnamed buffer).
 ///
-/// `pinned_abs` is `pinned_raw` canonicalized (empty when `pinned_raw` is empty or
-/// canonicalization fails). The `root` is `canonicalize(cwd)` when that succeeds
-/// AND the pinned file is under it; otherwise it falls back to
-/// `canonicalize(pinned_abs.parent())` (so a file outside the cwd — or a failed
-/// cwd query — still gets a usable root). `pinned_relpath` is
-/// [`relpath_between`]`(root, pinned_abs)`.
+/// `pinned_abs` is `pinned_raw` canonicalized (`pinned_raw` itself when that fails;
+/// empty when `pinned_raw` is). The `root` is `canonicalize(cwd)` when that succeeds
+/// AND the pinned file is under it or the buffer is unnamed; otherwise it is
+/// `canonicalize(pinned_abs.parent())`, and `None` when that fails too, never an
+/// empty or relative path. `pinned_relpath` is [`relpath_between`]`(root, pinned_abs)`,
+/// empty without a root.
 pub(crate) fn build_target(bufnr: i64, cwd: Option<PathBuf>, pinned_raw: &str) -> Target {
     let pinned_abs = if pinned_raw.is_empty() {
         PathBuf::new()
@@ -426,18 +568,15 @@ pub(crate) fn build_target(bufnr: i64, cwd: Option<PathBuf>, pinned_raw: &str) -
         std::fs::canonicalize(pinned_raw).unwrap_or_else(|_| PathBuf::from(pinned_raw))
     };
 
-    let cwd_root = cwd.and_then(|c| std::fs::canonicalize(c).ok());
+    let cwd_root = canonical_dir(cwd.as_deref());
     let root = match cwd_root {
         // Prefer the cwd root, but only when the pinned file lives under it.
-        Some(r) if pinned_abs.as_os_str().is_empty() || pinned_abs.starts_with(&r) => r,
-        _ => pinned_abs
-            .parent()
-            .and_then(|p| std::fs::canonicalize(p).ok())
-            .or_else(|| pinned_abs.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| pinned_abs.clone()),
+        Some(r) if pinned_abs.as_os_str().is_empty() || pinned_abs.starts_with(&r) => Some(r),
+        _ => canonical_dir(pinned_abs.parent()),
     };
-
-    let pinned_relpath = relpath_between(&root, &pinned_abs);
+    let pinned_relpath = root
+        .as_deref()
+        .map_or_else(String::new, |root| relpath_between(root, &pinned_abs));
 
     Target {
         bufnr,
@@ -445,6 +584,12 @@ pub(crate) fn build_target(bufnr: i64, cwd: Option<PathBuf>, pinned_raw: &str) -
         pinned_abs,
         pinned_relpath,
     }
+}
+
+/// `dir` canonicalized, or `None` when there is no `dir` or it does not resolve (a
+/// removed directory, or the empty path of a failed lookup).
+fn canonical_dir(dir: Option<&Path>) -> Option<PathBuf> {
+    std::fs::canonicalize(dir?).ok()
 }
 
 /// The `/`-joined path of `pinned_abs` relative to `root`, or the EMPTY string when
@@ -467,7 +612,7 @@ fn relpath_between(root: &Path, pinned_abs: &Path) -> String {
 /// Percent-encodes each `/`-split segment of `rel`, PRESERVING the slashes as URL
 /// path separators. Unreserved characters (`A-Za-z0-9-_.~`) pass through; every
 /// other byte becomes `%XX` (uppercase hex), so `a b.md` -> `a%20b.md`.
-pub(crate) fn encode_url_path(rel: &str) -> String {
+fn encode_url_path(rel: &str) -> String {
     rel.split('/')
         .map(|seg| {
             let mut out = String::with_capacity(seg.len());
@@ -507,20 +652,24 @@ fn percent_decode(s: &str) -> String {
 }
 
 /// Resolves a URL `url_target` to a canonical filesystem path UNDER `root`, or
-/// `None` when it does not exist or ESCAPES the root (the hard path-traversal
-/// guard).
+/// `None` when it does not exist, ESCAPES the root (the hard path-traversal guard),
+/// or has a dot segment below the root once canonical (a symlink into `.git`).
 ///
 /// Strips any `?query`/`#fragment`, percent-decodes, trims a leading `/`, joins
 /// onto `root`, canonicalizes (resolving `..`/symlinks; a non-existent path yields
-/// `None`), and requires the result to `starts_with(root)` — so `root` MUST itself
-/// be canonical (on macOS `/var` -> `/private/var`).
+/// `None`), and requires the result to be under `root` — so `root` MUST itself
+/// be canonical (on macOS `/var` -> `/private/var`). A `root` that is not absolute
+/// is refused outright: every path `starts_with` the empty path.
 fn resolve_path(root: &Path, url_target: &str) -> Option<PathBuf> {
+    if !root.is_absolute() {
+        return None;
+    }
     let no_query = url_target.split(['?', '#']).next().unwrap_or("");
     let rel = percent_decode(no_query);
-    let rel = rel.trim_start_matches('/');
-    let joined = root.join(rel);
-    let canonical = std::fs::canonicalize(joined).ok()?;
-    canonical.starts_with(root).then_some(canonical)
+    let canonical = std::fs::canonicalize(root.join(rel.trim_start_matches('/'))).ok()?;
+    let below = canonical.strip_prefix(root).ok()?;
+    let dotted = has_dot_segment(&below.to_string_lossy());
+    (!dotted).then_some(canonical)
 }
 
 /// Whether `path` has a recognized Markdown extension (case-insensitive):
@@ -537,26 +686,26 @@ fn is_markdown_path(path: &Path) -> bool {
         })
 }
 
-/// The `Content-Type` for `path` guessed from its extension (case-insensitive),
-/// via a hand-written table (no `mime` crate). Unknown or extension-less paths map
-/// to `application/octet-stream`.
-fn content_type_for(path: &Path) -> &'static str {
+/// The `Content-Type` of an asset the server sends, from `path`'s extension
+/// (case-insensitive), via a hand-written table (no `mime` crate): the image types a
+/// document links and `woff2`, the stylesheet's font type. `None` for every other
+/// path, which the server refuses; it reads the canonical path, so a symlink is
+/// judged by its target.
+fn content_type_for(path: &Path) -> Option<&'static str> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
     match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "svg" => "image/svg+xml",
-        "webp" => "image/webp",
-        "ico" => "image/x-icon",
-        "css" => "text/css; charset=utf-8",
-        "js" => "text/javascript; charset=utf-8",
-        "txt" => "text/plain; charset=utf-8",
-        _ => "application/octet-stream",
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "svg" => Some("image/svg+xml"),
+        "webp" => Some("image/webp"),
+        "ico" => Some("image/x-icon"),
+        "woff2" => Some("font/woff2"),
+        _ => None,
     }
 }
 
@@ -844,22 +993,27 @@ mod tests {
         );
     }
 
-    /// `content_type_for` maps known extensions to their MIME type (matching the
-    /// hand-written extension table), is CASE-INSENSITIVE, and falls back to
-    /// `application/octet-stream` for unknown or extension-less paths.
+    /// `content_type_for` maps the served image and font extensions to their MIME type
+    /// (matching the hand-written extension table), is CASE-INSENSITIVE, and refuses
+    /// (`None`) every other type, `css` and `js` included, and an extension-less path.
     #[test]
     fn content_type_for_maps_known_extensions() {
         let cases = [
-            ("pic.png", "image/png"),
-            ("pic.PNG", "image/png"),
-            ("photo.jpg", "image/jpeg"),
-            ("photo.jpeg", "image/jpeg"),
-            ("photo.JPEG", "image/jpeg"),
-            ("icon.svg", "image/svg+xml"),
-            ("style.css", "text/css; charset=utf-8"),
-            ("app.js", "text/javascript; charset=utf-8"),
-            ("data.unknownext", "application/octet-stream"),
-            ("noextension", "application/octet-stream"),
+            ("pic.png", Some("image/png")),
+            ("pic.PNG", Some("image/png")),
+            ("photo.jpg", Some("image/jpeg")),
+            ("photo.jpeg", Some("image/jpeg")),
+            ("photo.JPEG", Some("image/jpeg")),
+            ("anim.gif", Some("image/gif")),
+            ("icon.svg", Some("image/svg+xml")),
+            ("photo.webp", Some("image/webp")),
+            ("favicon.ico", Some("image/x-icon")),
+            ("font.woff2", Some("font/woff2")),
+            ("style.css", None),
+            ("app.js", None),
+            ("notes.txt", None),
+            ("data.unknownext", None),
+            ("noextension", None),
         ];
         for (path, expected) in cases {
             assert_eq!(
@@ -999,6 +1153,179 @@ mod tests {
             resolve_path(&root, "/does-not-exist.md"),
             None,
             "a non-existent target must resolve to None"
+        );
+    }
+
+    /// The pinned bufnr every `build_target` case passes through unchanged.
+    const BUFNR: i64 = 7;
+
+    /// A fresh temp dir and its canonical path.
+    fn canonical_tempdir() -> (tempfile::TempDir, PathBuf) {
+        let dir = tempfile::tempdir().expect("failed to create temp dir");
+        let canonical = std::fs::canonicalize(dir.path()).expect("failed to canonicalize temp dir");
+        (dir, canonical)
+    }
+
+    /// Writes `doc.md` under `dir/rel_dir`, creating the directory, and returns its path.
+    fn write_doc(dir: &Path, rel_dir: &str) -> PathBuf {
+        let parent = dir.join(rel_dir);
+        std::fs::create_dir_all(&parent).expect("failed to create the doc's dir");
+        let doc = parent.join("doc.md");
+        std::fs::write(&doc, b"# doc\n").expect("failed to write doc.md");
+        doc
+    }
+
+    /// A directory path under `dir` that existed and has been removed, as a cwd that
+    /// vanished under the captive Neovim.
+    fn removed_dir(dir: &Path) -> PathBuf {
+        let gone = dir.join("gone");
+        std::fs::create_dir(&gone).expect("failed to create the dir to remove");
+        std::fs::remove_dir(&gone).expect("failed to remove the dir");
+        gone
+    }
+
+    /// A pinned file under the cwd is served from the cwd, at its path below it.
+    #[test]
+    fn build_target_roots_at_the_cwd_holding_the_pinned_file() {
+        let (_dir, cwd) = canonical_tempdir();
+        let doc = write_doc(&cwd, "sub");
+
+        let target = build_target(BUFNR, Some(cwd.clone()), &doc.to_string_lossy());
+
+        assert_eq!(
+            target.root.as_deref(),
+            Some(cwd.as_path()),
+            "a pinned file under the cwd must root the server at the canonical cwd"
+        );
+        assert_eq!(target.pinned_relpath, "sub/doc.md");
+        assert_eq!(target.bufnr, BUFNR);
+    }
+
+    /// A pinned file outside the cwd is served from its own directory, never the cwd.
+    #[test]
+    fn build_target_roots_outside_the_cwd_at_the_pinned_parent() {
+        let (_dir, base) = canonical_tempdir();
+        let cwd = base.join("project");
+        std::fs::create_dir(&cwd).expect("failed to create the cwd");
+        let doc = write_doc(&base, "elsewhere");
+
+        let target = build_target(BUFNR, Some(cwd), &doc.to_string_lossy());
+
+        assert_eq!(
+            target.root.as_deref(),
+            Some(base.join("elsewhere").as_path()),
+            "a pinned file outside the cwd must root the server at its own canonical parent"
+        );
+        assert_eq!(target.pinned_relpath, "doc.md");
+    }
+
+    /// With no cwd (a failed `getcwd()`), the pinned file's directory is the root.
+    #[test]
+    fn build_target_without_a_cwd_roots_at_the_pinned_parent() {
+        let (_dir, base) = canonical_tempdir();
+        let doc = write_doc(&base, "docs");
+
+        let target = build_target(BUFNR, None, &doc.to_string_lossy());
+
+        assert_eq!(
+            target.root.as_deref(),
+            Some(base.join("docs").as_path()),
+            "without a cwd the root must be the pinned file's canonical parent"
+        );
+        assert_eq!(target.pinned_relpath, "doc.md");
+    }
+
+    /// With a cwd that no longer exists, the pinned file's directory is the root.
+    #[test]
+    fn build_target_with_a_vanished_cwd_roots_at_the_pinned_parent() {
+        let (_dir, base) = canonical_tempdir();
+        let doc = write_doc(&base, "docs");
+        let gone = removed_dir(&base);
+
+        let target = build_target(BUFNR, Some(gone), &doc.to_string_lossy());
+
+        assert_eq!(
+            target.root.as_deref(),
+            Some(base.join("docs").as_path()),
+            "with a vanished cwd the root must be the pinned file's canonical parent"
+        );
+        assert_eq!(target.pinned_relpath, "doc.md");
+    }
+
+    /// An unnamed buffer is served from the cwd, with no pinned path.
+    #[test]
+    fn build_target_of_an_unnamed_buffer_roots_at_the_cwd() {
+        let (_dir, cwd) = canonical_tempdir();
+
+        let target = build_target(BUFNR, Some(cwd.clone()), "");
+
+        assert_eq!(
+            target.root.as_deref(),
+            Some(cwd.as_path()),
+            "an unnamed buffer must root the server at the canonical cwd"
+        );
+        assert_eq!(target.pinned_abs, PathBuf::new());
+        assert_eq!(target.pinned_relpath, "");
+    }
+
+    /// An unnamed buffer with no cwd has no root, never the empty path.
+    #[test]
+    fn build_target_of_an_unnamed_buffer_without_a_cwd_has_no_root() {
+        let target = build_target(BUFNR, None, "");
+
+        assert_eq!(
+            target.root, None,
+            "an unnamed buffer without a cwd must have no root, not an empty path"
+        );
+        assert_eq!(target.pinned_relpath, "");
+    }
+
+    /// An unnamed buffer whose cwd vanished has no root.
+    #[test]
+    fn build_target_of_an_unnamed_buffer_with_a_vanished_cwd_has_no_root() {
+        let (_dir, base) = canonical_tempdir();
+        let gone = removed_dir(&base);
+
+        let target = build_target(BUFNR, Some(gone), "");
+
+        assert_eq!(
+            target.root, None,
+            "an unnamed buffer whose cwd vanished must have no root"
+        );
+        assert_eq!(target.pinned_relpath, "");
+    }
+
+    /// A pinned file whose own directory vanished, with no cwd, has no root, never the
+    /// raw removed path.
+    #[test]
+    fn build_target_of_a_file_in_a_vanished_dir_has_no_root() {
+        let (_dir, base) = canonical_tempdir();
+        let gone = removed_dir(&base);
+        let doc = gone.join("doc.md");
+
+        let target = build_target(BUFNR, None, &doc.to_string_lossy());
+
+        assert_eq!(
+            target.root, None,
+            "a pinned file in a removed directory must have no root, not that raw path"
+        );
+        assert_eq!(target.pinned_relpath, "");
+    }
+
+    /// `resolve_path` refuses a root that is not absolute: the empty root, which every
+    /// path `starts_with`, and `.`, so a traversal from the process's cwd reaches nothing.
+    #[test]
+    fn resolve_path_refuses_a_root_that_is_not_absolute() {
+        let escape = format!("/{}etc/passwd", "../".repeat(64));
+        assert_eq!(
+            resolve_path(Path::new(""), &escape),
+            None,
+            "an empty root must resolve nothing, or {escape:?} reaches /etc/passwd"
+        );
+        assert_eq!(
+            resolve_path(Path::new("."), &escape),
+            None,
+            "a relative root must resolve nothing"
         );
     }
 }

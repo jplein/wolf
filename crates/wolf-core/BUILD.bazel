@@ -273,6 +273,9 @@ wolf_nvim_test(name = "commands")
 # Unsandboxed also for the loopback socket the preview server binds.
 wolf_nvim_test(name = "browser_preview")
 
+# Own binary: it sets the process-global `WOLF_BROWSER_PREVIEW_IDLE_MS`.
+wolf_nvim_test(name = "browser_preview_idle")
+
 wolf_nvim_test(name = "empty_state_cwd")
 
 wolf_nvim_test(name = "rpc_timeout")
