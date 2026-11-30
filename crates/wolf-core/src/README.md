@@ -467,16 +467,17 @@ Purpose: Per-pane back/forward navigation history, the single source of truth be
 
 Purpose: The lazily-started loopback HTTP server behind `WolfCore::open_in_browser` — one per core, serving a tiny static site rooted at the project so relative links in rendered Markdown resolve in URL space.
 
-It serves the pinned buffer live at its root-relative path, reloading through a `/tick` poll, and every other file under the root from disk; the module doc lists the routes.
+It answers only its own `Host`, under a random path prefix, and serves the pinned buffer live at its root-relative path, reloading through a `tick` poll, and the Markdown, image and font files under the root. [Preview trust](../../../specs/preview-trust.md#6-the-browser-preview-server) states its rules; the module doc lists the routes.
 
 **Public API**
 
-- `BrowserPreview::port()` — the bound loopback port. `abort()` — idempotent accept-loop cancellation; dropping the core's runtime also cancels.
+- `BrowserPreview::port()` — the bound loopback port.
 
 **Decisions**
 
-- The loopback-only bind and the path-traversal guard are hard security requirements — see [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#browser-preview-security).
-- The reload script's text is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s one `script-src` hash admits, and its render-time tick rides the element's `data-wolf-tick` attribute ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)). Putting the tick back into the text, or editing any byte of it without re-hashing, blocks the script and the browser tab stops reloading; [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
+- The loopback-only bind, the `Host` check, the prefix and the path guards are security requirements — see [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#browser-preview-security).
+- It stops after `IDLE_TIMEOUT` with no connection or re-point, which `WOLF_BROWSER_PREVIEW_IDLE_MS` overrides for a test. `open_in_browser` replaces a stopped server, so its URL changes then. There is no explicit stop: the idle period ends the loop, and the runtime's drop at the end of `shutdown` and `kill` cancels it.
+- The reload script's text is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s one `script-src` hash admits. Its render-time tick rides the element's `data-wolf-tick` attribute, and it reads the prefix from the page's location ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)). Putting either into the text, or editing any byte of it without re-hashing, blocks the script and the browser tab stops reloading; [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
 
 ### Terminal sessions
 

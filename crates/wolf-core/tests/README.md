@@ -35,6 +35,7 @@ Its own helpers:
 - `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s abbreviations: `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
 - `self_sigkill` crashes nvim from its own `:lua` line, so what the command line shows afterwards is not pinned: a dying nvim's last frames may be lost ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC. Its timeout names the active window and its `win_buffers` entry.
+- The browser preview's loopback HTTP client. `http_request` sends a `GET` with a chosen `Host` or none, `http_get` with the server's `own_host`, and returns an `HttpResponse`, which has no `Debug`, so that a failure message quotes its `summary()` rather than a page whose head inlines about 1 MB of fonts. `loopback_connect` returns `None` only for a refused connection, and a connection it makes counts as the server's activity. `port_from_url`, `path_from_url`, `prefix_from_url` and `wait_for_markdown_active` go with it.
 
 **Gotchas**
 
@@ -50,7 +51,7 @@ These hold for every file below, and an entry repeats none of them.
 - A settle, wedge or bound constant is widened, never tightened, when its case flakes: tightening it makes a false pass likelier, or brings back the race the case pins.
 - Temp paths are canonicalized, or compared through `pwd -P`, because macOS `/tmp` and `/var` are symlinks.
 - The startup buffer is a named `<cwd>/Untitled.md`. Reaching `[No Name]` needs a raw typed `:enew`, since `InputEvent::NewBuffer` names its buffer, and history depths and buffer counts are asserted relative to the startup buffer.
-- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_RG_BIN` or `SIGPIPE`, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
+- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN` or `SIGPIPE`, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
 - Cases assert membership, counts and round trips such as `grid_for_win`, never literal window or grid handles or map order.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
@@ -113,7 +114,15 @@ Real Neovim.
 
 Real Neovim and a real loopback TCP socket.
 
-**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`: each route its module doc lists, path-traversal rejection, port reuse, and the empty URL for a non-markdown buffer. The pinned and a linked page share `render_html`'s head, policy included, and the served reload script's SHA-256 is the policy's one `script-src` source, computed by a test-local SHA-256 that known-answer vectors pin.
+**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`: each route its module doc lists, under the URL's prefix; `403` for a foreign, `localhost` or missing `Host`; `404` for a path without the prefix, with a dot segment in the request or through a symlink, or of a type the server does not serve; the policy header on every framed response; the pinned buffer alone when there is no root; server and URL reuse; and the empty URL for a non-markdown buffer. The pinned and a linked page share `render_html`'s head, policy included, and the served reload script's SHA-256 is the policy's one `script-src` source, computed by a test-local SHA-256 that known-answer vectors pin.
+
+#### `browser_preview_idle.rs`
+
+Real Neovim and a real loopback TCP socket, in a binary of its own because it sets the process-global `WOLF_BROWSER_PREVIEW_IDLE_MS`.
+
+**Covers** — the preview server's idle stop: a re-point renews the period, the port refuses once a period passes with no connection, and the next `open_in_browser` serves from a fresh server under another prefix.
+
+**Gotchas** — Every connection the server accepts renews its period, a bare probe's included, so the case waits out the period without connecting and then connects once. Polling for the refusal would keep the server alive.
 
 #### `buffer_rank.rs`
 
