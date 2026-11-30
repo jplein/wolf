@@ -101,7 +101,7 @@ pub(crate) struct Target {
     /// The pinned file's canonical absolute path (empty for an unnamed buffer).
     pub pinned_abs: PathBuf,
     /// The pinned file's `/`-joined path relative to `root` (empty when the buffer
-    /// is unnamed or there is no root).
+    /// is unnamed, there is no root, or the pinned path is not under `root`).
     pub pinned_relpath: String,
 }
 
