@@ -79,6 +79,10 @@ How the three surfaces are presented is a front-end decision, per decision 2: ea
 
 Two contract details bind any presentation. A `confirm()` dialog splits across two of the three fields — its question is a `confirm`-kind message in `toast` and its options line is `cmdline.prompt` — so a front-end that shows only one of them leaves the dialog unanswerable. And core, not the front-end, decides when a prompt toast goes: `redraw::cmdline_hide` stashes a confirm toast's messages and hides it, restoring them only for a matching re-prompt, because a resolve and an invalid keypress produce byte-identical hides.
 
+The toast is also where a failure reaches the user. Neovim shows no error that an RPC request raised, so core logs every error Neovim answers an input event's request with, and echoes the Ex error in it as an `ErrorMsg`.
+
+A front-end says why it refused a user action, or why one failed, through core's `echo_error` in the toast of the tab the user acted in, and logs it too. It echoes only while that tab's Neovim is alive: a stalled or dead Neovim is under the front-end's crash or stall overlay, which says why, and an echo queued to it would show after a restart. An action that reports every outcome in a dialog of its own reports a refusal there.
+
 ### 8. The captive Neovim is hermetic, pinned, and Markdown-only
 
 Wolf ships its own Neovim, tuned for Markdown. It must not read the user's `~/.config/nvim`, plugins, or shada, and core locates the binary only through `WOLF_NVIM_BIN`, never through `PATH`. The isolation flags and the private state directories that enforce this belong to core — see [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md).

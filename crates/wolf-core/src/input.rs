@@ -551,8 +551,8 @@ pub fn key_to_notation(ev: &KeyEvent) -> String {
 /// sees each one and can keep taking input while it waits.
 ///
 /// Returns `true` when every call came back `Ok`, which means nvim answered them
-/// all: a call nvim answers with an error is still `Ok` here, because the helpers
-/// discard the response. Only a transport failure (`SendError`,
+/// all: a call nvim answers with an error is reported, logged and its Ex error
+/// echoed, and still counts as answered. Only a transport failure (`SendError`,
 /// `InternalReceiveError`, `DecodeError`) is an `Err`, so `false` means some call
 /// never reached nvim or never got its answer.
 pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> bool {
@@ -601,30 +601,25 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::Mouse(ev) => apply_mouse(nvim, ev).await,
         InputEvent::Scroll(ev) => apply_scroll(nvim, ev).await,
         InputEvent::Resize { cols, rows } => {
-            let _ = nvim
-                .request(
-                    "nvim_ui_try_resize",
-                    vec![Value::from(*cols), Value::from(*rows)],
-                )
-                .await?;
-            Ok(())
+            send(
+                nvim,
+                "nvim_ui_try_resize",
+                vec![Value::from(*cols), Value::from(*rows)],
+            )
+            .await
         }
         InputEvent::ResizeGrid { grid, cols, rows } => {
-            let _ = nvim
-                .request(
-                    "nvim_ui_try_resize_grid",
-                    vec![Value::from(*grid), Value::from(*cols), Value::from(*rows)],
-                )
-                .await?;
-            Ok(())
+            send(
+                nvim,
+                "nvim_ui_try_resize_grid",
+                vec![Value::from(*grid), Value::from(*cols), Value::from(*rows)],
+            )
+            .await
         }
         InputEvent::FocusWin { win } => {
             // Generic RPC accepts a plain i64 as the Window handle, the form the redraw stream
             // decodes handles into (see `crate::redraw::ext_handle`).
-            let _ = nvim
-                .request("nvim_set_current_win", vec![Value::from(*win)])
-                .await?;
-            Ok(())
+            send(nvim, "nvim_set_current_win", vec![Value::from(*win)]).await
         }
         InputEvent::Open { path } => path_command(nvim, "edit", path, false).await,
         InputEvent::OpenAt { path, line, col } => open_at(nvim, path, *line, *col).await,
@@ -662,6 +657,9 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
 
 /// Echoes `message` as an `ErrorMsg` into the message history, which shows as a toast: the call
 /// `init.lua`'s `echo_error` makes.
+///
+/// It is not sent through [`send`], so a failed echo reports nothing: reporting it would echo
+/// again.
 async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallError>> {
     let _ = nvim
         .request(
@@ -679,23 +677,72 @@ async fn echo_error(nvim: &mut impl Rpc, message: &str) -> Result<(), Box<CallEr
     Ok(())
 }
 
+/// Sends `method` with `args` through [`Rpc::request`], and [`report`]s an error answer.
+///
+/// Neovim shows no error that an RPC request raised, so without this an `nvim_command` whose
+/// `write` fails, or a helper that raises, does nothing visible. An error answer still counts
+/// as answered: only a transport failure is an `Err`.
+async fn send(nvim: &mut impl Rpc, method: &str, args: Vec<Value>) -> Result<(), Box<CallError>> {
+    if let Err(err) = nvim.request(method, args).await? {
+        report(nvim, method, &err).await?;
+    }
+    Ok(())
+}
+
+/// Logs Neovim's error answer `err` to `method` at `warn`, and echoes the Ex error in it.
+///
+/// Only an `E<digits>:` Ex error is echoed, from there to the end of its line, as `init.lua`'s
+/// `echo_error` takes it. An answer without one is an API validation error, which benign races
+/// raise, such as a resize or a focus of a window that just closed, so a toast for it would be
+/// noise.
+async fn report(nvim: &mut impl Rpc, method: &str, err: &Value) -> Result<(), Box<CallError>> {
+    let text = error_text(err);
+    tracing::warn!("{method} failed: {text}");
+    match ex_error(&text) {
+        Some(ex) => echo_error(nvim, ex).await,
+        None => Ok(()),
+    }
+}
+
+/// The message of Neovim's `[type, message]` error answer: its first string element, else the
+/// value's own string, else its `Display`.
+fn error_text(err: &Value) -> String {
+    if let Some(text) = err
+        .as_array()
+        .and_then(|items| items.iter().find_map(Value::as_str))
+    {
+        return text.to_owned();
+    }
+    err.as_str().map_or_else(|| err.to_string(), str::to_owned)
+}
+
+/// The Ex error in `text`: from the first `E` that ASCII digits and a `:` follow, to the end of
+/// that line. `None` when `text` holds none.
+fn ex_error(text: &str) -> Option<&str> {
+    text.match_indices('E').find_map(|(start, _)| {
+        let rest = &text.as_bytes()[start + 1..];
+        let digits = rest.iter().take_while(|b| b.is_ascii_digit()).count();
+        (digits > 0 && rest.get(digits) == Some(&b':'))
+            .then(|| text[start..].lines().next().unwrap_or_default())
+    })
+}
+
 /// Registers wait `id` on `path`'s buffer through the init.lua `wolf_wait_register` helper,
 /// which answers `1` for the wait itself when no buffer shows `path`. The path goes as an
 /// argument, never into the Lua source.
 async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_wait_register(...)"),
-                Value::Array(vec![
-                    Value::from(path.to_string_lossy().as_ref()),
-                    Value::from(id),
-                ]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_wait_register(...)"),
+            Value::Array(vec![
+                Value::from(path.to_string_lossy().as_ref()),
+                Value::from(id),
+            ]),
+        ],
+    )
+    .await
 }
 
 /// Makes tabpage `handle` current via `nvim_set_current_tabpage`.
@@ -704,10 +751,7 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
 /// the redraw stream decodes tabpage handles into; see
 /// [`crate::redraw::RedrawHandler::apply_tabpage`]).
 async fn set_current_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request("nvim_set_current_tabpage", vec![Value::from(handle)])
-        .await?;
-    Ok(())
+    send(nvim, "nvim_set_current_tabpage", vec![Value::from(handle)]).await
 }
 
 /// Closes tabpage `handle` via the init.lua `wolf_close_tabpage` helper.
@@ -717,16 +761,15 @@ async fn set_current_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box
 /// (a front-end never closes the last tabpage — it shuts the core down
 /// instead).
 async fn close_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_close_tabpage(...)"),
-                Value::Array(vec![Value::from(handle)]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_close_tabpage(...)"),
+            Value::Array(vec![Value::from(handle)]),
+        ],
+    )
+    .await
 }
 
 /// Splits the current window via the init.lua `wolf_split_pane` helper, invoked over
@@ -740,16 +783,15 @@ async fn split_pane(
         SplitOrientation::Horizontal => "h",
         SplitOrientation::Vertical => "v",
     };
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_split_pane(...)"),
-                Value::Array(vec![Value::from(orient)]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_split_pane(...)"),
+            Value::Array(vec![Value::from(orient)]),
+        ],
+    )
+    .await
 }
 
 /// Sends already-translated key notation to Neovim via `nvim_input`.
@@ -758,10 +800,7 @@ async fn split_pane(
 /// [`apply`] path and the batched [`apply_batch`] live-input pump, so key
 /// translation is never duplicated.
 async fn nvim_input(nvim: &mut impl Rpc, notation: String) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request("nvim_input", vec![Value::from(notation)])
-        .await?;
-    Ok(())
+    send(nvim, "nvim_input", vec![Value::from(notation)]).await
 }
 
 /// Pastes text into the active document via `nvim_paste`.
@@ -770,18 +809,16 @@ async fn nvim_input(nvim: &mut impl Rpc, notation: String) -> Result<(), Box<Cal
 /// `phase = -1` (a single, non-streamed paste) inserts correctly in normal,
 /// insert, visual, and cmdline modes — no mode branching needed.
 async fn nvim_paste(nvim: &mut impl Rpc, text: &str) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_paste",
-            vec![Value::from(text), Value::from(true), Value::from(-1i64)],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_paste",
+        vec![Value::from(text), Value::from(true), Value::from(-1i64)],
+    )
+    .await
 }
 
 async fn command(nvim: &mut impl Rpc, cmd: &str) -> Result<(), Box<CallError>> {
-    let _ = nvim.request("nvim_command", vec![Value::from(cmd)]).await?;
-    Ok(())
+    send(nvim, "nvim_command", vec![Value::from(cmd)]).await
 }
 
 /// Runs Ex command `cmd` on `path`, with `!` when `bang`, through the init.lua `wolf_path_cmd`
@@ -793,20 +830,19 @@ async fn path_command(
     path: &Path,
     bang: bool,
 ) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_path_cmd(...)"),
-                Value::Array(vec![
-                    Value::from(cmd),
-                    Value::from(path.to_string_lossy().as_ref()),
-                    Value::from(bang),
-                ]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_path_cmd(...)"),
+            Value::Array(vec![
+                Value::from(cmd),
+                Value::from(path.to_string_lossy().as_ref()),
+                Value::from(bang),
+            ]),
+        ],
+    )
+    .await
 }
 
 /// Opens `path` with `:edit` through [`path_command`] and then jumps the
@@ -825,16 +861,15 @@ async fn open_at(
     col: u64,
 ) -> Result<(), Box<CallError>> {
     path_command(nvim, "edit", path, false).await?;
-    let _ = nvim
-        .request(
-            "nvim_win_set_cursor",
-            vec![
-                Value::from(0),
-                Value::Array(vec![Value::from(line), Value::from(col)]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_win_set_cursor",
+        vec![
+            Value::from(0),
+            Value::Array(vec![Value::from(line), Value::from(col)]),
+        ],
+    )
+    .await
 }
 
 /// Switches window `win` to buffer `bufnr` via the init.lua `wolf_switch_buffer`
@@ -842,16 +877,15 @@ async fn open_at(
 /// invoked over `nvim_exec_lua` so the set-buffer and the view restore happen
 /// atomically in one Lua call.
 async fn switch_buffer(nvim: &mut impl Rpc, win: i64, bufnr: i64) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_switch_buffer(...)"),
-                Value::Array(vec![Value::from(win), Value::from(bufnr)]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_switch_buffer(...)"),
+            Value::Array(vec![Value::from(win), Value::from(bufnr)]),
+        ],
+    )
+    .await
 }
 
 /// Applies `view` to window `win` via the init.lua `wolf_set_window_cursor` helper, invoked
@@ -862,21 +896,20 @@ async fn set_window_cursor(
     win: i64,
     view: crate::WindowCursor,
 ) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_set_window_cursor(...)"),
-                Value::Array(vec![
-                    Value::from(win),
-                    Value::from(view.cursor.line),
-                    Value::from(view.cursor.col),
-                    Value::from(view.top_line),
-                ]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_set_window_cursor(...)"),
+            Value::Array(vec![
+                Value::from(win),
+                Value::from(view.cursor.line),
+                Value::from(view.cursor.col),
+                Value::from(view.top_line),
+            ]),
+        ],
+    )
+    .await
 }
 
 /// Toggles the terminal drawer on session `id` via the init.lua `wolf_toggle_terminal`
@@ -885,16 +918,15 @@ async fn set_window_cursor(
 /// current if another window is, and closes it if it is current. The placeholder is
 /// `bufhidden=hide`, so the session outlives the window.
 async fn toggle_terminal(nvim: &mut impl Rpc, id: TerminalId) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_toggle_terminal(...)"),
-                Value::Array(vec![Value::from(id.0)]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_toggle_terminal(...)"),
+            Value::Array(vec![Value::from(id.0)]),
+        ],
+    )
+    .await
 }
 
 /// Shows session `id` in `target` via the init.lua `wolf_terminal_bind` helper, invoked over
@@ -914,20 +946,19 @@ async fn bind_terminal(
             },
         ),
     };
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_terminal_bind(...)"),
-                Value::Array(vec![
-                    Value::from(id.0),
-                    Value::from(win),
-                    Value::from(split),
-                ]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_terminal_bind(...)"),
+            Value::Array(vec![
+                Value::from(id.0),
+                Value::from(win),
+                Value::from(split),
+            ]),
+        ],
+    )
+    .await
 }
 
 /// Opens a new empty buffer and names it the next free `Untitled N.md` via the
@@ -936,26 +967,24 @@ async fn bind_terminal(
 /// colliding with neither an existing buffer nor a file on disk in cwd) without
 /// writing it to disk.
 async fn new_untitled(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![Value::from("wolf_new_untitled()"), Value::Array(vec![])],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![Value::from("wolf_new_untitled()"), Value::Array(vec![])],
+    )
+    .await
 }
 
 /// Closes the current window via the init.lua `wolf_close_pane` helper, invoked over
 /// `nvim_exec_lua`. A pane that is not the tab's last, or the drawer, closes; the tab's last
 /// pane takes `:q`'s path, which refuses unsaved changes or notifies `close_tab`.
 async fn close_pane(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![Value::from("wolf_close_pane()"), Value::Array(vec![])],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![Value::from("wolf_close_pane()"), Value::Array(vec![])],
+    )
+    .await
 }
 
 /// Re-homes the current anonymous buffer into cwd as an `Untitled N.md` name via
@@ -965,16 +994,15 @@ async fn close_pane(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
 /// existing (not-yet-saved) Untitled name — so a real, saved file is never
 /// renamed by a `chdir`.
 async fn name_untitled_current(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_name_untitled_current()"),
-                Value::Array(vec![]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_name_untitled_current()"),
+            Value::Array(vec![]),
+        ],
+    )
+    .await
 }
 
 /// Toggles the active buffer's content width via the init.lua
@@ -983,16 +1011,15 @@ async fn name_untitled_current(nvim: &mut impl Rpc) -> Result<(), Box<CallError>
 /// pane is a preview scratch) and re-emits the current-file / per-window
 /// full-width / previews notifications so the front-end resizes the content.
 async fn toggle_full_width(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request(
-            "nvim_exec_lua",
-            vec![
-                Value::from("wolf_toggle_full_width()"),
-                Value::Array(vec![]),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_toggle_full_width()"),
+            Value::Array(vec![]),
+        ],
+    )
+    .await
 }
 
 /// Forwards the OS focus state to the captive Neovim UI via `nvim_ui_set_focus`
@@ -1000,10 +1027,7 @@ async fn toggle_full_width(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
 /// `false` makes it fire `FocusLost`. Inlined like the `Resize` arm — there is no
 /// `NvimProcess::set_focus` wrapper.
 async fn set_ui_focus(nvim: &mut impl Rpc, gained: bool) -> Result<(), Box<CallError>> {
-    let _ = nvim
-        .request("nvim_ui_set_focus", vec![Value::from(gained)])
-        .await?;
-    Ok(())
+    send(nvim, "nvim_ui_set_focus", vec![Value::from(gained)]).await
 }
 
 async fn apply_mouse(nvim: &mut impl Rpc, ev: &MouseEvent) -> Result<(), Box<CallError>> {
@@ -1042,20 +1066,19 @@ async fn nvim_input_mouse(
 ) -> Result<(), Box<CallError>> {
     // `grid` 0 is the default grid; under `ext_multigrid` a window grid (`>= 2`) targets
     // that pane, and row/col are then grid-local.
-    let _ = nvim
-        .request(
-            "nvim_input_mouse",
-            vec![
-                Value::from(button),
-                Value::from(action),
-                Value::from(modifier),
-                Value::from(grid),
-                Value::from(u64::from(row)),
-                Value::from(u64::from(col)),
-            ],
-        )
-        .await?;
-    Ok(())
+    send(
+        nvim,
+        "nvim_input_mouse",
+        vec![
+            Value::from(button),
+            Value::from(action),
+            Value::from(modifier),
+            Value::from(grid),
+            Value::from(u64::from(row)),
+            Value::from(u64::from(col)),
+        ],
+    )
+    .await
 }
 
 fn mouse_modifier(ctrl: bool, shift: bool, alt: bool) -> String {
@@ -1103,7 +1126,8 @@ mod tests {
     //! Pins [`InputEvent::is_typing`], which decides what survives a restart, and
     //! [`InputEvent::is_fast_input`], which decides what the pump may send past a waiting
     //! call. The end-to-end drop is covered by `tests/nvim_restart.rs`, and the release by
-    //! `tests/prompt_input.rs`.
+    //! `tests/prompt_input.rs`. Also pins [`report`]'s rule for which error answers it echoes;
+    //! the toast they reach is covered by `tests/save_open.rs`.
 
     use std::path::PathBuf;
 
@@ -1181,6 +1205,103 @@ mod tests {
         for ev in state_events() {
             assert!(!ev.is_typing(), "{ev:?} must be state, not typing");
         }
+    }
+
+    /// An [`Rpc`] that records each request and answers it `nil`.
+    #[derive(Default)]
+    struct Recorder {
+        requests: Vec<(String, Vec<Value>)>,
+    }
+
+    impl Rpc for Recorder {
+        fn request(
+            &mut self,
+            method: &str,
+            args: Vec<Value>,
+        ) -> impl Future<Output = CallResult> + Send {
+            self.requests.push((method.to_owned(), args));
+            std::future::ready(Ok(Ok(Value::Nil)))
+        }
+    }
+
+    /// A `tracing` writer into a shared buffer.
+    #[derive(Clone, Default)]
+    struct LogBuffer(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for LogBuffer {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Runs [`report`] on `err` against a [`Recorder`], under a subscriber local to this
+    /// thread, and returns what it logged and the requests it made.
+    fn run_report(err: &Value) -> (String, Vec<(String, Vec<Value>)>) {
+        let log = LogBuffer::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        let mut recorder = Recorder::default();
+        tracing::subscriber::with_default(subscriber, || {
+            tokio::runtime::Builder::new_current_thread()
+                .build()
+                .expect("failed to build the runtime")
+                .block_on(report(&mut recorder, "nvim_command", err))
+                .expect("report against the recorder must not fail");
+        });
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).expect("log is UTF-8");
+        (text, recorder.requests)
+    }
+
+    #[test]
+    fn report_logs_an_error_answer_and_echoes_its_ex_error() {
+        let err = Value::Array(vec![
+            Value::from(0),
+            Value::from("Vim(write):E505: \"x\" is read-only (add ! to override)"),
+        ]);
+        let (log, requests) = run_report(&err);
+        assert!(
+            log.contains("nvim_command failed:") && log.contains("E505"),
+            "the error answer must be logged at warn, naming the method; the log reads {log:?}"
+        );
+        let [(method, args)] = requests.as_slice() else {
+            panic!("report must make exactly one request, the echo; it made {requests:?}");
+        };
+        assert_eq!(method, "nvim_echo", "the one request must be the echo");
+        let chunk_text = args
+            .first()
+            .and_then(Value::as_array)
+            .and_then(|chunks| chunks.first())
+            .and_then(Value::as_array)
+            .and_then(|chunk| chunk.first())
+            .and_then(Value::as_str);
+        assert_eq!(
+            chunk_text,
+            Some("E505: \"x\" is read-only (add ! to override)"),
+            "the echo must carry the Ex error alone, from its E number to the end of its line; \
+             it carried {args:?}"
+        );
+    }
+
+    #[test]
+    fn report_only_logs_an_error_answer_without_an_ex_error() {
+        let err = Value::Array(vec![Value::from(1), Value::from("Invalid window id: 1004")]);
+        let (log, requests) = run_report(&err);
+        assert!(
+            log.contains("Invalid window id: 1004"),
+            "an error answer without an Ex error must still be logged; the log reads {log:?}"
+        );
+        assert!(
+            requests.is_empty(),
+            "an error answer without an Ex error must echo nothing; report made {requests:?}"
+        );
     }
 
     #[test]

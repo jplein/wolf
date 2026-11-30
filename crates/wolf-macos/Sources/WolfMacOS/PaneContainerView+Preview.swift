@@ -604,10 +604,72 @@ extension PaneContainerView {
     }
   }
 
+  /// Previews the active source buffer IN PLACE: the active pane becomes the
+  /// preview pane (core's `open_preview()`, no placement decision).
+  ///
+  /// The front-end learns the source↔preview mapping on the next wake (via
+  /// `previews()`), so no synchronous window handle is needed here; a repaint is
+  /// requested so the web view surfaces promptly. Core's `0` is refused, saying why.
+  func openPreview() {
+    if handle.open_preview() == 0 {
+      refuse(RefusalSeam.previewNotOpened)
+    }
+    onRenderWake()
+  }
+
+  /// Navigates from the active PREVIEW pane back to its source file IN PLACE:
+  /// the active pane becomes an edit pane (core's `edit_source()`, no placement
+  /// decision — the inverse of `openPreview`).
+  ///
+  /// The front-end learns the updated snapshot on the next wake (via
+  /// `previews()` / the current-file notification), so no synchronous window
+  /// handle is needed here; a repaint is requested so the editor surfaces
+  /// promptly. Core's `0` is refused, saying why.
+  func editSource() {
+    if handle.edit_source() == 0 {
+      refuse(RefusalSeam.sourceNotEdited)
+    }
+    onRenderWake()
+  }
+
+  /// Previews the active pane's Markdown file in ANOTHER pane
+  /// (`:WolfPreviewInOtherPane`): the container resolves the target — prefer the
+  /// pane to the RIGHT, else any other pane, else a split (`0`) — and core
+  /// performs the bind (or the atomic split+bind) via `preview_in_other`. Focus
+  /// stays in the source-editing pane. A `nil` resolution (the drawer is focused)
+  /// and core's `0` are refused, saying why.
+  func previewInOtherPane() {
+    guard let target = otherPaneTarget(prefer: .right) else {
+      refuse(RefusalSeam.previewNoOtherPane)
+      return
+    }
+    if handle.preview_in_other(target) == 0 {
+      refuse(RefusalSeam.previewNotOpenedInOtherPane)
+    }
+    onRenderWake()
+  }
+
+  /// Edits the active preview pane's SOURCE file in ANOTHER pane
+  /// (`:WolfEditInOtherPane`): the container resolves the target — prefer the
+  /// pane to the LEFT, else any other pane, else a split (`0`) — and core
+  /// performs the bind (or the atomic split+bind) via `edit_in_other`, focusing
+  /// the pane now editing the source. A `nil` resolution (the drawer is focused)
+  /// and core's `0` are refused, saying why.
+  func editInOtherPane() {
+    guard let target = otherPaneTarget(prefer: .left) else {
+      refuse(RefusalSeam.sourceNoOtherPane)
+      return
+    }
+    if handle.edit_in_other(target) == 0 {
+      refuse(RefusalSeam.sourceNotEditedInOtherPane)
+    }
+    onRenderWake()
+  }
+
   /// Shows why a clicked preview link was refused in the message toast, where
   /// `reason` is a `PreviewLinkSeam.Action.refuse` payload.
   func refusePreviewLink(reason: String) {
-    handle.echo_error(PreviewLinkSeam.refusalMessage(reason))
+    refuse(PreviewLinkSeam.refusalMessage(reason))
   }
 
   /// A preview web view finished loading: mark the window as having loaded content

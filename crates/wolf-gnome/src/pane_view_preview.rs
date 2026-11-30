@@ -36,6 +36,7 @@ use crate::preview_coalescer::RenderDecision;
 use crate::preview_link::{self, PreviewLink};
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
+use crate::refusal;
 
 use super::{launch_uri, px, PaneInner};
 
@@ -432,10 +433,10 @@ impl PaneInner {
     /// repoint a pane the user is no longer looking at.
     ///
     /// `user_gesture` is the navigation's `is_user_gesture()`, and a launch needs it
-    /// ([`preview_link::require_gesture`]). A link the seam refuses is printed and its
-    /// reason shown in the message toast through [`WolfCore::echo_error`]. A `file:` link
-    /// core declines is PRINTED only, and never handed to the desktop's default handler;
-    /// [`crate::preview_link`] states why.
+    /// ([`preview_link::require_gesture`]). A link the seam refuses, and a `file:` link
+    /// core declines, both say why through [`crate::refusal::refuse`]. A declined link is
+    /// still never handed to the desktop's default handler; [`crate::preview_link`] states
+    /// why.
     fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         let Some(win) = win else {
@@ -458,7 +459,7 @@ impl PaneInner {
         match preview_link::require_gesture(link, user_gesture) {
             PreviewLink::OpenExternally { uri } => {
                 let parent = self.toplevel_window();
-                launch_uri(parent.as_ref(), &uri, "preview link");
+                launch_uri(parent.as_ref(), &uri, "preview link", &self.core);
             }
             PreviewLink::ScrollToFragment { fragment } => {
                 self.scroll_preview_to_fragment(pane_id, &fragment);
@@ -472,7 +473,7 @@ impl PaneInner {
                 };
                 match preview_ui::preview_file_press(liveness) {
                     PreviewFilePress::Refuse(reason) => {
-                        eprintln!("wolf-gnome: preview link not followed: {reason}");
+                        refusal::refuse(Some(&self.core), &preview_link::refusal_message(reason));
                     }
                     PreviewFilePress::Follow => {
                         let source_bufnr = {
@@ -488,20 +489,19 @@ impl PaneInner {
                                 *p.pending_fragment.borrow_mut() = fragment;
                             }
                         } else {
-                            eprintln!(
-                                "wolf-gnome: preview link not followed: the captive Neovim \
-                                 declined to preview {path:?} — it is unreadable, it is not \
-                                 Markdown, or the RPC failed"
+                            refusal::refuse(
+                                Some(&self.core),
+                                &preview_link::refusal_message(&format!(
+                                    "the captive Neovim declined to preview {path:?} — it is \
+                                     unreadable, it is not Markdown, or the RPC failed"
+                                )),
                             );
                         }
                     }
                 }
             }
             PreviewLink::Refuse(reason) => {
-                eprintln!("wolf-gnome: preview link not followed: {reason}");
-                if let Some(core) = self.core.borrow().as_ref() {
-                    core.echo_error(&preview_link::refusal_message(reason));
-                }
+                refusal::refuse(Some(&self.core), &preview_link::refusal_message(reason));
             }
         }
     }

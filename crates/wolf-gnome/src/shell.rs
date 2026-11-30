@@ -220,6 +220,7 @@ use crate::palette::{PaletteAction, PaletteHandle};
 use crate::pane_view;
 use crate::picker::PickerHandle;
 use crate::preview_ui::{self, BrowserPress, EditPress, PreviewPress};
+use crate::refusal;
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
 use crate::search_panel::{self, SearchPanelHandle, ShowDecision};
 use crate::sidebar::{SidebarHandle, SidebarPage};
@@ -924,7 +925,7 @@ impl AppShell {
     }
 
     /// Yanks the focused Neovim's visual-mode selection and writes it to the
-    /// system clipboard, or prints why it did not. In a terminal pane it copies the
+    /// system clipboard, or says why it did not. In a terminal pane it copies the
     /// session's selection instead.
     ///
     /// **The yank is a BLOCKING RPC on the GTK main thread**
@@ -944,7 +945,10 @@ impl AppShell {
 
         match clipboard_ui::copy_decision(liveness, terminal) {
             CopyPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: copy not performed: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("copy not performed: {reason}"),
+                );
             }
             CopyPress::Terminal(session) => {
                 let selection = {
@@ -972,7 +976,7 @@ impl AppShell {
     }
 
     /// Reads the system clipboard and inserts it through `nvim_paste`, or into the
-    /// active terminal pane's session through `WolfCore::terminal_paste`, or prints
+    /// active terminal pane's session through `WolfCore::terminal_paste`, or says
     /// why it did not. The target — the selected tab's core and its session — is
     /// captured at the press, so a focus change or a tab switch while the read is in
     /// flight cannot redirect the text.
@@ -987,14 +991,17 @@ impl AppShell {
     /// The callback holds that core's cell as a `Weak` and borrows it in a statement
     /// of its own, so a read landing after the tab's core has been taken out
     /// performs nothing rather than colliding with its `borrow_mut`.
-    /// An `Err` is printed, never swallowed, and then flattened to `None` for the
+    /// An `Err` is reported, never swallowed, and then flattened to `None` for the
     /// pure rule.
     fn paste_clipboard(&self) {
         let liveness = self.read_liveness();
 
         match clipboard_ui::paste_decision(liveness) {
             PastePress::Refuse(reason) => {
-                eprintln!("wolf-gnome: paste not performed: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("paste not performed: {reason}"),
+                );
             }
             PastePress::Read => {
                 let terminal = self.inner.tabs.active_terminal();
@@ -1004,7 +1011,10 @@ impl AppShell {
                         let read = match result {
                             Ok(text) => text,
                             Err(err) => {
-                                eprintln!("wolf-gnome: clipboard read failed: {err}");
+                                refusal::refuse(
+                                    core.upgrade().as_ref(),
+                                    &format!("clipboard read failed: {err}"),
+                                );
                                 None
                             }
                         };
@@ -1037,7 +1047,7 @@ impl AppShell {
     }
 
     /// Moves the FOCUSED pane one entry back or forward in its own navigation
-    /// history, or prints why it did not.
+    /// history, or says why it did not.
     ///
     /// **The move is a BLOCKING RPC on the GTK main thread**, so it is gated by
     /// [`nav_ui::nav_press`] exactly as the buffer picker's candidate snapshot is;
@@ -1055,7 +1065,10 @@ impl AppShell {
 
         match nav_ui::nav_press(liveness, active_win) {
             NavPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: navigation not performed: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("navigation not performed: {reason}"),
+                );
             }
             NavPress::Move(win) => {
                 let cell = self.selected_core();
@@ -1146,7 +1159,7 @@ impl AppShell {
         })
     }
 
-    /// Binds a Markdown preview of the active buffer into the active pane, or prints
+    /// Binds a Markdown preview of the active buffer into the active pane, or says
     /// why it did not.
     ///
     /// **The open is a BLOCKING RPC on the GTK main thread**
@@ -1165,7 +1178,10 @@ impl AppShell {
 
         match press {
             PreviewPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: preview not opened: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("preview not opened: {reason}"),
+                );
             }
             PreviewPress::Open => {
                 let cell = self.selected_core();
@@ -1178,7 +1194,7 @@ impl AppShell {
         }
     }
 
-    /// Returns the active preview pane to its source file, or prints why it did
+    /// Returns the active preview pane to its source file, or says why it did
     /// not.
     ///
     /// **The return is a BLOCKING RPC on the GTK main thread**
@@ -1193,7 +1209,10 @@ impl AppShell {
 
         match press {
             EditPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: source not edited: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("source not edited: {reason}"),
+                );
             }
             EditPress::Edit => {
                 let cell = self.selected_core();
@@ -1208,7 +1227,7 @@ impl AppShell {
     }
 
     /// Binds the active buffer's Markdown preview into ANOTHER pane, leaving the
-    /// source on screen and focused, or prints why it did not.
+    /// source on screen and focused, or says why it did not.
     ///
     /// **The bind is a BLOCKING RPC on the GTK main thread**
     /// (`WolfCore::preview_in_other` over `block_on_queued`), gated by
@@ -1219,7 +1238,7 @@ impl AppShell {
     /// The pane is [`crate::other_pane_seam::target`]'s with [`Side::Right`], resolved by the
     /// selected tab's pane view: the pane to the right of the active one, else the next
     /// leaf, else a `target_win` of `0`, which asks core to split a lone pane. With no
-    /// tree leaf active, such as the terminal drawer, it prints why and issues nothing.
+    /// tree leaf active, such as the terminal drawer, it says why and issues nothing.
     /// Core's helper returns focus to the source; a split surfaces as an ordinary
     /// vertical `Split` layout intent on the next wake.
     fn preview_in_other_pane(&self) {
@@ -1230,12 +1249,16 @@ impl AppShell {
 
         match press {
             PreviewPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: preview not opened in another pane: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("preview not opened in another pane: {reason}"),
+                );
             }
             PreviewPress::Open => {
                 let Some(target) = self.other_pane_target(Side::Right) else {
-                    eprintln!(
-                        "wolf-gnome: preview not opened in another pane: {NO_OTHER_PANE_REASON}"
+                    refusal::refuse(
+                        Some(&self.selected_core()),
+                        &format!("preview not opened in another pane: {NO_OTHER_PANE_REASON}"),
                     );
                     return;
                 };
@@ -1251,7 +1274,7 @@ impl AppShell {
     }
 
     /// Binds the active preview's source into ANOTHER pane and moves focus there,
-    /// leaving the preview on screen, or prints why it did not.
+    /// leaving the preview on screen, or says why it did not.
     ///
     /// [`AppShell::preview_in_other_pane`]'s inverse, gated by
     /// [`preview_ui::edit_press`]: the same target rule with [`Side::Left`], so the pane
@@ -1265,12 +1288,16 @@ impl AppShell {
 
         match press {
             EditPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: source not edited in another pane: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("source not edited in another pane: {reason}"),
+                );
             }
             EditPress::Edit => {
                 let Some(target) = self.other_pane_target(Side::Left) else {
-                    eprintln!(
-                        "wolf-gnome: source not edited in another pane: {NO_OTHER_PANE_REASON}"
+                    refusal::refuse(
+                        Some(&self.selected_core()),
+                        &format!("source not edited in another pane: {NO_OTHER_PANE_REASON}"),
                     );
                     return;
                 };
@@ -1293,7 +1320,7 @@ impl AppShell {
     }
 
     /// Serves the active Markdown buffer from core's loopback preview server and
-    /// hands its address to the platform's URI launcher, or prints why it did not.
+    /// hands its address to the platform's URI launcher, or says why it did not.
     ///
     /// **The render is a BLOCKING RPC on the GTK main thread**
     /// (`WolfCore::open_in_browser` renders the document and binds the loopback
@@ -1308,7 +1335,7 @@ impl AppShell {
     /// them into one message would make "the gate declined" and "core failed" the same
     /// observation.
     ///
-    /// The launch itself is asynchronous and its failure is printed by
+    /// The launch itself is asynchronous and its failure is reported by
     /// [`pane_view::launch_uri`], the same function an `http`, `https` or `mailto`
     /// link a user clicked inside a preview goes through.
     fn preview_in_browser(&self) {
@@ -1319,7 +1346,10 @@ impl AppShell {
 
         match press {
             BrowserPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: preview in browser not opened: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("preview in browser not opened: {reason}"),
+                );
             }
             BrowserPress::Open => {
                 // The core borrow is taken in a statement of its own and dropped
@@ -1335,12 +1365,14 @@ impl AppShell {
                         Some(self.inner.window.upcast_ref::<gtk::Window>()),
                         url,
                         "preview in browser",
+                        &self.selected_core(),
                     ),
-                    None => eprintln!(
-                        "wolf-gnome: preview in browser not opened: the loopback preview server \
+                    None => refusal::refuse(
+                        Some(&self.selected_core()),
+                        "preview in browser not opened: the loopback preview server \
                          answered an empty address, which is what open_in_browser returns when the \
                          render RPC failed, the buffer was not Markdown, or the socket could not \
-                         be bound — core has already logged which at warn"
+                         be bound — core has already logged which at warn",
                     ),
                 }
             }
@@ -1373,7 +1405,7 @@ impl AppShell {
         })
     }
 
-    /// Writes the focused buffer, opens the save dialog for a nameless one, or prints
+    /// Writes the focused buffer, opens the save dialog for a nameless one, or says
     /// why it did neither.
     ///
     /// **Neither branch blocks.** `InputEvent::Save` is fire-and-forget on the ordered
@@ -1399,12 +1431,15 @@ impl AppShell {
             SavePress::Write => self.send_input(InputEvent::Save),
             SavePress::Choose => self.open_save_dialog(shape.as_ref()),
             SavePress::Refuse(reason) => {
-                eprintln!("wolf-gnome: save not performed: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("save not performed: {reason}"),
+                );
             }
         }
     }
 
-    /// Opens the save dialog to give the focused buffer a new path, or prints why it
+    /// Opens the save dialog to give the focused buffer a new path, or says why it
     /// did not.
     ///
     /// [`AppShell::save_buffer`]'s shape over [`save_ui::save_as_press`], whose
@@ -1426,7 +1461,10 @@ impl AppShell {
         match press {
             SaveAsPress::Choose => self.open_save_dialog(shape.as_ref()),
             SaveAsPress::Refuse(reason) => {
-                eprintln!("wolf-gnome: save as not performed: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("save as not performed: {reason}"),
+                );
             }
         }
     }
@@ -1746,7 +1784,10 @@ impl AppShell {
         match result {
             Some(Ok(respawned)) => respawned,
             Some(Err(err)) => {
-                eprintln!("wolf-gnome: failed to restart Neovim: {err}");
+                refusal::refuse(
+                    Some(tab.core()),
+                    &format!("failed to restart Neovim: {err}"),
+                );
                 false
             }
             None => false,
@@ -1937,7 +1978,7 @@ impl AppShell {
     }
 
     /// Classifies one [`Command`] through [`ui_action_for`] and performs it, or
-    /// PRINTS the recorded reason when this front-end does not implement it.
+    /// says why, with the recorded reason, when this front-end does not implement it.
     ///
     /// The single funnel shared by the command drain and the command palette's row
     /// activation, so a command cannot mean one thing when Neovim queues it and
@@ -1945,7 +1986,10 @@ impl AppShell {
     fn dispatch_command(&self, command: Command) {
         match ui_action_for(command) {
             UiAction::Deferred(reason) | UiAction::NoGnomeEquivalent(reason) => {
-                eprintln!("wolf-gnome: command {command:?} not dispatched: {reason}");
+                refusal::refuse(
+                    Some(&self.selected_core()),
+                    &format!("command {command:?} not dispatched: {reason}"),
+                );
             }
             action => self.perform(action),
         }
@@ -2025,7 +2069,7 @@ impl AppShell {
         }
     }
 
-    /// Shows the sidebar's search panel and focuses its field, or prints why not:
+    /// Shows the sidebar's search panel and focuses its field, or says why not:
     /// [`search_panel::show_decision`] refuses with no project open.
     ///
     /// The sidebar is revealed through the PREFERENCE, as a toggle would, so a later
@@ -2034,7 +2078,10 @@ impl AppShell {
     fn show_search_panel(&self) {
         if let ShowDecision::Refuse(reason) = search_panel::show_decision(!self.selected_is_empty())
         {
-            eprintln!("wolf-gnome: project search not shown: {reason}");
+            refusal::refuse(
+                Some(&self.selected_core()),
+                &format!("project search not shown: {reason}"),
+            );
             return;
         }
         self.inner.picker.close();

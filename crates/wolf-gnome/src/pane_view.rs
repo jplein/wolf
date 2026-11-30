@@ -129,12 +129,14 @@ use crate::pane_zoom::{self, RestoreTarget, RestoreTargets, ZoomEvent};
 use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
+use crate::refusal;
 use crate::render::{draw_glyph, draw_text_line, FALLBACK_BG, FALLBACK_FG};
 use crate::scrollbar;
 use crate::state_seam;
 use crate::statusbar_layout::{
     self, StatusbarLayout, STATUSBAR_LINE_GAP, STATUSBAR_VERTICAL_PADDING,
 };
+use crate::tab_view::CoreCell;
 use crate::terminal::canvas::TerminalCanvas;
 use crate::terminal::geometry::{self as terminal_geometry, TerminalSize};
 use crate::terminal::input as terminal_input;
@@ -3080,33 +3082,40 @@ fn cell_floor(cell_px: f64) -> i32 {
 }
 
 /// Hands `uri` to the platform's URI launcher — the desktop portal on a session
-/// that has one, `xdg-open`'s equivalent otherwise — and PRINTS on failure.
+/// that has one, `xdg-open`'s equivalent otherwise — and on failure says why through
+/// [`crate::refusal::refuse`].
 ///
 /// Shared by the two places that ask the desktop to open something: this module's
 /// [`PaneInner::on_preview_link`], for an `http`, `https` or `mailto` link a user
 /// clicked inside a preview ([`crate::preview_link::PreviewLink::OpenExternally`]), and
 /// `shell::AppShell::preview_in_browser`, for core's loopback address. One function
-/// rather than two because the failure diagnostic is the whole observable behaviour
+/// rather than two because the failure report is the whole observable behaviour
 /// on a host with no browser, and two copies would drift into two different
-/// diagnostics for the same failure. It lives here rather than in a module of its
+/// reports for the same failure. It lives here rather than in a module of its
 /// own because `shell` already depends on `pane_view`, so the direction stays
 /// acyclic.
 ///
-/// `what` names the caller in the printed line, which is what tells the two apart
+/// `what` names the caller in the reported line, which is what tells the two apart
 /// in a captured stderr log. The launch is ASYNCHRONOUS: `launch` returns as soon as
 /// the request is made, and the callback carries the portal's answer, so nothing on
 /// this path blocks the GTK main thread.
 ///
 /// `parent` is the toplevel the portal parents its chooser on; `None` is legal and
-/// only costs the dialog its parent window.
-pub(crate) fn launch_uri(parent: Option<&gtk::Window>, uri: &str, what: &str) {
+/// only costs the dialog its parent window. `core` is the cell of the tab the user acted
+/// in, whose toast shows the failure; the callback holds it as a `Weak`, so a tab closed
+/// before the portal answers is not kept alive.
+pub(crate) fn launch_uri(parent: Option<&gtk::Window>, uri: &str, what: &str, core: &CoreCell) {
     let launcher = gtk::UriLauncher::new(uri);
     // Owned before the closure, because the callback outlives this frame.
     let uri = uri.to_string();
     let what = what.to_string();
+    let core = Rc::downgrade(core);
     launcher.launch(parent, gio::Cancellable::NONE, move |result| {
         if let Err(err) = result {
-            eprintln!("wolf-gnome: {what} launch failed for {uri}: {err}");
+            refusal::refuse(
+                core.upgrade().as_ref(),
+                &format!("{what} launch failed for {uri}: {err}"),
+            );
         }
     });
 }

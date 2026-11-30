@@ -562,7 +562,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     guard metrics != nil, config != nil else { return }
     // A new window is a new tab with its own fresh nvim, in the empty state.
     let placement = newWindowPlacement(stored: nil)
-    guard let controller = startEmptyStateWindow(placement: placement) else { return }
+    guard let controller = startEmptyStateWindow(placement: placement) else {
+      controllers.first { $0.owns(effectiveKeyWindow) }?.refuse(RefusalSeam.newWindowNotOpened)
+      return
+    }
     controllers.append(controller)
     // Its window became main before it joined `controllers`, so that refresh missed it.
     refreshTabFocus()
@@ -573,11 +576,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// The ⌘T / `:WolfNewTab` entry point: opens New Window's empty tab
   /// (`specs/application-state.md#7-new-windows-and-tabs`), `addTabbedWindow`-ed into `key`'s
   /// window group and selected. It carries `key`'s sidebar visibility, read before the tab is
-  /// built, for a folder later opened into it. A no-op before launch or if the core fails to
-  /// start.
+  /// built, for a folder later opened into it. A no-op before launch; a core that fails to
+  /// start is refused in `key`'s toast.
   func makeNewTab(from key: WolfWindowController) {
     guard metrics != nil, config != nil else { return }
     guard let controller = startEmptyStateWindow(newTabSidebar: key.sidebarVisible) else {
+      key.refuse(RefusalSeam.newTabNotOpened)
       return
     }
     if let keyWindow = key.nsWindow, let newWindow = controller.nsWindow {
@@ -725,7 +729,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .newWindow:
       landed = openWindow(at: directory)
     }
-    guard let landed else { return nil }
+    guard let landed else {
+      current?.refuse(RefusalSeam.folderNotOpened(directory))
+      return nil
+    }
     refreshTabFocus()
     rebuildWindowMenu()
     scheduleStateSnapshot()

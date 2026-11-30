@@ -2056,7 +2056,7 @@ fn preview_link_click_repoints_the_pane_under_cage() {
          looked for that name in the captive Neovim's working directory rather than in \
          {LINK_FIXTURE_DIR:?} — stderr then carries \"the captive Neovim declined to preview \
          {LINK_TARGET_HREF:?}\", naming the bare filename, which is the signature; (c) \
-         `preview_file_press` refused, which prints \"wolf-gnome: preview link not followed:\" \
+         `preview_file_press` refused, which prints \"wolf-gnome: Preview link not followed:\" \
          with a liveness reason. THREE entries mean a new pane was opened rather than \
          the existing preview window rebound, which `WolfCore::preview_file` must never do — it \
          rebinds a window and never creates one. Captures kept at {} and {}.",

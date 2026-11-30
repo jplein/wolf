@@ -34,7 +34,7 @@
 //!
 //! The genuinely NAMELESS buffer — a typed `:enew`, whose `Snapshot::current_file`
 //! is `None` — is the one case that takes the dialog. `write` there raises
-//! `E32: No file name`, which the input pump degrades to a warning nobody sees, so
+//! `E32: No file name`, which shows in the message toast and writes nothing, so
 //! there is no working behaviour to diverge from.
 //!
 //! **`None` is the only spelling of nameless that production produces.**
@@ -585,7 +585,7 @@ mod tests {
         },
         PressCase {
             desc: "a genuinely nameless buffer is the ONE case that takes the dialog: `write` \
-                   there raises E32, which the input pump degrades to a warning nobody sees",
+                   there raises E32, which shows in the message toast and writes nothing",
             liveness: Some(Liveness::Alive),
             target: UNNAMED,
             want: Want::Choose,
@@ -975,8 +975,8 @@ mod tests {
     /// ## What it discriminates
     ///
     /// - Behaviour 1: the `save_name(..) == None` arm answers `Choose`. A `Write`
-    ///   there turns Save on a nameless buffer into an `E32: No file name` the input
-    ///   pump degrades to a `tracing::warn!` nobody sees.
+    ///   there turns Save on a nameless buffer into an `E32: No file name` in the
+    ///   message toast, with nothing written.
     /// - Behaviour 2: a named buffer writes, with no existence probe.
     ///   `wolf_name_untitled` has already picked a collision-checked name that is on
     ///   screen in the pane statusbar and the window's file row, so Save writes it;
@@ -984,7 +984,7 @@ mod tests {
     ///   so no row of it can tell "absent from disk" from "present".
     /// - Behaviour 5: the `TERMINAL_WITH_PATH` row under `Alive` refuses, though its
     ///   path IS a usable file name; a write would go to a placeholder with nothing to
-    ///   write, and the failure would again be a warning nobody sees.
+    ///   write, and the press would again end in an error toast with nothing written.
     #[test]
     fn save_press_table() {
         let cases = SAVE_PRESS_CASES;
@@ -1003,8 +1003,8 @@ mod tests {
                  something different. A CHOOSE where Write belongs pops a native modal over a \
                  buffer that already has a name the user is looking at, so Ctrl+S and a typed :w \
                  stop agreeing about what one press does. A WRITE where Choose belongs sends \
-                 `write` at a buffer with no file name, which raises E32 and is degraded to a \
-                 `tracing::warn!` the user never sees — the press looks like it worked. A WRITE or \
+                 `write` at a buffer with no file name, which raises E32: the toast shows it and \
+                 nothing is written, where the dialog would have named the file. A WRITE or \
                  a CHOOSE where a REFUSAL belongs acts on a pane that cannot be written at all (a \
                  preview scratch is rendered output; a terminal pane has no file) or \
                  against a core that is wedged, dead or already taken out, where the queued save \

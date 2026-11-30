@@ -937,59 +937,22 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       currentFlags: entries.map { $0.is_current() })
   }
 
-  /// Previews the active source buffer IN PLACE: the active pane becomes the
-  /// preview pane (core's `open_preview()`, no placement decision).
-  ///
-  /// The front-end learns the source↔preview mapping on the next wake (via
-  /// `previews()`), so no synchronous window handle is needed here; a repaint is
-  /// requested so the web view surfaces promptly.
-  func openPreview() {
-    guard let handle, let paneContainer else { return }
-    _ = handle.open_preview()
-    paneContainer.onRenderWake()
-  }
+  /// Previews the active source buffer in place: `PaneContainerView.openPreview()`.
+  func openPreview() { paneContainer?.openPreview() }
 
-  /// Navigates from the active PREVIEW pane back to its source file IN PLACE:
-  /// the active pane becomes an edit pane (core's `edit_source()`, no placement
-  /// decision — the inverse of `openPreview`).
-  ///
-  /// The front-end learns the updated snapshot on the next wake (via
-  /// `previews()` / the current-file notification), so no synchronous window
-  /// handle is needed here; a repaint is requested so the editor surfaces
-  /// promptly.
-  func editSource() {
-    guard let handle, let paneContainer else { return }
-    _ = handle.edit_source()
-    paneContainer.onRenderWake()
-  }
+  /// Returns the active preview pane to its source in place: `PaneContainerView.editSource()`.
+  func editSource() { paneContainer?.editSource() }
 
-  /// Previews the active pane's Markdown file in ANOTHER pane
-  /// (`:WolfPreviewInOtherPane`): the container resolves the target — prefer the
-  /// pane to the RIGHT, else any other pane, else a split (`0`) — and core
-  /// performs the bind (or the atomic split+bind) via `preview_in_other`. Focus
-  /// stays in the source-editing pane. A no-op when the resolution is `nil` (the
-  /// drawer is focused) or the handle is gone.
-  func previewInOtherPane() {
-    guard let handle, let paneContainer,
-      let target = paneContainer.otherPaneTarget(prefer: .right)
-    else { return }
-    _ = handle.preview_in_other(target)
-    paneContainer.onRenderWake()
-  }
+  /// Previews the active Markdown file in another pane:
+  /// `PaneContainerView.previewInOtherPane()`.
+  func previewInOtherPane() { paneContainer?.previewInOtherPane() }
 
-  /// Edits the active preview pane's SOURCE file in ANOTHER pane
-  /// (`:WolfEditInOtherPane`): the container resolves the target — prefer the
-  /// pane to the LEFT, else any other pane, else a split (`0`) — and core
-  /// performs the bind (or the atomic split+bind) via `edit_in_other`, focusing
-  /// the pane now editing the source. A no-op when the resolution is `nil` (the
-  /// drawer is focused) or the handle is gone.
-  func editInOtherPane() {
-    guard let handle, let paneContainer,
-      let target = paneContainer.otherPaneTarget(prefer: .left)
-    else { return }
-    _ = handle.edit_in_other(target)
-    paneContainer.onRenderWake()
-  }
+  /// Edits the active preview's source in another pane: `PaneContainerView.editInOtherPane()`.
+  func editInOtherPane() { paneContainer?.editInOtherPane() }
+
+  /// Says why a user action did not happen, in this window's pane container:
+  /// `PaneContainerView.refuse(_:)`. A no-op once the container is gone.
+  func refuse(_ message: String) { paneContainer?.refuse(message) }
 
   /// Renders the active Markdown buffer and opens it in the system default web
   /// browser (`:WolfPreviewInBrowser`).
@@ -998,12 +961,18 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// buffer and returns its loopback URL (an empty string when
   /// the active buffer is not markdown / on error). On a non-empty, parseable URL
   /// the front-end hands it to `NSWorkspace.shared.open`, which opens the user's
-  /// default browser. A no-op when the handle is gone or the URL is empty/invalid.
+  /// default browser. A no-op when the handle is gone; an empty or invalid URL, and an
+  /// open no application took, are refused, saying why.
   func openInBrowser() {
     guard let handle else { return }
     let url = handle.open_in_browser().toString()
-    guard !url.isEmpty, let u = URL(string: url) else { return }
-    NSWorkspace.shared.open(u)
+    guard !url.isEmpty, let u = URL(string: url) else {
+      paneContainer?.refuse(RefusalSeam.browserNotServed)
+      return
+    }
+    if !NSWorkspace.shared.open(u) {
+      paneContainer?.refuse(RefusalSeam.launchFailed(u))
+    }
   }
 
   /// Raises and activates this window, selecting its tab in its group (the Window menu, Switch

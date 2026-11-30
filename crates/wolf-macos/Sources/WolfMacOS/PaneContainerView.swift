@@ -1032,6 +1032,20 @@ final class PaneContainerView: NSView {
     }
   }
 
+  /// Says why a user action did not happen: logs `message`, and shows it in this tab's message
+  /// toast through core's `echo_error` while its Neovim is alive (`RefusalSeam.showsInToast`).
+  ///
+  /// Every site that refuses or fails a user action reports through here; a programming error or
+  /// a developer diagnostic keeps `NSLog` alone. The message goes as a `%@` argument because it
+  /// can hold a path, and a `%` in it would be read as a format directive.
+  func refuse(_ message: String) {
+    NSLog("wolf: %@", message)
+    guard RefusalSeam.showsInToast(NvimLiveness(rawValue: handle.liveness()) ?? .alive) else {
+      return
+    }
+    handle.echo_error(message)
+  }
+
   /// Detects panes whose bound grid has vanished (a window close) and collapses
   /// them from the tree, never emptying the tree.
   private func detectCloses() {

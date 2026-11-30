@@ -763,8 +763,7 @@ fn a_failed_chdir_shows_its_error_as_a_toast() {
     assert!(
         seen.contains("E344"),
         "a Chdir into the missing {} left the toast at {seen:?}, without E344: an empty toast \
-         means the `:tcd` error was dropped, as an `nvim_command` error returned over RPC is, or \
-         was never echoed into the message history; other text means another error was shown",
+         means the `:tcd` error was dropped, or was never echoed into the message history; other text means another error was shown",
         missing.display()
     );
     fx.finish();

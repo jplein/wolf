@@ -406,6 +406,116 @@ fn save_as_with_force_overwrites() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// The toast's lines, each its chunks' text, joined with `\n`.
+fn toast_text(core: &wolf_core::WolfCore) -> String {
+    core.read_snapshot()
+        .toast
+        .lines()
+        .iter()
+        .map(|line| line.iter().map(|chunk| chunk.text.as_str()).collect())
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
+/// Sets `path`'s permission bits to `mode`.
+fn set_mode(path: &std::path::Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .unwrap_or_else(|e| panic!("failed to chmod {} to {mode:o}: {e}", path.display()));
+}
+
+/// Asserts that this process cannot write where `what` says, so that the write Neovim is
+/// asked for fails for the permission bits alone.
+fn assert_unwritable(write: std::io::Result<()>, what: &str) {
+    assert!(
+        write
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied),
+        "premise: {what} must be refused with PermissionDenied, but it answered {write:?}. A \
+         process that may write it anyway, such as one running as root, gives Neovim's write \
+         nothing to fail on, so the toast poll below would time out for the wrong reason."
+    );
+}
+
+/// `Save` on a file made read-only after it was opened puts Neovim's `E505` in the toast.
+///
+/// `nvim_command` answers an Ex error to its caller and shows nothing, so the toast holds it
+/// only if core echoes the error it was answered with. Measured on the pinned Neovim: a file
+/// read-only when it is opened fails `E45` instead, because Neovim sets `'readonly'` on it.
+/// The chmod and the `Save` follow each other with no input between, so the autoread
+/// `checktime` on `CursorHold`, which would reload the buffer as `'readonly'`, has no idle
+/// stretch to fire in.
+#[test]
+fn save_to_a_read_only_file_shows_its_error_in_the_toast() {
+    let (core, waiter, file) = common::start_core_with_temp_md(HEADING_DOC);
+    set_mode(file.path(), 0o444);
+    assert_unwritable(
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(file.path())
+            .map(drop),
+        &format!("opening {} for writing", file.path().display()),
+    );
+
+    core.send_input(InputEvent::Save);
+
+    let toast = common::poll_until(
+        &waiter,
+        "the toast to show E505 after Save on a read-only file. An empty toast means core \
+         dropped the error `nvim_command` answered `write` with, or logged it without echoing \
+         it; E45 means Neovim reloaded the buffer as 'readonly' before the write; any other text \
+         means another error was shown",
+        || toast_text(&core),
+        |text| text.contains("E505"),
+    );
+    assert!(
+        toast.contains("read-only"),
+        "the toast holds E505 but not Neovim's \"read-only\" text, so the echo cut the Ex error \
+         short of the end of its line; it reads {toast:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// `Save` of a new file in a directory nobody may write puts Neovim's `E212` in the toast, and
+/// writes nothing.
+///
+/// The bare core's buffer is named by `Open` first, so a failed `Open` leaves `Save` an
+/// unnamed buffer, which fails `E32` and not the `E212` polled for.
+#[test]
+fn save_into_an_unwritable_directory_shows_its_error_in_the_toast() {
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let dir = tempfile::tempdir().expect("failed to create the unwritable dir");
+    let path = dir.path().join("new.md");
+    set_mode(dir.path(), 0o555);
+    assert_unwritable(
+        std::fs::write(dir.path().join("probe.md"), "probe"),
+        &format!("creating a file in {}", dir.path().display()),
+    );
+
+    core.send_input(InputEvent::Open { path: path.clone() });
+    core.send_input(InputEvent::Save);
+
+    let toast = common::poll_until(
+        &waiter,
+        "the toast to show E212 after Save into an unwritable directory. An empty toast means \
+         core dropped the error `nvim_command` answered `write` with, or logged it without \
+         echoing it; E32 means the Open did not name the buffer; any other text means another \
+         error was shown",
+        || toast_text(&core),
+        |text| text.contains("E212"),
+    );
+    set_mode(dir.path(), 0o755);
+    assert!(
+        !path.exists(),
+        "the toast shows E212, yet {} exists, so the write the error reports as failed landed; \
+         the toast reads {toast:?}",
+        path.display()
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// Index of the first non-whitespace character in `s`, if any.
 fn first_non_space_col(s: &str) -> Option<usize> {
     s.char_indices()

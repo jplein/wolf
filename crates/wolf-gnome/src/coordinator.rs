@@ -84,9 +84,10 @@ use crate::command_action::{ui_action_for, UiAction};
 use crate::open_folder::{self, Step};
 use crate::open_request::{self, Route, TabRef};
 use crate::ready_seam::{self, Blocker, ReadyStep, WindowReadiness};
+use crate::refusal;
 use crate::stacking::StackingOrder;
 use crate::state_seam::{self, CloseCommit};
-use crate::tab_view::{SharedTabs, TabHandle};
+use crate::tab_view::{CoreCell, SharedTabs, TabHandle};
 use crate::tabs_ui;
 use crate::window::{self, WindowContent, WindowHandle, WindowParts};
 use crate::workspace;
@@ -489,8 +490,9 @@ impl Coordinator {
             .open_window(app.upcast_ref(), WindowContent::Planned(&plan), true)
             .is_none()
         {
-            eprintln!(
-                "wolf-gnome: the new window's tab failed to start its core; no window was opened"
+            refusal::refuse(
+                self.frontmost_core().as_ref(),
+                "the new window's tab failed to start its core; no window was opened",
             );
         }
     }
@@ -562,9 +564,21 @@ impl Coordinator {
             }
         };
         let Some((window, tab)) = landed else {
-            eprintln!(
-                "wolf-gnome: Open Folder opened nothing for {}: its tab's core did not start",
-                directory.display()
+            let core = invoking
+                .and_then(|(handle, tab)| {
+                    handle
+                        .tabs_in_page_order()
+                        .into_iter()
+                        .find(|candidate| candidate.id() == tab)
+                })
+                .map(|tab| tab.core().clone())
+                .or_else(|| self.frontmost_core());
+            refusal::refuse(
+                core.as_ref(),
+                &format!(
+                    "Open Folder opened nothing for {}: its tab's core did not start",
+                    directory.display()
+                ),
             );
             return None;
         };
@@ -1123,6 +1137,20 @@ impl Coordinator {
             }
             tabs_ui::Quit::QuitAll => None,
         }
+    }
+
+    /// The selected tab's core of the first window, in the stacking order
+    /// [`Self::unsaved_tab`] asks windows in, that has one: where a refusal no tab owns shows.
+    fn frontmost_core(&self) -> Option<CoreCell> {
+        let handles = self.handles();
+        let ids: Vec<WindowId> = handles.iter().map(WindowHandle::id).collect();
+        // Bound in its own statement, so no borrow is held across the reads.
+        let order = self.inner.stacking.borrow().order(&ids);
+        order
+            .iter()
+            .filter_map(|id| handles.iter().find(|h| h.id() == *id))
+            .find_map(WindowHandle::selected_tab)
+            .map(|tab| tab.core().clone())
     }
 
     /// Every live window's handle, cloned out so no `RefCell` borrow is held

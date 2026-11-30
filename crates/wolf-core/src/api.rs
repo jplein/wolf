@@ -938,7 +938,7 @@ impl WolfCore {
     /// caller that wants that distinction must make it itself. What follows a `0` is
     /// each front-end's own policy and the two deliberately differ — macOS opens a
     /// text file in the clicked pane and reveals anything else in Finder, GNOME
-    /// refuses and prints. Neither is this function's contract.
+    /// refuses, saying why in the message toast. Neither is this function's contract.
     #[must_use]
     pub fn preview_file(&self, win: i64, path: &str) -> i64 {
         let nvim = self.nvim.borrow();

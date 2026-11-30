@@ -2,7 +2,8 @@
 
 /// Installs the process-global stderr `tracing` subscriber.
 ///
-/// Called once per [`wolf_ffi_start`](../../wolf_ffi/fn.wolf_ffi_start.html): the
+/// Called once per [`wolf_ffi_start`](../../wolf_ffi/fn.wolf_ffi_start.html) on macOS,
+/// and once by `wolf_gnome::app::run` on Linux: the
 /// FIRST call installs the subscriber and wins; every subsequent call sees
 /// `try_init` return `Err` (a global default is already set), and that error is
 /// discarded. The function is therefore **idempotent** and **never panics**,

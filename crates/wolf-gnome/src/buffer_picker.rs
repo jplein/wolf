@@ -54,6 +54,7 @@ use gtk::glib;
 use wolf_core::{rank_buffers, BufInfo, BufferRow, Liveness, WolfCore};
 
 use crate::picker::{activation_index, next_selection, restored_index, FocusTarget};
+use crate::refusal;
 use crate::tab_view::{with_core, CoreSource};
 
 /// The maximum number of ranked rows shown in the buffer list.
@@ -230,7 +231,10 @@ impl BufferPickerInner {
         let liveness = with_core(&self.core, WolfCore::liveness);
         match open_decision(liveness) {
             OpenDecision::Refuse(reason) => {
-                eprintln!("wolf-gnome: buffer picker not opened: {reason}");
+                refusal::refuse(
+                    (self.core)().as_ref(),
+                    &format!("buffer picker not opened: {reason}"),
+                );
                 return;
             }
             OpenDecision::Snapshot => {}

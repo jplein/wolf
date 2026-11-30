@@ -96,6 +96,7 @@ use crate::drawer::DrawerShare;
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
 use crate::picker::FocusTarget;
+use crate::refusal;
 use crate::search_panel::SearchFields;
 use crate::shell;
 use crate::sidebar::SidebarPage;
@@ -752,7 +753,10 @@ impl TabsInner {
         let core = match WolfCore::start(config, wake) {
             Ok(core) => core,
             Err(err) => {
-                eprintln!("wolf-gnome: failed to start core: {err}");
+                refusal::refuse(
+                    self.selected().map(|tab| tab.core().clone()).as_ref(),
+                    &format!("failed to start core: {err}"),
+                );
                 return None;
             }
         };

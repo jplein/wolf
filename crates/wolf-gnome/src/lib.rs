@@ -35,6 +35,7 @@
 //!   Neovim starts, and when the sidebar re-roots.
 //! - [`mod@tree_gate`]: when the sidebar's file tree may refresh and rebuild.
 //! - [`mod@refresh_coalescer`]: the sidebar's trailing refresh over a burst of batches.
+//! - [`mod@refusal`]: the surface that says why a user action did not happen.
 //! - [`window_title`]: the working directory rendered as a window title ([`title`]).
 //! - [`mod@titlebar_background`]: the header bar's and tab bar's background from `WolfTitlebar`
 //!   and `Normal`, and an empty tab's view's, from `Normal`.
@@ -151,6 +152,7 @@ pub mod preview_ui;
 pub mod preview_width;
 pub mod ready_seam;
 pub mod refresh_coalescer;
+pub mod refusal;
 pub mod render;
 pub mod save_ui;
 pub mod scrollbar;

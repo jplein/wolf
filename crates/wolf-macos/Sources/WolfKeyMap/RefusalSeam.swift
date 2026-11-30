@@ -1,0 +1,62 @@
+// Pure rules and texts of the surface that says why a user action did not happen.
+
+import Foundation
+
+/// When a refused or failed user action shows in the message toast, and the texts it shows.
+/// A namespace (`enum` with only static members).
+public enum RefusalSeam {
+  /// Whether a refusal shows in the toast of a tab whose Neovim is `liveness`. Only a live
+  /// Neovim shows it: a stalled or dead one is under its overlay, which already says why, and
+  /// an echo queued to it would survive a restart and show out of context.
+  public static func showsInToast(_ liveness: NvimLiveness) -> Bool {
+    switch liveness {
+    case .alive:
+      return true
+    case .notResponding, .dead:
+      return false
+    }
+  }
+
+  /// Preview refused: core's `open_preview` answered `0`.
+  public static let previewNotOpened = "Preview not opened: the active buffer is not Markdown"
+
+  /// Edit Source refused: core's `edit_source` answered `0`.
+  public static let sourceNotEdited = "Source not edited: the active pane is not a preview"
+
+  /// Preview in Other Pane refused: the container resolved no target pane.
+  public static let previewNoOtherPane =
+    "Preview not opened in another pane: the active pane is not an editor pane of the pane tree"
+
+  /// Preview in Other Pane refused: core's `preview_in_other` answered `0`.
+  public static let previewNotOpenedInOtherPane =
+    "Preview not opened in another pane: the active buffer is not Markdown"
+
+  /// Edit in Other Pane refused: the container resolved no target pane.
+  public static let sourceNoOtherPane =
+    "Source not edited in another pane: the active pane is not an editor pane of the pane tree"
+
+  /// Edit in Other Pane refused: core's `edit_in_other` answered `0`.
+  public static let sourceNotEditedInOtherPane =
+    "Source not edited in another pane: the active pane is not a preview"
+
+  /// Preview in Browser refused: core's `open_in_browser` answered no usable URL.
+  public static let browserNotServed =
+    "Preview in browser not opened: the active buffer is not Markdown, or its server did not "
+    + "start"
+
+  /// New Tab failed: the new tab's core did not start.
+  public static let newTabNotOpened = "New tab not opened: its Neovim did not start"
+
+  /// New Window failed: the new window's core did not start.
+  public static let newWindowNotOpened = "New window not opened: its Neovim did not start"
+
+  /// The workspace opened no application for `url`.
+  public static func launchFailed(_ url: URL) -> String {
+    "No application opened \(url.absoluteString)"
+  }
+
+  /// Open Folder failed for `path`: the tab it would land in did not start its core.
+  public static func folderNotOpened(_ path: String) -> String {
+    "Open Folder opened nothing for \(path): its tab's Neovim did not start"
+  }
+}

@@ -114,18 +114,18 @@
 //! default handler.** That decision is not taken here — this module cannot know
 //! whether the linked file is Markdown without touching the filesystem, and core's
 //! `preview_file` is the one gate that does. Rows 8 and 9 therefore always answer
-//! [`PreviewLink::PreviewFile`], and [`crate::pane_view`] prints when core answers
-//! `0`. Both halves of the rule have to hold for the refusal to mean anything,
-//! which is why it is stated in the module that produces the input as well as in the
-//! one that consumes the answer.
+//! [`PreviewLink::PreviewFile`], and [`crate::pane_view`] says why through
+//! [`crate::refusal::refuse`] when core answers `0`. Both halves of the rule have to
+//! hold for the refusal to mean anything, which is why it is stated in the module
+//! that produces the input as well as in the one that consumes the answer.
 //!
 //! ## A query string is NOT stripped, and copying the server's stripping would be a
 //! bug
 //!
 //! `file:///a/x.md?v=1` yields a path of `/a/x.md?v=1`. `?` is a legal byte in a
 //! Unix filename, so a file genuinely named that way must reach core; core answers
-//! `0` for the one that is not, and the click prints a refusal, which is an honest
-//! failure rather than a wrong file opened quietly.
+//! `0` for the one that is not, and the click says why through the refusal surface,
+//! which is an honest failure rather than a wrong file opened quietly.
 //!
 //! `wolf_core::browser_preview`'s `resolve_path` DOES split on `?` and `#`, and
 //! copying that here would be a bug. It is a SERVER ROUTE parser: its input is an

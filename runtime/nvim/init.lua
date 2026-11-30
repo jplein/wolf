@@ -907,13 +907,14 @@ function _G.wolf_setup_layout(chan)
 		end
 	end
 
-	-- A failed write aborts the quit. Unless forced, closing the tab is refused while any buffer of
-	-- its Neovim is unsaved; all=true closes the tab whatever the pane count.
+	-- A failed write is echoed and aborts the quit. Unless forced, closing the tab is refused while
+	-- any buffer of its Neovim is unsaved; all=true closes the tab whatever the pane count.
 	local function do_quit(opts)
 		if opts.write then
-			local ok = pcall(vim.cmd, (opts.all and "wall" or "write") .. (opts.force and "!" or ""))
+			local ok, err = pcall(vim.cmd, (opts.all and "wall" or "write") .. (opts.force and "!" or ""))
 			if not ok then
-				return
+				echo_error(err)
+				return false
 			end
 		end
 		if not opts.all and closable(0) then

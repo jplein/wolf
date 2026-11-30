@@ -120,6 +120,7 @@ use wolf_core::{
 };
 
 use crate::picker::{next_selection, FocusTarget};
+use crate::refusal;
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
 use crate::tree_gate::TreeRefreshGate;
 use crate::window::TREE_PANE_WIDTH;
@@ -1040,7 +1041,10 @@ impl PanelInner {
         .unwrap_or((None, None));
         match activation_route(liveness, preview_win) {
             OpenRoute::Refuse(reason) => {
-                eprintln!("wolf-gnome: search result not opened: {reason}");
+                refusal::refuse(
+                    (self.core)().as_ref(),
+                    &format!("search result not opened: {reason}"),
+                );
                 return;
             }
             _ if (self.opener)(&path, Some((line, col))) => {}

@@ -46,7 +46,9 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
     let sourcePath = container?.previewSourcePath(forWin: win) ?? ""
     switch PreviewLinkSeam.classify(url: url, sourcePath: sourcePath) {
     case .openInBrowser(let browserURL):
-      NSWorkspace.shared.open(browserURL)
+      if !NSWorkspace.shared.open(browserURL) {
+        container?.refuse(RefusalSeam.launchFailed(browserURL))
+      }
       decisionHandler(.cancel)
     case .scrollToFragment(let fragment):
       decisionHandler(.cancel)

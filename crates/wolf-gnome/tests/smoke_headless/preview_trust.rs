@@ -170,7 +170,12 @@ fn pt_extent_text(extent: Option<SampleRect>) -> String {
 }
 
 /// Records `failure` under `id` unless `holds`.
-fn pt_check(failures: &mut Vec<String>, id: &str, holds: bool, failure: impl FnOnce() -> String) {
+pub(crate) fn pt_check(
+    failures: &mut Vec<String>,
+    id: &str,
+    holds: bool,
+    failure: impl FnOnce() -> String,
+) {
     if !holds {
         failures.push(format!("{id}: {}", failure()));
     }

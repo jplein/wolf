@@ -481,6 +481,45 @@ fn ex_wq_writes_then_refuses_a_hidden_modified_buffer() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// `:wq` on a file made read-only after it was opened shows the write's `E505` and keeps the
+/// tab.
+///
+/// The buffer is left unmodified on purpose: modified, the quit's own `E37` check would keep
+/// the tab too, so the drain could not tell an aborted quit from one that ran on past the
+/// failed write.
+#[test]
+fn ex_wq_on_a_read_only_file_shows_the_error_and_keeps_the_tab() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
+    wait_for_initial_window(&core, &waiter);
+    std::fs::set_permissions(file.path(), std::fs::Permissions::from_mode(0o444))
+        .expect("failed to make the file read-only");
+    let write = std::fs::OpenOptions::new().write(true).open(file.path());
+    assert!(
+        write
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied),
+        "premise: opening {} for writing must be refused with PermissionDenied, but it answered \
+         {write:?}; a process that may write it anyway gives `:wq`'s write nothing to fail on",
+        file.path().display()
+    );
+    // Discard anything queued during setup so we observe only `:wq`'s (non-)effect.
+    let _ = core.drain_commands();
+
+    ex_command(&core, "wq");
+    let what = ":wq on a read-only file, whose failed write do_quit must echo";
+    let (toast, drained) = refused(&core, &waiter, what, "E505");
+    assert!(
+        drained.is_empty(),
+        ":wq whose write fails must abort the quit and notify nothing; got {drained:?}, with \
+         the toast reading {toast:?}. CloseTab means the failed write was echoed but the quit \
+         ran on and closed the tab."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// Typing `:qa<CR>` on the SOLE (unmodified) pane routes through the `WolfQuitAll` user
 /// command's `do_quit({ all = true })`, which notifies `close_tab`. In the single-pane case
 /// `:qa` is identical to `:q`.

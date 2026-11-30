@@ -70,6 +70,8 @@ pub fn run() -> glib::ExitCode {
     // First: every other `frame_metrics` entry point branches on the once-only read this forces.
     // A no-op beyond one environment read when `WOLF_FRAME_STATS` is unset.
     frame_metrics::install();
+    // Before any core starts: core logs through `tracing`, whose warnings need this subscriber.
+    wolf_core::init_tracing();
     let app = adw::Application::builder().application_id(APP_ID).build();
     // Built on the first activate: `load_config` and `measure_metrics` need a running GTK, and
     // `open_state_store` must not run in a process that turns out to be a remote instance.

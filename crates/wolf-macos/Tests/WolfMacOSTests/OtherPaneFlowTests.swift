@@ -6,7 +6,7 @@ import XCTest
 
 @testable import WolfMacOS
 
-/// Each test repeats what `WolfWindowController.previewInOtherPane` and `editInOtherPane`
+/// Each test repeats what `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`
 /// do — `otherPaneTarget(prefer:)`, then the bridge call with that target, then a wake —
 /// over a `TerminalViewFixture`, because AppKit routes no event to an offscreen window.
 /// No test waits on a page: the preview's web view is never asked to load anything here.
