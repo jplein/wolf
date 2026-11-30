@@ -1,0 +1,31 @@
+# Harden the browser preview server (S4, S5)
+
+Last verified at commit `1c11b1af99e5a61e8398c6401040415f5a34d8da`.
+
+The task closed S4 and S5 of `notes/recommendations-2026-11-27.md`, which were about the loopback preview server's `Host` check, URL prefix, served types, dot segments, policy header, idle stop and empty root. It had no review rejection, failed gate, discrepancy or resume. It took one plan, one review approved with three minor notes, and a notes pass. The seven invocations cost $21.26, and `architect-1` alone cost $8.51 over 84 turns.
+
+## What went well
+
+- **The shared test harness absorbed the new helpers.** `test-writer-1` moved the loopback HTTP client into `crates/wolf-core/tests/common/mod.rs`, so the new `browser_preview_idle.rs` binary could share it. Review 1 §5 found the helpers described once. Keep `tests/common/` as the one home for cross-binary helpers.
+- **Wiring a test binary is one line.** The idle case needs its own process, because it sets `WOLF_BROWSER_PREVIEW_IDLE_MS`. One `wolf_nvim_test(name = "browser_preview_idle")` in `crates/wolf-core/BUILD.bazel` wired it, and review 1 §3 saw it run on macOS, with Cargo finding it on Linux.
+- **The architect could check the code it quoted.** `architect-1` used the rustfmt recipe in its definition to format a scratch copy of the planned `build_target`, which caught a line rustfmt would have split. Review 1 §1 found every line plan 1 §6 quotes present and unique.
+- **Both gates passed first time.** The implementation and documentation gates passed on both workers in both rounds.
+
+## What did not go well
+
+- **Two predictions in plan 1 §6 contradicted plan 1 §4.** I1 polled until the port refused, but §4's `accept_loop` renews the idle period on every accepted connection, so `test-writer-1` sleeps instead (its departure 1). P1's disabling edit also broke the case's own control, so `coder-1` ran a second, corrected edit to show the refusal failing. Both were fixed in place, measured from the two reports and review 1 §1; that the "Trips" column was never checked against §4 is a guess.
+- **Plan 1 §7 missed a document row.** Review 1's three notes to fix were each prose drifting from correct code. Note 3, the "Browser preview" row of the dependency table in `notes/wolf-core-decisions.md`, named only tokio's `net` feature, though plan 1 §9 says the idle stop uses `time` too. The notes pass, `coder-2` ($0.35) and `technical-writer-2` ($0.29), also re-ran both gates on both workers.
+- **The technical writer saw note 2 and could not fix it.** `technical-writer-1` reported that the served-root sentence of `specs/preview-trust.md` §6 omits the unnamed buffer, and called it "loose but not false". The spec was the coder's file under the plan, so it became review 1's note 2 and part of `coder-2`'s pass.
+- **Note 1 had nothing in the repository behind it.** The `Target::pinned_relpath` doc omitted the case where the pinned path is not under `root`, as with macOS `/tmp` against the canonical `/private/tmp`.
+- **The architect could not find tokio's source.** `architect-1` ran four probes for `AbortHandle::is_finished`, under Bazel's `external/`, the Linux cargo registry and `find /`, and all found nothing. Plan 1 left it as unknown U1, which `coder-1` settled by compiling. `build.md` "Repinning Rust dependencies" says where the source is and how to `bazel fetch` it, but `architect-1` grepped `build.md` only for browser terms (measured from the transcript).
+- **Seven notes for the retrospective are open.** Review 1 listed them, and the task acted on none; they are recommendations 3 to 7. `technical-writer-1` saw that `notes/recommendations-2026-11-27.md` still lists S4, S5 and `abort` as open, and left it because that file is a dated review.
+
+## Recommendations
+
+1. **Check each predicted trip against the planned design.** In the test-plan item of `.claude/skills/regina/agents/architect.md`, where a disabling edit is defined, ask the architect to trace each disabling edit and wait step through the code §4 plans, control included. Plan 1's P1 and I1 would have been right. It extends recommendation 2 of [application-state-1](application-state-1.md), to mark unmeasured premises, to the plan's own test predictions.
+2. **Point the architect at the crate-source line.** This came up again: it is recommendation 5 of [round-3-10](round-3-10.md) and 4 of [open-items-13](open-items-13.md). `build.md` holds the answer, but `architect-1` did not find it, so link `build.md` "Repinning Rust dependencies" and its `bazel fetch` command from `.claude/skills/regina/agents/architect.md`. That would have replaced four failed probes and the unknown U1.
+3. **Close the idle-stop race, or record it.** This is review 1's third note. `open_in_browser` in `crates/wolf-core/src/api.rs` checks `is_running()` before `set_target` renews `activity`, so a stopping server can hand out its URL. Decide both under one lock, or add a present-limitations bullet to `notes/wolf-core-decisions.md`.
+4. **Pin the dotted pinned document.** This is review 1's second note. Add a case to `crates/wolf-core/tests/browser_preview.rs` that pins a document such as `.github/README.md` and expects it served, so moving the pinned-relpath match below `has_dot_segment` in `route` fails a test.
+5. **Decide `woff2`.** This is review 1's first note. The stylesheet inlines both faces as `data:font/woff2`, and `PREVIEW_CSP` in `crates/wolf-core/src/markdown.rs` allows only `font-src data:`, so the `woff2` arm of `content_type_for` serves nothing a page can load. Drop it, or record why it stays.
+6. **Share one random source.** This is review 1's fourth note. `tab_id.rs` uses `libc::getentropy` and `browser_preview.rs` reads `/dev/urandom`; move both onto one `wolf-core` helper.
+7. **Mark resolved findings in `notes/recommendations-2026-11-27.md`.** This came up again, after [review-1-2](review-1-2.md) recommendation 4 for C1 and [cleanup-5](cleanup-5.md) recommendation 5 for T5, and is review 1's sixth note. Mark S4 and S5 done with a link to `specs/preview-trust.md` §6, and keep review 1's fifth note, that a working directory of `/` or `~` still makes the root that broad. Name the file's owner for such edits in the table in `.claude/skills/regina/README.md`.
