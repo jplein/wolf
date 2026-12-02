@@ -2069,8 +2069,6 @@ fn value_is_true(value: Option<&Value>) -> bool {
     }
 }
 
-/// Spawns the captive Neovim with the given redraw handler.
-///
 /// Spawns Neovim with [`spawn`], then runs its attach and setup chain within
 /// [`NvimConfig::start_timeout`]. Returns the ready process.
 ///
@@ -2099,6 +2097,8 @@ pub async fn launch(
     Err(failed)
 }
 
+/// Spawns the captive Neovim with the given redraw handler.
+///
 /// Launches `--embed --clean -u <init.lua> -i NONE` (no `-n` — see the NOTE in
 /// the body: `-n` would disable the swap files crash recovery rests on), pinning
 /// `NVIM_APPNAME`

@@ -528,7 +528,8 @@ fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
     let replacement = ino(&db);
     assert!(
         replacement.is_some() && replacement != Some(unlinked),
-        "precondition: the second store must create a new wolf.sqlite; the path names          {replacement:?}, where {unlinked} is the deleted file"
+        "precondition: the second store must create a new wolf.sqlite; the path names \
+         {replacement:?}, where {unlinked} is the deleted file"
     );
 
     let tree = WindowState {
@@ -556,17 +557,21 @@ fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
     assert_eq!(
         AppStateStore::open(state.path()).window_state(),
         Some(tree),
-        "a store left on a deleted wolf.sqlite must write its tree to the file the path names.          None means it wrote to the deleted file, where no new connection can read it, or its          write failed"
+        "a store left on a deleted wolf.sqlite must write its tree to the file the path names. \
+         None means it wrote to the deleted file, where no new connection can read it, or its \
+         write failed"
     );
     assert_eq!(
         CommandMru::open(state.path()).recent(),
         vec![REPLACEMENT_KEY.to_owned()],
-        "the replacement's rows must survive the left store's write and the close of its stale          connection; an empty list means one of them deleted or replaced the file"
+        "the replacement's rows must survive the left store's write and the close of its stale \
+         connection; an empty list means one of them deleted or replaced the file"
     );
     assert_eq!(
         ino(&db),
         replacement,
-        "the path must still name the replacement made after the deletion, {replacement:?};          another inode means the left store replaced it"
+        "the path must still name the replacement made after the deletion, {replacement:?}; \
+         another inode means the left store replaced it"
     );
     drop(other);
     drop(left);

@@ -345,39 +345,38 @@ fn write(table: &Table, state: &WindowState, recency: &[Vec<usize>]) -> bool {
         )
         .collect();
     let limit = i64::try_from(PROJECT_STATE_LIMIT).unwrap_or(i64::MAX);
-    table
-        .with_conn(|conn| {
-            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            if !table.is_newer(&WINDOW_STATE) {
-                tx.execute(
-                    "INSERT INTO window_state (id, state) VALUES (1, ?1) \
+    let committed = table.with_conn(|conn| {
+        let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+        if !table.is_newer(&WINDOW_STATE) {
+            tx.execute(
+                "INSERT INTO window_state (id, state) VALUES (1, ?1) \
                  ON CONFLICT(id) DO UPDATE SET state = excluded.state",
-                    [&window_json],
-                )?;
-            }
-            if !table.is_newer(&PROJECT_STATE) {
-                let next: i64 = tx.query_row(
-                    "SELECT COALESCE(MAX(last_used), 0) + 1 FROM project_state",
-                    [],
-                    |row| row.get(0),
-                )?;
-                for (directory, json) in &projects {
-                    tx.execute(
+                [&window_json],
+            )?;
+        }
+        if !table.is_newer(&PROJECT_STATE) {
+            let next: i64 = tx.query_row(
+                "SELECT COALESCE(MAX(last_used), 0) + 1 FROM project_state",
+                [],
+                |row| row.get(0),
+            )?;
+            for (directory, json) in &projects {
+                tx.execute(
                     "INSERT INTO project_state (directory, last_used, state) VALUES (?1, ?2, ?3) \
                      ON CONFLICT(directory) DO UPDATE SET \
                      last_used = excluded.last_used, state = excluded.state",
                     rusqlite::params![directory, next, json],
                 )?;
-                }
-                tx.execute(
-                    "DELETE FROM project_state WHERE directory NOT IN (\
+            }
+            tx.execute(
+                "DELETE FROM project_state WHERE directory NOT IN (\
                      SELECT directory FROM project_state \
                      ORDER BY last_used DESC, directory LIMIT ?1\
                  )",
-                    [limit],
-                )?;
-            }
-            tx.commit()
-        })
-        .is_some()
+                [limit],
+            )?;
+        }
+        tx.commit()
+    });
+    committed.is_some()
 }
