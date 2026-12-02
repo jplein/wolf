@@ -119,7 +119,7 @@ fn swap_dir_for_is_stable_per_cwd_and_distinct_across_cwds() {
 
 // === spell / runtime_user / parsers_user resolvers (env-mutating, serialized) ===
 
-/// The four durable-dir resolvers are `state_dir()` joined with a fixed leaf.
+/// The durable-dir resolvers are `state_dir()` joined with a fixed leaf.
 /// The leaf names are the contract with `runtime/nvim/init.lua` and the
 /// `WOLF_*` env exports, so a changed `join` argument fails here.
 #[test]
