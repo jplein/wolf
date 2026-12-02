@@ -121,7 +121,9 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 
 ## The descriptor limit
 
-`WolfCore::start` raises the soft `RLIMIT_NOFILE` once per process, to `DESCRIPTOR_SOFT_LIMIT` or the hard limit when that is lower, and never lowers it. An app launchd starts on macOS gets a soft limit of 256, and each tab's core and terminal sessions hold descriptors of their own, so a few tens of tabs can reach it. Past it, store opens fail silently and terminals fail to open. Core raises it rather than each front-end for the reason it ignores `SIGPIPE` ([Liveness and restart](#liveness-and-restart)), so the apps and the test hosts all get it.
+`WolfCore::start` raises the soft `RLIMIT_NOFILE` once per process, to `DESCRIPTOR_SOFT_LIMIT` or the hard limit when that is lower, and never lowers it. Core raises it rather than each front-end for the reason it ignores `SIGPIPE` ([Liveness and restart](#liveness-and-restart)), so the apps and the test hosts all get it.
+
+An app launchd starts on macOS gets a soft limit of 256, and each tab holds descriptors of its own: a core with one terminal session and a live file search holds 14, as [`many_cores.rs`](../crates/wolf-core/tests/README.md#many_coresrs) measures, so a process holding 5 of its own, as that test's does, passes 256 at the 18th such tab. Past the limit, store opens fail silently and terminals fail to open.
 
 `DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be hundreds of thousands, because Neovim, `rg` and the terminals' shells inherit the raised limit, and a program that loops over every descriptor number up to its limit, as some do to close them before an `exec`, slows in proportion. The cap is what many tabs need, and no more.
 

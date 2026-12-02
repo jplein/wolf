@@ -36,6 +36,7 @@ Its own helpers:
 - `self_sigkill` crashes nvim from its own `:lua` line, so what the command line shows afterwards is not pinned: a dying nvim's last frames may be lost ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC. Its timeout names the active window and its `win_buffers` entry.
 - `shipped_en_spell_file(core)` returns the live nvim's `$VIMRUNTIME/spell/en.utf-8.spl`, the only `.spl` the pinned Neovim ships, which a test copies as another language's spell file. It panics naming the path when the file is missing.
+- `thread_names()` returns the name of every thread of the process, from `/proc/self/task` on Linux and `proc_pidinfo` on macOS, where an unnamed thread's name is empty.
 - The browser preview's loopback HTTP client. `http_request` sends a `GET` with a chosen `Host` or none, `http_get` with the server's `own_host`, and returns an `HttpResponse`, which has no `Debug`, so that a failure message quotes its `summary()` rather than a page whose head inlines about 1 MB of fonts. `loopback_connect` returns `None` only for a refused connection, and a connection it makes counts as the server's activity. `port_from_url`, `path_from_url`, `prefix_from_url` and `wait_for_markdown_active` go with it.
 
 **Gotchas**
@@ -292,6 +293,19 @@ Headless; the registry is compiled-in data.
 
 - Every `LIBRARY_LICENSES` row has non-empty fields and a text above a size floor, carrying its own library's copyright phrase and no other row's.
 - `LIBRARY_LICENSE_NOTICES` names every library and licence, carries every phrase, keeps registry order, and follows every text with a newline.
+
+#### `many_cores.rs`
+
+Real Neovim and the real pinned `rg`, `//bazel/rg:rg_tree` staged as `data`, in a binary of its own because it counts every thread, descriptor and child process of the process.
+
+**Covers** — `CORES` cores, each edited, saved, searched both ways and given a terminal shell, all live, then shut down in a mixed order; the three counts returning to at most a baseline. Linux reads `/proc`, macOS `proc_pidinfo` and `proc_listchildpids`, and both count a zombie.
+
+**Gotchas**
+
+- The baseline follows a warm-up core, because some resources live on once a first core creates them.
+- Unjoined threads end after `shutdown` returns, so the final reading polls up to `SETTLE_TIMEOUT`. A macOS baseline thread can end during a failing run's wait, so a per-core thread leak can read a few below a multiple of `CORES`.
+- Each live count must be at least `CORES` above the baseline, or the reader misses this process.
+- It prints per-core costs uncaptured, even on a pass; under Bazel, `--test_output=all` shows them.
 
 #### `markdown_cursor.rs`
 
