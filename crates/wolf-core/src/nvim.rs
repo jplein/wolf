@@ -35,6 +35,16 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 /// than replying, so this normally elapses or errors — both are fine).
 const QUIT_GRACE: Duration = Duration::from_secs(2);
 
+/// How long [`launch`] lets Neovim's attach and setup chain run, unless
+/// `WOLF_START_TIMEOUT_MS` overrides it.
+///
+/// `init.lua` sources the user's `init_user.lua` last, and a hang there is no
+/// error, so without a limit the UI thread blocks for good. The value is a
+/// judgment, not a measurement: it only has to tell a hang from a slow start, so
+/// it sits far above any start the gates run, and a hang costs the UI thread that
+/// long per tab.
+const START_TIMEOUT_DEFAULT: Duration = Duration::from_secs(20);
+
 /// Errors from spawning or driving the captive Neovim.
 #[derive(Debug, thiserror::Error)]
 pub enum NvimError {
@@ -55,6 +65,10 @@ pub enum NvimError {
     /// Attaching as a UI failed.
     #[error("nvim_ui_attach failed: {0}")]
     Attach(String),
+    /// Neovim did not finish its attach and setup chain within
+    /// [`NvimConfig::start_timeout`]; [`launch`] killed and reaped it before returning this.
+    #[error("nvim did not finish starting within {0:?}")]
+    StartTimeout(Duration),
     /// A synchronous interactive RPC exceeded the configured timeout budget.
     #[error("nvim RPC '{0}' timed out after {1:?}")]
     Timeout(&'static str, Duration),
@@ -125,6 +139,9 @@ pub struct NvimConfig {
     pub initial_cols: u16,
     /// Initial UI row count.
     pub initial_rows: u16,
+    /// How long [`launch`] lets the attach and setup chain run: `WOLF_START_TIMEOUT_MS`
+    /// when it is a positive integer, else [`START_TIMEOUT_DEFAULT`].
+    pub start_timeout: Duration,
     // Kept alive so the temp dir is not deleted while nvim runs.
     _state_guard: std::sync::Arc<tempfile::TempDir>,
 }
@@ -161,6 +178,13 @@ impl NvimConfig {
         let swap_dir = dirs.swap_dir.unwrap_or_else(|| state_root.join("swap"));
         let spell_dir = dirs.spell_dir.unwrap_or_else(|| state_root.join("spell"));
         let backup_dir = dirs.backup_dir.unwrap_or_else(|| state_root.join("backup"));
+        // An invalid, unset or zero value falls back to the default, as `WOLF_RPC_TIMEOUT_MS` does.
+        let start_timeout = std::env::var("WOLF_START_TIMEOUT_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(START_TIMEOUT_DEFAULT);
 
         Ok(Self {
             nvim_bin: PathBuf::from(bin),
@@ -175,6 +199,7 @@ impl NvimConfig {
             cwd,
             initial_cols: cols,
             initial_rows: rows,
+            start_timeout,
             _state_guard: std::sync::Arc::new(temp),
         })
     }
@@ -1724,8 +1749,8 @@ impl NvimProcess {
         Ok(())
     }
 
-    /// Force-kills the captive nvim in place (for the stall-restart path), leaving
-    /// `self` reaped but no longer usable.
+    /// Force-kills the captive nvim in place, for the stall restart and for a failed
+    /// [`launch`], leaving `self` reaped but no longer usable.
     ///
     /// Sets `shutting_down` FIRST (so the old supervisor stays silent and does not
     /// fire a stale `Dead` after the restart), force-kills the child, reaps it with
@@ -1746,6 +1771,25 @@ impl NvimProcess {
             let _ = tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut self.supervisor).await;
         }
         self.supervisor.abort();
+    }
+
+    /// Attaches at `cfg`'s initial size and runs every setup step, in order: what
+    /// [`launch`] bounds.
+    async fn set_up(&self, cfg: &NvimConfig) -> Result<(), NvimError> {
+        self.ui_attach(cfg.initial_cols, cfg.initial_rows).await?;
+        self.setup_current_file_tracking().await?;
+        self.setup_buffer_tracking().await?;
+        self.setup_full_width().await?;
+        self.setup_layout().await?;
+        self.setup_dir_tracking().await?;
+        self.setup_theme_tracking().await?;
+        self.setup_commands().await?;
+        self.setup_tabs().await?;
+        self.setup_open_files().await?;
+        self.setup_fs_events().await?;
+        self.setup_view_tracking().await?;
+        self.setup_preview().await?;
+        self.setup_terminals().await
     }
 }
 
@@ -2027,6 +2071,34 @@ fn value_is_true(value: Option<&Value>) -> bool {
 
 /// Spawns the captive Neovim with the given redraw handler.
 ///
+/// Spawns Neovim with [`spawn`], then runs its attach and setup chain within
+/// [`NvimConfig::start_timeout`]. Returns the ready process.
+///
+/// When a step fails or the time runs out, the process is killed and reaped with
+/// [`NvimProcess::kill_in_place`] before the error returns, [`NvimError::StartTimeout`]
+/// for the time limit. So it neither keeps running nor lets its supervisor mark a
+/// later Neovim of the same liveness `Dead`.
+///
+/// The spawn sits outside the limit: nvim-rs's `new_child_cmd` only spawns the
+/// child and starts its io loop, never waiting on Neovim, and keeping it outside
+/// leaves the timeout path holding a process to kill.
+pub async fn launch(
+    cfg: &NvimConfig,
+    handler: RedrawHandler,
+    liveness: Arc<AtomicU8>,
+    wake: WakeFn,
+) -> Result<NvimProcess, NvimError> {
+    let mut proc = spawn(cfg, handler, liveness, wake).await?;
+    let ready = tokio::time::timeout(cfg.start_timeout, proc.set_up(cfg)).await;
+    let failed = match ready {
+        Ok(Ok(())) => return Ok(proc),
+        Ok(Err(e)) => e,
+        Err(_elapsed) => NvimError::StartTimeout(cfg.start_timeout),
+    };
+    proc.kill_in_place().await;
+    Err(failed)
+}
+
 /// Launches `--embed --clean -u <init.lua> -i NONE` (no `-n` — see the NOTE in
 /// the body: `-n` would disable the swap files crash recovery rests on), pinning
 /// `NVIM_APPNAME`
@@ -2044,8 +2116,9 @@ fn value_is_true(value: Option<&Value>) -> bool {
 /// the exit was intentional (`shutting_down`) — marks `liveness` `Dead`, fires
 /// `wake` and ends the handler's waits with `1`, so a crashed nvim signals the front-end
 /// instead of freezing silently.
-/// stderr is captured and drained to the log (rather than `/dev/null`). Returns
-/// the live process; the caller then `ui_attach`es.
+/// stderr is captured and drained to the log (rather than `/dev/null`). The child
+/// has `kill_on_drop` set, so dropping the process kills it. Returns the live
+/// process; the caller then `ui_attach`es, as [`launch`] does.
 pub async fn spawn(
     cfg: &NvimConfig,
     handler: RedrawHandler,
@@ -2101,6 +2174,8 @@ pub async fn spawn(
         cmd.env("WOLF_PARSERS_USER_DIR", d);
     }
     cmd.current_dir(&cfg.cwd);
+    // Neovim dies with its dropped `Child`, as when a `WolfCore` is dropped without a shutdown.
+    cmd.kill_on_drop(true);
 
     let waits = handler.waits();
     let (nvim, io_handle, mut child) = new_child_cmd(&mut cmd, handler)

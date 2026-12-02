@@ -429,6 +429,10 @@ impl WolfCore {
     /// write to a dead Neovim's stdin, before the supervisor can mark it [`Liveness::Dead`].
     /// Children spawned through `std::process::Command` start with the default again. `start`
     /// also raises the soft descriptor limit once per process ([`DESCRIPTOR_SOFT_LIMIT`]).
+    ///
+    /// A Neovim that does not finish its attach and setup within
+    /// [`NvimConfig::start_timeout`] is killed, and `start` fails with
+    /// [`NvimError::StartTimeout`].
     /// See notes/wolf-core-decisions.md#liveness-and-restart
     pub fn start(cfg: CoreConfig, wake: WakeFn) -> Result<Self, CoreError> {
         // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
@@ -531,25 +535,12 @@ impl WolfCore {
         let nvim_cfg = NvimConfig::from_env(cfg.init_lua, cwd.clone(), dirs, cfg.cols, cfg.rows)
             .map_err(CoreError::Nvim)?;
 
-        let nvim = runtime.block_on(async {
-            let proc =
-                nvim::spawn(&nvim_cfg, handler.clone(), liveness.clone(), wake.clone()).await?;
-            proc.ui_attach(cfg.cols, cfg.rows).await?;
-            proc.setup_current_file_tracking().await?;
-            proc.setup_buffer_tracking().await?;
-            proc.setup_full_width().await?;
-            proc.setup_layout().await?;
-            proc.setup_dir_tracking().await?;
-            proc.setup_theme_tracking().await?;
-            proc.setup_commands().await?;
-            proc.setup_tabs().await?;
-            proc.setup_open_files().await?;
-            proc.setup_fs_events().await?;
-            proc.setup_view_tracking().await?;
-            proc.setup_preview().await?;
-            proc.setup_terminals().await?;
-            Ok::<NvimProcess, NvimError>(proc)
-        })?;
+        let nvim = runtime.block_on(nvim::launch(
+            &nvim_cfg,
+            handler.clone(),
+            liveness.clone(),
+            wake.clone(),
+        ))?;
 
         // The single FIFO input consumer fuses consecutive `Key` events into one `nvim_input`.
         // See notes/wolf-core-decisions.md#threading-and-locking
@@ -2226,7 +2217,9 @@ impl WolfCore {
     /// - `Ok(false)` — a NO-OP: either the current liveness is already `Alive` (a
     ///   redundant restart must NOT disturb a live nvim) or a restart is already in
     ///   flight (the `restarting` CAS was set). The process is left untouched.
-    /// - `Err(_)` — the respawn or setup chain FAILED. Liveness is marked `Dead`
+    /// - `Err(_)` — the respawn or setup chain FAILED, or did not finish within
+    ///   [`NvimConfig::start_timeout`] ([`NvimError::StartTimeout`]); the half-built
+    ///   Neovim is killed before the error returns. Liveness is marked `Dead`
     ///   (never left stale-`Alive`) so the front-end keeps its crash overlay, the
     ///   `restarting` guard is released, and the error is returned.
     ///
@@ -2278,31 +2271,14 @@ impl WolfCore {
         // front-end. This is the ONLY exit from Dead (unconditional store-Alive).
         liveness::reset_alive(&self.liveness, &self.wake);
 
-        // Reuse the config verbatim (state_root, swap_dir, cwd); the next front-end resize
-        // restores the live grid size.
-        let cols = self.nvim_cfg.initial_cols;
-        let rows = self.nvim_cfg.initial_rows;
+        // Reuse the config verbatim (state_root, swap_dir, cwd, initial size); the next
+        // front-end resize restores the live grid size.
         let handler = self.handler.clone();
         let liveness_arc = self.liveness.clone();
         let wake = self.wake.clone();
-        let spawned = self.runtime.block_on(async {
-            let proc = nvim::spawn(&self.nvim_cfg, handler, liveness_arc, wake).await?;
-            proc.ui_attach(cols, rows).await?;
-            proc.setup_current_file_tracking().await?;
-            proc.setup_buffer_tracking().await?;
-            proc.setup_full_width().await?;
-            proc.setup_layout().await?;
-            proc.setup_dir_tracking().await?;
-            proc.setup_theme_tracking().await?;
-            proc.setup_commands().await?;
-            proc.setup_tabs().await?;
-            proc.setup_open_files().await?;
-            proc.setup_fs_events().await?;
-            proc.setup_view_tracking().await?;
-            proc.setup_preview().await?;
-            proc.setup_terminals().await?;
-            Ok::<NvimProcess, NvimError>(proc)
-        });
+        let spawned =
+            self.runtime
+                .block_on(nvim::launch(&self.nvim_cfg, handler, liveness_arc, wake));
 
         let new_proc = match spawned {
             Ok(proc) => proc,

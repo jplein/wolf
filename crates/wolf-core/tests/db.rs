@@ -17,8 +17,11 @@
 //! - The legacy `state.json` and `state.json.tmp` are deleted when the application-state store
 //!   opens, and nothing of them reaches the saved window state.
 //! - Concurrent opens of every store from several handles lose no row.
-//! - A heal that finds `wolf.sqlite` already replaced by another heal deletes nothing and opens
-//!   the replacement, which keeps its rows.
+//! - A store whose connection is left on a `wolf.sqlite` that another connection's heal deleted
+//!   writes to the file the path names, which keeps the other store's rows.
+//!
+//! The heal guard, which deletes nothing once the path names another file than the one found
+//! unusable, is pinned by the in-source `db.rs` tests.
 //!
 //! The busy-database rule is pinned in `tests/mru.rs`
 //! (`an_open_that_loses_the_lock_race_preserves_rows`), and the table-without-a-`schema`-row
@@ -34,8 +37,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
+use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
+use wolf_core::app_state::{Frame, Tab, TabContent, Window, WindowState};
 use wolf_core::{AppStateStore, CommandMru, MruStore, RecentDirs};
 
 /// The shared database's file name, from `specs/application-state.md` §1.
@@ -61,16 +66,16 @@ const SEED_NAME: &str = "seed.db";
 /// header, so the file is not a database rather than a zero-length file SQLite would adopt.
 const GARBAGE_LEN: usize = 4096;
 
-/// The command key the first heal of [`a_second_heal_keeps_the_file_the_first_heal_made`]
-/// records into the file it makes.
-const HEALED_KEY: &str = "healed_command";
-
-/// The command key the second, racing heal of
-/// [`a_second_heal_keeps_the_file_the_first_heal_made`] records.
-const RACING_KEY: &str = "racing_command";
+/// The command key [`a_store_left_on_an_unlinked_file_writes_to_the_replacement`] records into
+/// the replacement file.
+const REPLACEMENT_KEY: &str = "replacement_command";
 
 /// The first 16 bytes of every SQLite 3 database file.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
+
+/// How long [`a_store_left_on_an_unlinked_file_writes_to_the_replacement`] waits for the
+/// application-state writer.
+const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How many handles of each store kind race in
 /// [`concurrent_opens_of_all_three_stores_keep_every_row`], besides the main thread's.
@@ -487,92 +492,84 @@ fn ino(path: &Path) -> Option<u64> {
     fs::metadata(path).ok().map(|meta| meta.ino())
 }
 
-/// A heal that finds `wolf.sqlite` already replaced by an earlier heal deletes nothing and opens
-/// the replacement, which keeps the rows written to it.
+/// A store whose connection was opened on a `wolf.sqlite` that is then deleted, as a heal through
+/// another connection deletes it, writes its next tree to the file the path names, where the
+/// other stores' rows are, and replaces nothing.
 ///
-/// Two handles hold live connections on one file. The garbage is written over that file in
-/// place, never renamed over it, so the path still names the file `first`'s connection opened
-/// and its heal replaces the file. `second`, still on the unlinked original, then meets the same
-/// fault and heals behind it while the path names the healthy replacement. `second` stays alive
-/// through `first`'s heal, so the original's inode stays allocated and the replacement cannot
-/// reuse its number.
+/// The test removes the files itself, as `remove_db_files` does, rather than corrupting them, so
+/// no connection meets a fault and no heal runs: `left` must notice the replacement on its own.
+/// `left` keeps the deleted file open, so the replacement cannot reuse its inode number.
 ///
-/// Premises about SQLite 3.45.0, the version rusqlite bundles, read in its source:
+/// Premises about the SQLite that rusqlite bundles, read in its source:
 ///
-/// - A `TRUNCATE` checkpoint taken while every handle is idle copies every frame into the main
-///   file and rewrites the wal-index header (`walRestartHdr`).
-/// - Each handle's next read sees the changed header and drops its page cache
-///   (`pagerBeginReadTransaction`). The WAL then holds no page 1, so page 1 is read from the
-///   garbage main file. The inode assertion after `first` records measures this for `first`, and
-///   a reader that finds [`HEALED_KEY`] alone measures it failing for `second`.
-/// - `lockBtree` fails with `SQLITE_NOTADB` on a page 1 without the magic header, which is an
-///   error the heal accepts.
-/// - A connection whose path names another file closes without checkpointing and without
-///   deleting the path's `-wal` and `-shm`: `sqlite3PagerClose` checks `databaseIsUnmoved`, which
-///   asks `SQLITE_FCNTL_HAS_MOVED`. So dropping `second`'s stale connection leaves the
-///   replacement's `-wal`, which holds [`HEALED_KEY`].
+/// - In WAL mode a connection keeps writing through its descriptors on an unlinked database, its
+///   `-wal` and its mapped `-shm`, and reports no error: the moved-file check guards only a
+///   rollback journal's open and the close, and `verifyDbFile` only logs. A run with no check of
+///   the path in `with_conn` measures it, as a `None` at the first assertion.
+/// - A connection whose path names another file closes without checkpointing and without deleting
+///   the path's `-wal` and `-shm` (`databaseIsUnmoved` in `sqlite3PagerClose`). So dropping
+///   `left`'s stale connection leaves the replacement's `-wal`, which holds [`REPLACEMENT_KEY`].
 #[test]
-fn a_second_heal_keeps_the_file_the_first_heal_made() {
+fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
     let state = tempfile::tempdir().expect("failed to create the state tempdir");
     let db = state.path().join(DB_NAME);
 
-    let first = CommandMru::open(state.path());
-    let second = CommandMru::open(state.path());
-    let corrupted = ino(&db).expect("precondition: opening the stores must create wolf.sqlite");
-
-    {
-        let conn = raw(state.path());
-        let busy: i64 = conn
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
-            .expect("failed to checkpoint wolf.sqlite");
-        assert_eq!(
-            busy, 0,
-            "precondition: the TRUNCATE checkpoint must complete while both stores are idle; a \
-             busy checkpoint leaves frames in the WAL that keep the handles off the garbage"
-        );
+    let left = AppStateStore::open(state.path());
+    let unlinked = ino(&db).expect("precondition: opening the store must create wolf.sqlite");
+    for suffix in ["", SIDECARS[0], SIDECARS[1]] {
+        let path = with_suffix(&db, suffix);
+        if path.exists() {
+            fs::remove_file(&path).expect("failed to remove a database file");
+        }
     }
 
-    fs::write(&db, vec![b'Z'; GARBAGE_LEN]).expect("failed to write garbage over wolf.sqlite");
+    let other = CommandMru::open(state.path());
+    other.record(REPLACEMENT_KEY);
+    let replacement = ino(&db);
+    assert!(
+        replacement.is_some() && replacement != Some(unlinked),
+        "precondition: the second store must create a new wolf.sqlite; the path names          {replacement:?}, where {unlinked} is the deleted file"
+    );
+
+    let tree = WindowState {
+        windows: vec![Window {
+            frame: Frame {
+                x: Some(10.0),
+                y: Some(20.0),
+                width: 800.0,
+                height: 600.0,
+            },
+            active_tab: 0,
+            minimized: false,
+            tabs: vec![Tab {
+                directory: String::new(),
+                content: TabContent::default(),
+            }],
+        }],
+    };
+    left.submit(tree.clone(), vec![vec![0]]);
+    assert!(
+        left.flush(FLUSH_TIMEOUT),
+        "flush must return true within {FLUSH_TIMEOUT:?}: the writer never attempted the write"
+    );
+
+    assert_eq!(
+        AppStateStore::open(state.path()).window_state(),
+        Some(tree),
+        "a store left on a deleted wolf.sqlite must write its tree to the file the path names.          None means it wrote to the deleted file, where no new connection can read it, or its          write failed"
+    );
+    assert_eq!(
+        CommandMru::open(state.path()).recent(),
+        vec![REPLACEMENT_KEY.to_owned()],
+        "the replacement's rows must survive the left store's write and the close of its stale          connection; an empty list means one of them deleted or replaced the file"
+    );
     assert_eq!(
         ino(&db),
-        Some(corrupted),
-        "precondition: the garbage must be written in place, so the path still names the file \
-         both stores opened; another inode means the write replaced the file"
+        replacement,
+        "the path must still name the replacement made after the deletion, {replacement:?};          another inode means the left store replaced it"
     );
-
-    first.record(HEALED_KEY);
-    let healed = ino(&db);
-    assert!(
-        healed.is_some() && healed != Some(corrupted),
-        "a record through a live handle on a corrupted wolf.sqlite must heal it by replacing the \
-         file; the path names {healed:?}, where {corrupted} is the corrupted file. The same inode \
-         means the heal removed nothing, or the handle never read the garbage; None means the \
-         heal removed the file and recreated nothing"
-    );
-
-    second.record(RACING_KEY);
-
-    let reader = CommandMru::open(state.path());
-    let recent = reader.recent();
-    let now = ino(&db);
-    assert_eq!(
-        recent,
-        vec![RACING_KEY.to_owned(), HEALED_KEY.to_owned()],
-        "the second heal, behind one that already replaced the corrupted file, must keep that \
-         file and its row; the reader got {recent:?} with the path naming {now:?}, where the first \
-         heal made {healed:?}. [{RACING_KEY}] alone with another inode means the second heal \
-         deleted the first heal's file; [{RACING_KEY}] alone with the first heal's inode means \
-         dropping the stale connection removed that file's -wal; [{HEALED_KEY}] alone means \
-         `second` never faulted, so the fixture failed"
-    );
-    assert_eq!(
-        now, healed,
-        "after the second heal the path must still name the file the first heal made, {healed:?}; \
-         it names {now:?}, so the second heal replaced it"
-    );
-    drop(reader);
-    drop(second);
-    drop(first);
+    drop(other);
+    drop(left);
 }
 
 /// Builds the three legacy databases in `state`, each holding one row that names `project`, and

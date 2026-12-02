@@ -2,7 +2,8 @@
 //! files in tempdirs. No mocks and no Neovim: each test passes a tempdir to
 //! `AppStateStore::open` as the state directory.
 //!
-//! They pin `specs/application-state.md` §1 for the state class and §4 ("Saving"):
+//! They pin `specs/application-state.md` §1 for the state class, §4 ("Saving") and §5
+//! ("Restoring at launch"):
 //!
 //! - The window state round-trips through `window_state` in `wolf.sqlite`, and both state
 //!   tables are registered in `schema`.
@@ -15,6 +16,12 @@
 //!   and reading a project state for Open Folder marks it used.
 //! - A state table at a newer version is neither read nor written, and the other table still is.
 //! - The window state and the project states land in one transaction.
+//! - After a write fails, the next submit writes, even of an unchanged tree.
+//! - A number that is not finite is saved as unknown where the model allows it (a frame's `x` and
+//!   `y`, a preview's `scroll`) and otherwise as `0`, except that a layout holding a weight that
+//!   is not finite is saved with equal weights. So such a tree reads back, and resubmitting it
+//!   writes nothing.
+//! - A window whose saved JSON does not parse is skipped, and the other windows are read.
 //!
 //! The database is read, seeded and tampered with through raw `rusqlite::Connection`s. The file
 //! and table names are the spec's literals, and the column names (`id`, `state`, `directory`,
@@ -687,5 +694,189 @@ fn the_window_state_and_project_states_commit_in_one_transaction() {
         project_row(&conn, d2),
         None,
         "the failing insert must leave no row for D2"
+    );
+}
+
+#[test]
+fn a_failed_write_is_retried_by_the_next_identical_submit() {
+    let dir = tempfile::tempdir().expect("failed to create the tempdir");
+    // A regular file as the state dir fails every open, whatever the uid, unlike a mode bit.
+    let state_dir = dir.path().join("state");
+    std::fs::write(&state_dir, b"not a directory").expect("failed to write the blocking file");
+    let store = AppStateStore::open(&state_dir);
+    let tree = one_window(800.0, vec![tab("/retry", "a")]);
+    submit_and_flush(&store, &tree, vec![vec![0]]);
+
+    std::fs::remove_file(&state_dir).expect("failed to remove the blocking file");
+    std::fs::create_dir(&state_dir).expect("failed to create the state dir");
+    submit_and_flush(&store, &tree, vec![vec![0]]);
+
+    assert_eq!(
+        AppStateStore::open(&state_dir).window_state(),
+        Some(tree),
+        "the first write could not open wolf.sqlite, so the identical second submit must write \
+         the tree once the state dir is usable. None means the failed write was taken for saved \
+         state and the second submit was skipped as unchanged"
+    );
+}
+
+/// Window 0 of [`non_finite_state`] before its numbers are cleaned: every float of the model is
+/// set, and each of `x`, `y`, `width`, `height`, one layout weight, `scroll` and `share` is not
+/// finite.
+fn non_finite_window() -> Window {
+    Window {
+        frame: Frame {
+            x: Some(f64::NAN),
+            y: Some(f64::INFINITY),
+            width: f64::INFINITY,
+            height: f64::NAN,
+        },
+        active_tab: 0,
+        minimized: false,
+        tabs: vec![Tab {
+            directory: NON_FINITE_DIR.to_owned(),
+            content: non_finite_content(f64::NAN, 0.25, Some(f64::NEG_INFINITY), f64::NAN),
+        }],
+    }
+}
+
+/// The directory of [`non_finite_window`]'s one tab.
+const NON_FINITE_DIR: &str = "/non_finite/zero";
+
+/// A tab content under [`NON_FINITE_DIR`]: a vertical layout of `weights` `[w0, w1]` over an edit
+/// pane and a preview pane scrolled to `scroll`, and an open drawer at `share`.
+fn non_finite_content(w0: f64, w1: f64, scroll: Option<f64>, share: f64) -> TabContent {
+    TabContent {
+        root: Some(Node::Layout(Layout {
+            orientation: PaneOrientation::Vertical,
+            weights: vec![w0, w1],
+            children: vec![
+                Node::Pane(Pane::Edit {
+                    path: format!("{NON_FINITE_DIR}/a.md"),
+                    cursor: None,
+                    top_line: None,
+                }),
+                Node::Pane(Pane::Preview {
+                    path: format!("{NON_FINITE_DIR}/a.md"),
+                    scroll,
+                }),
+            ],
+        })),
+        drawer: Some(Drawer { open: true, share }),
+        ..TabContent::default()
+    }
+}
+
+/// [`non_finite_window`] in front of an all-finite window.
+fn non_finite_state() -> WindowState {
+    WindowState {
+        windows: vec![
+            non_finite_window(),
+            Window {
+                frame: frame(40.0, 1000.0),
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![tab("/non_finite/one", "b")],
+            },
+        ],
+    }
+}
+
+/// The frame §4 saves for [`non_finite_window`]'s.
+const SANITIZED_FRAME: Frame = Frame {
+    x: None,
+    y: None,
+    width: 0.0,
+    height: 0.0,
+};
+
+#[test]
+fn non_finite_numbers_are_saved_finite_and_read_back() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let submitted = non_finite_state();
+    submit_and_flush(&store, &submitted, vec![vec![0], vec![0]]);
+
+    let sanitized = non_finite_content(0.5, 0.5, None, 0.0);
+    let mut expected = submitted.clone();
+    expected.windows[0].frame = SANITIZED_FRAME;
+    expected.windows[0].tabs[0].content = sanitized.clone();
+    assert_eq!(
+        store.window_state(),
+        Some(expected),
+        "a tree holding NaN and infinities must be saved with x, y and scroll unknown, width, \
+         height and share 0, and the broken layout's weights equal, and read back whole. None \
+         means one bad number dropped the session; window 1 alone means window 0 was saved with \
+         a null in a number; other numbers mean another cleaning rule"
+    );
+    assert_eq!(
+        store.project_state(NON_FINITE_DIR),
+        Some(ProjectState {
+            frame: SANITIZED_FRAME,
+            tab: sanitized,
+        }),
+        "the project state of window 0's tab must be made from the cleaned tree; None means it \
+         was saved with a null in a number, or not saved at all"
+    );
+}
+
+#[test]
+fn a_resubmitted_non_finite_tree_writes_nothing() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let state = non_finite_state();
+    submit_and_flush(&store, &state, vec![vec![0], vec![0]]);
+
+    let conn = raw(dir.path());
+    let replaced = conn
+        .execute(
+            "UPDATE window_state SET state = ?1 WHERE id = 1",
+            [SENTINEL],
+        )
+        .expect("failed to overwrite the stored window state");
+    assert_eq!(
+        replaced, 1,
+        "premise: the first submit must have stored a row"
+    );
+
+    submit_and_flush(&store, &state, vec![vec![0], vec![0]]);
+    assert_eq!(
+        window_row(&conn).as_deref(),
+        Some(SENTINEL),
+        "resubmitting the same tree holding NaN must write nothing; the row was rewritten, so the \
+         numbers are cleaned after the unchanged-tree check, where NaN never equals itself"
+    );
+}
+
+#[test]
+fn a_window_that_does_not_parse_is_skipped() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let state = full_state();
+    let mut value = serde_json::to_value(&state).expect("failed to serialize the window state");
+    // What serde_json writes for a NaN weight, in window 0's front tab's root layout.
+    *value
+        .pointer_mut("/windows/0/tabs/1/root/weights/0")
+        .expect("premise: window 0's tab 1 must have a layout root with a weight") =
+        serde_json::Value::Null;
+    assert!(
+        serde_json::from_value::<WindowState>(value.clone()).is_err(),
+        "premise: a null weight must not parse as a window state, or the fixture breaks nothing"
+    );
+    raw(dir.path())
+        .execute(
+            "INSERT INTO window_state (id, state) VALUES (1, ?1) \
+             ON CONFLICT(id) DO UPDATE SET state = excluded.state",
+            [value.to_string()],
+        )
+        .expect("failed to write the raw window state");
+
+    assert_eq!(
+        store.window_state(),
+        Some(WindowState {
+            windows: vec![state.windows[1].clone()],
+        }),
+        "a window whose JSON does not parse must be skipped and the other window read. None means \
+         one bad value dropped the whole session"
     );
 }

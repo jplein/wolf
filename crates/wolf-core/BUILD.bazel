@@ -327,6 +327,9 @@ wolf_nvim_test(name = "descriptor_limit")
 # Own binary: it counts the process's descriptors on the hermetic state dir's `wolf.sqlite`.
 wolf_nvim_test(name = "store_connection")
 
+# Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.
+wolf_nvim_test(name = "start_failure")
+
 # Own binary: it fills the process's descriptor table and installs a global `tracing` subscriber.
 wolf_nvim_test(name = "browser_preview_backoff")
 

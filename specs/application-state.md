@@ -29,6 +29,8 @@ Each table carries its own version in `schema`, so one table's schema change nev
 
 Only a database that is unusable as a file, `SQLITE_CORRUPT` or `SQLITE_NOTADB`, is deleted, together with its `-wal` and `-shm` sidecars, and recreated. A busy or locked database is never deleted: the read degrades to empty and the write is dropped, because deleting it would unlink the file from under every other live connection.
 
+Before each read or write, a connection checks that the path still names the file it opened, and reopens when it does not, as after another connection's heal deleted that file. So no connection goes on reading or writing a deleted file.
+
 The connection installs `busy_timeout` before setting `journal_mode=WAL`, for the reason the `db.rs` `connect` doc comment gives.
 
 ### Files Wolf removes
@@ -131,7 +133,9 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-The window state is written whenever its tree changes, through a writer that throttles and coalesces, and an unchanged tree writes nothing. A tab whose live state cannot be read yet, such as one whose Neovim is dead or whose panes are not bound, contributes its last known state rather than an empty one. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing.
+The window state is written whenever its tree changes, through a writer that throttles and coalesces, and an unchanged tree writes nothing. A tab whose live state cannot be read yet, such as one whose Neovim is dead or whose panes are not bound, contributes its last known state rather than an empty one. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+
+JSON cannot hold a number that is not finite, so such a number is saved as unknown where the model allows it, a frame's `x` and `y` and a preview's `scroll`, and otherwise as `0`, except that a layout holding a weight that is not finite is saved with equal weights.
 
 ### Cursor and scroll capture
 
@@ -162,6 +166,7 @@ Launch reads the window state and recreates every window in stacking order, the 
 - A `terminal` pane, and an open drawer, start a fresh shell in the saved directory, falling back to the tab's directory when it is gone.
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.
+- A window whose saved JSON does not parse is skipped, and the other windows restore.
 
 ## 6. Opening a folder
 

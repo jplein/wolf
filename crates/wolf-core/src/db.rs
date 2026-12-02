@@ -132,6 +132,14 @@ struct Opened {
     file: Option<FileId>,
 }
 
+impl Opened {
+    /// Whether `path` no longer names the file this connection opened, because a heal replaced
+    /// it or something removed it. `false` when the opened file's id could not be read.
+    fn moved(&self, path: &Path) -> bool {
+        self.file.is_some() && file_id(path) != self.file
+    }
+}
+
 /// A failed open: the error, and the connection it failed on when one was opened, so a heal can
 /// compare the file it opened with the file the path names.
 struct OpenFailure {
@@ -201,6 +209,10 @@ impl Table {
     /// locked or I/O failure — leaves both the file and the connection alone, so
     /// the next call simply tries again.
     ///
+    /// Before running `f`, a connection whose path names another file than the one it opened, as
+    /// after another handle's heal, is dropped and the table reopened on what the path names,
+    /// removing nothing.
+    ///
     /// The guard is a named local, never a `match` scrutinee, so
     /// `clippy::significant_drop_in_scrutinee` stays quiet and its lifetime is
     /// explicit.
@@ -208,6 +220,12 @@ impl Table {
         let dir = self.dir.as_ref()?;
 
         let mut guard = self.conn.lock();
+        // A connection whose path names another file, as after another handle's heal, would
+        // write to an unlinked file. See notes/wolf-core-decisions.md#the-heal-guard
+        let path = db_path(dir);
+        if guard.as_ref().is_some_and(|opened| opened.moved(&path)) {
+            *guard = None;
+        }
         if guard.is_none() {
             *guard = open_or_heal(dir, &self.specs, &self.newer);
         }
@@ -219,7 +237,7 @@ impl Table {
                 let table = self.label();
                 tracing::debug!(table, error = %first, "wolf.sqlite unusable; recreating");
                 if let Some(failed) = guard.take() {
-                    remove_unusable(&db_path(dir), failed, &table);
+                    remove_unusable(&path, failed, &table);
                 }
                 *guard = open_or_heal(dir, &self.specs, &self.newer);
                 let conn = &guard.as_ref()?.conn;
@@ -581,6 +599,33 @@ mod tests {
             (vec![("a".to_owned(), "x".to_owned(), "x!".to_owned())], 3),
             "a version-2 table must run only the step to version 3; a failed open means the \
              version-1 step ran again on a table that already has its column"
+        );
+    }
+
+    #[test]
+    fn a_heal_removes_nothing_once_the_path_names_another_file() {
+        let dir = tempfile::tempdir().expect("create the state tempdir");
+        let path = db_path(dir.path());
+        let Ok(failed) = connect(&path) else {
+            panic!("premise: connect must open {}", path.display());
+        };
+        let beside = dir.path().join("replacement.sqlite");
+        std::fs::write(&beside, b"the replacement").expect("write the replacement file");
+        std::fs::rename(&beside, &path).expect("rename the replacement over wolf.sqlite");
+        let replacement = file_id(&path);
+        assert!(
+            replacement.is_some() && replacement != failed.file,
+            "premise: the rename must put another file at the path; it names {replacement:?}, \
+             where the connection opened {:?}",
+            failed.file
+        );
+
+        remove_unusable(&path, failed, "test");
+        assert_eq!(
+            file_id(&path),
+            replacement,
+            "a heal whose failed connection opened another file than the path names must remove \
+             nothing; the path names another file or none, so it deleted the replacement"
         );
     }
 }
