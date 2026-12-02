@@ -42,6 +42,12 @@ pub const OPEN_REQUEST_MAX: u64 = 64 * 1024;
 /// How often [`OpenClient::connect_or_launch`] retries while a launched app starts.
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
+/// How long an accept loop, the open listener's or the browser preview's, waits after a failed
+/// accept before it accepts again. On Linux a full descriptor table leaves the connection queued
+/// and the listener readable, so an immediate retry spins.
+/// See notes/wolf-core-decisions.md#the-descriptor-limit
+pub const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+
 /// What goes wrong on either side of the channel.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenChannelError {
@@ -452,7 +458,9 @@ impl Drop for OpenListener {
     }
 }
 
-/// Accepts connections until `stopped` reads end of file, serving each on its own thread.
+/// Accepts connections until `stopped` reads end of file, serving each on its own thread. After a
+/// failed accept it waits [`ACCEPT_BACKOFF`] before accepting again, still stopping at once when
+/// the listener is dropped.
 fn accept_loop(listener: &UnixListener, stopped: &UnixStream, shared: &Arc<Shared>) {
     let mut fds = [
         libc::pollfd {
@@ -490,9 +498,28 @@ fn accept_loop(listener: &UnixListener, stopped: &UnixStream, shared: &Arc<Share
                 }
             }
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            Err(e) => tracing::warn!("open channel: accept failed: {e}"),
+            Err(e) => {
+                tracing::warn!("open channel: accept failed: {e}");
+                if stop_requested(stopped, ACCEPT_BACKOFF) {
+                    return;
+                }
+            }
         }
     }
+}
+
+/// Whether `stopped` reports anything, end of file as [`accept_loop`] reads it, within `wait`.
+/// An interrupted or failed poll counts as not stopped.
+fn stop_requested(stopped: &UnixStream, wait: Duration) -> bool {
+    let mut fd = libc::pollfd {
+        fd: stopped.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    let timeout = libc::c_int::try_from(wait.as_millis()).unwrap_or(libc::c_int::MAX);
+    // SAFETY: `fd` is one valid entry whose descriptor outlives the call.
+    let rc = unsafe { libc::poll(&mut fd, 1, timeout) };
+    rc > 0 && fd.revents != 0
 }
 
 /// Reads one request from `stream`, queues and wakes for one it takes, and replies.

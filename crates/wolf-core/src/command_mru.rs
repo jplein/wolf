@@ -37,7 +37,7 @@ use crate::db::{Table, TablePolicy, TableSpec};
 pub const COMMAND_MRU_LIMIT: usize = 100;
 
 /// The store's table in `wolf.sqlite`.
-static TABLE: TableSpec = TableSpec {
+pub(crate) static TABLE: TableSpec = TableSpec {
     name: "command_mru",
     version: 1,
     columns: "key TEXT PRIMARY KEY, seq INTEGER NOT NULL",
@@ -60,9 +60,13 @@ impl CommandMru {
     /// on the next `record`/`recent`.
     #[must_use]
     pub fn open(dir: &Path) -> CommandMru {
-        CommandMru {
-            table: Table::open(dir, &TABLE),
-        }
+        CommandMru::with_table(Table::open(dir, &TABLE))
+    }
+
+    /// The store on `table`, a handle opened with [`TABLE`] among others, whose connection it
+    /// shares with them.
+    pub(crate) fn with_table(table: Table) -> CommandMru {
+        CommandMru { table }
     }
 
     /// A disabled store: every method is a silent no-op and [`recent`](Self::recent)

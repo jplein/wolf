@@ -66,6 +66,7 @@ use tokio::task::AbortHandle;
 
 use crate::input::Nvim;
 use crate::nvim::render_source_html;
+use crate::open_channel::ACCEPT_BACKOFF;
 use crate::render::SharedSnapshot;
 
 /// Cap on the request head we read before parsing (a GET request line + headers
@@ -238,8 +239,8 @@ fn random_token() -> io::Result<String> {
 
 /// Accepts connections, spawning a per-connection [`handle_conn`] task, until
 /// `idle` passes with no accepted connection and no re-point; returning drops the
-/// listener, so the port then refuses. A transient accept error is logged and the
-/// loop continues (a single failed accept must not tear down the whole server).
+/// listener, so the port then refuses. A failed accept is logged and the loop waits
+/// [`ACCEPT_BACKOFF`] before it accepts again, never tearing the server down.
 async fn accept_loop(
     listener: TcpListener,
     server: Arc<Server>,
@@ -257,7 +258,10 @@ async fn accept_loop(
                 *activity.lock() = Instant::now();
                 tokio::spawn(handle_conn(stream, server.clone()));
             }
-            Ok(Err(e)) => tracing::warn!("browser preview accept failed: {e}"),
+            Ok(Err(e)) => {
+                tracing::warn!("browser preview accept failed: {e}");
+                tokio::time::sleep(ACCEPT_BACKOFF).await;
+            }
             // Checked again at the top, since a re-point may have renewed the period.
             Err(_elapsed) => {}
         }

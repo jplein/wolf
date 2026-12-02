@@ -37,7 +37,7 @@ pub use crate::files::FileEntry;
 pub const MRU_LIMIT: usize = 50;
 
 /// The store's table in `wolf.sqlite`.
-static TABLE: TableSpec = TableSpec {
+pub(crate) static TABLE: TableSpec = TableSpec {
     name: "file_mru",
     version: 1,
     columns: "directory TEXT NOT NULL, file TEXT NOT NULL, opened_at INTEGER NOT NULL, \
@@ -61,9 +61,13 @@ impl MruStore {
     /// a project directory; the MRU lives entirely under `dir`.
     #[must_use]
     pub fn open(dir: &Path) -> MruStore {
-        MruStore {
-            table: Table::open(dir, &TABLE),
-        }
+        MruStore::with_table(Table::open(dir, &TABLE))
+    }
+
+    /// The store on `table`, a handle opened with [`TABLE`] among others, whose connection it
+    /// shares with them.
+    pub(crate) fn with_table(table: Table) -> MruStore {
+        MruStore { table }
     }
 
     /// A disabled store: every method is a silent no-op and [`recent`](Self::recent)

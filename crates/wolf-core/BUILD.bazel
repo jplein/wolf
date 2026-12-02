@@ -303,6 +303,18 @@ wolf_nvim_test(name = "nvim_restart")
 # Own binary: it sets the process-wide `SIGPIPE` disposition, which every test thread shares.
 wolf_nvim_test(name = "sigpipe")
 
+# Own binary: it counts every thread of the process that carries the runtime's name.
+wolf_nvim_test(name = "runtime_workers")
+
+# Own binary: it lowers the process-wide soft `RLIMIT_NOFILE`, which `start` raises once.
+wolf_nvim_test(name = "descriptor_limit")
+
+# Own binary: it counts the process's descriptors on the hermetic state dir's `wolf.sqlite`.
+wolf_nvim_test(name = "store_connection")
+
+# Own binary: it fills the process's descriptor table and installs a global `tracing` subscriber.
+wolf_nvim_test(name = "browser_preview_backoff")
+
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "terminal_session",
@@ -472,6 +484,18 @@ rust_test(
     srcs = ["tests/open_channel.rs"],
     crate_root = "tests/open_channel.rs",
     # Binds real Unix-domain sockets, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# Own binary: it fills the process's descriptor table and installs a global `tracing` subscriber.
+# Binds a real Unix-domain socket, which the macOS build sandbox does not allow.
+rust_test(
+    name = "open_channel_backoff",
+    srcs = ["tests/open_channel_backoff.rs"],
+    crate_root = "tests/open_channel_backoff.rs",
     tags = ["no-sandbox"],
     size = "small",
     edition = "2021",

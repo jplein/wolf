@@ -100,7 +100,8 @@ pub mod terminal;
 pub mod tree;
 
 pub use api::{
-    CloseTabAnswer, CoreConfig, CoreError, SnapshotReadGuard, UnsavedAnswer, WindowCursor, WolfCore,
+    CloseTabAnswer, CoreConfig, CoreError, SnapshotReadGuard, UnsavedAnswer, WindowCursor,
+    WolfCore, RUNTIME_THREAD_NAME,
 };
 pub use app_state_store::{AppStateStore, PROJECT_STATE_LIMIT};
 pub use browser_preview::BrowserPreview;
@@ -134,7 +135,7 @@ pub use nav_history::{
 };
 pub use open_channel::{
     open_socket_path, OpenChannelError, OpenClient, OpenListener, OpenReply, OpenRequest, OpenWait,
-    TakenRequest, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
+    TakenRequest, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
 };
 pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};

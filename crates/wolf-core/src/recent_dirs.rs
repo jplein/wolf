@@ -33,7 +33,7 @@ use crate::db::{Table, TablePolicy, TableSpec};
 pub const RECENT_DIRS_LIMIT: usize = 20;
 
 /// The store's table in `wolf.sqlite`.
-static TABLE: TableSpec = TableSpec {
+pub(crate) static TABLE: TableSpec = TableSpec {
     name: "folder_mru",
     version: 1,
     columns: "path TEXT PRIMARY KEY, seq INTEGER NOT NULL",
@@ -56,9 +56,13 @@ impl RecentDirs {
     /// on the next `record`/`recent`.
     #[must_use]
     pub fn open(dir: &Path) -> RecentDirs {
-        RecentDirs {
-            table: Table::open(dir, &TABLE),
-        }
+        RecentDirs::with_table(Table::open(dir, &TABLE))
+    }
+
+    /// The store on `table`, a handle opened with [`TABLE`] among others, whose connection it
+    /// shares with them.
+    pub(crate) fn with_table(table: Table) -> RecentDirs {
+        RecentDirs { table }
     }
 
     /// A disabled store: every method is a silent no-op and [`recent`](Self::recent)

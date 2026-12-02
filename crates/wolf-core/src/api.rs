@@ -25,6 +25,7 @@ use crate::browser_preview::{self, BrowserPreview};
 use crate::buffer_picker::BufInfo;
 use crate::command::Command;
 use crate::command_mru::CommandMru;
+use crate::db::Table;
 use crate::files::{self, FileSearch, FileSearchState};
 use crate::input::{InputEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
@@ -57,6 +58,20 @@ use crate::terminal::{
 /// Matches `SHUTDOWN_TIMEOUT`. Overridable at [`WolfCore::start`] via the
 /// `WOLF_RPC_TIMEOUT_MS` env var (invalid / unset / zero → this default).
 const RPC_TIMEOUT_DEFAULT: Duration = Duration::from_secs(5);
+
+/// Worker threads of each core's tokio runtime: each tab owns a core, so tokio's default of a
+/// worker per CPU core multiplies by the tabs, and nothing in core holds a worker for long.
+/// See notes/wolf-core-decisions.md#threading-and-locking
+const RUNTIME_WORKER_THREADS: usize = 2;
+
+/// The name of every thread of a core's tokio runtime, its blocking pool's included. Within the
+/// 15 bytes of a thread name Linux keeps.
+pub const RUNTIME_THREAD_NAME: &str = "wolf-core-rt";
+
+/// The soft `RLIMIT_NOFILE` [`WolfCore::start`] raises to: macOS's `OPEN_MAX`, the ceiling
+/// setrlimit(2) gives for `RLIMIT_NOFILE` there.
+/// See notes/wolf-core-decisions.md#the-descriptor-limit
+const DESCRIPTOR_SOFT_LIMIT: libc::rlim_t = 10_240;
 
 /// Configuration to start a [`WolfCore`].
 #[derive(Clone, Debug)]
@@ -336,21 +351,89 @@ fn terminal_leaves(spec_json: &str) -> Vec<(usize, Option<PathBuf>)> {
     found
 }
 
+/// The soft `RLIMIT_NOFILE` to raise to from `soft` under `hard`: [`DESCRIPTOR_SOFT_LIMIT`], or
+/// `hard` when that is lower, and `None` when `soft` is already there or above.
+fn raised_descriptor_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<libc::rlim_t> {
+    let target = DESCRIPTOR_SOFT_LIMIT.min(hard);
+    (soft < target).then_some(target)
+}
+
+/// Raises the process's soft `RLIMIT_NOFILE` by [`raised_descriptor_limit`], once per process,
+/// leaving the hard limit as it is. A failed `setrlimit` is logged and otherwise ignored.
+/// See notes/wolf-core-decisions.md#the-descriptor-limit
+fn raise_descriptor_limit() {
+    static RAISED: std::sync::Once = std::sync::Once::new();
+    RAISED.call_once(|| {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // SAFETY: `getrlimit` writes only the `rlimit` it is given, which lives for the call.
+        if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) } != 0 {
+            return;
+        }
+        let Some(soft) = raised_descriptor_limit(limit.rlim_cur, limit.rlim_max) else {
+            return;
+        };
+        let raised = libc::rlimit {
+            rlim_cur: soft,
+            rlim_max: limit.rlim_max,
+        };
+        // SAFETY: `setrlimit` only reads the `rlimit` it is given, which lives for the call.
+        if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &raised) } != 0 {
+            tracing::warn!(
+                "could not raise the descriptor limit to {soft}: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    });
+}
+
+/// `MruStore`, `RecentDirs` and `CommandMru` on one `wolf.sqlite` connection, or disabled
+/// stores when [`state_dir`] cannot be resolved.
+/// See notes/wolf-core-decisions.md#one-connection-for-the-recency-stores
+fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
+    let Some(dir) = state_dir() else {
+        return (
+            MruStore::disabled(),
+            RecentDirs::disabled(),
+            CommandMru::disabled(),
+        );
+    };
+    let table = Table::open_all(
+        &dir,
+        &[
+            &crate::mru::TABLE,
+            &crate::recent_dirs::TABLE,
+            &crate::command_mru::TABLE,
+        ],
+    );
+    (
+        MruStore::with_table(table.clone()),
+        RecentDirs::with_table(table.clone()),
+        CommandMru::with_table(table),
+    )
+}
+
 impl WolfCore {
-    /// Starts the core: builds a multi-thread tokio runtime, spawns the captive
-    /// Neovim, wires `wake` into the redraw handler, and attaches as an
+    /// Starts the core: builds a multi-thread tokio runtime of `RUNTIME_WORKER_THREADS` workers,
+    /// spawns the captive Neovim, wires `wake` into the redraw handler, and attaches as an
     /// `ext_linegrid` + `ext_multigrid` UI at the configured size.
     ///
     /// `start` ignores `SIGPIPE` for the whole process, as Rust's runtime does before `main`.
     /// Without that, a host that keeps the default, such as the Swift app, is killed by the first
     /// write to a dead Neovim's stdin, before the supervisor can mark it [`Liveness::Dead`].
-    /// Children spawned through `std::process::Command` start with the default again.
+    /// Children spawned through `std::process::Command` start with the default again. `start`
+    /// also raises the soft descriptor limit once per process ([`DESCRIPTOR_SOFT_LIMIT`]).
     /// See notes/wolf-core-decisions.md#liveness-and-restart
     pub fn start(cfg: CoreConfig, wake: WakeFn) -> Result<Self, CoreError> {
         // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
+        raise_descriptor_limit();
 
         let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(RUNTIME_WORKER_THREADS)
+            .thread_name(RUNTIME_THREAD_NAME)
             .enable_all()
             .build()
             .map_err(CoreError::Runtime)?;
@@ -374,22 +457,9 @@ impl WolfCore {
         let nav_history: NavHistoryCell =
             Arc::new(Mutex::new(crate::nav_history::NavHistory::default()));
 
-        // Always on, or a disabled no-op store when state_dir() is unresolvable. The redraw
-        // handler records each cwd change into it.
-        let recent_dirs = state_dir()
-            .map(|d| RecentDirs::open(&d))
-            .unwrap_or_else(RecentDirs::disabled);
-
-        // Not cloned into the redraw handler: only palette activation records into it.
-        let command_mru = state_dir()
-            .map(|d| CommandMru::open(&d))
-            .unwrap_or_else(CommandMru::disabled);
-
-        // One global DB; `recent(directory)` keeps each project's list isolated. The input pump
-        // records opens into it under nvim's live cwd.
-        let mru = state_dir()
-            .map(|d| MruStore::open(&d))
-            .unwrap_or_else(MruStore::disabled);
+        // The pump records opens into `mru` under nvim's live cwd, the redraw handler cwd changes
+        // into `recent_dirs`; only palette activation records into `command_mru`.
+        let (mru, recent_dirs, command_mru) = open_stores();
 
         // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
         // this runtime's handle so rescan walks share the traversal's blocking pool.
@@ -2573,5 +2643,48 @@ mod tests {
             }
             other => panic!("expected the inner Err(NvimError::Rpc(\"boom\")), got {other:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod descriptor_limit_tests {
+    //! Unit tests of `raised_descriptor_limit`, the pure half of the descriptor-limit raise.
+    //! `tests/descriptor_limit.rs` covers the raise itself in a started core.
+
+    use super::{raised_descriptor_limit, DESCRIPTOR_SOFT_LIMIT};
+
+    /// macOS's launchd soft limit, which the raise exists for.
+    const LAUNCHD_SOFT_LIMIT: libc::rlim_t = 256;
+
+    /// A hard limit below [`DESCRIPTOR_SOFT_LIMIT`].
+    const LOW_HARD_LIMIT: libc::rlim_t = 4096;
+
+    #[test]
+    fn a_soft_limit_at_or_above_its_target_is_kept() {
+        for (soft, hard) in [
+            (DESCRIPTOR_SOFT_LIMIT, libc::RLIM_INFINITY),
+            (1 << 20, libc::RLIM_INFINITY),
+            (LOW_HARD_LIMIT, LOW_HARD_LIMIT),
+        ] {
+            assert_eq!(
+                raised_descriptor_limit(soft, hard),
+                None,
+                "a soft limit of {soft} under a hard limit of {hard} must be kept"
+            );
+        }
+    }
+
+    #[test]
+    fn a_low_soft_limit_rises_to_the_cap_or_the_hard_limit() {
+        assert_eq!(
+            raised_descriptor_limit(LAUNCHD_SOFT_LIMIT, libc::RLIM_INFINITY),
+            Some(DESCRIPTOR_SOFT_LIMIT),
+            "an unlimited hard limit must raise the soft limit to the cap"
+        );
+        assert_eq!(
+            raised_descriptor_limit(LAUNCHD_SOFT_LIMIT, LOW_HARD_LIMIT),
+            Some(LOW_HARD_LIMIT),
+            "a hard limit below the cap must bound the raise"
+        );
     }
 }
