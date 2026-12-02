@@ -269,9 +269,11 @@ pub fn backup_dir() -> Option<PathBuf> {
 /// Resolves the user override directory: `state_dir()/runtime_user`.
 ///
 /// Seeded once by [`seed_runtime_user_dir`]; init.lua sources
-/// `<dir>/init_user.lua` LAST (via the `WOLF_RUNTIME_USER_DIR` env var), so
-/// anything in it overrides Wolf's defaults. `None` only when [`state_dir`]
-/// cannot be resolved; the feature is then skipped entirely.
+/// `<dir>/init_user.lua` LAST (via the `WOLF_RUNTIME_USER_DIR` env var), so a
+/// setting in it overrides one init.lua makes as it loads. It does not override
+/// the mappings and commands the `wolf_setup_*` steps install once core has
+/// attached, or the options init.lua's autocommands set per buffer. `None` only
+/// when [`state_dir`] cannot be resolved; the feature is then skipped entirely.
 #[must_use]
 pub fn runtime_user_dir() -> Option<PathBuf> {
     state_dir().map(|d| d.join("runtime_user"))
@@ -298,7 +300,11 @@ const INIT_USER_TEMPLATE: &str = "\
 -- This file is yours. Wolf seeds it once and never overwrites it after the
 -- directory has anything in it.
 --
--- Wolf loads this file last, so anything here overrides Wolf's defaults.
+-- Wolf runs this file as the last step of its init.lua.
+-- A setting here overrides one that init.lua makes as it loads.
+-- Two kinds of Wolf setting come later and win: the keys and commands Wolf
+-- sets up once Neovim has started, such as <C-w>v, and the options its
+-- autocommands set per buffer, such as 'spell'.
 --
 -- Errors in this file are reported as warnings (see :messages); they never
 -- stop Wolf from starting.

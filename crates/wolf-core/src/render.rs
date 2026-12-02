@@ -724,7 +724,10 @@ pub struct PendingConfirm {
     pub(crate) prompt: String,
 }
 
-/// A complete, paint-ready frame of render state.
+/// Render state that is a paint-ready frame once a redraw `flush` has been applied.
+///
+/// The redraw handler applies each `redraw` notification under its own write lock, so a
+/// read between two notifications of one screen update sees that update partly applied.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     /// All live cell grids, keyed by grid id. Always contains [`OUTER_GRID_ID`]

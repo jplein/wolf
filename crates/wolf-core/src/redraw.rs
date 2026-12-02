@@ -157,8 +157,9 @@ const THEME_EVENT: &str = "wolf_theme";
 /// Name of the out-of-band notification carrying the set of preview windows and
 /// their source Markdown buffers, emitted by the `WolfPreview` window-scan
 /// autocmd in `runtime/nvim/init.lua` (and once immediately at setup). The payload
-/// is a single msgpack array of `[preview_win, source_bufnr, source_abs_path]`
-/// triples; core WHOLESALE-REPLACES [`Snapshot::previews`] with the reported set.
+/// is a single msgpack array of
+/// `[preview_win, source_bufnr, source_abs_path, source_full_width]` tuples; core
+/// WHOLESALE-REPLACES [`Snapshot::previews`] with the reported set.
 /// Routed separately from `redraw` in [`RedrawHandler::handle_notify`].
 const PREVIEW_EVENT: &str = "wolf_preview";
 
@@ -556,13 +557,13 @@ impl RedrawHandler {
     /// The first argument is `expand('%:p')`. An empty string (unnamed buffer)
     /// maps to `None`; otherwise the path is canonicalized to match the
     /// canonical paths the file picker emits, falling back to the raw path if
-    /// canonicalization fails (e.g. the file no longer exists). The (new) second
-    /// argument is `vim.bo.filetype`; the autocmd now also fires on `FileType` so
-    /// the filetype tracks the active buffer. A missing 2nd arg maps to the empty
+    /// canonicalization fails (e.g. the file no longer exists). The second
+    /// argument is `vim.bo.filetype`; the autocmd also fires on `FileType` so the
+    /// filetype tracks the active buffer. A missing 2nd arg maps to the empty
     /// string (unknown filetype), which drives [`Snapshot::is_markdown_active`] to
     /// `false`.
     ///
-    /// The (new) third argument is a boolean: whether the active buffer is a PREVIEW
+    /// The third argument is a boolean: whether the active buffer is a PREVIEW
     /// buffer (it carries `b:wolf_preview_source`). A missing 3rd arg maps to
     /// `false`, which drives [`Snapshot::is_preview_active`] to `false`.
     ///
@@ -618,23 +619,23 @@ impl RedrawHandler {
     /// windows.
     async fn apply_previews(&self, args: Vec<Value>) {
         let mut map: HashMap<i64, PreviewInfo> = HashMap::new();
-        if let Some(triples) = args.first().and_then(Value::as_array) {
-            for triple in triples {
-                let Some(triple) = triple.as_array() else {
+        if let Some(entries) = args.first().and_then(Value::as_array) {
+            for entry in entries {
+                let Some(entry) = entry.as_array() else {
                     continue;
                 };
-                let Some(win) = triple.first().and_then(ext_handle) else {
+                let Some(win) = entry.first().and_then(ext_handle) else {
                     continue;
                 };
-                let Some(source_bufnr) = triple.get(1).and_then(ext_handle) else {
+                let Some(source_bufnr) = entry.get(1).and_then(ext_handle) else {
                     continue;
                 };
-                let source_path = triple
+                let source_path = entry
                     .get(2)
                     .and_then(Value::as_str)
                     .map(PathBuf::from)
                     .unwrap_or_default();
-                let source_full_width = triple.get(3).and_then(Value::as_bool).unwrap_or(false);
+                let source_full_width = entry.get(3).and_then(Value::as_bool).unwrap_or(false);
                 map.insert(
                     win,
                     PreviewInfo {

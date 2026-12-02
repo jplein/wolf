@@ -213,8 +213,9 @@ public final class PaneTree {
   }
 
   /// Removes the leaf `pane`, then NORMALIZES the tree (flatten same-orientation
-  /// children, collapse a 1-child split into its child, re-equalize). Removing the
-  /// last remaining pane is a no-op (the tree is never empty).
+  /// children, collapse a 1-child split into its child, renormalize the survivors'
+  /// weights proportionally, dividing by their sum). Removing the last remaining pane
+  /// is a no-op (the tree is never empty).
   public func remove(_ pane: PaneId) {
     if leaves().count <= 1 {
       return
@@ -400,7 +401,8 @@ private func removeIn(_ frame: inout Frame, _ pane: PaneId) -> Bool {
 
 /// Bottom-up normalization after a remove: recurse children first, then FLATTEN any
 /// same-orientation child split into this one (scaling its weights), COLLAPSE a
-/// single remaining child into this frame, else re-EQUALIZE the weights.
+/// single remaining child into this frame, else renormalize the survivors' weights
+/// proportionally, dividing by their sum.
 private func normalize(_ frame: inout Frame) {
   guard case .split(let orientation, var children, var weights) = frame else {
     return

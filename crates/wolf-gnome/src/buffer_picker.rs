@@ -24,8 +24,9 @@
 //! **Opening may be REFUSED, and the refusal is the point.** [`open_decision`] is
 //! consulted before any widget is touched: only a core reading
 //! [`Liveness::Alive`] is snapshotted, and every other reading — including the
-//! absent core the window's close handler leaves behind — refuses, prints its
-//! reason, and issues no RPC at all.
+//! absent core the window's close handler leaves behind — refuses, says why through
+//! [`refusal::refuse`](crate::refusal::refuse), which logs the reason and shows it in
+//! the message toast, and issues no RPC at all.
 //!
 //! **The guard cannot prevent the FIRST stall, and is not meant to.** While the
 //! core still reads `Alive` nothing has observed a wedge, so the first press is

@@ -107,7 +107,9 @@ One canonical snake_case id derives both faces. `wolf-core`'s `COMMAND_SPECS` ma
 
 The registry stays canonical in core, and the front-end maps a discriminant to an action. Only the `command_kind` byte crosses the FFI — the front-end never learns the ids — and the `Command` enum's variant order is that byte, append-only for the reason every discriminant table here is. See [`wolf-ffi-decisions.md`](../notes/wolf-ffi-decisions.md), with the table itself in [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md).
 
-The captive Neovim stays hermetic, and that shapes what a command can be. The `wolf` Lua module and the `:Wolf*` Ex-commands exist for Wolf's own bundled configuration, not as a user keybinding hook; no user-config source path is added. Because `--clean` means no clipboard integration, each front-end owns the system clipboard — `NSPasteboard` on macOS, `gdk::Clipboard` on Linux: Copy yanks the visual-mode selection over a blocking RPC so the shell can write it out, and Paste inserts through `nvim_paste`. On macOS a Markdown-preview pane is the one exception: Copy takes its bytes from the web view with no RPC at all.
+The captive Neovim stays hermetic, and that shapes what a command can be. The `wolf` Lua module and the `:Wolf*` Ex-commands exist for Wolf's own bundled configuration, not as a user keybinding hook. The captive Neovim's one user-config source is `init_user.lua` in `runtime_user/` under Wolf's state directory, which `init.lua` runs as its last statement ([`runtime/nvim/README.md`](../runtime/nvim/README.md#decisions)).
+
+Because `--clean` means no clipboard integration, each front-end owns the system clipboard — `NSPasteboard` on macOS, `gdk::Clipboard` on Linux: Copy yanks the visual-mode selection over a blocking RPC so the shell can write it out, and Paste inserts through `nvim_paste`. On macOS a Markdown-preview pane is the one exception: Copy takes its bytes from the web view with no RPC at all.
 
 Not every user-visible menu item is a command. A path-parameterized action such as Open Recent does not fit the no-argument model and is not a `Command` at all: macOS realizes it as a native dynamic submenu fed by a data accessor over the FFI, and `wolf-gnome` as a command-palette row carrying the path. A standard AppKit item such as Enter Full Screen carries no discriminant at all.
 
@@ -133,7 +135,7 @@ The FFI-level shape of each contract — the Swift-facing signatures, the opaque
 
 ### Output: render state (core → front-end)
 
-`Snapshot` is a complete, paint-ready frame. Its painting fields:
+`Snapshot` is a paint-ready frame once a `flush` has been applied. The redraw handler applies each `redraw` notification under its own write lock and advances `seq` only on the one carrying `flush`, so a read between two notifications of one screen update sees that update partly applied. Its painting fields:
 
 - `grids: HashMap<u64, Grid>` — one cell grid per Neovim grid id, row-major; each `Cell` is one grapheme cluster plus an `hl_id`. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.

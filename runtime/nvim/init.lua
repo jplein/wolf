@@ -2598,7 +2598,7 @@ function _G.wolf_setup_preview(chan)
 	emit_cursor(vim.api.nvim_get_current_buf())
 end
 
--- Must stay the last statement: loading last lets init_user.lua override every Wolf default.
+-- Must stay the last statement, so init_user.lua overrides what init.lua sets as it loads.
 -- pcall keeps startup alive; the warning must contain the literal name init_user.lua.
 local runtime_user_dir = vim.env.WOLF_RUNTIME_USER_DIR
 if runtime_user_dir ~= nil and runtime_user_dir ~= "" then

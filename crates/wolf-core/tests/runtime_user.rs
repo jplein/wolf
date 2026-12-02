@@ -27,8 +27,7 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// The greppable sentence the seeded template must carry, re-typed here
 /// deliberately so the test states its expectation independently of the source
 /// constant.
-const TEMPLATE_SENTENCE: &str =
-    "-- Wolf loads this file last, so anything here overrides Wolf's defaults.";
+const TEMPLATE_SENTENCE: &str = "-- Wolf runs this file as the last step of its init.lua.";
 
 /// Flattens the current toast into one newline-joined string (each line is its
 /// chunk texts concatenated). Mirrors `messages.rs`'s `toast_text`.
@@ -69,7 +68,7 @@ fn empty_state_dir_is_seeded_and_template_sourced() {
     let text = std::fs::read_to_string(&user_file).expect("read seeded template");
     assert!(
         text.contains(TEMPLATE_SENTENCE),
-        "the seeded template must carry the greppable override sentence \
+        "the seeded template must carry the greppable load-order sentence \
          {TEMPLATE_SENTENCE:?}; got:\n{text}"
     );
 

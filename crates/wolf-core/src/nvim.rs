@@ -964,8 +964,8 @@ impl NvimProcess {
     /// `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper registers
     /// the `WolfPreview` augroup: a `WinEnter`/`BufWinEnter`/`WinNew`/`WinClosed`/
     /// `BufWinLeave` window-scan that `rpcnotify`s `wolf_preview` with
-    /// `[preview_win, source_bufnr, source_abs_path]` triples (emitting once
-    /// immediately), plus markdown-guarded `TextChanged`/`TextChangedI`/
+    /// `[preview_win, source_bufnr, source_abs_path, source_full_width]` tuples
+    /// (emitting once immediately), plus markdown-guarded `TextChanged`/`TextChangedI`/
     /// `BufWritePost` autocmds that `rpcnotify` `wolf_markdown_dirty` with
     /// `[source_bufnr, changedtick]`, plus
     /// `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
@@ -1404,11 +1404,12 @@ impl NvimProcess {
     /// the channel id as a Lua vararg (`...`) rather than interpolating it into
     /// the code string, so there is no injection/formatting hazard. The helper
     /// registers a `BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType` autocmd that
-    /// `rpcnotify`s `wolf_current_file` with TWO args — the active buffer's
-    /// absolute path (`expand('%:p')`) AND its filetype (`vim.bo.filetype`, which
-    /// drives [`crate::render::Snapshot::is_markdown_active`]) — and emits once
-    /// immediately. `FileType` is in the event set so the filetype tracks the
-    /// active buffer even when detection lands after the buffer switch. A preview
+    /// `rpcnotify`s `wolf_current_file` with four args — the active buffer's
+    /// absolute path (`expand('%:p')`), its filetype (`vim.bo.filetype`, which
+    /// drives [`crate::render::Snapshot::is_markdown_active`]), whether it is a
+    /// preview scratch, and its full-width flag — and emits once immediately.
+    /// `FileType` is in the event set so the filetype tracks the active buffer
+    /// even when detection lands after the buffer switch. A preview
     /// scratch buffer (carrying `b:wolf_preview_source`) is SKIPPED: it emits an
     /// EMPTY path and EMPTY filetype, so core never sees the `Preview: <name>`
     /// scratch name as a real current file and never reports markdown-active for

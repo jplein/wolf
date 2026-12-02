@@ -36,8 +36,7 @@ static ENV_LOCK: Mutex<()> = Mutex::new(());
 /// here deliberately: the test states its expectation independently of the source
 /// constant, so changing the template silently fails here instead of moving with
 /// it.
-const TEMPLATE_SENTENCE: &str =
-    "-- Wolf loads this file last, so anything here overrides Wolf's defaults.";
+const TEMPLATE_SENTENCE: &str = "-- Wolf runs this file as the last step of its init.lua.";
 
 /// Reads a file to a `String`, panicking with context on failure (errcheck).
 fn read(path: &Path) -> String {
@@ -312,7 +311,7 @@ fn seed_runtime_user_seeds_missing_and_empty_dirs() {
     let text = read(&missing.join(INIT_USER_FILE_NAME));
     assert!(
         text.contains(TEMPLATE_SENTENCE),
-        "the seeded template must carry the greppable override sentence \
+        "the seeded template must carry the greppable load-order sentence \
          {TEMPLATE_SENTENCE:?}; got:\n{text}"
     );
 

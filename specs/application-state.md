@@ -167,6 +167,7 @@ Launch reads the window state and recreates every window in stacking order, the 
 - A cursor beyond the end of its file is clamped. A preview's `scroll` applies once the page has rendered.
 - `focused` and `zoomed` restore with their panes. A zoomed pane that restored empty, or whose zoom would hide nothing, restores unzoomed.
 - A window whose saved JSON does not parse is skipped, and the other windows restore.
+- On GNOME a launch restores at most `MAX_RESTORE_NEOVIMS` tabs in all and `MAX_RESTORE_TABS` in one window, frontmost window first and each window's first tabs. A tab past either cap is not restored, and the next save writes the window state without it ([`state_seam.rs`](../crates/wolf-gnome/src/README.md#state_seamrs)).
 
 ## 6. Opening a folder
 
