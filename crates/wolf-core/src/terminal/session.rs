@@ -73,8 +73,8 @@ pub(super) struct Session {
     /// The last accepted `OSC 7` directory, once the reader found it to exist; `None` when it
     /// did not, or before any report.
     reported_dir: Mutex<Option<PathBuf>>,
-    /// The master for `TIOCSWINSZ`, closed by the hang-up under this lock so a resize never
-    /// uses a closed descriptor.
+    /// The master for the window-size ioctls, closed by the hang-up under this lock so neither a
+    /// resize nor a restore uses a closed descriptor.
     control: Mutex<Option<OwnedFd>>,
     /// The self-pipe that wakes the reader. Both ends live as long as the session, so a
     /// write never meets a closed read end.
@@ -92,8 +92,9 @@ struct TermState {
     vt: Terminal,
     /// libghostty-vt's built-in palette, which the theme's 16 colours are laid over.
     base_palette: [wolf_vt::Rgb; 256],
-    /// The pty's size as `resize` last set it. A program's DECCOLM changes the grid's size,
-    /// `vt.size()`, without changing this one.
+    /// The pty's size as `resize` last set it, which each reader tick restores when something
+    /// else changed it. A program's DECCOLM changes the grid's size, `vt.size()`, without
+    /// changing this one.
     size: (u16, u16),
     cell_px: (u32, u32),
     version: u64,
@@ -406,6 +407,9 @@ impl Session {
         if cols == 0 || rows == 0 {
             return;
         }
+        // Held from the record to the ioctl, so a reader tick never sets an older size. The lock
+        // order is control, then state, then writer.
+        let control = self.control.lock();
         let (bytes, cell_px) = {
             let mut state = self.state.lock();
             let cell_px = if cell_px.0 == 0 || cell_px.1 == 0 {
@@ -427,12 +431,31 @@ impl Session {
             (state.absorb_effects(Instant::now()), cell_px)
         };
         self.send_replies(bytes);
-        if let Some(master) = self.control.lock().as_ref() {
+        if let Some(master) = control.as_ref() {
             if let Err(e) = pty::set_window_size(master, (cols, rows), cell_px) {
                 tracing::warn!("resizing terminal {} failed: {e}", self.id.0);
             }
         }
+        drop(control);
         self.poke();
+    }
+
+    /// Sets the pty back to the size `resize` last set when the kernel holds another, as after
+    /// a program wrote back a size it read before that resize.
+    fn restore_window_size(&self) {
+        let control = self.control.lock();
+        let Some(master) = control.as_ref() else {
+            return;
+        };
+        let (size, cell_px) = {
+            let state = self.state.lock();
+            (state.size, state.cell_px)
+        };
+        if matches!(pty::has_window_size(master, size, cell_px), Ok(false)) {
+            if let Err(e) = pty::set_window_size(master, size, cell_px) {
+                tracing::warn!("restoring terminal {}'s size failed: {e}", self.id.0);
+            }
+        }
     }
 
     pub(super) fn selection_text(&self) -> Option<String> {
@@ -753,11 +776,15 @@ impl Reader {
         }
     }
 
-    /// Checks a new `OSC 7` directory, flushes a held prefix that timed out and publishes when
-    /// due, returning when the reader must next look.
+    /// Checks a new `OSC 7` directory, sets the pty back to the session's size when something
+    /// else changed it, flushes a held prefix that timed out and publishes when due, returning
+    /// when the reader must next look.
     fn tick(&mut self) -> Instant {
         // Before any frame, so a frame showing text printed after a report has it checked.
         self.check_reported_dir();
+        // Before any frame too, so a frame showing a prompt printed after a write-back has the
+        // size back.
+        self.session.restore_window_size();
         let now = Instant::now();
         let mut next = now + if self.eof { EOF_POLL } else { EXIT_POLL_CAP };
         let (bytes, frame) = {

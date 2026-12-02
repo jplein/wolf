@@ -161,6 +161,8 @@ A front-end sends it again whenever the size differs from the one it last sent a
 
 Core therefore skips a request only when it matches the grid, the pty size and the cell size it last set, so a request equal to the size last sent still resizes a grid a program changed. A zero size is ignored, and a zero cell size keeps the previous one.
 
+Core keeps the pty at the size it last set. Each time a session's reader wakes, before it publishes a frame, it compares the size the kernel holds (`TIOCGWINSZ`) with that size and sets it again when they differ. bash's readline reads the size and writes it back as it starts reading each line, so a resize landing between the two would otherwise be lost for good: the frame shows the requested size, so no front-end resends it, while the shell's programs draw at the size it replaced. A program's own `stty rows` or `stty cols` is undone the same way.
+
 ## When Neovim dies
 
 Sessions live in the core beside the Neovim process state, never in the snapshot. `kill_in_place` and `restart_nvim` leave them running, and the snapshot reset drops the placeholder bindings along with the windows. The crash overlay covers terminal panes while their sessions keep running and publishing. A dead Neovim sends no wipe, so a crash hangs up no session.

@@ -328,6 +328,23 @@ pub(crate) fn set_window_size(
     Ok(())
 }
 
+/// Whether the pty's size is the one [`set_window_size`] sets for the same arguments, read
+/// back with `TIOCGWINSZ`.
+pub(crate) fn has_window_size(
+    master: &OwnedFd,
+    (cols, rows): (u16, u16),
+    cell_px: (u32, u32),
+) -> io::Result<bool> {
+    let want = winsize(cols, rows, cell_px);
+    let mut held = winsize(0, 0, (0, 0));
+    // SAFETY: `master` is an open pty master and TIOCGWINSZ writes one winsize.
+    if unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGWINSZ as _, &mut held) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((held.ws_col, held.ws_row, held.ws_xpixel, held.ws_ypixel)
+        == (want.ws_col, want.ws_row, want.ws_xpixel, want.ws_ypixel))
+}
+
 /// Sends `signal` to the process group `pid` leads.
 pub(crate) fn signal_group(pid: u32, signal: libc::c_int) {
     if let Ok(pid) = i32::try_from(pid) {

@@ -3,14 +3,15 @@
 //! Neovim that holds the placeholder windows.
 //!
 //! Covered: output reaching the frame's cells and keys reaching the shell, a resize reaching both
-//! the frame and the shell, an unchanged resize publishing no frame while a change of the cell size
-//! alone still signals the shell, a resize undoing a program's DECCOLM grid and reaching the pty
-//! that grid left behind, the shell's environment and cwd, the shell starting with `SIGPIPE` at its
-//! default, id allocation, a failed spawn, the placeholder's binding in `Snapshot.win_buffers`,
-//! `pane_status` for a terminal pane, row versions, publishing through the wake without `seq`, the
-//! publish coalescing, the render hold of synchronized output, the colours taken from the editor,
-//! and typed `:terminal`, and every shorter form Neovim accepts for it down to `:te`, opening a
-//! session in the current window.
+//! the frame and the shell, a resize straight after each of many opens reaching `stty size`, a
+//! size a program writes back after a resize being set again, an unchanged resize publishing no
+//! frame while a change of the cell size alone still signals the shell, a resize undoing a
+//! program's DECCOLM grid and reaching the pty that grid left behind, the shell's environment and
+//! cwd, the shell starting with `SIGPIPE` at its default, id allocation, a failed spawn, the
+//! placeholder's binding in `Snapshot.win_buffers`, `pane_status` for a terminal pane, row
+//! versions, publishing through the wake without `seq`, the publish coalescing, the render hold
+//! of synchronized output, the colours taken from the editor, and typed `:terminal`, and every
+//! shorter form Neovim accepts for it down to `:te`, opening a session in the current window.
 //!
 //! ## Premises about the components
 //!
@@ -51,6 +52,9 @@ use wolf_core::{
 
 /// How long a session is left alone before a measurement that a stray publish would spoil.
 const QUIET_SETTLE: Duration = Duration::from_millis(500);
+
+/// How many sessions the resize-at-open test opens and resizes at once, one after another.
+const RESIZE_AT_OPEN_ROUNDS: usize = 20;
 
 /// A vertical split of Neovim's current window.
 const SPLIT_CURRENT: TerminalTarget = TerminalTarget::Split {
@@ -138,13 +142,94 @@ fn resize_reaches_the_frame_and_the_shell() {
     assert!(
         frame_text(&frame).contains("30 100"),
         "`stty size` must print `30 100` once the session is 100x30; `24 80` means the pty was \
-         never given the size (no TIOCSWINSZ). The frame reads:\n{}",
+         never given the size (no TIOCSWINSZ), or a size the shell wrote back was never set \
+         again. The frame reads:\n{}",
         frame_text(&frame)
     );
 
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// A resize made straight after each of many opens reaches the shell: `stty size` prints
+/// `30 100` in every round. bash's readline reads the window size and writes it back as it
+/// starts reading a line, so a resize made straight after an open can land between the two, and
+/// core must set the size again once the shell has written the old one back.
+#[test]
+fn resize_at_open_reaches_the_shell_every_time() {
+    let (core, waiter, _cwd) = start_core();
+
+    for round in 0..RESIZE_AT_OPEN_ROUNDS {
+        // Each open replaces the last placeholder, whose `bufhidden=wipe` ends the last session.
+        let id = open_session(&core, TerminalTarget::Window(0), interactive_sh());
+        core.resize_terminal(id, 100, 30, 9, 18);
+        poll_frame(
+            &core,
+            &waiter,
+            id,
+            &format!(
+                "round {round}: the frame to be 100x30 after resize_terminal(100, 30) and to show \
+                 the shell's prompt; 80x24 means the emulator was never resized, and an empty \
+                 100x30 frame means the shell never printed a prompt"
+            ),
+            |frame| (frame.cols, frame.rows) == (100, 30) && !frame_text(frame).trim().is_empty(),
+        );
+
+        run_line(&core, id, "stty size");
+        let frame = poll_frame(
+            &core,
+            &waiter,
+            id,
+            &format!("round {round}: `stty size` to print the pty's size"),
+            |frame| frame_text(frame).contains("30 100") || frame_text(frame).contains("24 80"),
+        );
+        assert!(
+            frame_text(&frame).contains("30 100"),
+            "round {round}: `stty size` must print `30 100` after resize_terminal(100, 30) made \
+             straight after the open; `24 80` means the size the shell read before the resize and \
+             wrote back after it stood, because the pty was never set to the session's size again. \
+             The frame reads:\n{}",
+            frame_text(&frame)
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A size a program writes back after a resize is set again. The script stands in for
+/// readline: it reads the size before the resize and writes it back after, and core must set
+/// the resized size again before the frame that shows the script's next output, so the
+/// `stty size` that follows prints `30 100`.
+#[test]
+fn a_size_written_back_after_a_resize_is_set_again() {
+    let (core, waiter, _cwd) = start_core();
+    let script = "s=$(stty size); printf 'size-read\\n'; read z; \
+                  stty rows \"${s% *}\" cols \"${s#* }\"; printf 'written-back\\n'; read z; \
+                  stty size; exec sleep 1000";
+    let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
+    wait_for_text(&core, &waiter, id, "size-read");
+
+    core.resize_terminal(id, 100, 30, 9, 18);
+    core.terminal_key(id, term_key(Key::Enter));
+    wait_for_text(&core, &waiter, id, "written-back");
+
+    core.terminal_key(id, term_key(Key::Enter));
+    let frame = poll_frame(
+        &core,
+        &waiter,
+        id,
+        "`stty size` to print the pty's size",
+        |frame| frame_text(frame).contains("30 100") || frame_text(frame).contains("24 80"),
+    );
+    assert!(
+        frame_text(&frame).contains("30 100"),
+        "`stty size` must print `30 100` after resize_terminal(100, 30); `24 80` means the size \
+         the program read before the resize and wrote back after it stood, because no reader tick \
+         set the pty back to the session's size. The frame reads:\n{}",
+        frame_text(&frame)
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
 /// A resize to the size and cell size the session already has publishes no frame, a zero cell
 /// size at the same size counts as unchanged, and a change of the cell size alone still reaches
 /// the shell as `SIGWINCH`. The equal case is watched through the frame's version, which gates a
