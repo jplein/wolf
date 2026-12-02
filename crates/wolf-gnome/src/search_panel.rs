@@ -79,8 +79,8 @@
 //!
 //! The drain only arms the trailing refresh of [`crate::refresh_coalescer`], so a
 //! burst of batches costs one rebuild per [`REFRESH_INTERVAL`] and the main loop
-//! paints and delivers keys between them. A drain that rebuilt on every wake never
-//! yielded while `rg` outran it, so neither the window nor Escape got a turn.
+//! paints and delivers keys between them. A drain that rebuilds on every wake never
+//! yields while `rg` outruns it, so neither the window nor Escape gets a turn.
 //!
 //! The rows and the status line come from core's
 //! [`SearchSession::projection`], which caps the line rows at
