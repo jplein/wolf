@@ -275,6 +275,16 @@ A measured gap, something the code does that no test observes, is recorded in [W
 - `opt-level`, `lto` and `codegen-units` are deliberately unpinned, so a measured retune stays a manifest change rather than a test edit.
 - It lives in this crate rather than `wolf-core` because this crate has no `BUILD.bazel` to wire it into, and the workspace manifest it reads is not a Bazel runfile.
 
+#### `restart_limit.rs`
+
+**Covers**
+
+- `liveness_ui::liveness_ui_of` on a real Neovim killed after each respawn: `Crashed { retrying: true }` with an automatic restart for each of core's `AUTO_RESTART_LIMIT` restarts, then the stopped state, `Crashed { retrying: false }` with no restart and no paint, showing `CRASHED_FAILED_MESSAGE`, kept when asked again, and the user's `restart_nvim` still respawning it.
+
+**Gotchas**
+
+- Requires `WOLF_NVIM_BIN`, which `common::require_nvim_bin` panics without. No display and no compositor: the test restarts the core itself where `shell.rs` would schedule a restart.
+
 #### `restore_caps.rs`
 
 **Covers**

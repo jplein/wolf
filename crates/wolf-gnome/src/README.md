@@ -204,7 +204,7 @@ Purpose: the crate root: the modules, and re-exports of the display-free seams.
 
 #### `liveness_ui.rs`
 
-Purpose: the pure rulebook for crash and stall recovery: `liveness_ui`, `overlay_message`, `restart_outcome`, `reopen_order`, `restart_button_rect`, and `terminal_restore`, a restart's [steps](../../../specs/terminal-panes.md#when-neovim-dies) as a `TerminalRestore`. `restart_button_rect` collapses on a too-small allocation, so a caller deriving a click must check the size first.
+Purpose: the pure rulebook for crash and stall recovery: `liveness_ui`, `overlay_message`, `restart_outcome`, `reopen_order`, `restart_button_rect`, and `terminal_restore`, a restart's [steps](../../../specs/terminal-panes.md#when-neovim-dies) as a `TerminalRestore`. `liveness_ui_of` applies `liveness_ui` to a core's liveness and its answer to `WolfCore::may_auto_restart`, which keeps the [restart limit](../../../notes/wolf-core-decisions.md#liveness-and-restart). `restart_button_rect` collapses on a too-small allocation, so a caller deriving a click must check the size first.
 
 #### `main.rs`
 

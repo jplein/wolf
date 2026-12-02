@@ -105,6 +105,18 @@ The captive nvim's liveness cell: a lock-free `Alive` / `NotResponding` / `Dead`
 - Each helper fires the wake only on an actual state change, so a repeated call is silent. `mark_not_responding` is a compare-exchange from `Alive` only, so a late stall signal cannot downgrade `Dead`.
 - `reset_alive` is an unconditional store and the only exit from `Dead`. The auto-clear after an answered call or batch is `clear_not_responding`, a compare-exchange from `NotResponding` only, so a late answer from a dying process can never resurrect it.
 
+#### `restart_budget.rs`
+
+The automatic-restart limit: how often core restarts a tab's crashed Neovim by itself. Each `WolfCore` holds one `RestartBudget`, which `may_auto_restart` asks and `restart_nvim` feeds, so neither front-end keeps a count.
+
+**Public API**
+
+- `AUTO_RESTART_LIMIT` restarts begun within the sliding `AUTO_RESTART_WINDOW` stop automatic ones. A restart exactly the window old is outside it.
+- `allows(now)` reads the window. `decide(liveness, now)` is `false` unless `liveness` is `Dead`, and otherwise answers `allows` at its first call and repeats that answer until the next `record(now)`, which counts a restart and drops it.
+- Every method takes the instant, so a test drives the clock.
+
+**Decisions** — What counts, why an answer is kept for the whole death and why the user's restart never asks are in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md#liveness-and-restart).
+
 #### `logging.rs`
 
 `init_tracing` installs the process-global stderr subscriber. It is idempotent and never panics: the first call wins and every later one discards `try_init`'s error, so each new project or window may call it freely.

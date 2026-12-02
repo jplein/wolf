@@ -140,7 +140,7 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 #### `TabCoreTests.swift`
 
-**Covers** — `TabCore` over the staged Neovim and `init.lua`, each core started through `TabCore.start` as the app starts a tab. Two tabs on one directory run two Neovim processes under distinct wake tokens, each resolving to itself in `WindowRegistry`. Shutting one down unregisters it and leaves the other editing. SIGKILLing one tab's Neovim restarts that tab alone: its view records the crash overlay, a reset and the restart notice, and its file reopens, while the other tab keeps its process, its unsaved edit and a view that recorded nothing.
+**Covers** — `TabCore` over the staged Neovim and `init.lua`, each core started through `TabCore.start` as the app starts a tab. Two tabs on one directory run two Neovim processes under distinct wake tokens, each resolving to itself in `WindowRegistry`. Shutting one down unregisters it and leaves the other editing. SIGKILLing one tab's Neovim restarts that tab alone: its view records the crash overlay, a reset and the restart notice, and its file reopens, while the other tab keeps its process, its unsaved edit and a view that recorded nothing. A tab whose Neovim is killed after each respawn stops at core's restart limit in its stopped overlay, takes no restart from further wakes, and is respawned by `restartNeovim()`.
 
 **Gotchas** — no wake callback is installed, so each test drives `onWake()` itself while it spins the main run loop, which runs the deferred automatic restart. A recording `TabCoreView` stands in for `WolfWindowController`, which cannot be built offscreen, so the real view's reset and terminal restore reach no test here.
 

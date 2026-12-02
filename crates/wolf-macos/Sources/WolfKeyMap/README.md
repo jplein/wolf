@@ -318,18 +318,18 @@ Purpose: Pure key translation for the macOS front end — the fields an `NSView.
 
 #### `LivenessSeam.swift`
 
-Purpose: The crash/stall recovery rulebook: what a wake does by liveness and restart count, and the tab restore after a restart. A port of wolf-gnome's [`liveness_ui.rs`](../../../wolf-gnome/src/README.md#liveness_uirs); [`TabCore`](../WolfMacOS/README.md#tabcoreswift) acts on it.
+Purpose: The crash/stall recovery rulebook: what a wake does by liveness and core's answer on an automatic restart, and the tab restore after a restart. A port of wolf-gnome's [`liveness_ui.rs`](../../../wolf-gnome/src/README.md#liveness_uirs); [`TabCore`](../WolfMacOS/README.md#tabcoreswift) acts on it.
 
 **Public API**
 
 - `NvimLiveness` — an unknown discriminant decodes to `nil`, which the caller reads as `.alive`.
-- `decision(liveness:autoRestartAttempts:)` — `overlay` (`.hidden`, `.crashed(retrying:)`, `.stalled`), `autoRestart`, `render`, `persist` and `drain`, by the table on its doc comment; `maxAutoRestartAttempts`.
+- `decision(liveness:mayAutoRestart:)` — `overlay` (`.hidden`, `.crashed(retrying:)`, `.stalled`), `autoRestart`, `render`, `persist` and `drain`, by the table on its doc comment.
 - `restoreSteps(for:launchCwd:)`, a `CapturedView`'s `RestoreStep`s (`.chdir`, `.open`), and `terminalRestore(splits:drawerOpen:live:)` ([order](../../../../specs/terminal-panes.md#when-neovim-dies)).
 
 **Decisions**
 
 - `drain` is true in every state: it is how a close or quit queued before a crash reaches the window.
-- Unlike `liveness_ui`, the seam takes the count, so the cap is tested here.
+- The seam takes core's answer, `may_auto_restart`, and keeps no count, since core keeps the restart limit for both platforms ([why](../../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 
 #### `OtherPaneSeam.swift`
 

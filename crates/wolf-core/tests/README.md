@@ -383,6 +383,7 @@ Real Neovim.
 - A scripted Neovim terminal is in neither half of the mirror ([why](../../../runtime/nvim/README.md#wolf_setup_open_fileschan)).
 - Typing queued before the handle swap never reaching the fresh nvim, while a queued resize does; no window, command line, intent or history of the dead nvim surviving; and `seq` never going back.
 - Each death mode seen and restarted on one core, a death releasing a waiting call, and a sibling core left alone.
+- `may_auto_restart` allowing exactly `AUTO_RESTART_LIMIT` automatic restarts of a Neovim killed after each respawn, after no-op restarts of the live core that count for nothing, then refusing the same death when asked again while the user's `restart_nvim` still respawns it.
 
 **Gotchas**
 
@@ -513,6 +514,14 @@ Real Neovim.
 **Covers** — the `ext_multigrid` model: window grids created on attach and `:split` and removed on `:close`, `grid_line` landing only in the active grid, `cursor.grid` following focus, and a per-grid resize leaving grid 1 alone.
 
 **Gotchas** — The per-grid resize case polls for the exact requested size. If Neovim clamps a window grid to the surrounding layout, relax it to assert that the target grid changed: the load-bearing claim is that only it changed.
+
+#### `restart_budget.rs`
+
+Headless.
+
+**Covers** — `RestartBudget` on a clock the test builds from one instant: `AUTO_RESTART_LIMIT` restarts within the window stopping automatic ones, the budget coming back once the window passes, with a restart exactly the window old outside it, a refusal holding for its death past the window until the next `record`, and an ask while not `Dead` deciding nothing.
+
+**Gotchas** — Every offset is derived from `AUTO_RESTART_LIMIT` and `AUTO_RESTART_WINDOW`, never written out, so a change to either moves the cases with it.
 
 #### `rpc_timeout.rs`
 

@@ -306,7 +306,7 @@ Purpose: The crash/stall overlay — a full-bleed opaque cover over a broken edi
 
 **Public API**
 
-- `enum NvimStatusMode` — `dead(retrying:)` / `notResponding`, mirroring the two non-`Alive` `wolf_core::Liveness` states. `retrying` picks between "restarting…" and "automatic restart failed", so the message never promises a restart the spent automatic budget will not make.
+- `enum NvimStatusMode` — `dead(retrying:)` / `notResponding`, mirroring the two non-`Alive` `wolf_core::Liveness` states. `retrying` picks between "restarting…" and "automatic restart failed", so the message never promises a restart core will not make.
 - `show(mode:)` / `hide()` — toggle visibility and set the message for the mode.
 - `onRestart` — the button action; the controller wires it to `tabCore.restartNeovim()`.
 

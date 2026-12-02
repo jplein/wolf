@@ -146,7 +146,7 @@ The markers paint boxes, not the page, so the background check judges the naviga
 
 #### `recovery.rs`
 
-Recovery smokes: a crashed Neovim restarted with its file, a stalled one raising the stall overlay, the crash overlay's Restart button, and a background tab's Neovim killed while another tab is selected, which must restart that tab alone with its file while the other tab's Neovim lives on and the window keeps both tabs.
+Recovery smokes: a crashed Neovim restarted with its file, a stalled one raising the stall overlay, the crash overlay's Restart button recovering a Neovim whose respawns keep failing once core's `AUTO_RESTART_LIMIT` has stopped the automatic attempts, and a background tab's Neovim killed while another tab is selected, which must restart that tab alone with its file while the other tab's Neovim lives on and the window keeps both tabs.
 
 #### `refusals.rs`
 

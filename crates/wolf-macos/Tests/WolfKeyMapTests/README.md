@@ -178,7 +178,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 #### `LivenessSeamTests.swift`
 
-**Covers** — `LivenessSeam.decision(liveness:autoRestartAttempts:)`'s whole table, its cap, the drain in every state, and `NvimLiveness`'s raw values against `wolf-ffi`'s `mod liveness`; `restoreSteps(for:launchCwd:)`'s re-root and its active file opening last; and `terminalRestore(splits:drawerOpen:live:)`'s order.
+**Covers** — `LivenessSeam.decision(liveness:mayAutoRestart:)`'s whole table, a refused automatic restart leaving the stopped state, the drain in every state, and `NvimLiveness`'s raw values against `wolf-ffi`'s `mod liveness`; `restoreSteps(for:launchCwd:)`'s re-root and its active file opening last; and `terminalRestore(splits:drawerOpen:live:)`'s order.
 
 **Gotchas** — the cases list the liveness states by hand, so a new `NvimLiveness` case must be added here deliberately. The overlay painting ahead of the automatic respawn is not observable headlessly, and is manual-smoke; [`TabCoreTests`](../WolfMacOSTests/README.md#tabcoretestsswift) drives the rest of `TabCore.onWake` and the respawn's reopen against a real Neovim.
 

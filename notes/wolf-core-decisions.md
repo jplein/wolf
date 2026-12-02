@@ -68,6 +68,12 @@ The pump's budget re-arms each time it elapses, and when a Neovim prompt is show
 
 A crashed core stays `Dead` until `restart_nvim`, which force-kills and reaps the dead child, respawns in the same working directory and config, and re-runs the full setup chain.
 
+Core decides whether a dead Neovim restarts automatically, and a front-end asks `may_auto_restart` and keeps no count, so both platforms obey one [limit](../crates/wolf-core/src/README.md#restart_budgetrs). It stops a Neovim that dies on what it reopens from restarting forever. The user's `restart_nvim` never asks, so it stops a loop and never a user.
+
+Every `restart_nvim` past its `Ok(false)` no-ops counts, the user's and a failed respawn included, and counts before the respawn. A failed respawn re-marks `Dead` and wakes, so counting only successes would retry a respawn that keeps failing forever.
+
+The answer is decided once per death and kept until the next restart, because a stopped tab keeps waking, from its terminal sessions and, on GNOME, each tab switch: an answer that changed as the window lapsed would restart the loop with nobody asking. Only a `Dead` reading is decided on, since GNOME asks on every wake, and a refusal pinned while alive would refuse an unrelated crash later.
+
 A restart starts the render state over. A fresh Neovim numbers its windows from 1000 and its tabpages from 1 again, so anything keyed by the dead process's handles would be read as the fresh one's: the snapshot is reset, the layout intents and the navigation history are emptied, and every `wolf --wait` ends with `1`, its buffer gone. The commands queue is kept, because front-ends drain it in every liveness state. `kill_in_place` first waits for the killed process's supervisor, which resolves only once its io loop and handler loop are gone, so no notification from it lands after the reset.
 
 The snapshot reset carries four fields. `seq` never goes back, because flush waiters key on it advancing. `open_files`, `tab_cwds` and `current_tabpage` are what a front-end captures before restarting, and a failed respawn must leave them for the next attempt; the fresh Neovim replaces each one wholesale during setup.
