@@ -631,7 +631,7 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 
 Headless; explicit `tempfile` dirs.
 
-**Covers** — `state`'s directories: `state_dir` under `WOLF_STATE_DIR`, `swap_dir_for` per canonical cwd, the `spell_dir`, `backup_dir`, `runtime_user_dir` and `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time seed, and `NvimConfig::from_env` falling back to ephemeral swap, spell and backup dirs.
+**Covers** — `state`'s directories: `state_dir` under `WOLF_STATE_DIR`, `swap_dir_for` per canonical cwd, the pinned vectors of `swap_dir_name` and `legacy_swap_dir_name`, `migrate_legacy_swap_dir` keeping both dirs when the new one exists, the `spell_dir`, `backup_dir`, `runtime_user_dir` and `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time seed, and `NvimConfig::from_env` falling back to ephemeral swap, spell and backup dirs.
 
 #### `store_connection.rs`
 
@@ -650,6 +650,7 @@ Real Neovim; `env_inherit = ["HOME"]`.
 - No swap ever prompting: a dead owner's unsaved edit recovered, an unsaved `Untitled.md` surviving a crash-restart, a live owner's swap never offered, and a cold start over a stale `Untitled.md` swap naming its buffer `Untitled 2.md` ([why](../../../runtime/nvim/README.md#decisions)).
 - Long paths past `SWAP_NAME_MAX` getting no swap, and a rename onto a short path restoring it unless a crashed session left one for that name.
 - `WolfCore::kill` leaving a `:preserve`d edit's swap file, which the next open recovers, and `WolfCore::shutdown`'s `qa!` deleting it.
+- A dead owner's swap under the legacy swap dir name, recovered through the migrated dir.
 
 **Gotchas** — SIGKILL skips `preserve_exit`, so a case runs `:preserve` and settles before killing. The stale-`Untitled.md` case's cwd sits under `$HOME` on purpose, because Neovim stores such an owner path as `~<user>/…`.
 

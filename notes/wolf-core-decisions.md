@@ -52,6 +52,16 @@ The embedded runtime — nvim, `init.lua`, the vendored plugins and parsers — 
 
 Core resolves the durable directories (`swap`, `spell`, `backup`, `runtime_user`, `parsers_user`) and hands them to `init.lua` as `WOLF_*` environment variables, so `init.lua` needs no platform knowledge. Seeding happens in `WolfCore::start`, not in `spawn`, so the crash-respawn path carries no new failure surface; a seed failure warns and startup continues.
 
+## Naming the swap directories
+
+A project's swap directory is `state_dir()/swap/<swap_dir_name(cwd)>`: `FNV-1a` 64 over the canonical cwd's bytes, as 16 hex digits. `DefaultHasher`'s algorithm is unspecified, so a toolchain change could rename every directory and orphan the swap files that recover a crash. `FNV-1a` is fixed by its published definition, needs no dependency, and its published vectors check the code independently of it. A collision is harmless: `'directory'` ends in `//`, so Neovim names each swap file by its file's full path, and two projects sharing a directory never share a swap name.
+
+Existing installs carry the legacy name, what `DefaultHasher::new()` fed by `Path::hash` gives on rustc 1.85.0 and 1.99.1. `WolfCore::start` calls `migrate_legacy_swap_dir`, which renames the `legacy_swap_dir_name` directory to the new name, before spawn creates the new one. `legacy_swap_dir_name` reimplements SipHash-1-3 with zero keys rather than calling `DefaultHasher`, so it outlives the toolchain, and [`tests/state_unit.rs`](../crates/wolf-core/tests/README.md#state_unitrs) pins vectors measured on both rustcs: never regenerate them from a later one.
+
+The stream `Path::hash` feeds the hasher is not the path's bytes and their count. It is each component's bytes, `RootDir` skipped, then the 8 little-endian bytes of a `chunk_bits` word that mixes the component lengths.
+
+The migration deletes nothing. A target that exists, or a rename that fails, leaves both directories and logs a warning at each start until one is removed by hand. The existence check comes first because `rename(2)` replaces an empty directory, which is what spawn's `create_dir_all` leaves; since `rename(2)` refuses a non-empty one, a concurrent start loses no swap file.
+
 ## Liveness and restart
 
 Core keeps a lock-free `Arc<AtomicU8>` liveness cell (`Alive` / `NotResponding` / `Dead`) alongside a clone of the redraw wake, mutated only through [`liveness`](../crates/wolf-core/src/README.md)'s transition helpers so each real change fires the wake exactly once.
