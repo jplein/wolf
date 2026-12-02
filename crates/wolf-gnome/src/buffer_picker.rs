@@ -24,9 +24,10 @@
 //! **Opening may be REFUSED, and the refusal is the point.** [`open_decision`] is
 //! consulted before any widget is touched: only a core reading
 //! [`Liveness::Alive`] is snapshotted, and every other reading — including the
-//! absent core the window's close handler leaves behind — refuses, says why through
-//! [`refusal::refuse`](crate::refusal::refuse), which logs the reason and shows it in
-//! the message toast, and issues no RPC at all.
+//! absent core the window's close handler leaves behind — refuses, logs its reason
+//! through [`refusal::refuse`](crate::refusal::refuse), and issues no RPC at all. It
+//! shows no toast: every reading it refuses is a stalled or dead Neovim, whose overlay
+//! already says why, or no core at all.
 //!
 //! **The guard cannot prevent the FIRST stall, and is not meant to.** While the
 //! core still reads `Alive` nothing has observed a wedge, so the first press is
@@ -410,8 +411,9 @@ pub struct BufferPickerHandle {
 
 impl BufferPickerHandle {
     /// Opens the picker (idempotent), snapshotting the listed buffers — unless
-    /// [`open_decision`] refuses, in which case it does nothing and says why through
-    /// [`refusal::refuse`], which logs the reason and shows it in the message toast.
+    /// [`open_decision`] refuses, in which case it does nothing but log its reason
+    /// through [`refusal::refuse`], with no toast: it refuses only a stalled or dead
+    /// Neovim, whose overlay already says why, or no core at all.
     pub fn open(&self) {
         self.inner.open();
     }

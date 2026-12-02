@@ -1615,7 +1615,8 @@ static WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 ///
 /// `wake`, if `Some`, must be a valid `extern "C" fn(u64)` that is safe to call
 /// from any thread: core fires the wake on whichever thread made the change, a
-/// tokio worker for a flush or the caller's own inside a core call.
+/// tokio worker for a flush, a terminal session's `wolf-term-<id>` reader thread for
+/// its frames, or the caller's own inside a core call.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_wake(wake: Option<WakeCallback>) {
     let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
