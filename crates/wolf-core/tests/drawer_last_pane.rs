@@ -11,7 +11,8 @@
 //! (`specs/terminal-panes.md`, "The drawer"), so a close that counts Neovim's windows sees two
 //! where the tab has one pane. Every drawer case opens the drawer with `toggle_terminal`, then
 //! makes the editor window current with `focus_win`, as a front-end's focus move does. Ex
-//! commands are typed with `ex_command`, so `init.lua` handles them as it does a user's. The drawer runs the default shell, so every case pins `SHELL=/bin/sh` first
+//! commands are typed with `ex_command`, so `init.lua` handles them as it does a user's. The
+//! drawer runs the default shell, so every case pins `SHELL=/bin/sh` first
 //! ([`common::pin_default_shell`]).
 //!
 //! ## Premises about the components

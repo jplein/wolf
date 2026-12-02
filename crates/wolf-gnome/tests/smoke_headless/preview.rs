@@ -462,8 +462,8 @@ sleep "$SETTLE"
 #
 # The `<C-w>v` CHORD, never a typed `:vsplit`: the init.lua keymap is what emits the
 # wolf_layout Split intent the front-end binds a new pane from. A typed `:vsplit`
-# reaches the same split through init.lua's routing, but the chord is the path a user takes and the one
-# every sibling split smoke drives.
+# reaches the same split through init.lua's routing, but the chord is the path a user
+# takes and the one every sibling split smoke drives.
 wtype -M ctrl -k w -m ctrl
 wtype -k v
 sleep "$SETTLE"

@@ -1320,7 +1320,8 @@ function _G.wolf_setup_layout(chan)
 			prefix, rest = prefix .. rest:sub(1, #rest - #p.nextcmd), p.nextcmd
 		end
 	end
-	-- No `bar`, so the rest of the line arrives verbatim; a refusal or failure skips what follows.
+	-- No `bar`, so the rest of the line arrives verbatim. It is skipped when the command raises or
+	-- its route returns false; a close refused on the tab's last pane returns nothing, so it runs on.
 	vim.api.nvim_create_user_command("WolfEx", function(o)
 		local ok, err = pcall(function()
 			local p = vim.api.nvim_parse_cmd(o.args, {})

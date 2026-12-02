@@ -17,8 +17,11 @@
 //! - Neovim's own quit of the last window exits Neovim, so a quit that bypasses Wolf leaves
 //!   `liveness()` `Dead` and drains no `close_tab`.
 //! - Neovim's own `:quit` beside a hidden modified buffer echoes the same E162 Wolf's refusal
-//!   does, but makes the hidden buffer current and unloads the old one. So the refusal cases
-//!   read the current buffer, not the toast alone.
+//!   does. Measured headless with no UI attached, it makes the hidden buffer current and
+//!   unloads the old one. Under core, Neovim's own refusal, on the base code and with the quit
+//!   route disabled, echoed the same E162, and the next probe then timed out with the snapshot
+//!   still showing the first buffer. So the refusal cases read the current buffer, not the
+//!   toast alone.
 //! - Neovim's own split commands and chords report no `Split` intent.
 //! - `probe_values` types a `:` line, which itself leaves Visual mode, so a probed `mode()`
 //!   reads `n` whatever the keys before it left. The Visual forms read the snapshot's cursor

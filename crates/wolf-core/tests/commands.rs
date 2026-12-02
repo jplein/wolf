@@ -316,9 +316,9 @@ fn hide_a_modified_second_file(
 }
 
 /// Typing `:q<CR>` on the SOLE (unmodified) pane reaches `do_quit` through `init.lua`'s
-/// command-line routing, and its last-pane branch notifies `close_tab`. A freshly attached core has no
-/// queued commands (no emit-on-attach), so the drained `Command::CloseTab` can only be the one
-/// `:q` produced.
+/// command-line routing, and its last-pane branch notifies `close_tab`. A freshly attached core
+/// has no queued commands (no emit-on-attach), so the drained `Command::CloseTab` can only be
+/// the one `:q` produced.
 #[test]
 fn ex_q_on_last_pane_emits_close_tab() {
     let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
