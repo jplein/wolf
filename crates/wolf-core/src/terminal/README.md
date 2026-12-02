@@ -6,7 +6,7 @@ The submodules of [`terminal.rs`](../README.md#terminalrs), which holds the publ
 
 #### `pty.rs`
 
-Purpose: every `libc` call a session makes. It opens the pty pair, spawns the program as the leader of a new session whose controlling terminal is the pty, sets the window size, signals and reaps the process group, resolves the default command, and reads the shell's working directory.
+Purpose: every `libc` call a session makes. It opens the pty pair, spawns the program as the leader of a new session whose controlling terminal is the pty, sets the window size and reads it back, signals and reaps the process group, resolves the default command, and reads the shell's working directory.
 
 **Decisions**
 
@@ -32,13 +32,13 @@ Purpose: the `<C-w>` prefix router a session's keys pass through first. It is a 
 
 #### `session.rs`
 
-Purpose: one session: the emulator state under a `parking_lot::Mutex`, the published frame, the reader thread `wolf-term-<id>`, the writer thread `wolf-term-<id>-w`, and the input paths the session API reaches through the registry.
+Purpose: one session: its emulator state under a `parking_lot::Mutex`, its published frame, its reader and writer threads, and the input paths the session API reaches through the registry.
 
 **Decisions**
 
-- The reader thread does everything but the writes. It reads and feeds the pty, handles the effects, publishes, runs the render-hold and prefix deadlines, detects the exit and hangs up. Any other thread changes state under the lock and writes a byte to a self-pipe the reader polls beside the master.
+- The reader thread does everything but the writes. Any other thread changes state under the lock and writes a byte to a self-pipe the reader polls beside the master.
 - Every pty write goes through the writer's channel, the emulator's `WRITE_PTY` replies included, so a full pty cannot stall the reader or a caller. Replies alone count against `TERMINAL_REPLY_QUEUE_MAX` until written ([why](../../../../notes/wolf-core-decisions.md#terminal-sessions)).
 - The reader's sleep is capped at `EXIT_POLL_CAP`, because a background job holding the pty open hides the shell's exit from the read side, and `try_wait` is what notices it.
-- The master copy `resize` uses is closed under the lock `resize` takes, so `TIOCSWINSZ` never meets a closed or reused descriptor.
+- Each reader tick sets the pty back to `TermState.size` when `TIOCGWINSZ` reports another ([why](../../../../specs/terminal-panes.md#sizing-a-session)). `resize` holds the lock on its master copy from setting `TermState.size` to its `TIOCSWINSZ`, so the tick, which takes that lock too, never sets an older size. The hang-up closes the copy under it, so neither meets a closed descriptor.
 - `resize` skips a request only when the grid and `TermState.size` both match it, and a drag clamps its cell to the grid, because a program's `DECCOLM` resizes the grid alone ([sizing](../../../../specs/terminal-panes.md#sizing-a-session)).
-- Frames are built on the reader thread alone, apart from the first at spawn, because `wolf_vt::Terminal::screen` consumes the dirty state the row versions come from. Each tick checks a newly reported `OSC 7` directory before any frame, so `shell_cwd` touches no path and agrees with every later frame.
+- Frames are built on the reader thread alone, apart from the first at spawn, because `wolf_vt::Terminal::screen` consumes the dirty state the row versions come from.

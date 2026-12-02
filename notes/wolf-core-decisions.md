@@ -28,7 +28,7 @@ Every dependency here was chosen partly because it is GUI-free:
 | Markdown preview | `pulldown-cmark`, `pulldown-cmark-escape` |  |
 | Math preview | `pulldown-latex` | Adds only `bumpalo` |
 | Terminal emulation | `wolf-vt` | The workspace binding over libghostty-vt, linked statically; [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) owns the pin |
-| Ptys and processes | `libc` | `openpty`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, signals, `getpwuid_r` and `proc_pidinfo`, hand-rolled in place of a pty crate |
+| Ptys and processes | `libc` | `openpty`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, `TIOCGWINSZ`, signals, `getpwuid_r` and `proc_pidinfo`, hand-rolled in place of a pty crate |
 | Random tab IDs | `libc` | `getentropy`, in place of the `uuid` crate |
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |

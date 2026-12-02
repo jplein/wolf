@@ -778,7 +778,7 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 
 **Covers**
 
-- Output reaching the frame and keys reaching the shell; a resize reaching the frame and `stty size`, a same-size resize publishing no frame, and a resize undoing a program's 132-column grid; the shell's `TERM`, `COLORTERM`, `TERM_PROGRAM`, cwd and default `SIGPIPE`.
+- Output reaching the frame and keys reaching the shell; a resize reaching the frame and `stty size`, also straight after each of many opens, a size the program writes back after a resize being set again, a same-size resize publishing no frame, and a resize undoing a program's 132-column grid; the shell's `TERM`, `COLORTERM`, `TERM_PROGRAM`, cwd and default `SIGPIPE`.
 - Ids never reused, a missing program opening nothing, the placeholder's binding and options, and `pane_status` reporting the shell name.
 - Typed `:terminal` and each shorter form opening a session, never Neovim's own terminal.
 - Row versions, a publish waking without bumping `seq`, `TERMINAL_PUBLISH_INTERVAL`, a render hold up to `TERMINAL_RENDER_HOLD_MAX`, and colours following the editor.
