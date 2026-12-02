@@ -20,7 +20,9 @@ The repo ships an `.envrc` that runs `use flake` on both Linux and macOS. Activa
 direnv allow
 ```
 
-The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families with no host font directory, so the offscreen golden render is reproducible. It also carries `curl`, which the captive Neovim runs to download a missing spell file ([why](runtime/nvim/README.md#decisions)), and `strace`, `procps` and `perl`, for investigating a stall on the worker.
+The Linux shell supplies the pinned Rust toolchain (`rust-src`, `rust-analyzer`, `clippy`, `rustfmt`), a pinned hermetic Neovim exported as `WOLF_NVIM_BIN`, a pinned ripgrep exported as `WOLF_RG_BIN`, a plain `python3`, the GTK4, libadwaita and WebKitGTK stack `wolf-gnome` needs, and a generated `FONTCONFIG_FILE` that pins the font stack to vendored families with no host font directory, so the offscreen golden render is reproducible.
+
+It also carries `curl`, which the captive Neovim runs to download a missing spell file ([why](runtime/nvim/README.md#decisions)), and `strace`, `procps` and `perl`, for investigating a stall on the worker.
 
 A nixpkgs package's version, such as WebKitGTK's, is the one at `flake.lock`'s nixpkgs revision, which `nix eval --raw --inputs-from . 'nixpkgs#legacyPackages.x86_64-linux.webkitgtk_6_0.version'` prints from the repository root on either platform. Neovim and ripgrep are nixpkgs' own; the Rust toolchain is rust-overlay's, at that input's revision.
 
