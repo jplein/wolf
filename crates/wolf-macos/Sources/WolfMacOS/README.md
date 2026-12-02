@@ -693,7 +693,7 @@ Purpose: The process-global map from a core's wake token to the `TabCore` that o
 
 **Decisions**
 
-- Unsynchronized on purpose. Every access is already on the main thread: registration at `TabCore.start`, lookup inside the dispatched-to-main wake, removal at `TabCore.shutdown` or `TabCore.kill`. Adding a lock would imply it is safe to call from the wake's own tokio thread, which it is not.
+- Unsynchronized on purpose. Every access is already on the main thread: registration at `TabCore.start`, lookup inside the dispatched-to-main wake, removal at `TabCore.shutdown` or `TabCore.kill`. Adding a lock would imply it is safe to call off the main thread, where the wake can fire, which it is not.
 
 **Gotchas**
 
