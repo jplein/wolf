@@ -13,6 +13,8 @@ Each finding carries a status:
 - **Reported**: a slice reviewer found it by reading and it was not re-checked. Confirm before acting.
 - **Suspected**: the code path is real, but the consequence depends on platform or library behaviour nobody exercised.
 
+Each finding also has a status line, the first paragraph under its heading, and the tables of S7, C11, R4, A4, A6 and the tests have a `Done` column. Each records the later task or commit that closed the finding or row, "Partly done" with what is left, or "Open". The findings themselves still describe the commit above.
+
 Line numbers are those of the commit above. A bare Swift file name is under `crates/wolf-macos/Sources/WolfMacOS/` or `WolfKeyMap/`, a bare Rust file name is in the directory of the path before it, and a bare `:123` continues the file before it.
 
 ## Verdict
@@ -133,6 +135,8 @@ Wolf's job is to open other people's Markdown, so a cloned repository is the thr
 
 ### S1. A file name can become an Ex command or a shell command
 
+Done: [review-1 task 1](retrospectives/review-1-1.md), `af6019d`.
+
 **High. Tested. Both platforms.**
 
 `fnameescape` in `crates/wolf-core/src/input.rs:729` is a hand copy of Vim's function that omits newline, backtick, `$`, `!` and a leading `+`. Four input events splice its result into an Ex string for `nvim_command`: `edit` (`:617`, `:791`), `saveas` (`:622`) and `tcd` (`:625`).
@@ -148,6 +152,8 @@ Clicking such a file in the tree, the picker or a search result is enough, and O
 **Change.** Stop building Ex strings on both sides. `nvim_cmd` with `args = { path }` and `magic = { file = false, bar = false }` opened, saved and changed directory correctly for every hostile name the reviewer tried. One Lua helper can do it and also echo a failure (C2). Delete Rust's `fnameescape`, and add a real-Neovim test over names with a space, `%`, `#`, `|`, backticks, `$`, a newline and a leading `+`.
 
 ### S2. A previewed document runs its own HTML and script, and can take over its pane
+
+Done: [review-1 task 4](retrospectives/review-1-4.md), `1276203`.
 
 **High. Verified for the code paths; the script-driven variants are suspected. Both platforms.**
 
@@ -169,6 +175,8 @@ Two documents overstate the current guarantee: `crates/wolf-macos/Sources/WolfMa
 
 ### S3. A click in the preview can launch local files and any URL scheme
 
+Done: [review-1 task 5](retrospectives/review-1-5.md), `98af569`.
+
 **High on macOS, medium on GNOME. Verified for the code path; not run.**
 
 On macOS, when core declines to preview a clicked `file:` link, the app opens the file with its default application: `NSWorkspace.shared.open(URL(fileURLWithPath: path))` at `PaneContainerView.swift:2230`. A relative link in a cloned README to a `.command` file, an app bundle or an executable is therefore one click from running it. Files that arrive by `git clone` carry no quarantine attribute, so Gatekeeper does not ask. `PreviewLinkSeam.classify` also has no check on the link's host, so `file://other-host/…` is read as a local path.
@@ -180,6 +188,8 @@ Both platforms hand every scheme other than `file` to the system launcher (`Prev
 **Change.** Remove the `NSWorkspace.open` fallback: open text in an editor pane, and otherwise reveal the file in Finder or do nothing. Allowlist `http`, `https` and `mailto` for the launcher on both platforms. Require a user gesture on GNOME. Best, move the link classifier into core so one table serves both front-ends (D1).
 
 ### S4. The browser preview serves the project to anything that can reach the port
+
+Done: [review-1 task 6](retrospectives/review-1-6.md), `c8f62b0`.
 
 **Medium to high. Verified.**
 
@@ -193,6 +203,8 @@ The server also never stops: `BrowserPreview::abort` has no caller, although its
 
 ### S5. The path-traversal guard passes everything when the root is empty
 
+Done: [review-1 task 6](retrospectives/review-1-6.md), `c8f62b0`.
+
 **Medium. Verified by reading.**
 
 [`wolf-core-decisions.md`](wolf-core-decisions.md#browser-preview-security) calls the guard a hard requirement. `build_target` can produce an empty root: an unnamed Markdown buffer gives an empty pinned path, and when the working-directory query fails or that directory no longer exists, the fallback chain ends in `pinned_abs.clone()` (`crates/wolf-core/src/browser_preview.rs:429`). `resolve_path` then joins the request onto the empty root, canonicalizes it against the process's working directory, and tests `canonical.starts_with(root)`, which is true for an empty root (`:515`).
@@ -202,6 +214,8 @@ The app's working directory is `/` when launched from Finder, so `GET /etc/passw
 **Change.** Represent "no root" as `None` and serve only the pinned buffer in that state. Make `resolve_path` refuse a root that is not absolute. Add the test.
 
 ### S6. A document, or its project, can set the editor's options
+
+Done: [review-1 task 8](retrospectives/review-1-8.md), `0bd77c7`.
 
 **Medium. Tested by the `init.lua` reviewer. Both platforms.**
 
@@ -216,20 +230,24 @@ The app's working directory is `/` when launched from Finder, so `GET /etc/passw
 
 ### S7. Smaller security items
 
-| Item | Where | Status |
-| --- | --- | --- |
-| On the packaged Linux build, shells in terminal panes inherit the wrapper's `FONTCONFIG_FILE`, `GIO_EXTRA_MODULES`, the pixbuf module path and the `WOLF_*` binary paths, so programs started there load Wolf's modules. Only `WOLF_TAB_ID` is scrubbed. | `crates/wolf-core/src/terminal/pty.rs:81`, `flake.nix:661` | Verified |
-| Terminal replies to program queries go to an unbounded queue. Output made of queries, with a foreground program that is not reading, grows it without limit. | `crates/wolf-core/src/terminal/session.rs:157` | Verified (queue), Reported (growth) |
-| Kitty graphics stay enabled although nothing paints them, so a probing program is told images work and each screen may hold the library's default image budget. | `crates/wolf-vt/src/lib.rs:581` | Reported |
-| An `OSC 7` working-directory report ignores its host, so a remote shell's path is treated as local, and the path is `stat`ed on the UI thread. | `crates/wolf-core/src/terminal/pty.rs:184`, `session.rs:430` | Reported |
-| The open-channel socket has the umask's mode between `bind` and `chmod`, and the state directory is created with the default mode, so `wolf.sqlite` is readable by anyone who can traverse the home directory on Linux. | `crates/wolf-core/src/open_channel.rs:383` | Reported |
-| `Wolf.app` is ad-hoc signed with no hardened runtime and no entitlements. That is fine for a locally built app and blocks distribution as it stands. | `build.md` | Reported |
+Partly done: the `Done` column gives each row.
+
+| Item | Where | Status | Done |
+| --- | --- | --- | --- |
+| On the packaged Linux build, shells in terminal panes inherit the wrapper's `FONTCONFIG_FILE`, `GIO_EXTRA_MODULES`, the pixbuf module path and the `WOLF_*` binary paths, so programs started there load Wolf's modules. Only `WOLF_TAB_ID` is scrubbed. | `crates/wolf-core/src/terminal/pty.rs:81`, `flake.nix:661` | Verified | [review-2 task 12](retrospectives/review-2-12.md), `ff50aef` |
+| Terminal replies to program queries go to an unbounded queue. Output made of queries, with a foreground program that is not reading, grows it without limit. | `crates/wolf-core/src/terminal/session.rs:157` | Verified (queue), Reported (growth) | [review-2 task 12](retrospectives/review-2-12.md), `ff50aef` |
+| Kitty graphics stay enabled although nothing paints them, so a probing program is told images work and each screen may hold the library's default image budget. | `crates/wolf-vt/src/lib.rs:581` | Reported | [review-2 task 12](retrospectives/review-2-12.md), `ff50aef` |
+| An `OSC 7` working-directory report ignores its host, so a remote shell's path is treated as local, and the path is `stat`ed on the UI thread. | `crates/wolf-core/src/terminal/pty.rs:184`, `session.rs:430` | Reported | [review-2 task 12](retrospectives/review-2-12.md), `ff50aef` |
+| The open-channel socket has the umask's mode between `bind` and `chmod`, and the state directory is created with the default mode, so `wolf.sqlite` is readable by anyone who can traverse the home directory on Linux. | `crates/wolf-core/src/open_channel.rs:383` | Reported | [review-2 task 12](retrospectives/review-2-12.md), `ff50aef` |
+| `Wolf.app` is ad-hoc signed with no hardened runtime and no entitlements. That is fine for a locally built app and blocks distribution as it stands. | `build.md` | Reported | Open |
 
 Three things were checked and are sound: the privileged install of the `wolf` command quotes every path correctly, a paste cannot inject the bracketed-paste end sequence, and every string the apps build into their own scripts is escaped or passed as an argument.
 
 ## Data loss and correctness
 
 ### C1. Close and Quit can discard unsaved work when Neovim is busy or waiting on the user
+
+Partly done: changes 1 to 3 by [review-1 task 2](retrospectives/review-1-2.md), `922a923`. Change 4, a modified-buffer mirror for Quit, is open.
 
 **High. Verified; found independently by four reviewers. Both platforms.**
 
@@ -252,6 +270,8 @@ The W12 prompt, for a file changed both on disk and in the buffer, implies unsav
 
 ### C2. Failures do not reach the user
 
+Done: [review-1 task 7](retrospectives/review-1-7.md), `bd3f7e9`, and `writebackup` by [review-1 task 8](retrospectives/review-1-8.md), `0bd77c7`.
+
 **Medium to high. Verified; the Neovim side tested by a reviewer.**
 
 `nvim_command` returns an Ex error to its caller and does not show it. Core's `command()` drops that reply: `let _ = nvim.request("nvim_command", …).await?;` handles only a transport failure (`crates/wolf-core/src/input.rs:771`). The comment on `SaveAs` says the error becomes a `tracing::warn!`. It is not logged at all.
@@ -266,6 +286,8 @@ Around this sit two wider patterns. Every blocking query flattens failure to a n
 
 ### C3. Launch restore follows different rules on each platform, and GNOME's loses tabs
 
+Open. Review-2 task 16 states GNOME's caps in [`application-state.md`](../specs/application-state.md#5-restoring-at-launch) §5.
+
 **Medium to high. Verified.**
 
 GNOME caps a restore at `MAX_RESTORE_TABS = 8` per window and `MAX_RESTORE_NEOVIMS = 16` overall (`crates/wolf-gnome/src/state_seam.rs:44`, `:54`). The comment says the numbers sit "far above any session a user assembles by hand", but New Tab has no cap, so nine tabs in a window is an ordinary session. The tabs past the cap are not restored, and a reviewer reports that the first commit after launch then writes the truncated session back, so the loss is permanent. The same write-back drops any tab whose Neovim failed to start.
@@ -278,6 +300,8 @@ macOS has no cap at all (`RestoreSeam.swift:130`): every saved tab starts a Neov
 
 ### C4. Crash recovery: a lost working directory on GNOME, and a restart loop on both
 
+Partly done: the restart limit by [review-2 task 4](retrospectives/review-2-4.md), `5761bb3`. GNOME still restores no working directory.
+
 **Medium. Verified.**
 
 Core respawns Neovim in its launch directory. macOS puts the tab's directory back with a `chdir` step (`LivenessSeam.swift:137`). GNOME has no such step: nothing in `crates/wolf-gnome/src` sends `Chdir`. A tab moved by a typed `:cd` reverts after any crash, and a reviewer traced the worst case, a tab that left the empty state by `:cd`, to a tab that restores empty at the next launch. `notes/feat-list.md` claims parity.
@@ -287,6 +311,8 @@ Both platforms allow one automatic restart, and both reset that budget as soon a
 **Change.** Have `WolfCore::restart_nvim` re-apply the captured working directory and reopen the captured files itself, since it owns both mirrors; that deletes `restoreSteps` and `reopen_order` from the front-ends. Count restarts per tab over a time window and stop after a few.
 
 ### C5. A content search can crash the app
+
+Done: [review-2 task 2](retrospectives/review-2-2.md), `5050c89`.
 
 **Medium. Verified by reading.**
 
@@ -298,6 +324,8 @@ So a regex search that runs to the end of a line, in a file with such line endin
 
 ### C6. Text input gaps
 
+Done: [review-2 task 14](retrospectives/review-2-14.md), `1c1b61a`. Input-method composition in an editor pane is recorded in [`wolf-macos-decisions.md`](wolf-macos-decisions.md#text-input).
+
 **Medium. Verified for the code; the delivery path is standard AppKit and GTK behaviour, not run.**
 
 - **macOS.** `PaneContainerView` conforms to `NSTextInputClient`, and `insertText` discards its text unless a terminal pane is active (`PaneContainerView.swift:3465`). Editor panes translate keys from the keyboard layout only. So the emoji picker and dictation insert nothing into the editor, and an input method cannot compose there, which rules out Chinese, Japanese and Korean. The decisions note records "only a terminal pane" with no reason, and it is not a listed limitation.
@@ -307,6 +335,8 @@ So a regex search that runs to the end of a line, in a file with such line endin
 **Change.** Send `insertText` to Neovim when no terminal is active. Map keypad Enter and the keypad navigation keys onto the existing named keys, and add `Key::Insert` in core. Either route insert-mode keys through the input method on macOS, or list the gap under "Present limitations" with its reason.
 
 ### C7. The captive Neovim's command interception is leaky
+
+Done for the interception and its first two holes: [review-2 task 10](retrospectives/review-2-10.md), `54f33bf`. A leaf's `:edit` in `wolf_rebuild_layout` runs under `wolf_path_cmd`'s `pcall`, from [review-1 task 1](retrospectives/review-1-1.md).
 
 **Medium. Tested by the `init.lua` reviewer.**
 
@@ -326,6 +356,8 @@ Three related holes sit beside it:
 
 ### C8. A terminal resize can be dropped for good
 
+Done: [review-2 task 13](retrospectives/review-2-13.md), `73e3ff6`.
+
 **Medium. Suspected: the code is verified, the diagnosis is not.**
 
 `Session::resize` returns early when the requested size equals Wolf's own record of it (`crates/wolf-core/src/terminal/session.rs:397`), not the size the kernel holds. `notes/retrospectives/close-followups-5.md` records a test in which `stty size` printed `24 80` after a resize to 100 by 30, one run in five. If a shell's own start-up resets the window size after Wolf set it, every later resend is deduplicated away and the pane's programs draw at 80 by 24 until the pane changes size again.
@@ -336,6 +368,8 @@ A front-end resizes a session straight after opening it, which is the timing of 
 
 ### C9. Start and restart have no time bound
 
+Done: [review-2 task 11](retrospectives/review-2-11.md), `2aa9560`.
+
 **Medium. Verified by reading.**
 
 `WolfCore::start` runs the spawn, the attach and thirteen setup steps under `runtime.block_on` with no timeout (`crates/wolf-core/src/api.rs:446`), on the UI thread. `init.lua` loads the user's `init_user.lua` last. Its errors are caught; a hang is not an error. An infinite loop or a start-up prompt there blocks `start` for ever, and with session restore the app can then never launch. `restart_nvim`, the recovery path, hangs the same way.
@@ -345,6 +379,8 @@ A related leak: when a setup step fails during a restart, the half-built Neovim 
 **Change.** Wrap the chain in a timeout, kill the child on elapse and return an error. Set `kill_on_drop(true)`, and kill the half-built process on the error path.
 
 ### C10. Saved state can go stale or unreadable without notice
+
+Done: the swap directory name by [review-2 task 5](retrospectives/review-2-5.md), `2aa9b8b`, and the rest by [review-2 task 11](retrospectives/review-2-11.md), `2aa9560`.
 
 **Medium to low. Verified for the writer; the rest reported.**
 
@@ -357,32 +393,36 @@ A related leak: when a setup step fails during a restart, the half-built Neovim 
 
 ### C11. Smaller correctness findings
 
-| Finding | Where | Status |
-| --- | --- | --- |
-| **GNOME overlays act on a stale list.** The picker, palette and buffer picker re-rank on `search-changed`, which GTK delays by 150 ms, and activate on Enter. Enter inside that window activates the previous list's top row; in the palette that is the most recently used command, which can be Close Tab. | `crates/wolf-gnome/src/palette.rs:636`, `picker.rs:415`, `buffer_picker.rs:469` | Verified |
-| **A close confirmation sticks.** macOS sets `closeConfirmed` before `performClose` and never clears it, so a declined close leaves every later close of that tab unchecked. GNOME confirms the tab that queued `close_tab` and then closes the selected one. | `WolfWindowController.swift:460`, `crates/wolf-gnome/src/shell.rs:1875` | Verified |
-| **File opens can be stranded.** On macOS a restored drawer that fails to start leaves `pendingDrawerRestore` set for good, so every later `wolf FILE` for that tab queues and `wolf --wait` never returns. | `PaneContainerView.swift:2704`, `:2532` | Verified |
-| **Closing a pane resets every divider on GNOME.** `normalize` re-equalizes each split in the tree; macOS keeps proportions and its note says that is what lets a resized layout survive a close. The Swift doc comment still says "re-equalize". | `crates/wolf-gnome/src/layout.rs:656`, `PaneTree.swift:436` | Verified |
-| **Smallest pane.** A divider drag stops at 10 columns by 3 rows on macOS and at one cell on GNOME, and that weight persists. | `PaneContainerView.swift:82`, `crates/wolf-gnome/src/editor_inset.rs:247` | Verified |
-| **Save As is not pinned to its buffer on GNOME.** The dialog's completion writes whatever buffer is current then, always with `saveas!`. Paste already pins its target at the press. | `crates/wolf-gnome/src/shell.rs:1433` | Reported |
-| **A dead pane can never be removed.** Both front-ends detect a closed pane only through a bound grid, so a pane whose window closed before its grid resolved stays, and the last leaf can become a zombie. | `PaneContainerView.swift:2877`, `crates/wolf-gnome/src/pane_view.rs:1965` | Suspected |
-| **A tab dragged to another window on GNOME.** No `page-attached` handler exists, while the tab registry is per window; comments in `tab_bar_slot.rs` acknowledge the drag. The reviewer traced keys swallowed and a leaked core. | `crates/wolf-gnome/src/tab_view.rs` | Suspected |
-| **"Prefer tabs: Always" on macOS** may merge every restored window into one tab group, which is then saved. | `WolfWindowController.swift:300` | Suspected |
-| **The preview covers the command line.** A web view is added above the command-line, toast and banner overlays; terminal views are placed below them. | `PaneContainerView.swift:2058` | Suspected |
-| **A failed preview render blanks the pane** and is recorded as loaded, so it stays blank until the next edit. Both platforms. | `PaneContainerView.swift:1911`, `crates/wolf-gnome/src/pane_view.rs:2445` | Reported |
-| **A preview keeps its first source path.** After Save As on a new file, the preview pane still names the old path and restores empty. | `runtime/nvim/init.lua:1971` | Tested by a reviewer |
-| **The buffer picker jumps to line 1** when Enter is pressed on the current buffer, which it lists first. | `runtime/nvim/init.lua:1714` | Tested by a reviewer |
-| **Search and the picker disagree on what a project contains.** The walk ignores `.gitignore` outside a repository and ripgrep does not; six Markdown extensions preview, two are searched. | `crates/wolf-core/src/files.rs:328`, `search.rs:230` | Reported |
-| **The GNOME command line drifts.** It is drawn as one Pango run with a cell-positioned caret, and a long command is clipped with the caret off screen. | `crates/wolf-gnome/src/pane_view.rs:3909` | Reported |
-| **`eprintln!` can abort GNOME.** `SIGPIPE` is ignored, so a write to a closed stderr panics inside a GTK callback. `frame_metrics.rs` states the rule that about 70 other sites ignore. | `crates/wolf-gnome/src/frame_metrics.rs:44` | Verified (count) |
-| **GNOME handles no termination signal,** so logout or `kill` skips the unsaved check. | `crates/wolf-gnome/src/app.rs` | Verified |
-| **A timed-out call still runs later.** The request is already in Neovim's queue, so a timed-out terminal bind, history move or layout rebuild takes effect after the caller has taken its fallback. | `crates/wolf-core/src/api.rs:1842` | Reported |
+Partly done: the `Done` column gives each row.
+
+| Finding | Where | Status | Done |
+| --- | --- | --- | --- |
+| **GNOME overlays act on a stale list.** The picker, palette and buffer picker re-rank on `search-changed`, which GTK delays by 150 ms, and activate on Enter. Enter inside that window activates the previous list's top row; in the palette that is the most recently used command, which can be Close Tab. | `crates/wolf-gnome/src/palette.rs:636`, `picker.rs:415`, `buffer_picker.rs:469` | Verified | [review-2 task 15](retrospectives/review-2-15.md), `01ea488` |
+| **A close confirmation sticks.** macOS sets `closeConfirmed` before `performClose` and never clears it, so a declined close leaves every later close of that tab unchecked. GNOME confirms the tab that queued `close_tab` and then closes the selected one. | `WolfWindowController.swift:460`, `crates/wolf-gnome/src/shell.rs:1875` | Verified | [review-2 task 15](retrospectives/review-2-15.md), `01ea488` |
+| **File opens can be stranded.** On macOS a restored drawer that fails to start leaves `pendingDrawerRestore` set for good, so every later `wolf FILE` for that tab queues and `wolf --wait` never returns. | `PaneContainerView.swift:2704`, `:2532` | Verified | [review-2 task 15](retrospectives/review-2-15.md), `01ea488` |
+| **Closing a pane resets every divider on GNOME.** `normalize` re-equalizes each split in the tree; macOS keeps proportions and its note says that is what lets a resized layout survive a close. The Swift doc comment still says "re-equalize". | `crates/wolf-gnome/src/layout.rs:656`, `PaneTree.swift:436` | Verified | Open; review-2 task 16 fixes the Swift doc comment |
+| **Smallest pane.** A divider drag stops at 10 columns by 3 rows on macOS and at one cell on GNOME, and that weight persists. | `PaneContainerView.swift:82`, `crates/wolf-gnome/src/editor_inset.rs:247` | Verified | Open |
+| **Save As is not pinned to its buffer on GNOME.** The dialog's completion writes whatever buffer is current then, always with `saveas!`. Paste already pins its target at the press. | `crates/wolf-gnome/src/shell.rs:1433` | Reported | [review-2 task 15](retrospectives/review-2-15.md), `01ea488` |
+| **A dead pane can never be removed.** Both front-ends detect a closed pane only through a bound grid, so a pane whose window closed before its grid resolved stays, and the last leaf can become a zombie. | `PaneContainerView.swift:2877`, `crates/wolf-gnome/src/pane_view.rs:1965` | Suspected | Open |
+| **A tab dragged to another window on GNOME.** No `page-attached` handler exists, while the tab registry is per window; comments in `tab_bar_slot.rs` acknowledge the drag. The reviewer traced keys swallowed and a leaked core. | `crates/wolf-gnome/src/tab_view.rs` | Suspected | `995959d` ([regina-land-gnome-tabs-preview](retrospectives/regina-land-gnome-tabs-preview.md)) |
+| **"Prefer tabs: Always" on macOS** may merge every restored window into one tab group, which is then saved. | `WolfWindowController.swift:300` | Suspected | Open |
+| **The preview covers the command line.** A web view is added above the command-line, toast and banner overlays; terminal views are placed below them. | `PaneContainerView.swift:2058` | Suspected | Open |
+| **A failed preview render blanks the pane** and is recorded as loaded, so it stays blank until the next edit. Both platforms. | `PaneContainerView.swift:1911`, `crates/wolf-gnome/src/pane_view.rs:2445` | Reported | Open |
+| **A preview keeps its first source path.** After Save As on a new file, the preview pane still names the old path and restores empty. | `runtime/nvim/init.lua:1971` | Tested by a reviewer | Open |
+| **The buffer picker jumps to line 1** when Enter is pressed on the current buffer, which it lists first. | `runtime/nvim/init.lua:1714` | Tested by a reviewer | Open |
+| **Search and the picker disagree on what a project contains.** The walk ignores `.gitignore` outside a repository and ripgrep does not; six Markdown extensions preview, two are searched. | `crates/wolf-core/src/files.rs:328`, `search.rs:230` | Reported | Open |
+| **The GNOME command line drifts.** It is drawn as one Pango run with a cell-positioned caret, and a long command is clipped with the caret off screen. | `crates/wolf-gnome/src/pane_view.rs:3909` | Reported | Open |
+| **`eprintln!` can abort GNOME.** `SIGPIPE` is ignored, so a write to a closed stderr panics inside a GTK callback. `frame_metrics.rs` states the rule that about 70 other sites ignore. | `crates/wolf-gnome/src/frame_metrics.rs:44` | Verified (count) | Open |
+| **GNOME handles no termination signal,** so logout or `kill` skips the unsaved check. | `crates/wolf-gnome/src/app.rs` | Verified | Open |
+| **A timed-out call still runs later.** The request is already in Neovim's queue, so a timed-out terminal bind, history move or layout rebuild takes effect after the caller has taken its fallback. | `crates/wolf-core/src/api.rs:1842` | Reported | Open |
 
 ## Races
 
 No reviewer found a data race, a lock-order cycle, or a guard held across an `.await`, and the documented locking rules match the code everywhere they were traced. The races that exist are logical: two things that should happen in one order can happen in the other.
 
 ### R1. A paint can read half of a redraw
+
+Open.
 
 **Medium. Verified for the mechanism; visible tearing is suspected.**
 
@@ -394,6 +434,8 @@ Core wakes only on `flush`, but other things paint: a terminal publish every 8 m
 
 ### R2. The snapshot's writer spins, and every keystroke takes the write lock
 
+Open.
+
 **Medium. Verified.**
 
 `write_async` is a loop of `try_write` and `yield_now` (`crates/wolf-core/src/render.rs:1416`). It never registers as a waiting writer, so while any reader holds the snapshot a tokio worker runs at full load, and a writer can wait out a whole paint pass. GNOME holds a read guard for each pane's entire paint (`crates/wolf-gnome/src/pane_view.rs:3214`).
@@ -403,6 +445,8 @@ Core wakes only on `flush`, but other things paint: a terminal publish every 8 m
 **Change.** Check for a toast under a read lock, or an atomic flag, before taking the write lock. Replace the bare retry with a bounded parked attempt. A1 shortens the read side to a pointer swap.
 
 ### R3. A click's focus is undone by the next unrelated wake
+
+Open.
 
 **Medium to low. Verified for the logic on both platforms; frequency not measured.**
 
@@ -414,22 +458,26 @@ Keys typed in that window go to the wrong pane when one side is a terminal. Each
 
 ### R4. Smaller races
 
-| Race | Where | Status |
-| --- | --- | --- |
-| **A cancelled search can leave ripgrep running.** `cancel` kills only a child already published; the worker checks the flag only after ripgrep emits a line. A session dropped during spawn, with a query that matches nothing, runs to completion on every core. | `crates/wolf-core/src/search.rs:191`, `:286` | Verified |
-| **A blocking query overtakes queued input.** Input reaches Neovim at least 8 ms late; a blocking query is written at once. Copy can yank before the last selection key lands, and `open_preview` after a queued focus move acts on the previous window. `wait_on` and `bind_terminal` were already moved onto the queue for this reason. | `crates/wolf-core/src/api.rs`, 25 `block_on_rpc` sites | Reported |
-| **A session that exits before its placeholder binds leaves a dead pane,** in which even `<C-w>c` does nothing. The queued bind neither rechecks liveness nor reads its result. | `crates/wolf-core/src/terminal.rs:662`, `input.rs:866` | Reported |
-| **A colour change during a terminal spawn is lost** for the new session, and the equality guard stops a later identical push from repairing it. | `crates/wolf-core/src/terminal.rs:324` | Reported |
-| **Close-on-exec is set after `openpty` and `pipe`,** so another thread's fork in between inherits the pair. Linux has atomic forms. | `crates/wolf-core/src/terminal/pty.rs:78`, `:327` | Verified |
-| **The pump's probe ignores `blocking`.** Any reply to `nvim_get_mode` is read as "waiting on a key", so a call that pumps the event loop without waiting releases a key past held state events. | `crates/wolf-core/src/pump.rs:306` | Verified (code), Suspected (effect) |
-| **The recency stores document one transaction and run three statements,** so two connections can stamp the same sequence number. | `crates/wolf-core/src/recent_dirs.rs:84`, `command_mru.rs:87` | Verified |
-| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer |
+Partly done: the `Done` column gives each row.
+
+| Race | Where | Status | Done |
+| --- | --- | --- | --- |
+| **A cancelled search can leave ripgrep running.** `cancel` kills only a child already published; the worker checks the flag only after ripgrep emits a line. A session dropped during spawn, with a query that matches nothing, runs to completion on every core. | `crates/wolf-core/src/search.rs:191`, `:286` | Verified | Open; review-2 task 16 documents it |
+| **A blocking query overtakes queued input.** Input reaches Neovim at least 8 ms late; a blocking query is written at once. Copy can yank before the last selection key lands, and `open_preview` after a queued focus move acts on the previous window. `wait_on` and `bind_terminal` were already moved onto the queue for this reason. | `crates/wolf-core/src/api.rs`, 25 `block_on_rpc` sites | Reported | [review-1 task 3](retrospectives/review-1-3.md), `ea837f8` |
+| **A session that exits before its placeholder binds leaves a dead pane,** in which even `<C-w>c` does nothing. The queued bind neither rechecks liveness nor reads its result. | `crates/wolf-core/src/terminal.rs:662`, `input.rs:866` | Reported | Open |
+| **A colour change during a terminal spawn is lost** for the new session, and the equality guard stops a later identical push from repairing it. | `crates/wolf-core/src/terminal.rs:324` | Reported | Open |
+| **Close-on-exec is set after `openpty` and `pipe`,** so another thread's fork in between inherits the pair. Linux has atomic forms. | `crates/wolf-core/src/terminal/pty.rs:78`, `:327` | Verified | Open |
+| **The pump's probe ignores `blocking`.** Any reply to `nvim_get_mode` is read as "waiting on a key", so a call that pumps the event loop without waiting releases a key past held state events. | `crates/wolf-core/src/pump.rs:306` | Verified (code), Suspected (effect) | [review-1 task 3](retrospectives/review-1-3.md), `ea837f8` |
+| **The recency stores document one transaction and run three statements,** so two connections can stamp the same sequence number. | `crates/wolf-core/src/recent_dirs.rs:84`, `command_mru.rs:87` | Verified | Open |
+| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer | Open |
 
 ## Scale: windows, tabs and panes
 
 Every tab owns a Neovim, a core and a runtime. That choice is documented and sound, but several costs around it were sized for one tab. They fall into three groups: what a tab costs while idle, what a wake costs, and what runs serially on the UI thread once per tab.
 
 ### P1. What one tab costs
+
+Partly done: the three small steps by [review-2 task 1](retrospectives/review-2-1.md), `26129dd`. The process-wide services (A3) are open.
 
 **Medium to high. Verified for the counts; the descriptor limit is suspected.**
 
@@ -450,6 +498,8 @@ Nothing raises the descriptor limit: there is no `setrlimit` anywhere. A reviewe
 
 ### P2. On macOS every wake repaints every cell, through the bridge, one cell at a time
 
+Open.
+
 **High. Verified for the calls; timings are the project's own measurement and a reviewer's extrapolation.**
 
 - **Scalars are read by packing whole grids.** The bridge has no accessor for a grid's size, the default colours, the cursor's grid or the viewport, so Swift calls `read_frame_for_grid`, which resolves and copies every cell (`crates/wolf-ffi/src/lib.rs:6356`). Per wake that is grid 1, the largest, about four times, and each pane's grid two or three times (`PaneContainerView.swift:1372`, `:1384`, `:1661`, `:2732`, `:2960`, `:3291`).
@@ -463,6 +513,8 @@ The project's own note measures 22 ms for one grid of a 46 ms draw. A reviewer e
 
 ### P3. Wakes are too many, and each one does everything
 
+Open.
+
 **Medium to high. Verified for the mechanisms; the per-keystroke counts are a reviewer's.**
 
 - **macOS does not coalesce.** Each wake is its own `DispatchQueue.main.async` block running the full pass (`WakeBridge.swift:17`). GNOME's one-slot channel collapses a burst (`crates/wolf-gnome/src/tab_view.rs:102`). When the main thread is busy, macOS replays identical passes against the same snapshot.
@@ -475,6 +527,8 @@ The project's own note measures 22 ms for one grid of a 46 ms draw. A reviewer e
 
 ### P4. A terminal publish rebuilds the whole grid, twice
 
+Open.
+
 **Medium. Verified.**
 
 `screen()` walks every row and cell on each publish, allocating a 32-byte buffer per cell (`crates/wolf-vt/src/lib.rs:1092`, `:1244`), and `build_frame` then clones every cell again (`crates/wolf-core/src/terminal/session.rs:617`). Row dirtiness is read only to stamp versions, never to skip work, and any byte from the pty marks the session dirty. A reviewer counts seven library calls per cell and estimates 1 to 3 ms per frame for a 200 by 50 pane, all under the session lock that key input waits on.
@@ -484,6 +538,8 @@ libghostty-vt offers a dirty-row iterator that Wolf does not use. Scrollback is 
 **Change.** Read only dirty rows, share clean rows between frames, drop the intermediate copy, and skip the publish when nothing changed. Set scrollback from a named constant and record the memory bound it implies.
 
 ### P5. Everything per tab is serial on the UI thread
+
+Open.
 
 **Medium. Verified.**
 
@@ -500,6 +556,8 @@ Each blocking call is bounded by the 5 s timeout, so the worst case multiplies: 
 
 ### P6. Content search has no ceiling at any layer
 
+Done: [review-2 task 2](retrospectives/review-2-2.md), `5050c89`, and [review-2 task 3](retrospectives/review-2-3.md), `045e840`. Neither panel shows `truncated`, a limitation recorded in [`wolf-core-decisions.md`](wolf-core-decisions.md#present-limitations).
+
 **Medium to high. Verified on macOS; reported for core and GNOME.**
 
 Core passes ripgrep no match or file-size limit and appends every match, keeping the whole matched line. Each batch of 128 matches bumps the version.
@@ -512,6 +570,8 @@ Regex is on by default, so `.` with all files on is enough to hang the window.
 
 ### P7. The file listing is walked, held and re-derived more than once
 
+Open.
+
 **Medium. Reported, with the rescan rule verified.**
 
 - **A truncated listing re-walks for ever.** `needs_rescan` reads "absent from the listing" as "new file" and never consults `truncated` (`crates/wolf-core/src/files.rs:478`). When a walk stopped at the 50,000-entry cap or the time budget, every create or modify of an unlisted file triggers a full walk that produces the same truncated list. A home-directory root on macOS sees constant such writes.
@@ -523,6 +583,8 @@ Regex is on by default, so `.` with all files on is enough to hang the window.
 **Change.** Rescan a truncated session only on a forced event. Flush on a timer, not a fixed count. Build the tree index on the worker and publish it with the version. Use the bounded ranker. Resolve icons per visible row and cache by type.
 
 ### P8. The Markdown preview
+
+Open.
 
 **Medium. Verified for the cadence and the loop; the rest reported.**
 
@@ -537,6 +599,8 @@ Regex is on by default, so `.` with all files on is enough to hang the window.
 
 ### P9. Per-wake work that grows with tabs or buffers
 
+Open.
+
 | Cost | Grows with | Where | Status |
 | --- | --- | --- | --- |
 | macOS rewrites the title and proxy icon of every tab in the group on every wake of any tab. | Tabs in the group | `WolfWindowController.swift:371`, `AppDelegate.swift:1068` | Verified |
@@ -549,6 +613,8 @@ Regex is on by default, so `.` with all files on is enough to hang the window.
 
 ### A1. Publish editor frames, as terminal frames are published
 
+Open.
+
 **The one structural change that pays for itself several times. Design recommendation.**
 
 A terminal session builds an immutable frame, swaps it in behind an `Arc`, stamps a version per row, and wakes. A reader takes the frame in constant time, holds no lock while painting, and repaints only the rows whose version moved.
@@ -558,6 +624,8 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 **Change.** Buffer redraw events until `flush`, then publish each touched grid as an immutable frame with a version per row and a stamp per grid. Expose it over the bridge the way `FfiTerminalFrame` is exposed, with flat arrays in place of one object per cell. Both front-ends then invalidate by row, the read lock becomes a pointer swap, and a front-end can tell a terminal publish from an editor flush.
 
 ### A2. The front-ends know things only core should know
+
+Open.
 
 **Medium. Verified for the cases checked.**
 
@@ -579,6 +647,8 @@ Each row is a rule with a precedent for hoisting next door: `file_open::choose_p
 
 ### A3. Process-wide things are owned per tab
 
+Open.
+
 **Medium. Verified.**
 
 The recency stores are documented as global, the filesystem is process-wide, and a project's file listing is the same for every tab on it. Each is nonetheless created inside `WolfCore::start`, so each exists once per tab (P1). The process already has the right pattern in two places: `AppStateStore` and the open-channel listener are process-level, with reasons recorded.
@@ -587,19 +657,23 @@ The recency stores are documented as global, the filesystem is process-wide, and
 
 ### A4. The largest units
 
+Partly done: the `Done` column gives each row.
+
 Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines, and the longest is a 290-line GTK `build`. The weight is in a few files and types that have collected unrelated state.
 
-| Unit | Size | What it holds | Split along |
-| --- | --- | --- | --- |
-| `crates/wolf-gnome/src/pane_view.rs` | 5,409 non-test lines; `PaneInner` has 36 fields | Twelve responsibilities, from the wake order to file placement. Pane kind is encoded as optional fields, re-branched in every handler. | Message surfaces; the `Paned` tree and divider guards; the preview; pointer; terminal glue; and a pure pane model (A5). |
-| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. |
-| `crates/wolf-ffi/src/lib.rs` | 6,653 lines in one file | About 650 lines of logic among 5,000 of adapters. Each call is described three times: in the bridge module, on the method, and in the README. | Keep the single bridge module so generated output stays byte-identical; move the glue into submodules. `BUILD.bazel` names `src/lib.rs` and needs a glob. |
-| `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. |
-| `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. |
-| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. |
-| `runtime/nvim/init.lua` | 2,352 lines, about 60 globals | Internal state is global; some globals exist only after their setup step ran. | A `lua/wolf/` tree along the existing seams, which the bundle already supports for the colorschemes. |
+| Unit | Size | What it holds | Split along | Done |
+| --- | --- | --- | --- | --- |
+| `crates/wolf-gnome/src/pane_view.rs` | 5,409 non-test lines; `PaneInner` has 36 fields | Twelve responsibilities, from the wake order to file placement. Pane kind is encoded as optional fields, re-branched in every handler. | Message surfaces; the `Paned` tree and divider guards; the preview; pointer; terminal glue; and a pure pane model (A5). | Partly: six `pane_view_*` child modules, `2c73bd9` ([cleanup-10](retrospectives/cleanup-10.md)) |
+| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. | Partly: nine extensions, `a1d6260` ([cleanup-9](retrospectives/cleanup-9.md)) |
+| `crates/wolf-ffi/src/lib.rs` | 6,653 lines in one file | About 650 lines of logic among 5,000 of adapters. Each call is described three times: in the bridge module, on the method, and in the README. | Keep the single bridge module so generated output stays byte-identical; move the glue into submodules. `BUILD.bazel` names `src/lib.rs` and needs a glob. | Open |
+| `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. | Open |
+| `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. | Open |
+| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. | Open |
+| `runtime/nvim/init.lua` | 2,352 lines, about 60 globals | Internal state is global; some globals exist only after their setup step ran. | A `lua/wolf/` tree along the existing seams, which the bundle already supports for the colorschemes. | Open |
 
 ### A5. The pane model is written on both platforms and tested in none of its glue
+
+Open.
 
 **Medium. Reported by three reviewers independently.**
 
@@ -611,16 +685,22 @@ That untested band is where R3, the zombie panes and the stranded file opens of 
 
 ### A6. The bridge's contract has four gaps
 
-| Gap | Detail | Status |
-| --- | --- | --- |
-| **A panic aborts every tab.** | The release profile is `panic = "unwind"`, the shims are `extern "C"`, and no crate uses `catch_unwind`. A panic in any of 98 bridged methods is `SIGABRT` for every window. No reachable panic was found except C5. Funnel the methods through one helper that catches, logs, marks the core dead and returns the neutral value. | Verified |
-| **Nothing checks the committed bindings.** | Swift compiles against the committed header, and C linkage carries no types. A signature changed in `lib.rs` without regenerating still compiles and links, then corrupts arguments. Generate into a temporary directory in a test and compare. | Verified |
-| **Application state crosses through a process-global builder.** | About 860 lines, 16 free functions and five discriminant tables feed a scratch tree post-order, and three pure queries read it. It is safe only because every caller re-feeds first. A serialized value would cross as one string. | Reported |
-| **Discriminants are kept by hand in four places.** | Only `command_kind` is checked mechanically. Swift's decoders fail open: an unknown close answer decodes to "no answer", which closes unchecked. `AppMenu.Tag` is an unchecked fifth copy for menu items. | Reported |
+Partly done: the `Done` column gives each row, and the paragraph below the table gives the wake.
+
+| Gap | Detail | Status | Done |
+| --- | --- | --- | --- |
+| **A panic aborts every tab.** | The release profile is `panic = "unwind"`, the shims are `extern "C"`, and no crate uses `catch_unwind`. A panic in any of 98 bridged methods is `SIGABRT` for every window. No reachable panic was found except C5. Funnel the methods through one helper that catches, logs, marks the core dead and returns the neutral value. | Verified | Open |
+| **Nothing checks the committed bindings.** | Swift compiles against the committed header, and C linkage carries no types. A signature changed in `lib.rs` without regenerating still compiles and links, then corrupts arguments. Generate into a temporary directory in a test and compare. | Verified | [review-2 task 6](retrospectives/review-2-6.md), `7b9be3d` |
+| **Application state crosses through a process-global builder.** | About 860 lines, 16 free functions and five discriminant tables feed a scratch tree post-order, and three pure queries read it. It is safe only because every caller re-feeds first. A serialized value would cross as one string. | Reported | Open |
+| **Discriminants are kept by hand in four places.** | Only `command_kind` is checked mechanically. Swift's decoders fail open: an unknown close answer decodes to "no answer", which closes unchecked. `AppMenu.Tag` is an unchecked fifth copy for menu items. | Reported | Open |
 
 The decisions note also says the wake fires on a tokio worker. It can fire synchronously on the main thread inside a bridged call, which is safe only because the Swift thunk always defers. That invariant should be written down.
 
+Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](wolf-ffi-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift).
+
 ### A7. One contract in two languages, checked by neither
+
+Open.
 
 **Low to medium. Reported; the arity check is the reviewer's.**
 
@@ -632,6 +712,8 @@ The per-window state arrives as three notifications with three delivery discipli
 
 ### A8. A multi-tabpage model nothing uses
 
+Open.
+
 **Low. Verified by search.**
 
 Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` still carry `create_tabpage`, `set_current_tabpage`, `close_tabpage`, `cwd_for_tabpage`, two input events, per-tabpage payloads on hot emit paths, and a paragraph of scoping rules in the architecture spec. No front-end calls any of it.
@@ -641,6 +723,8 @@ Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` stil
 ## Duplication
 
 ### D1. Two thirds of the macOS seam logic has a Rust twin
+
+Open.
 
 **Medium, structural. Reported in detail; the cases cited were verified.**
 
@@ -668,6 +752,8 @@ Keep native what is native: key tables and input methods, glyph attributes, wind
 
 ### D2. One list view, written three times on each platform
 
+Open.
+
 **Medium. Reported, with diffs.**
 
 On macOS the file picker, the command palette and the buffer picker share their layout constants, search bar, key handling and selection code verbatim; two of them differ in 128 lines, mostly comments. On GNOME the three overlays repeat about 200 lines each, and their bugs exist in triplicate: the stale Enter of C11, and a selection that scrolls out of view.
@@ -675,6 +761,8 @@ On macOS the file picker, the command palette and the buffer picker share their 
 **Change.** One list component per platform, taking a row source and an activation closure.
 
 ### D3. Smaller duplication
+
+Partly done: the real-Neovim test-target row by the `wolf_nvim_test` macro, `9cfc875` ([cleanup-5](retrospectives/cleanup-5.md)).
 
 | What                                                   | Copies                                                                                                            | Where                                                                        |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -693,41 +781,41 @@ On macOS the file picker, the command palette and the buffer picker share their 
 
 The suites are large, about 164,000 lines in test directories and 36,000 inline, and their foundations are good: a real pinned Neovim, real ptys, a real compositor, state isolation funnelled through one place, and every download pinned by hash. A reviewer checked mechanically that no test file is unwired. The gaps are at the edges.
 
-| # | Finding | Detail | Status |
-| --- | --- | --- | --- |
-| T1 | **The two platforms build with Rust toolchains far apart.** | Bazel pins 1.85.0 (`MODULE.bazel:47`). The flake takes `stable.latest` (`flake.nix:35`), 1.99 by the retrospectives. No `rust-version` is declared, so Linux clippy can demand an API macOS cannot compile, and the `notify-types` hold exists only as a lockfile line. Pin one version on both sides. | Verified |
-| T2 | **Nothing tests more than two cores or three tabs.** | The scale model has no automated signal for thread, descriptor or process growth. Add one test that starts about 16 cores, drives each, shuts them down in mixed order and checks the counts return to baseline. | Reported |
-| T3 | **The security guards are thinly tested.** | No hostile file name is ever opened (S1). The preview server has no test for an empty root, a symlink leaving the root, or a foreign `Host` (S4, S5). | Reported |
-| T4 | **Flaky tests have no owner.** | Four retrospectives ask for a ledger; `notes/known-flakes.md` does not exist. One of the flakes is probably C8. | Verified |
-| T5 | **Test plumbing is copied, not shared.** | No Bazel macro, so a shared attribute means editing 124 stanzas. Swift test sources are literal lists where the same file globs its library. The `wolf-ffi` suite re-implements its harness in every file. | Reported |
-| T6 | **Waits are sized by time.** | Fixed settles of 100 to 300 ms, about 660 fixed sleeps in the compositor smokes, and no cap on test threads, so a machine with N cores can run N squared Neovims. `wait_for_flush` reads its baseline after the input was sent. | Reported |
-| T7 | **The gate has holes.** | No `--locked`, and `.bazelrc` sets `lockfile_mode=update`, so a gate can pass on a lockfile it rewrote. The release bundle and the Nix package are never built by a gate. macOS lint skips the test code. `wolf-ffi` tests that find no Neovim pass silently. | Verified in part |
-| T8 | **Pins are synchronized by hand.** | libghostty-vt, Neovim, ripgrep, Zig and the grammar revisions are named separately for Nix and Bazel with no parity check. One `pins.json` read by both would remove about 1,400 lines of scanners. | Reported |
-| T9 | **"Last verified at commit" is not verified.** | The checker tests only that the value is 40 hex digits. [`wolf-gnome-decisions.md`](wolf-gnome-decisions.md) is 176 commits behind its crate, [`wolf-core-decisions.md`](wolf-core-decisions.md) 99, and 30 of 72 notes still carry the commit that created the scheme. The files a reader is told to trust first are the stalest. Check ancestry and report the distance, or move the stamp to each section. | Verified |
-| T10 | **Prose is growing where the limits do not apply.** | Plain comments, which the linter caps at two lines, are 2 to 5% of lines. Doc comments, which are exempt, are 27 to 29%. Each test file is described in its header and again in a 48 to 75 KB README. Of the last 400 commits, 132 are documentation and 110 are retrospectives, against 141 of code. | Verified in part |
+| # | Finding | Detail | Status | Done |
+| --- | --- | --- | --- | --- |
+| T1 | **The two platforms build with Rust toolchains far apart.** | Bazel pins 1.85.0 (`MODULE.bazel:47`). The flake takes `stable.latest` (`flake.nix:35`), 1.99 by the retrospectives. No `rust-version` is declared, so Linux clippy can demand an API macOS cannot compile, and the `notify-types` hold exists only as a lockfile line. Pin one version on both sides. | Verified | [review-2 task 8](retrospectives/review-2-8.md), `d73a307` |
+| T2 | **Nothing tests more than two cores or three tabs.** | The scale model has no automated signal for thread, descriptor or process growth. Add one test that starts about 16 cores, drives each, shuts them down in mixed order and checks the counts return to baseline. | Reported | [review-2 task 7](retrospectives/review-2-7.md), `66133c3` |
+| T3 | **The security guards are thinly tested.** | No hostile file name is ever opened (S1). The preview server has no test for an empty root, a symlink leaving the root, or a foreign `Host` (S4, S5). | Reported | Partly: hostile names by [review-1 task 1](retrospectives/review-1-1.md), the empty root and a foreign `Host` by [review-1 task 6](retrospectives/review-1-6.md). A symlink leaving the root has no test |
+| T4 | **Flaky tests have no owner.** | Four retrospectives ask for a ledger; `notes/known-flakes.md` does not exist. One of the flakes is probably C8. | Verified | `38af929` ([cleanup-1](retrospectives/cleanup-1.md)) |
+| T5 | **Test plumbing is copied, not shared.** | No Bazel macro, so a shared attribute means editing 124 stanzas. Swift test sources are literal lists where the same file globs its library. The `wolf-ffi` suite re-implements its harness in every file. | Reported | Partly: the macro, `9cfc875`. The Swift `srcs` lists and the `wolf-ffi` harness are open |
+| T6 | **Waits are sized by time.** | Fixed settles of 100 to 300 ms, about 660 fixed sleeps in the compositor smokes, and no cap on test threads, so a machine with N cores can run N squared Neovims. `wait_for_flush` reads its baseline after the input was sent. | Reported | Open |
+| T7 | **The gate has holes.** | No `--locked`, and `.bazelrc` sets `lockfile_mode=update`, so a gate can pass on a lockfile it rewrote. The release bundle and the Nix package are never built by a gate. macOS lint skips the test code. `wolf-ffi` tests that find no Neovim pass silently. | Verified in part | Partly: [review-2 task 6](retrospectives/review-2-6.md), `7b9be3d`. No gate builds the release bundle or the Nix package |
+| T8 | **Pins are synchronized by hand.** | libghostty-vt, Neovim, ripgrep, Zig and the grammar revisions are named separately for Nix and Bazel with no parity check. One `pins.json` read by both would remove about 1,400 lines of scanners. | Reported | Open |
+| T9 | **"Last verified at commit" is not verified.** | The checker tests only that the value is 40 hex digits. [`wolf-gnome-decisions.md`](wolf-gnome-decisions.md) is 176 commits behind its crate, [`wolf-core-decisions.md`](wolf-core-decisions.md) 99, and 30 of 72 notes still carry the commit that created the scheme. The files a reader is told to trust first are the stalest. Check ancestry and report the distance, or move the stamp to each section. | Verified | Open |
+| T10 | **Prose is growing where the limits do not apply.** | Plain comments, which the linter caps at two lines, are 2 to 5% of lines. Doc comments, which are exempt, are 27 to 29%. Each test file is described in its header and again in a 48 to 75 KB README. Of the last 400 commits, 132 are documentation and 110 are retrospectives, against 141 of code. | Verified in part | Open |
 
 ## Documentation that disagrees with the code
 
-The repository's rule is that such a disagreement is a defect in one of the two. These were found in passing; the code is right unless the row says otherwise.
+The repository's rule is that such a disagreement is a defect in one of the two. These were found in passing; the code is right unless the row says otherwise. The `Settled` column records each row's outcome.
 
-| Document                                                   | Says                                                                        | Code                                                                                                                          |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| [`architecture.md`](../specs/architecture.md), decision 10 | No user-config source path is added                                         | `init.lua` loads `init_user.lua` last                                                                                         |
-| [`architecture.md`](../specs/architecture.md)              | The snapshot is a complete, paint-ready frame                               | Not between redraw batches (R1)                                                                                               |
-| [`application-state.md`](../specs/application-state.md) §5 | Launch recreates every window                                               | GNOME caps it (C3)                                                                                                            |
-| [`wolf-core-decisions.md`](wolf-core-decisions.md)         | The browser preview is blank after a restart until the command is run again | Re-running reuses the server and its stale handle, so it never recovers. The code is wrong; give the server the shared handle |
-| [`wolf-core-decisions.md`](wolf-core-decisions.md)         | Cancelling a search kills ripgrep                                           | Not before the child is published (R4)                                                                                        |
-| [`wolf-ffi-decisions.md`](wolf-ffi-decisions.md)           | The wake fires on a tokio worker                                            | Also on the main thread inside a bridged call                                                                                 |
-| [`wolf-gnome-decisions.md`](wolf-gnome-decisions.md)       | Three one-shot timers exist                                                 | Four                                                                                                                          |
-| `crates/wolf-gnome/src/README.md`                          | Tabs never move to another window                                           | Comments in `tab_bar_slot.rs` describe a tab dragged in                                                                       |
-| `crates/wolf-macos/Sources/WolfKeyMap/README.md`           | The scrollbar thumb follows the same rules as GNOME's                       | Different insets                                                                                                              |
-| `notes/feat-list.md`                                       | macOS restores no more than GNOME after a crash                             | macOS restores the directory (C4)                                                                                             |
-| `crates/wolf-core/src/input.rs`                            | `fnameescape` mirrors Vim's; a failed `saveas` is logged                    | Neither (S1, C2)                                                                                                              |
-| `crates/wolf-core/src/browser_preview.rs`                  | `abort` is the path `shutdown` uses                                         | `abort` has no caller                                                                                                         |
-| `crates/wolf-core/src/recent_dirs.rs`, `command_mru.rs`    | One transaction                                                             | Three statements. The code is wrong                                                                                           |
-| `crates/wolf-core/src/nvim.rs`, `redraw.rs`                | `wolf_current_file` has two arguments; `wolf_preview` sends triples         | Four, and four-tuples                                                                                                         |
-| `PaneTree.swift`                                           | A remove re-equalizes                                                       | It renormalizes proportionally                                                                                                |
-| `runtime/nvim/README.md`                                   | User settings override every Wolf default                                   | The setup steps install their mappings afterwards                                                                             |
+| Document | Says | Code | Settled |
+| --- | --- | --- | --- |
+| [`architecture.md`](../specs/architecture.md), decision 10 | No user-config source path is added | `init.lua` loads `init_user.lua` last | Fixed in review-2 task 16 |
+| [`architecture.md`](../specs/architecture.md) | The snapshot is a complete, paint-ready frame | Not between redraw batches (R1) | Fixed in review-2 task 16; R1 stays open |
+| [`application-state.md`](../specs/application-state.md) §5 | Launch recreates every window | GNOME caps it (C3) | Fixed in review-2 task 16; C3 stays open |
+| [`wolf-core-decisions.md`](wolf-core-decisions.md) | The browser preview is blank after a restart until the command is run again | Re-running reuses the server and its stale handle, so it never recovers. The code is wrong; give the server the shared handle | No longer holds: `5194d48` (review-1 task 6) records the spawn-time handle as a present limitation. The server is not given the shared handle |
+| [`wolf-core-decisions.md`](wolf-core-decisions.md) | Cancelling a search kills ripgrep | Not before the child is published (R4) | Fixed in review-2 task 16; R4's cancelled search stays open |
+| [`wolf-ffi-decisions.md`](wolf-ffi-decisions.md) | The wake fires on a tokio worker | Also on the main thread inside a bridged call | Fixed in review-2 task 16 |
+| [`wolf-gnome-decisions.md`](wolf-gnome-decisions.md) | Three one-shot timers exist | Four | Fixed in review-2 task 16: the crash banner's auto-dismiss is the fifth |
+| `crates/wolf-gnome/src/README.md` | Tabs never move to another window | Comments in `tab_bar_slot.rs` describe a tab dragged in | No longer holds: `af25493` removed "never move", and `995959d` added the move between windows |
+| `crates/wolf-macos/Sources/WolfKeyMap/README.md` | The scrollbar thumb follows the same rules as GNOME's | Different insets | Fixed in review-2 task 16 |
+| `notes/feat-list.md` | macOS restores no more than GNOME after a crash | macOS restores the directory (C4) | Fixed in review-2 task 16; C4's working directory stays open |
+| `crates/wolf-core/src/input.rs` | `fnameescape` mirrors Vim's; a failed `saveas` is logged | Neither (S1, C2) | No longer holds: `af6019d` deleted `fnameescape`, and `bd3f7e9` reports a failed `saveas` |
+| `crates/wolf-core/src/browser_preview.rs` | `abort` is the path `shutdown` uses | `abort` has no caller | No longer holds: `c8f62b0` removed `abort` |
+| `crates/wolf-core/src/recent_dirs.rs`, `command_mru.rs` | One transaction | Three statements. The code is wrong | No longer holds: `c4e239c` rewrote both docs to three autocommit statements. The race stays open in R4 |
+| `crates/wolf-core/src/nvim.rs`, `redraw.rs` | `wolf_current_file` has two arguments; `wolf_preview` sends triples | Four, and four-tuples | Fixed in review-2 task 16 |
+| `PaneTree.swift` | A remove re-equalizes | It renormalizes proportionally | Fixed in review-2 task 16 |
+| `runtime/nvim/README.md` | User settings override every Wolf default | The setup steps install their mappings afterwards | Fixed in review-2 task 16 |
 
 Several source comments also narrate history ("now also fires", "moved from `app.rs`") or count callers, which the repository's own rules forbid.
 

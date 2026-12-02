@@ -1614,7 +1614,8 @@ static WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// # Safety
 ///
 /// `wake`, if `Some`, must be a valid `extern "C" fn(u64)` that is safe to call
-/// from any thread (core fires the wake from its tokio worker thread).
+/// from any thread: core fires the wake on whichever thread made the change, a
+/// tokio worker for a flush or the caller's own inside a core call.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_wake(wake: Option<WakeCallback>) {
     let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
@@ -1737,7 +1738,8 @@ static SEARCH_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// # Safety
 ///
 /// `wake`, if `Some`, must be a valid `extern "C" fn(u64)` that is safe to call
-/// from any thread (core fires the wake from its tokio worker thread).
+/// from any thread: core fires the wake from its worker thread for each batch,
+/// and on the caller's thread when `start_search` finds `WOLF_RG_BIN` unset.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_search_wake(wake: Option<WakeCallback>) {
     let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());

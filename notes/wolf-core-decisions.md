@@ -171,7 +171,7 @@ Both accept loops, the open listener's and the browser preview's, wait `ACCEPT_B
 
 The file picker, the content search, the redraw stream and the terminal frames all share one shape, and a new streaming capability should adopt it rather than inventing another: a worker streams results into shared state in batches, bumps a version, and fires the same wake callback the front-end already marshals onto its UI thread. The front-end then reads through an owned guard. No callback ever crosses the FFI boundary mid-stream.
 
-Both search sessions resolve their root from the tracked live working directory cell rather than an RPC, so opening a picker never blocks on a wedged nvim. Dropping or cancelling a session stops its traversal, and for content search kills the `rg` subprocess, so no zombie lingers.
+Both search sessions resolve their root from the tracked live working directory cell rather than an RPC, so opening a picker never blocks on a wedged nvim. Dropping or cancelling a session stops its traversal. For content search it also kills the `rg` subprocess once the worker has published it; a cancel before the publish is seen at `rg`'s next output line, so a search that finds nothing runs `rg` to its end. The worker reaps `rg` either way, so no zombie lingers.
 
 ## The content-search ceiling
 

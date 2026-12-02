@@ -82,8 +82,9 @@ pub type NavHistoryCell = Arc<Mutex<crate::nav_history::NavHistory>>;
 /// The front-end wake callback, invoked after each redraw `flush` and after each out-of-band
 /// change a front-end reads, always with no lock held.
 ///
-/// May run on a tokio worker thread, hence `Send + Sync`; the front-end is
-/// responsible for marshalling onto its UI thread.
+/// Runs on whichever thread made the change: a tokio worker, a terminal session's reader,
+/// or the caller's own inside a `WolfCore` call. Hence `Send + Sync`, and the front-end
+/// defers its pass onto its UI thread rather than running it inline.
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 /// Name of the out-of-band notification carrying the active buffer's absolute

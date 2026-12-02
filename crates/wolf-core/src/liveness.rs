@@ -1,12 +1,12 @@
 //! Liveness state model for the captive Neovim.
 //!
-//! A single, lock-free `Alive` / `NotResponding` / `Dead` state. The supervisor
-//! (crash detection), and the timeout paths of `WolfCore`'s blocking queries and the
-//! input pump (stall detection), write it from tokio worker threads; the FFI `liveness` accessor
-//! reads it from the AppKit main thread. Backed by an `Arc<std::sync::atomic::AtomicU8>` so it
-//! never contends the snapshot lock, mutated ONLY through the transition helpers
-//! below, each of which fires the `WakeFn` exactly ONCE per real state change so
-//! the front-end can re-read `liveness()` and paint/recover.
+//! A single, lock-free `Alive` / `NotResponding` / `Dead` state. The supervisor (crash
+//! detection) and the input pump (stall detection) write it from tokio worker threads, and
+//! `WolfCore`'s blocking queries (stall detection) and `restart_nvim` from the calling thread;
+//! the FFI `liveness` accessor reads it from the AppKit main thread. Backed by an
+//! `Arc<std::sync::atomic::AtomicU8>` so it never contends the snapshot lock, mutated ONLY
+//! through the transition helpers below, each of which fires the `WakeFn` exactly ONCE per real
+//! state change so the front-end can re-read `liveness()` and paint/recover.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 

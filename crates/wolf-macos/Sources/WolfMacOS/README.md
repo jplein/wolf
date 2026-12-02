@@ -656,7 +656,7 @@ Purpose: The `ext_messages` message toast — an overlay view that `PaneContaine
 
 Purpose: Registers the file-tree traversal wake with the Rust core at launch and routes each wake to the sidebar of the tab whose core fired it.
 
-Shared `*WakeBridge` shape: core fires the registered `extern "C"` callback on a tokio worker thread carrying its core's token; the thunk hops to the main thread, resolves the token through `WindowRegistry`, and calls one method on the resulting `TabCore`.
+Shared `*WakeBridge` shape: core fires the registered `extern "C"` callback carrying its core's token on whichever thread made the change, the main thread included ([why](../../../../notes/wolf-ffi-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)); the thunk always hops to the main thread asynchronously, resolves the token through `WindowRegistry`, and calls one method on the resulting `TabCore`.
 
 **Public API**
 

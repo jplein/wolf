@@ -617,7 +617,7 @@ Purpose: The track and thumb rectangles of a pane's synthetic scrollbar, project
 
 **Gotchas**
 
-- `PaneContainerView` keeps the `.legacy` track, the `.overlay` fade and the colours, because each reads AppKit state. wolf-gnome's [`scrollbar.rs`](../../../wolf-gnome/src/README.md#scrollbarrs) places its thumb by the same rules and draws no track.
+- `PaneContainerView` keeps the `.legacy` track, the `.overlay` fade and the colours, because each reads AppKit state. wolf-gnome's [`scrollbar.rs`](../../../wolf-gnome/src/README.md#scrollbarrs) also measures its thumb from the pane's right edge, but with its own margin, `SCROLLBAR_MARGIN_PX` against `inset`, and a track the full grid height, where macOS insets it by `inset` at the top and bottom. It draws no track.
 
 #### `ShortcutSeam.swift`
 

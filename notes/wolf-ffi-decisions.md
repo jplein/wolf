@@ -18,7 +18,9 @@ The obvious design is an `extern "Swift"` symbol, and it is wrong here: a Rust-o
 
 Each per-core callback carries the firing core's wake token, a `u64` minted in `wolf_ffi_start`, so one process-global callback routes each wake to the right core without clobbering. The token identifies one core, which on macOS is one tab's captive Neovim, and the front-end hands the wake to that tab.
 
-The wake fires on a tokio worker thread and must not touch the `!Send` handle, which is precisely why identity crosses the boundary as a plain `Send` scalar rather than a pointer. The registered thunk must stay `@convention(c)`, so it can capture nothing but globals.
+The wake fires on whichever thread made the change: a tokio worker for a redraw, the caller's thread for a liveness change inside `block_on_rpc` or `restart_nvim` and for a content search started with no `WOLF_RG_BIN`, which on macOS is the main thread, and a terminal session's `wolf-term-<id>` reader thread for its frames. So the registered thunk always defers to the main queue and never runs the pass inline: off the main thread the pass would touch AppKit, and on it the pass would run in the middle of the core call that fired the wake.
+
+The wake must not touch the `!Send` handle, which is precisely why identity crosses the boundary as a plain `Send` scalar rather than a pointer. The registered thunk must stay `@convention(c)`, so it can capture nothing but globals.
 
 ## Wake channels
 

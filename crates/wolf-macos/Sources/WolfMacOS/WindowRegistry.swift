@@ -4,11 +4,12 @@ import Foundation
 
 /// The process-global map from a core's wake token to the `TabCore` that owns it.
 ///
-/// The wake fires on a tokio worker thread with only a plain `Send` `u64` token;
-/// the four `*WakeBridge` thunks hop onto the AppKit main thread and then look
+/// The wake fires on any thread with only a plain `Send` `u64` token; the
+/// per-core `*WakeBridge` thunks hop onto the AppKit main thread and then look
 /// the token up HERE to reach the tab whose core fired. Because every access
 /// happens on the main thread (registration at `TabCore.start()`, lookup inside
-/// the dispatched-to-main wake, removal at `TabCore.shutdown()`), no lock is needed.
+/// the dispatched-to-main wake, removal at `TabCore.shutdown()` or `kill()`), no
+/// lock is needed.
 final class WindowRegistry {
   /// The shared, main-thread-only registry.
   static let shared = WindowRegistry()

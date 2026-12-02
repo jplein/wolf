@@ -76,7 +76,7 @@ The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the 
 
 #### `render.rs`
 
-The toolkit-agnostic render-state model: `Snapshot` is a complete paint-ready frame, and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md).
+The toolkit-agnostic render-state model: `Snapshot` is a paint-ready frame once a `flush` has been applied ([why](../../../specs/architecture.md#output-render-state-core--front-end)), and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md).
 
 **Public API**
 

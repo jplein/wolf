@@ -270,7 +270,7 @@ Liveness, swap recovery, auto-reload and the hang fixes live in `wolf-core` or `
 
 The sidebar full-tree load row records a guarantee rather than a repair: the macOS defect was per-view wake routing, which a front-end giving each core a wake closure of its own structurally cannot have, so what the Linux box states is that the sidebar's trailing refresh cannot drop a traversal's final batch.
 
-Two limits are worth stating. The pane topology does not survive a restart — only the Tier-1 file set does, so a crash while the window was split returns one pane. macOS restores no more than that, so it is a shared limit rather than a Linux gap.
+Two limits are worth stating. The pane topology does not survive a restart — only the Tier-1 file set does, so a crash while the window was split returns one pane, and macOS restores no more panes than that. macOS does put back the tab's working directory, through the `chdir` step of `LivenessSeam.restoreSteps`, which GNOME lacks, so a GNOME tab that a typed `:cd` moved returns to its launch directory after a restart.
 
 `NotResponding` is reachable from `wolf-gnome`. `wolf-core` marks a stall from a blocking query's timeout, and the GTK side issues such queries: the layout rebuild a restored tab issues, plus those a running window issues, which [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) enumerates and keeps current. The preview render is the one a burst of typed text reaches, and it is coalesced rather than issued per keystroke. The overlay's presentation has end-to-end coverage — a cage smoke `SIGSTOP`s the captive Neovim and presses the chord. Paste adds none, because the clipboard read is asynchronous and the insert is fire-and-forget.
 
