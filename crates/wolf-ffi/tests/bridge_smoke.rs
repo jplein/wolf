@@ -18,7 +18,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::char_key;
-use wolf_ffi::{wolf_ffi_start, FfiFrame};
+use wolf_ffi::{wolf_ffi_start, FfiFrame, FfiKeyEvent};
 
 /// Generous overall timeout for nvim `--embed` startup + redraw processing,
 /// matching the wolf-core suite's `FLUSH_TIMEOUT`.
@@ -37,6 +37,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// unambiguous).
 const RESIZE_COLS: u16 = 100;
 const RESIZE_ROWS: u16 = 40;
+
+/// `FfiKeyEvent.kind` of the Insert key; mirrors `INSERT` in `wolf-ffi/src/lib.rs` `mod kind`.
+const KIND_INSERT: u8 = 15;
 
 /// Flattens the current frame's cell texts (row-major) into one string, for a
 /// robust "did anything change / did 'x' appear" comparison that does not pin
@@ -155,5 +158,51 @@ fn bridge_smoke() {
     );
 
     // --- Shutdown: clean teardown -------------------------------------------
+    handle.shutdown();
+}
+
+/// An `FfiKeyEvent` of kind [`KIND_INSERT`] reaches Neovim as `<Insert>`: it enters insert mode,
+/// so the `é` sent after it is typed. In normal mode `é` is no command and changes nothing.
+#[test]
+fn insert_kind_reaches_nvim_as_insert() {
+    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+        return;
+    };
+    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+
+    let init_lua = common::init_lua_path();
+    let cwd = common::fresh_cwd();
+    let handle = wolf_ffi_start(
+        init_lua.to_string_lossy().into_owned(),
+        cwd.to_string_lossy().into_owned(),
+        common::DEFAULT_COLS,
+        common::DEFAULT_ROWS,
+    )
+    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+
+    handle.send_key(FfiKeyEvent {
+        kind: KIND_INSERT,
+        ch: 0,
+        fnum: 0,
+        ctrl: false,
+        shift: false,
+        alt: false,
+        meta: false,
+    });
+    handle.send_key(char_key('é'));
+
+    let deadline = Instant::now() + FLUSH_TIMEOUT;
+    let mut after = frame_text(&handle.read_frame());
+    while Instant::now() < deadline && !after.contains('é') {
+        sleep(POLL_INTERVAL);
+        after = frame_text(&handle.read_frame());
+    }
+    assert!(
+        after.contains('é'),
+        "the 'é' sent after a kind {KIND_INSERT} key should be typed into the buffer; its \
+         absence means the kind did not decode to Key::Insert, or Insert did not enter insert \
+         mode (after={after:?})"
+    );
+
     handle.shutdown();
 }

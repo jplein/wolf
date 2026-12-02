@@ -22,12 +22,16 @@ private enum Kind {
   static let pageUp: UInt8 = 12
   static let pageDown: UInt8 = 13
   static let function: UInt8 = 14
+  static let insert: UInt8 = 15
 }
 
 // MARK: - macOS virtual key codes (kVK_*)
 // Backspace is `kVK_Delete` (0x33) and forward-delete `kVK_ForwardDelete` (0x75): do not swap.
 private enum VK {
   static let returnKey: UInt16 = 0x24  // kVK_Return
+  static let keypadEnter: UInt16 = 0x4C  // kVK_ANSI_KeypadEnter
+  static let keypad7: UInt16 = 0x59  // kVK_ANSI_Keypad7
+  static let help: UInt16 = 0x72  // kVK_Help: a PC keyboard's Insert key
   static let tab: UInt16 = 0x30  // kVK_Tab
   static let backspace: UInt16 = 0x33  // kVK_Delete (the Backspace key)
   static let escape: UInt16 = 0x35  // kVK_Escape
@@ -42,6 +46,14 @@ private enum VK {
   static let upArrow: UInt16 = 0x7E  // kVK_UpArrow
   static let f1: UInt16 = 0x7A  // kVK_F1
   static let f5: UInt16 = 0x60  // kVK_F5
+  static let f13: UInt16 = 0x69  // kVK_F13
+  static let f14: UInt16 = 0x6B  // kVK_F14
+  static let f15: UInt16 = 0x71  // kVK_F15
+  static let f16: UInt16 = 0x6A  // kVK_F16
+  static let f17: UInt16 = 0x40  // kVK_F17
+  static let f18: UInt16 = 0x4F  // kVK_F18
+  static let f19: UInt16 = 0x50  // kVK_F19
+  static let f20: UInt16 = 0x5A  // kVK_F20
   static let shiftLeft: UInt16 = 0x38  // kVK_Shift (bare modifier)
   static let ansiA: UInt16 = 0x00  // kVK_ANSI_A
   static let ansiS: UInt16 = 0x01  // kVK_ANSI_S
@@ -59,6 +71,14 @@ private enum FnChar {
   static let rightArrow = "\u{F703}"  // NSRightArrowFunctionKey
   static let f1 = "\u{F704}"  // NSF1FunctionKey
   static let f5 = "\u{F708}"  // NSF5FunctionKey
+  static let f13 = "\u{F710}"  // NSF13FunctionKey
+  static let f14 = "\u{F711}"  // NSF14FunctionKey
+  static let f15 = "\u{F712}"  // NSF15FunctionKey
+  static let f16 = "\u{F713}"  // NSF16FunctionKey
+  static let f17 = "\u{F714}"  // NSF17FunctionKey
+  static let f18 = "\u{F715}"  // NSF18FunctionKey
+  static let f19 = "\u{F716}"  // NSF19FunctionKey
+  static let help = "\u{F746}"  // NSHelpFunctionKey, which a PC keyboard's Insert delivers
   static let home = "\u{F729}"  // NSHomeFunctionKey
   static let end = "\u{F72B}"  // NSEndFunctionKey
   static let pageUp = "\u{F72C}"  // NSPageUpFunctionKey
@@ -69,11 +89,15 @@ private enum FnChar {
   static let tab = "\u{09}"  // Tab
   static let escape = "\u{1B}"  // Escape
   static let backspace = "\u{7F}"  // Backspace key (DEL char on macOS)
+  static let keypadEnter = "\u{03}"  // keypad Enter (ETX), measured on a US layout
+  static let f20 = "\u{10}"  // F20, measured on a US layout
 }
 
 /// F-key numbers asserted below (named to avoid magic numbers).
 private let kF1Num: UInt8 = 1
 private let kF5Num: UInt8 = 5
+private let kF13Num: UInt8 = 13
+private let kF20Num: UInt8 = 20
 
 final class KeyMapTests: XCTestCase {
 
@@ -210,6 +234,77 @@ final class KeyMapTests: XCTestCase {
       ctrl: false, shift: true, alt: false, meta: false
     )
     assertKey(left, kind: Kind.left, shift: true, "Shift+Left keeps shift=true")
+  }
+
+  func testKeypadEnterIsEnter() {
+    // Keypad Enter's `characters` is U+0003, which the printable fallback drops: only its key
+    // code can make it Enter.
+    for shift in [false, true] {
+      let got = WolfKeyMap.translate(
+        keyCode: VK.keypadEnter,
+        characters: FnChar.keypadEnter,
+        charactersIgnoringModifiers: FnChar.keypadEnter,
+        ctrl: false, shift: shift, alt: false, meta: false
+      )
+      assertKey(
+        got, kind: Kind.enter, shift: shift,
+        "keypad Enter (shift=\(shift)) -> Enter; nil means its key code is not mapped")
+    }
+  }
+
+  func testHelpKeyIsInsert() {
+    // AppKit delivers a PC keyboard's Insert as kVK_Help. Unmapped, it would fall through to a
+    // private-use Char.
+    let got = WolfKeyMap.translate(
+      keyCode: VK.help,
+      characters: FnChar.help,
+      charactersIgnoringModifiers: FnChar.help,
+      ctrl: false, shift: false, alt: false, meta: false
+    )
+    assertKey(
+      got, kind: Kind.insert,
+      "Help -> Insert; kind char means kVK_Help fell through to its private-use glyph")
+  }
+
+  func testFunctionKeysF13ToF20() {
+    let keys: [(code: UInt16, chars: String)] = [
+      (VK.f13, FnChar.f13),
+      (VK.f14, FnChar.f14),
+      (VK.f15, FnChar.f15),
+      (VK.f16, FnChar.f16),
+      (VK.f17, FnChar.f17),
+      (VK.f18, FnChar.f18),
+      (VK.f19, FnChar.f19),
+      (VK.f20, FnChar.f20),
+    ]
+    XCTAssertEqual(
+      keys.count, Int(kF20Num - kF13Num) + 1,
+      "the F13...F20 table must list one key code per function number")
+    for (offset, key) in keys.enumerated() {
+      let fnum = kF13Num + UInt8(offset)
+      let got = WolfKeyMap.translate(
+        keyCode: key.code,
+        characters: key.chars,
+        charactersIgnoringModifiers: key.chars,
+        ctrl: false, shift: false, alt: false, meta: false
+      )
+      assertKey(
+        got, kind: Kind.function, fnum: fnum,
+        "F\(fnum) -> function \(fnum); kind char or nil means its key code is not mapped")
+    }
+  }
+
+  func testKeypadDigitsStayCharacters() {
+    // The Mac keypad has no Num Lock, so keypad 7 always types a digit and is never Home.
+    let got = WolfKeyMap.translate(
+      keyCode: VK.keypad7,
+      characters: "7",
+      charactersIgnoringModifiers: "7",
+      ctrl: false, shift: false, alt: false, meta: false
+    )
+    assertKey(
+      got, kind: Kind.char, ch: scalar("7"),
+      "keypad 7 -> '7'; a named kind means a keypad key code is mapped as a navigation key")
   }
 
   // MARK: modifier combos on printable chars

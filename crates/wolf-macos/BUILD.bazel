@@ -315,6 +315,7 @@ swift_test(
         "Tests/WolfMacOSTests/ClosePaneMenuTests.swift",
         "Tests/WolfMacOSTests/CloseTabDispatchTests.swift",
         "Tests/WolfMacOSTests/CloseTabMenuTests.swift",
+        "Tests/WolfMacOSTests/EditorTextInputTests.swift",
         "Tests/WolfMacOSTests/ExtrasRestoreTests.swift",
         "Tests/WolfMacOSTests/FileTreeViewTests.swift",
         "Tests/WolfMacOSTests/InstallCommandMenuTests.swift",

@@ -454,6 +454,28 @@ fn keys_encode_from_the_sessions_modes() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// The Insert key reaches a session as the xterm `CSI 2 ~`.
+#[test]
+fn insert_encodes_as_csi_2_tilde() {
+    let (core, waiter, _cwd) = start_core();
+    let id = open_cat(&core, &waiter, TerminalTarget::Window(0), "");
+
+    core.terminal_key(id, term_key(Key::Insert));
+    let output = cat_shows(
+        &core,
+        &waiter,
+        id,
+        "the bytes of the Insert key; never means Key::Insert sends the session nothing",
+    );
+    assert_eq!(
+        output, "^[[2~",
+        "Insert must send CSI 2 ~, not {output:?}: another sequence means Key::Insert is encoded \
+         as a different key."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// A paste is bracketed when the program set mode 2004, and plain otherwise.
 #[test]
 fn paste_is_bracketed_when_the_program_asks() {

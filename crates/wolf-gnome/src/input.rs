@@ -24,7 +24,7 @@ use gdk::glib::translate::IntoGlib;
 use wolf_core::{Key, KeyEvent};
 
 /// `Key::F(n)` numbering starts at 1 (`F1`), so the first function key maps to
-/// `n = 1`. Used to convert a keyval offset within the `F1..=F12` range.
+/// `n = 1`. Used to convert a keyval offset within the `F1..=F35` range.
 const F_KEY_FIRST: u8 = 1;
 
 /// Translates a GDK keyval + modifier state into a [`wolf_core::KeyEvent`].
@@ -81,24 +81,25 @@ fn named_key(keyval: gdk::Key) -> Option<Key> {
         gdk::Key::Escape => Key::Esc,
         gdk::Key::Tab | gdk::Key::ISO_Left_Tab => Key::Tab,
         gdk::Key::BackSpace => Key::Backspace,
-        gdk::Key::Delete => Key::Delete,
-        gdk::Key::Left => Key::Left,
-        gdk::Key::Right => Key::Right,
-        gdk::Key::Up => Key::Up,
-        gdk::Key::Down => Key::Down,
-        gdk::Key::Home => Key::Home,
-        gdk::Key::End => Key::End,
-        gdk::Key::Page_Up => Key::PageUp,
-        gdk::Key::Page_Down => Key::PageDown,
+        gdk::Key::Insert | gdk::Key::KP_Insert => Key::Insert,
+        gdk::Key::Delete | gdk::Key::KP_Delete => Key::Delete,
+        gdk::Key::Left | gdk::Key::KP_Left => Key::Left,
+        gdk::Key::Right | gdk::Key::KP_Right => Key::Right,
+        gdk::Key::Up | gdk::Key::KP_Up => Key::Up,
+        gdk::Key::Down | gdk::Key::KP_Down => Key::Down,
+        gdk::Key::Home | gdk::Key::KP_Home => Key::Home,
+        gdk::Key::End | gdk::Key::KP_End => Key::End,
+        gdk::Key::Page_Up | gdk::Key::KP_Page_Up => Key::PageUp,
+        gdk::Key::Page_Down | gdk::Key::KP_Page_Down => Key::PageDown,
         _ => return function_key(keyval),
     };
     Some(key)
 }
 
-/// Maps the contiguous `F1..=F12` keyval range to `Key::F(n)`.
+/// Maps the contiguous `F1..=F35` keyval range to `Key::F(n)`.
 fn function_key(keyval: gdk::Key) -> Option<Key> {
     let first = gdk::Key::F1.into_glib();
-    let last = gdk::Key::F12.into_glib();
+    let last = gdk::Key::F35.into_glib();
     let kv = keyval.into_glib();
     if (first..=last).contains(&kv) {
         let n = u8::try_from(kv - first).ok()? + F_KEY_FIRST;

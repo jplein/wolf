@@ -1,5 +1,5 @@
-//! Tests for input handling: cursor movement / mode change against a real nvim,
-//! and a pure unit test of `key_to_notation` (which needs no nvim).
+//! Tests for input handling: cursor movement, mode change and the Insert key against a real
+//! nvim, and pure unit tests of `key_to_notation` (which need no nvim).
 
 mod common;
 
@@ -144,4 +144,29 @@ fn key_notation_fkeys_and_mods() {
         key_to_notation(&ev(Key::Char('a'), true, false, true, false)),
         "<C-A-a>"
     );
+}
+
+/// `Key::Insert` reaches Neovim as `<Insert>`: from normal mode one `<Insert>` enters insert
+/// mode and a second toggles it to Replace mode, so the `Z` typed next overwrites the `a`.
+///
+/// Premise, measured on the pinned Neovim: `<Insert>` from normal mode gives mode `i`, and a
+/// second gives `R`.
+#[test]
+fn insert_key_enters_insert_then_replace_mode() {
+    let (core, waiter, _file) = common::start_core_with_temp_md("alpha\n");
+
+    core.send_input(ch('0'));
+    core.send_input(key(Key::Insert));
+    core.send_input(key(Key::Insert));
+    core.send_input(ch('Z'));
+    poll_until(
+        &waiter,
+        "row 0 to read `Zlpha` after 0, <Insert>, <Insert>, Z; `alpha` means <Insert> never \
+         reached Neovim (Z left pending in normal mode), and `Zalpha` means only insert mode was \
+         entered, not Replace mode",
+        || core.read_snapshot().active_grid().row_text(0),
+        |row| row.contains("Zlpha"),
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
 }

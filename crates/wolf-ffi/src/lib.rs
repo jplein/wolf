@@ -66,9 +66,8 @@ use wolf_core::{
 pub use ffi::{FfiColor, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent};
 
 /// `FfiKeyEvent.kind` discriminants. These mirror the variant order of
-/// [`wolf_core::Key`] (Char, Enter, Esc, Tab, Backspace, Delete, Left, Right, Up,
-/// Down, Home, End, PageUp, PageDown, F) and MUST match the Swift `Kind` enum in
-/// `WolfKeyMap` and `KeyMapTests`. They are the single source of truth consumed by
+/// [`wolf_core::Key`] and MUST match the Swift `Kind` enum in `WolfKeyMap` and
+/// `KeyMapTests`. They are the single source of truth consumed by
 /// [`key_event_from_ffi`].
 mod kind {
     /// A printable character (the glyph rides in `FfiKeyEvent::ch`).
@@ -101,6 +100,8 @@ mod kind {
     pub const PAGE_DOWN: u8 = 13;
     /// A function key (number in `FfiKeyEvent::fnum`).
     pub const FUNCTION: u8 = 14;
+    /// The Insert key.
+    pub const INSERT: u8 = 15;
 }
 
 /// Cell style flag bits packed into [`FfiCell::flags`].
@@ -6576,6 +6577,7 @@ fn key_event_from_ffi(ev: &FfiKeyEvent) -> Option<KeyEvent> {
         kind::PAGE_UP => Key::PageUp,
         kind::PAGE_DOWN => Key::PageDown,
         kind::FUNCTION => Key::F(ev.fnum),
+        kind::INSERT => Key::Insert,
         _ => return None,
     };
     Some(KeyEvent {

@@ -1071,6 +1071,7 @@ fn key_input(key: &KeyEvent) -> KeyInput {
         Key::PageUp => named(KeyCode::PageUp),
         Key::PageDown => named(KeyCode::PageDown),
         Key::F(n) => named(KeyCode::F(n)),
+        Key::Insert => named(KeyCode::Insert),
     }
 }
 

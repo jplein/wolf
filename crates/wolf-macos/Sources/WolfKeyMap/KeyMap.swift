@@ -22,6 +22,7 @@ private enum Kind {
   static let pageUp: UInt8 = 12
   static let pageDown: UInt8 = 13
   static let function: UInt8 = 14
+  static let insert: UInt8 = 15
 }
 
 /// Carbon `kVK_*` virtual key codes used for named-key recognition. On macOS the
@@ -41,6 +42,8 @@ private enum VK {
   static let rightArrow: UInt16 = 0x7C
   static let downArrow: UInt16 = 0x7D
   static let upArrow: UInt16 = 0x7E
+  static let keypadEnter: UInt16 = 0x4C  // kVK_ANSI_KeypadEnter
+  static let help: UInt16 = 0x72  // kVK_Help: a PC keyboard's Insert key
 }
 
 /// The DEL control scalar (`0x7F`), the upper bound of the C0 control range.
@@ -99,9 +102,8 @@ public enum WolfKeyMap {
     )
   }
 
-  /// Whether `keyCode` is a recognized NAMED key (Return, Tab, Esc, arrows,
-  /// Home/End/PageUp/PageDown, forward-delete, backspace, or an F-key) — the keys
-  /// `translate` owns from the `keyCode` alone. A public wrapper over the private
+  /// Whether `keyCode` is a recognized NAMED key, one of the keys `namedKey` maps —
+  /// the keys `translate` owns from the `keyCode` alone. A public wrapper over the private
   /// `namedKey` lookup so the `KeyComposition` routing gate can exclude them.
   public static func isNamedKey(keyCode: UInt16) -> Bool {
     namedKey(keyCode: keyCode) != nil
@@ -117,7 +119,7 @@ public enum WolfKeyMap {
   /// still be a printable character).
   private static func namedKey(keyCode: UInt16) -> Named? {
     switch keyCode {
-    case VK.returnKey: return Named(kind: Kind.enter, fnum: 0)
+    case VK.returnKey, VK.keypadEnter: return Named(kind: Kind.enter, fnum: 0)
     case VK.escape: return Named(kind: Kind.esc, fnum: 0)
     case VK.tab: return Named(kind: Kind.tab, fnum: 0)
     case VK.backspace: return Named(kind: Kind.backspace, fnum: 0)
@@ -130,6 +132,7 @@ public enum WolfKeyMap {
     case VK.end: return Named(kind: Kind.end, fnum: 0)
     case VK.pageUp: return Named(kind: Kind.pageUp, fnum: 0)
     case VK.pageDown: return Named(kind: Kind.pageDown, fnum: 0)
+    case VK.help: return Named(kind: Kind.insert, fnum: 0)
     default:
       if let n = functionKeyNumber(keyCode: keyCode) {
         return Named(kind: Kind.function, fnum: n)
@@ -154,6 +157,14 @@ public enum WolfKeyMap {
     case 0x6D: return 10  // kVK_F10
     case 0x67: return 11  // kVK_F11
     case 0x6F: return 12  // kVK_F12
+    case 0x69: return 13  // kVK_F13
+    case 0x6B: return 14  // kVK_F14
+    case 0x71: return 15  // kVK_F15
+    case 0x6A: return 16  // kVK_F16
+    case 0x40: return 17  // kVK_F17
+    case 0x4F: return 18  // kVK_F18
+    case 0x50: return 19  // kVK_F19
+    case 0x5A: return 20  // kVK_F20
     default: return nil
     }
   }

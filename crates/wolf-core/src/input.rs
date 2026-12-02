@@ -83,6 +83,8 @@ pub enum Key {
     PageDown,
     /// A function key `F1`..=`F12` (and beyond), carrying its number.
     F(u8),
+    /// The Insert key.
+    Insert,
 }
 
 /// A key press with its active modifiers.
@@ -1118,6 +1120,7 @@ fn key_base(key: Key) -> String {
         Key::PageUp => "PageUp".to_string(),
         Key::PageDown => "PageDown".to_string(),
         Key::F(n) => format!("F{n}"),
+        Key::Insert => "Insert".to_string(),
     }
 }
 

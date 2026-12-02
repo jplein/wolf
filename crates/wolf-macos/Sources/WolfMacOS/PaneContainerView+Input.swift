@@ -1,4 +1,4 @@
-// PaneContainerView's input: key, mouse and scroll events, and the terminal text-input client.
+// PaneContainerView's input: key, mouse and scroll events, and the text-input client.
 
 import AppKit
 import WolfFFI
@@ -489,8 +489,9 @@ extension PaneContainerView {
 
 // MARK: - NSTextInputClient
 
-/// Input-method text for terminal panes: `terminalKeyDown` alone calls `interpretKeyEvents`,
-/// so a Neovim pane never reaches these methods.
+/// The text-input client. Only `terminalKeyDown` calls `interpretKeyEvents`, so an editor
+/// pane's keys never reach the input method. Text inserted with no keystroke, from the emoji
+/// picker or dictation, reaches `insertText` whichever pane is active.
 ///
 /// `doCommand(by:)` is also reached as the next responder of a preview's `WKWebView`, and
 /// passes those commands on. See notes/wolf-macos-decisions.md#key-equivalents-over-a-preview
@@ -498,7 +499,10 @@ extension PaneContainerView: NSTextInputClient {
   func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
     showMarkedText("")
-    guard let session = activeTerminal else { return }
+    guard let session = activeTerminal else {
+      insertEditorText(text)
+      return
+    }
     switch TerminalInputSeam.committedText(text) {
     case .none:
       return
@@ -512,6 +516,18 @@ extension PaneContainerView: NSTextInputClient {
     case .text(let committed):
       FrameMetrics.noteKeystroke()
       handle.terminal_text(session, committed)
+    }
+  }
+
+  /// Types `text` into Neovim as one modifier-free key per scalar, control scalars dropped:
+  /// typed rather than pasted, so abbreviations, `textwidth` and Replace mode act on it.
+  /// See notes/wolf-macos-decisions.md#text-input
+  private func insertEditorText(_ text: String) {
+    let events = KeyComposition.charEvents(for: text)
+    guard !events.isEmpty else { return }
+    FrameMetrics.noteKeystroke()
+    for ev in events {
+      handle.send_key(ev)
     }
   }
 

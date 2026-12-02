@@ -32,6 +32,9 @@ fn key_from_char(c: char) -> gdk::Key {
 const F1_NUM: u8 = 1;
 const F5_NUM: u8 = 5;
 const F12_NUM: u8 = 12;
+const F13_NUM: u8 = 13;
+const F24_NUM: u8 = 24;
+const F35_NUM: u8 = 35;
 
 /// Convenience constructor for an expected `KeyEvent`.
 fn ke(key: Key, ctrl: bool, shift: bool, alt: bool, meta: bool) -> Option<KeyEvent> {
@@ -232,4 +235,157 @@ fn gdk_key_table() {
         let got = gdk_key(keyval, state);
         assert_eq!(got, expected, "case: {desc}");
     }
+}
+
+/// Asserts that `gdk_key(keyval, state)` is `expected`, naming what a mismatch means.
+fn assert_case(desc: &str, keyval: gdk::Key, state: ModifierType, expected: Option<KeyEvent>) {
+    let got = gdk_key(keyval, state);
+    assert_eq!(
+        got, expected,
+        "case: {desc}; None means gdk_key drops the keyval, and another key means it maps onto \
+         the wrong named key"
+    );
+}
+
+/// Asserts each `(description, keyval, state, expected)` case with [`assert_case`].
+fn assert_cases(cases: &[(&str, gdk::Key, ModifierType, Option<KeyEvent>)]) {
+    for &(desc, keyval, state, expected) in cases {
+        assert_case(desc, keyval, state, expected);
+    }
+}
+
+#[test]
+fn insert_keys_map_to_insert() {
+    let none = ModifierType::empty();
+    let shift = ModifierType::SHIFT_MASK;
+    assert_cases(&[
+        (
+            "Insert -> Insert",
+            gdk::Key::Insert,
+            none,
+            ke(Key::Insert, false, false, false, false),
+        ),
+        (
+            "KP_Insert -> Insert",
+            gdk::Key::KP_Insert,
+            none,
+            ke(Key::Insert, false, false, false, false),
+        ),
+        (
+            "Shift+Insert -> Insert{shift:true}",
+            gdk::Key::Insert,
+            shift,
+            ke(Key::Insert, false, true, false, false),
+        ),
+    ]);
+}
+
+/// Keypad navigation keyvals, which GDK sends with Num Lock off, map onto the main cluster's
+/// named keys.
+#[test]
+fn keypad_navigation_keys_map_to_named_keys() {
+    let none = ModifierType::empty();
+    let ctrl = ModifierType::CONTROL_MASK;
+    assert_cases(&[
+        (
+            "KP_Home -> Home",
+            gdk::Key::KP_Home,
+            none,
+            ke(Key::Home, false, false, false, false),
+        ),
+        (
+            "KP_End -> End",
+            gdk::Key::KP_End,
+            none,
+            ke(Key::End, false, false, false, false),
+        ),
+        (
+            "KP_Page_Up -> PageUp",
+            gdk::Key::KP_Page_Up,
+            none,
+            ke(Key::PageUp, false, false, false, false),
+        ),
+        (
+            "KP_Page_Down -> PageDown",
+            gdk::Key::KP_Page_Down,
+            none,
+            ke(Key::PageDown, false, false, false, false),
+        ),
+        (
+            "KP_Left -> Left",
+            gdk::Key::KP_Left,
+            none,
+            ke(Key::Left, false, false, false, false),
+        ),
+        (
+            "KP_Right -> Right",
+            gdk::Key::KP_Right,
+            none,
+            ke(Key::Right, false, false, false, false),
+        ),
+        (
+            "KP_Up -> Up",
+            gdk::Key::KP_Up,
+            none,
+            ke(Key::Up, false, false, false, false),
+        ),
+        (
+            "KP_Down -> Down",
+            gdk::Key::KP_Down,
+            none,
+            ke(Key::Down, false, false, false, false),
+        ),
+        (
+            "KP_Delete -> Delete",
+            gdk::Key::KP_Delete,
+            none,
+            ke(Key::Delete, false, false, false, false),
+        ),
+        (
+            "Ctrl+KP_Left -> Left{ctrl:true}",
+            gdk::Key::KP_Left,
+            ctrl,
+            ke(Key::Left, true, false, false, false),
+        ),
+    ]);
+}
+
+/// `F13` to `F24` map to `Key::F` with their number, as does `F35`, GDK's last function key.
+#[test]
+fn function_keys_f13_to_f24_and_f35() {
+    let none = ModifierType::empty();
+    let keyvals = [
+        gdk::Key::F13,
+        gdk::Key::F14,
+        gdk::Key::F15,
+        gdk::Key::F16,
+        gdk::Key::F17,
+        gdk::Key::F18,
+        gdk::Key::F19,
+        gdk::Key::F20,
+        gdk::Key::F21,
+        gdk::Key::F22,
+        gdk::Key::F23,
+        gdk::Key::F24,
+    ];
+    let nums: Vec<u8> = (F13_NUM..=F24_NUM).collect();
+    assert_eq!(
+        keyvals.len(),
+        nums.len(),
+        "the F13..=F24 keyval list must pair one keyval with each number"
+    );
+    for (keyval, n) in keyvals.into_iter().zip(nums) {
+        assert_case(
+            &format!("F{n} -> F({n})"),
+            keyval,
+            none,
+            ke(Key::F(n), false, false, false, false),
+        );
+    }
+    assert_case(
+        "F35 -> F(35)",
+        gdk::Key::F35,
+        none,
+        ke(Key::F(F35_NUM), false, false, false, false),
+    );
 }
