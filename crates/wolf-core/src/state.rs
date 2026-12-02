@@ -5,9 +5,11 @@
 //! `wolf.sqlite` ([`crate::db`]). The other resolvers name the per-project swap
 //! directories, the global spell and backup directories and the user override and
 //! parser directories under it, and [`seed_runtime_user_dir`] seeds the override
-//! directory once.
+//! directory once. [`migrate_legacy_swap_dir`] moves a project's swap directory from its
+//! legacy name.
 
-use std::path::{Path, PathBuf};
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Component, Path, PathBuf};
 
 /// Resolves the per-platform application-state directory that holds
 /// `wolf.sqlite`.
@@ -41,19 +43,143 @@ pub fn state_dir() -> Option<PathBuf> {
 /// path derived from the (assumed already-canonical) project `cwd`, so the SAME
 /// project reuses the SAME swap dir across respawns AND across separate Wolf
 /// processes (letting a fresh nvim find a dead nvim's swap), while DISTINCT
-/// projects get distinct dirs. The hash is a plain [`std::hash::DefaultHasher`]
-/// rendered as hex — not cryptographic, just a stable, collision-unlikely name.
+/// projects get distinct dirs. [`swap_dir_name`] names it.
 ///
 /// `None` only when [`state_dir`] cannot be resolved (no `WOLF_STATE_DIR`
 /// override and no home directory); [`crate::api::WolfCore::start`] then falls
 /// back to an ephemeral swap dir under the nvim state root (documented, no panic).
 #[must_use]
 pub fn swap_dir_for(cwd: &Path) -> Option<PathBuf> {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    cwd.hash(&mut hasher);
-    let name = format!("{:016x}", hasher.finish());
-    state_dir().map(|d| d.join("swap").join(name))
+    state_dir().map(|d| d.join("swap").join(swap_dir_name(cwd)))
+}
+
+/// FNV-1a 64's offset basis, from its published definition.
+const FNV_OFFSET_BASIS: u64 = 0xcbf2_9ce4_8422_2325;
+/// FNV-1a 64's prime, from its published definition.
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+/// Names `cwd`'s swap directory: FNV-1a 64 over the bytes of `cwd` as given, as 16 lowercase
+/// hex digits.
+///
+/// FNV-1a is fixed by its published definition, so every toolchain gives a project the same
+/// name, where `DefaultHasher`'s algorithm is unspecified. A collision between two projects only
+/// shares a directory: `'directory'` ends in `//`, so each swap file is named by its file's full
+/// path.
+#[must_use]
+pub fn swap_dir_name(cwd: &Path) -> String {
+    let mut hash = FNV_OFFSET_BASIS;
+    for &byte in cwd.as_os_str().as_bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(FNV_PRIME);
+    }
+    format!("{hash:016x}")
+}
+
+/// The legacy name of `cwd`'s swap directory, which existing installs carry: what
+/// `DefaultHasher::new()` fed by `Path`'s `Hash` impl computes on rustc 1.85.0 and 1.99.1,
+/// SipHash-1-3 with zero keys over that impl's byte stream.
+///
+/// Reimplemented rather than called, so a toolchain that changes either one still finds those
+/// directories. [`migrate_legacy_swap_dir`] reads it.
+#[must_use]
+pub fn legacy_swap_dir_name(cwd: &Path) -> String {
+    // Path::hash's stream: each component's bytes, then a word mixing their lengths.
+    let mut stream = Vec::new();
+    let mut chunk_bits = 0_u64;
+    for component in cwd.components() {
+        if component == Component::RootDir {
+            continue;
+        }
+        let bytes = component.as_os_str().as_bytes();
+        chunk_bits = chunk_bits.wrapping_add(bytes.len() as u64).rotate_right(2);
+        stream.extend_from_slice(bytes);
+    }
+    stream.extend_from_slice(&chunk_bits.to_le_bytes());
+    format!("{:016x}", siphash13_zero_keys(&stream))
+}
+
+/// SipHash-1-3 with both keys zero, which is what `DefaultHasher::new()` computes.
+fn siphash13_zero_keys(bytes: &[u8]) -> u64 {
+    let mut v = [
+        0x736f_6d65_7073_6575_u64,
+        0x646f_7261_6e64_6f6d,
+        0x6c79_6765_6e65_7261,
+        0x7465_6462_7974_6573,
+    ];
+    let mut block = 0_u64;
+    for (i, &byte) in bytes.iter().enumerate() {
+        block |= u64::from(byte) << (8 * (i % 8));
+        if i % 8 == 7 {
+            sip_compress(&mut v, block);
+            block = 0;
+        }
+    }
+    // The final block's top byte is the message length mod 256.
+    sip_compress(&mut v, block | ((bytes.len() as u64) << 56));
+    v[2] ^= 0xff;
+    for _ in 0..3 {
+        sip_round(&mut v);
+    }
+    v[0] ^ v[1] ^ v[2] ^ v[3]
+}
+
+/// Absorbs one little-endian 8-byte block `m` with a single SipRound.
+fn sip_compress(v: &mut [u64; 4], m: u64) {
+    v[3] ^= m;
+    sip_round(v);
+    v[0] ^= m;
+}
+
+/// One SipRound over the state words `v0..v3`.
+fn sip_round(v: &mut [u64; 4]) {
+    v[0] = v[0].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(13);
+    v[1] ^= v[0];
+    v[0] = v[0].rotate_left(32);
+    v[2] = v[2].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(16);
+    v[3] ^= v[2];
+    v[0] = v[0].wrapping_add(v[3]);
+    v[3] = v[3].rotate_left(21);
+    v[3] ^= v[0];
+    v[2] = v[2].wrapping_add(v[1]);
+    v[1] = v[1].rotate_left(17);
+    v[1] ^= v[2];
+    v[2] = v[2].rotate_left(32);
+}
+
+/// Moves `cwd`'s swap directory under `state_dir()/swap` from its [`legacy_swap_dir_name`] to
+/// its [`swap_dir_name`], so the swap files an install already holds stay recoverable.
+///
+/// Does nothing without a legacy directory or a resolvable [`state_dir`]. A target that already
+/// exists, or a rename that fails, is logged as a warning and leaves both directories in place:
+/// nothing is deleted. Call it before anything creates [`swap_dir_for`]'s directory, as
+/// [`crate::api::WolfCore::start`] does.
+pub fn migrate_legacy_swap_dir(cwd: &Path) {
+    let Some(swap_root) = state_dir().map(|d| d.join("swap")) else {
+        return;
+    };
+    let legacy = swap_root.join(legacy_swap_dir_name(cwd));
+    if !legacy.is_dir() {
+        return;
+    }
+    let target = swap_root.join(swap_dir_name(cwd));
+    // rename(2) replaces an empty directory, so an existing target is refused before it.
+    if target.exists() {
+        tracing::warn!(
+            "wolf-core: kept legacy swap dir {}, since {} already exists",
+            legacy.display(),
+            target.display()
+        );
+        return;
+    }
+    if let Err(e) = std::fs::rename(&legacy, &target) {
+        tracing::warn!(
+            "wolf-core: could not move legacy swap dir {} to {}: {e}",
+            legacy.display(),
+            target.display()
+        );
+    }
 }
 
 /// Resolves the durable, GLOBAL spell directory: `state_dir()/spell`.

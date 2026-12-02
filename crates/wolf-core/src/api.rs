@@ -41,8 +41,8 @@ use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::state::{
-    backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
-    swap_dir_for,
+    backup_dir, migrate_legacy_swap_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir,
+    spell_dir, state_dir, swap_dir_for,
 };
 use crate::tab_id::TabId;
 use crate::terminal::{
@@ -502,6 +502,8 @@ impl WolfCore {
         // Stable across respawns. Canonicalize so the hash matches a caller passing a canonical
         // cwd; `None` falls back to an ephemeral swap dir.
         let canonical_cwd = std::fs::canonicalize(&cwd).unwrap_or_else(|_| cwd.clone());
+        // Before spawn creates the swap dir, which would leave a legacy one unmoved.
+        migrate_legacy_swap_dir(&canonical_cwd);
         let swap_dir = swap_dir_for(&canonical_cwd);
 
         // Seeded here, not in spawn, so the respawn path adds no failure surface; a seed failure

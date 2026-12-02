@@ -1,5 +1,7 @@
 //! Headless coverage for the directory surface of `wolf_core::state`: `state_dir` and its
-//! `WOLF_STATE_DIR` override, `swap_dir_for`, the `spell_dir` / `backup_dir` /
+//! `WOLF_STATE_DIR` override, `swap_dir_for` and the pinned vectors of `swap_dir_name` and
+//! `legacy_swap_dir_name`, `migrate_legacy_swap_dir` keeping both directories when the new one
+//! exists, the `spell_dir` / `backup_dir` /
 //! `runtime_user_dir` / `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time-seed contract, and
 //! `NvimConfig::from_env`'s ephemeral fallback when `DurableDirs` is empty.
 //!
@@ -10,11 +12,14 @@
 //! Env-mutating cases (`WOLF_STATE_DIR`, `WOLF_NVIM_BIN`) are serialized behind a local
 //! `ENV_LOCK`.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tempfile::tempdir;
 use wolf_core::nvim::{DurableDirs, NvimConfig};
+use wolf_core::state::{legacy_swap_dir_name, migrate_legacy_swap_dir, swap_dir_name};
 use wolf_core::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,
@@ -114,6 +119,131 @@ fn swap_dir_for_is_stable_per_cwd_and_distinct_across_cwds() {
     assert!(
         b1.starts_with(&swap_root),
         "swap_dir_for(cwd_b) = {b1:?} must live under {swap_root:?}"
+    );
+    // Named by swap_dir_name, the toolchain-independent hash, and by nothing else.
+    assert_eq!(
+        a1,
+        swap_root.join(swap_dir_name(&cwd_a)),
+        "swap_dir_for(cwd_a) must be <state_dir>/swap/<swap_dir_name(cwd_a)>; another leaf means \
+         the swap dir is named by a hash a toolchain change can alter (such as the legacy \
+         DefaultHasher name), or the migration moves a project's swap files where Neovim never \
+         looks"
+    );
+}
+
+// === swap_dir_name / legacy_swap_dir_name: pinned vectors (no env) ===
+
+/// Path bytes and the `swap_dir_name` each must give: FNV-1a 64 over the bytes, as 16 lowercase
+/// hex digits. The first three rows are FNV-1a 64's published vectors; the others were checked
+/// against an independent Python FNV-1a.
+const SWAP_DIR_NAME_VECTORS: &[(&[u8], &str)] = &[
+    (b"", "cbf29ce484222325"),
+    (b"a", "af63dc4c8601ec8c"),
+    (b"foobar", "85944171f73967e8"),
+    (b"/Users/wolf/project", "8ccf5581c54463e9"),
+    (b"/tmp/caf\xe9", "0a0423a262651c5d"),
+];
+
+/// Path bytes and the `legacy_swap_dir_name` each must give: what `DefaultHasher::new()` fed by
+/// `Path::hash` gave on rustc 1.85.0 and 1.99.1, the swap directory names existing installs carry.
+///
+/// Never regenerate these from a later toolchain: those installs keep these names whatever
+/// `DefaultHasher` becomes, so the test calls no `DefaultHasher`. The `//./` row and its trailing
+/// `/` give the same name as the row above it, since `Path::hash` hashes components.
+const LEGACY_SWAP_DIR_NAME_VECTORS: &[(&[u8], &str)] = &[
+    (b"/", "bd60acb658c79e45"),
+    (b"/Users/wolf/project", "30a7b282e30fc595"),
+    (b"/home/wolf/My Project/notes", "3592335f918f1933"),
+    (b"/home/wolf//./My Project/notes/", "3592335f918f1933"),
+    (b"/tmp/caf\xe9", "9242caa1a7c1a228"),
+    (
+        b"/Users/wolf/Documents/a-rather-long-project-directory-name/with/nested/parts",
+        "cac0a453a6384182",
+    ),
+];
+
+#[test]
+fn swap_dir_name_matches_pinned_vectors() {
+    for &(bytes, expected) in SWAP_DIR_NAME_VECTORS {
+        let path = Path::new(OsStr::from_bytes(bytes));
+        assert_eq!(
+            swap_dir_name(path),
+            expected,
+            "swap_dir_name({path:?}) must be FNV-1a 64 of the path's bytes as 16 lowercase hex \
+             digits; a different value renames every project's swap dir, so Neovim's recovery no \
+             longer finds the swap files the migrated dirs hold"
+        );
+    }
+}
+
+#[test]
+fn legacy_swap_dir_name_matches_default_hasher_vectors() {
+    for &(bytes, expected) in LEGACY_SWAP_DIR_NAME_VECTORS {
+        let path = Path::new(OsStr::from_bytes(bytes));
+        assert_eq!(
+            legacy_swap_dir_name(path),
+            expected,
+            "legacy_swap_dir_name({path:?}) must equal what DefaultHasher with Path::hash gave on \
+             rustc 1.85.0 and 1.99.1; a mismatch means the migration looks for a dir no existing \
+             install has, and every project's swap files stay orphaned under the legacy name"
+        );
+    }
+}
+
+// === migrate_legacy_swap_dir: an existing target keeps both dirs (env-mutating, ENV_LOCK) ===
+
+/// Spawn's `create_dir_all` leaves the new swap dir empty, and `rename(2)` silently replaces an
+/// empty directory. So the target here is empty: a non-empty one makes the rename refuse by
+/// itself, and the test would pass without the migration's own existence check.
+#[test]
+fn migrate_keeps_both_swap_dirs_when_the_new_one_exists() {
+    let _guard = ENV_LOCK.lock().expect("ENV_LOCK poisoned");
+
+    let state = tempdir().expect("create temp state dir");
+    let cwd = Path::new("/Users/wolf/project");
+    let swap_root = state.path().join("swap");
+    let legacy = swap_root.join(legacy_swap_dir_name(cwd));
+    let target = swap_root.join(swap_dir_name(cwd));
+    assert_ne!(
+        legacy, target,
+        "premise: the legacy and new names must differ, or there is nothing to migrate"
+    );
+    std::fs::create_dir_all(&legacy).expect("create legacy swap dir");
+    let swap_file = legacy.join("%Users%wolf%project%note.md.swp");
+    let swap_body = "a dead owner's swap contents\n";
+    write(&swap_file, swap_body);
+    std::fs::create_dir_all(&target).expect("create empty new swap dir");
+
+    std::env::set_var("WOLF_STATE_DIR", state.path());
+    migrate_legacy_swap_dir(cwd);
+    std::env::remove_var("WOLF_STATE_DIR");
+
+    assert!(
+        swap_file.is_file(),
+        "the legacy swap file {} must stay when the new swap dir already exists; it is gone, so \
+         the migration renamed the legacy dir over the empty target (rename(2) replaces an empty \
+         directory) or deleted it",
+        swap_file.display()
+    );
+    assert_eq!(
+        read(&swap_file),
+        swap_body,
+        "the legacy swap file must be byte-identical after a refused migration"
+    );
+    let target_entries: Vec<_> = std::fs::read_dir(&target)
+        .unwrap_or_else(|e| {
+            panic!(
+                "the existing new swap dir {} must stay a directory: {e}",
+                target.display()
+            )
+        })
+        .map(|entry| entry.expect("read new swap dir entry").file_name())
+        .collect();
+    assert!(
+        target_entries.is_empty(),
+        "the existing new swap dir {} must be left untouched and empty when the migration is \
+         refused; it holds {target_entries:?}, so the migration moved files into it",
+        target.display()
     );
 }
 

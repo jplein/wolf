@@ -1725,3 +1725,59 @@ fn shutdown_deletes_the_swap() {
         swap_dir_report(&cwd)
     );
 }
+
+/// A dead owner's swap under the legacy name of its project's swap dir, where an install from
+/// before `swap_dir_name` holds it, is recovered on the next start: `WolfCore::start` moves the
+/// dir to its new name before Neovim looks there.
+#[test]
+fn legacy_swap_dir_is_migrated_and_recovered() {
+    let (_dir, cwd, fixture, core, _waiter, swap) = preserved_edit("legacy.md");
+    core.kill();
+
+    let new_dir = swap_dir_of(&cwd);
+    let legacy_dir = new_dir.with_file_name(wolf_core::state::legacy_swap_dir_name(&cwd));
+    assert_ne!(
+        legacy_dir, new_dir,
+        "premise: the legacy and new swap dir names must differ, or nothing is migrated"
+    );
+    std::fs::rename(&new_dir, &legacy_dir).unwrap_or_else(|e| {
+        panic!(
+            "planting the swap dir under its legacy name {} failed: {e}",
+            legacy_dir.display()
+        )
+    });
+    // File names, not parents: Neovim's form of the state dir's path may differ from ours.
+    let swap_name = swap.file_name().expect("the swap path names a file");
+    assert!(
+        legacy_dir.join(swap_name).is_file() && !new_dir.exists(),
+        "premise: the killed core's swap {swap_name:?} must sit under the legacy dir {} with no \
+         new dir {}, as an install from before the rename holds it",
+        legacy_dir.display(),
+        new_dir.display()
+    );
+
+    let (core, waiter) = start_core_in(&cwd);
+    open_fixture(&core, &waiter, &fixture);
+    let row0 = poll_until(
+        &waiter,
+        "the reopened fixture to show the edit whose swap sat under the legacy dir name",
+        || core.read_snapshot().active_grid().row_text(0),
+        |row0| row0.contains("WOLFEDIT"),
+    );
+    assert!(
+        row0.contains("WOLFEDIT"),
+        "recovery must find the swap planted under the legacy dir name through the migrated dir; \
+         got row0 = {row0:?}"
+    );
+    assert!(
+        !legacy_dir.exists() && new_dir.is_dir(),
+        "the legacy swap dir {} must have been moved to {}, not copied: legacy exists = {}, new \
+         is a dir = {}",
+        legacy_dir.display(),
+        new_dir.display(),
+        legacy_dir.exists(),
+        new_dir.is_dir()
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
