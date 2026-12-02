@@ -356,7 +356,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Gotchas**
 
-- Requires `WOLF_NVIM_BIN`; unlike wolf-ffi's guard, the parent panics through `common::require_nvim_bin` rather than skipping.
+- Requires `WOLF_NVIM_BIN`: the parent panics through `common::require_nvim_bin` when it does not resolve. Unlike wolf-ffi's `nvim_bin_or_skip`, it has no `WOLF_TEST_ALLOW_NVIM_SKIP` opt-out.
 - The parent sets no `WOLF_STATE_DIR`, since `require_nvim_bin` runs no state-dir funnel. So the child's removal of it is exercised only when the caller's environment exports one.
 
 #### `symbols_fallback.rs`
