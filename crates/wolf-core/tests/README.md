@@ -201,6 +201,7 @@ Headless; real SQLite files in tempdirs.
 **Covers**
 
 - The cache half of [the storage rules](../../../specs/application-state.md#1-storage): a `schema` row per table, a cache table at another version recreated while the others keep their rows, a file that is not a database replaced, a store left on a deleted `wolf.sqlite` writing to the file the path names, the legacy files removed with nothing imported, and concurrent opens of every store losing no row.
+- [Private state](../../../notes/wolf-core-decisions.md#private-state): a new state directory `0700`, a new `wolf.sqlite` and its sidecars `0600`, and existing `0644` ones narrowed to `0600` on the same inode.
 - The busy-database rule is in [`mru.rs`](#mrurs), and each store's table with no `schema` row is in its own file. The heal guard is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
 
 **Gotchas** — The not-a-database fixture writes a garbage `-shm` and no `-wal`. A garbage `-wal` makes SQLite delete both sidecars itself when the failing connection closes, which hides whether the heal deleted them; the `-shm` is checked by inode against a hard-linked witness.
@@ -426,7 +427,7 @@ Real Neovim.
 
 Headless; real Unix-domain sockets, so `no-sandbox`.
 
-**Covers** — [§2](../../../specs/cli-and-file-open.md#2-the-channel) on both sides: the socket path limit, requests taken in arrival order with a wake, each refusal the listener makes, a stalled client holding up no other, a stale socket replaced while a live one is left alone, the socket's mode, `connect_or_launch`'s retry and timeout, and a wait answering with its `end`, or `1` when dropped.
+**Covers** — [§2](../../../specs/cli-and-file-open.md#2-the-channel) on both sides: the socket path limit, requests taken in arrival order with a wake, each refusal the listener makes, a stalled client holding up no other, a stale socket replaced while a live one is left alone, the socket's mode, a `0755` state directory made `0700` by `bind`, `connect_or_launch`'s retry and timeout, and a wait answering with its `end`, or `1` when dropped.
 
 **Gotchas** — Bazel's test `TMPDIR` inside the macOS gate is too long for any absolute socket path, so a new case takes its dir from `fresh_state` or `dir_of_len`, never from `TMPDIR`.
 
@@ -477,6 +478,12 @@ Real Neovim.
 - A failed `Chdir` showing its `E344` as a toast, and `create_tabpage` into a missing directory keeping the tab.
 
 **Gotchas** — The backtick, newline and leading-`+` names are payloads: a form that builds Ex text from one of them runs `./x.md`, an executable in the core's working directory that creates a marker file, and the other names misread as another path. The backtick case comes first, so a form whose escape misses backticks fails the marker check.
+
+#### `private_state.rs`
+
+Real Neovim, in a binary of its own because it widens the hermetic state directory before its only core starts.
+
+**Covers** — [private state](../../../notes/wolf-core-decisions.md#private-state) at a core start: the state directory, the swap root, the spell and backup directories widened to `0755` beforehand tightened to `0700`, and the project's swap directory, `runtime_user` and `parsers_user` created `0700`. It first asserts that the umask leaves a new directory's group or other bits set, without which the created cases prove nothing.
 
 #### `prompt_input.rs`
 
@@ -721,6 +728,12 @@ Real Neovim and the default shell, pinned to `/bin/sh`, in a pty; `size = "mediu
 
 **Covers** — `toggle_terminal` opening the drawer on a core session, focusing it, and hiding it with the session kept; reopening reusing the session; the shell's exit closing the drawer and leaving no placeholder; split chords doing nothing in the drawer and `<C-w>c` hiding it; and the session surviving `restart_nvim`.
 
+#### `terminal_env.rs`
+
+Real Neovim and a real `/bin/sh` session in a pty, in a binary of its own because it sets the launch record in the process environment before any core starts; `size = "medium"`.
+
+**Covers** — the launch record of [Terminal sessions](../../../specs/terminal-panes.md#terminal-sessions): a named variable with a prior value taking it back, one without removed, the record and the prior removed, and a variable the record does not name reaching the shell unchanged.
+
 #### `terminal_input.rs`
 
 Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
@@ -740,6 +753,18 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 - A shell's exit reported while Neovim is blocked, then its pane closed; in a tabpage's last window, an empty buffer in its place.
 - `:close` of the placeholder and `close_terminal` hanging the shell up, and `shutdown` returning once every shell is reaped, one ignoring `SIGHUP` included.
 - A session surviving a Neovim kill and `restart_nvim` and re-bound through `bind_terminal`, and `queue_bind_terminal` landing behind an `Open` queued before it.
+
+#### `terminal_reports.rs`
+
+Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`, because the flood case waits out the shell's idle reads.
+
+**Covers**
+
+- A flood of `CSI c` queries from a program that does not read leaving it at most `TERMINAL_REPLY_QUEUE_MAX` of replies plus what the pty holds, and at least the cap less one reply; a `CSI c` after the program reads them answered again.
+- A Kitty graphics query answered with nothing but the `CSI c` reply after it.
+- An `OSC 7` report from another host ignored, one from `uname -n`'s host taken, and one naming a missing directory leaving `terminal_cwd` at the process cwd.
+
+**Gotchas** — The query after the flood must be a `CSI c`: a shorter reply can fit in the 0 to 8 bytes a full queue leaves, so it would pass even if written replies never freed their budget.
 
 #### `terminal_rescan.rs`
 

@@ -52,6 +52,18 @@ The embedded runtime — nvim, `init.lua`, the vendored plugins and parsers — 
 
 Core resolves the durable directories (`swap`, `spell`, `backup`, `runtime_user`, `parsers_user`) and hands them to `init.lua` as `WOLF_*` environment variables, so `init.lua` needs no platform knowledge. Seeding happens in `WolfCore::start`, not in `spawn`, so the crash-respawn path carries no new failure surface; a seed failure warns and startup continues.
 
+## Private state
+
+The directories Wolf creates under `state_dir()` are mode `0700`, and `wolf.sqlite` and its `-wal` and `-shm` sidecars `0600`, so on Linux no one who can traverse the home directory reads them. A directory or database file that grants its group or others anything is narrowed where Wolf would create it:
+
+- `state_dir()` and its swap root at every core start (`keep_state_private`), and `state_dir()` again at `OpenListener::bind`.
+- The project's swap directory and the spell and backup directories at every spawn.
+- The database files at every connection, right after SQLite's open and before the pragmas: SQLite creates the database with the umask's mode, and its first write in `WAL` mode creates the sidecars with the database's.
+
+`runtime_user/` and `parsers_user/` are created `0700` and never narrowed. They are the user's, and may be links into the user's own files; the private `state_dir()` already closes them to other users.
+
+A failed narrowing is logged and never fatal, except at `bind`, because a directory Wolf cannot chmod must not stop Neovim from starting.
+
 ## Naming the swap directories
 
 A project's swap directory is `state_dir()/swap/<swap_dir_name(cwd)>`: `FNV-1a` 64 over the canonical cwd's bytes, as 16 hex digits. `DefaultHasher`'s algorithm is unspecified, so a toolchain change could rename every directory and orphan the swap files that recover a crash. `FNV-1a` is fixed by its published definition, needs no dependency, and its published vectors check the code independently of it. A collision is harmless: `'directory'` ends in `//`, so Neovim names each swap file by its file's full path, and two projects sharing a directory never share a swap name.
@@ -60,7 +72,7 @@ Existing installs carry the legacy name, what `DefaultHasher::new()` fed by `Pat
 
 The stream `Path::hash` feeds the hasher is not the path's bytes and their count. It is each component's bytes, `RootDir` skipped, then the 8 little-endian bytes of a `chunk_bits` word that mixes the component lengths.
 
-The migration deletes nothing. A target that exists, or a rename that fails, leaves both directories and logs a warning at each start until one is removed by hand. The existence check comes first because `rename(2)` replaces an empty directory, which is what spawn's `create_dir_all` leaves; since `rename(2)` refuses a non-empty one, a concurrent start loses no swap file.
+The migration deletes nothing. A target that exists, or a rename that fails, leaves both directories and logs a warning at each start until one is removed by hand. The existence check comes first because `rename(2)` replaces an empty directory, which is what spawn's creation leaves; since `rename(2)` refuses a non-empty one, a concurrent start loses no swap file.
 
 ## Liveness and restart
 
@@ -148,6 +160,9 @@ Both accept loops, the open listener's and the browser preview's, wait `ACCEPT_B
 - `close_terminal` hangs a running session up rather than removing it, so its panes close by that same exit path.
 - A hang-up sends `SIGHUP` to the shell's group, closes the master, polls up to `TERMINAL_HANGUP_GRACE`, then sends `SIGKILL` and reaps. `shutdown` and `kill` hang every session up before joining any reader, so it takes one grace for all of them rather than one each.
 - libghostty-vt's callbacks only push onto an effect queue the `wolf_vt::Terminal` owns. They run inside a library call under the session lock, where a pty write or a lock would stall or deadlock, so whoever holds the lock drains the queue after the call and hands any reply to the writer.
+- A session queues replies only while their unwritten bytes fit under `TERMINAL_REPLY_QUEUE_MAX`, and drops whole replies past it, so a program that floods queries and never reads cannot grow the queue without bound. A reply's bytes count until the writer has written them, so the cap holds while a full pty blocks the writer. Typed input and pastes are never counted or dropped.
+- Each spawn undoes the launcher's record, `WOLF_LAUNCH_ENV` ([Terminal sessions](../specs/terminal-panes.md#terminal-sessions)), from core's own environment, and sets core's variables after it, so they win. A binary wrapper's additions cannot be subtracted ([why](flake.nix.md#wrapper-environment)), so the launcher records names and prior values instead.
+- An `OSC 7` host is compared with `gethostname` at each report, so a renamed host is seen. A rejected report changes nothing, and the last accepted directory stands. The reader checks that a newly reported directory exists before it builds the next frame, so `terminal_cwd`, which a front-end calls on its UI thread, touches no path; `router_split` checks the directory it starts the split in on the runtime.
 - A publish is coalesced to one per `TERMINAL_PUBLISH_INTERVAL`, the exit's excepted. A synchronized update defers it for at most `TERMINAL_RENDER_HOLD_MAX`, after which the hold counts as released until the program sets mode 2026 again, so a program that never ends its update cannot freeze its pane.
 - The `BufWipeout` notifier is silent while Neovim quits (`v:dying`, `v:exiting`), so quitting Neovim hangs up no session; core's own shutdown does.
 - Core learns Wolf's terminfo directory from `CoreConfig.terminfo_dir`, never from its own environment or a path relative to the executable. A per-core field lets one test process run a core with the directory and another without it, where changing the environment per test would race `getenv` on libtest's other threads. Core assumes no install layout, which differs per platform and is a test binary's under `cargo test` and `bazel test`. The front-ends fill the field from `WOLF_TERMINFO_DIR`, which packaging sets only as a default, following the `WOLF_NVIM_BIN` rule, so a developer's export wins.
@@ -279,7 +294,7 @@ Its limitations: the comparison and the unlink are separate calls, because POSIX
 - `wait_on` queues its registration as input, behind the `:edit` that opened the file, so the buffer exists when `init.lua` looks it up by name. A direct RPC could overtake that queued `:edit` and find no buffer.
 - The supervisor ends a crashed Neovim's waits itself, without waiting for `restart_nvim`, because the user may never restart, and the crashed Neovim's buffers are gone.
 - A command's hang-up is checked only when a hide asks `wolf_wait_live`, with no watcher thread per wait; otherwise the wait's final write fails and is ignored. A hung-up wait matters only to the "still waiting" toast, which must not name a file nobody waits for.
-- The socket is mode `0600`, because any process that can connect can make Wolf open a path.
+- The socket is mode `0600`, because any process that can connect can make Wolf open a path. It is bound only once the state directory is `0700`, so no other user can reach it between `bind` and the chmod, and `bind` refuses a directory it cannot make private. A umask around `bind` is rejected: the umask is process-wide, and a Neovim or shell forked meanwhile would keep it.
 - An existing socket file is probed before it is unlinked, and only a refused connect marks it as stale, left by a crashed app. Any other connect failure is returned and removes nothing, because it does not show the listener is gone: a socket of another kind, or one the user cannot connect to, may be live. A live listener's socket is `InUse`, and a file that is not a socket is never removed.
 - `Drop` unlinks the socket only when its `(dev, ino)` is still the one it bound, read through the absolute path recorded at bind, so a listener never removes a successor's socket, whatever the working directory has become.
 - The accept loop polls the listener beside one end of a socket pair that `Drop` closes, so a drop stops it at once rather than at the next connection.
@@ -302,6 +317,7 @@ Its limitations: the comparison and the unlink are separate calls, because POSIX
 - The file-search watcher does not cover a root it cannot watch, a session started with `WOLF_FS_WATCH=0` whose root no watched session shares, or any root when the watcher cannot start. A recursive inotify watch adds one watch per directory, ignored and skipped trees included, so a root as large as `$HOME` can exhaust `max_user_watches`. An FSEvents stream that fails to start is silent, because notify 8.2.0 ignores `FSEventStreamStart`'s result. An external change under such a root waits for an nvim trigger, and GNOME forwards no OS focus, so `FocusGained` never fires there.
 - An edit to `.git/info/exclude`, to the global excludes file, or to a `.gitignore` above the session root changes what the walk lists without forcing a rescan. The watcher's filter can also go on judging events by the rules it read before such an edit until the root stops being watched.
 - A launched app that exits before it listens leaves the command polling until `LAUNCH_TIMEOUT`, then exiting `2` saying Wolf is not running.
+- Programs the captive Neovim starts, such as `:!` commands, inherit the launcher's variables: Neovim keeps the app's environment, from which `init.lua` reads the treesitter directories.
 
 ## Deferred
 

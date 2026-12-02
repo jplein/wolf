@@ -184,7 +184,7 @@ Purpose: where the captive `runtime/nvim/init.lua` lives, as a function of injec
 
 **Gotchas**
 
-- Under `wrapGAppsHook4` the executable execs a wrapped sibling and `current_exe()` reads `/proc/self/exe`, so the parent is still `bin/`.
+- Under the package's wrapper the executable execs a wrapped sibling and `current_exe()` reads `/proc/self/exe`, so the parent is still `bin/`.
 
 #### `layout.rs`
 

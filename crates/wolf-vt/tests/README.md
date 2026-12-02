@@ -35,6 +35,7 @@ Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a match
 - A device status report queuing one `WritePty` with the cursor position, and a second `take_effects()` coming back empty.
 - `OSC 7` queuing `PwdChanged` with `pwd()` returning the URI as sent, and `OSC 2` queuing `TitleChanged` with `title()` returning it.
 - Mode 2026 set and reset queuing `RenderHold(true)` and `RenderHold(false)`, and a resize during a hold queuing `RenderHold(false)`.
+- A Kitty graphics query followed by `CSI c` queuing the device attributes reply alone, so graphics are off.
 
 #### `encoders.rs`
 

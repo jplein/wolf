@@ -603,7 +603,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 
 **Public API**
 
-- `start(launchCwd:coordinator:)` — the sole caller of `wolf_ffi_start`, registering the core in `WindowRegistry`. Defaults `WOLF_NVIM_BIN`, `WOLF_RG_BIN` and `WOLF_TERMINFO_DIR` to the bundle's (`overwrite=0`), so an export wins.
+- `start(launchCwd:coordinator:)` — the sole caller of `wolf_ffi_start`, registering the core in `WindowRegistry`. Defaults `WOLF_NVIM_BIN`, `WOLF_RG_BIN` and `WOLF_TERMINFO_DIR` to the bundle's only when unset, so an export wins, and names each one it sets in `WOLF_LAUNCH_ENV`, so terminal panes leave it out ([Terminal sessions](../../../../specs/terminal-panes.md#terminal-sessions)).
 - `wolfTabId` — the tab's [`WOLF_TAB_ID`](../../../../specs/cli-and-file-open.md#3-tab-ids), set in `start` before any session and kept by a crash restart.
 - `view` — the tab it serves, weak; a live test stands a recording `TabCoreView` in.
 - `onWake()` and its siblings — the wake bridges' targets.

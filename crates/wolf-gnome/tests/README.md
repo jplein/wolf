@@ -165,12 +165,12 @@ A measured gap, something the code does that no test observes, is recorded in [W
 **Covers**
 
 - The tree `nix build .#wolf-gnome` installs, read out of the store path `WOLF_PACKAGE_OUT` names. The captive `init.lua` is byte-identical to the checkout's and sits at `<out>/bin` joined with the resolver's own `INSTALLED_INIT_LUA_RELATIVE`; both vendored Lua trees are non-empty beside it, carrying what the Bazel filegroups keep and none of what they exclude.
-- `bin/wolf` refusing `--bogus` with its usage line; the desktop entry's exact `Exec`, `$out/bin/wolf %f`, and `MimeType`; each icon decoding to the pixel size its hicolor directory names; the wrapper naming every variable it must supply and never `WOLF_INIT_LUA`; both editor font families beside an additive `fonts.conf`; the Symbols Nerd Font Mono icon face under the `share/fonts` that `fonts.conf` names, with both of its upstream notices under `share/licenses/`; the compiled `xterm-ghostty` entry at `share/wolf/terminfo/x/xterm-ghostty`, in ncurses' compiled format, naming `xterm-ghostty` first and carrying the extended `setrgbf` that only `tic -x` keeps.
+- `bin/wolf` refusing `--bogus` with its usage line; the desktop entry's exact `Exec`, `$out/bin/wolf %f`, and `MimeType`; each icon decoding to the pixel size its hicolor directory names; the shell wrapper naming every variable it must supply and never `WOLF_INIT_LUA`, and recording the launch environment first; both editor font families beside an additive `fonts.conf`; the Symbols Nerd Font Mono icon face under the `share/fonts` that `fonts.conf` names, with both of its upstream notices under `share/licenses/`; the compiled `xterm-ghostty` entry at `share/wolf/terminfo/x/xterm-ghostty`, in ncurses' compiled format, naming `xterm-ghostty` first and carrying the extended `setrgbf` that only `tic -x` keeps.
 
 **Gotchas**
 
 - Every test is `#[ignore]`d, its precondition panics rather than skipping, and one command satisfies it: `./tools/wolf-package-smoke.sh`. Every falsifier here is a `flake.nix` edit.
-- An empty sibling tree is worse than an absent one, and is asserted apart from a missing file. `init.lua` gates each tree on an `fs_stat` of the directory, which an empty one satisfies, so `:colorscheme lighthouse` errors, the file aborts mid-way and the application dies naming a function nobody wrote.
+- An empty sibling tree is worse than an absent one, and is asserted apart from a missing file. `init.lua` gates each tree on an `fs_stat` of the directory, which an empty one satisfies, so `:colorscheme lighthouse` errors and the application dies.
 - The icons are decoded rather than opened, because the defect worth catching — an export installed into a directory naming a different size — passes every existence check.
 
 #### `paint_golden.rs`

@@ -152,6 +152,10 @@ Resolves the platform state directory, which holds `wolf.sqlite`, and the direct
 - `state_dir()` — `WOLF_STATE_DIR` overrides the platform default; `swap_dir_for(cwd)` derives a stable per-project swap dir under it, named by `swap_dir_name(cwd)`, a toolchain-independent hash, so a fresh nvim finds a dead one's swaps ([why](../../../notes/wolf-core-decisions.md#naming-the-swap-directories)). `migrate_legacy_swap_dir(cwd)` moves a `legacy_swap_dir_name(cwd)` dir to that name, and must run before anything creates it.
 - `spell_dir()` / `backup_dir()` / `runtime_user_dir()` / `parsers_user_dir()` — global subdirs of `state_dir()`, not per-project, exported as matching `WOLF_*` env vars; `None` when unresolvable. `seed_runtime_user_dir(dir)` seeds the `INIT_USER_FILE_NAME` template into a missing or empty dir only; a non-empty dir is never touched, even without the template ([why](../../../notes/wolf-core-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
 
+**Decisions**
+
+- Every directory Wolf creates under `state_dir()` is `PRIVATE_DIR_MODE`, through the crate-private `create_private_dir`. `ensure_private_dir` also narrows a wider existing one, and `keep_state_private` does so for `state_dir()` and its swap root at each start, but never for `runtime_user/` or `parsers_user/` ([why](../../../notes/wolf-core-decisions.md#private-state)).
+
 #### `app_state.rs`
 
 Purpose: the model of [§2](../../../specs/application-state.md#2-the-state-model), the rule that picks a directory's project state, and the restore helpers of [§5](../../../specs/application-state.md#5-restoring-at-launch). Its types serialize to the spec's JSON.
@@ -364,6 +368,7 @@ Purpose: the crate-private open, versioning and recovery of `wolf.sqlite`, by [�
 - A newer state table's flag is sticky across reopens and heals ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)).
 - Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, and only while the path names the file the failing connection opened ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
 - Every `Table::open_all` deletes the files [§1 removes](../../../specs/application-state.md#files-wolf-removes), `state.json` among them.
+- Each connection makes the database and its sidecars `DB_FILE_MODE` right after SQLite's open, before the pragmas, and creates a missing state directory private ([why](../../../notes/wolf-core-decisions.md#private-state)).
 - A core's `MruStore`, `RecentDirs` and `CommandMru` share one `open_all` handle, which `WolfCore::start` builds through each store's crate-private `with_table` ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)).
 
 #### `mru.rs`
@@ -513,6 +518,8 @@ Purpose: the terminal sessions core owns, each a pty, a shell, a `wolf_vt::Termi
 - `live_terminals` lists running sessions only, while an exited session's frame stays readable until its pane closes ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
 - The drawer, restart and restore methods, `toggle_terminal`, `drawer_terminal`, `queue_bind_terminal` and `terminal_cwd`, are specified in [Terminal panes](../../../specs/terminal-panes.md#the-drawer).
 - `set_tab_id` reaches only the sessions started after it ([§3](../../../specs/cli-and-file-open.md#3-tab-ids)).
+- `TERMINAL_REPLY_QUEUE_MAX` bounds the bytes of query replies a session holds for its pty ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
+- `terminal_cwd` checks no path on the calling thread, so a front-end may call it on its UI thread; the directory it returns may have gone since the reader checked it.
 
 **Decisions**
 
@@ -554,7 +561,7 @@ Purpose: the channel of [§2](../../../specs/cli-and-file-open.md#2-the-channel)
 **Public API**
 
 - `open_socket_path` refuses a path over `OPEN_SOCKET_PATH_MAX` bytes, measured as given. `connect`, `connect_or_launch` and `bind` check it before touching the filesystem.
-- `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
+- `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. It makes the state directory `0700` before it binds, and refuses one it cannot make private with `Io`. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
 - `ACCEPT_BACKOFF` is how long both accept loops, this listener's and `browser_preview.rs`'s, wait after a failed accept ([why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 - `drain_taken` returns each request as a `TakenRequest` holding its `OpenWait` when it waits, which answers its command once, `1` when it drops unended; `drain_requests` drops every wait.
 - The listener refuses, and never queues, a malformed request, a relative path, a line over `OPEN_REQUEST_MAX`, one not sent within `OPEN_REQUEST_TIMEOUT`, and a wait whose target is not a file.
