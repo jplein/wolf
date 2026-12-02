@@ -548,7 +548,7 @@ Real Neovim.
 
 Real Neovim and the real pinned `rg`, `//bazel/rg:rg_tree` staged as `data`.
 
-**Covers** — `start_search` streaming into a `SearchSession`, its `all_files`, `use_regex` and `case_sensitive` toggles, `match_ranges` and `column` on a multi-submatch line, the `open_at` round trip, and the `.git/` and `.wolf/` exclusion while `.github/` is searched.
+**Covers** — `start_search` streaming into a `SearchSession`, its `all_files`, `use_regex` and `case_sensitive` toggles, `match_ranges` and `column` on a multi-submatch line, the `open_at` round trip, and the `.git/` and `.wolf/` exclusion while `.github/` is searched. It also covers the [ceiling](../../../notes/wolf-core-decisions.md#the-content-search-ceiling): a CRLF regex range clamped to the line; a long line stored as a bounded window that projects as the whole line does, with ranges cut to it; a range with no text in the line, empty or in its line ending, never placing that window; the match cap, with `truncated`, and a search of exactly the cap untruncated; and the size limit at and one byte past `SEARCH_MAX_FILESIZE`.
 
 **Gotchas** — Without a resolvable `WOLF_RG_BIN`, `rg_bin_or_skip` turns every case into a passing no-op, so green alone does not prove rg ran.
 
@@ -562,7 +562,7 @@ Real Neovim and deliberately no rg: the target stages no `rg_tree` and sets no `
 
 Headless.
 
-**Covers** — `search_tree`'s public projection: `file_label`, `project`'s grouping and order, and `context_window` truncation at either end and the middle of a line, on multibyte and emoji boundaries. The private rg-JSON parsers are the in-source tests' of `src/search.rs`.
+**Covers** — `search_tree`'s public projection: `file_label`, `project`'s grouping and order, and `context_window` truncation at either end and the middle of a line, on multibyte and emoji boundaries, and clamping a CRLF range that runs past its line rather than panicking. The private rg-JSON parsers are the in-source tests' of `src/search.rs`.
 
 #### `search_root_out_of_band.rs`
 

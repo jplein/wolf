@@ -37,7 +37,7 @@ Everything below is re-exported from the crate root as `wolf_core::…`. The own
 | Open channel       | `OpenListener`, `OpenClient`, `OpenRequest`, `OpenReply`, `OpenWait`, `TakenRequest`, `OpenChannelError`, `open_socket_path`, `OPEN_SOCKET_*` |
 | Commands           | `Command`, `CommandSpec`, `COMMAND_SPECS`, `MenuGroup`, `CloseTabAnswer`, `UnsavedAnswer`                                                     |
 | File picker        | `FileSearch`, `FileEntry`, `FileSearchReadGuard`, `rank_matches`, `MruStore`                                                                  |
-| Content search     | `SearchSession`, `SearchOptions`, `SearchMatch`, `project`, `context_window`                                                                  |
+| Content search     | `SearchSession`, `SearchOptions`, `SearchMatch`, `project`, `context_window`, `SEARCH_*`                                                      |
 | Buffer picker      | `rank_buffers`, `BufInfo`, `BufferRow`                                                                                                        |
 | Command palette    | `rank_palette`, `PaletteRow`, `CommandMru`                                                                                                    |
 | File tree          | `children_of`, `ancestors_to_reveal`, `rel_path_for`, `TreeIndex`                                                                             |

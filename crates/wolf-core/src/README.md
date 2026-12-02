@@ -276,12 +276,15 @@ Purpose: the ripgrep-backed content search behind the sidebar panel's `SearchSes
 **Public API**
 
 - `SearchOptions` — `case_sensitive` selects `rg -s` or `-i` outright; there is no smart-case. `all_files` off restricts the search to Markdown globs.
-- `SearchMatch` — `column` and `match_ranges` are byte offsets into `line_text`; `rel_path` falls back to the absolute path outside the root.
+- `SearchMatch` — `line_text` is the matched line, or a window of it around the first match when long; `match_ranges` are byte offsets into it, clamped to it, with empty ranges dropped. `column` is a byte offset into the file's line, for `open_at`. `rel_path` falls back to the absolute path outside the root.
 - `SearchState::matches` — in rg emission order; [`search_tree::project`](#search_treers) imposes the display order.
+- `SearchState::truncated` — rg was stopped past `SEARCH_MAX_MATCHES`. A file skipped over `SEARCH_MAX_FILESIZE` does not set it.
+- `SEARCH_LINE_CONTEXT` — the characters a stored line keeps each side of its first match.
 
 **Decisions**
 
 - `--no-config` keeps results independent of the user's ripgrep config, `-e` protects a query starting with a dash, and `--` separates the root.
+- The match cap, the file-size limit, the line window and the range clamp are the [content-search ceiling](../../../notes/wolf-core-decisions.md#the-content-search-ceiling).
 
 #### `search_tree.rs`
 
@@ -291,7 +294,7 @@ Purpose: the pure projection of a flat `SearchMatch` list into the panel's two-l
 
 - `project` — groups by `abs_path`, sorts groups by `rel_path` case-insensitively with the raw `rel_path` as tie-break, and stable-sorts each group's lines by line number.
 - `SearchFileGroup::match_indices` — indices into the exact slice passed to `project`; they mean nothing against any other snapshot.
-- `context_window(line, ranges, budget)` — `budget` counts characters, never pixels. The returned `ranges` are byte offsets re-based into the returned `text`.
+- `context_window(line, ranges, budget)` — `budget` counts characters, never pixels. `ranges` are first clamped to `line`, so one past it cannot panic ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)). The returned `ranges` are byte offsets re-based into the returned `text`.
 
 **Decisions**
 
