@@ -50,19 +50,19 @@ Notifies **`wolf_full_width`** with one list of `{ win, vim.b[buf].wolf_full_wid
 
 #### `wolf_setup_layout(chan)`
 
-Rebinds the window chords and the `:split`/`:close`/`:quit` families to report layout intents, because the shell owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../../crates/wolf-core/src/layout.rs):
+Rebinds the window chords and routes the typed quit, close and split commands to report layout intents, because the shell owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../../crates/wolf-core/src/layout.rs):
 
 - `{ action = "split", orientation = "h"|"v", from, win }` — nvim splits first, then reports both handles.
 - `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: the shell resolves the neighbour and moves focus.
 - `{ action = "drawer_open", win }` — from `wolf_toggle_terminal`, through `_G.wolf_emit_drawer`.
 
-`<C-w>c`, `<C-w>q` and `:close` refuse the tab's last pane and report nothing ([why](#decisions)). The drawer, in no pane tree, does not count as a pane.
+`<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` refuse the tab's last pane and report nothing ([why](#decisions)). The drawer, in no pane tree, does not count as a pane.
 
 It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane).
 
 `_G.wolf_split_pane(orient)`, the split commands' entry, is `wolf_do_split` but in a terminal placeholder, where it notifies **`wolf_terminal_split`** with the session id and `orient` for core to start the session.
 
-Bindings: `<C-w>`, `ZZ`, `ZQ`, the split and close abbreviations, the quit families through `:WolfQuit`, `:WolfWriteQuit`, `:WolfQuitAll` and `:WolfWriteQuitAll`, and `bd` and `bw` onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). [`wolf_wait_register`](#wolf_wait_registerpath-id) describes its `wolf --wait` tracking and `:cq`.
+Bindings: the `<C-w>` chords, which in Visual mode leave it first; `ZZ` and `ZQ`; a `CmdlineLeave` router handing typed quit, close and split commands to `:WolfEx`; and `bd` and `bw` onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). [`wolf_wait_register`](#wolf_wait_registerpath-id) describes its `wolf --wait` tracking and `:cq`.
 
 #### `wolf_setup_dir_tracking(chan)`
 
@@ -194,7 +194,7 @@ Returns the tab-local working directory of the tabpage named by its stable handl
 
 #### `wolf_refuse_unsaved()`
 
-Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](../../specs/application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`. `do_quit` calls it unless forced, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
+Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](../../specs/application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`. `do_quit` runs the same check, passing over its own window's buffer for a forced `:q` and skipping it for a forced `:qa`, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
 
 The search takes the order of Neovim's `check_changed_any`. The current buffer gives `E37`, and any other `E162` with the name Vim gives. Unlike native `:qa`, it does not show the refused buffer, because a refusal changes nothing.
 
@@ -234,7 +234,7 @@ Shows core terminal session `id` in window `win` (`0` for the current one), spli
 
 #### `wolf_terminal_exited(id)`
 
-Closes every window showing session `id`, giving a tabpage's last window a new empty buffer instead, and returns how many it closed or emptied. It then deletes every buffer still tagged with `id`, so a hidden drawer placeholder goes too: its wipe tells core the session is gone, and the next toggle starts a new shell.
+Closes every window showing session `id`, giving the tab's last pane, the drawer not counting, a new empty buffer instead, and returns how many it closed or emptied. It then deletes every buffer still tagged with `id`, so a hidden drawer placeholder goes too: its wipe tells core the session is gone, and the next toggle starts a new shell.
 
 #### `wolf_terminal_close(win)`
 
@@ -302,7 +302,7 @@ Registers `wolf --wait` `id`, from core's `RegisterWait`, on the listed buffer n
 
 The `WolfWait` augroup, which `wolf_setup_layout` installs, notifies **`wolf_wait_ended`** with `(ids, status)`. A buffer ends its waits with `0` when [§6](../../specs/cli-and-file-open.md#6-waiting) counts it closed. A hide ends nothing: once the buffer shows in no window, a **`wolf_wait_live`** request asks core which of its waits are still connected, since a killed command leaves its wait registered ([mechanism](../../notes/runtime/nvim/init.lua.md#a-hide-asks-core)). While any is, it echoes `wolf --wait is still waiting for <file>` into the message history, which shows as a toast.
 
-`:cq` and `:cquit` run `:WolfCquit`. In a window showing a waited buffer it ends that buffer's waits with `1` and `bdelete!`s it rather than quitting, because a captive Neovim that quits is a crash, which would end every wait in the tab ([§6](../../specs/cli-and-file-open.md#6-waiting)). Anywhere else it runs `cquit` with the same bang and argument.
+A typed `:cq`, in any spelling, is routed. In a window showing a waited buffer it ends that buffer's waits with `1` and `bdelete!`s it rather than quitting, because a captive Neovim that quits is a crash, which would end every wait in the tab ([§6](../../specs/cli-and-file-open.md#6-waiting)). Anywhere else it runs Neovim's own `:cquit` as typed.
 
 #### `wolf_next_untitled(cwd, exclude_buf, extra_collision)`
 
@@ -366,17 +366,23 @@ With no `curl` on `PATH` for the download, the handler toasts a warning instead 
 
 **`init_user.lua` loads last, and its errors warn instead of failing startup**, so user settings override every Wolf default and a broken user file costs a `:messages` warning rather than the editor. Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
 
-**A typed close reports no intent.** `<C-w>c`, `<C-w>q` and `:close` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
+**A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
 
-**The `:q` family routes through internal user commands, not registry commands**, and closes the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives. A failing write variant aborts the quit, as native `:wq` does, and echoes the write's error as an `ErrorMsg`, which shows as a toast: `:wqa` and `:xa` first run `:wall`, whose failure aborts. Unless forced, the tab closes only once [`wolf_refuse_unsaved`](#wolf_refuse_unsaved) finds nothing unsaved, hidden buffers included, because the tab's Neovim and all its buffers end when the tab closes. Normal-mode `ZZ` and `ZQ` map onto it too, because the native keys quit Neovim on a tab's last pane, a crash that ends every wait in the tab with `1` ([§6](../../specs/cli-and-file-open.md#6-waiting)).
+**Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd reads each finished `:` line after abbreviation, parses it one `|` segment at a time with `nvim_parse_cmd`, and from the first quit, close or split on rewrites it to `:WolfEx <rest>`. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole, and runs what follows only when its own command neither refused nor failed.
+
+Each alternative fails ([measurements](../../notes/captive-nvim-command-line.md#measurements)). An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. A split drops `:tab`, since Wolf owns tabpages, and a quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
+
+**The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit, as native `:wq` does, and echoes the write's error as an `ErrorMsg`, which shows as a toast: `:wqa` and `:xa` first run `:wall`, whose failure aborts. Normal-mode `ZZ` and `ZQ` map onto it too, because the native keys quit Neovim on a tab's last pane, a crash that ends every wait in the tab with `1` ([§6](../../specs/cli-and-file-open.md#6-waiting)).
+
+Unforced, the tab closes only once [`wolf_refuse_unsaved`](#wolf_refuse_unsaved) finds nothing unsaved, hidden buffers included, because the tab's Neovim and all its buffers end when the tab closes. Forced, `:q!`, `:wq!` and `ZQ` pass over only their own window's buffer, as Vim's own `:q!` refuses on another modified buffer, and `:qa!` checks nothing.
+
+**A typed split runs Neovim's own command, then reports the window it made**, so its file opens in the new pane, and `:new` and `:vnew` open an empty buffer. A split that made no window reports nothing.
 
 **A quit that closes the tab ends the waits of every buffer of the tab before it notifies `close_tab`.** The front-end shuts the tab's core down on that command, which ends every wait still held with `1`, and the `0` must reach the command first ([mechanism](../../notes/runtime/nvim/init.lua.md#waits-end-before-the-tab-closes)).
 
 **`:bd` and `:bw` are intercepted, because beside the drawer they would close the tab's last pane.** Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. When the deletion would empty every window but the drawer, and the drawer is not current, `do_bdelete` first shows in the current window the buffer Neovim would pick there (`bdelete_replacement`, a port of Neovim 0.12's `do_buffer_ext`) or a new empty one. Then Neovim's own command runs, so other windows close as Neovim closes them and a `wolf --wait` on the buffer still ends with `0`.
 
-A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error from Neovim's command echoes as its `E…` message, as E37 and E162 do, since a Lua user command would print a traceback. `:WolfCquit` deletes through the same helper.
-
-**There are deliberately no `q!`, `wq!` or `qa!` abbreviations.** `!` is not a keyword character, so such an abbreviation would be dead: `:q!` fires the bare-`q` abbreviation and the `!` rides through to `:WolfQuit!`, whose callback reads `o.bang`. `a` is a keyword character, so `:qa` forms a distinct word that never collides with bare `q`.
+A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error from Neovim's command echoes as its `E…` message, as E37 and E162 do, since a Lua user command would print a traceback. A `:cq` in a waited window deletes through the same helper.
 
 **Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because Wolf owns all tabpage lifecycle**: a typed `:tabnew` or `:tabclose` would create or close a tabpage under the front-end. `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
 
@@ -391,6 +397,10 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 ## Limitations
 
 - `:bunload`, the ranged or counted forms of `:bd` and `:bw` (`:3bd`, `:%bd`) and a scripted `bdelete` reach Neovim's own commands, which close the tab's last pane beside the drawer.
+- A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
+- The command history holds a routed line as `:WolfEx <line>`, which runs the same when recalled.
+- `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
+- Other window-making commands, such as `:sball`, `<C-w>f` and `<C-w>^`, get no pane ([why](../../specs/architecture.md#split-panes--present-limitations)).
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
 - The open-file mirror reports one global file set, attached to every tabpage triple, and only `active_path` is per-tabpage. A restart of a Neovim with several tabpages therefore reopens every file in every tabpage, each with the correct focused file.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.

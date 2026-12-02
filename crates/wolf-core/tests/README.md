@@ -32,7 +32,7 @@ Its own helpers:
 - `start_core_with_temp_md[_sized]` opens a temp `.md` and returns once `FlushWaiter::wait_for_open` sees it current and drawn. It panics naming the file after `FLUSH_TIMEOUT`.
 - `short_tempdir()` returns an owned, canonical temp dir under the first of the OS temp dir and `/tmp` that is writable and at most `SHORT_TEMP_ROOT_MAX` bytes canonical. A swap-bearing fixture placed in it must keep its name within `SHORT_FIXTURE_NAME_MAX`; `SWAP_NAME_MAX` mirrors init.lua's constant.
 - Terminal extras over the shared session helpers: `interactive_sh` and `cat_command` build `/bin/sh` commands. `cat_command(prelude)` prints `prelude`, makes its tty raw without echo, prints `CAT_READY` and becomes `cat -v`, so `cat_output` shows each byte the session was sent. `open_cat`, `run_line`, `term_key`, `term_ctrl` and `settle_for` drive a session; `win_terminal`, `terminal_windows`, `active_window` and `grid_of_win` read the bindings in `win_buffers`; `wait_for_pid`, `pid_alive` and `wait_for_pid_gone` follow a shell's process.
-- `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s abbreviations: `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
+- `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s command-line routing: `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
 - `self_sigkill` crashes nvim from its own `:lua` line, so what the command line shows afterwards is not pinned: a dying nvim's last frames may be lost ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `probe_values` evaluates expressions inside the live nvim by having it `writefile` them to a probe path and polling that file — the eval channel for a core that exposes no eval RPC. Its timeout names the active window and its `win_buffers` entry.
 - `shipped_en_spell_file(core)` returns the live nvim's `$VIMRUNTIME/spell/en.utf-8.spl`, the only `.spl` the pinned Neovim ships, which a test copies as another language's spell file. It panics naming the path when the file is missing.
@@ -168,7 +168,7 @@ Real Neovim; the `COMMAND_SPECS` registry tests at the bottom start no core.
 
 **Covers**
 
-- The command channel's two faces, `:Wolf<Pascal>` and `require('wolf').<snake>()`, each enqueueing its `Command`; the `:q`/`:q!`/`:wq`/`:qa`/`:qa!`/`:wqa` overrides draining `CloseTab`; `ZZ` and `ZQ` closing the last pane's tab with Neovim alive; and the registry's invariants.
+- The command channel's two faces, `:Wolf<Pascal>` and `require('wolf').<snake>()`, each enqueueing its `Command`; the `:q`/`:q!`/`:wq`/`:qa`/`:qa!`/`:wqa` overrides draining `CloseTab`, `:q!` when only its own buffer is modified; `ZZ` and `ZQ` closing the last pane's tab with Neovim alive; and the registry's invariants.
 - The quits' tab-wide refusals, E37 for the current buffer and E162 for any other, and that no quit notifies `CloseWindow`.
 - `:wq` on a file made read-only after it opened showing the write's `E505` in the toast and draining no `CloseTab`.
 - `request_close_tab()`, `request_unsaved()` and `show_unsaved()` over each answer, `NoAnswer` from a killed Neovim included.
@@ -212,8 +212,9 @@ Real Neovim and the default shell, pinned to `/bin/sh`, in the drawer's pty; `si
 **Covers** — the tab's last pane beside the drawer, which [`wolf_setup_layout`](../../../runtime/nvim/README.md#wolf_setup_layoutchan) defines with the drawer not counting:
 
 - `:bd` and `:bw` in the only editor window keeping it, on the file shown before or a new unnamed buffer, and refusing a modified buffer with `E89`.
-- `:q`, `:wq`, `:x`, `ZZ`, `ZQ` and `InputEvent::ClosePane` draining `CloseTab`; `:close`, `<C-w>c` and `<C-w>q` refused.
+- `:q`, `:wq`, `:x`, `ZZ`, `ZQ` and `InputEvent::ClosePane` draining `CloseTab`; `:close`, `:hide`, `:wincmd c`, `<C-w>c` and `<C-w>q` refused.
 - `<C-w>q` and `ClosePane` on the drawer closing only the drawer, its session live.
+- A lone terminal pane's shell exiting keeping the pane, on an empty buffer, and the tab.
 
 #### `editorconfig.rs`
 
@@ -231,6 +232,17 @@ Real Neovim.
 Real Neovim.
 
 **Covers** — the startup `wolf_cwd` emit never recording the launch directory into the folder MRU, while a later `:cd` lands at rank 0, through `WolfCore::recent_dirs()` and the physical `wolf.sqlite`.
+
+#### `ex_interception.rs`
+
+Real Neovim; `size = "medium"`.
+
+**Covers** — `init.lua`'s command-line routing, each form typed as keys:
+
+- Each quit spelling, `:qu`, `:exi`, `:wqal`, `:conf q` and `:w|q` among them, closing a clean last pane through `CloseTab` with Neovim alive.
+- Each refusing on a last pane beside a hidden modified buffer with E162 naming it, `:q!`, `:wq!` and `ZQ` included, and keeping that buffer and the current one.
+- `<C-w><C-q>`, `:wincmd q` and Visual `<C-w>q` refused on the last pane.
+- The split commands and chords reporting a `Split` for the window they made, with their file in it, `:tab` dropped and `:vnew` and `<C-w>n` empty.
 
 #### `file_open_pane.rs`
 
@@ -281,7 +293,7 @@ Real Neovim, which only the cursor and mode case uses.
 
 Real Neovim.
 
-**Covers** — the layout intent channel with the init.lua overrides installed: the `<C-w>` chords and the abbreviated Ex commands emitting `Split` and `FocusDir`, `focus_win` moving `active_win` and `current_file`, `<C-w>c` on the last window doing nothing, and `:q`, `ZZ` and `ZQ` among several panes closing only the current one.
+**Covers** — the layout intent channel with the init.lua overrides installed: the `<C-w>` chords and the typed Ex commands emitting `Split` and `FocusDir`, `focus_win` moving `active_win` and `current_file`, `<C-w>c` on the last window doing nothing, and `:q`, `ZZ` and `ZQ` among several panes closing only the current one.
 
 **Gotchas** — Focus is a pure intent, so `<C-w>l` must leave nvim's focus and `active_win` unchanged, which only the `SETTLE` delay makes meaningful.
 
