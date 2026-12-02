@@ -1,12 +1,12 @@
 # tools/lint
 
-Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, [four checks over the test sources](#what-the-test-source-checks-check), a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script and of the check of regina's copied definition sections, and the comment checks of [doc-lint](../doc-lint/README.md).
+Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, [four checks over the test sources](#what-the-test-source-checks-check), a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script, of the check of regina's copied definition sections and of the check that every Rust version pin agrees, and the comment checks of [doc-lint](../doc-lint/README.md).
 
 Each tool has a check target (`bazel test`, reports and fails on violations) and, where a fixer exists, a fix target (`bazel run`, rewrites files in place under `$BUILD_WORKSPACE_DIRECTORY`).
 
 These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). The wolf-core dependency checker has no target of its own: the `wolf-core-deps` gate of [`gates.sh`](../../gates.sh) runs it on both platforms, and only its test is a target.
 
-The same holds for `prettier_claude.sh` and `regina_sections_check.sh`, which the `prettier-claude` and `regina-sections` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
+The same holds for `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`, which the `prettier-claude`, `regina-sections` and `rust-version` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
 
 The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs it, because Linux has no Bazel, and a test action can neither write its probe into the source tree nor query its own workspace, whose server is busy running that test.
 
@@ -16,7 +16,7 @@ Every check target runs under `bazel test //...`, and any finding fails it. clip
 
 ## Toolchains and binaries
 
-- clippy comes from the toolchain `rules_rust` downloads (Rust 1.85.0), and rustfmt from its separate rustfmt toolchain, a nightly that reports `rustfmt 1.9.0-nightly (57d06900fd 2026-05-27)`. The Darwin devShell ships no standalone cargo/rustc/clippy/rustfmt.
+- clippy comes from the toolchain `rules_rust` downloads, Rust 1.96.1, the Linux devShell's version too, which [`rust_version_check.sh`](#rust_version_checksh) keeps equal. rustfmt comes from its separate rustfmt toolchain, a nightly that reports `rustfmt 1.9.0-nightly (57d06900fd 2026-05-27)`, which `MODULE.bazel`'s `rustfmt_version` pins so that a `rules_rust` bump leaves it alone. The Darwin devShell ships no standalone cargo/rustc/clippy/rustfmt.
 - `:fix` and `:rustfmt_files.fix` run that rustfmt toolchain's binary, which `:rustfmt_files.fix` stages through `@rules_rust//rust/toolchain:current_rustfmt_toolchain`. The `rust_toolchain`'s own `rustfmt` aborts at load time, unable to find its `librustc_driver`, and `@rules_rust//tools/upstream_wrapper:rustfmt` passes no `--edition`, so rustfmt's default of 2015 rejects `async fn`.
 - swift-format is the host Xcode binary, resolved at runtime by `find_swift_format` in `swift_format_lib.sh`: `xcrun --find swift-format`, then `xcode-select -p`, then the canonical Xcode path, because Bazel test actions run with a scrubbed environment. `swift_format_check.sh` and `swift_format_fix.sh` source it, and `:fix` reaches it through `:swift_format.fix`.
 - The host swift-format is not a Bazel input, so `:swift_format`, `:swift_format_check_test` and `:swift_format_fix_test` are tagged `external`, and Bazel reruns them on every `bazel test`. Without the tag an Xcode upgrade would leave a cached pass standing.
@@ -56,6 +56,7 @@ Every check target runs under `bazel test //...`, and any finding fails it. clip
 | regina clean test                  | `:regina_run_clean_test`         | `bazel test //tools/lint:regina_run_clean_test`                    |
 | .claude/ prettier test             | `:prettier_claude_test`          | `bazel test //tools/lint:prettier_claude_test`                     |
 | regina sections checker test       | `:regina_sections_check_test`    | `bazel test //tools/lint:regina_sections_check_test`               |
+| Rust version checker test          | `:rust_version_check_test`       | `bazel test //tools/lint:rust_version_check_test`                  |
 | all checks                         | `:check`                         | `bazel test //tools/lint:check`                                    |
 | all fixes                          | `:fix`                           | `bazel run //tools/lint:fix`                                       |
 
@@ -102,6 +103,7 @@ Internal targets: `:clippy_core`, `:clippy_ffi`, `:clippy_test_support`, `:clipp
 
 - `:prettier_claude_test` runs `prettier_claude_test.sh`, which runs a copy of `prettier_claude.sh` from outside a scratch repository holding formatted files in each gated `.claude/` directory and misformatted ones in the rest of `.claude/`, in a gitignored file and at the root. It first checks that this prettier flags each misformatted file, else the out-of-scope assertions would prove nothing. The clean scope must exit 0 with no `[warn]` or `[error]` line, and a misformatted file added to any of them must exit 1 naming it. prettier comes from the client `PATH`, through `env_inherit`, so the target is `external`. It is also the Linux gate step `prettier-claude-test`.
 - `:regina_sections_check_test` runs `regina_sections_check_test.sh`, which runs a copy of `regina_sections_check.sh` over six scratch definitions, rebuilt before each case. An unmutated set passes, though its unlisted sections and the two worker versions differ; a change to some copies of a listed section or paragraph exits 1 with `FAIL:` lines naming it alone; and a shared section renamed in every copy fails as missing from each. It is sandboxed, under macOS `/bin/bash` 3.2 and BSD awk, and also the Linux gate step `regina-sections-check-test`.
+- `:rust_version_check_test` runs `rust_version_check_test.sh`, which runs a copy of `rust_version_check.sh` over a scratch `MODULE.bazel`, `flake.nix` and pair of Cargo manifests, rebuilt before each case. It runs the copy from outside that checkout, so the check must find its sources from its own path. Agreeing versions pass, though decoy `versions` and `rust-version` lines sit outside the call and tables the check reads; one source changed alone exits 1 with exactly the `FAIL:` lines that set it against `MODULE.bazel`; an unpinned or extra `rust-bin` toolchain fails; and a missing `rust-version` fails rather than passing as agreement. It is sandboxed, under macOS `/bin/bash` 3.2 and BSD awk, and also the Linux gate step `rust-version-check-test`.
 
 - `:fix` is the custom `fix_all` rule: it stages the rust toolchain, the separate rules_rust rustfmt toolchain, `:swift_format.fix` and the libghostty-vt archive, then runs rustfmt over `wolf-core`, `wolf-ffi`, `wolf-test-support` and `wolf-vt`, then `cargo clippy --fix`, then that fixer with no arguments, which formats every wolf-macos source and test, all in place.
 
@@ -214,8 +216,8 @@ The script holds both helper paths, and one that is missing or holds no read fai
 - The fixers are non-hermetic. `cargo clippy --fix` reaches crates.io (network) and the host cc toolchain. `cargo clippy --fix` is scoped to `-p wolf-core -p wolf-ffi`, because wolf-gnome's GTK stack does not build on macOS. Cargo still builds `wolf-vt` as `wolf-core`'s dependency, and its `build.rs` panics with no `WOLF_GHOSTTY_VT_DIR`, which macOS does not export. So `:clippy.fix` and `:fix` stage the Bazel-built archive, link it into a scratch prefix's `lib/` and export that prefix before the cargo step.
 - swift-format scope. Only hand-written `wolf-macos` Swift is covered: every file under its `Sources/` and `Tests/`. The machine-generated swift-bridge bindings under `crates/wolf-ffi/generated/` are excluded. The file list lives in `//crates/wolf-macos:swift_format_srcs` because Bazel forbids cross-package globbing.
 - swift-format check and fix. `:swift_format` runs `swift-format lint --strict`, which reports the pretty-printer's findings (`Indentation`, `AddLines`, `LineLength`) as well as the lint-category rules, so a file that `format` would re-indent or re-wrap fails it. `:swift_format.fix`, and `:fix` through it, run `format`, which applies no lint-only rule: a `.forEach { }` they leave still fails `ReplaceForEachWithForLoop`. After formatting a file with `bazel run //tools/lint:swift_format.fix -- <file>`, check it as the target does with `xcrun swift-format lint --strict --follow-symlinks <file>`.
-- Two rustfmts. `:rustfmt_files.fix` runs the rules_rust nightly above, while Linux's `fmt` gate runs the devShell's `rustfmt 1.10.0-stable`, and the Linux gate is the judge of wolf-gnome's formatting. Run with `--check` over every tracked `crates/wolf-gnome/*.rs` file, the fixer exits 0 with no diff, so the two agree on the tree as it stands.
-- Two clippies. On macOS, under the toolchain [Toolchains and binaries](#toolchains-and-binaries) names, `:clippy` covers only the library and binary targets its `rust_clippy` targets list, while `bazel build --config=lint //...`, the `lint-rust` gate step, runs the same clippy and rustfmt over every Rust target, a crate's `tests/` and `#[cfg(test)]` blocks included. Neither sees wolf-gnome or code under `cfg(target_os = "linux")`. Linux's `clippy` and `clippy-doc-lint` gate steps run the devShell's stable clippy, whose release follows `flake.lock`, with `--all-targets`. Neither platform's run stands for the other, so check a Rust change on Linux with `cargo clippy -p <crate> --all-targets -- -D warnings` before the gate.
+- Two rustfmts. `:rustfmt_files.fix` runs the rules_rust nightly above, while Linux's `fmt` gate runs the devShell's `rustfmt 1.9.0-stable`, and the Linux gate is the judge of wolf-gnome's formatting. Run with `--check` over every tracked `crates/wolf-gnome/*.rs` file, the fixer exits 0 with no diff, so the two agree on the tree as it stands.
+- Two clippies. On macOS, under the toolchain [Toolchains and binaries](#toolchains-and-binaries) names, `:clippy` covers only the library and binary targets its `rust_clippy` targets list, while `bazel build --config=lint //...`, the `lint-rust` gate step, runs the same clippy and rustfmt over every Rust target, a crate's `tests/` and `#[cfg(test)]` blocks included. Neither sees wolf-gnome or code under `cfg(target_os = "linux")`. Linux's `clippy` and `clippy-doc-lint` gate steps run the same clippy release with `--all-targets`, and never see code under `cfg(target_os = "macos")`. Neither platform's run stands for the other, so check a Rust change on Linux with `cargo clippy -p <crate> --all-targets -- -D warnings` before the gate.
 - `.bazelignore`. Each entry keeps a tree that is not this repository's source out of `//...`, which `bazel build`, `bazel test` and the rustfmt writer's (`:rustfmt.fix`) internal query expand. `.workspace` and `.worktrees` belong to the regina harness, [`.claude/skills/regina`](../../.claude/skills/regina/README.md).
   - `.direnv`: the nix and direnv symlink tree, whose links into the Nix store break the rustfmt writer's query.
   - `.workspace`: regina's run directories. The `state` link in each reaches the run's state root, which holds every task's full checkout.
@@ -374,6 +376,18 @@ Purpose: fails when two copies of a section shared by [regina's agent definition
 #### `regina_sections_check_test.sh`
 
 Purpose: the `:regina_sections_check_test` body, also a Linux gate step.
+
+#### `rust_version_check.sh`
+
+Purpose: fails when `MODULE.bazel`, `flake.nix` and the Cargo manifests name different Rust versions, run from the checkout root it finds from its own path. It reads the one string of `versions` in `MODULE.bazel`'s `rust.toolchain(` call, every `rust-bin.stable."<version>"` in `flake.nix`, and `rust-version` in the root `Cargo.toml`'s `[workspace.package]` and in `tools/doc-lint/Cargo.toml`'s `[package]`, and compares each with the first it read, `MODULE.bazel`'s.
+
+It prints `FAIL: <file> names Rust <version>, <first file> names <version>`, `FAIL: <file>: no <what>` for a missing declaration, or `FAIL: flake.nix: a rust-bin toolchain is not rust-bin.stable."<version>"`, and exits 1; otherwise one success line and 0. It must run under macOS `/bin/bash` 3.2 and BSD awk.
+
+**Gotchas** — it counts every `rust-bin.` in `flake.nix`, comments included, so that text in a comment there fails the check as an unpinned toolchain.
+
+#### `rust_version_check_test.sh`
+
+Purpose: the `:rust_version_check_test` body, also a Linux gate step.
 
 #### `rustdoc_links.sh`
 
