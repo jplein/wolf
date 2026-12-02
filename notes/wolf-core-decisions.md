@@ -107,7 +107,7 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 
 `WolfCore::start` raises the soft `RLIMIT_NOFILE` once per process, to `DESCRIPTOR_SOFT_LIMIT` or the hard limit when that is lower, and never lowers it. An app launchd starts on macOS gets a soft limit of 256, and each tab's core and terminal sessions hold descriptors of their own, so a few tens of tabs can reach it. Past it, store opens fail silently and terminals fail to open. Core raises it rather than each front-end for the reason it ignores `SIGPIPE` ([Liveness and restart](#liveness-and-restart)), so the apps and the test hosts all get it.
 
-`DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be far higher: Neovim, `rg` and the terminals' shells inherit the raised limit, so the raise stays at what many tabs need.
+`DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be hundreds of thousands, because Neovim, `rg` and the terminals' shells inherit the raised limit, and a program that loops over every descriptor number up to its limit, as some do to close them before an `exec`, slows in proportion. The cap is what many tabs need, and no more.
 
 Both accept loops, the open listener's and the browser preview's, wait `ACCEPT_BACKOFF` after a failed accept before they accept again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The open listener waits by polling its stop end alone, so a drop still stops it at once.
 
