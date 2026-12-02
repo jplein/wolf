@@ -26,6 +26,8 @@
 //! - A range rg reports past the stripped line, as for a regex taking a CRLF line's `\r`, is
 //!   clamped to `line_text`. A range with no text in the stripped line, empty or in its line
 //!   ending, never places the stored window, and ranges are cut to the window.
+//! - `SearchSession::projection(budget)`: capped at `wolf_core::SEARCH_MAX_ROWS` line rows, and
+//!   built once for a version, so every read at one budget shares one `Arc`.
 //!
 //! ## rg-availability guard
 //!
@@ -49,7 +51,7 @@ use std::time::{Duration, Instant};
 
 use wolf_core::{
     context_window, project, SearchMatch, SearchOptions, SearchSession, WakeFn, WolfCore,
-    SEARCH_LINE_CONTEXT, SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES,
+    SEARCH_LINE_CONTEXT, SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES, SEARCH_MAX_ROWS,
 };
 
 /// Upper bound for a single content search to reach `complete`. Generous: it
@@ -128,6 +130,21 @@ fn run_search(core: &WolfCore, opts: SearchOptions) -> Vec<SearchMatch> {
         }
         let _ = wakes.recv_timeout(POLL_INTERVAL);
     }
+}
+
+/// Runs a single search until it is `complete` and returns the session, still holding its
+/// state, for a test that reads the session itself rather than a copy of its matches.
+fn run_search_keeping_session(core: &WolfCore, opts: SearchOptions) -> SearchSession {
+    let (wake, wakes) = search_wake();
+    let session: SearchSession = core.start_search(opts, wake);
+    let deadline = Instant::now() + SEARCH_TIMEOUT;
+    while !session.read().complete {
+        if Instant::now() >= deadline {
+            panic!("content search did not reach `complete` within {SEARCH_TIMEOUT:?}");
+        }
+        let _ = wakes.recv_timeout(POLL_INTERVAL);
+    }
+    session
 }
 
 /// What a finished search published, read under one guard.
@@ -925,5 +942,68 @@ fn ranges_are_cut_to_the_stored_window() {
          dropped"
     );
 
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (14) A session's projection is capped at `SEARCH_MAX_ROWS` line rows and built once for a
+/// version: every later read at one budget shares the first read's `Arc`.
+///
+/// Premise: after `complete` the streaming task writes nothing more, so the version is fixed
+/// and every read below is of one version. The test asserts it rather than trusting it.
+#[test]
+fn session_projection_is_capped_and_shared_by_every_read() {
+    const BUDGET: usize = 80;
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let total = SEARCH_MAX_ROWS + 50;
+    write_file(&cwd.join("many.md"), &needle_lines(total));
+
+    let core = start_core_in(&cwd);
+    let session = run_search_keeping_session(&core, opts("needle", false, false, false));
+    let version = session.read().version;
+
+    let first = session.projection(BUDGET);
+    assert_eq!(
+        first.total_matches, total,
+        "the projection counts every match the session holds; another count means the search \
+         itself found a different set"
+    );
+    assert_eq!(
+        first.shown_matches, SEARCH_MAX_ROWS,
+        "the session's projection must stop at SEARCH_MAX_ROWS of {total} matches; {total} means \
+         the session projects uncapped, so a front-end's cost grows with every match"
+    );
+    assert_eq!(
+        first.files.len(),
+        1,
+        "every match is in many.md, so one file row: {:?}",
+        first.files.iter().map(|f| &f.rel_path).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        first.version, version,
+        "the projection must be of the session's current version"
+    );
+
+    for read in 2..=6 {
+        let again = session.projection(BUDGET);
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "read {read} of version {version} at budget {BUDGET} must share the first read's \
+             Arc; a fresh one means the session builds a projection on every read, which is the \
+             per-update rebuild the cache exists to prevent"
+        );
+    }
+    assert_eq!(
+        session.read().version,
+        version,
+        "premise: a complete session's version no longer moves, so the reads above were of one \
+         version"
+    );
+
+    drop(session);
     core.shutdown().expect("shutdown should be Ok");
 }

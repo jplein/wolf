@@ -2093,6 +2093,8 @@ exit_bands! {
     /// The exit codes `zoom_pane::ZOOM_PANE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// past [`ZP_LAYOUT_EXITS`].
     ZP_EXITS = 86..=95;
+    /// The exit code of `sidebar::STOP_SEARCH_SCENARIO`, past its 11 and 40.
+    ES_EXITS = 96..=96;
     /// The exit codes `zoom_pane::ZOOM_RESIZE_BODY` adds to [`POINTER_PREAMBLE`]'s 11-15 and 40,
     /// past [`ZP_LAYOUT_EXITS`]; [`RESIZE_OUTPUT_FRAGMENT`]'s two are 108 and 109.
     ZP_RESIZE_EXITS = 102..=109;

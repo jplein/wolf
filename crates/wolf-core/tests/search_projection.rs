@@ -4,6 +4,9 @@
 //!   * `file_label(rel_path) -> String`
 //!   * `project(&[SearchMatch]) -> Vec<SearchFileGroup>`
 //!   * `context_window(line, ranges, budget) -> ContextWindow`
+//!   * `SearchProjectionCache::projection_for(&SearchState, budget) -> Arc<SearchProjection>`,
+//!     which caps the rows at `SEARCH_MAX_ROWS` and builds once per version and budget
+//!   * `SearchProjection::notice() -> Option<String>`
 //!
 //! These functions are PURE (no nvim, no rg, no filesystem), so this test needs
 //! no staged runfiles and no `no-sandbox` tag — the pure analog of
@@ -21,11 +24,16 @@
 //! must stay PUBLIC. Likewise the tests read `SearchFileGroup { abs_path,
 //! rel_path, label, match_indices }` and `ContextWindow { text, ranges,
 //! truncated_left, truncated_right }` as public fields; moving them behind
-//! accessors means rewriting these tests.
+//! accessors means rewriting these tests. The projection cases build `SearchState` and
+//! `SearchProjection` literals the same way.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use wolf_core::{context_window, file_label, project, ContextWindow, SearchFileGroup, SearchMatch};
+use wolf_core::{
+    context_window, file_label, project, ContextWindow, SearchFileGroup, SearchMatch,
+    SearchProjection, SearchProjectionCache, SearchState, SEARCH_MAX_ROWS,
+};
 
 /// A generous character budget under which even the longest test lines fit whole,
 /// used to exercise the "no truncation" branch of `context_window`.
@@ -358,5 +366,201 @@ fn context_window_clamps_a_crlf_range_past_the_line() {
         Some("world"),
         "the bold range is `world`, the matched text inside the line; `None` means the range \
          runs past the window text, other text means it was re-based wrongly: {cw:?}"
+    );
+}
+
+// --- the capped projection and its cache ------------------------------------
+
+/// Matched lines per file in the capped fixture.
+const LINES_PER_FILE: usize = 50;
+
+/// A complete `SearchState` holding `matches` at `version`, as a finished session publishes it.
+fn finished_state(matches: Vec<SearchMatch>, version: u64) -> SearchState {
+    SearchState {
+        matches,
+        complete: true,
+        error: None,
+        version,
+        truncated: false,
+    }
+}
+
+/// A `SearchProjection` carrying only the counts `notice` reads; it draws no rows.
+fn counts_only(shown: usize, total: usize, truncated: bool) -> SearchProjection {
+    SearchProjection {
+        version: 1,
+        budget: WIDE_BUDGET,
+        files: Vec::new(),
+        total_matches: total,
+        shown_matches: shown,
+        complete: true,
+        truncated,
+        error: None,
+    }
+}
+
+/// More matches than `SEARCH_MAX_ROWS` project to exactly that many line rows, taken in
+/// `project`'s order, so a file past the cap has no entry at all.
+///
+/// The matches are emitted with the files in reverse path order and each file's lines
+/// descending, so the order asserted is the projection's sort and not the input's.
+#[test]
+fn projection_caps_line_rows_at_search_max_rows() {
+    let total = SEARCH_MAX_ROWS + 50;
+    let mut matches: Vec<SearchMatch> = (0..total)
+        .map(|k| {
+            let file = k / LINES_PER_FILE;
+            let line = (k % LINES_PER_FILE) as u64 + 1;
+            mk_match(
+                &format!("/r/f{file:02}.md"),
+                &format!("f{file:02}.md"),
+                line,
+            )
+        })
+        .collect();
+    matches.reverse();
+    let last_file = PathBuf::from(format!("/r/f{:02}.md", (total - 1) / LINES_PER_FILE));
+
+    let mut cache = SearchProjectionCache::new();
+    let projection = cache.projection_for(&finished_state(matches, 1), WIDE_BUDGET);
+
+    assert_eq!(
+        projection.shown_matches, SEARCH_MAX_ROWS,
+        "the projection must show exactly SEARCH_MAX_ROWS of {total} matches; {total} means the \
+         cap was not applied, either per file or at the session's call, and fewer means it cut \
+         too early"
+    );
+    let line_rows: usize = projection.files.iter().map(|file| file.lines.len()).sum();
+    assert_eq!(
+        line_rows, SEARCH_MAX_ROWS,
+        "the files' line rows must sum to SEARCH_MAX_ROWS; a sum unlike shown_matches means the \
+         count is not the rows the panel draws"
+    );
+    assert_eq!(
+        projection.total_matches, total,
+        "total_matches counts every match the session holds, capped or not, or a notice could \
+         not name what was left out"
+    );
+    assert!(
+        projection
+            .files
+            .iter()
+            .all(|file| file.abs_path != last_file),
+        "{} sorts last and lies wholly past the cap, so it must have no file row; seeing it \
+         means a file with no line under the cap was still projected: {:?}",
+        last_file.display(),
+        projection
+            .files
+            .iter()
+            .map(|f| &f.rel_path)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        projection.files.iter().all(|file| !file.lines.is_empty()),
+        "every projected file carries at least one line row; an empty one is a file row with \
+         nothing under it"
+    );
+    let order: Vec<&str> = projection
+        .files
+        .iter()
+        .map(|f| f.rel_path.as_str())
+        .collect();
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    assert_eq!(
+        order, sorted,
+        "files come in project's path order, not the reversed emission order"
+    );
+    for file in &projection.files {
+        let lines: Vec<u64> = file.lines.iter().map(|l| l.line_number).collect();
+        assert!(
+            lines.windows(2).all(|pair| pair[0] < pair[1]),
+            "{}'s line rows must ascend by line number, as project orders them; got {lines:?}",
+            file.rel_path
+        );
+    }
+}
+
+/// The cache builds a projection once per (version, budget): every read of one key shares the
+/// first build's `Arc`, and a new version or a new budget builds again.
+#[test]
+fn projection_cache_builds_once_per_version_and_budget() {
+    const BUDGET: usize = 30;
+    const OTHER_BUDGET: usize = 12;
+    let mut state = finished_state(
+        vec![
+            mk_match("/r/a.md", "a.md", 1),
+            mk_match("/r/b.md", "b.md", 2),
+        ],
+        4,
+    );
+    let mut cache = SearchProjectionCache::new();
+
+    let first = cache.projection_for(&state, BUDGET);
+    for read in 2..=5 {
+        let again = cache.projection_for(&state, BUDGET);
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "read {read} at version 4 and budget {BUDGET} must share the first read's Arc; a \
+             fresh one means the cache never hits, so every reader rebuilds the projection"
+        );
+    }
+    assert_eq!(
+        cache.build_count(),
+        1,
+        "five reads of one version and budget must build once"
+    );
+
+    state.matches.push(mk_match("/r/c.md", "c.md", 3));
+    state.version = 5;
+    let bumped = cache.projection_for(&state, BUDGET);
+    assert_eq!(
+        cache.build_count(),
+        2,
+        "a new version must build again; 1 means the cache served version 4's projection for \
+         version 5, so streamed matches never reach the panel"
+    );
+    assert_eq!(
+        bumped.version, 5,
+        "the projection after the bump must be version 5's"
+    );
+    assert_eq!(
+        bumped.total_matches, 3,
+        "version 5's projection must count the pushed match"
+    );
+
+    let narrow = cache.projection_for(&state, OTHER_BUDGET);
+    assert_eq!(
+        cache.build_count(),
+        3,
+        "a new budget must build again; 2 means the cache ignores the budget, so a resized panel \
+         keeps lines windowed for its old width"
+    );
+    assert_eq!(
+        narrow.budget, OTHER_BUDGET,
+        "the projection read at budget {OTHER_BUDGET} must be windowed to it"
+    );
+}
+
+/// The notice names the shown and total counts, marks a truncated total with `+`, and is
+/// `None` when every match is shown and rg was not stopped. Both panels show this wording.
+#[test]
+fn notice_names_the_shown_and_total_counts() {
+    assert_eq!(
+        counts_only(200, 250, false).notice().as_deref(),
+        Some("Showing first 200 of 250 matches"),
+        "200 shown of 250 must say so; None means the notice keys on truncation alone"
+    );
+    assert_eq!(
+        counts_only(200, 2000, true).notice().as_deref(),
+        Some("Showing first 200 of 2000+ matches"),
+        "a truncated total must carry `+`, since rg was stopped and more matches exist; no `+` \
+         reads 2000 as every match there is"
+    );
+    assert_eq!(
+        counts_only(3, 3, false).notice(),
+        None,
+        "every match shown and rg not stopped gives no notice; Some means a panel shows a notice \
+         over a complete result"
     );
 }

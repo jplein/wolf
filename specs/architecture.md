@@ -175,6 +175,8 @@ Ranking belongs to core, not the front-end: `rank_matches` decides which entries
 
 Content search and the sidebar's file tree use this same session shape over their own wake channels, and a new streaming capability should adopt it rather than inventing another — see [the snapshot-and-wake session pattern](../notes/wolf-core-decisions.md#the-snapshot-and-wake-session-pattern). Both traversals root at Neovim's live working directory read from a tracked cell rather than an RPC, so opening a picker never blocks on a wedged nvim.
 
+A content-search session also hands the front-ends the rows they draw. `SearchSession::projection(budget)` returns its current version capped and windowed: the matched files in display order, at most `SEARCH_MAX_ROWS` line rows across them, each line cut to `budget` characters, beside the counts, `complete`, `truncated` and the notice a panel shows when it does not show every match. Core builds it once per version and budget and every read shares it, so a front-end draws from it and never projects the matches itself, which on the UI thread costs work that grows with every batch.
+
 ### Output: intents (core → front-end)
 
 An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's `wolf_layout` notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. The shell owns the resulting pane geometry and binds each pane to a Neovim window and its grid.

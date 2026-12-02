@@ -54,7 +54,9 @@ final class SearchLineItem {
 /// Holds a transient `FfiSearch` (started via `start_search`, dropped/replaced on
 /// each new run to cancel the prior rg subprocess). The registered search wake
 /// calls `scheduleRefresh()` on each streamed batch (COALESCED to at most one
-/// `refresh()` per frame). All state is plain main-thread properties.
+/// `refresh()` per frame). The rows come from core's capped projection through
+/// `SearchRows`, and a label under the toggles shows core's notice when the rows do
+/// not hold every match. All state is plain main-thread properties.
 final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
   /// Reuse identifier for the outline's cells.
   private static let cellIdentifier = NSUserInterfaceItemIdentifier("SearchCell")
@@ -71,6 +73,9 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
   private let caseButton = NSButton()
   private let regexButton = NSButton()
   private let allFilesButton = NSButton()
+  /// Core's notice that the rows do not hold every match; hidden, taking no height,
+  /// while the notice is empty.
+  private let noticeLabel = NSTextField(labelWithString: "")
   private let outlineView = NSOutlineView()
   private let scrollView = NSScrollView()
 
@@ -168,9 +173,10 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     refreshCoalescer.request()
   }
 
-  /// Rebuilds the result rows from the latest streamed snapshot when the version
-  /// (or the char budget) has advanced, preserving each file's collapse state by
-  /// `absPath`. No-op once closed / before the first run.
+  /// Rebuilds the result rows from core's capped projection of the latest streamed
+  /// snapshot when the version (or the char budget) has advanced, shows core's notice
+  /// when the rows are cut, and preserves each file's collapse state by `absPath`.
+  /// No-op once closed / before the first run.
   func refresh() {
     guard let search else { return }
     guard refreshGate.requestRefresh() else { return }
@@ -179,7 +185,9 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let versionChanged = refreshGate.shouldReload(version: version)
     guard versionChanged || budget != lastBudget else { return }
     lastBudget = budget
-    rebuildRows(from: search, budget: budget)
+    let rows = SearchRows.build(from: search.projection(UInt32(budget)))
+    files = rows.files
+    showNotice(rows.notice)
     outlineView.reloadData()
     autoExpandFiles()
   }
@@ -224,6 +232,7 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
       search = nil
       searchedQuery = nil
       files = []
+      showNotice("")
       outlineView.reloadData()
       return
     }
@@ -235,6 +244,7 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
       allFilesButton.state == .on
     )
     files = []
+    showNotice("")
     collapsedFiles = []
     lastBudget = 0
     refreshGate.resetReloadTracking()
@@ -348,33 +358,10 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     return result
   }
 
-  /// Rebuilds the `files` row model from the search snapshot, windowing each match
-  /// line to `budget` characters.
-  private func rebuildRows(from search: FfiSearch, budget: Int) {
-    var rows: [SearchFileItem] = []
-    for file in search.files(UInt32(budget)) {
-      let absPath = file.abs_path().toString()
-      var lines: [SearchLineItem] = []
-      for match in file.matches() {
-        var starts: [UInt32] = []
-        for s in match.range_starts() { starts.append(s) }
-        var ends: [UInt32] = []
-        for e in match.range_ends() { ends.append(e) }
-        let ranges: [(Int, Int)] = zip(starts, ends).map { (Int($0), Int($1)) }
-        lines.append(
-          SearchLineItem(
-            absPath: absPath,
-            lineNumber: match.line_number(),
-            column: UInt64(match.column()),
-            displayText: match.display_text().toString(),
-            truncatedLeft: match.truncated_left(),
-            truncatedRight: match.truncated_right(),
-            boldByteRanges: ranges))
-      }
-      rows.append(
-        SearchFileItem(absPath: absPath, label: file.label().toString(), lines: lines))
-    }
-    files = rows
+  /// Shows `notice` under the toggles, or hides the label when it is empty.
+  private func showNotice(_ notice: String) {
+    noticeLabel.stringValue = notice
+    noticeLabel.isHidden = notice.isEmpty
   }
 
   /// Expands every file row except those the user explicitly collapsed (files are
@@ -407,10 +394,23 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
     configureToggle(allFilesButton, title: "All")
 
     let toggles = NSStackView(views: [caseButton, regexButton, allFilesButton])
-    toggles.translatesAutoresizingMaskIntoConstraints = false
     toggles.orientation = .horizontal
     toggles.spacing = 8
-    addSubview(toggles)
+
+    noticeLabel.font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+    noticeLabel.textColor = .secondaryLabelColor
+    noticeLabel.lineBreakMode = .byTruncatingTail
+    noticeLabel.maximumNumberOfLines = 1
+    noticeLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    noticeLabel.isHidden = true
+
+    // A hidden arranged view is detached with its spacing, so an empty notice leaves no gap.
+    let header = NSStackView(views: [toggles, noticeLabel])
+    header.translatesAutoresizingMaskIntoConstraints = false
+    header.orientation = .vertical
+    header.alignment = .leading
+    header.spacing = 4
+    addSubview(header)
 
     let column = NSTableColumn(identifier: NSUserInterfaceItemIdentifier("match"))
     column.resizingMask = .autoresizingMask
@@ -437,10 +437,11 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
       searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
       searchField.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
 
-      toggles.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
-      toggles.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      header.topAnchor.constraint(equalTo: searchField.bottomAnchor, constant: 6),
+      header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+      header.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -8),
 
-      scrollView.topAnchor.constraint(equalTo: toggles.bottomAnchor, constant: 6),
+      scrollView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
       scrollView.leadingAnchor.constraint(equalTo: leadingAnchor),
       scrollView.trailingAnchor.constraint(equalTo: trailingAnchor),
       scrollView.bottomAnchor.constraint(equalTo: bottomAnchor),

@@ -1610,8 +1610,8 @@ extension FfiSearchRef {
         __swift_bridge__$FfiSearch$version(ptr)
     }
 
-    public func files(_ budget: UInt32) -> RustVec<FfiSearchFile> {
-        RustVec(ptr: __swift_bridge__$FfiSearch$files(ptr, budget))
+    public func projection(_ budget: UInt32) -> FfiSearchProjection {
+        FfiSearchProjection(ptr: __swift_bridge__$FfiSearch$projection(ptr, budget))
     }
 }
 extension FfiSearch: Vectorizable {
@@ -1664,7 +1664,7 @@ extension FfiSearch: Vectorizable {
 }
 
 
-public class FfiSearchFile: FfiSearchFileRefMut {
+public class FfiSearchProjection: FfiSearchProjectionRefMut {
     var isOwned: Bool = true
 
     public override init(ptr: UnsafeMutableRawPointer) {
@@ -1673,189 +1673,113 @@ public class FfiSearchFile: FfiSearchFileRefMut {
 
     deinit {
         if isOwned {
-            __swift_bridge__$FfiSearchFile$_free(ptr)
+            __swift_bridge__$FfiSearchProjection$_free(ptr)
         }
     }
 }
-public class FfiSearchFileRefMut: FfiSearchFileRef {
+public class FfiSearchProjectionRefMut: FfiSearchProjectionRef {
     public override init(ptr: UnsafeMutableRawPointer) {
         super.init(ptr: ptr)
     }
 }
-public class FfiSearchFileRef {
+public class FfiSearchProjectionRef {
     var ptr: UnsafeMutableRawPointer
 
     public init(ptr: UnsafeMutableRawPointer) {
         self.ptr = ptr
     }
 }
-extension FfiSearchFileRef {
-    public func label() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiSearchFile$label(ptr))
+extension FfiSearchProjectionRef {
+    public func text() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiSearchProjection$text(ptr))
     }
 
-    public func rel_path() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiSearchFile$rel_path(ptr))
+    public func text_ends() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$text_ends(ptr))
     }
 
-    public func abs_path() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiSearchFile$abs_path(ptr))
+    public func file_line_counts() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$file_line_counts(ptr))
     }
 
-    public func matches() -> RustVec<FfiSearchMatch> {
-        RustVec(ptr: __swift_bridge__$FfiSearchFile$matches(ptr))
-    }
-}
-extension FfiSearchFile: Vectorizable {
-    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
-        __swift_bridge__$Vec_FfiSearchFile$new()
+    public func line_numbers() -> RustVec<UInt64> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$line_numbers(ptr))
     }
 
-    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
-        __swift_bridge__$Vec_FfiSearchFile$drop(vecPtr)
+    public func line_columns() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$line_columns(ptr))
     }
 
-    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiSearchFile) {
-        __swift_bridge__$Vec_FfiSearchFile$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    public func truncated_left() -> RustVec<Bool> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$truncated_left(ptr))
     }
 
-    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
-        let pointer = __swift_bridge__$Vec_FfiSearchFile$pop(vecPtr)
-        if pointer == nil {
-            return nil
-        } else {
-            return (FfiSearchFile(ptr: pointer!) as! Self)
-        }
+    public func truncated_right() -> RustVec<Bool> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$truncated_right(ptr))
     }
 
-    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchFileRef> {
-        let pointer = __swift_bridge__$Vec_FfiSearchFile$get(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiSearchFileRef(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchFileRefMut> {
-        let pointer = __swift_bridge__$Vec_FfiSearchFile$get_mut(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiSearchFileRefMut(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiSearchFileRef> {
-        UnsafePointer<FfiSearchFileRef>(OpaquePointer(__swift_bridge__$Vec_FfiSearchFile$as_ptr(vecPtr)))
-    }
-
-    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
-        __swift_bridge__$Vec_FfiSearchFile$len(vecPtr)
-    }
-}
-
-
-public class FfiSearchMatch: FfiSearchMatchRefMut {
-    var isOwned: Bool = true
-
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-
-    deinit {
-        if isOwned {
-            __swift_bridge__$FfiSearchMatch$_free(ptr)
-        }
-    }
-}
-public class FfiSearchMatchRefMut: FfiSearchMatchRef {
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-}
-public class FfiSearchMatchRef {
-    var ptr: UnsafeMutableRawPointer
-
-    public init(ptr: UnsafeMutableRawPointer) {
-        self.ptr = ptr
-    }
-}
-extension FfiSearchMatchRef {
-    public func line_number() -> UInt64 {
-        __swift_bridge__$FfiSearchMatch$line_number(ptr)
-    }
-
-    public func column() -> UInt32 {
-        __swift_bridge__$FfiSearchMatch$column(ptr)
-    }
-
-    public func display_text() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiSearchMatch$display_text(ptr))
-    }
-
-    public func truncated_left() -> Bool {
-        __swift_bridge__$FfiSearchMatch$truncated_left(ptr)
-    }
-
-    public func truncated_right() -> Bool {
-        __swift_bridge__$FfiSearchMatch$truncated_right(ptr)
+    public func range_counts() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$range_counts(ptr))
     }
 
     public func range_starts() -> RustVec<UInt32> {
-        RustVec(ptr: __swift_bridge__$FfiSearchMatch$range_starts(ptr))
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$range_starts(ptr))
     }
 
     public func range_ends() -> RustVec<UInt32> {
-        RustVec(ptr: __swift_bridge__$FfiSearchMatch$range_ends(ptr))
+        RustVec(ptr: __swift_bridge__$FfiSearchProjection$range_ends(ptr))
+    }
+
+    public func notice() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiSearchProjection$notice(ptr))
     }
 }
-extension FfiSearchMatch: Vectorizable {
+extension FfiSearchProjection: Vectorizable {
     public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
-        __swift_bridge__$Vec_FfiSearchMatch$new()
+        __swift_bridge__$Vec_FfiSearchProjection$new()
     }
 
     public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
-        __swift_bridge__$Vec_FfiSearchMatch$drop(vecPtr)
+        __swift_bridge__$Vec_FfiSearchProjection$drop(vecPtr)
     }
 
-    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiSearchMatch) {
-        __swift_bridge__$Vec_FfiSearchMatch$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiSearchProjection) {
+        __swift_bridge__$Vec_FfiSearchProjection$push(vecPtr, {value.isOwned = false; return value.ptr;}())
     }
 
     public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
-        let pointer = __swift_bridge__$Vec_FfiSearchMatch$pop(vecPtr)
+        let pointer = __swift_bridge__$Vec_FfiSearchProjection$pop(vecPtr)
         if pointer == nil {
             return nil
         } else {
-            return (FfiSearchMatch(ptr: pointer!) as! Self)
+            return (FfiSearchProjection(ptr: pointer!) as! Self)
         }
     }
 
-    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchMatchRef> {
-        let pointer = __swift_bridge__$Vec_FfiSearchMatch$get(vecPtr, index)
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchProjectionRef> {
+        let pointer = __swift_bridge__$Vec_FfiSearchProjection$get(vecPtr, index)
         if pointer == nil {
             return nil
         } else {
-            return FfiSearchMatchRef(ptr: pointer!)
+            return FfiSearchProjectionRef(ptr: pointer!)
         }
     }
 
-    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchMatchRefMut> {
-        let pointer = __swift_bridge__$Vec_FfiSearchMatch$get_mut(vecPtr, index)
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiSearchProjectionRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiSearchProjection$get_mut(vecPtr, index)
         if pointer == nil {
             return nil
         } else {
-            return FfiSearchMatchRefMut(ptr: pointer!)
+            return FfiSearchProjectionRefMut(ptr: pointer!)
         }
     }
 
-    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiSearchMatchRef> {
-        UnsafePointer<FfiSearchMatchRef>(OpaquePointer(__swift_bridge__$Vec_FfiSearchMatch$as_ptr(vecPtr)))
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiSearchProjectionRef> {
+        UnsafePointer<FfiSearchProjectionRef>(OpaquePointer(__swift_bridge__$Vec_FfiSearchProjection$as_ptr(vecPtr)))
     }
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
-        __swift_bridge__$Vec_FfiSearchMatch$len(vecPtr)
+        __swift_bridge__$Vec_FfiSearchProjection$len(vecPtr)
     }
 }
 

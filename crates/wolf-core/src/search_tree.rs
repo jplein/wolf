@@ -9,17 +9,27 @@
 //! balanced-context "window" computation that trims a long line down to fit the
 //! narrow sidebar.
 //!
+//! It also holds the capped projection a panel draws, [`SearchProjection`]: at
+//! most [`SEARCH_MAX_ROWS`] line rows, already windowed, built once per version
+//! and budget by a [`SearchProjectionCache`] the session owns.
+//!
 //! Keeping this toolkit-free is what lets it be unit-tested headlessly, exactly
 //! mirroring how [`crate::tree`] keeps the file-tree projection pure. The platform
-//! search views (`wolf-macos`'s `SearchView`) are the only places that wrap these
-//! results in widgets. Width is an integer CHARACTER budget (never pixels), so the
-//! math is display-server-free; the front-end converts its pixel width to a char
-//! budget and adds the ellipsis glyphs.
+//! search views (`wolf-macos`'s `SearchView` and `wolf-gnome`'s `search_panel`)
+//! wrap these results in widgets. Width is an integer CHARACTER budget (never
+//! pixels), so the math is display-server-free; the front-end converts its pixel
+//! width to a char budget and adds the ellipsis glyphs.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use crate::search::SearchMatch;
+use crate::search::{SearchMatch, SearchState};
+
+/// The most line rows a [`SearchProjection`] carries across all its files. A panel
+/// draws no more, so what one version costs a front-end does not grow with the
+/// matches.
+pub const SEARCH_MAX_ROWS: usize = 200;
 
 /// One matched file in the projected search tree: its absolute path, its
 /// `/`-separated relative path (the sort key), the display `label`
@@ -224,4 +234,163 @@ pub fn context_window(line: &str, ranges: &[(u32, u32)], budget: usize) -> Conte
 /// boundary offsets.
 fn byte_to_char(boundaries: &[usize], byte: usize) -> usize {
     boundaries.partition_point(|&b| b < byte)
+}
+
+/// One line row of a [`ProjectedFile`]: where the match is, for `open_at`, and the
+/// windowed text a panel draws.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedLine {
+    /// 1-based line number of the match.
+    pub line_number: u64,
+    /// 0-based byte column of the first submatch in the file's line.
+    pub column: u32,
+    /// The line cut to the projection's budget, with its bold ranges.
+    pub window: ContextWindow,
+}
+
+/// One file row of a [`SearchProjection`] and the line rows under it, in line
+/// order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectedFile {
+    /// Absolute path to the matched file (used to issue `open_at`).
+    pub abs_path: PathBuf,
+    /// The file's `/`-separated path relative to the search root.
+    pub rel_path: String,
+    /// The display label (see [`file_label`]).
+    pub label: String,
+    /// The file's line rows under the cap, never empty.
+    pub lines: Vec<ProjectedLine>,
+}
+
+/// Projects `matches` into file rows in [`project`]'s order, with at most
+/// `max_lines` line rows across all files, each windowed to `budget` characters
+/// by [`context_window`]. A file with no line under the cap is left out.
+#[must_use]
+pub fn project_rows(
+    matches: &[SearchMatch],
+    budget: usize,
+    max_lines: usize,
+) -> Vec<ProjectedFile> {
+    let mut files = Vec::new();
+    let mut remaining = max_lines;
+    for group in project(matches) {
+        let lines: Vec<ProjectedLine> = group
+            .match_indices
+            .iter()
+            .take(remaining)
+            .filter_map(|&index| matches.get(index))
+            .map(|found| ProjectedLine {
+                line_number: found.line_number,
+                column: found.column,
+                window: context_window(&found.line_text, &found.match_ranges, budget),
+            })
+            .collect();
+        if lines.is_empty() {
+            break;
+        }
+        remaining = remaining.saturating_sub(lines.len());
+        files.push(ProjectedFile {
+            abs_path: group.abs_path,
+            rel_path: group.rel_path,
+            label: group.label,
+            lines,
+        });
+    }
+    files
+}
+
+/// One version of a content search as a panel draws it: the rows of
+/// [`project_rows`] capped at [`SEARCH_MAX_ROWS`] and windowed to `budget`, beside
+/// the session's counts and flags.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchProjection {
+    /// The [`SearchState::version`] this was built from.
+    pub version: u64,
+    /// The character budget every line row is windowed to.
+    pub budget: usize,
+    /// The file rows, in display order.
+    pub files: Vec<ProjectedFile>,
+    /// Every match the session holds.
+    pub total_matches: usize,
+    /// The line rows across [`files`](Self::files).
+    pub shown_matches: usize,
+    /// [`SearchState::complete`].
+    pub complete: bool,
+    /// [`SearchState::truncated`]: rg was stopped at the match cap.
+    pub truncated: bool,
+    /// [`SearchState::error`].
+    pub error: Option<String>,
+}
+
+impl SearchProjection {
+    /// Projects `state` at `budget`.
+    pub(crate) fn of(state: &SearchState, budget: usize) -> SearchProjection {
+        let files = project_rows(&state.matches, budget, SEARCH_MAX_ROWS);
+        let shown_matches = files.iter().map(|file| file.lines.len()).sum();
+        SearchProjection {
+            version: state.version,
+            budget,
+            files,
+            total_matches: state.matches.len(),
+            shown_matches,
+            complete: state.complete,
+            truncated: state.truncated,
+            error: state.error.clone(),
+        }
+    }
+
+    /// The line a panel shows when it does not show every match, as `Showing first
+    /// 200 of 2000+ matches`, the `+` marking a search rg was stopped in; `None`
+    /// when every match is shown and rg was not stopped. Both front-ends show this
+    /// wording.
+    #[must_use]
+    pub fn notice(&self) -> Option<String> {
+        if self.shown_matches == self.total_matches && !self.truncated {
+            return None;
+        }
+        let plus = if self.truncated { "+" } else { "" };
+        Some(format!(
+            "Showing first {} of {}{plus} matches",
+            self.shown_matches, self.total_matches
+        ))
+    }
+}
+
+/// Memoizes a session's [`SearchProjection`] on its version and budget, so every
+/// read of one version at one budget shares one build. Modelled on
+/// [`crate::tree::TreeIndexCache`].
+#[derive(Default)]
+pub struct SearchProjectionCache {
+    cached: Option<Arc<SearchProjection>>,
+    build_count: u64,
+}
+
+impl SearchProjectionCache {
+    /// A fresh, empty cache (nothing built yet).
+    #[must_use]
+    pub fn new() -> SearchProjectionCache {
+        SearchProjectionCache::default()
+    }
+
+    /// Returns the projection of `state` at `budget`, building it (and bumping
+    /// [`build_count`](Self::build_count)) only when the cache is empty or holds
+    /// another version or budget.
+    pub fn projection_for(&mut self, state: &SearchState, budget: usize) -> Arc<SearchProjection> {
+        if let Some(cached) = &self.cached {
+            if cached.version == state.version && cached.budget == budget {
+                return Arc::clone(cached);
+            }
+        }
+        let built = Arc::new(SearchProjection::of(state, budget));
+        self.cached = Some(Arc::clone(&built));
+        self.build_count += 1;
+        built
+    }
+
+    /// How many projections have been built. A read the cache served does not bump
+    /// it.
+    #[must_use]
+    pub fn build_count(&self) -> u64 {
+        self.build_count
+    }
 }

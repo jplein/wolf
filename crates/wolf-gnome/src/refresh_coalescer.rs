@@ -1,13 +1,16 @@
 //! The pure, GTK-free state machine behind the sidebar's TRAILING refresh.
 //!
-//! Only the sidebar adopts it, unlike the macOS coalescer the picker shares
+//! The sidebar's file tree and search panel adopt it, unlike the macOS coalescer the
+//! picker shares
 //! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift`):
 //! widening the rule would put the two picker smokes at risk for nothing this crate
 //! needs.
 //!
-//! A streaming traversal fires a wake per batch. Left alone each wake rebuilds the
-//! whole root store, which on `wolf-gnome` also collapses every manually expanded
-//! directory. This collapses a burst into one trailing fire per
+//! A streaming traversal or content search fires a wake per batch. Left alone each
+//! wake of a traversal rebuilds the whole root store, which on `wolf-gnome` also
+//! collapses every manually expanded directory, and each wake of a search rebuilds
+//! every row, so while `rg` outruns the rebuilds the main loop neither paints nor
+//! takes keys. This collapses a burst into one trailing fire per
 //! [`REFRESH_INTERVAL`]: [`RefreshCoalescer::request`] answers `Some(generation)`
 //! when the caller must arm a one-shot `glib` timeout and `None` when the batch
 //! coalesced into an already-armed one.

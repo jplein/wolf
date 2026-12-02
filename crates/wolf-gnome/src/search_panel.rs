@@ -38,7 +38,7 @@
 //! Activating a line row calls [`WolfCore::open_at`](wolf_core::WolfCore::open_at)
 //! with the row's own `(path, line, col)`, which the core's input pump performs as
 //! `:edit` followed by `nvim_win_set_cursor` inside ONE pump step.
-//! [`SearchMatch::line_number`] is 1-based and [`SearchMatch::column`] is a 0-based
+//! [`ProjectedLine::line_number`] is 1-based and [`ProjectedLine::column`] is a 0-based
 //! BYTE offset — exactly the two conventions `nvim_win_set_cursor` takes — so
 //! [`row_activation`] widens the column losslessly and adjusts neither value.
 //! Neovim's own `col('.')` is 1-based, so a readback of it is `column + 1`; that
@@ -77,6 +77,16 @@
 //! old `rg` child — before starting the new one, and because a refresh always
 //! re-reads the CURRENT session.
 //!
+//! The drain only arms the trailing refresh of [`crate::refresh_coalescer`], so a
+//! burst of batches costs one rebuild per [`REFRESH_INTERVAL`] and the main loop
+//! paints and delivers keys between them. A drain that rebuilt on every wake never
+//! yielded while `rg` outran it, so neither the window nor Escape got a turn.
+//!
+//! The rows and the status line come from core's
+//! [`SearchSession::projection`], which caps the line rows at
+//! [`wolf_core::SEARCH_MAX_ROWS`] and is built once per version and budget, so a
+//! rebuild's cost does not grow with the matches.
+//!
 //! A refresh passes a [`TreeRefreshGate`], seeded hidden: it is refused while the
 //! panel is not on screen and owed once when it returns, and it rebuilds only when
 //! the session's version advanced or the character budget changed. Each session
@@ -88,17 +98,17 @@
 //! (`crates/wolf-macos/Sources/WolfMacOS/README.md#searchviewswift`)
 //! but for these divergences, each a GNOME convention or a GTK constraint:
 //!
-//! - **Escape** returns keyboard focus to the editor and leaves the panel, its query,
-//!   its rows and any running `rg` alone. The counterpart's field has no Escape
-//!   behaviour of its own.
+//! - **Escape** stops a running `rg` and returns keyboard focus to the editor,
+//!   leaving the panel, its query and its rows. The counterpart's field has no
+//!   Escape behaviour of its own.
 //! - **Focus stays in the field.** Up and Down move the selection, and a second
 //!   Enter on an unchanged query and unchanged toggles opens it. There, Return always
 //!   re-runs and the outline is reached with Tab; here a streaming rebuild replaces
 //!   every row, so a focused row would be destroyed.
 //! - **The case toggle starts off.** It is not seeded from the blocking
 //!   `ignorecase()`.
-//! - **A status line and a `SEARCH_MAX_ROWS` cap on line rows**, which the
-//!   counterpart does not have.
+//! - **A status line**, which the counterpart does not have; the row cap is core's
+//!   on both platforms.
 //!
 //! Its pure, display-free seams are [`show_decision`], [`SearchToggles`], [`SearchFields`],
 //! [`search_options_for`], [`panel_rows`], [`char_budget`], [`first_line_row`], [`selection_after_rebuild`],
@@ -115,25 +125,16 @@ use adw::prelude::*;
 use gtk::glib;
 
 use wolf_core::{
-    context_window, project, Liveness, SearchMatch, SearchOptions, SearchReadGuard, SearchSession,
-    WakeFn, WolfCore,
+    Liveness, ProjectedFile, ProjectedLine, SearchOptions, SearchProjection, SearchSession, WakeFn,
+    WolfCore,
 };
 
 use crate::picker::{next_selection, FocusTarget};
+use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
 use crate::refusal;
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
 use crate::tree_gate::TreeRefreshGate;
 use crate::window::TREE_PANE_WIDTH;
-
-/// The maximum number of LINE rows materialized into the `ListBox` on each
-/// rebuild ([`crate::picker`]'s `PICKER_MAX_ROWS` precedent).
-///
-/// This bounds the WIDGETS, which is what the GTK main thread pays for. It does
-/// NOT bound the work behind them: [`panel_rows`] hands the WHOLE match slice to
-/// [`wolf_core::project`], which groups and sorts every match before the cap
-/// applies. `SearchState::matches` itself is bounded only by core's
-/// [`wolf_core::SEARCH_MAX_MATCHES`].
-const SEARCH_MAX_ROWS: usize = 200;
 
 /// The number of lines a line row's label may wrap to before it ellipsizes, and
 /// the multiplier [`char_budget`] applies.
@@ -150,7 +151,7 @@ const SEARCH_PANEL_SPACING: i32 = 6;
 /// just means a refresh is already pending). Mirrors `PICKER_WAKE_CHANNEL_CAP`.
 const SEARCH_WAKE_CHANNEL_CAP: usize = 1;
 
-/// The glyph a line row carries on each side [`context_window`] reported it had
+/// The glyph a line row carries on each side [`wolf_core::context_window`] reported it had
 /// trimmed. Adding it is the front-end's job; see [`wolf_core::ContextWindow`] for
 /// why.
 const ELLIPSIS: &str = "…";
@@ -191,6 +192,9 @@ const SEARCH_RUNNING_PREFIX: &str = "Searching… ";
 
 /// The status line while a toggle differs from the one the live search ran with.
 const SEARCH_STALE_STATUS: &str = "Options changed: press Enter";
+
+/// Prefix of the status line for a search Escape stopped before `rg` finished.
+const SEARCH_STOPPED_PREFIX: &str = "Stopped at ";
 
 /// The case toggle's label.
 const CASE_TOGGLE_LABEL: &str = "Aa";
@@ -331,7 +335,7 @@ pub enum PanelRow {
     },
     /// One matched line. Activating it opens its location.
     Line {
-        /// Absolute path of the matched file, copied from the [`SearchMatch`].
+        /// Absolute path of the matched file, copied from the [`ProjectedFile`].
         abs_path: PathBuf,
         /// 1-based line number of the match.
         line_number: u64,
@@ -345,57 +349,37 @@ pub enum PanelRow {
     },
 }
 
-/// Assembles the panel's rows from the raw matches, in the CORE projection's order.
+/// Assembles the panel's rows from core's projected files.
 ///
-/// The order is [`wolf_core::project`]'s and not rg's: files sorted
-/// case-insensitively by relative path, each file's matches ascending by line
-/// number. Each file row is followed by its line rows unless its path is in
-/// `collapsed`.
+/// The order, the cap and the line windows are core's ([`wolf_core::project_rows`]):
+/// files sorted case-insensitively by relative path, each file's lines ascending by
+/// line number. Each file row is followed by its line rows unless its path is in
+/// `collapsed`. Core's cap counts a collapsed file's lines, so collapsing a file
+/// never pulls a later match in.
 ///
-/// `max_lines` caps the line rows across all groups in projection order, and a
-/// COLLAPSED file's lines count toward it, so collapsing a file never pulls a later
-/// match in. A group with no line under the cap has no file row either.
-///
-/// A line row's `text` is [`context_window`]'s window over `budget` characters,
-/// with an ellipsis (`…`) on each truncated side; `bold` is the window's ranges,
-/// shifted past a leading ellipsis. The `(abs_path, line_number, column)` triple
-/// is copied STRAIGHT from the [`SearchMatch`].
+/// A line row's `text` is its window with an ellipsis (`…`) on each truncated side;
+/// `bold` is the window's ranges, shifted past a leading ellipsis. The
+/// `(abs_path, line_number, column)` triple is copied STRAIGHT from the projection.
 #[must_use]
-pub fn panel_rows(
-    matches: &[SearchMatch],
-    budget: usize,
-    max_lines: usize,
-    collapsed: &HashSet<PathBuf>,
-) -> Vec<PanelRow> {
+pub fn panel_rows(files: &[ProjectedFile], collapsed: &HashSet<PathBuf>) -> Vec<PanelRow> {
     let mut rows = Vec::new();
-    let mut remaining = max_lines;
-    for group in project(matches) {
-        if remaining == 0 {
-            break;
-        }
-        let taken = group.match_indices.len().min(remaining);
-        remaining -= taken;
-        let expanded = !collapsed.contains(&group.abs_path);
+    for file in files {
+        let expanded = !collapsed.contains(&file.abs_path);
         rows.push(PanelRow::File {
-            abs_path: group.abs_path,
-            label: group.label,
+            abs_path: file.abs_path.clone(),
+            label: file.label.clone(),
             expanded,
         });
-        if !expanded {
-            continue;
-        }
-        for index in group.match_indices.iter().take(taken) {
-            if let Some(found) = matches.get(*index) {
-                rows.push(line_row(found, budget));
-            }
+        if expanded {
+            rows.extend(file.lines.iter().map(|line| line_row(&file.abs_path, line)));
         }
     }
     rows
 }
 
-/// One match as a [`PanelRow::Line`], windowed to `budget` characters.
-fn line_row(found: &SearchMatch, budget: usize) -> PanelRow {
-    let window = context_window(&found.line_text, &found.match_ranges, budget);
+/// One projected line of the file at `abs_path` as a [`PanelRow::Line`].
+fn line_row(abs_path: &std::path::Path, line: &ProjectedLine) -> PanelRow {
+    let window = &line.window;
     let (lead, shift) = if window.truncated_left {
         (ELLIPSIS, ELLIPSIS_BYTES)
     } else {
@@ -403,9 +387,9 @@ fn line_row(found: &SearchMatch, budget: usize) -> PanelRow {
     };
     let trail = if window.truncated_right { ELLIPSIS } else { "" };
     PanelRow::Line {
-        abs_path: found.abs_path.clone(),
-        line_number: found.line_number,
-        column: found.column,
+        abs_path: abs_path.to_path_buf(),
+        line_number: line.line_number,
+        column: line.column,
         text: format!("{lead}{}{trail}", window.text),
         bold: window
             .ranges
@@ -419,7 +403,7 @@ fn line_row(found: &SearchMatch, budget: usize) -> PanelRow {
 /// at `char_advance_px` per character: `max(1, floor(width / advance)) * lines`.
 ///
 /// A non-positive or non-finite advance, or a non-finite or sub-one quotient,
-/// counts as one character per line, so [`context_window`] always gets a usable
+/// counts as one character per line, so [`wolf_core::context_window`] always gets a usable
 /// budget.
 #[must_use]
 pub fn char_budget(width_px: f64, char_advance_px: f64, lines: usize) -> usize {
@@ -631,12 +615,14 @@ pub fn activation_route(liveness: Option<Liveness>, preview_win: Option<i64>) ->
 
 /// The one-line status drawn under the field.
 ///
-/// `toggles` is the panel's current toggles, and `ran` the toggles the live search
-/// ran with, or `None` when nothing has run or the panel was cleared.
+/// `toggles` is the panel's current toggles, `ran` the toggles the live search ran
+/// with, or `None` when nothing has run or the panel was cleared, and `session` the
+/// live session's projection. `stopped` says Escape stopped the search.
 ///
 /// Arms in precedence order: nothing run yet; the toggles changed since the run;
-/// the session carries an error; `rg` is still running; finished with nothing
-/// found; finished but capped; finished and complete.
+/// the session carries an error; `rg` was stopped by Escape; `rg` is still
+/// running; finished with nothing found; finished with core's notice that not every
+/// match is shown; finished and every match shown.
 ///
 /// **The error arm precedes the completeness arms deliberately**: a session that
 /// failed before it started is ALSO `complete`, and reporting it as "no matches"
@@ -647,40 +633,39 @@ pub fn activation_route(liveness: Option<Liveness>, preview_win: Option<i64>) ->
 /// The stale arm sits above the error and count arms because they describe a search
 /// the toggles no longer match; turning regex off is how a user recovers from rg's
 /// error, and its message must not outlive that.
+///
+/// A stopped search is never `complete`, so the stopped arm lives inside the
+/// running one; a search that finished before Escape reads as finished.
 #[must_use]
 pub fn search_status(
     toggles: SearchToggles,
     ran: Option<SearchToggles>,
-    total_matches: usize,
-    shown_rows: usize,
-    complete: bool,
-    error: Option<&str>,
+    session: Option<&SearchProjection>,
+    stopped: bool,
 ) -> String {
-    let Some(ran) = ran else {
+    let (Some(ran), Some(session)) = (ran, session) else {
         return SEARCH_IDLE_STATUS.to_string();
     };
     if ran != toggles {
         return SEARCH_STALE_STATUS.to_string();
     }
-    if let Some(error) = error {
+    if let Some(error) = &session.error {
         return format!("{SEARCH_ERROR_PREFIX}{error}");
     }
-    if !complete {
-        return format!(
-            "{SEARCH_RUNNING_PREFIX}{} so far",
-            match_count(total_matches)
-        );
+    if !session.complete {
+        let count = match_count(session.total_matches);
+        if stopped {
+            return format!("{SEARCH_STOPPED_PREFIX}{count}");
+        }
+        return format!("{SEARCH_RUNNING_PREFIX}{count} so far");
     }
-    if total_matches == 0 {
+    if session.total_matches == 0 {
         return SEARCH_NO_MATCHES_STATUS.to_string();
     }
-    if shown_rows < total_matches {
-        return format!(
-            "Showing first {shown_rows} of {}",
-            match_count(total_matches)
-        );
+    match session.notice() {
+        Some(notice) => notice,
+        None => match_count(session.total_matches),
     }
-    match_count(total_matches)
 }
 
 /// `"1 match"` / `"<n> matches"`, so the three counting arms of [`search_status`]
@@ -690,27 +675,6 @@ fn match_count(total_matches: usize) -> String {
         "1 match".to_string()
     } else {
         format!("{total_matches} matches")
-    }
-}
-
-/// What [`search_status`] needs of a session, read under one guard.
-struct SessionSummary {
-    /// Every match so far.
-    total: usize,
-    /// Whether `rg` has finished.
-    complete: bool,
-    /// The session's error, if any.
-    error: Option<String>,
-}
-
-impl SessionSummary {
-    /// Reads the summary out of a session's read guard.
-    fn of(view: &SearchReadGuard) -> Self {
-        Self {
-            total: view.matches.len(),
-            complete: view.complete,
-            error: view.error.clone(),
-        }
     }
 }
 
@@ -731,6 +695,10 @@ struct PanelInner {
     gate: RefCell<TreeRefreshGate>,
     /// The character budget the rows were last built with.
     budget: Cell<usize>,
+    /// Set when Escape stopped the live search; a run or a clear resets it.
+    stopped: Cell<bool>,
+    /// Collapses a burst of streamed wakes into one trailing refresh.
+    coalescer: RefCell<RefreshCoalescer>,
     /// The files the user collapsed, by path; they survive rebuilds and runs.
     collapsed: RefCell<HashSet<PathBuf>>,
     /// The rows currently materialized into the `ListBox`, parallel to it.
@@ -810,31 +778,47 @@ impl PanelInner {
         }
     }
 
-    /// Rebuilds the rows and the status line from the CURRENT session, and restores
-    /// the selection through [`selection_after_rebuild`].
+    /// Requests a refresh through the trailing coalescer: a burst of streamed
+    /// batches arms at most one `glib` timeout per [`REFRESH_INTERVAL`], so the main
+    /// loop paints and takes keys between rebuilds.
     ///
-    /// The session's read guard is scoped to the projection and the three scalar
-    /// reads, so no widget work happens under it ([`crate::picker`]'s guard-scope
-    /// discipline).
+    /// The armed closure reads the session at FIRE time, and `fire` disarms before
+    /// it returns, so a batch after a fire arms a new one rather than being dropped.
+    fn refresh_coalesced(self: &Rc<Self>) {
+        // Own statement: the borrow is gone before anything else runs.
+        let armed = self.coalescer.borrow_mut().request();
+        let Some(generation) = armed else {
+            return;
+        };
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(REFRESH_INTERVAL, move || {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            // Own statement: `refresh` rebuilds widgets, and no coalescer borrow may be live then.
+            let performs = inner.coalescer.borrow_mut().fire(generation);
+            if performs {
+                inner.refresh();
+            }
+        });
+    }
+
+    /// Rebuilds the rows and the status line from the CURRENT session's projection,
+    /// and restores the selection through [`selection_after_rebuild`].
+    ///
+    /// The projection is an `Arc` core shares, so no lock is held while the widgets
+    /// are built ([`crate::picker`]'s guard-scope discipline).
     fn rebuild(&self, budget: usize) {
         self.budget.set(budget);
-        let (rows, summary) = {
-            let search = self.search.borrow();
-            match search.as_ref() {
-                Some(session) => {
-                    let view = session.read();
-                    let rows = panel_rows(
-                        &view.matches,
-                        budget,
-                        SEARCH_MAX_ROWS,
-                        &self.collapsed.borrow(),
-                    );
-                    (rows, Some(SessionSummary::of(&view)))
-                }
-                None => (Vec::new(), None),
-            }
-        };
-        let status = self.status_text(summary.as_ref());
+        let projection = self
+            .search
+            .borrow()
+            .as_ref()
+            .map(|session| session.projection(budget));
+        let rows = projection.as_ref().map_or_else(Vec::new, |projection| {
+            panel_rows(&projection.files, &self.collapsed.borrow())
+        });
+        let status = self.status_text(projection.as_deref());
 
         // Captured before the rows are replaced, so the selection follows its row.
         let previous = self.selected_row();
@@ -863,33 +847,42 @@ impl PanelInner {
         }
     }
 
-    /// The status line for the session `summary` describes (`None` when there is no
+    /// The status line for the session's `projection` (`None` when there is no
     /// session), through [`search_status`].
-    fn status_text(&self, summary: Option<&SessionSummary>) -> String {
-        let toggles = self.toggles();
-        let Some(summary) = summary else {
-            return search_status(toggles, None, 0, 0, false, None);
-        };
+    fn status_text(&self, projection: Option<&SearchProjection>) -> String {
         let ran = self.ran.borrow().as_ref().map(|(_, ran)| *ran);
-        search_status(
-            toggles,
-            ran,
-            summary.total,
-            summary.total.min(SEARCH_MAX_ROWS),
-            summary.complete,
-            summary.error.as_deref(),
-        )
+        search_status(self.toggles(), ran, projection, self.stopped.get())
     }
 
     /// Redraws the status line alone, leaving the rows and the selection as they are.
     fn update_status(&self) {
-        let summary = {
+        let projection = self
+            .search
+            .borrow()
+            .as_ref()
+            .map(|session| session.projection(self.budget.get()));
+        self.status
+            .set_text(&self.status_text(projection.as_deref()));
+    }
+
+    /// Stops a running search: kills `rg` and keeps the session, so its rows and
+    /// counts stay drawn, and the status line says it was stopped. A finished
+    /// search, or none, is left as it is.
+    fn stop(&self) {
+        let cancelled = {
             let search = self.search.borrow();
-            search
-                .as_ref()
-                .map(|session| SessionSummary::of(&session.read()))
+            match search.as_ref() {
+                Some(session) if !session.read().complete => {
+                    session.cancel();
+                    true
+                }
+                _ => false,
+            }
         };
-        self.status.set_text(&self.status_text(summary.as_ref()));
+        if cancelled {
+            self.stopped.set(true);
+            self.update_status();
+        }
     }
 
     /// The row under the list's selection, cloned out of [`PanelInner::rows`].
@@ -984,6 +977,7 @@ impl PanelInner {
         *self.search.borrow_mut() = Some(session);
         *self.session_core.borrow_mut() = Rc::downgrade(&cell);
         *self.ran.borrow_mut() = Some((query, toggles));
+        self.stopped.set(false);
         self.reset_selection.set(true);
         self.gate.borrow_mut().reset_version_tracking();
         // An errored run's first refresh comes from here: `start_search` fires `wake()` before returning
@@ -996,6 +990,7 @@ impl PanelInner {
         let previous = self.search.borrow_mut().take();
         drop(previous);
         *self.ran.borrow_mut() = None;
+        self.stopped.set(false);
         let budget = self.current_budget();
         self.rebuild(budget);
     }
@@ -1313,6 +1308,8 @@ pub fn build(core: CoreSource, opener: FileOpener, area: FocusTarget) -> SearchP
         // Seeded hidden: the sidebar relays the real visibility before the window is presented.
         gate: RefCell::new(TreeRefreshGate::new(false)),
         budget: Cell::new(0),
+        stopped: Cell::new(false),
+        coalescer: RefCell::new(RefreshCoalescer::new()),
         collapsed: RefCell::new(HashSet::new()),
         rows: RefCell::new(Vec::new()),
         panel,
@@ -1337,7 +1334,7 @@ pub fn build(core: CoreSource, opener: FileOpener, area: FocusTarget) -> SearchP
         glib::spawn_future_local(async move {
             while wake_rx.recv().await.is_ok() {
                 if let Some(inner) = inner_weak.upgrade() {
-                    inner.refresh();
+                    inner.refresh_coalesced();
                 }
             }
         });
@@ -1376,8 +1373,8 @@ pub fn build(core: CoreSource, opener: FileOpener, area: FocusTarget) -> SearchP
         });
     }
 
-    // Capture phase so the SearchEntry does not swallow these. Escape hands focus to the editor and
-    // leaves the panel as it is; Up/Down move the list selection, not the caret.
+    // Capture phase so the SearchEntry does not swallow these. Up/Down move the list selection, not
+    // the caret.
     {
         let inner_weak = Rc::downgrade(&inner);
         let key = gtk::EventControllerKey::new();
@@ -1388,6 +1385,8 @@ pub fn build(core: CoreSource, opener: FileOpener, area: FocusTarget) -> SearchP
             };
             match keyval {
                 gdk::Key::Escape => {
+                    // Stops a running search and hands focus to the editor, leaving the panel and its rows.
+                    inner.stop();
                     if let Some(area) = (inner.area)() {
                         area.grab_focus();
                     }

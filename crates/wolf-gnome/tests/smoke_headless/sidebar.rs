@@ -1710,6 +1710,258 @@ fn search_chord_reveals_the_sidebar_and_escape_returns_to_the_editor_under_cage(
     );
 }
 
+// Stop-search smoke: a fake `rg` streams until Escape, and its own log is the evidence.
+// Nothing is OCRed, so no fixture name can satisfy an assertion.
+
+/// The fake `rg` [`escape_stops_a_search_still_producing_results_under_cage`] hands the app as
+/// `WOLF_RG_BIN`, written into the runtime directory, so no tree row bears its name.
+const STOP_RG_NAME: &str = "wolf_gnome_stop_rg.sh";
+
+/// The log [`STOP_RG_SCRIPT`] appends one line to after each match it prints, under the
+/// runtime directory.
+const STOP_RG_LOG_NAME: &str = "wolf_gnome_stop_rg.log";
+
+/// How many matches [`STOP_RG_SCRIPT`] prints when nothing stops it: one under core's cap, so
+/// core never stops it and the log can stop growing only because Escape stopped the search.
+const STOP_RG_MATCHES: usize = wolf_core::SEARCH_MAX_MATCHES - 1;
+
+/// Log lines the scenario waits for before it presses Escape, so Escape meets a search that
+/// has streamed rows into the panel and is still running.
+///
+/// At [`STOP_RG_SCRIPT`]'s pace this is about a second of streaming, and it leaves about
+/// 5.6 s of the run after it, more than the two seconds the scenario reads the log over.
+const STOP_RG_BEFORE_ESCAPE: usize = 300;
+
+/// Typed into the search entry. The fake ignores its query and prints this word as each
+/// match's text.
+const STOP_QUERY: &str = "zzstop";
+
+/// The fake `rg`: it ignores its options, takes the search root from its last argument, and
+/// for each `i` below `STOP_RG_MATCHES` prints rg's `begin`, `match` and `end` events for
+/// `<root>/stop-<i>.md`, whose one line is `zzstop <i>` with the submatch `0..6`.
+///
+/// After each match it appends `i` to `STOP_RG_LOG` and sleeps 2 ms. Measured on the Linux
+/// worker, 100 runs of `sleep 0.002` took 342 ms, so a match costs about 3.4 ms and an
+/// unstopped run about 6.8 s. The event shapes are those `crates/wolf-core/src/search.rs`'s
+/// inline `parse_match_event` and `parse_end_and_summary_events` decode; each `end` makes core
+/// publish a batch and wake the panel, so the panel gets one wake per match.
+///
+/// Core stops a search by killing this process, which ends the appends: the 2 ms `sleep` it
+/// may leave behind writes nothing.
+const STOP_RG_SCRIPT: &str = r#"#!/bin/sh
+: "${STOP_RG_LOG:?}" "${STOP_RG_MATCHES:?}"
+for root; do :; done
+i=0
+while [ "$i" -lt "$STOP_RG_MATCHES" ]; do
+    path="$root/stop-$i.md"
+    printf '{"type":"begin","data":{"path":{"text":"%s"}}}\n' "$path"
+    printf '{"type":"match","data":{"path":{"text":"%s"},"lines":{"text":"zzstop %d\\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"zzstop"},"start":0,"end":6}]}}\n' "$path" "$i"
+    printf '{"type":"end","data":{"path":{"text":"%s"},"binary_offset":null,"stats":{}}}\n' "$path"
+    echo "$i" >> "$STOP_RG_LOG"
+    sleep 0.002
+    i=$((i + 1))
+done
+"#;
+
+/// The stop-search scenario, run as a single `sh -c` string INSIDE `cage`: Ctrl+Shift+F, the
+/// query and Enter start a search the fake `rg` keeps streaming; once its log holds
+/// `STOP_RG_BEFORE_ESCAPE` lines the scenario presses Escape, then freezes a copy of the log
+/// after one second and another after a second more.
+///
+/// ## Exit codes
+///
+/// * `11` — the app died before it was ready for input (the shared convention).
+/// * `96` — the fake's log never reached `STOP_RG_BEFORE_ESCAPE` lines, so Escape was never
+///   pressed. This path runs the `exit 0` path's teardown first.
+const STOP_SEARCH_SCENARIO: &str = r#"
+set -eu
+
+# SETTLE is the settle between steps; see SCENARIO.
+SETTLE=1.0
+# The poll for the fake rg's log, and how many polls to allow: 10 s.
+LOG_INTERVAL=0.05
+LOG_TRIES=200
+# How long Escape gets to act before each frozen copy of the log.
+STOP_SETTLE=1.0
+
+# Launch the real app in the background; remember its pid.
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome stop-search smoke"
+
+# --- Step 2: Ctrl+Shift+F, the query, and the Enter that starts the search ---
+wtype -M ctrl -M shift -k f -m shift -m ctrl
+sleep "$SETTLE"
+wtype -- "$STOP_QUERY"
+wtype -k Return
+
+# --- Step 3: wait until the fake rg has printed STOP_RG_BEFORE_ESCAPE matches ---
+t=0
+while :; do
+    n=0
+    if [ -f "$STOP_RG_LOG" ]; then
+        n=$(wc -l < "$STOP_RG_LOG")
+    fi
+    if [ "$n" -ge "$STOP_RG_BEFORE_ESCAPE" ]; then
+        break
+    fi
+    if [ "$t" -ge "$LOG_TRIES" ]; then
+        echo "wolf-gnome stop-search smoke: the fake rg's log held $n lines after $LOG_TRIES polls" >&2
+        set +e
+        kill "$app_pid" 2>/dev/null
+        wait "$app_pid" 2>/dev/null
+        exit 96
+    fi
+    t=$((t + 1))
+    sleep "$LOG_INTERVAL"
+done
+
+# --- Step 4: Escape while the search streams, then freeze the log twice ---
+wtype -k Escape
+sleep "$STOP_SETTLE"
+cp "$STOP_RG_LOG" "$STOP_LOG_A"
+sleep "$STOP_SETTLE"
+cp "$STOP_RG_LOG" "$STOP_LOG_B"
+
+# Best-effort teardown: the app may already be gone.
+set +e
+kill "$app_pid" 2>/dev/null
+wait "$app_pid" 2>/dev/null
+exit 0
+"#;
+
+/// **Escape stops a search that is still producing results.**
+///
+/// ## The scenario
+///
+/// One launch with `WOLF_RG_BIN` pointing at [`STOP_RG_SCRIPT`], which streams a match about
+/// every 3.4 ms for about 6.8 s unless it is killed. [`STOP_SEARCH_SCENARIO`] runs a search,
+/// waits until the fake has printed [`STOP_RG_BEFORE_ESCAPE`] matches, presses Escape, and
+/// freezes the fake's log as A one second later and as B one second after that.
+///
+/// The log is the fake's own record of what it printed, so it counts matches whether or not
+/// the panel drew them, and it stops growing only when the process is killed. Nothing is
+/// OCRed.
+///
+/// ## Assertions
+///
+/// The frozen copies are read before the exit status, for the README's reason.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | A is at least [`STOP_RG_BEFORE_ESCAPE`] and below [`STOP_RG_MATCHES`] | precondition |
+/// | ES1 | B equals A: the fake printed nothing in the second after A | discriminator |
+///
+/// The precondition says Escape met a running search: below the floor the scenario pressed
+/// Escape early, and at [`STOP_RG_MATCHES`] the fake had finished, so B equal to A would
+/// prove nothing.
+///
+/// ## Premises
+///
+/// - The panel's Escape reaches its key handler while `rg` streams only when the GTK main
+///   loop is free between wakes; a drain that rebuilds the panel on each wake can hold it.
+/// - Stopping the search kills the fake, and a killed fake appends nothing, since each line
+///   is one `echo` append made before its `sleep`.
+#[test]
+fn escape_stops_a_search_still_producing_results_under_cage() {
+    const SMOKE: &str = "escape_stops_a_search_still_producing_results_under_cage";
+    // rwxr-xr-x: the app execs the fake, so it must be executable.
+    const FAKE_RG_MODE: u32 = 0o755;
+
+    use std::os::unix::fs::PermissionsExt;
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    let cwd = make_temp_cwd();
+
+    let fake_rg = runtime_dir.join(STOP_RG_NAME);
+    let log = runtime_dir.join(STOP_RG_LOG_NAME);
+    let log_a = runtime_dir.join("wolf_gnome_stop_rg_a.log");
+    let log_b = runtime_dir.join("wolf_gnome_stop_rg_b.log");
+    for path in [&fake_rg, &log, &log_a, &log_b] {
+        clear_evidence(path, SMOKE);
+    }
+    std::fs::write(&fake_rg, STOP_RG_SCRIPT).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: failed to write the fake rg {}: {e}",
+            fake_rg.display()
+        )
+    });
+    std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(FAKE_RG_MODE))
+        .unwrap_or_else(|e| {
+            panic!(
+                "{SMOKE}: failed to make the fake rg {} executable: {e}",
+                fake_rg.display()
+            )
+        });
+
+    let status = cage_command(STOP_SEARCH_SCENARIO, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        .env("WOLF_RG_BIN", &fake_rg)
+        .env("STOP_RG_LOG", &log)
+        .env("STOP_RG_MATCHES", STOP_RG_MATCHES.to_string())
+        .env("STOP_RG_BEFORE_ESCAPE", STOP_RG_BEFORE_ESCAPE.to_string())
+        .env("STOP_QUERY", STOP_QUERY)
+        .env("STOP_LOG_A", &log_a)
+        .env("STOP_LOG_B", &log_b)
+        .status()
+        .expect("failed to spawn `cage` for the headless stop-search scenario");
+
+    let lines_in = |path: &Path| {
+        std::fs::read_to_string(path)
+            .ok()
+            .map(|text| text.lines().count())
+    };
+    let (frozen_a, frozen_b) = (lines_in(&log_a), lines_in(&log_b));
+    if let (Some(a), Some(b)) = (frozen_a, frozen_b) {
+        println!("{SMOKE} readings: A = {a} log lines, B = {b} log lines");
+        assert!(
+            (STOP_RG_BEFORE_ESCAPE..STOP_RG_MATCHES).contains(&a),
+            "{SMOKE}: precondition: the log held {a} lines a second after Escape, outside \
+             {STOP_RG_BEFORE_ESCAPE}..{STOP_RG_MATCHES}. {STOP_RG_MATCHES} means the fake rg \
+             finished before the copy, so Escape met no running search: it is slower than its \
+             measured 3.4 ms a match, or the scenario waited too long. Fewer than \
+             {STOP_RG_BEFORE_ESCAPE} cannot follow the scenario's own wait. Copies kept at {} \
+             and {}.",
+            log_a.display(),
+            log_b.display()
+        );
+        assert_eq!(
+            b,
+            a,
+            "{SMOKE}: ES1: the fake rg printed {} more matches in the second after copy A, so \
+             the search Escape was pressed on was still running two seconds later. Either the \
+             panel's Escape arm does not stop the search (it must call `SearchSession::cancel`, \
+             which kills rg), or Escape never reached it because the main loop was busy \
+             rebuilding the panel on each streamed batch. Copies kept at {} and {}.",
+            b.saturating_sub(a),
+            log_a.display(),
+            log_b.display()
+        );
+    }
+
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage stop-search scenario exited {status}. Exit {}: the fake rg's log never \
+         reached {STOP_RG_BEFORE_ESCAPE} lines, so the search never ran: the Enter did not reach \
+         the panel's entry, the app did not take `WOLF_RG_BIN` from its environment, or the fake \
+         did not run, as when `STOP_RG_LOG` or `STOP_RG_MATCHES` is unset or the runtime \
+         directory refuses to execute it. Exit 11: the app died before it was ready for input. \
+         Exit 40: the app never became ready; its `wolf-ready:` stderr lines name the condition. \
+         Any other status means wtype or cp failed. Fake kept at {}, its log at {}.",
+        ES_EXITS.start(),
+        fake_rg.display(),
+        log.display()
+    );
+    assert!(
+        frozen_a.is_some() && frozen_b.is_some(),
+        "{SMOKE}: the scenario exited 0 without both frozen copies of the log ({} and {}), \
+         which its last steps write before that exit",
+        log_a.display(),
+        log_b.display()
+    );
+}
+
 /// Proves the window TITLE renders the working directory, home-abbreviated.
 ///
 /// A single-launch smoke. The title is drawn by the `adw::HeaderBar`'s title label

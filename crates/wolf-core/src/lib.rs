@@ -45,7 +45,8 @@
 //!   `SearchSession` (sibling of [`files`], `rg --json` subprocess in place of the
 //!   walk).
 //! - [`search_tree`]: the pure, toolkit-free projection of the flat match list
-//!   into per-file groups plus the balanced-context line-window display math.
+//!   into per-file groups plus the balanced-context line-window display math, and
+//!   the capped projection a search panel draws.
 //! - [`tree`]: the pure, toolkit-free hierarchical projection of the flat file
 //!   list into the sidebar's per-directory children (shared by all front-ends).
 //! - [`terminal`]: the terminal sessions core owns (pty, shell, libghostty-vt
@@ -149,10 +150,13 @@ pub use render::{
     WinBuffer, WinInfo,
 };
 pub use search::{
-    SearchMatch, SearchOptions, SearchReadGuard, SearchSession, SEARCH_LINE_CONTEXT,
+    SearchMatch, SearchOptions, SearchReadGuard, SearchSession, SearchState, SEARCH_LINE_CONTEXT,
     SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES,
 };
-pub use search_tree::{context_window, file_label, project, ContextWindow, SearchFileGroup};
+pub use search_tree::{
+    context_window, file_label, project, project_rows, ContextWindow, ProjectedFile, ProjectedLine,
+    SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_ROWS,
+};
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,

@@ -7,7 +7,8 @@ import XCTest
 @testable import WolfMacOS
 
 /// The process-wide environment a live core needs, prepared once before any core or
-/// config read: `WOLF_NVIM_BIN` from the staged Neovim, `WOLF_INIT_LUA` from the staged
+/// config read: `WOLF_NVIM_BIN` from the staged Neovim, `WOLF_RG_BIN` from the staged
+/// ripgrep, so a content search runs the pinned `rg`, `WOLF_INIT_LUA` from the staged
 /// `init.lua`, so `TabCore.start` launches it through its production path, fresh
 /// `WOLF_STATE_DIR` and `WOLF_CONFIG_DIR`, so no test reads or writes the user's state or
 /// preferences, and `SHELL=/bin/sh`, so a session started with no command runs a known shell.
@@ -63,6 +64,22 @@ private struct LiveCoreEnvironment: Sendable {
           + " nor bin/nvim", scratch: scratch)
     }
     setenv("WOLF_NVIM_BIN", nvim, 1)
+
+    guard let rgDir = resolveRunfile("WOLF_TEST_RG_DIR", env: env) else {
+      return LiveCoreEnvironment(
+        initLua: nil,
+        problem: "WOLF_TEST_RG_DIR (\(env["WOLF_TEST_RG_DIR"] ?? "unset")) resolves to no"
+          + " staged rg tree: the WolfMacOSTests target must stage //bazel/rg:rg_tree",
+        scratch: scratch)
+    }
+    let rg = (rgDir as NSString).appendingPathComponent("rg/rg")
+    guard FileManager.default.isExecutableFile(atPath: rg) else {
+      return LiveCoreEnvironment(
+        initLua: nil,
+        problem: "WOLF_TEST_RG_DIR resolved to \(rgDir), which holds no executable rg/rg",
+        scratch: scratch)
+    }
+    setenv("WOLF_RG_BIN", rg, 1)
 
     guard let initLua = resolveRunfile("WOLF_TEST_INIT_LUA", env: env) else {
       return LiveCoreEnvironment(

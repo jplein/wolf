@@ -55,10 +55,10 @@ use wolf_core::{
     LayoutIntent, Liveness, MarkdownCursor, MouseAction, MouseButton, MouseEvent, OpenListener,
     OpenRequest, OpenTarget, OpenWait, PaletteRow, PaletteRowKind, PaletteWindow, PaneChoice,
     PanePlacement, PaneStatus, PreviewInfo, Pum, ResolvedStyle, Rgb, ScrollDirection, ScrollEvent,
-    SearchMatch, SearchOptions, SearchSession, SplitOrientation, TabFiles, TabId, TerminalCell,
-    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalFrame,
-    TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent, TerminalTarget,
-    TerminalUnderline, Toast, UnsavedAnswer, WakeFn, WinInfo, WolfCore,
+    SearchOptions, SearchProjection, SearchSession, SplitOrientation, TabFiles, TabId,
+    TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle,
+    TerminalFrame, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
+    TerminalTarget, TerminalUnderline, Toast, UnsavedAnswer, WakeFn, WinInfo, WolfCore,
 };
 
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
@@ -1042,44 +1042,36 @@ mod ffi {
         // The content-search snapshot version (0 when no session backs this handle); the panel
         // reloads its results only when it advances.
         fn version(&self) -> u64;
-        // The matched files from the latest snapshot, sorted case-insensitively by rel-path, each
-        // carrying its matching lines windowed to `budget` characters.
-        fn files(&self, budget: u32) -> Vec<FfiSearchFile>;
+        // Core's capped projection of the latest snapshot, lines windowed to `budget` characters,
+        // as columns, so one version crosses in a fixed number of calls whatever its row count.
+        fn projection(&self, budget: u32) -> FfiSearchProjection;
     }
 
     extern "Rust" {
-        type FfiSearchFile;
+        type FfiSearchProjection;
 
-        // The display label: "<basename> - <relative parent dir>" (just the
-        // basename for a root file).
-        fn label(&self) -> String;
-        // The file's `/`-separated path relative to the search root (the sort key).
-        fn rel_path(&self) -> String;
-        // The absolute filesystem path, handed back to `WolfCoreHandle::open_at`.
-        fn abs_path(&self) -> String;
-        // The matching lines in this file, ordered by line number. `FfiSearchMatch`
-        // is opaque so a `Vec<FfiSearchMatch>` is supported.
-        fn matches(&self) -> Vec<FfiSearchMatch>;
-    }
-
-    extern "Rust" {
-        type FfiSearchMatch;
-
-        // The 1-based line number of the match.
-        fn line_number(&self) -> u64;
-        // The 0-based byte column of the first submatch (for cursor placement).
-        fn column(&self) -> u32;
-        // The visible (budget-windowed) line text; the front-end wraps it across
-        // up to two lines and prefixes/suffixes an ellipsis per `truncated_*`.
-        fn display_text(&self) -> String;
-        // Whether context was hidden on the LEFT of the window (leading ellipsis).
-        fn truncated_left(&self) -> bool;
-        // Whether context was hidden on the RIGHT of the window (trailing ellipsis).
-        fn truncated_right(&self) -> bool;
-        // The bold ranges within `display_text` as parallel byte-offset vectors
-        // (`range_starts[i]..range_ends[i]`), avoiding an extra opaque type.
+        // Every string the rows draw, in row order: each file's label, then its absolute path,
+        // then the display text of each of its line rows.
+        fn text(&self) -> String;
+        // Each string's end byte offset in `text`.
+        fn text_ends(&self) -> Vec<u32>;
+        // The line rows under each file row.
+        fn file_line_counts(&self) -> Vec<u32>;
+        // Per line row, in row order: the 1-based line number of the match.
+        fn line_numbers(&self) -> Vec<u64>;
+        // Per line row: the 0-based byte column of the first submatch, for `open_at`.
+        fn line_columns(&self) -> Vec<u32>;
+        // Per line row: whether context was hidden left of the window (leading ellipsis).
+        fn truncated_left(&self) -> Vec<bool>;
+        // Per line row: whether context was hidden right of the window (trailing ellipsis).
+        fn truncated_right(&self) -> Vec<bool>;
+        // Per line row: how many bold ranges it has in `range_starts` and `range_ends`.
+        fn range_counts(&self) -> Vec<u32>;
+        // The bold ranges flattened in row order, as byte offsets into that row's display text.
         fn range_starts(&self) -> Vec<u32>;
         fn range_ends(&self) -> Vec<u32>;
+        // Core's notice for a panel that does not show every match, "" when it shows them all.
+        fn notice(&self) -> String;
     }
 
     extern "Rust" {
@@ -3319,7 +3311,7 @@ impl WolfCoreHandle {
     /// Infallible across the bridge, exactly like
     /// [`start_file_search`](WolfCoreHandle::start_file_search): when the core has
     /// already been shut down (or `WOLF_RG_BIN` is unset) it returns an
-    /// empty-backed [`FfiSearch`] (whose [`FfiSearch::files`] yields nothing).
+    /// empty-backed [`FfiSearch`] (whose [`FfiSearch::projection`] is empty).
     /// Dropping the returned handle cancels the rg subprocess.
     #[must_use]
     pub fn start_search(
@@ -3340,10 +3332,7 @@ impl WolfCoreHandle {
             .borrow()
             .as_ref()
             .map(|core| core.start_search(opts, registered_search_wake(self.wake_token)));
-        FfiSearch {
-            search,
-            cache: RefCell::new(SearchProjectionCache::new()),
-        }
+        FfiSearch { search }
     }
 
     /// The captive nvim's `ignorecase` option (a one-shot seed for the search
@@ -5993,36 +5982,17 @@ impl FfiTreeNode {
     }
 }
 
-// --- FfiSearch / FfiSearchFile / FfiSearchMatch: the sidebar content search (opaque) ---
+// --- FfiSearch / FfiSearchProjection: the sidebar content search (opaque) ---
 
 /// A live content-search session handle (opaque to Swift).
 ///
 /// Wraps an `Option<`[`SearchSession`]`>` so [`WolfCoreHandle::start_search`] stays
 /// infallible across the bridge: `None` means the core was gone (or `WOLF_RG_BIN`
-/// unset) at start, and [`files`](FfiSearch::files) then yields nothing. Dropping
-/// this handle drops the inner [`SearchSession`], cancelling the rg subprocess.
+/// unset) at start, and [`projection`](FfiSearch::projection) is then empty.
+/// Dropping this handle drops the inner [`SearchSession`], cancelling the rg
+/// subprocess.
 pub struct FfiSearch {
     search: Option<SearchSession>,
-    /// Memoizes the projected + windowed `Vec<FfiSearchFile>` keyed on
-    /// `(snapshot version, char budget)`, so AppKit's reload storm rebuilds the
-    /// projection at most once per `(version, budget)` (the analog of
-    /// [`FfiFileSearch`]'s `tree_cache`).
-    cache: RefCell<SearchProjectionCache>,
-}
-
-/// A `(version, budget)`-keyed memo of the projected search results.
-struct SearchProjectionCache {
-    key: Option<(u64, u32)>,
-    files: Vec<FfiSearchFile>,
-}
-
-impl SearchProjectionCache {
-    fn new() -> Self {
-        Self {
-            key: None,
-            files: Vec::new(),
-        }
-    }
 }
 
 impl FfiSearch {
@@ -6034,157 +6004,135 @@ impl FfiSearch {
         self.search.as_ref().map_or(0, |s| s.read().version)
     }
 
-    /// The matched files projected + sorted from the latest streamed snapshot,
-    /// each carrying its matching lines windowed to `budget` CHARACTERS.
-    ///
-    /// Reads the snapshot briefly, runs [`wolf_core::project`] + one
-    /// [`wolf_core::context_window`] per match under the guard, and clones out an
-    /// owned `Vec<FfiSearchFile>` (dropping the guard). Memoized per
-    /// `(version, budget)`; an empty `Vec` when the session is absent.
+    /// Core's [`SearchSession::projection`] of the latest snapshot at `budget`
+    /// characters, flattened into columns; empty when no session backs this
+    /// handle.
     #[must_use]
-    pub fn files(&self, budget: u32) -> Vec<FfiSearchFile> {
-        let Some(search) = &self.search else {
-            return Vec::new();
-        };
-        let view = search.read();
-        let version = view.version;
-        let mut cache = self.cache.borrow_mut();
-        if cache.key != Some((version, budget)) {
-            cache.files = build_search_files(&view.matches, budget);
-            cache.key = Some((version, budget));
-        }
-        cache.files.clone()
+    pub fn projection(&self, budget: u32) -> FfiSearchProjection {
+        self.search
+            .as_ref()
+            .map_or_else(FfiSearchProjection::default, |s| {
+                FfiSearchProjection::of(&s.projection(budget as usize))
+            })
     }
 }
 
-/// Projects `matches` into per-file groups and windows each match's line to
-/// `budget` characters, producing the owned bridge representation.
-fn build_search_files(matches: &[SearchMatch], budget: u32) -> Vec<FfiSearchFile> {
-    let budget = budget as usize;
-    wolf_core::project(matches)
-        .into_iter()
-        .map(|group| {
-            let file_matches: Vec<FfiSearchMatch> = group
-                .match_indices
-                .iter()
-                .map(|&i| {
-                    let m = &matches[i];
-                    let cw = wolf_core::context_window(&m.line_text, &m.match_ranges, budget);
-                    FfiSearchMatch {
-                        line_number: m.line_number,
-                        column: m.column,
-                        display_text: cw.text,
-                        truncated_left: cw.truncated_left,
-                        truncated_right: cw.truncated_right,
-                        range_starts: cw.ranges.iter().map(|&(s, _)| s).collect(),
-                        range_ends: cw.ranges.iter().map(|&(_, e)| e).collect(),
-                    }
-                })
-                .collect();
-            FfiSearchFile {
-                label: group.label,
-                rel_path: group.rel_path,
-                abs_path: group.abs_path,
-                matches: file_matches,
-            }
-        })
-        .collect()
-}
-
-/// One matched file in the projected search tree (opaque to Swift, so a
-/// `Vec<FfiSearchFile>` is supported).
-#[derive(Clone)]
-pub struct FfiSearchFile {
-    label: String,
-    rel_path: String,
-    abs_path: PathBuf,
-    matches: Vec<FfiSearchMatch>,
-}
-
-impl FfiSearchFile {
-    /// The display label: `"<basename> - <relative parent dir>"` (just the
-    /// basename for a root file).
-    #[must_use]
-    pub fn label(&self) -> String {
-        self.label.clone()
-    }
-
-    /// The file's `/`-separated path relative to the search root (the sort key).
-    #[must_use]
-    pub fn rel_path(&self) -> String {
-        self.rel_path.clone()
-    }
-
-    /// The absolute filesystem path, handed back to
-    /// [`WolfCoreHandle::open_at`](WolfCoreHandle::open_at).
-    #[must_use]
-    pub fn abs_path(&self) -> String {
-        self.abs_path.to_string_lossy().into_owned()
-    }
-
-    /// The matching lines in this file, ordered by line number.
-    #[must_use]
-    pub fn matches(&self) -> Vec<FfiSearchMatch> {
-        self.matches.clone()
-    }
-}
-
-/// One matching line within a file (opaque to Swift, so a `Vec<FfiSearchMatch>`
-/// is supported).
-#[derive(Clone)]
-pub struct FfiSearchMatch {
-    line_number: u64,
-    column: u32,
-    display_text: String,
-    truncated_left: bool,
-    truncated_right: bool,
+/// One version of a content search's [`SearchProjection`] as flat columns (opaque
+/// to Swift), so it crosses the bridge in a fixed number of calls whatever its row
+/// count. Rows run in display order: a file row, then its line rows.
+#[derive(Default)]
+pub struct FfiSearchProjection {
+    text: String,
+    text_ends: Vec<u32>,
+    file_line_counts: Vec<u32>,
+    line_numbers: Vec<u64>,
+    line_columns: Vec<u32>,
+    truncated_left: Vec<bool>,
+    truncated_right: Vec<bool>,
+    range_counts: Vec<u32>,
     range_starts: Vec<u32>,
     range_ends: Vec<u32>,
+    notice: String,
 }
 
-impl FfiSearchMatch {
-    /// The 1-based line number of the match.
-    #[must_use]
-    pub fn line_number(&self) -> u64 {
-        self.line_number
+impl FfiSearchProjection {
+    fn of(projection: &SearchProjection) -> FfiSearchProjection {
+        let mut flat = FfiSearchProjection::default();
+        for file in &projection.files {
+            flat.push_text(&file.label);
+            flat.push_text(&file.abs_path.to_string_lossy());
+            flat.file_line_counts.push(file.lines.len() as u32);
+            for line in &file.lines {
+                flat.push_text(&line.window.text);
+                flat.line_numbers.push(line.line_number);
+                flat.line_columns.push(line.column);
+                flat.truncated_left.push(line.window.truncated_left);
+                flat.truncated_right.push(line.window.truncated_right);
+                flat.range_counts.push(line.window.ranges.len() as u32);
+                for &(start, end) in &line.window.ranges {
+                    flat.range_starts.push(start);
+                    flat.range_ends.push(end);
+                }
+            }
+        }
+        flat.notice = projection.notice().unwrap_or_default();
+        flat
     }
 
-    /// The 0-based byte column of the first submatch (for cursor placement via
-    /// `open_at`; indexes the ORIGINAL line, not `display_text`).
-    #[must_use]
-    pub fn column(&self) -> u32 {
-        self.column
+    fn push_text(&mut self, text: &str) {
+        self.text.push_str(text);
+        self.text_ends.push(self.text.len() as u32);
     }
 
-    /// The visible (budget-windowed) line text.
+    /// Every string the rows draw, in row order: each file's label, then its
+    /// absolute path, then the display text of each of its line rows.
     #[must_use]
-    pub fn display_text(&self) -> String {
-        self.display_text.clone()
+    pub fn text(&self) -> String {
+        self.text.clone()
     }
 
-    /// Whether context was hidden on the LEFT of the window (leading ellipsis).
+    /// Each string's end byte offset in [`text`](Self::text); a string starts where
+    /// the previous one ends.
     #[must_use]
-    pub fn truncated_left(&self) -> bool {
-        self.truncated_left
+    pub fn text_ends(&self) -> Vec<u32> {
+        self.text_ends.clone()
     }
 
-    /// Whether context was hidden on the RIGHT of the window (trailing ellipsis).
+    /// The number of line rows under each file row.
     #[must_use]
-    pub fn truncated_right(&self) -> bool {
-        self.truncated_right
+    pub fn file_line_counts(&self) -> Vec<u32> {
+        self.file_line_counts.clone()
     }
 
-    /// The start byte offsets (into `display_text`) of the bold match ranges.
+    /// Per line row, the 1-based line number of the match.
+    #[must_use]
+    pub fn line_numbers(&self) -> Vec<u64> {
+        self.line_numbers.clone()
+    }
+
+    /// Per line row, the 0-based byte column of the first submatch in the file's
+    /// line (for `open_at`, not an offset into the display text).
+    #[must_use]
+    pub fn line_columns(&self) -> Vec<u32> {
+        self.line_columns.clone()
+    }
+
+    /// Per line row, whether context was hidden left of the window.
+    #[must_use]
+    pub fn truncated_left(&self) -> Vec<bool> {
+        self.truncated_left.clone()
+    }
+
+    /// Per line row, whether context was hidden right of the window.
+    #[must_use]
+    pub fn truncated_right(&self) -> Vec<bool> {
+        self.truncated_right.clone()
+    }
+
+    /// Per line row, how many of the flattened ranges are its own.
+    #[must_use]
+    pub fn range_counts(&self) -> Vec<u32> {
+        self.range_counts.clone()
+    }
+
+    /// The bold ranges' start byte offsets, flattened in row order, each into its
+    /// row's display text.
     #[must_use]
     pub fn range_starts(&self) -> Vec<u32> {
         self.range_starts.clone()
     }
 
-    /// The end byte offsets (into `display_text`) of the bold match ranges,
-    /// parallel to [`range_starts`](Self::range_starts).
+    /// The bold ranges' end byte offsets, parallel to
+    /// [`range_starts`](Self::range_starts).
     #[must_use]
     pub fn range_ends(&self) -> Vec<u32> {
         self.range_ends.clone()
+    }
+
+    /// [`SearchProjection::notice`], or `""` when it is `None`.
+    #[must_use]
+    pub fn notice(&self) -> String {
+        self.notice.clone()
     }
 }
 

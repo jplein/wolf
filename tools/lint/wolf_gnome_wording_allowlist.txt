@@ -17,8 +17,8 @@ crates/wolf-gnome/src/layout.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/READM
 crates/wolf-gnome/src/mouse.rs:/// `scroll_direction_is_inverted_from_macos`, which exists solely to stop this
 crates/wolf-gnome/src/mouse.rs:fn scroll_direction_is_inverted_from_macos() {
 
-# A7: refresh_coalescer.rs, adopted by the sidebar only.
-crates/wolf-gnome/src/refresh_coalescer.rs://! Only the sidebar adopts it, unlike the macOS coalescer the picker shares
+# A7: refresh_coalescer.rs, adopted by the sidebar's file tree and search panel only.
+crates/wolf-gnome/src/refresh_coalescer.rs://! The sidebar's file tree and search panel adopt it, unlike the macOS coalescer the
 crates/wolf-gnome/src/refresh_coalescer.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift`):
 
 # A4: scrollbar.rs, the bar that never fades.

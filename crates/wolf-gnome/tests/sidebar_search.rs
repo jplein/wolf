@@ -15,7 +15,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use wolf_core::{Liveness, SearchMatch};
+use wolf_core::{project_rows, Liveness, SearchMatch, SearchProjection};
 use wolf_gnome::search_panel::{
     activation_route, char_budget, enter_action, first_line_row, panel_rows, row_activation,
     search_options_for, search_status, selection_after_rebuild, show_decision, EnterAction,
@@ -26,7 +26,7 @@ use wolf_gnome::sidebar::{panel_visibility, PanelVisibility, SidebarPage};
 /// A budget no fixture line comes near, so `context_window` returns every line whole.
 const WIDE_BUDGET: usize = 1000;
 
-/// A line cap no fixture comes near, so `panel_rows` drops nothing.
+/// A line cap no fixture comes near, so `project_rows` drops nothing.
 const NO_CAP: usize = 1000;
 
 /// The leading/trailing ellipsis `panel_rows` adds around a trimmed line: U+2026,
@@ -100,6 +100,26 @@ fn all_rows() -> Vec<PanelRow> {
 
 fn collapsed(rels: &[&str]) -> HashSet<PathBuf> {
     rels.iter().map(|&rel| abs(rel)).collect()
+}
+
+/// A session's projection as `search_status` reads it: its counts, whether `rg` has finished,
+/// and its error. It draws no rows and is not truncated.
+fn session(
+    total_matches: usize,
+    shown_matches: usize,
+    complete: bool,
+    error: Option<&str>,
+) -> SearchProjection {
+    SearchProjection {
+        version: 1,
+        budget: WIDE_BUDGET,
+        files: Vec::new(),
+        total_matches,
+        shown_matches,
+        complete,
+        truncated: false,
+        error: error.map(str::to_string),
+    }
 }
 
 #[test]
@@ -186,23 +206,28 @@ fn initial_toggles_are_regex_on_case_off_and_markdown_only() {
 
 #[test]
 fn panel_rows_follow_the_projection_order() {
-    let rows = panel_rows(&out_of_order(), WIDE_BUDGET, NO_CAP, &HashSet::new());
+    let rows = panel_rows(
+        &project_rows(&out_of_order(), WIDE_BUDGET, NO_CAP),
+        &HashSet::new(),
+    );
     assert_eq!(
         rows,
         all_rows(),
         "rows must come grouped by file in case-insensitive path order (A.md, b/x.md, c.md), \
          each file row labelled `<basename> - <parent>` and followed by its lines in ascending \
-         line order. Rows in the input order mean panel_rows walked the matches instead of \
-         wolf_core::project's groups; a missing file row means the grouping was lost"
+         line order. Rows in the input order mean the rows were not drawn in the projected files' \
+         order; a missing file row means the grouping was lost"
     );
 }
 
 #[test]
 fn panel_rows_copy_the_match_location_exactly() {
     let rows = panel_rows(
-        &[found("deep/t.txt", 9, 14, "xxxxxxxxxxxxx zebracross")],
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(
+            &[found("deep/t.txt", 9, 14, "xxxxxxxxxxxxx zebracross")],
+            WIDE_BUDGET,
+            NO_CAP,
+        ),
         &HashSet::new(),
     );
     let lines: Vec<(PathBuf, u64, u32)> = rows
@@ -229,9 +254,7 @@ fn panel_rows_copy_the_match_location_exactly() {
 #[test]
 fn panel_rows_hide_the_lines_of_a_collapsed_file() {
     let rows = panel_rows(
-        &out_of_order(),
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(&out_of_order(), WIDE_BUDGET, NO_CAP),
         &collapsed(&["b/x.md"]),
     );
     assert_eq!(
@@ -253,7 +276,10 @@ fn panel_rows_hide_the_lines_of_a_collapsed_file() {
 #[test]
 fn panel_rows_cap_lines_in_projection_order() {
     assert_eq!(
-        panel_rows(&out_of_order(), WIDE_BUDGET, 2, &HashSet::new()),
+        panel_rows(
+            &project_rows(&out_of_order(), WIDE_BUDGET, 2),
+            &HashSet::new()
+        ),
         vec![
             file_row("A.md", "A.md", true),
             line_row("A.md", 3, 2, "a3zebra"),
@@ -265,7 +291,10 @@ fn panel_rows_cap_lines_in_projection_order() {
          was ignored; a c.md row means an empty group was still drawn"
     );
     assert_eq!(
-        panel_rows(&out_of_order(), WIDE_BUDGET, 2, &collapsed(&["A.md"])),
+        panel_rows(
+            &project_rows(&out_of_order(), WIDE_BUDGET, 2),
+            &collapsed(&["A.md"])
+        ),
         vec![
             file_row("A.md", "A.md", false),
             file_row("b/x.md", "x.md - b", true),
@@ -276,7 +305,10 @@ fn panel_rows_cap_lines_in_projection_order() {
          file would change which matches the panel shows"
     );
     assert_eq!(
-        panel_rows(&out_of_order(), WIDE_BUDGET, 2, &collapsed(&["c.md"])),
+        panel_rows(
+            &project_rows(&out_of_order(), WIDE_BUDGET, 2),
+            &collapsed(&["c.md"])
+        ),
         vec![
             file_row("A.md", "A.md", true),
             line_row("A.md", 3, 2, "a3zebra"),
@@ -287,7 +319,10 @@ fn panel_rows_cap_lines_in_projection_order() {
          here means collapse was checked before the cap"
     );
     assert_eq!(
-        panel_rows(&out_of_order(), WIDE_BUDGET, 0, &HashSet::new()),
+        panel_rows(
+            &project_rows(&out_of_order(), WIDE_BUDGET, 0),
+            &HashSet::new()
+        ),
         Vec::<PanelRow>::new(),
         "max_lines 0 leaves no line under the cap, so no group may draw a file row"
     );
@@ -296,9 +331,7 @@ fn panel_rows_cap_lines_in_projection_order() {
 #[test]
 fn panel_rows_window_long_lines_and_shift_the_bold_past_the_ellipsis() {
     let short = panel_rows(
-        &[found("s.md", 1, 4, "foo zebra bar")],
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(&[found("s.md", 1, 4, "foo zebra bar")], WIDE_BUDGET, NO_CAP),
         &HashSet::new(),
     );
     assert_eq!(
@@ -310,9 +343,7 @@ fn panel_rows_window_long_lines_and_shift_the_bold_past_the_ellipsis() {
     // 40 `a`s, the match, 40 `b`s: a 25-char budget keeps 10 chars of context on each side.
     let long_line = format!("{}zebra{}", "a".repeat(40), "b".repeat(40));
     let long = panel_rows(
-        &[found("l.md", 2, 40, &long_line)],
-        25,
-        NO_CAP,
+        &project_rows(&[found("l.md", 2, 40, &long_line)], 25, NO_CAP),
         &HashSet::new(),
     );
     let want_text = format!(
@@ -341,9 +372,11 @@ fn panel_rows_window_long_lines_and_shift_the_bold_past_the_ellipsis() {
     );
 
     let at_start = panel_rows(
-        &[found("z.md", 3, 0, &format!("zebra{}", "c".repeat(80)))],
-        25,
-        NO_CAP,
+        &project_rows(
+            &[found("z.md", 3, 0, &format!("zebra{}", "c".repeat(80)))],
+            25,
+            NO_CAP,
+        ),
         &HashSet::new(),
     );
     assert_eq!(
@@ -442,9 +475,7 @@ fn first_line_row_skips_file_rows() {
         "the first line row follows A.md's file row at index 0; Some(0) would select a file row"
     );
     let only_files = panel_rows(
-        &out_of_order(),
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(&out_of_order(), WIDE_BUDGET, NO_CAP),
         &collapsed(&["A.md", "b/x.md", "c.md"]),
     );
     assert_eq!(
@@ -496,9 +527,7 @@ fn selection_after_rebuild_follows_the_row_not_the_index() {
 
     let b_file = file_row("b/x.md", "x.md - b", true);
     let folded = panel_rows(
-        &out_of_order(),
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(&out_of_order(), WIDE_BUDGET, NO_CAP),
         &collapsed(&["b/x.md"]),
     );
     assert_eq!(
@@ -615,9 +644,7 @@ fn enter_action_clears_runs_or_activates() {
     }
 
     let only_files = panel_rows(
-        &out_of_order(),
-        WIDE_BUDGET,
-        NO_CAP,
+        &project_rows(&out_of_order(), WIDE_BUDGET, NO_CAP),
         &collapsed(&["A.md", "b/x.md", "c.md"]),
     );
     assert_eq!(
@@ -788,7 +815,7 @@ fn search_status_arms_and_precedence() {
     // The toggles a run used are the toggles the panel holds, so no case below is stale.
     let toggles = SearchToggles::INITIAL;
     let ran = Some(toggles);
-    let idle = search_status(toggles, None, 0, 0, false, None);
+    let idle = search_status(toggles, None, None, false);
     assert!(
         !idle.trim().is_empty(),
         "the idle status must say something"
@@ -799,7 +826,12 @@ fn search_status_arms_and_precedence() {
         (2, 2, false, None),
     ] {
         assert_eq!(
-            search_status(toggles, None, total, shown, complete, error),
+            search_status(
+                toggles,
+                None,
+                Some(&session(total, shown, complete, error)),
+                false
+            ),
             idle,
             "before anything has run the status is the idle line whatever a stale session \
              reports ({total}, {shown}, {complete}, {error:?})"
@@ -807,31 +839,37 @@ fn search_status_arms_and_precedence() {
     }
 
     let error = "WOLF_RG_BIN unset";
-    let failed_complete = search_status(toggles, ran, 0, 0, true, Some(error));
+    let failed_complete =
+        search_status(toggles, ran, Some(&session(0, 0, true, Some(error))), false);
     assert!(
         failed_complete.contains(error),
         "a complete session carrying an error must show the error, got {failed_complete:?}; a \
          no-matches line here sends the user after a better query instead of a missing ripgrep"
     );
-    let failed_running = search_status(toggles, ran, 3, 3, false, Some(error));
+    let failed_running = search_status(
+        toggles,
+        ran,
+        Some(&session(3, 3, false, Some(error))),
+        false,
+    );
     assert!(
         failed_running.contains(error),
         "the error arm precedes the running arm, so an error shows even before completion, got \
          {failed_running:?}"
     );
 
-    let running = search_status(toggles, ran, 7, 7, false, None);
+    let running = search_status(toggles, ran, Some(&session(7, 7, false, None)), false);
     assert!(
         running.contains("7 matches"),
         "a running search shows its count so far, got {running:?}"
     );
     assert_ne!(
         running,
-        search_status(toggles, ran, 7, 7, true, None),
+        search_status(toggles, ran, Some(&session(7, 7, true, None)), false),
         "a running search and a finished one with the same count must read differently"
     );
 
-    let none_found = search_status(toggles, ran, 0, 0, true, None);
+    let none_found = search_status(toggles, ran, Some(&session(0, 0, true, None)), false);
     assert!(
         !none_found.trim().is_empty(),
         "a finished empty search must say so"
@@ -841,18 +879,18 @@ fn search_status_arms_and_precedence() {
         "a finished search with no matches must not read as a search never run"
     );
 
-    let capped = search_status(toggles, ran, 250, 200, true, None);
+    let capped = search_status(toggles, ran, Some(&session(250, 200, true, None)), false);
     assert!(
         capped.contains("200") && capped.contains("250 matches"),
         "a capped result must name both the shown count and the total, got {capped:?}"
     );
 
-    let one = search_status(toggles, ran, 1, 1, true, None);
+    let one = search_status(toggles, ran, Some(&session(1, 1, true, None)), false);
     assert!(
         one.contains("1 match") && !one.contains("1 matches"),
         "one result is spelled `1 match`, got {one:?}"
     );
-    let three = search_status(toggles, ran, 3, 3, true, None);
+    let three = search_status(toggles, ran, Some(&session(3, 3, true, None)), false);
     assert!(
         three.contains("3 matches"),
         "several results are spelled `N matches`, got {three:?}"
@@ -876,10 +914,15 @@ fn search_status_says_when_the_toggles_changed_since_the_run() {
         ..ran
     };
 
-    let stale = search_status(case_changed, Some(ran), 3, 3, true, None);
-    let current = search_status(ran, Some(ran), 3, 3, true, None);
-    let idle = search_status(ran, None, 0, 0, false, None);
-    let none_found = search_status(ran, Some(ran), 0, 0, true, None);
+    let stale = search_status(
+        case_changed,
+        Some(ran),
+        Some(&session(3, 3, true, None)),
+        false,
+    );
+    let current = search_status(ran, Some(ran), Some(&session(3, 3, true, None)), false);
+    let idle = search_status(ran, None, None, false);
+    let none_found = search_status(ran, Some(ran), Some(&session(0, 0, true, None)), false);
     assert!(
         !stale.trim().is_empty(),
         "a status whose toggles changed since the run must say something"
@@ -906,13 +949,23 @@ fn search_status_says_when_the_toggles_changed_since_the_run() {
         "the stale status must not read as a search that found nothing"
     );
     assert_eq!(
-        search_status(regex_changed, Some(ran), 3, 3, true, None),
+        search_status(
+            regex_changed,
+            Some(ran),
+            Some(&session(3, 3, true, None)),
+            false
+        ),
         stale,
         "a changed regex toggle must turn the status stale as a changed case toggle does; a \
          different line means the comparison reads case_sensitive alone"
     );
     assert_eq!(
-        search_status(all_changed, Some(ran), 3, 3, true, None),
+        search_status(
+            all_changed,
+            Some(ran),
+            Some(&session(3, 3, true, None)),
+            false
+        ),
         stale,
         "a changed All toggle must turn the status stale as a changed case toggle does; the \
          run's count here means the comparison ignores all_files, and the Markdown-only rows \
@@ -922,10 +975,8 @@ fn search_status_says_when_the_toggles_changed_since_the_run() {
         search_status(
             case_changed,
             Some(ran),
-            0,
-            0,
-            true,
-            Some("rg exited with code 2")
+            Some(&session(0, 0, true, Some("rg exited with code 2"))),
+            false
         ),
         stale,
         "the stale arm must come before the error arm: rg's error belongs to a search the \
@@ -933,13 +984,18 @@ fn search_status_says_when_the_toggles_changed_since_the_run() {
          An error line here means the stale arm sits below the error arm"
     );
     assert_eq!(
-        search_status(case_changed, Some(ran), 7, 7, false, None),
+        search_status(
+            case_changed,
+            Some(ran),
+            Some(&session(7, 7, false, None)),
+            false
+        ),
         stale,
         "the stale arm must come before the running arm: a count so far describes the old \
          toggles too"
     );
     assert_eq!(
-        search_status(case_changed, None, 3, 3, true, None),
+        search_status(case_changed, None, Some(&session(3, 3, true, None)), false),
         idle,
         "with nothing run the status is the idle line whatever the toggles are; the stale line \
          here means the stale arm sits above the idle arm, and a cleared panel would say \
@@ -958,10 +1014,8 @@ fn search_status_reports_rg_s_error_exit() {
     let failed = search_status(
         toggles,
         Some(toggles),
-        0,
-        0,
-        true,
-        Some("rg exited with code 2"),
+        Some(&session(0, 0, true, Some("rg exited with code 2"))),
+        false,
     );
     assert!(
         failed.contains("rg exited with code 2"),
@@ -971,7 +1025,12 @@ fn search_status_reports_rg_s_error_exit() {
     );
     assert_ne!(
         failed,
-        search_status(toggles, Some(toggles), 0, 0, true, None),
+        search_status(
+            toggles,
+            Some(toggles),
+            Some(&session(0, 0, true, None)),
+            false
+        ),
         "rg's error exit must not read as a search that found nothing: that sends the user after \
          a different query when the pattern itself is invalid. Equal lines mean the no-matches \
          arm comes before the error arm"
@@ -996,4 +1055,59 @@ fn panel_visibility_is_live_only_on_the_shown_current_page() {
              rebuilding its rows"
         );
     }
+}
+
+#[test]
+fn search_status_reports_a_stopped_search() {
+    let toggles = SearchToggles::INITIAL;
+    let ran = Some(toggles);
+
+    let running = session(450, 200, false, None);
+    let stopped = search_status(toggles, ran, Some(&running), true);
+    let still_running = search_status(toggles, ran, Some(&running), false);
+    assert_ne!(
+        stopped, still_running,
+        "a search Escape stopped must not read as one still running; equal lines mean the \
+         status ignores `stopped`, and the panel goes on saying `Searching` over an rg it killed"
+    );
+    assert!(
+        stopped.contains("450 matches"),
+        "a stopped search names the matches it found before the stop, got {stopped:?}"
+    );
+    assert!(
+        !stopped.contains("Searching"),
+        "a stopped search is no longer searching, got {stopped:?}"
+    );
+
+    let finished = session(3, 3, true, None);
+    assert_eq!(
+        search_status(toggles, ran, Some(&finished), true),
+        search_status(toggles, ran, Some(&finished), false),
+        "a search that finished before the stop reads as finished: the stop found nothing to \
+         kill, so `stopped` must not change its line"
+    );
+
+    let error = "rg exited with code 2";
+    let failed = search_status(toggles, ran, Some(&session(0, 0, false, Some(error))), true);
+    assert!(
+        failed.contains(error),
+        "an error outranks the stop, so a stopped search carrying an error shows it, got \
+         {failed:?}"
+    );
+}
+
+#[test]
+fn search_status_shows_core_s_truncation_notice() {
+    let toggles = SearchToggles::INITIAL;
+    let truncated = SearchProjection {
+        truncated: true,
+        ..session(2000, 200, true, None)
+    };
+    assert_eq!(
+        search_status(toggles, Some(toggles), Some(&truncated), false),
+        "Showing first 200 of 2000+ matches",
+        "a complete session whose rg was stopped at core's cap shows core's notice word for word; \
+         `2000 matches` means the status counts the matches itself and drops the notice, so the \
+         panel hides that its rows are cut"
+    );
 }

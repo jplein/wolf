@@ -44,6 +44,7 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::redraw::WakeFn;
+use crate::search_tree::{SearchProjection, SearchProjectionCache};
 
 /// Number of matches accumulated before a batch is appended to the shared state
 /// (and a wake fired). Keeps lock hold-times short while still streaming results
@@ -182,21 +183,36 @@ pub(crate) struct SearchHandles {
     pub(crate) child: Arc<Mutex<Option<std::process::Child>>>,
 }
 
-/// A live content-search session: the shared result state, a cancel flag, and a
-/// slot holding the rg child (so a cancel can kill it).
+/// A live content-search session: the shared result state, a cancel flag, a
+/// slot holding the rg child (so a cancel can kill it), and the cache behind
+/// [`projection`](Self::projection), the capped rows a panel draws.
 ///
 /// Dropping a [`SearchSession`] cancels its streaming task AND kills the rg
 /// subprocess (so closing the panel, or starting a new search, stops the old rg
 /// promptly).
 pub struct SearchSession {
     handles: SearchHandles,
+    projection: Mutex<SearchProjectionCache>,
 }
 
 impl SearchSession {
     /// Assembles a [`SearchSession`] from its shared [`SearchHandles`] (the
     /// streaming task having already been spawned against the same handles).
     pub(crate) fn from_parts(handles: SearchHandles) -> Self {
-        Self { handles }
+        Self {
+            handles,
+            projection: Mutex::new(SearchProjectionCache::new()),
+        }
+    }
+
+    /// The current version capped at [`crate::SEARCH_MAX_ROWS`] line rows and
+    /// windowed to `budget` characters. It is built at most once per version and
+    /// budget, under the state's read lock, and every read shares it until either
+    /// changes.
+    #[must_use]
+    pub fn projection(&self, budget: usize) -> Arc<SearchProjection> {
+        let state = self.handles.state.read();
+        self.projection.lock().projection_for(&state, budget)
     }
 
     /// Reads the current search state (matches / complete / error / version).

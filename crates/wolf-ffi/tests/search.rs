@@ -3,17 +3,23 @@
 //! This drives the RUST half of the swift-bridge search surface against a REAL,
 //! hermetic Neovim AND a REAL, pinned `rg` subprocess — NO mocks, per the project
 //! testing policy. It is the sibling of `tree_search.rs` (same staging /
-//! SKIP-when-unset machinery, reusing `tests/common/mod.rs`) but exercises the NEW
-//! search surface added for the macOS sidebar search panel:
+//! SKIP-when-unset machinery, reusing `tests/common/mod.rs`) but exercises the
+//! search surface of the macOS sidebar search panel:
 //!
 //!   * `WolfCoreHandle::start_search(query, use_regex, case_sensitive, all_files)
 //!     -> FfiSearch`
-//!   * `FfiSearch::version() -> u64`, `FfiSearch::files(budget) -> Vec<FfiSearchFile>`
-//!   * `FfiSearchFile::label()` / `rel_path()` / `abs_path()` / `matches()`
-//!   * `FfiSearchMatch::line_number()` / `column()` / `display_text()` /
-//!     `truncated_left()` / `truncated_right()` / `range_starts()` / `range_ends()`
+//!   * `FfiSearch::version() -> u64`, `FfiSearch::projection(budget) -> FfiSearchProjection`
+//!   * the projection's columns: `text()` and `text_ends()` (each file's label, then its
+//!     absolute path, then the display text of each of its line rows, in row order),
+//!     `file_line_counts()`, the per-line `line_numbers()`, `line_columns()`,
+//!     `truncated_left()`, `truncated_right()` and `range_counts()`, the flattened
+//!     `range_starts()` and `range_ends()`, and `notice()`
 //!   * `WolfCoreHandle::ignorecase() -> bool`
 //!   * `WolfCoreHandle::open_at(path, line, col)` (round-tripped via `current_file`)
+//!
+//! The columns are decoded here as the Swift side decodes them, and the decode checks first that
+//! their lengths agree, so a column that drifts from the others fails by name, not by an index
+//! out of range.
 //!
 //! ## SKIP-when-unset policy
 //!
@@ -27,11 +33,11 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::wolf_ffi_start;
+use wolf_ffi::{wolf_ffi_start, FfiSearchProjection};
 
 /// Generous overall timeout for nvim `--embed` startup plus the rg subprocess to
 /// surface the seeded matches. Mirrors `tree_search`'s `FLUSH_TIMEOUT`.
@@ -40,7 +46,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// Poll cadence while waiting for the streaming search / `current_file` to settle.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Character budget passed to `files(budget)`. Comfortably larger than every
+/// Character budget passed to `projection(budget)`. Comfortably larger than every
 /// seeded line's length, so `display_text` is the whole line and neither side
 /// truncates. (The truncation math itself is unit-tested headlessly in
 /// wolf-core's `search_projection` target.)
@@ -54,8 +60,146 @@ const FILE_NOTES: &str = "notes.txt";
 /// `all_files` is set.
 const QUERY: &str = "needle";
 
+/// One file row of a decoded projection, with its line rows.
+#[derive(Debug)]
+struct FileRow {
+    label: String,
+    abs_path: String,
+    lines: Vec<LineRow>,
+}
+
+/// One line row of a decoded projection.
+#[derive(Debug)]
+struct LineRow {
+    line_number: u64,
+    column: u32,
+    text: String,
+    truncated_left: bool,
+    truncated_right: bool,
+    ranges: Vec<(u32, u32)>,
+}
+
+/// Decodes a projection's columns into rows, as the Swift `SearchRows` does, after checking
+/// that the columns' lengths agree. Panics naming the column that disagrees.
+fn decode_projection(projection: &FfiSearchProjection) -> Vec<FileRow> {
+    let text = projection.text();
+    let ends = projection.text_ends();
+    let line_counts = projection.file_line_counts();
+    let numbers = projection.line_numbers();
+    let columns = projection.line_columns();
+    let left = projection.truncated_left();
+    let right = projection.truncated_right();
+    let range_counts = projection.range_counts();
+    let starts = projection.range_starts();
+    let range_ends = projection.range_ends();
+
+    let files = line_counts.len();
+    let lines: usize = line_counts.iter().map(|&n| n as usize).sum();
+    assert_eq!(
+        ends.len(),
+        2 * files + lines,
+        "text_ends must hold a label and a path per file and a display text per line row \
+         ({files} files, {lines} lines); another length means text and file_line_counts disagree"
+    );
+    for (name, len) in [
+        ("line_numbers", numbers.len()),
+        ("line_columns", columns.len()),
+        ("truncated_left", left.len()),
+        ("truncated_right", right.len()),
+        ("range_counts", range_counts.len()),
+    ] {
+        assert_eq!(
+            len, lines,
+            "{name} must hold one entry per line row, {lines} by file_line_counts"
+        );
+    }
+    let ranges: usize = range_counts.iter().map(|&n| n as usize).sum();
+    assert_eq!(
+        (starts.len(), range_ends.len()),
+        (ranges, ranges),
+        "range_starts and range_ends must each hold the {ranges} ranges range_counts sums to"
+    );
+
+    let mut item = 0;
+    let mut next = || {
+        let start = if item == 0 {
+            0
+        } else {
+            ends[item - 1] as usize
+        };
+        let end = ends[item] as usize;
+        item += 1;
+        text.get(start..end)
+            .unwrap_or_else(|| {
+                panic!(
+                    "text_ends entry {} gives {start}..{end}, which is not a char-boundary slice \
+                     of the {}-byte text",
+                    item - 1,
+                    text.len()
+                )
+            })
+            .to_string()
+    };
+    let mut line = 0;
+    let mut range = 0;
+    let mut rows = Vec::with_capacity(files);
+    for &count in &line_counts {
+        let label = next();
+        let abs_path = next();
+        let mut file_lines = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            let n = range_counts[line] as usize;
+            file_lines.push(LineRow {
+                line_number: numbers[line],
+                column: columns[line],
+                text: next(),
+                truncated_left: left[line],
+                truncated_right: right[line],
+                ranges: (range..range + n)
+                    .map(|k| (starts[k], range_ends[k]))
+                    .collect(),
+            });
+            range += n;
+            line += 1;
+        }
+        rows.push(FileRow {
+            label,
+            abs_path,
+            lines: file_lines,
+        });
+    }
+    rows
+}
+
+/// Each row's path relative to `root`, through the canonical path, as the panel would key it.
+fn rel_paths_under(rows: &[FileRow], root: &Path) -> Vec<String> {
+    rows.iter()
+        .map(|row| {
+            let canonical = PathBuf::from(&row.abs_path)
+                .canonicalize()
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "abs path {:?} of row {:?} must exist on disk: {e}",
+                        row.abs_path, row.label
+                    )
+                });
+            canonical
+                .strip_prefix(root)
+                .unwrap_or_else(|_| {
+                    panic!(
+                        "abs path {} must live under the cwd {}",
+                        canonical.display(),
+                        root.display()
+                    )
+                })
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
 #[test]
-fn search_projects_files_matches_and_opens_at_line() {
+fn search_projection_columns_carry_the_rows_and_open_at_line() {
     // Loud SKIP (no-op pass) when either the pinned nvim or the pinned rg is
     // unavailable.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
@@ -103,15 +247,12 @@ fn search_projects_files_matches_and_opens_at_line() {
     let search = handle.start_search(QUERY.to_string(), false, false, false);
 
     let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut files = search.files(CHAR_BUDGET);
-    while Instant::now() < deadline {
-        files = search.files(CHAR_BUDGET);
-        let alpha = files.iter().any(|f| f.rel_path() == FILE_ALPHA);
-        let beta = files.iter().any(|f| f.rel_path() == FILE_BETA);
-        if alpha && beta {
-            break;
-        }
+    let mut projection = search.projection(CHAR_BUDGET);
+    let mut rows = decode_projection(&projection);
+    while Instant::now() < deadline && rows.len() < 2 {
         sleep(POLL_INTERVAL);
+        projection = search.projection(CHAR_BUDGET);
+        rows = decode_projection(&projection);
     }
 
     // version() advances past its initial state once matches have streamed in.
@@ -121,103 +262,74 @@ fn search_projects_files_matches_and_opens_at_line() {
         "version() should be > 0 after matches stream in (got {v1})"
     );
 
-    // The .txt is filtered out under the default Markdown-only glob.
-    let rels: Vec<String> = files.iter().map(|f| f.rel_path()).collect();
-    assert!(
-        rels.iter().any(|r| r == FILE_ALPHA),
-        "Markdown-only search should include {FILE_ALPHA:?}; got {rels:?}"
-    );
-    assert!(
-        rels.iter().any(|r| r == FILE_BETA),
-        "Markdown-only search should include {FILE_BETA:?}; got {rels:?}"
-    );
-    assert!(
-        !rels.iter().any(|r| r == FILE_NOTES),
-        "Markdown-only search must EXCLUDE {FILE_NOTES:?}; got {rels:?}"
-    );
-
-    // Groups sorted case-insensitively by rel-path: "alpha.md" < "sub/beta.md".
+    // The .txt is filtered out under the default Markdown-only glob, and the files come sorted
+    // case-insensitively by rel-path: "alpha.md" < "sub/beta.md".
+    let rels = rel_paths_under(&rows, &canonical_cwd);
     assert_eq!(
         rels,
         vec![FILE_ALPHA.to_string(), FILE_BETA.to_string()],
-        "files sorted by rel_path (got {rels:?})"
+        "a Markdown-only search must give {FILE_ALPHA:?} then {FILE_BETA:?} and exclude \
+         {FILE_NOTES:?}; got {rels:?}"
     );
 
-    // --- FfiSearchFile / FfiSearchMatch accessors for alpha.md ---------------
-    let alpha = files
-        .iter()
-        .find(|f| f.rel_path() == FILE_ALPHA)
-        .expect("alpha.md file present");
+    // --- alpha.md's file row and its one line row ---------------------------
+    let alpha = &rows[0];
 
-    // label() is "<basename> - <parent>", or just the basename for a root file.
+    // The label is "<basename> - <parent>", or just the basename for a root file.
     assert_eq!(
-        alpha.label(),
-        "alpha.md",
+        alpha.label, "alpha.md",
         "a root file's label is just its basename"
     );
-
-    // abs_path() is absolute and lives under the (canonical) cwd.
-    let alpha_abs = alpha.abs_path();
-    let alpha_abs_path = Path::new(&alpha_abs);
     assert!(
-        alpha_abs_path.is_absolute(),
-        "abs_path should be absolute (got {alpha_abs:?})"
-    );
-    let canonical_alpha = alpha_abs_path
-        .canonicalize()
-        .expect("alpha.md abs_path should exist on disk");
-    assert!(
-        canonical_alpha.starts_with(&canonical_cwd),
-        "alpha abs_path should live under the cwd (abs={canonical_alpha:?}, cwd={canonical_cwd:?})"
+        Path::new(&alpha.abs_path).is_absolute(),
+        "the path after a file's label must be its absolute path (got {:?}); an empty or \
+         relative one means the projection's path column was not filled",
+        alpha.abs_path
     );
 
-    let alpha_matches = alpha.matches();
     assert_eq!(
-        alpha_matches.len(),
+        alpha.lines.len(),
         1,
         "alpha.md has exactly one matching line"
     );
-    let m = &alpha_matches[0];
+    let m = &alpha.lines[0];
 
-    assert_eq!(m.line_number(), 1, "the match is on line 1");
-    assert_eq!(m.column(), 0, "'needle' starts at column 0 (0-based byte)");
+    assert_eq!(
+        m.line_number, 1,
+        "the match is on line 1; another value means line_numbers does not carry the match's line"
+    );
+    assert_eq!(m.column, 0, "'needle' starts at column 0 (0-based byte)");
     assert!(
-        m.display_text().contains(QUERY),
-        "display_text should carry the matched line (got {:?})",
-        m.display_text()
+        m.text.contains(QUERY),
+        "the display text should carry the matched line (got {:?})",
+        m.text
     );
     assert!(
-        !m.truncated_left(),
+        !m.truncated_left,
         "a short line does not truncate on the left"
     );
     assert!(
-        !m.truncated_right(),
+        !m.truncated_right,
         "a short line does not truncate on the right"
     );
 
     // The bold range covers exactly the matched "needle" at [0,6).
-    let starts = m.range_starts();
-    let ends = m.range_ends();
     assert_eq!(
-        starts.len(),
-        ends.len(),
-        "range_starts/range_ends are parallel"
+        m.ranges,
+        vec![(0, QUERY.len() as u32)],
+        "one bold range from byte 0 to the query length"
     );
-    assert_eq!(starts, vec![0], "one bold range starting at byte 0");
     assert_eq!(
-        ends,
-        vec![QUERY.len() as u32],
-        "the bold range ends at the query length"
+        m.text.get(0..QUERY.len()),
+        Some(QUERY),
+        "the bold range spans the query in the display text"
     );
 
-    // The bold range indexes into display_text and covers the query.
-    let text = m.display_text();
-    let (s, e) = (starts[0] as usize, ends[0] as usize);
-    assert!(e <= text.len(), "bold range end within display_text bounds");
     assert_eq!(
-        &text[s..e],
-        QUERY,
-        "the bold range spans the query in display_text"
+        projection.notice(),
+        "",
+        "every match is shown and rg was not stopped, so there is no notice; text here means a \
+         panel shows a notice over a complete result"
     );
 
     // --- all_files: the .txt is now included --------------------------------
@@ -225,11 +337,10 @@ fn search_projects_files_matches_and_opens_at_line() {
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     let mut all_rels: Vec<String> = Vec::new();
     while Instant::now() < deadline {
-        all_rels = all_search
-            .files(CHAR_BUDGET)
-            .iter()
-            .map(|f| f.rel_path())
-            .collect();
+        all_rels = rel_paths_under(
+            &decode_projection(&all_search.projection(CHAR_BUDGET)),
+            &canonical_cwd,
+        );
         if all_rels.iter().any(|r| r == FILE_NOTES) {
             break;
         }
@@ -241,7 +352,8 @@ fn search_projects_files_matches_and_opens_at_line() {
     );
 
     // --- open_at(abs, line, col) round-trip ---------------------------------
-    handle.open_at(alpha_abs.clone(), m.line_number(), u64::from(m.column()));
+    let alpha_abs = alpha.abs_path.clone();
+    handle.open_at(alpha_abs.clone(), m.line_number, u64::from(m.column));
 
     let canonical_opened = Path::new(&alpha_abs)
         .canonicalize()
