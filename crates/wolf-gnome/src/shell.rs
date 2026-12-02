@@ -44,10 +44,11 @@
 //!   `close_tab` on the window's last tab, shuts every core down, and the state
 //!   commit must happen before that.
 //!
-//! **Commands drain from the selected tab only**, so every drained command acts on
-//! the tab whose Neovim queued it: the window-level actions it reaches resolve the
-//! selected tab. A background tab's queue waits for its selection, and the switch
-//! wakes it ([`AppShell::on_tab_selected`]).
+//! **Commands drain from the selected tab only**, so a drained command acts on the
+//! tab whose Neovim queued it, unless a New Tab earlier in its batch selected another:
+//! the window-level actions it reaches resolve the selected tab. A drained `close_tab`
+//! therefore closes its own tab by handle. A background tab's queue waits for its
+//! selection, and the switch wakes it ([`AppShell::on_tab_selected`]).
 //!
 //! The drain keeps running in ALL THREE liveness states. The drain is the ONLY
 //! path by which a `close_window` / `close_tab` / `quit_application` reaches
@@ -172,7 +173,7 @@
 //! namespace.
 //!
 //! SAVE and SAVE AS add none either. Both send on the ordered input channel
-//! (`InputEvent::Save` / `InputEvent::SaveAs`) and the native dialog resolves on a
+//! (`InputEvent::Save` / `InputEvent::SaveBufferAs`) and the native dialog resolves on a
 //! later main-loop turn, so nothing on either path can time out.
 //! [`crate::save_ui::save_press`] and [`crate::save_ui::save_as_press`] gate them
 //! anyway, for [`crate::clipboard_ui::paste_decision`]'s reason and NOT the blocking
@@ -334,6 +335,9 @@ struct SaveShape {
     /// `Snapshot::win_buffers[active_win].terminal` — the focused pane is a terminal
     /// pane.
     is_terminal: bool,
+    /// `Snapshot::win_buffers[active_win].bufnr` — the focused buffer, which Save As
+    /// pins; `0`, Neovim's current buffer, when unknown.
+    bufnr: i64,
 }
 
 /// The widgets and handles [`build`] needs, as one struct rather than eight
@@ -1391,13 +1395,14 @@ impl AppShell {
         let core_ref = cell.borrow();
         let core = core_ref.as_ref()?;
         let snapshot = core.read_snapshot();
+        let buffer = snapshot
+            .active_win
+            .and_then(|win| snapshot.win_buffers.get(&win));
         Some(SaveShape {
             path: snapshot.current_file.clone(),
             is_preview: snapshot.is_preview_active(),
-            is_terminal: snapshot
-                .active_win
-                .and_then(|win| snapshot.win_buffers.get(&win))
-                .is_some_and(|buffer| buffer.terminal.is_some()),
+            is_terminal: buffer.is_some_and(|buffer| buffer.terminal.is_some()),
+            bufnr: buffer.map_or(0, |buffer| buffer.bufnr),
         })
     }
 
@@ -1466,11 +1471,17 @@ impl AppShell {
     }
 
     /// Opens a native save chooser at [`save_ui::save_dialog_proposal`]'s folder and
-    /// name; on success asks the core to `saveas!` the chosen path.
+    /// name; on success asks the core to `saveas` the chosen path.
     ///
-    /// [`AppShell::open_file_dialog`]'s shape exactly, with the proposal carried in
-    /// from the seam — this function decides nothing, including the `force` flag,
-    /// which comes out of [`save_ui::save_as_target`] with its reason.
+    /// [`AppShell::open_file_dialog`]'s shape, with the proposal carried in from the
+    /// seam — this function decides nothing, including the `force` flag, which comes
+    /// out of [`save_ui::save_as_target`] with its reason.
+    ///
+    /// It pins the selected tab's core and the focused buffer when the dialog opens, as
+    /// [`AppShell::paste_clipboard`] pins its target at the press: the write goes to
+    /// that buffer through `InputEvent::SaveBufferAs`, whichever tab or buffer is
+    /// current when the dialog answers. The core is held as a `Weak` and borrowed in a
+    /// statement of its own, so an answer after the tab closed writes nothing.
     fn open_save_dialog(&self, shape: Option<&SaveShape>) {
         // Cloned out in its own statement, the borrow discipline the rest of this
         // module follows; it needs no core borrow at all and follows every re-root.
@@ -1487,25 +1498,34 @@ impl AppShell {
         }
         let dialog = builder.build();
 
-        let weak = Rc::downgrade(&self.inner);
+        let pinned_core = Rc::downgrade(&self.selected_core());
+        let pinned_buf = shape.map_or(0, |s| s.bufnr);
         dialog.save(
             Some(&self.inner.window),
             gio::Cancellable::NONE,
             move |result| {
-                let Some(shell) = upgrade(&weak) else {
-                    return;
-                };
                 // An Err here is overwhelmingly "the user dismissed the dialog",
                 // which is not a condition worth reporting.
-                if let Ok(file) = result {
-                    if let Some(path) = file.path() {
-                        if let Some(request) = save_ui::save_as_target(&path) {
-                            shell.send_input(InputEvent::SaveAs {
-                                path: request.path,
-                                force: request.force,
-                            });
-                        }
-                    }
+                let Ok(file) = result else {
+                    return;
+                };
+                let Some(path) = file.path() else {
+                    return;
+                };
+                let existed = path.exists();
+                let Some(request) = save_ui::save_as_target(&path, existed) else {
+                    return;
+                };
+                let Some(cell) = pinned_core.upgrade() else {
+                    return;
+                };
+                let core_ref = cell.borrow();
+                if let Some(core) = core_ref.as_ref() {
+                    core.send_input(InputEvent::SaveBufferAs {
+                        buf: pinned_buf,
+                        path: request.path,
+                        force: request.force,
+                    });
                 }
             },
         );
@@ -1891,7 +1911,9 @@ impl AppShell {
         self.inner.titlebar.apply(wanted);
     }
 
-    /// Drains `tab`'s core's command queue and dispatches each command.
+    /// Drains `tab`'s core's command queue and dispatches each command, except a
+    /// `close_tab`, which closes `tab` itself, confirmed, by handle rather than through
+    /// [`AppShell::close_tab`], since a New Tab earlier in the batch selects another tab.
     ///
     /// The borrow is released in its own statement BEFORE anything is dispatched;
     /// see the module docs.
@@ -1909,6 +1931,9 @@ impl AppShell {
                 tab.confirm_close();
                 // Neovim's own verdict, a `!` included, so its shutdown quits it rather than killing it.
                 tab.set_close_unchecked(false);
+                // The tab that queued it: a New Tab earlier in this batch selected another one.
+                self.inner.tabs.close(tab);
+                continue;
             }
             self.dispatch_command(command);
         }
@@ -2115,9 +2140,9 @@ impl AppShell {
     }
 
     /// Closes the selected tab through [`TabsHandle::close`]; on the window's last tab,
-    /// `tabs_ui::close_outcome` closes the window instead. A drained `close_tab`, which
-    /// commands drain from the selected tab only, arrives confirmed and closes at once;
-    /// a palette or menu Close Tab asks the tab's Neovim first.
+    /// `tabs_ui::close_outcome` closes the window instead. It serves the palette's and the
+    /// menu's Close Tab, which ask the tab's Neovim first; a drained `close_tab` never
+    /// reaches it, since the drain closes the tab that queued it.
     fn close_tab(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             self.inner.tabs.close(&tab);

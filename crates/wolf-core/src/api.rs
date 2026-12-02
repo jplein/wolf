@@ -1508,11 +1508,20 @@ impl WolfCore {
     /// as keystrokes and applied via the init.lua `wolf_toggle_terminal` helper. Hiding the
     /// drawer keeps its session, which lives until its shell exits; the next toggle after
     /// that starts a new one.
-    pub fn toggle_terminal(&self) {
+    ///
+    /// `false` when the drawer had no live session and none could start, which is logged,
+    /// so no `drawer_open` follows.
+    pub fn toggle_terminal(&self) -> bool {
         let tab = Some(self.read_snapshot().current_tabpage).filter(|tab| *tab != 0);
         match self.terminals.drawer_session(tab) {
-            Ok(id) => self.send_input(InputEvent::ToggleTerminal { id }),
-            Err(e) => tracing::warn!("the terminal drawer could not start its session: {e}"),
+            Ok(id) => {
+                self.send_input(InputEvent::ToggleTerminal { id });
+                true
+            }
+            Err(e) => {
+                tracing::warn!("the terminal drawer could not start its session: {e}");
+                false
+            }
         }
     }
 

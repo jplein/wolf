@@ -53,7 +53,7 @@ use gtk::glib;
 
 use wolf_core::{rank_buffers, BufInfo, BufferRow, Liveness, WolfCore};
 
-use crate::picker::{activation_index, next_selection, restored_index, FocusTarget};
+use crate::picker::{activation_index, next_selection, query_changed, restored_index, FocusTarget};
 use crate::refusal;
 use crate::tab_view::{with_core, CoreSource};
 
@@ -298,7 +298,7 @@ impl BufferPickerInner {
 
         // Decide reset-vs-preserve, then record this query for the next refresh.
         // Bound to a local so the read borrow is gone before the write below.
-        let reset_to_top = self.last_query.borrow().as_deref() != Some(query.as_str());
+        let reset_to_top = query_changed(self.last_query.borrow().as_deref(), query.as_str());
         *self.last_query.borrow_mut() = Some(query.clone());
 
         // Capture the currently-selected index BEFORE the rebuild.
@@ -353,6 +353,17 @@ impl BufferPickerInner {
                 self.list.select_row(Some(&row));
             }
         }
+    }
+
+    /// Enter's activation: re-ranks first when the entry's query differs from the last
+    /// ranking's, since GTK delays `search-changed` and an Enter inside that delay would
+    /// otherwise act on the previous query's rows.
+    fn activate_current_query(&self) {
+        let query = self.entry.text();
+        if query_changed(self.last_query.borrow().as_deref(), query.as_str()) {
+            self.refresh();
+        }
+        self.activate_selection();
     }
 
     /// Switches the ACTIVE Neovim window to the selected row's buffer, then closes.
@@ -482,7 +493,7 @@ pub fn build(overlay: &gtk::Overlay, area: FocusTarget, core: CoreSource) -> Buf
         let inner_weak = Rc::downgrade(&inner);
         entry.connect_activate(move |_entry| {
             if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_selection();
+                inner.activate_current_query();
             }
         });
     }

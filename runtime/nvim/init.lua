@@ -1453,6 +1453,17 @@ function _G.wolf_path_cmd(cmd, path, bang, mods)
 	return ok
 end
 
+-- See runtime/nvim/README.md#wolf_buf_path_cmdbuf-cmd-path-bang.
+function _G.wolf_buf_path_cmd(buf, cmd, path, bang)
+	if not vim.api.nvim_buf_is_valid(buf) then
+		echo_error(string.format("E86: Buffer %d does not exist", buf))
+		return false
+	end
+	return vim.api.nvim_buf_call(buf, function()
+		return wolf_path_cmd(cmd, path, bang)
+	end)
+end
+
 -- Tabpage helpers (one nvim tabpage per front-end view), at module level so setup order is moot.
 
 -- See runtime/nvim/README.md#wolf_create_tabpagecwd.

@@ -253,6 +253,55 @@ final class ExtrasRestoreTests: XCTestCase {
         + " and window mean the restore moved Neovim to a leaf after opening the drawer")
   }
 
+  // MARK: - C2a: a drawer that cannot start
+
+  /// A drawer saved open whose shell cannot start does not strand a later file open: the file
+  /// shows in the active pane.
+  ///
+  /// `SHELL` names no file while this test's core runs, so the restore's drawer session fails
+  /// to spawn. It is set after `LiveCore.scratchDirectory` has prepared the shared environment,
+  /// whose `SHELL=/bin/sh` would otherwise overwrite it, and before the core starts; `/bin/sh`
+  /// comes back after the core's shutdown, so no core runs during either `setenv`.
+  func testADrawerThatCannotStartDoesNotStrandAFileOpen() {
+    guard let dir = LiveCore.scratchDirectory(),
+      let opened = write(["opened.md"], lines: 3, in: dir)?.first
+    else { return }
+    let missingShell = (dir as NSString).appendingPathComponent("no-such-shell")
+    setenv("SHELL", missingShell, 1)
+    defer { setenv("SHELL", "/bin/sh", 1) }
+    guard let fixture = restoreLoneLeaf(drawer: RestoreSeam.SavedDrawer(open: true, share: 0.5))
+    else { return }
+    defer { fixture.shutdown() }
+    let handle = fixture.handle
+    let container = fixture.container
+
+    let rebuilt = fixture.wake { window(fixture, showing: "lone.md") != 0 }
+    XCTAssertTrue(
+      rebuilt,
+      "premise: the restore must rebuild the saved leaf on lone.md: Neovim's windows show"
+        + " \(handle.windows().map { handle.win_buffer($0.win()).abs_path().toString() })")
+    guard rebuilt else { return }
+
+    container.openFile(opened)
+    var shown = ""
+    let landed = fixture.wake {
+      let win = container.activeWin
+      shown = win == 0 ? "" : handle.win_buffer(win).abs_path().toString()
+      return shown == opened
+    }
+    XCTAssertTrue(
+      landed,
+      "a file opened after a drawer restore whose shell could not start must show in the active"
+        + " pane: it shows '\(shown)', want \(opened). lone.md means the open is still queued"
+        + " behind a drawer bind that never comes, so `wolf FILE` for the tab queues for good and"
+        + " `wolf --wait` never returns")
+    XCTAssertNil(
+      container.drawerPane,
+      "premise: SHELL=\(missingShell) must keep the drawer from starting, but drawer pane"
+        + " \(String(describing: container.drawerPane)) is bound, so this test did not exercise a"
+        + " failed start")
+  }
+
   // MARK: - Helpers
 
   /// Writes `lines` numbered lines to each of `names` in `dir` and returns their paths; `nil`,

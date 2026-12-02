@@ -696,7 +696,9 @@ impl PaneInner {
                     };
                     let _ = core.queue_bind_terminal(id, target);
                 }
-                TerminalRestore::Drawer => core.toggle_terminal(),
+                TerminalRestore::Drawer => {
+                    core.toggle_terminal();
+                }
             }
         }
     }
@@ -1027,8 +1029,8 @@ impl PaneInner {
     /// maps the saved zoom and focus through [`pane_zoom::restore_targets`]. A saved open
     /// drawer is reopened with `WolfCore::toggle_terminal`, which starts a fresh shell in
     /// the tab's Neovim's directory, followed by a `focus_win` of a focused leaf, both on
-    /// the ordered input channel; the zoom and focus then wait in
-    /// [`Self::pending_drawer_restore`] for the drawer's bind. Otherwise a pane zoom
+    /// the ordered input channel. Only when that toggle was queued do the zoom and focus wait
+    /// in [`Self::pending_drawer_restore`] for the drawer's bind; otherwise a pane zoom
     /// applies at once, and the caller rebuilds the pane area.
     fn restore_extras(
         &self,
@@ -1062,14 +1064,19 @@ impl PaneInner {
             Some(RestoreTarget::Pane(id)) => Some(id),
             Some(RestoreTarget::Drawer) | None => None,
         };
-        if drawer_open {
-            let focus_win = focus.and_then(|id| self.panes.borrow().get(&id).map(|p| p.win));
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.toggle_terminal();
-                if let Some(win) = focus_win {
-                    core.focus_win(win);
+        let focus_win = focus.and_then(|id| self.panes.borrow().get(&id).map(|p| p.win));
+        let reopened = drawer_open
+            && self.core.borrow().as_ref().is_some_and(|core| {
+                let sent = core.toggle_terminal();
+                if sent {
+                    if let Some(win) = focus_win {
+                        core.focus_win(win);
+                    }
                 }
-            }
+                sent
+            });
+        // A drawer whose shell cannot start never binds, so it restores as if saved closed.
+        if reopened {
             self.pending_drawer_restore.set(Some(targets));
         } else if let Some(RestoreTarget::Pane(id)) = targets.zoom {
             self.apply_zoom_event(ZoomEvent::Restore(id));

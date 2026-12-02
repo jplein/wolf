@@ -760,6 +760,9 @@ mod ffi {
         // Toggles the terminal drawer through `WolfCore::toggle_terminal`, which
         // starts the drawer's session when none is live.
         fn toggle_terminal(&self);
+        // Toggles as `toggle_terminal` does and answers whether the toggle was queued: false
+        // when the drawer's session could not start, or once the core is gone.
+        fn try_toggle_terminal(&self) -> bool;
         // Toggles content width between the ~90-char default and full pane width via the
         // `wolf_toggle_full_width` Lua helper, which targets a preview scratch's source buffer.
         fn toggle_full_width(&self);
@@ -3682,6 +3685,16 @@ impl WolfCoreHandle {
         if let Some(core) = self.core.borrow().as_ref() {
             core.toggle_terminal();
         }
+    }
+
+    /// Toggles the terminal drawer as [`WolfCoreHandle::toggle_terminal`] does, and answers
+    /// whether the toggle was queued: `false` when the drawer had no live session and none
+    /// could start, or once the core is gone.
+    pub fn try_toggle_terminal(&self) -> bool {
+        self.core
+            .borrow()
+            .as_ref()
+            .is_some_and(WolfCore::toggle_terminal)
     }
 
     /// Toggles the active buffer's content width between the ~90-char default and

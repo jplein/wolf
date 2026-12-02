@@ -104,9 +104,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   private(set) var handle: WolfCoreHandle?
 
   private var window: MainWindow?
-  /// Set for a drained `close_tab`, Neovim's own verdict, so `windowShouldClose(_:)` does not
-  /// ask again.
-  private var closeConfirmed = false
+  /// Confirmed while a drained `close_tab`, Neovim's own verdict, closes the window, so
+  /// `windowShouldClose(_:)` does not ask again. It lasts only for that close, so a close AppKit
+  /// declines leaves the tab's next close asking.
+  private let closeConfirmation = CloseTabSeam.Confirmation()
   /// Set when this tab closes without its Neovim's check, so `teardown()` kills its Neovim and
   /// its swap files survive; cleared by a drained `close_tab`.
   private var closeUnchecked = false
@@ -461,8 +462,13 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     for cmd in handle.drain_commands() {
       guard let kind = CommandKind(ffi: cmd.kind()) else { continue }
       if kind == .closeTab {
-        closeConfirmed = true
         closeUnchecked = false
+        closeConfirmation.confirming {
+          CommandDispatcher.dispatch(
+            kind, window: window, coordinator: coordinator, originatingCwd: currentCwd,
+            controller: self)
+        }
+        continue
       }
       CommandDispatcher.dispatch(
         kind, window: window, coordinator: coordinator, originatingCwd: currentCwd,
@@ -993,7 +999,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// one-tab window takes Close Tab's check here, decided by `CloseTabSeam`: it stays open while
   /// its Neovim refuses or waits on the user, and a close its Neovim did not check kills it.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if closeConfirmed || coordinator?.isTerminating == true {
+    if closeConfirmation.isConfirmed || coordinator?.isTerminating == true {
       return true
     }
     let group = sender.tabGroup?.windows ?? [sender]
@@ -1011,7 +1017,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   private func closeTabCheck() -> Bool {
     let handle = self.handle
     let decision = CloseTabSeam.decision(
-      confirmed: closeConfirmed || coordinator?.isTerminating == true, liveness: liveness(),
+      confirmed: closeConfirmation.isConfirmed || coordinator?.isTerminating == true,
+      liveness: liveness(),
       ask: {
         raise()
         guard let handle else { return .noAnswer }
@@ -1032,8 +1039,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// check, and the window closes, confirmed, when it lets the close through.
   func closeTabChecked() {
     guard !isTornDown, let window, closeTabCheck() else { return }
-    closeConfirmed = true
-    window.close()
+    closeConfirmation.confirming { window.close() }
   }
 
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).

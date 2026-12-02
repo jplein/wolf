@@ -120,6 +120,11 @@ pub(crate) fn restored_index(
     }
 }
 
+/// Whether `query` differs from the query of the last ranking, `None` before the first.
+pub(crate) fn query_changed(last_query: Option<&str>, query: &str) -> bool {
+    last_query != Some(query)
+}
+
 /// Which row `Enter` activates, given the `ListBox`'s reported selection and the
 /// current row count.
 ///
@@ -230,7 +235,7 @@ impl PickerInner {
         let query = self.entry.text().to_string();
 
         // Decide reset-vs-preserve, then record this query for the next refresh.
-        let reset_to_top = self.last_query.borrow().as_deref() != Some(query.as_str());
+        let reset_to_top = query_changed(self.last_query.borrow().as_deref(), query.as_str());
         *self.last_query.borrow_mut() = Some(query.clone());
 
         // Capture the currently-selected index BEFORE the rebuild so we can
@@ -286,6 +291,17 @@ impl PickerInner {
                 self.list.select_row(Some(&row));
             }
         }
+    }
+
+    /// Enter's activation: re-ranks first when the entry's query differs from the last
+    /// ranking's, since GTK delays `search-changed` and an Enter inside that delay would
+    /// otherwise act on the previous query's rows.
+    fn activate_current_query(&self) {
+        let query = self.entry.text();
+        if query_changed(self.last_query.borrow().as_deref(), query.as_str()) {
+            self.refresh();
+        }
+        self.activate_selection();
     }
 
     /// Resolves the selected row (or the first row if none is selected), hands it to
@@ -424,7 +440,7 @@ pub fn build(
         let inner_weak = Rc::downgrade(&inner);
         entry.connect_activate(move |_entry| {
             if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_selection();
+                inner.activate_current_query();
             }
         });
     }

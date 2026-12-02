@@ -2084,6 +2084,10 @@ macro_rules! exit_bands {
 exit_bands! {
     /// The exit codes `new_tab::NEW_TAB_BODY` adds to [`POINTER_PREAMBLE`]'s.
     NT_EXITS = 21..=28;
+    /// The exit codes of `editor::OV_SCENARIO`, past its 11 and 40 and `quit_app`'s 241 and 242.
+    OV_EXITS = 61..=63;
+    /// The exit codes of `editor::SAVEPIN_SCENARIO`, past its 11 and 40.
+    SAVEPIN_EXITS = 64..=65;
     /// The exit codes `drawer_divider::DRAWER_DIVIDER_BODY` adds to [`POINTER_PREAMBLE`]'s
     /// 11-15 and 40.
     DD_EXITS = 71..=81;
@@ -2121,6 +2125,8 @@ exit_bands! {
     RF_EXITS = 159..=159;
     /// The exit codes `tab_bar::TAB_BAR_BODY` adds to [`POINTER_PREAMBLE`]'s.
     TB_EXITS = 160..=163;
+    /// The exit codes `close_tab::CLOSE_TAB_BATCH_BODY` adds to [`POINTER_PREAMBLE`]'s.
+    CTB_EXITS = 164..=168;
     /// The exit codes `titlebar_tabs::HT_BODY` and `titlebar_tabs::HN_BODY` add to
     /// [`POINTER_PREAMBLE`]'s.
     HT_EXITS = 170..=175;

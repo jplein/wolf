@@ -60,4 +60,20 @@ public enum CloseTabSeam {
       return .keep
     }
   }
+
+  /// A drained `close_tab`'s confirmation, which lasts for the one close it confirms.
+  public final class Confirmation {
+    /// Whether a confirmed close is running; `decision(confirmed:liveness:ask:)` takes it.
+    public private(set) var isConfirmed = false
+
+    public init() {}
+
+    /// Runs `close` confirmed, then clears the confirmation whether or not the window closed,
+    /// so a close AppKit declined leaves the tab's next close asking.
+    public func confirming(_ close: () -> Void) {
+      isConfirmed = true
+      close()
+      isConfirmed = false
+    }
+  }
 }

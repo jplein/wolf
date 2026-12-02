@@ -77,6 +77,58 @@ final class CloseTabSeamTests: XCTestCase {
     }
   }
 
+  /// C1a: a confirmed close whose closure decided nothing, as when AppKit declined
+  /// `performClose(_:)`, must leave the tab's next close asking its Neovim.
+  func testADeclinedConfirmedCloseLeavesTheNextCloseAsking() {
+    let confirmation = CloseTabSeam.Confirmation()
+    confirmation.confirming {}
+    var asks = 0
+    let got = CloseTabSeam.decision(
+      confirmed: confirmation.isConfirmed, liveness: .alive,
+      ask: {
+        asks += 1
+        return .refused
+      })
+    XCTAssertFalse(
+      confirmation.isConfirmed,
+      "the confirmation must end with the close it confirmed: still confirmed means a declined"
+        + " close leaves every later close of the tab unchecked")
+    XCTAssertEqual(
+      got, .keep,
+      "a modified tab's close after a declined confirmed close must keep the window: .close"
+        + " means the stale confirmation closed over unsaved edits; .closeUnchecked means the"
+        + " liveness or answer handling changed")
+    XCTAssertEqual(
+      asks, 1,
+      "the close after a declined confirmed close must ask Neovim once: 0 means the stale"
+        + " confirmation skipped the check; 2 means it asks twice")
+  }
+
+  /// C1b: a decision `windowShouldClose(_:)` takes inside `confirming`, the drained close itself,
+  /// must close without asking.
+  func testADecisionInsideConfirmingCloses() {
+    let confirmation = CloseTabSeam.Confirmation()
+    var asks = 0
+    var got: CloseTabSeam.Decision?
+    confirmation.confirming {
+      got = CloseTabSeam.decision(
+        confirmed: confirmation.isConfirmed, liveness: .alive,
+        ask: {
+          asks += 1
+          return .refused
+        })
+    }
+    XCTAssertEqual(
+      got, .close,
+      "the decision inside a confirmed close must be .close: .keep means the drained close_tab"
+        + " was asked again and refused, so Neovim's own verdict never closes the tab; nil means"
+        + " `confirming` never ran its closure")
+    XCTAssertEqual(
+      asks, 0,
+      "a confirmed close must not ask Neovim: an ask means the confirmation was not set while"
+        + " the close ran")
+  }
+
   func testAnswerRawValuesMatchTheBridge() {
     let rows: [(raw: UInt8, answer: CloseTabAnswer?)] = [
       (0, .noAnswer), (1, .refused), (2, .closing), (3, .waiting), (4, nil),

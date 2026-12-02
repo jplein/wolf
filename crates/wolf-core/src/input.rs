@@ -255,6 +255,17 @@ pub enum InputEvent {
         /// confirming caller that passes `false` loses the write.
         force: bool,
     },
+    /// Save buffer `buf` to a new path, as [`SaveAs`](InputEvent::SaveAs) saves the current one
+    /// (delegated to `:saveas` through `wolf_buf_path_cmd`, which leaves the current window and
+    /// buffer as they were).
+    SaveBufferAs {
+        /// The buffer to write; `0` is the current one, as in Neovim's API.
+        buf: i64,
+        /// Destination path.
+        path: PathBuf,
+        /// Whether to apply the forcing `saveas!`, as for [`SaveAs`](InputEvent::SaveAs).
+        force: bool,
+    },
     /// Change the current tabpage's working directory (delegated to `:tcd`, the
     /// tab-local cwd, through `wolf_path_cmd`).
     ///
@@ -436,6 +447,7 @@ impl InputEvent {
             | InputEvent::OpenAt { .. }
             | InputEvent::Save
             | InputEvent::SaveAs { .. }
+            | InputEvent::SaveBufferAs { .. }
             | InputEvent::Chdir { .. }
             | InputEvent::SetTabpage { .. }
             | InputEvent::CloseTabpage { .. }
@@ -472,6 +484,7 @@ impl InputEvent {
             | InputEvent::OpenAt { .. }
             | InputEvent::Save
             | InputEvent::SaveAs { .. }
+            | InputEvent::SaveBufferAs { .. }
             | InputEvent::Chdir { .. }
             | InputEvent::SetTabpage { .. }
             | InputEvent::CloseTabpage { .. }
@@ -627,6 +640,9 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         InputEvent::OpenAt { path, line, col } => open_at(nvim, path, *line, *col).await,
         InputEvent::Save => command(nvim, "write").await,
         InputEvent::SaveAs { path, force } => path_command(nvim, "saveas", path, *force).await,
+        InputEvent::SaveBufferAs { buf, path, force } => {
+            buf_path_command(nvim, *buf, "saveas", path, *force).await
+        }
         InputEvent::Chdir { path } => {
             path_command(nvim, "tcd", path, false).await?;
             // Re-homes the untouched anonymous buffer into the new cwd; a no-op for real files.
@@ -838,6 +854,32 @@ async fn path_command(
         vec![
             Value::from("wolf_path_cmd(...)"),
             Value::Array(vec![
+                Value::from(cmd),
+                Value::from(path.to_string_lossy().as_ref()),
+                Value::from(bang),
+            ]),
+        ],
+    )
+    .await
+}
+
+/// Runs Ex command `cmd` on `path` with buffer `buf` current, as [`path_command`] does, through
+/// the init.lua `wolf_buf_path_cmd` helper, which leaves the current window and buffer as they
+/// were. An invalid `buf` echoes E86, which shows as a message toast.
+async fn buf_path_command(
+    nvim: &mut impl Rpc,
+    buf: i64,
+    cmd: &str,
+    path: &Path,
+    bang: bool,
+) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from("wolf_buf_path_cmd(...)"),
+            Value::Array(vec![
+                Value::from(buf),
                 Value::from(cmd),
                 Value::from(path.to_string_lossy().as_ref()),
                 Value::from(bang),

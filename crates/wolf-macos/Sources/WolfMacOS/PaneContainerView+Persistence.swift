@@ -136,9 +136,9 @@ extension PaneContainerView {
     let focus = zoom ?? target(focused)
     var focusedLeaf: PaneId?
     if case .pane(let id) = focus { focusedLeaf = id }
-    if drawerOpen {
+    // A drawer whose shell cannot start never binds, so it restores as if saved closed.
+    if drawerOpen, handle.try_toggle_terminal() {
       // The open's DrawerOpen intent unzooms, so the zoom and focus wait for the drawer's bind.
-      handle.toggle_terminal()
       if let id = focusedLeaf, let win = panes[id]?.win { handle.focus_win(win) }
       pendingDrawerRestore = (zoom, focus)
     } else if case .pane(let id) = zoom {

@@ -522,6 +522,7 @@ void __swift_bridge__$WolfCoreHandle$split_horizontal(void* self);
 void __swift_bridge__$WolfCoreHandle$split_vertical(void* self);
 void __swift_bridge__$WolfCoreHandle$new_buffer(void* self);
 void __swift_bridge__$WolfCoreHandle$toggle_terminal(void* self);
+bool __swift_bridge__$WolfCoreHandle$try_toggle_terminal(void* self);
 void __swift_bridge__$WolfCoreHandle$toggle_full_width(void* self);
 bool __swift_bridge__$WolfCoreHandle$is_full_width_active(void* self);
 bool __swift_bridge__$WolfCoreHandle$full_width_for_win(void* self, int64_t win);

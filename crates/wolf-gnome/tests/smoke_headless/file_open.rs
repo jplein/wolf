@@ -1108,6 +1108,98 @@ fn a_cold_launch_restores_the_session_before_the_file_under_cage() {
     );
 }
 
+/// S6's body: the app is launched with `SHELL` naming no file, so the restored drawer's shell
+/// cannot start; then one `wolf FILE` for a file of the launch cwd.
+const FO_NO_DRAWER_BODY: &str = r#"
+# Not a launch prefix: the readiness guard knows a launch only as a bare "$WOLF_BIN" &.
+export SHELL="$FO_NO_SHELL"
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome file-open smoke"
+wait_nvim_count 1 21 "after the launch restored one tab with its drawer open"
+sleep "$DRAWER_SETTLE"
+fo_wolf "wolf FILE after a drawer that could not start" "$FO_FILE"
+fo_probe "$FO_READ" "$FO_A" "$FO_FILE" "after wolf FILE"
+wait_nvim_count 1 22 "after wolf FILE"
+"#;
+
+/// **A restored drawer whose shell cannot start strands no `wolf FILE`.** S6.
+///
+/// Planted: one window of one tab on the launch cwd `A`, one edit pane on `A/hotelone.md` and
+/// the drawer saved open. The scenario exports `SHELL` naming no file just before it launches the
+/// app, so the drawer's session fails to spawn and no drawer binds. The scenario shell then runs
+/// `wolf A/hotelopened.md`.
+///
+/// ## Observables
+///
+/// The readback names `A` and the file, polled; one Neovim before and after. Its window count
+/// is the premise that the drawer never started: a bound drawer is a second Neovim window.
+///
+/// A launch that never becomes ready (exit 40) means readiness waits for the drawer's bind,
+/// which never comes; a readback that never names the file (exit 15) means the open is queued
+/// behind that bind for good.
+#[test]
+fn a_drawer_that_cannot_start_strands_no_file_open_under_cage() {
+    const SMOKE: &str = "a_drawer_that_cannot_start_strands_no_file_open_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    let project = canonical(SMOKE, &cwd);
+    let shown = write_file(SMOKE, &project, "hotelone.md", "# hotel one");
+    let file = write_file(SMOKE, &project, "hotelopened.md", "# hotel opened");
+    let missing_shell = path_in(&project, "nosuchshell");
+    assert!(
+        !Path::new(&missing_shell).exists(),
+        "{SMOKE}: premise: {missing_shell} must name no file, or the drawer's shell may start"
+    );
+
+    let mut tab = fo_tab(&project, Some(edit(&shown)), None, None);
+    tab.content.drawer = Some(wolf_core::app_state::Drawer {
+        open: true,
+        share: 0.4,
+    });
+    plant(
+        SMOKE,
+        &smoke_state_dir(&cwd),
+        &[WindowState {
+            windows: vec![fo_window(vec![tab], 0)],
+        }],
+    );
+
+    let readback = runtime_dir.join("fo_no_drawer_read.txt");
+    clear_evidence(&readback, SMOKE);
+    let run = FileOpenRun {
+        smoke: SMOKE,
+        cwd: &cwd,
+        home: None,
+        launch: false,
+        body: FO_NO_DRAWER_BODY,
+        env: vec![
+            (var("FO_A"), project.clone()),
+            (var("FO_FILE"), file.clone()),
+            (var("FO_NO_SHELL"), missing_shell.clone()),
+            (var("FO_READ"), readback.to_string_lossy().into_owned()),
+        ],
+        frozen_name: "wolf_gnome_file_open_no_drawer_state",
+    };
+    run_file_open(&run, &runtime_dir);
+
+    let read = read_probe(SMOKE, &readback);
+    assert_eq!(
+        (read.cwd.as_str(), read.path.as_str()),
+        (project.as_str(), file.as_str()),
+        "{SMOKE}: after wolf FILE the tab must show the file. hotelone.md means the open was \
+         taken and is still queued behind a drawer bind that never comes; the readback is polled \
+         for READ_TRIES attempts, so this is not an early read. Readback: {read:?}"
+    );
+    assert_eq!(
+        read.wins, "1",
+        "{SMOKE}: premise: with SHELL={missing_shell} the drawer must not start, so the tab's \
+         Neovim holds one window; more means a drawer bound and this smoke did not exercise a \
+         failed start. Readback: {read:?}"
+    );
+}
+
 /// S5's repository, a sibling of the launch cwd.
 const FO_WAIT_REPO_NAME: &str = "fogolf";
 

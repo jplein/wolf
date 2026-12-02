@@ -90,7 +90,7 @@
 //! accelerator table, shows an empty state when no project is open, and drains
 //! `WolfCore::drain_commands()` on every wake. Files are opened via Neovim commands
 //! (`:e`), the picker/tree, or the menu's native Open File / Open Folder dialogs, and
-//! saved through `wolf_core::InputEvent::Save` / `InputEvent::SaveAs` — the primary
+//! saved through `wolf_core::InputEvent::Save` / `InputEvent::SaveBufferAs` — the primary
 //! menu's Save and Save As items and `Ctrl+Shift+S`, with Save As (and Save on a
 //! nameless buffer) presenting a native dialog of its own
 //! ([`mod@save_ui`]). Click-to-position, drag-to-select and

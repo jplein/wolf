@@ -84,7 +84,7 @@ use gtk::glib;
 use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, WolfCore};
 
 use crate::command_action::{ui_action_for, UiAction};
-use crate::picker::{activation_index, next_selection, restored_index, FocusTarget};
+use crate::picker::{activation_index, next_selection, query_changed, restored_index, FocusTarget};
 use crate::tab_view::{with_core, CoreSource};
 
 /// The maximum number of ranked rows shown in the palette list. Applied AFTER the
@@ -410,7 +410,7 @@ impl PaletteInner {
 
         // Decide reset-vs-preserve, then record this query for the next refresh.
         // Bound to a local so the read borrow is gone before the write below.
-        let reset_to_top = self.last_query.borrow().as_deref() != Some(query.as_str());
+        let reset_to_top = query_changed(self.last_query.borrow().as_deref(), query.as_str());
         *self.last_query.borrow_mut() = Some(query.clone());
 
         // Capture the currently-selected index BEFORE the rebuild.
@@ -470,6 +470,17 @@ impl PaletteInner {
                 self.list.select_row(Some(&row));
             }
         }
+    }
+
+    /// Enter's activation: re-ranks first when the entry's query differs from the last
+    /// ranking's, since GTK delays `search-changed` and an Enter inside that delay would
+    /// otherwise act on the previous query's rows.
+    fn activate_current_query(&self) {
+        let query = self.entry.text();
+        if query_changed(self.last_query.borrow().as_deref(), query.as_str()) {
+            self.refresh();
+        }
+        self.activate_selection();
     }
 
     /// Activates the selected row (or the top row when nothing is selected):
@@ -645,7 +656,7 @@ pub fn build(
         let inner_weak = Rc::downgrade(&inner);
         entry.connect_activate(move |_entry| {
             if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_selection();
+                inner.activate_current_query();
             }
         });
     }

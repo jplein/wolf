@@ -1,11 +1,13 @@
 //! Real-nvim tests that no file name becomes an Ex command or a shell command: every Ex command
 //! core or `runtime/nvim/init.lua` runs on a path reaches exactly the named path and runs nothing.
 //!
-//! The callers are core's `Open`, `OpenAt`, `SaveAs` and `Chdir` input events, and the init.lua
-//! helpers `wolf_create_tabpage`, `wolf_rebuild_layout`, `wolf_open_split_left` and the stale-bufnr
-//! `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`. All of them run through
-//! init.lua's `wolf_path_cmd`, which passes the path to `nvim_cmd` as an argument. A failure there
-//! is echoed into the message history, so a failed `:tcd` shows as a toast.
+//! The callers are core's `Open`, `OpenAt`, `SaveAs`, `SaveBufferAs` and `Chdir` input events,
+//! and the init.lua helpers `wolf_create_tabpage`, `wolf_rebuild_layout`, `wolf_open_split_left`
+//! and the stale-bufnr `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`. All of
+//! them run through init.lua's `wolf_path_cmd`, which passes the path to `nvim_cmd` as an
+//! argument; `SaveBufferAs` reaches it through `wolf_buf_path_cmd`, with the pinned buffer
+//! current. A failure there is echoed into the message history, so a failed `:tcd` shows as a
+//! toast.
 //!
 //! ## The names are payloads
 //!
@@ -62,7 +64,8 @@ const MARKER: &str = "MARKER";
 /// What a file a case opens holds. Two lines, so `OpenAt`'s line 2 exists.
 const CASE_TEXT: &str = "a hostile name's file\nits second line\n";
 
-/// The line [`save_as_writes_each_hostile_name_literally`] types and saves under every name.
+/// The line [`save_as_writes_each_hostile_name_literally`] and
+/// [`save_buffer_as_writes_each_hostile_name_literally`] type and save under every name.
 const SAVE_LINE: &str = "saved under a hostile name";
 
 /// One hostile file name.
@@ -359,34 +362,32 @@ fn open_at_takes_each_hostile_name_literally() {
     fx.finish();
 }
 
-/// `SaveAs` writes the buffer to exactly the named file, and renames the buffer to it, for every
-/// hostile name.
-#[test]
-fn save_as_writes_each_hostile_name_literally() {
-    let fx = start();
+/// Types [`SAVE_LINE`] into the startup buffer and waits for row 0 to show it.
+fn type_save_line(fx: &Fixture, action: &str) {
     fx.core.send_input(ch('i'));
     type_str(&fx.core, SAVE_LINE);
     fx.core.send_input(key(Key::Esc));
     poll_until(
         &fx.waiter,
-        "row 0 to show the typed line before the first SaveAs",
+        &format!("row 0 to show the typed line before the first {action}"),
         || fx.core.read_snapshot().active_grid().row_text(0),
         |row0| row0.contains(SAVE_LINE),
     );
+}
 
+/// Sends `save(case)` for every case and asserts that it wrote [`SAVE_LINE`] to exactly the named
+/// file and renamed the current buffer to it, running nothing.
+fn assert_saves_each_case(fx: &Fixture, action: &str, save: impl Fn(&Case) -> InputEvent) {
     for case in &CASES {
         let want = fx.expected(case);
         let parent = want.parent().expect("a case's path has a parent");
         std::fs::create_dir_all(parent).expect("failed to create a case's parent directory");
         assert!(
             !want.exists(),
-            "precondition: the SaveAs target {want:?} must not exist yet, or its contents could \
+            "precondition: the {action} target {want:?} must not exist yet, or its contents could \
              come from the fixture rather than from the save"
         );
-        fx.core.send_input(InputEvent::SaveAs {
-            path: fx.sent(case),
-            force: false,
-        });
+        fx.core.send_input(save(case));
         let seen = last_seen(
             &fx.waiter,
             || {
@@ -400,11 +401,11 @@ fn save_as_writes_each_hostile_name_literally() {
                 file.as_deref() == Some(want.as_path()) && text.as_deref() == Some(SAVE_LINE)
             },
         );
-        fx.assert_ran_nothing(case, "SaveAs");
+        fx.assert_ran_nothing(case, action);
         assert_eq!(
             seen,
             (Some(want.clone()), Some(SAVE_LINE.to_owned())),
-            "SaveAs on a name with {} ({:?}) left (current_file, the named file's text) at \
+            "{action} on a name with {} ({:?}) left (current_file, the named file's text) at \
              {seen:?}. No file at the named path means the buffer was written elsewhere or not \
              at all, as when the name is read as Ex text ({}); the file written but current_file \
              elsewhere means `:saveas` wrote without renaming the buffer.",
@@ -413,6 +414,43 @@ fn save_as_writes_each_hostile_name_literally() {
             case.misread
         );
     }
+}
+
+/// `SaveAs` writes the buffer to exactly the named file, and renames the buffer to it, for every
+/// hostile name.
+#[test]
+fn save_as_writes_each_hostile_name_literally() {
+    let fx = start();
+    type_save_line(&fx, "SaveAs");
+    assert_saves_each_case(&fx, "SaveAs", |case| InputEvent::SaveAs {
+        path: fx.sent(case),
+        force: false,
+    });
+    fx.finish();
+}
+
+/// `SaveBufferAs`, pinned to the current buffer, writes it to exactly the named file, and renames
+/// the buffer to it, for every hostile name.
+///
+/// The buffer is pinned by its bufnr, never `0`, so every save goes through `nvim_buf_call`. It
+/// stays current, so `current_file` follows its rename.
+#[test]
+fn save_buffer_as_writes_each_hostile_name_literally() {
+    let fx = start();
+    type_save_line(&fx, "SaveBufferAs");
+    let pinned = shown_in_active(&fx.core).map(|(bufnr, _)| bufnr);
+    assert!(
+        pinned.is_some_and(|bufnr| bufnr > 0),
+        "premise: the active window must report a real bufnr to pin, so SaveBufferAs runs through \
+         nvim_buf_call on a named buffer rather than on `0`, the current one; it reported \
+         {pinned:?}"
+    );
+    let buf = pinned.unwrap_or_default();
+    assert_saves_each_case(&fx, "SaveBufferAs", |case| InputEvent::SaveBufferAs {
+        buf,
+        path: fx.sent(case),
+        force: false,
+    });
     fx.finish();
 }
 

@@ -3505,12 +3505,12 @@ const SAVEAS_SENTINEL: &str = "zzsaveasfoxtrot";
 /// **What it cannot see, and why the note matters here rather than in a report.** A run
 /// in which the entry was never edited writes NO file at all, so assertion 4 passes
 /// vacuously on it. The proposal is `<cwd>/Untitled.md`, which is the name
-/// `runtime/nvim/init.lua` has already given the startup buffer, and `saveas!` against a
-/// name another loaded buffer holds raises `E139: File is loaded in another buffer` —
-/// the bang overrides "file exists", not a buffer-name collision. Measured directly
-/// against the pinned Neovim: a named buffer, a typed `:enew`, then `saveas!` back at
-/// the first name errors E139 and leaves the directory empty, with and without
-/// `hidden`. That case, and a concatenated name, both redden assertion 3 instead.
+/// `runtime/nvim/init.lua` has already given the startup buffer, and `saveas`, with or
+/// without the bang, against a name another loaded buffer holds raises `E139: File is loaded
+/// in another buffer` and writes nothing — the bang overrides "file exists", not a buffer-name
+/// collision. The proposal exists on disk only if the startup buffer was written, and the
+/// front end forces only a path that existed when the dialog answered. That case, and a
+/// concatenated name, both redden assertion 3 instead.
 const SAVEAS_PROPOSED_NAME: &str = wolf_gnome::save_ui::UNTITLED_SAVE_NAME;
 
 /// SAVE AS smoke: the file the captive Neovim writes `bufname('%')` into after the
@@ -3564,7 +3564,7 @@ pub(crate) const SAVE_AS_GDK_DEBUG: &str = "no-portals";
 /// OTHER door: `Ctrl+Shift+S` on a NAMELESS buffer, which `save_ui::save_press`
 /// answers `Choose`. That is a genuine end-to-end path through `save_press`'s `Choose`
 /// arm, `save_dialog_proposal`'s unnamed branch, `AppShell::open_save_dialog`, the
-/// callback, `save_as_target` and `InputEvent::SaveAs`.
+/// callback, `save_as_target` and `InputEvent::SaveBufferAs`.
 ///
 /// ## Why a TYPED `:enew`
 ///
@@ -3669,7 +3669,7 @@ wtype -- "$SAVEAS_TYPED_NAME"
 sleep "$SETTLE"
 wtype -k Return
 
-# Let the dialog close, its callback run, and `InputEvent::SaveAs` reach nvim.
+# Let the dialog close, its callback run, and `InputEvent::SaveBufferAs` reach nvim.
 #
 # A fixed settle on purpose, not a poll for the typed file: assertion 4 checks that
 # the buffer did not ALSO reach disk under the proposed name, and a poll would end
@@ -3689,22 +3689,23 @@ exit 0
 /// `save_ui::save_press`'s `Choose` arm reaching a real dialog,
 /// `save_dialog_proposal`'s unnamed branch supplying its initial name and folder, the
 /// dialog's `Ok(GFile)` reaching the callback, `save_as_target` accepting the chosen
-/// path, and the resulting `InputEvent::SaveAs` writing the file.
+/// path, and the resulting `InputEvent::SaveBufferAs` writing the file.
 ///
 /// ## What it proves and does NOT prove
 ///
 /// * Proves: the action is installed, the seam's `Choose` answer reaches a real
 ///   `gtk::FileDialog`, the dialog's `Ok(GFile)` reaches the callback, and the
-///   resulting `InputEvent::SaveAs` writes the file — against **GTK's in-process
+///   resulting `InputEvent::SaveBufferAs` writes the file — against **GTK's in-process
 ///   fallback**.
 /// * Does NOT prove anything about the PORTAL route, which is the route a real desktop
 ///   session takes (`gdk_display_should_use_portal` answers true wherever GDBus reaches
 ///   a session bus). That is a different widget, a different overwrite confirmation and
 ///   a different `GFile` producer.
-/// * Does NOT prove the overwrite confirmation, since the target does not exist, nor
-///   the front end's `force: true` end to end. Driving GTK's confirmation alert from
-///   the keyboard is fragile; `crates/wolf-core/tests/save_open.rs`'s pair covers the
-///   EFFECT of `force` against a real Neovim instead.
+/// * Does NOT prove the overwrite confirmation, nor a forced save end to end: the front
+///   end forces only over a file that existed when the dialog answered, and this smoke's
+///   target does not exist. Driving GTK's confirmation alert from the keyboard is fragile;
+///   `crates/wolf-core/tests/save_open.rs`'s pair covers the EFFECT of `force` against a
+///   real Neovim instead.
 ///
 /// ## The select-all, MEASURED rather than assumed
 ///
@@ -3838,10 +3839,9 @@ fn the_save_dialog_writes_a_named_file_under_cage() {
              (f) THE ENTRY WAS NEVER EDITED AT ALL, in which case the directory is EMPTY rather \
              than holding a stray file: the dialog then returns the proposed \
              {SAVEAS_PROPOSED_NAME:?}, which is the name init.lua has already given the startup \
-             buffer, and `saveas!` against a name another loaded buffer holds raises `E139: File \
-             is loaded in another buffer` — the bang overrides \"file exists\", not a buffer-name \
-             collision. So an empty directory points HERE and not at (a)-(d), and assertion 4 \
-             stays green through it.",
+             buffer, and `saveas`, with or without the bang, against a name another loaded buffer \
+             holds raises `E139: File is loaded in another buffer` and writes nothing. So an empty \
+             directory points HERE and not at (a)-(d), and assertion 4 stays green through it.",
             typed.display(),
             cwd.display()
         )
@@ -3866,5 +3866,529 @@ fn the_save_dialog_writes_a_named_file_under_cage() {
          scenario. Fix the keystrokes; do NOT relax assertion 3 to a glob. Contents were \
          {proposed_contents:?}.",
         proposed.display()
+    );
+}
+
+// --- Enter inside the search delay: each overlay activates the new query's top row ---------
+
+/// C3's picker decoy, the top row for [`OV_PICK_QUERY`]; Enter on the stale list opens it.
+const OV_PICK_DECOY: &str = "kilo.md";
+
+/// C3's picker target, the only row for [`OV_PICK_QUERY`] plus [`OV_PICK_SUFFIX`].
+const OV_PICK_TARGET: &str = "kilotango.md";
+
+/// The picker leg's first query, which matches both of its files.
+const OV_PICK_QUERY: &str = "kilo";
+
+/// Appended to [`OV_PICK_QUERY`] in the `wtype` that ends in Return; the decoy has no `t`.
+const OV_PICK_SUFFIX: &str = "t";
+
+/// C3's buffer-picker decoy, opened after the target so it is the more recent and the top row
+/// for [`OV_BUF_QUERY`].
+const OV_BUF_DECOY: &str = "lima.md";
+
+/// C3's buffer-picker target, the only row for [`OV_BUF_QUERY`] plus [`OV_BUF_SUFFIX`].
+const OV_BUF_TARGET: &str = "limaecho.md";
+
+/// The buffer-picker leg's first query, which matches both of its buffers.
+const OV_BUF_QUERY: &str = "lima";
+
+/// Appended to [`OV_BUF_QUERY`] in the `wtype` that ends in Return; the decoy has no `e` after
+/// its `lima`.
+const OV_BUF_SUFFIX: &str = "e";
+
+/// The file current when the buffer picker opens, matched by neither of its queries.
+const OV_BASE: &str = "oscar.md";
+
+/// The palette leg's first query, whose top row is New (`new_buffer`); see
+/// `PALETTE_QUERY`'s premise.
+const OV_PAL_QUERY: &str = "new";
+
+/// Appended to [`OV_PAL_QUERY`]: the term `t` leaves New Tab the only command row.
+const OV_PAL_SUFFIX: &str = " t";
+
+/// The command the palette leg's stale list runs, and the one its full query runs.
+const OV_PAL_DECOY_KEY: &str = "new_buffer";
+const OV_PAL_TARGET_KEY: &str = "new_tab";
+
+/// The scenario's readbacks, under the runtime dir.
+const OV_READ_PICKER_NAME: &str = "ov_read_picker.txt";
+const OV_READ_BUFFERS_NAME: &str = "ov_read_buffers.txt";
+const OV_READ_BUFPICK_NAME: &str = "ov_read_bufpick.txt";
+
+/// What each of [`OV_EXITS`]'s codes means, for the failure message.
+const OV_CODES: &str = "Exit 11: the app died before it was ready for input. Exit 40: it never \
+     became ready.\n\
+     Exit 61: the picker leg's readback of the current file never appeared, so keys did not \
+     reach Neovim after the picker's Enter: the picker stayed open.\n\
+     Exit 62: the buffer list readback never appeared, so keys did not reach Neovim before the \
+     buffer picker opened.\n\
+     Exit 63: the buffer-picker leg's readback never appeared: the buffer picker stayed open.";
+
+/// The overlay scenario, run inside `cage`: three legs in one launch, each opening its overlay,
+/// typing a decoy query, waiting `SETTLE`, past GTK's search delay, and then typing the rest of
+/// the target's query and Return in one `wtype`, inside that delay.
+///
+/// No leg empties the entry, since GTK emits `search-changed` at once for an empty entry. Each
+/// leg's readback is written whichever row it activated, so a run on code that activates the
+/// stale list reports every leg; the palette leg, last because its New Tab adds a tab, is read
+/// from the command MRU after `quit_app`.
+const OV_SCENARIO: &str = r#"
+set -eu
+
+# SETTLE is the settle between steps; see SCENARIO. It outlasts GTK's search delay.
+WAIT_INTERVAL=0.2
+SETTLE=1.0
+FILE_TRIES=100
+# Whole-second `lastused`; see BUFPICK_SCENARIO's MRU_GAP.
+MRU_GAP=1.2
+
+cleanup() {
+    set +e
+    if [ -n "${app_pid:-}" ]; then
+        kill "$app_pid" 2>/dev/null
+        wait "$app_pid" 2>/dev/null
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome overlay smoke"
+
+wait_file() {
+    f=$1
+    t=0
+    while [ "$t" -lt "$FILE_TRIES" ]; do
+        if [ -s "$f" ]; then
+            return 0
+        fi
+        t=$((t + 1))
+        sleep "$WAIT_INTERVAL"
+    done
+    echo "wolf-gnome overlay smoke: readback file $f never appeared (or stayed empty)." >&2
+    return 1
+}
+
+ex() {
+    wtype -- ":$1"
+    wtype -k Return
+    sleep "$SETTLE"
+}
+
+# --- Leg 1: the file picker ----------------------------------------------------
+wtype -M ctrl -M shift -k o -m shift -m ctrl
+sleep "$SETTLE"
+wtype -- "$OV_PICK_QUERY"
+sleep "$SETTLE"
+wtype "$OV_PICK_SUFFIX" -k Return
+sleep "$SETTLE"
+ex "call writefile([expand('%:t')], '$OV_READ_PICKER')"
+wait_file "$OV_READ_PICKER" || exit 61
+
+# --- Leg 2: the buffer picker, the decoy the more recent buffer -----------------
+ex "e $OV_BUF_TARGET"
+sleep "$MRU_GAP"
+ex "e $OV_BUF_DECOY"
+sleep "$MRU_GAP"
+ex "e $OV_BASE"
+ex "call writefile(map(getbufinfo({'buflisted': 1}), {_, b -> printf('%d %d %s', b.bufnr, b.lastused, b.name)}), '$OV_READ_BUFFERS')"
+wait_file "$OV_READ_BUFFERS" || exit 62
+wtype -M ctrl -M shift -k e -m shift -m ctrl
+sleep "$SETTLE"
+wtype -- "$OV_BUF_QUERY"
+sleep "$SETTLE"
+wtype "$OV_BUF_SUFFIX" -k Return
+sleep "$SETTLE"
+ex "call writefile([expand('%:t')], '$OV_READ_BUFPICK')"
+wait_file "$OV_READ_BUFPICK" || exit 63
+
+# --- Leg 3: the command palette ------------------------------------------------
+wtype -M ctrl -M shift -k p -m shift -m ctrl
+sleep "$SETTLE"
+wtype -- "$OV_PAL_QUERY"
+sleep "$SETTLE"
+wtype "$OV_PAL_SUFFIX" -k Return
+sleep "$SETTLE"
+
+quit_app "wolf-gnome overlay smoke"
+exit 0
+"#;
+
+/// The top row `rank_matches` gives `query` over `names`, the picker's candidates in a cwd that
+/// holds only them.
+fn picker_top(names: &[&str], cwd: &Path, query: &str) -> Option<String> {
+    let entries: Vec<wolf_core::FileEntry> = names
+        .iter()
+        .map(|name| wolf_core::FileEntry {
+            path: cwd.join(name),
+            display: (*name).to_owned(),
+            mru_rank: None,
+        })
+        .collect();
+    wolf_core::rank_matches(query, &entries)
+        .first()
+        .map(|m| entries[m.index].display.clone())
+}
+
+/// The top row the palette gives `query` with `project` as its one recent folder.
+fn palette_top(project: &Path, query: &str) -> Option<wolf_core::Command> {
+    wolf_core::rank_palette(&[project.to_path_buf()], &[], &[], query, 3)
+        .first()
+        .and_then(|row| row.command)
+}
+
+/// The listed buffers the scenario read back, one `bufnr lastused name` line each.
+fn read_buffer_infos(path: &Path, smoke: &str) -> Vec<wolf_core::BufInfo> {
+    let raw = read_readback(path, smoke);
+    raw.lines()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            let mut parts = line.trim().splitn(3, ' ');
+            let mut int = || parse_readback_int(parts.next().unwrap_or(""), path, &raw, smoke);
+            let bufnr = int();
+            let lastused = int();
+            wolf_core::BufInfo {
+                bufnr,
+                name: parts.next().unwrap_or_default().to_owned(),
+                lastused,
+                modified: false,
+            }
+        })
+        .collect()
+}
+
+/// **Enter typed inside GTK's search delay activates the new query's top row, in the picker,
+/// the buffer picker and the palette.**
+///
+/// Each leg types a decoy query and waits past the delay, so the list is ranked for it with the
+/// decoy on top; then it types the rest of the target's query and Return in one `wtype`, within
+/// the delay. An overlay that activates on the list as last ranked takes the decoy.
+///
+/// Premises, checked before the launch against the production rankers: each decoy query ranks
+/// its decoy first, and each full query ranks its target first. The buffer picker's is checked
+/// again on Neovim's own buffer list, read back before the buffer picker opens, since its order
+/// rests on whole-second `lastused` stamps. The delay's length is GTK's documented 150 ms and is
+/// not measured here: `SETTLE` outlasts it, and one `wtype` invocation stays inside it.
+///
+/// ## Assertions
+///
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the rankings above, the scenario's exit, and the buffer list |
+/// | C3a | the picker leg's current file is [`OV_PICK_TARGET`] |
+/// | C3c | the buffer-picker leg's current file is [`OV_BUF_TARGET`] |
+/// | C3b | the command MRU's newest key is [`OV_PAL_TARGET_KEY`], and [`OV_PAL_DECOY_KEY`] is absent |
+///
+/// Every leg is checked before any fails, so one message names each leg that took its decoy.
+#[test]
+fn enter_inside_the_search_delay_activates_the_new_querys_top_row_under_cage() {
+    const SMOKE: &str = "enter_inside_the_search_delay_activates_the_new_querys_top_row_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    let cwd = make_temp_cwd();
+    let project = std::fs::canonicalize(&cwd)
+        .unwrap_or_else(|e| panic!("{SMOKE}: failed to canonicalize {}: {e}", cwd.display()));
+    let files = [
+        (OV_PICK_DECOY, "# OV PICK DECOY"),
+        (OV_PICK_TARGET, "# OV PICK TARGET"),
+        (OV_BUF_DECOY, "# OV BUF DECOY"),
+        (OV_BUF_TARGET, "# OV BUF TARGET"),
+        (OV_BASE, "# OV BASE"),
+    ];
+    for (name, heading) in files {
+        let path = cwd.join(name);
+        std::fs::write(&path, format!("{heading}\n"))
+            .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", path.display()));
+    }
+
+    let names: Vec<&str> = files.iter().map(|(name, _)| *name).collect();
+    let full_pick = format!("{OV_PICK_QUERY}{OV_PICK_SUFFIX}");
+    let pick_tops = (
+        picker_top(&names, &project, OV_PICK_QUERY),
+        picker_top(&names, &project, &full_pick),
+    );
+    assert_eq!(
+        pick_tops,
+        (
+            Some(OV_PICK_DECOY.to_owned()),
+            Some(OV_PICK_TARGET.to_owned())
+        ),
+        "{SMOKE}: premise: the picker must rank {OV_PICK_DECOY} first for {OV_PICK_QUERY:?} and \
+         {OV_PICK_TARGET} first for {full_pick:?}, or the picker leg cannot tell a stale list \
+         from a fresh one"
+    );
+    let full_pal = format!("{OV_PAL_QUERY}{OV_PAL_SUFFIX}");
+    let pal_tops = (
+        palette_top(&project, OV_PAL_QUERY),
+        palette_top(&project, &full_pal),
+    );
+    assert_eq!(
+        pal_tops,
+        (
+            Some(wolf_core::Command::NewBuffer),
+            Some(wolf_core::Command::NewTab)
+        ),
+        "{SMOKE}: premise: the palette must rank New first for {OV_PAL_QUERY:?} and New Tab \
+         first for {full_pal:?}, or the palette leg cannot tell a stale list from a fresh one"
+    );
+
+    let rt: &Path = &runtime_dir;
+    let read_picker = rt.join(OV_READ_PICKER_NAME);
+    let read_buffers = rt.join(OV_READ_BUFFERS_NAME);
+    let read_bufpick = rt.join(OV_READ_BUFPICK_NAME);
+    for path in [&read_picker, &read_buffers, &read_bufpick] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let status = cage_command(OV_SCENARIO, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        .env("OV_PICK_QUERY", OV_PICK_QUERY)
+        .env("OV_PICK_SUFFIX", OV_PICK_SUFFIX)
+        .env("OV_BUF_DECOY", OV_BUF_DECOY)
+        .env("OV_BUF_TARGET", OV_BUF_TARGET)
+        .env("OV_BUF_QUERY", OV_BUF_QUERY)
+        .env("OV_BUF_SUFFIX", OV_BUF_SUFFIX)
+        .env("OV_BASE", OV_BASE)
+        .env("OV_PAL_QUERY", OV_PAL_QUERY)
+        .env("OV_PAL_SUFFIX", OV_PAL_SUFFIX)
+        .env("OV_READ_PICKER", &read_picker)
+        .env("OV_READ_BUFFERS", &read_buffers)
+        .env("OV_READ_BUFPICK", &read_bufpick)
+        .status()
+        .expect("failed to spawn `cage` for the headless overlay scenario");
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage overlay scenario exited unsuccessfully ({status}). The cage log in \
+         the runtime dir carries the scenario's own lines.\n{OV_CODES}\n{QUIT_APP_EXITS}"
+    );
+
+    let infos = read_buffer_infos(&read_buffers, SMOKE);
+    let bufnr_of = |name: &str| {
+        infos
+            .iter()
+            .find(|info| Path::new(&info.name).file_name() == Some(OsStr::new(name)))
+            .map(|info| info.bufnr)
+    };
+    let full_buf = format!("{OV_BUF_QUERY}{OV_BUF_SUFFIX}");
+    let buf_top = |query: &str| {
+        wolf_core::rank_buffers(&infos, Some(project.as_path()), query, 10)
+            .first()
+            .map(|row| row.bufnr)
+    };
+    assert_eq!(
+        (buf_top(OV_BUF_QUERY), buf_top(&full_buf)),
+        (bufnr_of(OV_BUF_DECOY), bufnr_of(OV_BUF_TARGET)),
+        "{SMOKE}: premise: on Neovim's own buffer list the buffer picker must rank \
+         {OV_BUF_DECOY} first for {OV_BUF_QUERY:?} and {OV_BUF_TARGET} first for {full_buf:?}; \
+         a tie in whole-second `lastused` reorders them. Buffers: {infos:?}"
+    );
+
+    let mut stale: Vec<String> = Vec::new();
+    let picked = read_trimmed(&read_picker, SMOKE);
+    if picked != OV_PICK_TARGET {
+        stale.push(format!(
+            "C3a, the picker: Enter opened {picked:?}, not {OV_PICK_TARGET}. {OV_PICK_DECOY} \
+             means Enter activated the list ranked for {OV_PICK_QUERY:?}, before the search \
+             delay re-ranked it"
+        ));
+    }
+    let switched = read_trimmed(&read_bufpick, SMOKE);
+    if switched != OV_BUF_TARGET {
+        stale.push(format!(
+            "C3c, the buffer picker: Enter switched to {switched:?}, not {OV_BUF_TARGET}. \
+             {OV_BUF_DECOY} means Enter activated the list ranked for {OV_BUF_QUERY:?}; \
+             {OV_BASE} means it switched nothing"
+        ));
+    }
+    let recent = CommandMru::open(&smoke_state_dir(&cwd)).recent();
+    if recent.first().map(String::as_str) != Some(OV_PAL_TARGET_KEY)
+        || recent.iter().any(|key| key == OV_PAL_DECOY_KEY)
+    {
+        stale.push(format!(
+            "C3b, the palette: the command MRU holds {recent:?}, newest first, not \
+             {OV_PAL_TARGET_KEY:?} alone. {OV_PAL_DECOY_KEY:?} means Enter ran the row ranked \
+             for {OV_PAL_QUERY:?}; an empty list means no row ran"
+        ));
+    }
+    assert!(
+        stale.is_empty(),
+        "{SMOKE}: Enter typed within the search delay must act on the query as typed, so each \
+         overlay re-ranks first when its query changed since the last ranking:\n{}",
+        stale.join("\n")
+    );
+}
+
+// --- Save As pinned to the buffer the dialog opened on ---------------------------------------
+
+/// The pinned Save As smoke's typed name, a file that does not exist before the save.
+const SAVEPIN_TYPED_NAME: &str = "spnovember.md";
+
+/// The text typed into the nameless buffer the dialog opens on.
+const SAVEPIN_SENTINEL: &str = "zzpinnedecho";
+
+/// The planted file the timer edits while the dialog is up, and its whole content.
+const SAVEPIN_OTHER_NAME: &str = "spquebec.md";
+const SAVEPIN_OTHER_TEXT: &str = "# SPOTHERTEXT";
+
+/// How long after the line that arms it the timer edits [`SAVEPIN_OTHER_NAME`]: the chord
+/// follows that line at once, and the dialog's settle outlasts the timer.
+const SAVEPIN_TIMER_MS: u32 = 1000;
+
+/// What [`SAVEPIN_EXITS`]' codes mean, with the launch's, for the failure message.
+const SAVEPIN_CODES: &str = "Exit 11: the app died before it was ready for input.\n\
+     Exit 64: the `bufname('%')` readback after the typed `:enew` never appeared, so keys did \
+     not reach Neovim.\n\
+     Exit 65: the timer's readback never appeared while the dialog was up, so the timer's \
+     `:edit` did not run before the name was typed and the smoke does not test the pin.";
+
+/// The pinned Save As scenario: the [`SAVEAS_SCENARIO`] route, with a timer armed before the
+/// chord that edits another file while the dialog is up.
+const SAVEPIN_SCENARIO: &str = r#"
+set -eu
+
+WAIT_INTERVAL=0.2
+SETTLE=1.0
+# See SAVEAS_SCENARIO.
+DIALOG_SETTLE=2.0
+FILE_TRIES=100
+
+cleanup() {
+    set +e
+    if [ -n "${app_pid:-}" ]; then
+        kill "$app_pid" 2>/dev/null
+        wait "$app_pid" 2>/dev/null
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome pinned save-as smoke"
+
+wait_file() {
+    f=$1
+    t=0
+    while [ "$t" -lt "$FILE_TRIES" ]; do
+        if [ -s "$f" ]; then
+            return 0
+        fi
+        t=$((t + 1))
+        sleep "$WAIT_INTERVAL"
+    done
+    echo "wolf-gnome pinned save-as smoke: readback file $f never appeared (or stayed empty)." >&2
+    return 1
+}
+
+wtype -- ":enew"
+wtype -k Return
+sleep "$SETTLE"
+wtype -- ":call writefile([bufname('%')], '$NAMELESS')"
+wtype -k Return
+wait_file "$NAMELESS" || exit 64
+wtype -- i
+wtype -- "$SAVEPIN_SENTINEL"
+wtype -k Escape
+sleep "$SETTLE"
+
+# The timer makes another buffer current once the dialog is up on the nameless one.
+wtype -- ":lua vim.defer_fn(function() vim.cmd('edit $SAVEPIN_OTHER') vim.fn.writefile({vim.fn.expand('%:t')}, '$SAVEPIN_TIMER') end, $SAVEPIN_TIMER_MS)"
+wtype -k Return
+wtype -M ctrl -M shift -k s -m shift -m ctrl
+sleep "$DIALOG_SETTLE"
+wait_file "$SAVEPIN_TIMER" || exit 65
+
+wtype -M ctrl -k a -m ctrl
+wtype -- "$SAVEPIN_TYPED_NAME"
+sleep "$SETTLE"
+wtype -k Return
+sleep "$DIALOG_SETTLE"
+
+exit 0
+"#;
+
+/// **Save As writes the buffer that was current when its dialog opened.**
+///
+/// The [`the_save_dialog_writes_a_named_file_under_cage`] route: a typed `:enew`, a sentinel,
+/// and `Ctrl+Shift+S` on the nameless buffer A, which opens the dialog. A timer armed just
+/// before the chord runs `:edit` of the planted [`SAVEPIN_OTHER_NAME`] while the dialog is up,
+/// so B is current when the dialog answers. `'hidden'` is on by default, so the `:edit` keeps
+/// A's unsaved text. The typed name does not exist, so the front end forces nothing.
+///
+/// ## Assertions
+///
+/// | ID | assertion |
+/// | --- | --- |
+/// | — | precondition: the scenario's exit, A nameless, and the timer's readback naming B before the name was typed |
+/// | C4d | the typed file holds [`SAVEPIN_SENTINEL`] and not B's text, and B's file is unchanged |
+#[test]
+fn the_save_dialog_writes_the_buffer_it_opened_on_under_cage() {
+    const SMOKE: &str = "the_save_dialog_writes_the_buffer_it_opened_on_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    let cwd = make_temp_cwd();
+    let other = cwd.join(SAVEPIN_OTHER_NAME);
+    std::fs::write(&other, format!("{SAVEPIN_OTHER_TEXT}\n"))
+        .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", other.display()));
+
+    let rt: &Path = &runtime_dir;
+    let nameless = rt.join("savepin_nameless.txt");
+    let timer = rt.join("savepin_timer.txt");
+    let typed = cwd.join(SAVEPIN_TYPED_NAME);
+    for path in [&nameless, &timer, &typed] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let mut cmd = cage_command(SAVEPIN_SCENARIO, &cwd, &runtime_dir);
+    cmd.env("WOLF_BIN", bin)
+        .env("NAMELESS", &nameless)
+        .env("SAVEPIN_TIMER", &timer)
+        .env("SAVEPIN_TIMER_MS", SAVEPIN_TIMER_MS.to_string())
+        .env("SAVEPIN_OTHER", SAVEPIN_OTHER_NAME)
+        .env("SAVEPIN_SENTINEL", SAVEPIN_SENTINEL)
+        .env("SAVEPIN_TYPED_NAME", SAVEPIN_TYPED_NAME);
+    // Keeps the dialog inside cage rather than on the desktop; see SAVE_AS_GDK_DEBUG.
+    cmd.env("GDK_DEBUG", SAVE_AS_GDK_DEBUG);
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless pinned save-as scenario");
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage pinned save-as scenario exited unsuccessfully ({status}). The cage \
+         log in the runtime dir carries the scenario's own lines.\n{SAVEPIN_CODES}\nIf this run \
+         HUNG, read SAVE_AS_GDK_DEBUG."
+    );
+
+    let nameless_answer = read_trimmed(&nameless, SMOKE);
+    assert!(
+        nameless_answer.is_empty(),
+        "{SMOKE}: premise: after the typed `:enew` Neovim named its buffer {nameless_answer:?}, \
+         so Ctrl+Shift+S saves it with no dialog"
+    );
+    let timer_answer = read_trimmed(&timer, SMOKE);
+    assert_eq!(
+        timer_answer, SAVEPIN_OTHER_NAME,
+        "{SMOKE}: premise: the timer's `:edit` must make {SAVEPIN_OTHER_NAME} current while the \
+         dialog is up; another name means the edit failed, so nothing changed under the dialog"
+    );
+
+    let saved = std::fs::read_to_string(&typed).unwrap_or_default();
+    assert!(
+        saved.contains(SAVEPIN_SENTINEL) && !saved.contains(SAVEPIN_OTHER_TEXT),
+        "{SMOKE}: {} must hold the nameless buffer's {SAVEPIN_SENTINEL:?}, the buffer current \
+         when the dialog opened. {SAVEPIN_OTHER_TEXT:?} means the save wrote the buffer current \
+         when the dialog answered, {SAVEPIN_OTHER_NAME}; an empty or missing file means no save \
+         reached Neovim, or the pinned buffer's save failed, which the cage log's toast lines \
+         may name. Contents: {saved:?}",
+        typed.display()
+    );
+    let other_now = std::fs::read_to_string(&other).unwrap_or_default();
+    assert_eq!(
+        other_now.trim_end(),
+        SAVEPIN_OTHER_TEXT,
+        "{SMOKE}: {SAVEPIN_OTHER_NAME} must be left as planted; other text means the save wrote \
+         that buffer too"
     );
 }

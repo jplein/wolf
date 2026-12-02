@@ -406,6 +406,136 @@ fn save_as_with_force_overwrites() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// Text typed into the unnamed buffer `SaveBufferAs` is pinned to.
+const PINNED_TEXT: &str = "pinned buffer sentinel";
+
+/// Text of the named buffer that is current when `SaveBufferAs` runs, unlike [`PINNED_TEXT`]
+/// so the new file tells which buffer was written.
+const CURRENT_TEXT: &str = "current buffer words";
+
+/// `SaveBufferAs` writes the buffer it names, not the current one: an unnamed buffer A holding
+/// [`PINNED_TEXT`] is saved to a new path while a named buffer B is current.
+///
+/// The new file must hold A's text, A must be named after it, and B must stay current, under
+/// its own name, with its file untouched. `'hidden'` is on by default, so `:edit` of B keeps
+/// A's unsaved text loaded. A comes from a typed `:enew`, since `runtime/nvim/init.lua` names
+/// the startup buffer `Untitled.md`.
+#[test]
+fn save_buffer_as_writes_the_pinned_buffer() {
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    common::ex_command(&core, "enew");
+    core.send_input(ch('i'));
+    common::type_str(&core, PINNED_TEXT);
+    core.send_input(key(Key::Esc));
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    let pinned = common::poll_until(
+        &waiter,
+        "premise: the unnamed buffer A of the typed `:enew` in win_buffers. A named buffer means \
+         `:enew` did not run, or init.lua named its buffer",
+        || {
+            let snap = core.read_snapshot();
+            snap.active_win
+                .and_then(|win| snap.win_buffers.get(&win))
+                .filter(|entry| entry.path.is_none())
+                .map(|entry| entry.bufnr)
+        },
+        |bufnr| bufnr.is_some_and(|n| n > 0),
+    )
+    .unwrap_or_default();
+
+    let other = common::temp_md(CURRENT_TEXT);
+    let other_path = as_core_spells_it(other.path());
+    core.send_input(InputEvent::Open {
+        path: other.path().to_path_buf(),
+    });
+    let current = wait_for_current_file(&core, &other_path);
+    assert_eq!(
+        current.as_deref(),
+        Some(other_path.as_path()),
+        "premise: Open must make B current, or the save below is not aimed past the current \
+         buffer"
+    );
+
+    let (_dir, path) = common::temp_md_path();
+    assert!(
+        !path.exists(),
+        "premise: the SaveBufferAs target must not exist yet"
+    );
+    core.send_input(InputEvent::SaveBufferAs {
+        buf: pinned,
+        path: path.clone(),
+        force: false,
+    });
+
+    let written = common::poll_until(
+        &waiter,
+        "the new file to hold buffer A's text. Buffer B's text means SaveBufferAs wrote the \
+         current buffer, not the pinned one; no file means the save failed, so the toast or the \
+         log holds the error",
+        || std::fs::read_to_string(&path).ok(),
+        |text| text.as_deref().is_some_and(|t| t.contains(PINNED_TEXT)),
+    )
+    .unwrap_or_default();
+    assert!(
+        !written.contains(CURRENT_TEXT),
+        "the new file holds both buffers' text, so B was written too: {written:?}"
+    );
+
+    let want = as_core_spells_it(&path);
+    let renamed = common::poll_until(
+        &waiter,
+        "buffer A to be named after the new file and unmodified, as `:saveas` leaves it. A \
+         still unnamed means the write went through `:write` or `:saveas` was run on another \
+         buffer",
+        || {
+            core.list_buffers()
+                .into_iter()
+                .find(|info| info.bufnr == pinned)
+                .map(|info| {
+                    (
+                        as_core_spells_it(std::path::Path::new(&info.name)),
+                        info.modified,
+                    )
+                })
+        },
+        |found| {
+            found
+                .as_ref()
+                .is_some_and(|(name, modified)| *name == want && !modified)
+        },
+    );
+    assert!(
+        renamed.is_some(),
+        "buffer A must still be listed: {renamed:?}"
+    );
+
+    let shown = {
+        let snap = core.read_snapshot();
+        snap.active_win
+            .and_then(|win| snap.win_buffers.get(&win))
+            .map(|entry| (entry.bufnr, entry.path.clone()))
+    };
+    assert_eq!(
+        shown.as_ref().map(|(_, path)| path.clone()),
+        Some(Some(other_path.clone())),
+        "the current window must still show B under its own name; A's number {pinned} or the new \
+         path means the save switched the window to A or renamed B, so the user's view moved \
+         under them: {shown:?}"
+    );
+    assert_ne!(
+        shown.map(|(bufnr, _)| bufnr),
+        Some(pinned),
+        "the current window must not show the pinned buffer A"
+    );
+    assert_eq!(
+        std::fs::read_to_string(other.path()).ok().as_deref(),
+        Some(CURRENT_TEXT),
+        "B's own file must be untouched: other text means the save wrote B too"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// The toast's lines, each its chunks' text, joined with `\n`.
 fn toast_text(core: &wolf_core::WolfCore) -> String {
     core.read_snapshot()

@@ -49,7 +49,7 @@
 //! ## Neither press blocks, and the gate is not the blocking gate
 //!
 //! **The blocking-call inventory in `notes/wolf-gnome/crash-and-stall-recovery.md` is unchanged by
-//! this module.** `InputEvent::Save` and `InputEvent::SaveAs` are fire-and-forget on
+//! this module.** `InputEvent::Save` and `InputEvent::SaveBufferAs` are fire-and-forget on
 //! `wolf-core`'s ordered input channel, and the native dialog resolves on a later
 //! main-loop turn, so nothing here can time out and nothing here can mark the core
 //! `NotResponding`.
@@ -159,7 +159,8 @@ pub struct SaveProposal {
 pub struct SaveAsRequest {
     /// The chosen path, VERBATIM.
     pub path: PathBuf,
-    /// Always `true` — see [`save_as_target`].
+    /// Whether to write with the forcing `saveas!`: only over a file that existed when the
+    /// dialog answered — see [`save_as_target`].
     pub force: bool,
 }
 
@@ -307,19 +308,20 @@ pub fn save_dialog_proposal(path: Option<&Path>, cwd: Option<&Path>) -> SaveProp
 /// overwrite confirmation was asked about a DIFFERENT file than the one written,
 /// which turns a confirmed save into an unconfirmed clobber.
 ///
-/// `force` is always `true`, and the reason belongs here rather than at the call
-/// site: the dialog has already confirmed the overwrite, and a plain `saveas` would
-/// then fail `E13: File exists`, which reaches the user only as a message toast,
-/// while the write they just confirmed is lost.
+/// `force` is `existed`, whether the chosen file existed when the dialog answered. GTK's
+/// chooser confirms an overwrite before it answers with an existing file, so `saveas!` is
+/// the user's choice only then, and a plain `saveas` would fail `E13: File exists` with the
+/// write they confirmed lost. For a path that did not exist, a plain `saveas` fails `E13`
+/// rather than clobber a file created in the meantime, which nobody confirmed overwriting.
 #[must_use]
-pub fn save_as_target(chosen: &Path) -> Option<SaveAsRequest> {
+pub fn save_as_target(chosen: &Path, existed: bool) -> Option<SaveAsRequest> {
     if !chosen.is_absolute() {
         return None;
     }
     save_name(Some(chosen))?;
     Some(SaveAsRequest {
         path: chosen.to_path_buf(),
-        force: true,
+        force: existed,
     })
 }
 
@@ -1782,12 +1784,6 @@ mod tests {
     /// - Behaviour 11: the relative rows are refused, since `wolf_core::input` would
     ///   resolve them against the PROCESS working directory rather than Neovim's, so
     ///   the file would land somewhere the user did not choose.
-    /// - Behaviour 12: every accepting row asks for `force`. **State honestly what
-    ///   that pins**: it is what the front end REQUESTS, because the dialog has
-    ///   already confirmed the overwrite. That the request has the effect it claims —
-    ///   `saveas!` replacing an existing file where plain `saveas` fails `E13` — is
-    ///   `crates/wolf-core/tests/save_open.rs`'s to prove against a real Neovim, and
-    ///   nothing here can.
     /// - The `/` row and the trailing-`..` row are the only ones that tell the
     ///   `file_name` check apart from the `is_absolute` one, since both are absolute.
     #[test]
@@ -1872,16 +1868,16 @@ mod tests {
         );
 
         for case in &cases {
-            let got = save_as_target(Path::new(case.chosen));
+            let got = save_as_target(Path::new(case.chosen), false);
             if case.accepted {
                 let want = SaveAsRequest {
                     path: PathBuf::from(case.chosen),
-                    force: true,
+                    force: false,
                 };
                 assert_eq!(
                     got.as_ref(),
                     Some(&want),
-                    "save_as_target({:?}) must be accepted VERBATIM with force = true, got \
+                    "save_as_target({:?}) must be accepted VERBATIM with force = false, got \
                      {got:?} — {}. Two distinguishable failures live here. A REFUSAL means the \
                      user answered a native save dialog and nothing at all was written, with no \
                      message anywhere. A REWRITTEN path — an appended extension, a normalized name \
@@ -1903,38 +1899,17 @@ mod tests {
             }
         }
 
-        // --- Behaviour 12 over every accepting row: the loop above checks `force: true` already; this
-        // names the rule on failure and states the claim's honest scope in its message.
-        let mut accepted = 0_usize;
-        for case in &cases {
-            let Some(request) = save_as_target(Path::new(case.chosen)) else {
-                continue;
-            };
-            accepted += 1;
-            assert!(
-                request.force,
-                "save_as_target({:?}) requested a NON-forcing saveas. The dialog has ALREADY \
-                 confirmed the overwrite by the time this runs, and plain `saveas` fails `E13: \
-                 File exists` on an existing path — an error that reaches the user only as a \
-                 message toast. The user therefore answers a confirmation and nothing is \
-                 written, with only a toast to say so. This pins what the front end REQUESTS; \
-                 that the request has the effect it claims is \
-                 `crates/wolf-core/tests/save_open.rs`'s pair to prove against a real Neovim.",
-                case.chosen
-            );
-        }
-
-        // Non-vacuity both ways: refusing everything passes the refusal and `force` rows while Save As
-        // does nothing; accepting everything smuggles a relative path into core.
+        // Non-vacuity both ways: refusing everything passes the refusal rows while Save As does
+        // nothing; accepting everything smuggles a relative path into core.
         assert!(
-            accepted > 0,
-            "NOT ONE of the {NAMED_TARGET_CASES} rows was accepted, so the force rule above held \
-             vacuously and Save As would write nothing whatever the user chose."
+            cases.iter().any(|case| case.accepted),
+            "NOT ONE of the {NAMED_TARGET_CASES} rows expects acceptance, so the verbatim-path rule \
+             above held vacuously and Save As could write nothing whatever the user chose."
         );
         assert!(
             cases.iter().any(|case| !case.accepted),
             "no save_as_target row expects a refusal, so the absolute-path and file-name rules are \
-             unmeasured and a relative path could reach `InputEvent::SaveAs`."
+             unmeasured and a relative path could reach `InputEvent::SaveBufferAs`."
         );
     }
 }

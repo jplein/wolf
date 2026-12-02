@@ -522,6 +522,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$toggle_terminal(ptr)
     }
 
+    public func try_toggle_terminal() -> Bool {
+        __swift_bridge__$WolfCoreHandle$try_toggle_terminal(ptr)
+    }
+
     public func toggle_full_width() {
         __swift_bridge__$WolfCoreHandle$toggle_full_width(ptr)
     }
