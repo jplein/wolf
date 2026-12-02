@@ -78,7 +78,8 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 
 ## Threading and locking
 
-- Core owns a multi-thread tokio runtime on its own threads; the `nvim-rs` handler receives `redraw` notifications there.
+- Core owns a multi-thread tokio runtime of `RUNTIME_WORKER_THREADS` workers, every thread of it named `RUNTIME_THREAD_NAME`; the `nvim-rs` handler receives `redraw` notifications there. Each tab owns a core, so tokio's default of a worker per CPU core would multiply by the tabs.
+- Few workers suffice because nothing holds one for long. Walks, rescans and `rg` run on the blocking pool; terminal sessions, the watcher, the open listener and the application-state writer on threads of their own; and a wake only hops to the UI thread. What a worker runs synchronously is short: the pump's and the redraw handler's recency records, and the preview server's file reads and renders.
 - A single `parking_lot::RwLock` guards the snapshot. The redraw handler takes the write lock once per whole batch, never holds it across an `.await`, and fires the wake only after the lock is dropped, on `flush`.
 - A flush can arrive with no input: Neovim's markdown ftplugin starts treesitter on every markdown buffer, and a parse that outlasts its budget finishes through `vim.schedule` and redraws later, so a test polls rather than reading once after a flush ([the shared harness](../crates/wolf-core/tests/README.md#the-shared-harness--commonmodrs)).
 - That write lock is acquired cooperatively (a `try_write` retry loop that yields to the scheduler), so a front-end holding a read guard cannot pin a worker thread.
@@ -101,6 +102,14 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 - A session's terminal lock is never held across a pty write, an RPC, a wake or the frame lock. Neither the registry's map lock nor the snapshot lock is held while a session lock is taken: the registry clones a session's `Arc` out of its map first, and the redraw handler pushes the editor's colours to the sessions only after its write lock drops.
 - A session's threads hold the session's `Arc` and only a `Weak` to the registry, so dropping a `WolfCore` without `shutdown` still drops the registry, whose `Drop` hangs every session up without waiting.
 - Each `SearchRegistry` owns a `wolf-fs-watch` thread, which makes every `notify` watch and unwatch call. A recursive inotify watch walks the whole tree, so it never runs on a front-end's thread or under the registry's locks. notify's `watch` waits on the backend thread that runs the event callback, so the callback only forwards into the thread's channel and never blocks or locks.
+
+## The descriptor limit
+
+`WolfCore::start` raises the soft `RLIMIT_NOFILE` once per process, to `DESCRIPTOR_SOFT_LIMIT` or the hard limit when that is lower, and never lowers it. An app launchd starts on macOS gets a soft limit of 256, and each tab's core and terminal sessions hold descriptors of their own, so a few tens of tabs can reach it. Past it, store opens fail silently and terminals fail to open. Core raises it rather than each front-end for the reason it ignores `SIGPIPE` ([Liveness and restart](#liveness-and-restart)), so the apps and the test hosts all get it.
+
+`DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be far higher: Neovim, `rg` and the terminals' shells inherit the raised limit, so the raise stays at what many tabs need.
+
+Both accept loops, the open listener's and the browser preview's, wait `ACCEPT_BACKOFF` after a failed accept before they accept again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The open listener waits by polling its stop end alone, so a drop still stops it at once.
 
 ## Terminal sessions
 
@@ -199,6 +208,10 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 `AppStateStore` keeps [§1](../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns.
 
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
+
+## One connection for the recency stores
+
+`WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules, so none goes on writing to an unlinked file. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
 
 ## The heal guard
 

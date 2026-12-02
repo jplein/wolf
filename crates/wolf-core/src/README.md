@@ -21,9 +21,9 @@ Crate root. Declares every module and flattens the public surface into root re-e
 - Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
 - A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` (the FFI's `rebuild_tab`) reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
-- `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` the snapshot, intents, history and waits start over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` its state starts over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 - `kill` force-kills Neovim where `shutdown` sends `qa!`, so an unchecked close keeps the swap files.
-- `start` ignores `SIGPIPE` process-wide ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `start` ignores `SIGPIPE` and raises `RLIMIT_NOFILE` process-wide ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart), [why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 
 **Decisions**
 
@@ -346,6 +346,7 @@ Purpose: the crate-private open, versioning and recovery of `wolf.sqlite`, by [�
 - A newer state table's flag is sticky across reopens and heals ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)).
 - Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, and only while the path names the file the failing connection opened ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
 - Every `Table::open_all` deletes the files [§1 removes](../../../specs/application-state.md#files-wolf-removes), `state.json` among them.
+- A core's `MruStore`, `RecentDirs` and `CommandMru` share one `open_all` handle, which `WolfCore::start` builds through each store's crate-private `with_table` ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)).
 
 #### `mru.rs`
 
@@ -353,7 +354,7 @@ Purpose: the recent-files cache — the global `file_mru` table of `wolf.sqlite`
 
 **Public API**
 
-- `MruStore::open(dir)` — infallible. A failed open leaves the store inert and retries on the next call.
+- `MruStore::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)). A failed open leaves the store inert and retries on the next call.
 - `MruStore::disabled()` — every method a no-op, for an unresolvable state directory.
 - `record(directory, file)` / `recent(directory)` — `mru_rank` is the 0-based position in the returned list; `recent` omits and deletes rows whose backing file is gone.
 
@@ -420,7 +421,7 @@ Purpose: The global most-recently-used cache of command palette activations — 
 
 **Public API**
 
-- `CommandMru::open(dir)` — infallible. A failed open is silent, and is retried on the next call.
+- `CommandMru::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)). A failed open is silent, and is retried on the next call.
 - `CommandMru::disabled()` — every method a silent no-op; used when `state::state_dir` cannot be resolved.
 - `record(key)` — fire-and-forget move-or-add-to-top, pruned to `COMMAND_MRU_LIMIT`.
 - `recent()` — keys newest-first, empty on any failure.
@@ -477,6 +478,7 @@ It answers only its own `Host`, under a random path prefix, and serves the pinne
 **Decisions**
 
 - The loopback-only bind, the `Host` check, the prefix and the path guards are security requirements — see [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#browser-preview-security).
+- A failed accept waits `ACCEPT_BACKOFF` before the next, rather than spinning ([why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 - It stops after `IDLE_TIMEOUT` with no connection or re-point, which `WOLF_BROWSER_PREVIEW_IDLE_MS` overrides for a test. `open_in_browser` replaces a stopped server, so its URL changes then. There is no explicit stop: the idle period ends the loop, and the runtime's drop at the end of `shutdown` and `kill` cancels it.
 - The reload script's text is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s one `script-src` hash admits. Its render-time tick rides the element's `data-wolf-tick` attribute, and it reads the prefix from the page's location ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)). Putting either into the text, or editing any byte of it without re-hashing, blocks the script and the browser tab stops reloading; [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
 
@@ -535,6 +537,7 @@ Purpose: the channel of [§2](../../../specs/cli-and-file-open.md#2-the-channel)
 
 - `open_socket_path` refuses a path over `OPEN_SOCKET_PATH_MAX` bytes, measured as given. `connect`, `connect_or_launch` and `bind` check it before touching the filesystem.
 - `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
+- `ACCEPT_BACKOFF` is how long both accept loops, this listener's and `browser_preview.rs`'s, wait after a failed accept ([why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 - `drain_taken` returns each request as a `TakenRequest` holding its `OpenWait` when it waits, which answers its command once, `1` when it drops unended; `drain_requests` drops every wait.
 - The listener refuses, and never queues, a malformed request, a relative path, a line over `OPEN_REQUEST_MAX`, one not sent within `OPEN_REQUEST_TIMEOUT`, and a wait whose target is not a file.
 

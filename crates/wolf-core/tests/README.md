@@ -52,7 +52,7 @@ These hold for every file below, and an entry repeats none of them.
 - A settle, wedge or bound constant is widened, never tightened, when its case flakes: tightening it makes a false pass likelier, or brings back the race the case pins.
 - Temp paths are canonicalized, or compared through `pwd -P`, because macOS `/tmp` and `/var` are symlinks.
 - The startup buffer is a named `<cwd>/Untitled.md`. Reaching `[No Name]` needs a raw typed `:enew`, since `InputEvent::NewBuffer` names its buffer, and history depths and buffer counts are asserted relative to the startup buffer.
-- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN` or `SIGPIPE`, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
+- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit or a global `tracing` subscriber, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
 - Cases assert membership, counts and round trips such as `grid_for_win`, never literal window or grid handles or map order.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
@@ -116,6 +116,14 @@ Real Neovim.
 Real Neovim and a real loopback TCP socket.
 
 **Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`: each route its module doc lists, under the URL's prefix; `403` for a foreign, `localhost` or missing `Host`; `404` for a path without the prefix, with a dot segment in the request or through a symlink, or of a type the server does not serve; the policy header on every framed response; the pinned buffer alone when there is no root; server and URL reuse; and the empty URL for a non-markdown buffer. The pinned and a linked page share `render_html`'s head, policy included, and the served reload script's SHA-256 is the policy's one `script-src` source, computed by a test-local SHA-256 that known-answer vectors pin.
+
+#### `browser_preview_backoff.rs`
+
+Real Neovim and a real loopback TCP socket, in a binary of its own because it fills the process's descriptor table and installs a global `tracing` subscriber.
+
+**Covers** — the preview server's accept loop under a full descriptor table: at least one failed accept, no more than `ACCEPT_BACKOFF` allows over the interval, and the page served again once the table frees.
+
+**Gotchas** — macOS drops a connection whose accept finds the table full, so only Linux can show a spin.
 
 #### `browser_preview_idle.rs`
 
@@ -189,6 +197,12 @@ Headless; real SQLite files in tempdirs.
 - The busy-database rule is in [`mru.rs`](#mrurs), and each store's table with no `schema` row is in its own file.
 
 **Gotchas** — The not-a-database fixture writes a garbage `-shm` and no `-wal`. A garbage `-wal` makes SQLite delete both sidecars itself when the failing connection closes, which hides whether the heal deleted them; the `-shm` is checked by inode against a hard-linked witness.
+
+#### `descriptor_limit.rs`
+
+Real Neovim, in a binary of its own because it lowers the soft `RLIMIT_NOFILE` before its core starts, and `start` raises it once per process.
+
+**Covers** — `start` raising a soft limit as low as the one launchd gives a macOS app.
 
 #### `drawer_last_pane.rs`
 
@@ -383,6 +397,14 @@ Headless; real Unix-domain sockets, so `no-sandbox`.
 
 **Gotchas** — Bazel's test `TMPDIR` inside the macOS gate is too long for any absolute socket path, so a new case takes its dir from `fresh_state` or `dir_of_len`, never from `TMPDIR`.
 
+#### `open_channel_backoff.rs`
+
+Headless; real Unix-domain sockets, so `no-sandbox`. It owns its binary for the reasons [`browser_preview_backoff.rs`](#browser_preview_backoffrs) does.
+
+**Covers** — the open listener's accept loop under a full descriptor table, as `browser_preview_backoff.rs` covers the preview server's, and a request taken once the table frees.
+
+**Gotchas** — Only Linux can show a spin, as there. Its socket path is relative to a short temp dir, for the reason [`open_channel.rs`](#open_channelrs) gives.
+
 #### `palette_rank.rs`
 
 Headless.
@@ -504,6 +526,14 @@ Real Neovim.
 
 **Covers** — the `runtime_user/` override directory through a full start: a fresh state dir seeded with the `init_user.lua` template, a user file sourced last and never rewritten, a non-empty dir without the template left alone, and an erroring user file degrading to a warning. The headless seed contract is `state_unit.rs`'.
 
+#### `runtime_workers.rs`
+
+Real Neovim, in a binary of its own because it counts every thread of the process named `RUNTIME_THREAD_NAME`.
+
+**Covers** — a started core running two runtime workers, however many CPU cores the host has.
+
+**Gotchas** — The expected count is the file's own constant, never the private `RUNTIME_WORKER_THREADS`, so a change of the runtime's size fails it. Blocking-pool threads share the name, and a count above it right after `start` means a blocking task ran there.
+
 #### `save_open.rs`
 
 Real Neovim.
@@ -591,6 +621,14 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 Headless; explicit `tempfile` dirs.
 
 **Covers** — `state`'s directories: `state_dir` under `WOLF_STATE_DIR`, `swap_dir_for` per canonical cwd, the `spell_dir`, `backup_dir`, `runtime_user_dir` and `parsers_user_dir` resolvers, `seed_runtime_user_dir`'s one-time seed, and `NvimConfig::from_env` falling back to ephemeral swap, spell and backup dirs.
+
+#### `store_connection.rs`
+
+Real Neovim, in a binary of its own because it counts the process's descriptors on the hermetic state dir's `wolf.sqlite`, which every core of the process opens.
+
+**Covers** — a core's `MruStore`, `RecentDirs` and `CommandMru` on one connection, each still recording and reading back.
+
+**Gotchas** — It counts connections as descriptors on `wolf.sqlite`, of which SQLite holds one per connection; the `-wal` and `-shm` sidecars are not counted.
 
 #### `swap_recovery.rs`
 
