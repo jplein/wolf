@@ -168,7 +168,7 @@ The search panel's toggle smokes, one each for case, regex, an invalid regex suc
 
 #### `sidebar.rs`
 
-Sidebar and search smokes: the file tree, the project-search panel and its chord, the sidebar toggle, a typed `:cd` re-rooting the sidebar, an Open Recent row from a folder tab opening a fresh window on a folder with no project state, and the window title.
+Sidebar and search smokes: the file tree, the project-search panel and its chord, Escape stopping a search a fake `rg` keeps streaming, read from the fake's log, the sidebar toggle, a typed `:cd` re-rooting the sidebar, an Open Recent row from a folder tab opening a fresh window on a folder with no project state, and the window title.
 
 #### `sidebar_toggles.rs`
 

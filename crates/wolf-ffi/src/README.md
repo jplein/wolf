@@ -10,7 +10,7 @@ Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It h
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — instead of an error, so the Swift side needs no error channel.
 - Colors reach Swift already resolved in Rust against the snapshot's `HighlightTable`. Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
-- A session handle (`FfiFileSearch`, `FfiSearch`, `FfiCommandPalette`, `FfiBufferPicker`) is main-thread-only and uses a `RefCell` for interior mutability behind the bridge's `&self`. Dropping an `FfiSearch` cancels its ripgrep subprocess.
+- A session handle (`FfiFileSearch`, `FfiSearch`, `FfiCommandPalette`, `FfiBufferPicker`) is main-thread-only. A handle that mutates behind the bridge's `&self`, as `FfiFileSearch`'s tree cache and `FfiCommandPalette`'s window list do, holds a `RefCell`; `FfiSearch` needs none, since its session memoizes the projection. Dropping an `FfiSearch` cancels its ripgrep subprocess.
 
 ## The bridge surface
 
@@ -205,11 +205,12 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `start_search(&self, query: String, use_regex: bool, case_sensitive: bool, all_files: bool) -> FfiSearch` — A ripgrep-backed session fed by the search wake. The three booleans are the panel's toggle buttons. An unset `WOLF_RG_BIN` degrades to no results rather than an error.
 - `ignorecase(&self) -> bool` — Read once to seed the panel's case-sensitivity toggle as its inverse. Blocks briefly.
 - `FfiSearch::version(&self) -> u64` — Same zero-means-absent convention as `FfiFileSearch::version`.
-- `FfiSearch::files(&self, budget: u32) -> Vec<FfiSearchFile>` — `budget` is a character count for the context window around each match. Memoized on `(version, budget)`, for the same reload-storm reason as the tree index cache.
-- `FfiSearchFile::label/rel_path/abs_path/matches` — `label` is `"<basename> - <parent dir>"`, bare basename at the root. `rel_path` is the sort key.
-- `FfiSearchMatch::line_number/column` — `line_number` is 1-based. `column` is a byte offset into the original line, not into `display_text`, because it feeds `open_at`.
-- `FfiSearchMatch::display_text/truncated_left/truncated_right` — The windowed line plus whether context was dropped on each side, which is what the front-end's ellipses mean.
-- `FfiSearchMatch::range_starts/range_ends` — The bold ranges as parallel byte-offset vectors, avoiding a third opaque type. Swift maps them to UTF-16 spans.
+- `FfiSearch::projection(&self, budget: u32) -> FfiSearchProjection` — Core's [`SearchSession::projection`](../../wolf-core/src/README.md#searchrs) at `budget` characters, flattened; empty when no session backs the handle.
+- `FfiSearchProjection` — Flat columns, so a version crosses in a fixed number of calls whatever its row count, where an opaque object per row costs bridge calls per row. Rows run in display order, a file row and then its line rows.
+- `FfiSearchProjection::text/text_ends` — Every string the rows draw packed into one: each file's label, then its absolute path, then the display text of each of its line rows. `text_ends` holds each string's end byte offset.
+- `FfiSearchProjection::file_line_counts` — The line rows under each file row. `line_numbers`, `line_columns`, `truncated_left`, `truncated_right` and `range_counts` hold one entry per line row. `line_numbers` are 1-based, and `line_columns` are byte offsets into the file's line, not the display text, because they feed `open_at`.
+- `FfiSearchProjection::range_starts/range_ends` — The bold ranges flattened in row order, `range_counts` of them per line row, as byte offsets into that row's display text.
+- `FfiSearchProjection::notice` — Core's notice that the rows do not hold every match, `""` when they do.
 
 ### Buffer picker
 

@@ -70,7 +70,9 @@ Nothing polls. No timer is periodic and no timer drives a read: neither a redraw
 
 The frame-time instrument holds to the same property with its flag set, which is what shapes its cadence ([Frame-time instrumentation](wolf-gnome/frame-time-instrumentation.md)), and so does the [readiness probe](#the-readiness-file), which is checked on events the window already receives. The geometry log is the exception: with `WOLF_GEOMETRY_LOG` set, its tick runs every frame, which is why it is a diagnostic that is off by default ([`window.rs`](../crates/wolf-gnome/src/README.md#windowrs)).
 
-Three one-shot timers exist and none is a poll. Each is armed by an arriving event, fires once, and disarms: the deferred restart, which exists because the overlay must be presented before a synchronous respawn blocks the main loop; the sidebar's trailing refresh, which collapses a burst of traversal batches into one rebuild; and the preview's trailing render, armed by an arriving edit ([The preview render's budget](#the-preview-renders-budget)). None re-arms itself, so no timer exists while the application is idle.
+The one-shot timers are not polls. Each is armed by an arriving event, fires once, and disarms: the deferred restart, which exists because the overlay must be presented before a synchronous respawn blocks the main loop; the sidebar's trailing refreshes, the file tree's and the search panel's, each collapsing a burst of batches into one rebuild; and the preview's trailing render, armed by an arriving edit ([The preview render's budget](#the-preview-renders-budget)). None re-arms itself, so no timer exists while the application is idle.
+
+The search panel's trailing refresh is also what lets the main loop paint and deliver Escape while `rg` streams: a drain that rebuilt the rows on every wake would never yield while `rg` outran it.
 
 The preview's is the one to read carefully, because a burst can leave several of them alive at once — bounded by `ceil(PREVIEW_TRAILING_DELAY / inter-key interval)`, and zero while the user is idle. Each fires once and performs nothing unless it carries the live generation, since an armed GLib source cannot be withdrawn without a warning. A reader who finds five queued has found the design rather than a leak.
 
@@ -82,7 +84,7 @@ A `StyleManager` `dark` notification is neither a timer nor a poll either. It is
 
 The picker and the file tree each run a long-lived `FileSearch` on the same pattern, and the sidebar's search panel runs a transient `SearchSession` that is replaced on every run. Their drain tasks hold only a `Weak` reference, so dropping a handle ends the task instead of leaking a cycle, and closing any of them drops its search to cancel the work.
 
-Dropping a `SearchSession` kills its `rg` child, which is the whole of what makes a new run, an empty-query Enter, closing the tab whose core runs it or closing the window safe mid-search. It is also why the live session is taken and dropped in a statement of its own before the next one starts, rather than being overwritten in place.
+Dropping a `SearchSession` kills its `rg` child, which is the whole of what makes a new run, an empty-query Enter, closing the tab whose core runs it or closing the window safe mid-search. It is also why the live session is taken and dropped in a statement of its own before the next one starts, rather than being overwritten in place. Escape stops a running search through `SearchSession::cancel` instead, which kills `rg` and keeps the session, so the matches it found stay drawn and the status line says it was stopped.
 
 ## The preview render's budget
 

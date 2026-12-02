@@ -520,9 +520,23 @@ Purpose: Installs the process-global file-search wake callback so wolf-core's tr
 
 - The wake requests a coalesced `scheduleRefresh()` rather than `refresh()`, so a large traversal's burst of batch wakes collapses to one re-rank per frame. A wake after the picker has closed is a no-op.
 
+#### `SearchRows.swift`
+
+Purpose: Decodes one version of core's search projection, the columns of [`FfiSearchProjection`](../../../wolf-ffi/src/README.md#content-search), into `SearchView`'s rows and its notice.
+
+**Public API**
+
+- `SearchProjectionColumns` — the projection's columns under camel-case names. `FfiSearchProjectionRef` conforms; a test wraps it to count reads.
+- `SearchRows.build(from:)` — reads each column exactly once, so a version costs a fixed number of bridge calls however many rows it has.
+
+**Decisions**
+
+- The conformance copies each vector through `as_ptr()` and `len()` inside `withExtendedLifetime`. Iterating a `RustVec` makes a bridge call per element, and without the lifetime extension Swift may release the vector before `Array` has copied it.
+- Columns whose lengths or offsets disagree yield no rows and the notice, because decoding them would trap on an index and abort the app.
+
 #### `SearchView.swift`
 
-Purpose: The sidebar content-search panel — a query field and three toggles above an `NSOutlineView` of ripgrep-backed results, grouped as matched files with their matching lines beneath. Line windowing, the byte-to-UTF-16 span mapping, and the char budget live in wolf-core's `search_tree` and the `WolfKeyMap` seams, not here.
+Purpose: The sidebar content-search panel — a query field and three toggles above an `NSOutlineView` of ripgrep-backed results, grouped as matched files with their matching lines beneath. The rows are core's capped projection, decoded by [`SearchRows`](#searchrowsswift), and a label under the toggles shows core's notice when they do not hold every match. Line windowing, the byte-to-UTF-16 span mapping, and the char budget live in wolf-core's `search_tree` and the `WolfKeyMap` seams, not here.
 
 **Public API**
 
@@ -534,6 +548,7 @@ Purpose: The sidebar content-search panel — a query field and three toggles ab
 
 - Searching is wired to the field's action (Return), and `controlTextDidChange` and the toggles deliberately run nothing, because each run spawns an rg subprocess. Assigning `search` replaces the session, which cancels the previous subprocess.
 - Activating a line row opens through [`PaneContainerView.openPickedFile`](#panecontainerviewfileopenswift) at the match's line and column. A preview has no cursor, so they reach nvim only when the file is edited.
+- The notice label shares a vertical `NSStackView` with the toggles, because a hidden arranged view is detached with its spacing, so an empty notice leaves no gap.
 
 #### `SearchWakeBridge.swift`
 

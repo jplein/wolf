@@ -136,13 +136,14 @@ Both search sessions resolve their root from the tracked live working directory 
 
 ## The content-search ceiling
 
-Core holds every content-search match, and both front-ends re-project all of them on each streamed batch, so core bounds the work:
+Core holds every content-search match and projects them into the rows both front-ends draw, so core bounds the work:
 
 - **The match cap.** Core kills `rg` at the first matching line past `SEARCH_MAX_MATCHES` and sets `SearchState::truncated`. That stop records no error, and a search of exactly the cap is not truncated. Core counts, rather than passing rg `--max-count`, because that flag caps each file and not the search. Which matches survive follows rg's emission order, which is not sorted across files.
 - **The file-size limit.** rg gets `--max-filesize SEARCH_MAX_FILESIZE`, since the picker's walk has none to share. An `rg --json` event carries the whole matched line, so the limit bounds the longest line core reads, and it keeps a large generated file from filling the cap ahead of the files a person wrote. A skipped file does not set `truncated`, as depth pruning does not set `FileSearchState::truncated`.
 - **The line window.** Each `SearchMatch` stores at most `SEARCH_LINE_CONTEXT` characters each side of its first match, which is itself cut to that many. The size comes from the sidebar: the widest macOS budget, at `EditorSplitViewController.maxThickness`, measured 102 characters, and GNOME's paned sets no maximum. For any budget below `SEARCH_LINE_CONTEXT`, `context_window` gives the same over the stored window as over the whole line, unless the first match is longer than that.
 - **The range clamp.** `match_from_event` clamps every rg range to the stripped line and drops the empty ones: rg's range on a CRLF line can end past the stripped text, as `world.*` takes the `\r`, and a pattern like `^` reports an empty range. This runs before `line_window`, whose own clamp to its window does not replace it: a range with no text in the line, as a leading `^` or a CRLF line's `\r` gives, would otherwise place the window. A match left with no range is stored as the line's head.
 - **The projection clamp.** `context_window` clamps ranges to its line too: its panic, inside a bridged call, aborts the macOS app.
+- **The projection.** `SearchSession::projection` carries at most `SEARCH_MAX_ROWS` line rows, so what a version costs a front-end does not grow with the matches. The session, not the bridge, memoizes it on version and budget: macOS reads once per version, so a bridge memo never hits, while GNOME reads it for its rows, its status line and each collapse toggle.
 
 ## The file-search rescan: a watcher and nvim events, walk-then-swap
 

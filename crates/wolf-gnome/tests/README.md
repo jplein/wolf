@@ -301,7 +301,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- The pure seams behind the sidebar's search panel, with no display, Neovim or ripgrep: `search_panel`'s show guard, initial toggles and the options they give; its rows' projection order, exact location, collapse, line cap, windowing and bold shift past an ellipsis; `char_budget`; the selection kept by identity across a rebuild; the Enter rule, with toggles changed under an unchanged query; row activation; the liveness-first open route; and the status line's arms, the stale-toggles one and rg's error exit among them. Also `sidebar::panel_visibility`.
+- The pure seams behind the sidebar's search panel, with no display, Neovim or ripgrep: `search_panel`'s show guard, initial toggles and the options they give; its rows over core's projected files: order, exact location, collapse, line cap, windowing and bold shift past an ellipsis; `char_budget`; the selection kept by identity across a rebuild; the Enter rule, with toggles changed under an unchanged query; row activation; the liveness-first open route; and the status line's arms, the stale-toggles one, rg's error exit, a search Escape stopped and core's truncation notice among them. Also `sidebar::panel_visibility`.
 
 **Gotchas**
 

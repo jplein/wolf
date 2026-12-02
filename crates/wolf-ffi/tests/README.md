@@ -397,7 +397,7 @@ Also `preview_buffer(win, bufnr)` — markdown binds and returns the source bufn
 
 #### `search.rs`
 
-**Covers** — the content-search bridge: `start_search(query, use_regex, case_sensitive, all_files) -> FfiSearch`, the `files(budget)` file and match rows with their truncation flags and highlight ranges, `ignorecase()`, and `open_at(path, line, col)`. Real nvim plus a real `rg` child; target `//crates/wolf-ffi:search`, which additionally stages `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`, and skips loudly when either binary is missing.
+**Covers** — the content-search bridge: `start_search(query, use_regex, case_sensitive, all_files) -> FfiSearch`, the `projection(budget)` columns decoded into file and line rows with their truncation flags, highlight ranges and empty notice, `ignorecase()`, and `open_at(path, line, col)`. Real nvim plus a real `rg` child; target `//crates/wolf-ffi:search`, which additionally stages `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`, and skips loudly when either binary is missing.
 
 **Gotchas** — The seeded `notes.txt` is there to prove the non-`all_files` filter drops it.
 

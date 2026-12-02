@@ -31,7 +31,7 @@ Offscreen differs from a shown window where the tests have met it:
 
 The target stages Neovim, `//bazel/nvim:nvim_tree` and `//runtime/nvim:init.lua` wired as `WOLF_TEST_NVIM_DIR` and `WOLF_TEST_INIT_LUA`, the vendored Lighthouse, `//bazel/lighthouse:lighthouse_tree` as `WOLF_TEST_LIGHTHOUSE_DIR`, and the three font trees the app bundles: `//bazel/ia-writer-mono:ia_writer_mono_tree`, `//bazel/jetbrains-mono:jetbrains_mono_tree` and `//bazel/nerd-fonts-symbols:nerd_fonts_symbols_tree` as `WOLF_TEST_IA_WRITER_MONO_DIR`, `WOLF_TEST_JETBRAINS_MONO_DIR` and `WOLF_TEST_NERD_FONTS_SYMBOLS_DIR`. It carries `tags = ["no-sandbox"]`, because a test that starts a core spawns a child Neovim, which the macOS build sandbox does not allow. [`LiveCore.swift`](#livecoreswift) fences the state and config directories, and registers the fonts, before any core or config read.
 
-The target also stages the `wolf` command, `//crates/wolf-core:wolf`, as `WOLF_TEST_WOLF_BIN`, which [`OpenRequestFlowTests.swift`](#openrequestflowtestsswift) runs.
+The target also stages the `wolf` command, `//crates/wolf-core:wolf`, as `WOLF_TEST_WOLF_BIN`, which [`OpenRequestFlowTests.swift`](#openrequestflowtestsswift) runs, and ripgrep, `//bazel/rg:rg_tree`, as `WOLF_TEST_RG_DIR`, which `LiveCore` exports as `WOLF_RG_BIN` so a content search runs the pinned `rg`.
 
 Captures are taken in Aqua at the host's backing scale, and the accent resolves through the window's appearance, so a test compares against `controlAccentColor` resolved at run time, never a literal. Only the worker's path, at backing scale 1 with a blue accent, gates; a desktop Mac with Retina, dark mode or another accent is untested.
 
@@ -479,3 +479,13 @@ Purpose: Checks the symbols cascade [`CellMetrics`](../../Sources/WolfMacOS/READ
 
 - A message starting `premise:` means the comparison cannot tell the outcomes apart or the staging is wrong, never that the cascade is.
 - The gray bitmaps draw at scale 2 whatever the host, so a 14 pt icon covers enough pixels to compare.
+
+#### `SearchRowsTests.swift`
+
+Purpose: Checks that one version of a live content search decodes through [`SearchRows`](../../Sources/WolfMacOS/README.md#searchrowsswift) in a fixed number of bridge calls, over a real core and the pinned `rg` and five fixture files holding more matches than `SEARCH_MAX_ROWS`.
+
+**Covers**
+
+- `SearchRows.build` reading each projection column exactly once, counted by a `CountingColumns` decorator that forwards to the real projection.
+- The decoded rows capped below the match count, spanning more than one file, and carrying core's notice that names every match.
+- Each row decoded in step: a file row's absolute path ending in its label, each line row's path, display text and first bold range matching its line.

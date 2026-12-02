@@ -378,7 +378,7 @@ Purpose: the pure predicate behind the test-only readiness file (`launch_readine
 
 #### `refresh_coalescer.rs`
 
-Purpose: the pure state machine (`RefreshCoalescer`) behind the sidebar's trailing refresh: a burst of traversal batches collapses into one rebuild per `REFRESH_INTERVAL`. `request` answers `Some(generation)` when the caller must arm a one-shot timeout.
+Purpose: the pure state machine (`RefreshCoalescer`) behind the sidebar's trailing refresh: a burst of file-tree traversal or content-search batches collapses into one rebuild per `REFRESH_INTERVAL`. `request` answers `Some(generation)` when the caller must arm a one-shot timeout.
 
 **Decisions**
 
@@ -424,9 +424,12 @@ Purpose: a Neovim window's `win_viewport` projected onto a pane-local thumb (`sc
 
 #### `search_panel.rs`
 
-Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles over streaming ripgrep matches grouped by file.
+Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles over streaming ripgrep matches grouped by file. Escape stops a running search and hands focus to the editor.
 
 **Decisions**
+
+- The rows and the status line come from core's [`SearchSession::projection`](../../wolf-core/src/README.md#searchrs), so the panel neither projects nor caps the matches itself.
+- The wake drain only arms [`refresh_coalescer.rs`](#refresh_coalescerrs)'s trailing refresh. A drain that rebuilds on every wake never yields while `rg` outruns it, so the window cannot paint and Escape is never delivered.
 
 - Regex on and `All` off (Markdown-only) match the counterpart; case starts off, since `ignorecase()` blocks.
 - The list's `navigation-sidebar` class keeps the selection tint neutral, for OCR of the preselected row.
