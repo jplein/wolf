@@ -4,7 +4,7 @@ The crate root, `lib.rs`, and the bindings generator, `bin/gen_bindings.rs`; the
 
 Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It holds the durable constraints behind `lib.rs` — the registered C function pointer that carries the wake, the per-core wake tokens, the wake channels, the append-only discriminant rule, and the generated-bindings workflow — and none of that is repeated here, nor is a rule `lib.rs` states at its item.
 
-**Shapes that repeat across the whole surface.** Knowing these makes the entries below read as signatures rather than as a list of exceptions.
+**Shapes that repeat across the whole surface.**
 
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read back through accessor methods. swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. `FfiColor`, `FfiKeyEvent`, `FfiMouseEvent`, and `FfiScrollEvent` are the only transparent structs; they are re-exported at the crate root so rlib consumers can name them.
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — instead of an error, so the Swift side needs no error channel.
@@ -105,7 +105,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `open_terminal(&self, win: i64, target: u8, command: String) -> u64` — `target` per `mod terminal_target`, and a `win` of 0 is Neovim's current window. `""` runs the user's shell and anything else runs as `/bin/sh -c <command>`, so the session's `shell` reads `sh`. The command is one string because only tests pass one and swift-bridge is not known to accept a `Vec<String>` parameter. Blocks briefly; 0 on failure, for an unknown `target` or after shutdown.
 - `bind_terminal(&self, id: u64, win: i64, target: u8) -> bool` — Shows a running session as `open_terminal` places a new one; false for an unknown id or `target`.
 - `queue_bind_terminal(&self, id: u64, win: i64, target: u8) -> bool` — `bind_terminal` through the input queue, behind everything queued before it, for the rebind after a restart. Never blocks; false for an id with no running session, an unknown `target` or a gone core.
-- `toggle_terminal(&self)` — Opens, focuses or hides the drawer, by the cases [the spec](../../../specs/terminal-panes.md#the-drawer) gives, starting its session when none is live.
+- `toggle_terminal(&self)`, `try_toggle_terminal(&self) -> bool` — The drawer's toggle, by [the spec](../../../specs/terminal-panes.md#the-drawer)'s cases. `try_toggle_terminal` answers whether it was queued: false when no session could start or the core is gone.
 - `terminal_cwd(&self, id: u64) -> String` — The directory to persist as a terminal leaf's path; `""` when unknown.
 - `terminal_frame(&self, id: u64) -> FfiTerminalFrame` — The empty frame, version 0 and `0x0`, for an unknown id or after shutdown.
 - `terminal_key(&self, id: u64, ev: FfiKeyEvent)` — Goes through core's `<C-w>` router, so a chord may act on Neovim's windows instead of reaching the program.

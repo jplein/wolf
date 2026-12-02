@@ -29,7 +29,7 @@ The Close Pane smoke, as its module doc describes: Ctrl+Shift+W on a modified la
 
 #### `close_tab.rs`
 
-The Close Tab smokes, whose scenarios the module doc gives. The no-answer smoke makes its Neovim's `_G.wolf_close_tab` answer no boolean, so the ask gets `NoAnswer`, and has that Neovim name its swap file, which must outlast the app's exit, since an unchecked close kills Neovim rather than sending `qa!`.
+The Close Tab smokes, whose scenarios the module doc gives. The no-answer smoke makes its Neovim's `_G.wolf_close_tab` answer no boolean, so the ask gets `NoAnswer`, and has that Neovim name its swap file, which must outlast the app's exit, since an unchecked close kills Neovim rather than sending `qa!`. The drain smoke tells the queuing tab's close from the new tab's by the queuing tab's Neovim pid, since either close leaves two Neovims.
 
 The close button's x is `CT_CLOSE_BUTTON_INSET_PX` left of the output's right edge, and a background tab shows its button only while hovered. Exit 184 or 185 can mean the click missed the close button, and then the inset is what to fix, not the code.
 
@@ -51,7 +51,7 @@ The drawer divider's smokes, whose scenarios the module doc gives, dragging thro
 
 #### `editor.rs`
 
-Editor smokes: typed text, the file and buffer pickers, the empty state, a new untitled buffer, the command palette, navigation history, completion, messages and the confirm prompt, the clipboard, and saving. The multi-line message smoke also reads the toast's box from the capture's pixels: as wide as its widest line's cells, a wide character paying two, plus the padding on both sides, and no wider.
+Editor smokes: typed text, the file and buffer pickers, the empty state, a new untitled buffer, the command palette, Enter typed inside the overlays' search delay, navigation history, completion, messages and the confirm prompt, the clipboard, and saving, Save As's pinned buffer included. The search-delay smoke never empties an entry, since GTK emits `search-changed` at once for an empty one. The multi-line message smoke also reads the toast's box from the capture's pixels: as wide as its widest line's cells, a wide character paying two, plus the padding on both sides, and no wider.
 
 #### `extras.rs`
 
@@ -63,7 +63,7 @@ Each smoke's legs require their evidence through `Evidence::require`, which also
 
 The `wolf` command's smokes, as the module doc describes. They fail when the `wolf` beside the app binary is absent ([Building and testing](../../../../build.md#building-and-testing)). `wolf D` from the empty state fills the empty current tab, and `wolf FILE` lands by each [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule, one tab per rule.
 
-A terminal pane's shell sees its tab's `WOLF_TAB_ID`, distinct per tab, and its `wolf` lands in that tab through the whole-tab split; a stale ID goes to the file's project. With no app running, `wolf FILE` launches the app beside it, which restores both planted windows, adds none for the command's directory, and places the file after the restore.
+A terminal pane's shell sees its tab's `WOLF_TAB_ID`, distinct per tab, and its `wolf` lands in that tab through the whole-tab split; a stale ID goes to the file's project. With no app running, `wolf FILE` launches the app beside it, which restores both planted windows, adds none for the command's directory, and places the file after the restore. A restored open drawer whose shell cannot start holds back neither readiness nor a later `wolf FILE`. That smoke exports `SHELL` naming no file on a line of its own before a bare `"$WOLF_BIN" &`, since `every_launch_waits_for_readiness_before_its_first_input` recognises a launch only in that form.
 
 `wolf --wait` serves `git commit` typed into a tab's terminal, committing the typed message on `:wq`, and one from outside Wolf, which `:cq` aborts with no commit. `:wq` on a tab's last pane, which closes that tab alone, still exits the waiting `wolf` `0`.
 

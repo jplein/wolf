@@ -232,7 +232,7 @@ The toolkit-neutral input vocabulary and its translation into Neovim keystroke n
 **Decisions**
 
 - `is_typing` decides what survives a restart ([`api.rs`](#apirs)), and `is_fast_input` what the [pump](#pumprs) may send past a waiting call.
-- `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, never through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
+- `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, and `SaveBufferAs` through `wolf_buf_path_cmd`, which calls it with the pinned buffer current. None goes through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
 - Every request an event makes logs Neovim's error answer and echoes the Ex error in it, since Neovim shows none a request raised ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 
 **Gotchas**
@@ -516,7 +516,7 @@ Purpose: the terminal sessions core owns, each a pty, a shell, a `wolf_vt::Termi
 - `open_terminal` and `bind_terminal` block through `block_on_rpc` and return once the binding is in `win_buffers`. The other session methods never wait on Neovim.
 - `terminfo_dir_from_env()` reads `WOLF_TERMINFO_DIR` for `CoreConfig.terminfo_dir`, which reaches a shell verbatim as `TERMINFO` and must be absolute ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
 - `live_terminals` lists running sessions only, while an exited session's frame stays readable until its pane closes ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
-- The drawer, restart and restore methods, `toggle_terminal`, `drawer_terminal`, `queue_bind_terminal` and `terminal_cwd`, are specified in [Terminal panes](../../../specs/terminal-panes.md#the-drawer).
+- The drawer, restart and restore methods, `toggle_terminal`, `drawer_terminal`, `queue_bind_terminal` and `terminal_cwd`, are specified in [Terminal panes](../../../specs/terminal-panes.md#the-drawer). `toggle_terminal` answers `false` when no drawer session could start, so no `drawer_open` follows.
 - `set_tab_id` reaches only the sessions started after it ([§3](../../../specs/cli-and-file-open.md#3-tab-ids)).
 - `TERMINAL_REPLY_QUEUE_MAX` bounds the bytes of query replies a session holds for its pty ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
 - `terminal_cwd` checks no path on the calling thread, so a front-end may call it on its UI thread; the directory it returns may have gone since the reader checked it.

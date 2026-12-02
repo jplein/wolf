@@ -42,6 +42,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 - `CloseTabSeam.decision`, table-driven over a modified, an unmodified, an unanswered and a waiting live tab, a dead and a stalled Neovim, and a confirmed close: each row's `Decision` and how many times the `ask` closure runs, which is never for a confirmed close or a Neovim that is not `.alive`.
 - `CloseTabAnswer`'s raw values against `mod close_tab_answer`, `.waiting` included, and the first value past them decoding to `nil`.
+- `CloseTabSeam.Confirmation`: a decision inside `confirming(_:)` closes without asking, and once a confirmed close returns without closing, the tab's next close asks its Neovim once.
 
 #### `CmdlineSeamTests.swift`
 

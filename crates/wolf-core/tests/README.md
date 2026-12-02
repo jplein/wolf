@@ -474,7 +474,7 @@ Real Neovim.
 **Covers**
 
 - Every Ex command core or `init.lua` runs on a path reaching exactly the named path and running nothing, for names holding a backtick pair, a newline, a relative leading `+`, `$`, a space, `%`, `#`, `|` and `!`.
-- The callers: core's `Open`, `OpenAt`, `SaveAs` and `Chdir`; `wolf_create_tabpage`; `wolf_rebuild_layout`; the stale-bufnr `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`; and `wolf_open_split_left`.
+- The callers: core's `Open`, `OpenAt`, `SaveAs`, `SaveBufferAs` and `Chdir`; `wolf_create_tabpage`; `wolf_rebuild_layout`; the stale-bufnr `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`; and `wolf_open_split_left`.
 - A failed `Chdir` showing its `E344` as a toast, and `create_tabpage` into a missing directory keeping the tab.
 
 **Gotchas** — The backtick, newline and leading-`+` names are payloads: a form that builds Ex text from one of them runs `./x.md`, an executable in the core's working directory that creates a marker file, and the other names misread as another path. The backtick case comes first, so a form whose escape misses backticks fails the marker check.
@@ -590,6 +590,7 @@ Real Neovim.
 
 - Opening an existing Markdown file, with a heading-versus-body `hl_id` check, `InputEvent::Save`, and `InputEvent::SaveAs` creating a new path.
 - Both arms of `SaveAs`'s `force` against an existing file: without it the file and the buffer's name are left alone, and with it both are replaced.
+- `SaveBufferAs` writing the buffer it names, not the current one: an unnamed buffer saved to a new path while a named buffer is current takes the new name and file, and the current buffer stays current with its file untouched.
 - A failed `Save` showing Neovim's error in the toast: `E505` for a file made read-only after it opened, and `E212` into an unwritable directory, where no file appears.
 
 #### `search.rs`

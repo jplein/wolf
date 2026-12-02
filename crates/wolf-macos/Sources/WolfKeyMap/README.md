@@ -53,12 +53,13 @@ Purpose: Pure line-height and baseline math for the grid cell, split out of `Cel
 
 #### `CloseTabSeam.swift`
 
-Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, the decision [`WolfWindowController`](../WolfMacOS/README.md#wolfwindowcontrollerswift)'s `windowShouldClose(_:)` makes for a one-tab window, and its `closeTabChecked()` once [`CloseScopeSeam`](#windowcloseseamswift) decides `.tab` in a group of several. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
+Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, as [`WolfWindowController`](../WolfMacOS/README.md#wolfwindowcontrollerswift)'s `windowShouldClose(_:)` and `closeTabChecked()` decide it. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
 
 **Public API**
 
 - `CloseTabAnswer` — its raw values are `wolf-ffi`'s `mod close_tab_answer` discriminants, kept by hand since Swift cannot import that module; an unknown one decodes to `nil`.
 - `decision(confirmed:liveness:ask:)` — `.close` at once for a confirmed close, and `.closeUnchecked` for a Neovim that is not `.alive`. Otherwise `ask` runs once, and only `.noAnswer` closes, unchecked.
+- `Confirmation` — `isConfirmed` holds only while `confirming(_:)` runs its close, whether or not the window closes, so a close AppKit declines leaves the tab's next close asking.
 
 **Decisions**
 

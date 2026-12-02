@@ -154,6 +154,10 @@ Runs Ex command `cmd` on the file or directory `path` through `nvim_cmd`, with `
 - A relative path is given a `./` prefix, because `nvim_cmd` still parses a leading `+` as `+cmd` and `++` as `++opt`, and `:tcd` reads `-` and `~` as the previous and the home directory.
 - It never raises, so a caller carries on past a failure: `wolf_rebuild_layout` keeps a leaf whose `:edit` fails in its inherited buffer and still returns its handle.
 
+#### `wolf_buf_path_cmd(buf, cmd, path, bang)`
+
+Runs `wolf_path_cmd(cmd, path, bang)` with buffer `buf` current, through `nvim_buf_call`, which leaves the current window and buffer as they were, and returns its result. `0` is the current buffer. An invalid `buf` echoes E86 and returns false. Core's `SaveBufferAs` calls it, so a Save As writes the buffer pinned when its dialog opened.
+
 #### `wolf_create_tabpage(cwd)`
 
 Runs `tabnew`, which starts the new tab in the directory of the tab current at the time, then roots it at `cwd` with `:tcd` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods) when `cwd` is non-empty, and returns the tabpage's stable handle. An empty or nil `cwd`, or one `:tcd` cannot enter, keeps the directory `tabnew` gave. A failed `:tcd` shows its error as a toast, and the handle is still returned.

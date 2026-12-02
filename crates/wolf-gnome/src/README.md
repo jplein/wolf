@@ -341,7 +341,11 @@ Purpose: the glue gathering one tab's contribution to the saved state, one insta
 
 #### `picker.rs`
 
-Purpose: the file-picker overlay, a search entry over ranked results, opened from `win.go-to-file` ([`actions.rs`](#actionsrs)). Activation tries `opener`, then sends `InputEvent::Open`, which records the file in the MRU. Its `pub(crate)` `next_selection`, `restored_index` and `activation_index` are every overlay's, and `next_selection` also [`search_panel.rs`](#search_panelrs)'s.
+Purpose: the file-picker overlay, a search entry over ranked results, opened from `win.go-to-file` ([`actions.rs`](#actionsrs)). Activation tries `opener`, then sends `InputEvent::Open`, which records the file in the MRU. Its `pub(crate)` `next_selection`, `restored_index`, `activation_index` and `query_changed` are every overlay's, and `next_selection` also [`search_panel.rs`](#search_panelrs)'s.
+
+**Decisions**
+
+- Each overlay's Enter re-ranks first when `query_changed` says the entry's text differs from the last ranking's, since GTK delays `search-changed`, and an Enter inside that delay would activate the previous query's top row.
 
 **Gotchas**
 
@@ -416,6 +420,10 @@ Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo 
 
 Purpose: the pure rulebook for Save and Save As: whether a press writes or opens a dialog (`save_press`, `save_as_press`), what the dialog proposes (`save_dialog_proposal`), and what a chosen path becomes (`save_as_target`). `SaveTarget`'s fields must come from one snapshot pass, and [`shell.rs`](#shellrs) carries the answers out.
 
+**Decisions**
+
+- `save_as_target` forces `saveas!` only over a file that existed when the dialog answered, which GTK's chooser has confirmed overwriting. A path that did not exist writes with a plain `saveas`, so a file created in the meantime fails `E13` rather than being clobbered unconfirmed.
+
 #### `scrollbar.rs`
 
 Purpose: a Neovim window's `win_viewport` projected onto a pane-local thumb (`scrollbar_thumb`) and its colour (`scrollbar_thumb_color`, by [`statusbar_layout.rs`](#statusbar_layoutrs)'s `blend`). `terminal_viewport` gives a terminal pane's thumb the same path, and [`pane_view.rs`](#pane_viewrs) only fills the rectangle, drawing no track.
@@ -450,7 +458,7 @@ Purpose: the glue for the action namespace: `gio` actions, the primary menu, the
 - One settle point, over [`workspace.rs`](#workspacers)'s `reroot_decision`, moves the sidebar's root for a typed `:cd`, a switch and a filled tab alike.
 - The search chord and a [toggle click](#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
 - A tab moved into a window it is alone in gives the search panel its recorded fields, as a launch does, from an idle, since libadwaita selects it only after `page-attached`.
-- Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)).
+- Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)). A drained `close_tab` closes the tab that queued it ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)).
 - The empty state's `background` class makes it opaque and colours it until [`EmptyStateStyle`](#titlebar_backgroundrs) applies `Normal`.
 
 #### `sidebar.rs`

@@ -293,12 +293,13 @@ A split, a close and the shell exiting each unzoom, and so does Toggle Terminal,
 
 #### `ExtrasRestoreTests.swift`
 
-**Covers** — the launch restore of a tab's extras, submitted through `WindowStateCodec`, flushed, loaded and rebuilt through `requestLayoutRebuild(_:tab:focused:drawer:)` over a live core and `/bin/sh`: a focused pane restores focused, and a focused drawer too; a saved cursor beyond a shortened file is clamped to its last line; an open drawer restores open at its saved share; and a zoomed drawer, or a zoomed pane beside an open drawer, restores zoomed.
+**Covers** — the launch restore of a tab's extras, submitted through `WindowStateCodec`, flushed, loaded and rebuilt through `requestLayoutRebuild(_:tab:focused:drawer:)` over a live core and `/bin/sh`: a focused pane restores focused, and a focused drawer too; a saved cursor beyond a shortened file is clamped to its last line; an open drawer restores open at its saved share; a zoomed drawer, or a zoomed pane beside an open drawer, restores zoomed; and a drawer saved open whose shell cannot start, with `SHELL` naming no file, leaves no later file open queued behind its bind.
 
 **Gotchas**
 
 - A focus or a zoom is sampled at every wake of a settle: Neovim reporting another pane a round trip after the rebuild would move the active pane, or unzoom it, after a first check had passed.
 - The share is read as the drawer pane's top against the container's midline, since the drawer's own rect is private.
+- The cannot-start case sets `SHELL` after `LiveCore` prepared the environment, which would overwrite it, and puts `/bin/sh` back after its core's shutdown, so no core runs during either `setenv`.
 - It writes `LiveCore`'s `WOLF_STATE_DIR`, as [`SessionRestoreTests.swift`](#sessionrestoretestsswift) does. The tab-switch and window-close captures, a preview's saved scroll and the sidebar's change writes are manual-smoke, since AppKit routes no event offscreen and no page loads.
 
 #### `OpenFolderRestoreTests.swift`

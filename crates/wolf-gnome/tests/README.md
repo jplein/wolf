@@ -307,6 +307,12 @@ A measured gap, something the code does that no test observes, is recorded in [W
 - Requires `WOLF_NVIM_BIN`; `common::require_nvim_bin` panics rather than skipping. No display needed.
 - Leaving insert mode emits several follow-up flushes, so the test drains and sleeps a settle window before reading the snapshot. A new case that reads a snapshot needs the same treatment.
 
+#### `save_as_target.rs`
+
+**Covers**
+
+- `save_ui::save_as_target`'s force rule, pure: an accepted path asks for `saveas!` only when the file existed when the dialog answered. Which paths it accepts is `save_ui.rs`'s in-source `save_as_target_table`'s to cover.
+
 #### `sidebar_search.rs`
 
 **Covers**
