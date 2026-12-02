@@ -10,7 +10,7 @@
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
 //! [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the terminal extras built
-//! on the shared session helpers, and the browser preview's loopback HTTP client:
+//! on the shared session helpers, [`thread_names`], and the browser preview's loopback HTTP client:
 //! [`HttpResponse`], [`own_host`], [`loopback_connect`], [`http_request`], [`http_get`], the URL
 //! splitters [`port_from_url`], [`path_from_url`] and [`prefix_from_url`], and
 //! [`wait_for_markdown_active`].
@@ -839,4 +839,80 @@ pub fn wait_for_markdown_active(core: &WolfCore, waiter: &FlushWaiter) {
         || core.is_markdown_active(),
         |&active| active,
     );
+}
+
+// --- The process's own threads ---------------------------------------------------
+
+/// The name of every thread of this process, read from `/proc/self/task`.
+#[cfg(target_os = "linux")]
+pub fn thread_names() -> Vec<String> {
+    std::fs::read_dir("/proc/self/task")
+        .expect("failed to list /proc/self/task")
+        .filter_map(|entry| std::fs::read_to_string(entry.ok()?.path().join("comm")).ok())
+        .map(|comm| comm.trim_end_matches('\n').to_owned())
+        .collect()
+}
+
+/// The name of every thread of this process, read through `proc_pidinfo`.
+#[cfg(target_os = "macos")]
+pub fn thread_names() -> Vec<String> {
+    use std::ffi::{c_int, CStr};
+
+    /// `sys/proc_info.h`'s flavor that lists a process's thread handles, which the pinned
+    /// `libc` lacks.
+    const PROC_PIDLISTTHREADS: c_int = 6;
+    /// Room for more threads than a test process runs.
+    const HANDLES_MAX: usize = 4096;
+
+    let pid = std::process::id()
+        .try_into()
+        .expect("the process id fits a c_int");
+    let mut handles = vec![0u64; HANDLES_MAX];
+    let capacity = c_int::try_from(std::mem::size_of_val(handles.as_slice()))
+        .expect("the handle buffer's size fits a c_int");
+    // SAFETY: `handles` is valid for `capacity` bytes, which the call writes at most.
+    let written = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            PROC_PIDLISTTHREADS,
+            0,
+            handles.as_mut_ptr().cast(),
+            capacity,
+        )
+    };
+    let written = usize::try_from(written).unwrap_or(0);
+    assert!(
+        written > 0,
+        "proc_pidinfo(PROC_PIDLISTTHREADS) listed no thread of this process: {}",
+        std::io::Error::last_os_error()
+    );
+    handles.truncate(written / std::mem::size_of::<u64>());
+
+    let info_size = c_int::try_from(std::mem::size_of::<libc::proc_threadinfo>())
+        .expect("proc_threadinfo's size fits a c_int");
+    handles
+        .iter()
+        .filter_map(|&handle| {
+            // SAFETY: `proc_threadinfo` is plain data, for which all zero bytes are valid.
+            let mut info: libc::proc_threadinfo = unsafe { std::mem::zeroed() };
+            // SAFETY: `info` is valid for `info_size` bytes, which the call writes at most.
+            let got = unsafe {
+                libc::proc_pidinfo(
+                    pid,
+                    libc::PROC_PIDTHREADINFO,
+                    handle,
+                    std::ptr::addr_of_mut!(info).cast(),
+                    info_size,
+                )
+            };
+            // A thread that ended since the listing is skipped.
+            if got != info_size {
+                return None;
+            }
+            // SAFETY: `pth_name` is NUL-terminated within its bounds: the kernel cuts a name to
+            // leave room for the NUL, and the zeroed buffer ends in zeros.
+            let name = unsafe { CStr::from_ptr(info.pth_name.as_ptr()) };
+            Some(name.to_string_lossy().into_owned())
+        })
+        .collect()
 }

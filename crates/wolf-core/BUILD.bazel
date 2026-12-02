@@ -324,6 +324,17 @@ wolf_nvim_test(name = "store_connection")
 # Own binary: it fills the process's descriptor table and installs a global `tracing` subscriber.
 wolf_nvim_test(name = "browser_preview_backoff")
 
+# Own binary: it counts every thread, descriptor and child process of the process.
+wolf_nvim_test(
+    name = "many_cores",
+    # Medium: it drives many cores at once, then waits for the process's counts to settle.
+    size = "medium",
+    data = ["//bazel/rg:rg_tree"],
+    env = {
+        "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
+    },
+)
+
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "terminal_session",
