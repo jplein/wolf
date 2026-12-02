@@ -125,11 +125,10 @@ const RESTART_SETTLE: Duration = Duration::from_secs(1);
 /// commands that end it, typed in order. Round 1's job is a child process that outlives the
 /// SIGKILL, so the round also shows that a surviving child cannot hold nvim's stdout open.
 ///
-/// A typed `:qa!` is not a round: `init.lua`'s `qa` abbreviation turns it into
-/// `:WolfQuitAll!`, a tab close by design, which `commands.rs`'s
-/// `ex_qa_bang_forces_close_tab_when_modified` pins. Round 3 therefore runs `qa!` through
-/// `vim.cmd`, as a script or plugin would; the abbreviation's `getcmdline()` guard leaves the
-/// typed `lua` line alone, and `vim.cmd` takes no abbreviations.
+/// A typed `:qa!` is not a round: `init.lua`'s command-line routing hands it to `do_quit`, a
+/// tab close by design, which `commands.rs`'s `ex_qa_bang_forces_close_tab_when_modified` pins.
+/// Round 3 therefore runs `qa!` through `vim.cmd`, as a script or plugin would: `init.lua`
+/// reads only the typed line, a `lua` one here, and `vim.cmd` runs its command without one.
 const DEATH_MODES: [(&str, &[&str]); 4] = [
     (
         "SIGKILL with a surviving child job",
@@ -514,8 +513,8 @@ fn open_files_omits_special_buffers() {
         |&ok| ok,
     );
 
-    // A scripted terminal, as a plugin would make one. `botright new | …` is not a whole
-    // cmdline `new`, so init.lua's abbreviation leaves it a raw split.
+    // A scripted terminal, as a plugin would make one. `botright new` opens an empty buffer for
+    // the terminal, as Neovim's own `:new` does.
     ex_command(
         &core,
         "botright new | call jobstart(['/bin/sh'], {'term': v:true})",

@@ -813,25 +813,25 @@ local function refusal_name(b)
 	return "[No Name]"
 end
 
--- The first modified buffer of this Neovim, the tab's: the current buffer, then the tabpage's
--- windows, then every buffer, or nil. Neovim never marks a nofile or terminal buffer modified.
-local function first_unsaved()
+-- The first modified buffer of this Neovim but `skip`, the tab's: the current buffer, then the
+-- tabpage's windows, then all, or nil. Neovim never marks a nofile or terminal buffer modified.
+local function first_unsaved(skip)
 	local order = { vim.api.nvim_get_current_buf() }
 	for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
 		order[#order + 1] = vim.api.nvim_win_get_buf(w)
 	end
 	vim.list_extend(order, vim.api.nvim_list_bufs())
 	for _, b in ipairs(order) do
-		if vim.api.nvim_buf_is_valid(b) and vim.bo[b].modified then
+		if b ~= skip and vim.api.nvim_buf_is_valid(b) and vim.bo[b].modified then
 			return b
 		end
 	end
 	return nil
 end
 
--- Echoes Vim's E37 or E162 for first_unsaved() and returns true; false, silently, with none.
-function _G.wolf_refuse_unsaved()
-	local b = first_unsaved()
+-- Echoes Vim's E37 or E162 for first_unsaved(skip) and returns true; false, silently, with none.
+local function refuse_unsaved(skip)
+	local b = first_unsaved(skip)
 	if b == nil then
 		return false
 	end
@@ -843,9 +843,13 @@ function _G.wolf_refuse_unsaved()
 	return true
 end
 
+function _G.wolf_refuse_unsaved()
+	return refuse_unsaved(nil)
+end
+
 -- Close Window's and Quit's silent ask: whether this tab holds an unsaved buffer, echoing nothing.
 function _G.wolf_has_unsaved()
-	return first_unsaved() ~= nil
+	return first_unsaved(nil) ~= nil
 end
 
 -- The buffer Neovim 0.12's do_buffer_ext shows in `win` when `:bd` deletes its buffer, or nil
@@ -966,42 +970,77 @@ end
 -- See runtime/nvim/README.md#wolf_setup_layoutchan; split, close and focus are asymmetric.
 function _G.wolf_setup_layout(chan)
 	wait_chan = chan
-	-- 'h' = :split (stacked), 'v' = :vsplit (side by side). nvim splits first, then both handles are
-	-- reported.
-	local function do_split(orient)
+	-- 'h' = :split (stacked), 'v' = :vsplit. With `cmd`, a parsed split, it runs that instead and
+	-- reports only a window it made, both handles once nvim has split. Returns whether it split.
+	local function do_split(orient, cmd)
 		local from = vim.api.nvim_get_current_win()
-		vim.cmd(orient == "h" and "split" or "vsplit")
-		local win = vim.api.nvim_get_current_win()
+		if cmd == nil then
+			vim.cmd(orient == "h" and "split" or "vsplit")
+		else
+			local before = {}
+			for _, w in ipairs(vim.api.nvim_list_wins()) do
+				before[w] = true
+			end
+			-- Wolf owns tabpages, so a :tab split splits in this one.
+			cmd.mods.tab = -1
+			local ok, err = pcall(vim.api.nvim_cmd, cmd, {})
+			if not ok then
+				echo_error(err)
+			end
+			if before[vim.api.nvim_get_current_win()] then
+				return false
+			end
+		end
 		vim.rpcnotify(chan, "wolf_layout", {
 			action = "split",
 			orientation = orient,
 			from = from,
-			win = win,
+			win = vim.api.nvim_get_current_win(),
 		})
+		return true
+	end
+	local function split_horizontal()
+		return do_split("h")
+	end
+	local function split_vertical()
+		return do_split("v")
+	end
+	-- :new's empty buffer, as Neovim's own <C-w>n gives.
+	local function split_new()
+		return do_split("h", vim.api.nvim_parse_cmd("new", {}))
 	end
 
 	-- CLOSE: guarded against closing the tab's last pane. No intent.
-	local function do_close()
-		if closable(0) then
-			vim.api.nvim_win_close(0, false)
+	local function do_close(win)
+		win = win or 0
+		if closable(win) then
+			vim.api.nvim_win_close(win, false)
 		end
 	end
 
-	-- A failed write is echoed and aborts the quit. Unless forced, closing the tab is refused while
-	-- any buffer of its Neovim is unsaved; all=true closes the tab whatever the pane count.
+	-- A failed write is echoed and aborts the quit; `write` is a parsed write command, or true for
+	-- :write. all=true closes the tab whatever the pane count.
 	local function do_quit(opts)
 		if opts.write then
-			local ok, err = pcall(vim.cmd, (opts.all and "wall" or "write") .. (opts.force and "!" or ""))
+			local write = opts.write
+			if write == true then
+				write = (opts.all and "wall" or "write") .. (opts.force and "!" or "")
+			end
+			local ok, err = pcall(vim.cmd, write)
 			if not ok then
 				echo_error(err)
 				return false
 			end
 		end
-		if not opts.all and closable(0) then
-			pcall(vim.api.nvim_win_close, 0, opts.force or false)
-			return
+		local win = opts.win or vim.api.nvim_get_current_win()
+		if not opts.all and closable(win) then
+			pcall(vim.api.nvim_win_close, win, opts.force or false)
+			return true
 		end
-		if not opts.force and _G.wolf_refuse_unsaved() then
+		-- Closing the tab refuses on any unsaved buffer of its Neovim. Forced, :q passes over its own
+		-- window's buffer, as Vim's :q! does, and :qa checks nothing.
+		local skip = opts.force and vim.api.nvim_win_get_buf(win) or nil
+		if not (opts.force and opts.all) and refuse_unsaved(skip) then
 			return false
 		end
 		-- With 0 (specs/cli-and-file-open.md#6-waiting), before close_tab's shutdown ends them with 1.
@@ -1041,7 +1080,7 @@ function _G.wolf_setup_layout(chan)
 		})
 	end
 
-	-- Globals so the cnoreabbrev overrides and wolf_toggle_terminal can reach this channel.
+	-- Globals for the terminal, preview and other-pane helpers and for wolf_toggle_terminal.
 	_G.wolf_do_split = do_split
 	_G.wolf_split_pane = split_pane
 	_G.wolf_do_close = do_close
@@ -1085,47 +1124,18 @@ function _G.wolf_setup_layout(chan)
 	map("n", "<C-w><Up>", function() do_focus("up") end, silent)
 	map("n", "<C-w>l", function() do_focus("right") end, silent)
 	map("n", "<C-w><Right>", function() do_focus("right") end, silent)
+	map("n", "<C-w>S", split_horizontal, silent)
+	map("n", "<C-w>n", split_new, silent)
+	map("n", "<C-w><C-n>", split_new, silent)
+	map("n", "<C-w><C-q>", function() do_close() end, silent)
+	-- Visual mode leaves first, so the normal-mode maps take every window chord: a Lua-callback x map
+	-- would leave its new window in Visual mode.
+	map("x", "<C-w>", "<Esc><C-w>", { remap = true, silent = true })
 
-	-- The abbreviations are fragile, so the chords above are the primary path.
-	-- :new / :vnew are treated as plain splits.
-	abbrev("split", "lua wolf_do_split('h')")
-	abbrev("sp", "lua wolf_do_split('h')")
-	abbrev("vsplit", "lua wolf_do_split('v')")
-	abbrev("vs", "lua wolf_do_split('v')")
-	abbrev("close", "lua wolf_do_close()")
-	abbrev("new", "lua wolf_do_split('h')")
-	abbrev("vnew", "lua wolf_do_split('v')")
-
-	-- Never add q! / wq! / qa! abbrevs: '!' is not a keyword char, so the bare-word abbrev fires and
-	-- the '!' rides through to o.bang. See runtime/nvim/README.md#decisions.
-	vim.api.nvim_create_user_command("WolfQuit", function(o)
-		do_quit({ write = false, force = o.bang })
-	end, { bang = true, nargs = 0 })
-	vim.api.nvim_create_user_command("WolfWriteQuit", function(o)
-		do_quit({ write = true, force = o.bang })
-	end, { bang = true, nargs = 0 })
-	abbrev("q", "WolfQuit")
-	abbrev("quit", "WolfQuit")
-	abbrev("wq", "WolfWriteQuit")
-	abbrev("x", "WolfWriteQuit")
-	abbrev("xit", "WolfWriteQuit")
 	-- Native ZZ/ZQ quit Neovim on a tab's last pane, a crash. ZZ is :x writing only a modified
 	-- buffer; ZQ is :q!.
 	map("n", "ZZ", function() do_quit({ write = vim.bo.modified }) end, silent)
 	map("n", "ZQ", function() do_quit({ force = true }) end, silent)
-	vim.api.nvim_create_user_command("WolfQuitAll", function(o)
-		do_quit({ write = false, force = o.bang, all = true })
-	end, { bang = true, nargs = 0 })
-	vim.api.nvim_create_user_command("WolfWriteQuitAll", function(o)
-		do_quit({ write = true, force = o.bang, all = true })
-	end, { bang = true, nargs = 0 })
-	abbrev("qa", "WolfQuitAll")
-	abbrev("qall", "WolfQuitAll")
-	abbrev("quitall", "WolfQuitAll")
-	abbrev("wqa", "WolfWriteQuitAll")
-	abbrev("wqall", "WolfWriteQuitAll")
-	abbrev("xa", "WolfWriteQuitAll")
-	abbrev("xall", "WolfWriteQuitAll")
 
 	-- Neovim keeps only a tabpage's last window, which the drawer stops a pane being, so the tab's
 	-- last pane is shown Neovim's pick first. See runtime/nvim/README.md#decisions
@@ -1201,19 +1211,150 @@ function _G.wolf_setup_layout(chan)
 		abbrev(word, "WolfBwipeout")
 	end
 
+	-- The count's window, else the current one; nil, with Vim's E16, for a count past the last.
+	local function target_win(p)
+		local range = p.range or {}
+		if #range == 0 then
+			return vim.api.nvim_get_current_win()
+		end
+		local win = vim.fn.win_getid(range[#range])
+		if win == 0 then
+			vim.api.nvim_echo({ { "E16: Invalid range", "ErrorMsg" } }, true, {})
+			return nil
+		end
+		return win
+	end
+	-- Modifiers are dropped, so :confirm q refuses as :q does rather than asking.
+	local function quit(p)
+		local win = target_win(p)
+		if win == nil then
+			return false
+		end
+		return do_quit({ force = p.bang, win = win })
+	end
+	-- The bang, range, arguments and modifiers all go to the write.
+	local function write_quit(p)
+		p.cmd = "write"
+		return do_quit({ write = p, force = p.bang })
+	end
+	local function quit_all(p)
+		return do_quit({ force = p.bang, all = true })
+	end
+	local function write_quit_all(p)
+		p.cmd = "wall"
+		return do_quit({ write = p, force = p.bang, all = true })
+	end
+	local function close_target(p)
+		local win = target_win(p)
+		if win == nil then
+			return false
+		end
+		do_close(win)
+	end
 	-- In a waited window :cq abandons the wait and keeps Neovim, which quitting would crash.
 	-- See specs/cli-and-file-open.md#6-waiting
-	vim.api.nvim_create_user_command("WolfCquit", function(o)
+	local function cquit(p)
 		local buf = vim.api.nvim_get_current_buf()
 		if waits[buf] ~= nil then
 			end_waits(buf, 1)
 			do_bdelete("bdelete", { bang = true, args = tostring(buf), fargs = { tostring(buf) } })
 		else
-			vim.cmd("cquit" .. (o.bang and "!" or "") .. " " .. o.args)
+			vim.api.nvim_cmd(p, {})
 		end
-	end, { bang = true, nargs = "?" })
-	abbrev("cq", "WolfCquit")
-	abbrev("cquit", "WolfCquit")
+	end
+	local function split_cmd(p)
+		local vertical = p.cmd == "vsplit" or p.cmd == "vnew" or p.mods.vertical
+		return do_split(vertical and "v" or "h", p)
+	end
+	-- By the full name nvim_parse_cmd gives any spelling of the command.
+	local routes = {
+		quit = quit,
+		wq = write_quit,
+		xit = write_quit,
+		exit = write_quit,
+		qall = quit_all,
+		quitall = quit_all,
+		wqall = write_quit_all,
+		xall = write_quit_all,
+		cquit = cquit,
+		close = close_target,
+		hide = close_target,
+		split = split_cmd,
+		vsplit = split_cmd,
+		new = split_cmd,
+		vnew = split_cmd,
+		sview = split_cmd,
+		sfind = split_cmd,
+		sbuffer = split_cmd,
+	}
+	-- :wincmd's, by its argument; any other argument stays Neovim's.
+	local wincmds = {
+		q = close_target,
+		c = close_target,
+		s = split_horizontal,
+		S = split_horizontal,
+		v = split_vertical,
+		n = split_new,
+	}
+	local function route_of(p)
+		if p.cmd == "wincmd" then
+			return wincmds[p.args[1]]
+		end
+		return routes[p.cmd]
+	end
+	-- `line` with its first routed `|` segment and the rest handed to :WolfEx, else unchanged.
+	-- See runtime/nvim/README.md#decisions
+	local function intercept(line)
+		local prefix, rest = "", line
+		while true do
+			local ok, p = pcall(vim.api.nvim_parse_cmd, rest, {})
+			if not ok then
+				return line
+			end
+			if route_of(p) ~= nil then
+				return prefix .. "WolfEx " .. rest
+			end
+			if p.nextcmd == "" then
+				return line
+			end
+			prefix, rest = prefix .. rest:sub(1, #rest - #p.nextcmd), p.nextcmd
+		end
+	end
+	-- No `bar`, so the rest of the line arrives verbatim; a refusal or failure skips what follows.
+	vim.api.nvim_create_user_command("WolfEx", function(o)
+		local ok, err = pcall(function()
+			local p = vim.api.nvim_parse_cmd(o.args, {})
+			local route = route_of(p)
+			local done = nil
+			if route ~= nil then
+				done = route(p)
+			else
+				vim.api.nvim_cmd(p, {})
+			end
+			if done ~= false and p.nextcmd ~= "" then
+				vim.cmd(intercept(p.nextcmd))
+			end
+		end)
+		if not ok then
+			echo_error(err)
+		end
+	end, { nargs = "+" })
+	-- A typed, mapped or :normal line, after abbreviation, before it runs: quit, close and split
+	-- route by what they parse as, whatever their spelling. See runtime/nvim/README.md#decisions
+	local ex_group = vim.api.nvim_create_augroup("WolfEx", { clear = true })
+	vim.api.nvim_create_autocmd("CmdlineLeave", {
+		group = ex_group,
+		callback = function()
+			if vim.v.event.cmdtype ~= ":" or vim.v.event.abort then
+				return
+			end
+			local line = vim.fn.getcmdline()
+			local routed = intercept(line)
+			if routed ~= line then
+				vim.fn.setcmdline(routed)
+			end
+		end,
+	})
 
 	-- A waited buffer closes with its last window, or when deleted or wiped; a hide only toasts.
 	local wait_group = vim.api.nvim_create_augroup("WolfWait", { clear = true })
@@ -1565,14 +1706,14 @@ function _G.wolf_terminal_bind(id, win, split)
 	return target
 end
 
--- A session's shell exited: close its windows, but give a tabpage's last window an empty buffer.
+-- A session's shell exited: close its windows, but give the tab's last pane, the drawer not
+-- counting, an empty buffer.
 function _G.wolf_terminal_exited(id)
 	local count = 0
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		if vim.api.nvim_win_is_valid(win) and vim.b[vim.api.nvim_win_get_buf(win)].wolf_terminal_id == id then
-			local tab = vim.api.nvim_win_get_tabpage(win)
 			local ok
-			if #vim.api.nvim_tabpage_list_wins(tab) > 1 then
+			if closable(win) then
 				ok = pcall(vim.api.nvim_win_close, win, true)
 			else
 				-- Not :enew, which reuses an empty unnamed buffer in place and so keeps the placeholder.

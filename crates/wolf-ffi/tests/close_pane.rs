@@ -14,7 +14,7 @@
 //! ## Why the FFI method, NOT typed `:close`
 //!
 //! A typed `:close<CR>` reaches `wolf_do_close` through the captive `init.lua`'s
-//! command-line abbreviation, while the method reaches `wolf_close_pane`, so typing
+//! command-line routing, while the method reaches `wolf_close_pane`, so typing
 //! it would test another helper and prove nothing about the method. This test
 //! drives `handle.close_pane()` DIRECTLY (only the setup `:vsplit` is typed — that
 //! path emits a layout intent and is deterministic headless, exactly as in
@@ -122,7 +122,7 @@ fn close_pane_drops_one_split() {
     );
 
     // --- 4. close_pane() -> wolf_close_pane() over RPC; poll back to one live grid.
-    // Call the method, not a typed `:close<CR>`, whose abbreviation reaches wolf_do_close instead.
+    // Call the method, not a typed `:close<CR>`, which init.lua routes to wolf_do_close instead.
     handle.close_pane();
 
     let deadline = Instant::now() + FLUSH_TIMEOUT;

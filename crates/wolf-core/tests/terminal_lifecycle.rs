@@ -17,8 +17,8 @@
 //!   so only `SIGKILL` ends the `sleep` that replaces it.
 //! - `lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)` kills the captive Neovim, which the
 //!   core reports as `Liveness::Dead`, as `nvim_restart.rs` does.
-//! - `:close` is `init.lua`'s abbreviation for `wolf_do_close()`, which closes the current
-//!   window unless it is its tabpage's last.
+//! - `init.lua` routes a typed `:close` to `wolf_do_close()`, which refuses the tab's last
+//!   pane and closes any other.
 
 mod common;
 

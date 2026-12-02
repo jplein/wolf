@@ -1,7 +1,9 @@
 //! Integration tests of the tab's last pane beside the terminal drawer: `:bd`, `:bd %`, `:bw`,
-//! the quit family and `InputEvent::ClosePane`, which close the tab there, the close chords and
-//! `:close`, which are refused there, and core's terminal router, each run on the tab's only
-//! pane while the drawer is open, and `:bd` with the drawer closed. A differential case checks that the buffer `:bd` shows beside the drawer is the one
+//! the quit family and `InputEvent::ClosePane`, which close the tab there; the close chords,
+//! `:close`, `:hide` and `:wincmd c`, which are refused there; core's terminal router; and the
+//! shell of a lone terminal pane exiting, which keeps the pane, on an empty buffer, and the tab.
+//! Each runs on the tab's only pane while the drawer is open, and `:bd` also with the drawer
+//! closed. A differential case checks that the buffer `:bd` shows beside the drawer is the one
 //! Neovim's own `:bd` picks from the jumplist with the drawer closed. A real, hermetic Neovim
 //! holds the windows, and a real `/bin/sh` runs in the drawer's pty.
 //!
@@ -9,8 +11,7 @@
 //! (`specs/terminal-panes.md`, "The drawer"), so a close that counts Neovim's windows sees two
 //! where the tab has one pane. Every drawer case opens the drawer with `toggle_terminal`, then
 //! makes the editor window current with `focus_win`, as a front-end's focus move does. Ex
-//! commands are typed with `ex_command`, so `init.lua`'s whole-word abbreviations fire as they do
-//! for a user. The drawer runs the default shell, so every case pins `SHELL=/bin/sh` first
+//! commands are typed with `ex_command`, so `init.lua` handles them as it does a user's. The drawer runs the default shell, so every case pins `SHELL=/bin/sh` first
 //! ([`common::pin_default_shell`]).
 //!
 //! ## Premises about the components
@@ -818,6 +819,18 @@ fn ctrl_w_q_beside_the_drawer_is_refused() {
     close_refused_beside_the_drawer("normal-mode `<C-w>q`", |core| nvim_chord(core, 'q'));
 }
 
+/// C31: a typed `:hide` on the last pane beside the drawer is refused, as `:close` is.
+#[test]
+fn hide_beside_the_drawer_is_refused() {
+    close_refused_beside_the_drawer("`:hide`", |core| ex_command(core, "hide"));
+}
+
+/// C32: a typed `:wincmd c` on the last pane beside the drawer is refused, as `<C-w>c` is.
+#[test]
+fn wincmd_c_beside_the_drawer_is_refused() {
+    close_refused_beside_the_drawer("`:wincmd c`", |core| ex_command(core, "wincmd c"));
+}
+
 /// C18: `InputEvent::ClosePane` on the last pane beside the drawer closes the tab, as `:q` does.
 #[test]
 fn close_pane_on_the_last_pane_beside_the_drawer_closes_the_tab() {
@@ -960,6 +973,71 @@ fn close_pane_on_a_lone_terminal_pane_beside_the_drawer_closes_the_tab() {
          {session:?}) means the drawer was counted as a pane and the terminal pane closed as a \
          split; (false, Some, both) means the close was refused, as wolf_terminal_close refuses \
          the last pane."
+    );
+    f.shutdown();
+}
+
+/// C30: `exit` in a terminal pane that is the tab's only pane beside the drawer keeps the pane,
+/// giving it an empty buffer, and keeps the tab: no close is asked for, and the drawer keeps its
+/// session.
+#[test]
+fn exit_in_a_lone_terminal_pane_beside_the_drawer_keeps_the_tab() {
+    let f = Fixture::start();
+    let pane = f.current_win();
+    ex_command(&f.core, "terminal");
+    let session = poll_until(
+        &f.waiter,
+        "a typed `:terminal` to bind a session in the only window (premise)",
+        || common::win_terminal(&f.core, pane),
+        Option::is_some,
+    )
+    .expect("poll_until returned only once the window carried a session");
+    let (drawer, drawer_id) = f.open_drawer_beside(pane);
+    assert_ne!(
+        drawer_id, session,
+        "premise: the drawer must run a session of its own, not the pane's {session:?}"
+    );
+    let _ = f.core.drain_commands();
+
+    // The pty holds the line until the shell reads it, so no wait for a prompt is needed.
+    common::run_line(&f.core, session, "exit");
+    poll_until(
+        &f.waiter,
+        &format!(
+            "the terminal pane {pane}, the tab's only pane beside the drawer {drawer}, to show an \
+             unnamed buffer with no session once its shell exits, as (session, path) (None, \
+             None). Its window gone from win_buffers means wolf_terminal_exited counted the \
+             drawer and closed the last pane; (Some({session:?}), None) staying means the exit \
+             was never handled."
+        ),
+        || {
+            f.core
+                .read_snapshot()
+                .win_buffers
+                .get(&pane)
+                .map(|buffer| (buffer.terminal, buffer.path.clone()))
+        },
+        |shown| *shown == Some((None, None)),
+    );
+    assert_eq!(
+        drawer_window(&f.core),
+        Some((drawer, Some(drawer_id))),
+        "the drawer window {drawer} must still show its session {drawer_id:?} after the pane's \
+         shell exited"
+    );
+    assert!(
+        !close_tab_drains(&f.core, &f.waiter, NEGATIVE_SETTLE),
+        "a shell exiting in the tab's last pane beside the drawer must not ask to close the tab"
+    );
+    poll_until(
+        &f.waiter,
+        &format!(
+            "the live sessions to be the drawer's {drawer_id:?} alone once the pane's {session:?} \
+             exited; {session:?} staying means its placeholder was never wiped, and no session \
+             means the drawer's ended too"
+        ),
+        || f.core.live_terminals(),
+        |live| *live == vec![drawer_id],
     );
     f.shutdown();
 }

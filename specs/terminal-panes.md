@@ -67,7 +67,7 @@ The reader thread feeds the pty's bytes into the terminal under a `parking_lot::
 
 A split-pane session lives as long as its placeholder buffer, and the drawer's lives until its shell exits or the core shuts down. Shutdown sends `SIGHUP` to each session's process group, closes the master, and sends `SIGKILL` after a named grace constant.
 
-When a shell exits, core closes every window showing its session; a tabpage's last window has its buffer replaced by an empty one instead. The drawer closes, and its next toggle starts a new shell.
+When a shell exits, core closes every window showing its session except the tab's last pane, the drawer not counting, whose buffer is replaced by an empty one instead. The drawer closes, and its next toggle starts a new shell.
 
 ## Terminal panes in the pane tree
 

@@ -972,7 +972,7 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
     );
 
     // Assertion 9 (leg f): two live readbacks prove the `:vsplit` added a window; otherwise a dead
-    // `cnoreabbrev` leaves the drawer check passing on an unchanged layout.
+    // split route leaves the drawer check passing on an unchanged layout.
     let (drawer, wins_after_vsplit) =
         read_drawer_probe(&probe_vsplit_wins, SMOKE, "after a :vsplit of the editor");
     assert!(
@@ -980,8 +980,9 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         "{SMOKE}: the `:vsplit` added no window — Neovim reported {DRAWER_WINS_WITH_DRAWER} \
          before it and (w:wolf_drawer, count) ({drawer}, {wins_after_vsplit}) after. Nothing \
          rebuilt the pane area, so the assertion below would say nothing about the drawer \
-         surviving one. The `:vsplit` reaches `wolf_do_split('v')` through a `cnoreabbrev` that \
-         fires only on the WHOLE word, so a stray keystroke ahead of it is the first suspect."
+         surviving one. The `:vsplit` reaches Wolf's split through init.lua's command-line \
+         routing only when the typed line parses as a split, so a stray keystroke ahead of it is \
+         the first suspect."
     );
     let vsplit = read_trimmed(&probe_vsplit, SMOKE);
     assert_eq!(

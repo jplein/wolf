@@ -315,8 +315,8 @@ fn hide_a_modified_second_file(
     (second, shown[1].clone())
 }
 
-/// Typing `:q<CR>` on the SOLE (unmodified) pane routes through the `WolfQuit` user command's
-/// `do_quit`, whose last-pane branch notifies `close_tab`. A freshly attached core has no
+/// Typing `:q<CR>` on the SOLE (unmodified) pane reaches `do_quit` through `init.lua`'s
+/// command-line routing, and its last-pane branch notifies `close_tab`. A freshly attached core has no
 /// queued commands (no emit-on-attach), so the drained `Command::CloseTab` can only be the one
 /// `:q` produced.
 #[test]
@@ -404,15 +404,13 @@ fn ex_q_refuses_modified_current_buffer_with_e37() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// `:q!` on a last pane whose buffer is MODIFIED, beside a hidden modified buffer, still
-/// notifies `close_tab`: the trailing `!` rides through the bare-`q` abbrev to `:WolfQuit!`,
-/// whose callback passes `force = true`, which skips the whole tab's check.
+/// `:q!` on a last pane whose buffer is MODIFIED, with no other buffer modified, notifies
+/// `close_tab`: forced, `:q` passes over its own window's buffer, as Vim's `:q!` does.
 #[test]
-fn ex_q_bang_forces_close_tab_when_modified() {
-    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
+fn ex_q_bang_closes_the_tab_when_only_its_own_buffer_is_modified() {
+    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
     wait_for_initial_window(&core, &waiter);
 
-    let (_second, _) = hide_a_modified_second_file(&core, &waiter, file.path());
     insert_text(&core, &waiter, FIRST_MARKER);
     assert_eq!(
         probe(&core, &["&modified"]),
@@ -425,8 +423,8 @@ fn ex_q_bang_forces_close_tab_when_modified() {
     ex_command(&core, "q!");
     expect_close_tab(
         &core,
-        ":q! on a modified last pane beside a hidden modified buffer (the bang must reach the \
-         callback and skip the check)",
+        ":q! on a modified last pane with no other buffer modified (the bang must reach the \
+         handler and pass over the window's own buffer; E37 means it checked that buffer)",
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -520,8 +518,8 @@ fn ex_wq_on_a_read_only_file_shows_the_error_and_keeps_the_tab() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// Typing `:qa<CR>` on the SOLE (unmodified) pane routes through the `WolfQuitAll` user
-/// command's `do_quit({ all = true })`, which notifies `close_tab`. In the single-pane case
+/// Typing `:qa<CR>` on the SOLE (unmodified) pane reaches `do_quit({ all = true })` through
+/// `init.lua`'s command-line routing, which notifies `close_tab`. In the single-pane case
 /// `:qa` is identical to `:q`.
 #[test]
 fn ex_qa_on_last_pane_emits_close_tab() {
@@ -540,8 +538,8 @@ fn ex_qa_on_last_pane_emits_close_tab() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// `:qa!` on a MODIFIED sole pane still notifies `close_tab`: the trailing `!` rides through
-/// the bare-`qa` abbrev to `:WolfQuitAll!`, whose callback passes `force = true`.
+/// `:qa!` on a MODIFIED sole pane still notifies `close_tab`: forced, the `:qa` family checks
+/// nothing.
 #[test]
 fn ex_qa_bang_forces_close_tab_when_modified() {
     let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
@@ -554,7 +552,7 @@ fn ex_qa_bang_forces_close_tab_when_modified() {
     ex_command(&core, "qa!");
     expect_close_tab(
         &core,
-        ":qa! on a modified last pane (the bang must reach the callback and skip the check)",
+        ":qa! on a modified last pane (the bang must reach the handler and skip the check)",
     );
 
     core.shutdown().expect("shutdown should be Ok");

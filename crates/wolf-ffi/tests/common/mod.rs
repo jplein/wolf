@@ -80,9 +80,9 @@ pub fn enter_key() -> FfiKeyEvent {
 /// `send_key`/`FfiKeyEvent` path the generated Swift glue uses. `cmd` includes
 /// the leading `:`, e.g. `":vsplit"`.
 ///
-/// A command typed through it goes through `runtime/nvim/init.lua`'s whole-word
-/// abbreviations, as a user's would, so `:q` and `:qa!` are Wolf's quits, which close a
-/// pane or notify `close_tab` and leave Neovim running, not Vim's.
+/// A command typed through it reaches `runtime/nvim/init.lua`'s command-line routing,
+/// as a user's would, so `:q` and `:qa!` are Wolf's quits, which close a pane or notify
+/// `close_tab` and leave Neovim running, not Vim's.
 /// See runtime/nvim/README.md#decisions
 pub fn send_ex_command(handle: &WolfCoreHandle, cmd: &str) {
     for c in cmd.chars() {

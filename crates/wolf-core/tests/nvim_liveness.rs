@@ -30,8 +30,8 @@
 //!     sees stdout EOF WITHOUT `shutting_down` set, so the supervisor reports
 //!     `Dead`, as it does for any exit Wolf did not start, a scripted
 //!     `vim.cmd('qa!')` included. A typed `:qa!` cannot provoke it: `init.lua`
-//!     makes it `:WolfQuitAll!`, whose `do_quit` notifies `close_tab` and leaves
-//!     Neovim running.
+//!     routes it to `do_quit`, which notifies `close_tab` and leaves Neovim
+//!     running.
 //!   * STALL: `:lua (vim.uv or vim.loop).sleep(<ms>)<CR>` wedges nvim's main loop
 //!     so a subsequent blocking query elapses to `Timeout`, which
 //!     escalates to `NotResponding`. The wedge is finite and TEARDOWN force-kills

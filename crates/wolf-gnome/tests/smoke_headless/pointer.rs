@@ -460,7 +460,7 @@ wait_file "$ALIVE1" || true
 #
 # Step "THE CLICK" moved Neovim's current window to the LEFT one, so <C-w>c closes
 # the pane that was clicked. (`:q` is equivalent; <C-w>c is fewer keystrokes and
-# does not depend on init.lua's cnoreabbrev machinery.)
+# does not depend on init.lua's command-line routing.)
 wtype -M ctrl -k w -m ctrl
 wtype -k c
 

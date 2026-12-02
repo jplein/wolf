@@ -194,15 +194,9 @@ fn ctrl_w_v_emits_vertical_split() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// Typing `:vsplit<CR>` (the `cnoreabbrev` path) emits a vertical split intent
-/// and performs the split.
-///
-/// NOTE: this exercises the EX-COMMAND (cabbrev) override, which is the
-/// FRAGILE path — `cnoreabbrev` only expands a whole word at the command line and
-/// is guarded by `getcmdtype()==':' && getcmdline()==word`. If this proves flaky
-/// in practice, the robust coverage is the `<C-w>v` chord test above; do NOT
-/// weaken that one to compensate. We type the full word `vsplit` (not the `vs`
-/// alias) to maximize the chance the abbrev fires.
+/// Typing `:vsplit<CR>`, which `init.lua`'s command-line routing hands to Wolf's split, emits a
+/// vertical split intent and performs the split. `ex_interception.rs` covers the other
+/// spellings.
 #[test]
 fn ex_vsplit_emits_vertical_split() {
     let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
@@ -398,7 +392,7 @@ fn ctrl_w_c_closes_pane_when_multiple() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// Typing `:q<CR>` (the `cnoreabbrev` -> `WolfQuit` path) with multiple windows
+/// Typing `:q<CR>` (routed to `do_quit` by `init.lua`) with multiple windows
 /// performs a guarded `nvim_win_close`, so the window count drops back by one —
 /// exactly like `<C-w>c`. The buffer is unmodified, so `force = false` closes the
 /// active pane cleanly. Mirrors `ctrl_w_c_closes_pane_when_multiple`.
@@ -418,7 +412,7 @@ fn ex_q_closes_pane_when_multiple() {
         |&ok| ok,
     );
 
-    // Close the focused pane via `:q` (routes through WolfQuit -> do_quit).
+    // Close the focused pane via `:q`, which init.lua's command-line routing hands to do_quit.
     ex_command(&core, "q");
     poll_until(
         &waiter,
@@ -476,7 +470,7 @@ fn zq_closes_pane_when_multiple() {
     assert_normal_keys_close_one_of_two_panes("ZQ");
 }
 
-/// Typing `:qa<CR>` (the `cnoreabbrev` -> `WolfQuitAll` path) with multiple
+/// Typing `:qa<CR>` (routed to `do_quit({ all = true })` by `init.lua`) with multiple
 /// windows must NOT merely drop the pane count — unlike `:q`, which closes just the
 /// active pane (see `ex_q_closes_pane_when_multiple` above). `:qa` always takes the
 /// close-tab branch, notifying `close_tab` for the front-end to close the tab, and in

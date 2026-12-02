@@ -370,15 +370,16 @@ pub fn type_str(core: &WolfCore, s: &str) {
 /// Types `:{cmd}<CR>` through the input pump: `:` enters command-line mode, `cmd` is typed
 /// literally, Enter executes it. `cmd` must not include the leading `:`.
 ///
-/// A command typed through it goes through `runtime/nvim/init.lua`'s whole-word abbreviations,
-/// as a user's would. So `:q`, `:wq`, `:qa!` and the rest of the quit families are Wolf's quits
-/// (`:WolfQuit`, `:WolfQuitAll!` …), not Vim's: they close a pane or notify `wolf_command`
-/// `close_tab`, and Neovim keeps running. `:split`, `:vsplit`, `:close`, `:terminal`, `:bd` and
-/// `:cq` are Wolf's too.
+/// A command typed through it reaches `runtime/nvim/init.lua`'s command-line routing, as a
+/// user's would. `init.lua` routes a typed line's quits, closes and splits, whatever their
+/// spelling, and expands its `:bd`, `:bw`, `:terminal` and `:tab*` abbreviations. So `:q`, `:wq`,
+/// `:qa!` and the rest of the quit families are Wolf's quits, not Vim's: they close a pane or
+/// notify `wolf_command` `close_tab`, and Neovim keeps running. `:split`, `:vsplit`, `:close`,
+/// `:terminal`, `:bd` and `:cq` are Wolf's too.
 ///
 /// A command that must reach Vim's own, a real quit among them, is typed as
-/// `lua vim.cmd('qa!')`: the abbreviations match only a whole command line, and `vim.cmd` takes
-/// none. See runtime/nvim/README.md#decisions
+/// `lua vim.cmd('qa!')`: `init.lua` reads only the typed line, and `vim.cmd` runs its command
+/// without one. See runtime/nvim/README.md#decisions
 pub fn ex_command(core: &WolfCore, cmd: &str) {
     core.send_input(ch(':'));
     type_str(core, cmd);
