@@ -6,7 +6,7 @@ use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Weak};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -22,7 +22,7 @@ use super::{
     TerminalColours, TerminalCommand, TerminalCursor, TerminalFrame, TerminalId,
     TerminalMouseEvent, TerminalMouseKind, TerminalRegistry, TerminalScrollEvent,
     TerminalScrollbar, DEFAULT_CELL_PX, DEFAULT_SIZE, TERMINAL_HANGUP_GRACE,
-    TERMINAL_PUBLISH_INTERVAL, TERMINAL_RENDER_HOLD_MAX,
+    TERMINAL_PUBLISH_INTERVAL, TERMINAL_RENDER_HOLD_MAX, TERMINAL_REPLY_QUEUE_MAX,
 };
 use crate::input::{Key, KeyEvent, MouseButton, ScrollDirection};
 use crate::redraw::WakeFn;
@@ -47,6 +47,14 @@ const READ_CHUNK: usize = 64 * 1024;
 /// How much output the reader feeds before it next considers publishing.
 const READ_BUDGET: usize = 1024 * 1024;
 
+/// One item of the writer thread's queue.
+struct Outgoing {
+    bytes: Vec<u8>,
+    /// The bytes answer a program's queries, so they count against
+    /// [`TERMINAL_REPLY_QUEUE_MAX`] until written; typed input and pastes never do.
+    reply: bool,
+}
+
 /// A running or exited session. Its threads hold an `Arc` of it and a `Weak` to the
 /// registry, so nothing they hold keeps the registry alive.
 pub(super) struct Session {
@@ -58,8 +66,13 @@ pub(super) struct Session {
     state: Mutex<TermState>,
     frame: RwLock<Arc<TerminalFrame>>,
     /// The writer thread's queue; dropped by the hang-up, which ends the thread.
-    writer: Mutex<Option<mpsc::Sender<Vec<u8>>>>,
+    writer: Mutex<Option<mpsc::Sender<Outgoing>>>,
     writer_stop: Arc<AtomicBool>,
+    /// The bytes of replies queued for the writer and not yet written, shared with it.
+    replies_queued: Arc<AtomicUsize>,
+    /// The last accepted `OSC 7` directory, once the reader found it to exist; `None` when it
+    /// did not, or before any report.
+    reported_dir: Mutex<Option<PathBuf>>,
     /// The master for `TIOCSWINSZ`, closed by the hang-up under this lock so a resize never
     /// uses a closed descriptor.
     control: Mutex<Option<OwnedFd>>,
@@ -97,6 +110,8 @@ struct TermState {
     dragged: bool,
     title: String,
     pwd: Option<PathBuf>,
+    /// `pwd` changed and the reader has yet to check that it exists.
+    pwd_unchecked: bool,
     exited: Option<i32>,
 }
 
@@ -138,6 +153,7 @@ impl Session {
             dragged: false,
             title: String::new(),
             pwd: None,
+            pwd_unchecked: false,
             exited: None,
         };
         state.apply_colours(colours);
@@ -156,6 +172,7 @@ impl Session {
             let writer_fd = master.try_clone()?;
             let (tx, rx) = mpsc::channel();
             let writer_stop = Arc::new(AtomicBool::new(false));
+            let replies_queued = Arc::new(AtomicUsize::new(0));
             let session = Arc::new(Session {
                 id,
                 command,
@@ -165,6 +182,8 @@ impl Session {
                 frame: RwLock::new(Arc::new(first)),
                 writer: Mutex::new(Some(tx)),
                 writer_stop: writer_stop.clone(),
+                replies_queued: replies_queued.clone(),
+                reported_dir: Mutex::new(None),
                 control: Mutex::new(Some(control)),
                 wake_r,
                 wake_w,
@@ -176,7 +195,7 @@ impl Session {
             });
             std::thread::Builder::new()
                 .name(format!("wolf-term-{}-w", id.0))
-                .spawn(move || write_loop(&writer_fd, &rx, &writer_stop))?;
+                .spawn(move || write_loop(&writer_fd, &rx, &writer_stop, &replies_queued))?;
             Ok::<_, io::Error>(session)
         })();
         let session = match threads {
@@ -407,7 +426,7 @@ impl Session {
             state.changed_all();
             (state.absorb_effects(Instant::now()), cell_px)
         };
-        self.send(bytes);
+        self.send_replies(bytes);
         if let Some(master) = self.control.lock().as_ref() {
             if let Err(e) = pty::set_window_size(master, (cols, rows), cell_px) {
                 tracing::warn!("resizing terminal {} failed: {e}", self.id.0);
@@ -425,13 +444,13 @@ impl Session {
         self.poke();
     }
 
-    /// The directory a split of this session starts in: the reported pwd when it exists,
-    /// else the shell process's cwd.
+    /// The directory the shell is in: the reported pwd once the reader found it to exist, else
+    /// the shell process's cwd, unchecked. No path is checked on the calling thread.
     pub(super) fn shell_cwd(&self) -> Option<PathBuf> {
-        let reported = self.state.lock().pwd.clone();
-        reported
-            .filter(|dir| dir.is_dir())
-            .or_else(|| pty::process_cwd(self.pid).filter(|dir| dir.is_dir()))
+        self.reported_dir
+            .lock()
+            .clone()
+            .or_else(|| pty::process_cwd(self.pid))
     }
 
     /// Sends typed bytes, first snapping the viewport back to the bottom.
@@ -452,8 +471,34 @@ impl Session {
             return;
         }
         if let Some(tx) = self.writer.lock().as_ref() {
-            let _ = tx.send(bytes);
+            let _ = tx.send(Outgoing {
+                bytes,
+                reply: false,
+            });
         }
+    }
+
+    /// Queues replies to a program's queries, whole and in order, while their bytes fit under
+    /// [`TERMINAL_REPLY_QUEUE_MAX`] with those still unwritten; the rest are dropped.
+    fn send_replies(&self, replies: Vec<Vec<u8>>) {
+        let writer = self.writer.lock();
+        let Some(tx) = writer.as_ref() else {
+            return;
+        };
+        let mut queued = self.replies_queued.load(Ordering::SeqCst);
+        let mut bytes = Vec::new();
+        for reply in replies {
+            if queued + reply.len() > TERMINAL_REPLY_QUEUE_MAX {
+                break;
+            }
+            queued += reply.len();
+            bytes.extend_from_slice(&reply);
+        }
+        if bytes.is_empty() {
+            return;
+        }
+        self.replies_queued.fetch_add(bytes.len(), Ordering::SeqCst);
+        let _ = tx.send(Outgoing { bytes, reply: true });
     }
 
     /// Wakes the reader, which then publishes what changed and rearms its deadlines.
@@ -571,19 +616,23 @@ impl TermState {
     }
 
     /// Handles what the emulator asked for during the last mutating call, returning the
-    /// bytes to write back to the pty.
-    fn absorb_effects(&mut self, now: Instant) -> Vec<u8> {
+    /// replies to write back to the pty, one per `WritePty`.
+    fn absorb_effects(&mut self, now: Instant) -> Vec<Vec<u8>> {
         let mut out = Vec::new();
         for effect in self.vt.take_effects() {
             match effect {
-                Effect::WritePty(bytes) => out.extend_from_slice(&bytes),
+                Effect::WritePty(bytes) => out.push(bytes),
                 Effect::TitleChanged => {
                     self.title = self.vt.title();
                     self.dirty = true;
                 }
+                // A report decode_pwd rejects changes nothing, so the last accepted one stands.
                 Effect::PwdChanged => {
-                    self.pwd = pty::decode_pwd(&self.vt.pwd());
-                    self.dirty = true;
+                    if let Some(dir) = pty::decode_pwd(&self.vt.pwd()) {
+                        self.pwd = Some(dir);
+                        self.pwd_unchecked = true;
+                        self.dirty = true;
+                    }
                 }
                 Effect::RenderHold(true) => {
                     self.hold_since.get_or_insert(now);
@@ -704,9 +753,11 @@ impl Reader {
         }
     }
 
-    /// Flushes a held prefix that timed out and publishes when due, returning when the
-    /// reader must next look.
+    /// Checks a new `OSC 7` directory, flushes a held prefix that timed out and publishes when
+    /// due, returning when the reader must next look.
     fn tick(&mut self) -> Instant {
+        // Before any frame, so a frame showing text printed after a report has it checked.
+        self.check_reported_dir();
         let now = Instant::now();
         let mut next = now + if self.eof { EOF_POLL } else { EXIT_POLL_CAP };
         let (bytes, frame) = {
@@ -749,6 +800,19 @@ impl Reader {
             self.publish(frame);
         }
         next
+    }
+
+    /// Publishes the last accepted `OSC 7` directory to `shell_cwd` when it exists, here on the
+    /// reader rather than on the thread that asks.
+    fn check_reported_dir(&self) {
+        let reported = {
+            let mut state = self.session.state.lock();
+            if !std::mem::take(&mut state.pwd_unchecked) {
+                return;
+            }
+            state.pwd.clone()
+        };
+        *self.session.reported_dir.lock() = reported.filter(|dir| dir.is_dir());
     }
 
     fn publish(&mut self, frame: TerminalFrame) {
@@ -827,7 +891,7 @@ impl Reader {
                     state.dirty = true;
                     state.absorb_effects(Instant::now())
                 };
-                self.session.send(replies);
+                self.session.send_replies(replies);
                 fed += n;
                 continue;
             }
@@ -900,10 +964,16 @@ impl Reader {
     }
 }
 
-/// The writer thread: every pty write, in order, from the session's queue.
-fn write_loop(master: &OwnedFd, rx: &mpsc::Receiver<Vec<u8>>, stop: &AtomicBool) {
-    while let Ok(bytes) = rx.recv() {
-        let mut rest = &bytes[..];
+/// The writer thread: every pty write, in order, from the session's queue. A reply's bytes leave
+/// `replies_queued` once written.
+fn write_loop(
+    master: &OwnedFd,
+    rx: &mpsc::Receiver<Outgoing>,
+    stop: &AtomicBool,
+    replies_queued: &AtomicUsize,
+) {
+    while let Ok(out) = rx.recv() {
+        let mut rest = &out.bytes[..];
         while !rest.is_empty() {
             if stop.load(Ordering::SeqCst) {
                 return;
@@ -933,6 +1003,9 @@ fn write_loop(master: &OwnedFd, rx: &mpsc::Receiver<Vec<u8>>, stop: &AtomicBool)
                 io::ErrorKind::Interrupted => {}
                 _ => return,
             }
+        }
+        if out.reply {
+            replies_queued.fetch_sub(out.bytes.len(), Ordering::SeqCst);
         }
     }
 }

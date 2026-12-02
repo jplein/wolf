@@ -40,6 +40,10 @@ pub const TERMINAL_PUBLISH_INTERVAL: Duration = Duration::from_millis(8);
 /// as released.
 pub const TERMINAL_RENDER_HOLD_MAX: Duration = Duration::from_secs(1);
 
+/// The most bytes of replies to a program's queries a session holds for its pty; a reply past
+/// it is dropped.
+pub const TERMINAL_REPLY_QUEUE_MAX: usize = 64 * 1024;
+
 /// How long a held `<C-w>` waits for the key after it before it is sent on its own, as
 /// Neovim's `timeoutlen`.
 pub const TERMINAL_PREFIX_TIMEOUT: Duration = Duration::from_secs(1);
@@ -363,8 +367,9 @@ impl TerminalRegistry {
         drawer.filter(|id| self.is_live(*id))
     }
 
-    /// The directory session `id`'s shell is in: its `OSC 7` report, else the operating
-    /// system's view. `None` for an unknown session or an unreadable cwd.
+    /// The directory session `id`'s shell is in: its last local `OSC 7` report once the
+    /// session's reader found it to exist, else the operating system's view, unchecked. `None`
+    /// for an unknown session or an unreadable cwd. No path is checked on the calling thread.
     pub(crate) fn shell_cwd(&self, id: TerminalId) -> Option<PathBuf> {
         self.get(id)?.shell_cwd()
     }
@@ -624,7 +629,7 @@ impl TerminalRegistry {
             return;
         };
         self.runtime.spawn(async move {
-            let cwd = match origin.shell_cwd() {
+            let cwd = match origin.shell_cwd().filter(|dir| dir.is_dir()) {
                 Some(cwd) => cwd,
                 None => {
                     let tab = crate::nvim::win_tabpage(nvim.clone(), win).await.ok();

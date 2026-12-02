@@ -19,6 +19,10 @@
 //! - Concurrent opens of every store from several handles lose no row.
 //! - A store whose connection is left on a `wolf.sqlite` that another connection's heal deleted
 //!   writes to the file the path names, which keeps the other store's rows.
+//! - A state dir a store creates is `0700`, and a `wolf.sqlite` it creates is `0600`, as are the
+//!   `-wal` and `-shm` SQLite then makes beside it (`notes/wolf-core-decisions.md`).
+//! - An existing `wolf.sqlite`, `-wal` or `-shm` that grants its group or others anything is
+//!   tightened to `0600` when a store opens it.
 //!
 //! The heal guard, which deletes nothing once the path names another file than the one found
 //! unusable, is pinned by the in-source `db.rs` tests.
@@ -33,7 +37,7 @@
 //! are literals from the spec, not crate constants, so a rename goes red.
 
 use std::fs;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
@@ -842,4 +846,153 @@ fn concurrent_opens_of_all_three_stores_keep_every_row() {
             kind.table()
         );
     }
+}
+
+/// The mode of a database file and its sidecars: the user's alone.
+const PRIVATE_FILE: u32 = 0o600;
+
+/// The mode of a state dir a store creates.
+const PRIVATE_DIR: u32 = 0o700;
+
+/// The permission bits of `path`.
+fn mode_of(path: &Path) -> u32 {
+    fs::metadata(path)
+        .unwrap_or_else(|err| panic!("failed to read the metadata of {}: {err}", path.display()))
+        .mode()
+        & 0o777
+}
+
+/// Fails unless a directory created with the default mode in `parent` has a group or other bit,
+/// as under a `022` umask. Otherwise a file or directory created with the umask's mode would
+/// pass the private-mode assertions by itself.
+fn assert_umask_leaves_group_or_other_bits(parent: &Path) {
+    let probe = parent.join("umask-probe");
+    fs::create_dir(&probe).expect("failed to create the umask probe directory");
+    let mode = mode_of(&probe);
+    assert_ne!(
+        mode & 0o077,
+        0,
+        "premise: a directory created with the default mode must grant its group or others \
+         something, as under a 022 umask; the probe is {mode:o}, so the private-mode assertions \
+         below could not fail"
+    );
+}
+
+/// A store that creates the state dir creates it `0700` and `wolf.sqlite` `0600`, and SQLite
+/// gives the `-wal` and `-shm` it makes beside the database the database's mode.
+///
+/// Premises about the SQLite that rusqlite bundles, each asserted here:
+///
+/// - It creates a database file with `0644` less the umask, so `wolf.sqlite` is private only
+///   when Wolf makes it so.
+/// - It creates `-wal` and `-shm` with the database file's mode, so a private database has
+///   private sidecars without Wolf touching them.
+/// - A store whose connection is still open leaves `-wal` and `-shm` on disk.
+#[test]
+fn a_new_wolf_sqlite_and_its_sidecars_are_private() {
+    let tmp = tempfile::tempdir().expect("failed to create the tempdir");
+    assert_umask_leaves_group_or_other_bits(tmp.path());
+    let state = tmp.path().join("state");
+    let db = state.join(DB_NAME);
+
+    let store = MruStore::open(&state);
+
+    for suffix in SIDECARS {
+        let sidecar = with_suffix(&db, suffix);
+        assert!(
+            sidecar.exists(),
+            "premise: a store whose connection is open must leave {} on disk; without it the \
+             sidecar modes below are not measured",
+            sidecar.display()
+        );
+    }
+    let db_mode = mode_of(&db);
+    assert_eq!(
+        db_mode, PRIVATE_FILE,
+        "a wolf.sqlite a store creates must be {PRIVATE_FILE:o}, not {db_mode:o}: a group or \
+         other bit means it kept the mode SQLite gave it from the umask"
+    );
+    let state_mode = mode_of(&state);
+    assert_eq!(
+        state_mode, PRIVATE_DIR,
+        "a state dir a store creates must be {PRIVATE_DIR:o}, not {state_mode:o}: a group or \
+         other bit means it was created with the umask's mode"
+    );
+    for suffix in SIDECARS {
+        let sidecar = with_suffix(&db, suffix);
+        let mode = mode_of(&sidecar);
+        assert_eq!(
+            mode,
+            PRIVATE_FILE,
+            "premise: SQLite must create {} with the database's mode {PRIVATE_FILE:o}, not \
+             {mode:o}. Another mode means it does not copy the database's mode, and the sidecars \
+             need a chmod of their own after the first write",
+            sidecar.display()
+        );
+    }
+    drop(store);
+}
+
+/// The table [`an_existing_wider_wolf_sqlite_is_tightened`] seeds through a raw connection, which
+/// no store reads or drops.
+const FIXTURE_TABLE: &str = "mode_fixture";
+
+/// An existing `wolf.sqlite` and its sidecars, all `0644`, are each tightened to `0600` when a
+/// store opens them.
+///
+/// The fixture's raw connection stays open, so its `-wal` and `-shm` stay on disk for the store
+/// to find, and no new file can take the fixture's inode number. The unchanged inode shows the
+/// store opened that file rather than healing it into a new one, which would be created private
+/// and pass by itself.
+#[test]
+fn an_existing_wider_wolf_sqlite_is_tightened() {
+    let tmp = tempfile::tempdir().expect("failed to create the tempdir");
+    let state = tmp.path().join("state");
+    fs::create_dir(&state).expect("failed to create the state dir");
+    let db = state.join(DB_NAME);
+
+    let conn = Connection::open(&db).expect("failed to open the fixture wolf.sqlite");
+    let journal: String = conn
+        .query_row("PRAGMA journal_mode=WAL", [], |row| row.get(0))
+        .expect("failed to set the fixture's journal_mode");
+    assert_eq!(journal, "wal", "premise: the fixture must be in WAL mode");
+    conn.execute_batch(&format!(
+        "CREATE TABLE {FIXTURE_TABLE} (x); INSERT INTO {FIXTURE_TABLE} VALUES (1);"
+    ))
+    .expect("failed to seed the fixture table");
+    let files: Vec<PathBuf> = std::iter::once(db.clone())
+        .chain(SIDECARS.iter().map(|suffix| with_suffix(&db, suffix)))
+        .collect();
+    for file in &files {
+        fs::set_permissions(file, fs::Permissions::from_mode(0o644)).unwrap_or_else(|err| {
+            panic!(
+                "premise: {} must exist while the fixture's connection is open, to be widened: \
+                 {err}",
+                file.display()
+            )
+        });
+    }
+
+    let fixture = ino(&db);
+
+    let store = MruStore::open(&state);
+
+    assert_eq!(
+        ino(&db),
+        fixture,
+        "premise: wolf.sqlite must still be the fixture's file after a store opened it; another \
+         inode means the store replaced it, and its fresh files say nothing about tightening"
+    );
+    for file in &files {
+        let mode = mode_of(file);
+        assert_eq!(
+            mode,
+            PRIVATE_FILE,
+            "{} was 0644 before a store opened it and must be {PRIVATE_FILE:o} after, not \
+             {mode:o}: 644 means the open does not tighten an existing file",
+            file.display()
+        );
+    }
+    drop(store);
+    drop(conn);
 }

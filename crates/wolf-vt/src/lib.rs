@@ -576,8 +576,8 @@ pub struct Terminal {
 unsafe impl Send for Terminal {}
 
 impl Terminal {
-    /// A terminal of `cols` by `rows` cells with libghostty-vt's defaults. Both must be
-    /// above zero.
+    /// A terminal of `cols` by `rows` cells with libghostty-vt's defaults, but with Kitty
+    /// graphics off. Both must be above zero.
     pub fn new(cols: u16, rows: u16) -> Result<Terminal, Error> {
         let mut term = Terminal {
             terminal: ptr::null_mut(),
@@ -593,7 +593,7 @@ impl Terminal {
             button_down: false,
         };
         // SAFETY: out-pointers are fields of `term`, whose Drop frees what was made (NULL included).
-        // Callbacks and userdata go in as the pointers themselves, as terminal.h requires.
+        // Callbacks and userdata go in as the pointers themselves (terminal.h), the image limit as `&u64`.
         unsafe {
             check(ffi::ghostty_terminal_new(
                 ptr::null(),
@@ -648,6 +648,17 @@ impl Terminal {
             set(ffi::GHOSTTY_TERMINAL_OPT_PWD_CHANGED, pwd as *const c_void)?;
             let hold: ffi::GhosttyTerminalRenderHoldFn = on_render_hold;
             set(ffi::GHOSTTY_TERMINAL_OPT_RENDER_HOLD, hold as *const c_void)?;
+            // Nothing paints Kitty images, so the protocol is off and a query gets no answer.
+            let no_images: u64 = 0;
+            let images = ffi::ghostty_terminal_set(
+                term.terminal,
+                ffi::GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT,
+                ptr::from_ref(&no_images).cast::<c_void>(),
+            );
+            // A build without Kitty graphics answers UNSUPPORTED and has nothing to turn off.
+            if images != ffi::GHOSTTY_UNSUPPORTED {
+                check(images)?;
+            }
         }
         Ok(term)
     }

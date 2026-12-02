@@ -690,11 +690,12 @@ fn the_packaged_icons_are_installed_at_the_sizes_their_directories_name() {
 /// dropping a runtime dependency from that list changes it silently.
 ///
 /// `GSETTINGS_SCHEMA_DIR` is deliberately NOT in this list, and the reason is a
-/// measurement rather than an opinion. The hook emits no such flag for ANY
-/// `buildInputs` configuration: the wrapper it writes is
-/// `makeCWrapper '…/bin/.wolf-gnome-wrapped' --prefix 'GIO_EXTRA_MODULES' … --set
-/// 'GDK_PIXBUF_MODULE_FILE' … XDG_DATA_DIRS …`, and schemas are supplied THROUGH
-/// `XDG_DATA_DIRS`, which is the standard GSettings lookup. The devShell exports the
+/// measurement rather than an opinion. The hook's `gappsWrapperArgs` carry no such
+/// flag for ANY `buildInputs` configuration: `postFixup` hands them to
+/// `wrapProgramShell`, whose shell script prefixes `GIO_EXTRA_MODULES` and
+/// `XDG_DATA_DIRS`, sets `GDK_PIXBUF_MODULE_FILE` and then `exec`s
+/// `…/bin/.wolf-gnome-wrapped`, and schemas are supplied THROUGH `XDG_DATA_DIRS`,
+/// which is the standard GSettings lookup. The devShell exports the
 /// variable explicitly, which is what made it look like part of the contract; the
 /// package does not, and does not need to. `packaged_binary_renders_typed_text_under_cage`
 /// launches the store binary with the whole devShell environment scrubbed, reaches
@@ -722,11 +723,12 @@ fn contains_bytes(haystack: &[u8], needle: &str) -> bool {
 ///
 /// ## Why bytes, and not `read_to_string`
 ///
-/// `wrapGAppsHook4` may produce either a `#!/bin/sh` wrapper script or a
-/// `makeBinaryWrapper` ELF. The variable NAMES appear in either, and this test must
-/// not encode which one the hook chose — a `read_to_string` would fail outright on
-/// the binary form, reporting a UTF-8 error where the finding is "the package is
-/// fine".
+/// The wrapper is a shell script, which
+/// [`the_packaged_wrapper_records_the_launch_environment_before_changing_it`] asserts.
+/// This test claims only that the variable NAMES are there, which holds for a
+/// `makeBinaryWrapper` ELF too, so it does not encode the wrapper's form: a
+/// `read_to_string` would fail outright on the binary form, reporting a UTF-8 error
+/// where this test's finding is "the package is fine".
 ///
 /// ## The premise, stated rather than assumed
 ///
@@ -1068,4 +1070,162 @@ fn the_packaged_output_carries_the_compiled_xterm_ghostty_entry() {
         entry.display(),
         bytes.len()
     );
+}
+
+// ---------------------------------------------------------------------------
+// Test 9: the launch record, written before the wrapper changes anything.
+
+/// The application binary the wrapper `exec`s, relative to the store root.
+const WRAPPED_RELATIVE: &str = "bin/.wolf-gnome-wrapped";
+
+/// The variables the hook itself sets for GTK's modules, which the launch record must
+/// name beside [`REQUIRED_WRAPPER_VARS`]: a shell started in a terminal pane would
+/// otherwise load the package's modules.
+const HOOK_MODULE_VARS: [&str; 2] = ["GIO_EXTRA_MODULES", "GDK_PIXBUF_MODULE_FILE"];
+
+/// The user's own `GIO_EXTRA_MODULES` the copy is launched with.
+const USER_GIO: &str = "/wolf-test/user-gio";
+
+/// The user's own `XDG_DATA_DIRS` the copy is launched with.
+const USER_SHARE: &str = "/wolf-test/user-share";
+
+/// The installed wrapper records, in `WOLF_LAUNCH_ENV`, every variable it changes, and
+/// keeps in `WOLF_LAUNCH_PRIOR_<name>` the value each held before it changed any, as
+/// `specs/terminal-panes.md`, "Terminal sessions", requires of the launcher.
+///
+/// ## How the environment is read
+///
+/// A copy of the wrapper script runs in a temp dir with its `exec` of
+/// [`WRAPPED_RELATIVE`] pointed at a script there that runs `env`, so the test reads
+/// the environment the application would start with, and nothing of the application
+/// runs. The copy starts from an environment holding only `PATH` and the user's own
+/// [`USER_GIO`] and [`USER_SHARE`], so `FONTCONFIG_FILE` was unset before it.
+///
+/// ## Falsifiers
+///
+/// Drop `--run "$wolfLaunchRecord"` from the `wrapProgramShell` call; the
+/// `WOLF_LAUNCH_ENV` assertion fires. Move it after `"''${gappsWrapperArgs[@]}"`; the
+/// prior of `GIO_EXTRA_MODULES` is then the prefixed value, and the prior assertion
+/// fires.
+#[test]
+#[ignore = "reads the installed Nix output; run through ./tools/wolf-package-smoke.sh"]
+fn the_packaged_wrapper_records_the_launch_environment_before_changing_it() {
+    const TEST: &str = "the_packaged_wrapper_records_the_launch_environment_before_changing_it";
+
+    let out = packaged_out(TEST);
+    let wrapper = out.join(BIN_RELATIVE);
+    let bytes = read_bytes(TEST, "the installed wrapper", &wrapper);
+
+    // --- Assertion 1: a shell script that execs the application ----------------
+    assert!(
+        bytes.starts_with(b"#!"),
+        "{TEST}: {} does not start with `#!`, so it is not the shell wrapper \
+         `wrapProgramShell` writes. A `makeBinaryWrapper` ELF has no `--run`, so it cannot \
+         record what the launch environment held before it changed it.",
+        wrapper.display()
+    );
+    let script = String::from_utf8(bytes)
+        .unwrap_or_else(|e| panic!("{TEST}: the wrapper script is not UTF-8: {e}"));
+    let wrapped = out.join(WRAPPED_RELATIVE);
+    let wrapped = wrapped
+        .to_str()
+        .unwrap_or_else(|| panic!("{TEST}: the store path {} is not UTF-8", wrapped.display()));
+    assert!(
+        script.contains(wrapped),
+        "{TEST}: the wrapper script never names {wrapped}, so it does not start the \
+         packaged application and the copy below could not stand in for it. It reads:\n{script}"
+    );
+
+    // --- The copy, which prints its environment instead of starting the app -----
+    let dir = wolf_test_support::unique_temp_dir("wolf-wrapper-env");
+    let interpreter = script.lines().next().unwrap_or_default();
+    let print_env = dir.join("print-env");
+    write_executable(TEST, &print_env, &format!("{interpreter}\nexec env\n"));
+    let copy = dir.join("wolf-gnome");
+    let print_env_text = print_env
+        .to_str()
+        .unwrap_or_else(|| panic!("{TEST}: the temp path {} is not UTF-8", print_env.display()));
+    write_executable(TEST, &copy, &script.replace(wrapped, print_env_text));
+
+    let path = std::env::var_os("PATH")
+        .unwrap_or_else(|| panic!("{TEST}: PATH is unset, so the copy cannot find `env`"));
+    let output = std::process::Command::new(&copy)
+        .env_clear()
+        .env("PATH", path)
+        .env("GIO_EXTRA_MODULES", USER_GIO)
+        .env("XDG_DATA_DIRS", USER_SHARE)
+        .output()
+        .unwrap_or_else(|e| panic!("{TEST}: failed to run {}: {e}", copy.display()));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success(),
+        "{TEST}: the wrapper's copy exited {:?}, so its environment was not printed. stderr \
+         reads:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let env: std::collections::BTreeMap<&str, &str> = stdout
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .collect();
+
+    // --- Assertion 2: the record names every variable the wrapper changes ------
+    let listed: Vec<&str> = env
+        .get("WOLF_LAUNCH_ENV")
+        .map(|names| names.split(':').collect())
+        .unwrap_or_default();
+    let unlisted: Vec<&str> = REQUIRED_WRAPPER_VARS
+        .iter()
+        .chain(HOOK_MODULE_VARS.iter())
+        .copied()
+        .filter(|name| !listed.contains(name))
+        .collect();
+    assert!(
+        unlisted.is_empty(),
+        "{TEST}: WOLF_LAUNCH_ENV is {:?}, which leaves out {unlisted:?}. A terminal pane's \
+         shell then keeps the wrapper's value of each, so programs started there load the \
+         package's modules and binaries. No WOLF_LAUNCH_ENV at all means the wrapper records \
+         nothing. The environment reads:\n{stdout}",
+        env.get("WOLF_LAUNCH_ENV")
+    );
+
+    // --- Assertion 3: each prior is the value before the wrapper changed it -----
+    for (name, user) in [
+        ("GIO_EXTRA_MODULES", USER_GIO),
+        ("XDG_DATA_DIRS", USER_SHARE),
+    ] {
+        let prior = format!("WOLF_LAUNCH_PRIOR_{name}");
+        assert_eq!(
+            env.get(prior.as_str()).copied(),
+            Some(user),
+            "{TEST}: {prior} must hold the user's own {user}. The prefixed value means the \
+             record runs after the flags that change {name}; none means it is not recorded. \
+             The environment reads:\n{stdout}"
+        );
+    }
+    assert!(
+        !env.contains_key("WOLF_LAUNCH_PRIOR_FONTCONFIG_FILE"),
+        "{TEST}: FONTCONFIG_FILE was unset before the wrapper, so it must have no prior, and a \
+         session removes it; a prior of the package's fonts.conf means the record runs after \
+         the flags. The environment reads:\n{stdout}"
+    );
+
+    // --- Assertion 4: the wrapper did change what it recorded ------------------
+    let gio = env.get("GIO_EXTRA_MODULES").copied();
+    assert_ne!(
+        gio,
+        Some(USER_GIO),
+        "{TEST}: GIO_EXTRA_MODULES is still the user's {USER_GIO} after the wrapper, so the \
+         wrapper prefixes nothing and the prior above shows no ordering at all."
+    );
+}
+
+/// Writes `text` to `path` and makes it executable.
+fn write_executable(test: &str, path: &Path, text: &str) {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::write(path, text)
+        .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", path.display()));
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
+        .unwrap_or_else(|e| panic!("{test}: failed to make {} executable: {e}", path.display()));
 }

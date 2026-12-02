@@ -20,7 +20,8 @@
 //! short and never span an `.await`.
 
 use std::ffi::OsString;
-use std::os::unix::fs::MetadataExt;
+use std::fs::Permissions;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -44,6 +45,9 @@ const LEGACY_FILE_NAMES: [&str; 5] = [
 /// fail immediately with `SQLITE_BUSY`. Installed before anything else — see
 /// [`connect`].
 const BUSY_TIMEOUT_MS: u32 = 2000;
+
+/// The mode of `wolf.sqlite` and its sidecars: its owner's alone.
+const DB_FILE_MODE: u32 = 0o600;
 
 /// One step of a state table's migration, run inside [`ensure_table`]'s
 /// transaction. A failed step rolls the whole open back.
@@ -288,6 +292,10 @@ fn db_path(dir: &Path) -> PathBuf {
 /// only differ from the file SQLite opened, which makes [`remove_unusable`] skip a
 /// removal; one read after it could name a replacement, which a heal would delete.
 ///
+/// The files are made [`DB_FILE_MODE`] right after the open and before the pragmas: SQLite
+/// creates the database with the umask's mode, and creates `-wal` and `-shm` on the first WAL
+/// write with the database's mode.
+///
 /// A failing pragma hands the connection back in [`OpenFailure::opened`]; a failing
 /// `Connection::open` carries `None`.
 fn connect(path: &Path) -> Result<Opened, OpenFailure> {
@@ -296,6 +304,7 @@ fn connect(path: &Path) -> Result<Opened, OpenFailure> {
         error,
         opened: None,
     })?;
+    restrict_db_files(path);
     let opened = Opened {
         conn,
         file: before.or_else(|| file_id(path)),
@@ -310,6 +319,31 @@ fn connect(path: &Path) -> Result<Opened, OpenFailure> {
             error,
             opened: Some(Box::new(opened)),
         }),
+    }
+}
+
+/// Narrows `wolf.sqlite` at `path`, and its `-wal` and `-shm` sidecars where they exist, to
+/// [`DB_FILE_MODE`].
+fn restrict_db_files(path: &Path) {
+    restrict_db_file(path);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        restrict_db_file(Path::new(&sidecar));
+    }
+}
+
+/// Sets `path` to [`DB_FILE_MODE`] when it exists and grants its group or others anything. A
+/// failure is logged, never returned: the store works without it.
+fn restrict_db_file(path: &Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return;
+    };
+    if meta.permissions().mode() & 0o077 == 0 {
+        return;
+    }
+    if let Err(e) = std::fs::set_permissions(path, Permissions::from_mode(DB_FILE_MODE)) {
+        tracing::debug!("could not make {} private: {e}", path.display());
     }
 }
 
@@ -419,7 +453,7 @@ fn is_unusable_file(err: &rusqlite::Error) -> bool {
 /// newer gets its flag set. Any other failure logs and returns `None` without
 /// touching the file, and [`Table::with_conn`] retries the open on the next use.
 fn open_or_heal(dir: &Path, specs: &[&'static TableSpec], newer: &[AtomicBool]) -> Option<Opened> {
-    let _ = std::fs::create_dir_all(dir);
+    let _ = crate::state::create_private_dir(dir);
     let path = db_path(dir);
     let names: Vec<&str> = specs.iter().map(|s| s.name).collect();
     let table = names.join(",");

@@ -57,7 +57,9 @@ Core spawns the shell with `libc::openpty` and `std::process::Command`, whose `p
 
 - The program is `$SHELL`, else the shell in the user's passwd entry, else `/bin/sh`. The API takes an explicit command as well, so tests run `/bin/sh`.
 - macOS starts a login shell (`-l`), as its terminals do; Linux starts an interactive non-login shell, as GNOME's do.
-- The environment is the app's own plus `COLORTERM=truecolor`, `TERM_PROGRAM=Wolf`, a terminal type, and `WOLF_TAB_ID` naming the session's tab ([cli-and-file-open.md](cli-and-file-open.md#3-tab-ids) §3). `WOLF_TAB_ID` is removed when the session's core has no tab ID, so a value the app inherited never reaches a shell.
+- The environment is the one the app was launched with, plus `COLORTERM=truecolor`, `TERM_PROGRAM=Wolf`, a terminal type, and `WOLF_TAB_ID` naming the session's tab ([cli-and-file-open.md](cli-and-file-open.md#3-tab-ids) §3). `WOLF_TAB_ID` is removed when the session's core has no tab ID, so a value the app inherited never reaches a shell.
+
+  What Wolf's launcher adds to the app's environment never reaches a shell. The launcher names each variable it sets or changes in `WOLF_LAUNCH_ENV`, separated by `:`, and keeps the value each held before, when it was set, in `WOLF_LAUNCH_PRIOR_<name>`. A session gives each named variable that value, or removes it when there is none, and removes the record. The launcher is the Linux package's wrapper, which records before it sets anything, and on macOS the app, which records each bundle default it sets.
 
   When the terminfo directory the front-end configures holds the `xterm-ghostty` entry, the type is `xterm-ghostty` and `TERMINFO` names that directory, replacing any inherited one; the front-ends read it from `WOLF_TERMINFO_DIR`, which the bundle and the package wrapper default. Otherwise the type is `xterm-256color` and Wolf sets no `TERMINFO`, because test binaries and runs outside a bundle or package have no entry, and every host database knows `xterm-256color`. The entry is compiled at build time from the pinned libghostty-vt release's terminfo source and ships at `Wolf.app/Contents/Resources/terminfo` and the package's `share/wolf/terminfo`, so no host database is relied on.
 
@@ -82,6 +84,8 @@ The placeholder buffer is created by an `init.lua` helper and is:
 Being unnamed and `nofile` keeps the path-based trackers (`current_file`, `buffers`, `open_files`) blind to it. `wolf_buffers` reports the id per window as `Snapshot.win_buffers[win].terminal: Option<TerminalId>`. A pane is a terminal pane exactly when its window has one; like preview mode, this is derived and never stored.
 
 Splitting a terminal pane, with `<C-w>s` or `<C-w>v` in the pane, or with a split command while it is the active pane, splits the placeholder window and gives the new window a new session, one pty per pane. Its cwd is the origin shell's directory: its `OSC 7` report, else the operating system's view of the shell process's cwd, else the tabpage cwd. The split reaches the front-end as an ordinary `Split` intent.
+
+An `OSC 7` report counts only when its host is empty, `localhost` or the machine's host name, so a directory a shell on another host reports, such as over `ssh`, is never taken for a local one, and any other report leaves the last one standing. Core checks that the reported directory exists on the session's reader thread, never on the thread that asks for the cwd.
 
 The front-end focuses a terminal pane like any other and sends `FocusWin` for its placeholder, which keeps Neovim's current window, `active_win` and every current-window command consistent.
 
@@ -124,7 +128,7 @@ The frame carries the cursor style the program set, and the front-end decides ho
 
 Focus needs the window as well as the pane, as in Ghostty, which hollows the cursor when its window loses focus: the cursor shows where typed keys go, and keys reach no pane of a window that is not key or active. It also keeps the cursor in step with the focus reports a mode-1004 program receives.
 
-On the bridge, from g02, a frame is an opaque handle with flat per-row accessors mirroring the grid read path, and no callback crosses it mid-stream. Kitty graphics are not painted.
+On the bridge, from g02, a frame is an opaque handle with flat per-row accessors mirroring the grid read path, and no callback crosses it mid-stream. Kitty graphics are turned off, so libghostty-vt stores no image, and a program that asks whether they work gets no answer, which the protocol reads as unsupported.
 
 ## Input
 
@@ -203,7 +207,7 @@ Scripted paths can still make a Neovim terminal (`termopen`, `jobstart({term=tru
 
 ## Present limitations
 
-Wolf's terminals have no unsafe-paste prompt, no `OSC 52` clipboard, no bell, no title display, no kitty graphics painting, no `OSC 8` link clicks, no scrollback search, and no use of `OSC 133` prompt marks.
+Wolf's terminals have no unsafe-paste prompt, no `OSC 52` clipboard, no bell, no title display, no kitty graphics, no `OSC 8` link clicks, no scrollback search, and no use of `OSC 133` prompt marks.
 
 The `xterm-ghostty` type does not travel. `ssh` to a host without the entry hands the remote programs a terminal type that host cannot look up, and `sudo` clears `TERMINFO` by default, so a program under it does not find Wolf's entry. Wolf works around neither.
 

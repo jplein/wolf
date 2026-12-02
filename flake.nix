@@ -555,6 +555,7 @@
               nativeBuildInputs = [
                 pkgs.pkg-config
                 pkgs.wrapGAppsHook4
+                pkgs.makeShellWrapper
                 pkgs.desktop-file-utils
               ];
 
@@ -686,8 +687,24 @@
 
               # The app alone: `bin/wolf` links no GTK, and a wrapper would hand it the app's environment.
               dontWrapGApps = true;
+              # Only a shell wrapper runs `--run`, which records the launch environment before a flag changes it.
+              # See notes/flake.nix.md#wrapper-environment
               postFixup = ''
-                wrapGApp "$out/bin/wolf-gnome"
+                wolfLaunchNames=()
+                for ((i = 0; i < ''${#gappsWrapperArgs[@]}; i++)); do
+                  case "''${gappsWrapperArgs[i]}" in
+                    --set | --set-default | --unset | --prefix | --suffix)
+                      wolfLaunchNames+=("''${gappsWrapperArgs[i + 1]}")
+                      ;;
+                  esac
+                done
+                mapfile -t wolfLaunchNames < <(printf '%s\n' "''${wolfLaunchNames[@]}" | sort -u)
+                wolfLaunchRecord=""
+                for name in "''${wolfLaunchNames[@]}"; do
+                  wolfLaunchRecord+="if [ -n \"\''${$name+set}\" ]; then export WOLF_LAUNCH_PRIOR_$name=\"\$$name\"; fi; "
+                done
+                wolfLaunchRecord+="export WOLF_LAUNCH_ENV=$(IFS=:; echo "''${wolfLaunchNames[*]}")"
+                wrapProgramShell "$out/bin/wolf-gnome" --run "$wolfLaunchRecord" "''${gappsWrapperArgs[@]}"
               '';
 
               meta = {

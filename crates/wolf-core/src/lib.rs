@@ -171,7 +171,7 @@ pub use terminal::{
     TerminalCursorStyle, TerminalFrame, TerminalId, TerminalMouseEvent, TerminalMouseKind,
     TerminalScrollEvent, TerminalScrollbar, TerminalTarget, TerminalUnderline,
     TERMINAL_HANGUP_GRACE, TERMINAL_PREFIX_TIMEOUT, TERMINAL_PUBLISH_INTERVAL,
-    TERMINAL_RENDER_HOLD_MAX, TERMINFO_DIR_ENV,
+    TERMINAL_RENDER_HOLD_MAX, TERMINAL_REPLY_QUEUE_MAX, TERMINFO_DIR_ENV,
 };
 pub use tree::{
     ancestors_to_reveal, children_of, node_rel_path, rel_path_for, TreeIndex, TreeIndexCache,

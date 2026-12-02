@@ -8,8 +8,62 @@
 //! directory once. [`migrate_legacy_swap_dir`] moves a project's swap directory from its
 //! legacy name.
 
+use std::fs::{DirBuilder, Permissions};
+use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
+
+/// The mode of every directory Wolf creates under [`state_dir`]: its owner's alone.
+pub(crate) const PRIVATE_DIR_MODE: u32 = 0o700;
+
+/// Creates `dir` and any missing parents with [`PRIVATE_DIR_MODE`]. A directory that already
+/// exists keeps its mode.
+pub(crate) fn create_private_dir(dir: &Path) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(PRIVATE_DIR_MODE)
+        .create(dir)
+}
+
+/// Creates `path` like [`create_private_dir`], then narrows it to [`PRIVATE_DIR_MODE`] when it
+/// grants its group or others anything.
+///
+/// A failed narrowing is logged, not returned, so a directory Wolf cannot chmod never stops
+/// Neovim from starting. Only a failure to create the directory or to read its mode is an error.
+pub(crate) fn ensure_private_dir(path: &Path) -> io::Result<()> {
+    create_private_dir(path)?;
+    let mode = std::fs::metadata(path)?.permissions().mode();
+    if mode & 0o077 != 0 {
+        if let Err(e) = std::fs::set_permissions(path, Permissions::from_mode(PRIVATE_DIR_MODE)) {
+            tracing::warn!("wolf-core: could not make {} private: {e}", path.display());
+        }
+    }
+    Ok(())
+}
+
+/// Makes [`state_dir`] and its swap root private, creating them when absent, as
+/// [`crate::api::WolfCore::start`] does before it opens any store.
+///
+/// The directories Wolf creates per project and per spawn are made private where they are
+/// created. A failure is logged and never stops a start.
+pub(crate) fn keep_state_private() {
+    let Some(state) = state_dir() else {
+        return;
+    };
+    keep_private(&state);
+    keep_private(&state.join("swap"));
+}
+
+/// [`ensure_private_dir`], with its error logged.
+fn keep_private(dir: &Path) {
+    if let Err(e) = ensure_private_dir(dir) {
+        tracing::warn!(
+            "wolf-core: could not create private state dir {}: {e}",
+            dir.display()
+        );
+    }
+}
 
 /// Resolves the per-platform application-state directory that holds
 /// `wolf.sqlite`.
@@ -255,8 +309,8 @@ const INIT_USER_TEMPLATE: &str = "\
 /// This is the sole exception to "Wolf never writes into the user's state-dir
 /// subtrees", and it fires only while the directory is provably untouched:
 ///
-/// - `dir` missing: create it (`create_dir_all`), write the template,
-///   `Ok(true)`.
+/// - `dir` missing: create it and its parents with mode `0700`, write the
+///   template, `Ok(true)`.
 /// - `dir` exists with ZERO entries: write the template, `Ok(true)`.
 /// - `dir` non-empty: touch NOTHING — even when `init_user.lua` itself is
 ///   absent (the user may have deleted the template on purpose; a non-empty
@@ -269,7 +323,7 @@ pub fn seed_runtime_user_dir(dir: &Path) -> std::io::Result<bool> {
             }
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir)?;
+            create_private_dir(dir)?;
         }
         Err(e) => return Err(e),
     }

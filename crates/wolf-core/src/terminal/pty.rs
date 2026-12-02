@@ -27,6 +27,14 @@ const FALLBACK_TERM: &str = "xterm-256color";
 /// macOS's ncurses writes and reads.
 const GHOSTTY_ENTRY_PATHS: [&str; 2] = ["x/xterm-ghostty", "78/xterm-ghostty"];
 
+/// The variable in which Wolf's launcher names, `:`-separated, each variable it set or changed
+/// in the app's environment. See `specs/terminal-panes.md#terminal-sessions`.
+const LAUNCH_ENV: &str = "WOLF_LAUNCH_ENV";
+
+/// The prefix of the variable holding the value a [`LAUNCH_ENV`] name had before the launcher
+/// changed it, present only when it was set. See `specs/terminal-panes.md#terminal-sessions`.
+const LAUNCH_ENV_PRIOR_PREFIX: &str = "WOLF_LAUNCH_PRIOR_";
+
 /// A spawned shell: its process and the pty master it talks through.
 pub(crate) struct Spawned {
     pub(crate) child: Child,
@@ -48,7 +56,8 @@ pub(crate) struct ShellEnv<'a> {
 /// as the leader of a new session whose controlling terminal is the pty. The shell is
 /// `xterm-ghostty` with `TERMINFO` set to `env.terminfo` when that directory holds the entry,
 /// else `xterm-256color` with the inherited `TERMINFO`. `WOLF_TAB_ID` is `env.tab_id`, and is
-/// removed when there is none.
+/// removed when there is none. Each variable the launcher recorded in [`LAUNCH_ENV`] takes back
+/// the value it had before the launcher, or is removed, and the record itself is removed.
 pub(crate) fn spawn(
     command: &TerminalCommand,
     cwd: &Path,
@@ -80,6 +89,13 @@ pub(crate) fn spawn(
 
     let mut cmd = Command::new(&command.program);
     cmd.args(&command.args).current_dir(cwd);
+    // The launcher's variables reach no shell: each takes back its prior value or goes.
+    for (name, prior) in launch_env_undo() {
+        match prior {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
     // Setting TERMINFO replaces one the app inherited, such as a Ghostty shell's.
     match ghostty_terminfo(env.terminfo) {
         Some(dir) => cmd.env("TERM", GHOSTTY_TERM).env("TERMINFO", dir),
@@ -113,6 +129,29 @@ pub(crate) fn spawn(
     drop(cmd);
     set_nonblocking(&master)?;
     Ok(Spawned { child, master })
+}
+
+/// The changes that undo the launcher's: for each name in [`LAUNCH_ENV`], its prior value or
+/// `None` to remove it, and `None` for each prior and for the record itself. Empty without a
+/// record.
+fn launch_env_undo() -> Vec<(OsString, Option<OsString>)> {
+    let Some(names) = std::env::var_os(LAUNCH_ENV) else {
+        return Vec::new();
+    };
+    let mut undo = Vec::new();
+    for name in names.as_bytes().split(|&byte| byte == b':') {
+        if name.is_empty() || name.contains(&b'=') {
+            continue;
+        }
+        let name = OsStr::from_bytes(name).to_os_string();
+        let mut prior_name = OsString::from(LAUNCH_ENV_PRIOR_PREFIX);
+        prior_name.push(&name);
+        let prior = std::env::var_os(&prior_name);
+        undo.push((prior_name, None));
+        undo.push((name, prior));
+    }
+    undo.push((OsString::from(LAUNCH_ENV), None));
+    undo
 }
 
 /// `dir` when it holds the compiled `xterm-ghostty` entry in either layout.
@@ -180,10 +219,24 @@ fn passwd_shell() -> Option<PathBuf> {
 }
 
 /// The directory a pwd report names: a `file://host/path` URI, percent-decoded, or a bare
-/// absolute path. `None` for an empty report or anything else.
+/// absolute path. A URI counts only when its host is empty, `localhost` or this machine's host
+/// name, compared without case, so another host's path is `None`. `None` too for an empty
+/// report or anything else.
 pub(crate) fn decode_pwd(raw: &str) -> Option<PathBuf> {
+    decode_pwd_on(raw, host_name().as_deref())
+}
+
+/// [`decode_pwd`] on a machine whose host name is `local`.
+fn decode_pwd_on(raw: &str, local: Option<&str>) -> Option<PathBuf> {
     let path = if let Some(rest) = raw.strip_prefix("file://") {
         let slash = rest.find('/')?;
+        let host = &rest[..slash];
+        let local_host = host.is_empty()
+            || host.eq_ignore_ascii_case("localhost")
+            || local.is_some_and(|name| host.eq_ignore_ascii_case(name));
+        if !local_host {
+            return None;
+        }
         percent_decode(&rest[slash..])
     } else if raw.starts_with('/') {
         raw.as_bytes().to_vec()
@@ -191,6 +244,18 @@ pub(crate) fn decode_pwd(raw: &str) -> Option<PathBuf> {
         return None;
     };
     Some(PathBuf::from(OsString::from_vec(path)))
+}
+
+/// This machine's host name, from `gethostname`.
+fn host_name() -> Option<String> {
+    let mut buf = [0_u8; 256];
+    // SAFETY: `buf` is valid for the length given, which leaves its last byte NUL, so the name
+    // is terminated even when gethostname truncates it.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len() - 1) } != 0 {
+        return None;
+    }
+    let name = std::ffi::CStr::from_bytes_until_nul(&buf).ok()?;
+    name.to_str().ok().map(str::to_owned)
 }
 
 /// Decodes `%XX` escapes; a `%` not followed by two hex digits stays as it is.
@@ -336,7 +401,7 @@ mod tests {
     use std::ffi::OsStr;
     use std::path::PathBuf;
 
-    use super::{decode_pwd, default_command_from};
+    use super::{decode_pwd_on, default_command_from};
 
     #[test]
     fn default_command_prefers_shell_then_passwd_then_bin_sh() {
@@ -376,13 +441,33 @@ mod tests {
 
     #[test]
     fn pwd_reports_decode_to_paths() {
+        let decode = |raw: &str| decode_pwd_on(raw, Some("wolf-box"));
         assert_eq!(
-            decode_pwd("file://host/a%20b"),
+            decode("file:///a%20b"),
             Some(PathBuf::from("/a b")),
-            "a file URI's host is dropped and its path percent-decoded"
+            "a file URI with no host names a local path, percent-decoded"
         );
-        assert_eq!(decode_pwd("file:///x"), Some(PathBuf::from("/x")));
-        assert_eq!(decode_pwd("/y"), Some(PathBuf::from("/y")));
-        assert_eq!(decode_pwd(""), None, "an empty report names no directory");
+        assert_eq!(
+            decode("file://localhost/x"),
+            Some(PathBuf::from("/x")),
+            "localhost is this machine"
+        );
+        assert_eq!(
+            decode("file://LOCALHOST/x"),
+            Some(PathBuf::from("/x")),
+            "localhost compares without case"
+        );
+        assert_eq!(
+            decode("file://WOLF-BOX/x"),
+            Some(PathBuf::from("/x")),
+            "this machine's host name, compared without case, is local"
+        );
+        assert_eq!(
+            decode("file://elsewhere/x"),
+            None,
+            "another host's path is never taken for a local one"
+        );
+        assert_eq!(decode("/y"), Some(PathBuf::from("/y")));
+        assert_eq!(decode(""), None, "an empty report names no directory");
     }
 }

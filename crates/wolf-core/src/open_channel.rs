@@ -372,8 +372,10 @@ pub struct OpenListener {
 }
 
 impl OpenListener {
-    /// Listens on the socket in `state_dir`, creating the directory, and calls `wake` after
-    /// queueing each request.
+    /// Listens on the socket in `state_dir`, and calls `wake` after queueing each request.
+    ///
+    /// `bind` creates `state_dir` with mode `0700`, or narrows an existing one to it, before it
+    /// binds, and refuses a directory it cannot make private with [`OpenChannelError::Io`].
     ///
     /// A socket whose connect is refused is stale, and is replaced. A live listener's socket is
     /// [`OpenChannelError::InUse`]. Any other connect failure, or a file at the path that is not
@@ -385,7 +387,15 @@ impl OpenListener {
         // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
         let socket = open_socket_path(state_dir)?;
-        fs::create_dir_all(state_dir)?;
+        // Bound only inside a directory no other user can enter, so no chmod window exposes it.
+        crate::state::ensure_private_dir(state_dir)?;
+        if fs::metadata(state_dir)?.permissions().mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "the state directory cannot be made private",
+            )
+            .into());
+        }
         if let Ok(meta) = fs::symlink_metadata(&socket) {
             match UnixStream::connect(&socket) {
                 Ok(_) => return Err(OpenChannelError::InUse(socket)),

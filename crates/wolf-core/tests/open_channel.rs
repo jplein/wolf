@@ -774,6 +774,37 @@ fn the_socket_is_private_to_the_user() {
     );
 }
 
+/// A state dir that grants its group or others anything is made `0700` before the socket is
+/// bound in it, so no other user can reach the socket before its own `chmod`.
+#[test]
+fn binding_tightens_a_wider_state_dir() {
+    let state = fresh_state();
+    std::fs::create_dir_all(&state).expect("failed to create the state dir");
+    std::fs::set_permissions(&state, std::fs::Permissions::from_mode(0o755))
+        .expect("failed to widen the state dir");
+
+    let listener = match OpenListener::bind(&state, noop_wake()) {
+        Ok(listener) => listener,
+        Err(e) => panic!(
+            "bind must make a 0755 state dir private and then listen in it, but failed with \
+             {e:?}. An Io error of kind PermissionDenied means it refused the dir as not private \
+             without first tightening it."
+        ),
+    };
+    let mode = std::fs::metadata(&state)
+        .expect("the state dir must exist")
+        .permissions()
+        .mode();
+    assert_eq!(
+        mode & 0o777,
+        0o700,
+        "bind must leave the state dir 0700, so no other user can enter it to reach the socket; \
+         it is {:o}, which means bind listened in a dir it did not make private.",
+        mode & 0o777
+    );
+    drop(listener);
+}
+
 #[test]
 fn connect_or_launch_waits_for_a_launched_app() {
     let state = fresh_state();

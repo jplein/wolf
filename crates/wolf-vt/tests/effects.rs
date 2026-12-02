@@ -16,6 +16,10 @@
 //!   as the program sent it.
 //! - `RENDER_HOLD` fires with `true` when mode 2026 is set, with `false` when it is reset, and
 //!   with `false` when the terminal is resized during a hold.
+//! - A Kitty graphics query (`APC G … a=q …`) is answered `APC G i=31;OK` while the image
+//!   storage limit is its default, and gets no reply once the limit is `0`. A primary device
+//!   attributes query (`CSI c`) is answered `CSI ? 62;22 c` either way, and replies are written
+//!   in the order of their queries. A probe of the pinned library on Linux measured each.
 
 use wolf_vt::{Effect, Terminal};
 
@@ -155,5 +159,37 @@ fn synchronized_output_queues_render_holds() {
         "a resize during a hold must end it with RenderHold(false); the effects are {effects:?}. \
          Nothing means effects queued by `resize` are dropped, and core would keep deferring \
          publishes until its maximum."
+    );
+}
+
+/// A Kitty graphics query followed by a device attributes query.
+const KITTY_QUERY_THEN_DA1: &[u8] = b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c";
+
+/// The primary device attributes reply libghostty-vt gives.
+const DA1_REPLY: &[u8] = b"\x1b[?62;22c";
+
+/// Kitty graphics are off, so a graphics query gets no reply, which the protocol reads as
+/// unsupported, while the device attributes query after it is still answered.
+#[test]
+fn a_kitty_graphics_query_gets_no_reply() {
+    let mut term = terminal(20, 5);
+    let _ = term.take_effects();
+
+    term.feed(KITTY_QUERY_THEN_DA1);
+    let effects = term.take_effects();
+    let writes: Vec<&Vec<u8>> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::WritePty(bytes) => Some(bytes),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        writes,
+        vec![&DA1_REPLY.to_vec()],
+        "a Kitty graphics query then CSI c must queue exactly one WritePty, the device \
+         attributes reply; the effects are {effects:?}. A first write of ESC _ G i=31;OK ESC \\ \
+         means Kitty graphics are still on, so a program is told images work; no write at all \
+         means the query swallowed the CSI c after it."
     );
 }

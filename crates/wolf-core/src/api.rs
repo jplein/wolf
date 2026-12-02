@@ -467,6 +467,7 @@ impl WolfCore {
 
         // The pump records opens into `mru` under nvim's live cwd, the redraw handler cwd changes
         // into `recent_dirs`; only palette activation records into `command_mru`.
+        crate::state::keep_state_private();
         let (mru, recent_dirs, command_mru) = open_stores();
 
         // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
@@ -1990,8 +1991,10 @@ impl WolfCore {
     }
 
     /// The directory session `id`'s shell is in, which a front-end persists as a terminal
-    /// leaf's `path`: its `OSC 7` report, else the operating system's view of the shell's
-    /// cwd. `None` for an unknown session or an unreadable cwd. No RPC.
+    /// leaf's `path`: the directory of its last local `OSC 7` report once the session's reader
+    /// has found that directory to exist, else the operating system's view of the shell's cwd,
+    /// unchecked. `None` for an unknown session or an unreadable cwd. No RPC, and no path is
+    /// checked on the calling thread.
     #[must_use]
     pub fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf> {
         self.terminals.shell_cwd(id)

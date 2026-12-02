@@ -100,19 +100,19 @@ final class TabCore {
   /// to present a fatal alert).
   static func start(launchCwd: String, coordinator: AppDelegate?) -> TabCore? {
     // Point wolf-core at the bundled Neovim unless a developer has already
-    // exported `WOLF_NVIM_BIN` (overwrite=0 so the dev override wins).
+    // exported `WOLF_NVIM_BIN`, so the dev override wins.
     if let bin = Self.nvimBinPath() {
-      setenv("WOLF_NVIM_BIN", bin, 0)
+      Self.setLaunchDefault("WOLF_NVIM_BIN", bin)
     }
     // Point wolf-core's content search at the bundled ripgrep unless a developer
-    // has already exported `WOLF_RG_BIN` (overwrite=0 so the dev override wins).
+    // has already exported `WOLF_RG_BIN`, so the dev override wins.
     if let rg = Self.rgBinPath() {
-      setenv("WOLF_RG_BIN", rg, 0)
+      Self.setLaunchDefault("WOLF_RG_BIN", rg)
     }
     // Give terminal panes the bundled `xterm-ghostty` entry unless a developer has
     // exported `WOLF_TERMINFO_DIR`, which `wolf_ffi_start` reads.
     if let terminfo = Self.terminfoDirPath() {
-      setenv("WOLF_TERMINFO_DIR", terminfo, 0)
+      Self.setLaunchDefault("WOLF_TERMINFO_DIR", terminfo)
     }
     guard
       let handle = wolf_ffi_start(
@@ -293,6 +293,20 @@ final class TabCore {
   }
 
   // MARK: - Bundled-Neovim resolution (the sole `wolf_ffi_start` call site)
+
+  /// Sets `name` to `value` when the environment lacks it, and then names it in
+  /// `WOLF_LAUNCH_ENV`, so terminal panes leave it out of their shells
+  /// (`specs/terminal-panes.md#terminal-sessions`). No prior value is recorded,
+  /// since a variable that was set is left alone.
+  private static func setLaunchDefault(_ name: String, _ value: String) {
+    guard getenv(name) == nil else { return }
+    setenv(name, value, 1)
+    if let recorded = getenv("WOLF_LAUNCH_ENV") {
+      setenv("WOLF_LAUNCH_ENV", String(cString: recorded) + ":" + name, 1)
+    } else {
+      setenv("WOLF_LAUNCH_ENV", name, 1)
+    }
+  }
 
   /// Resolves the bundled Neovim binary at `Contents/Resources/nvim/bin/nvim`,
   /// or `nil` when absent/not executable (so a `WOLF_NVIM_BIN` export wins).

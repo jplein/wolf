@@ -24,6 +24,7 @@ use crate::buffer_picker::BufInfo;
 use crate::command::COMMAND_SPECS;
 use crate::input::Nvim;
 use crate::redraw::{RedrawHandler, WakeFn};
+use crate::state::{create_private_dir, ensure_private_dir};
 
 /// Application name pinned for the captive nvim, isolating its state dirs.
 const NVIM_APPNAME: &str = "wolf";
@@ -2134,17 +2135,17 @@ pub async fn spawn(
     }
     // Fatal on failure: a missing `'directory'` makes nvim silently fall back to its default
     // swap location, degrading crash recovery with no visible error.
-    std::fs::create_dir_all(&cfg.swap_dir).map_err(NvimError::StateDir)?;
+    ensure_private_dir(&cfg.swap_dir).map_err(NvimError::StateDir)?;
     // Fatal too: nvim never creates the parent of an explicitly set 'spellfile', so a missing
     // one makes `zg` fail with E484 and silently drop the word.
-    std::fs::create_dir_all(&cfg.spell_dir).map_err(NvimError::StateDir)?;
+    ensure_private_dir(&cfg.spell_dir).map_err(NvimError::StateDir)?;
     // Fatal too: nvim makes a missing 'backupdir' on the first save, but one it cannot make fails
     // every save with E303.
-    std::fs::create_dir_all(&cfg.backup_dir).map_err(NvimError::StateDir)?;
+    ensure_private_dir(&cfg.backup_dir).map_err(NvimError::StateDir)?;
     // Fatal too: init.lua gates all of nvim-treesitter on an fs_stat of this `:TSInstall` dir,
     // so it must exist before launch.
     if let Some(d) = &cfg.parsers_user_dir {
-        std::fs::create_dir_all(d).map_err(NvimError::StateDir)?;
+        create_private_dir(d).map_err(NvimError::StateDir)?;
     }
 
     // No `-n`: it zeroes `'updatecount'` and disables the swap files crash recovery relies on.

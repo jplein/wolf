@@ -566,3 +566,20 @@ wolf_nvim_test(
     # Medium: one case restarts Neovim.
     size = "medium",
 )
+
+# Own binary: it widens the hermetic state directory before its only core starts.
+wolf_nvim_test(name = "private_state")
+
+# Own binary: it sets the launch record in the process environment.
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "terminal_env",
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "terminal_reports",
+    # Medium: the flood case waits out the shell's idle reads.
+    size = "medium",
+)
