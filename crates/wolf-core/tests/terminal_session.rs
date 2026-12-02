@@ -230,6 +230,7 @@ fn a_size_written_back_after_a_resize_is_set_again() {
 
     core.shutdown().expect("shutdown should be Ok");
 }
+
 /// A resize to the size and cell size the session already has publishes no frame, a zero cell
 /// size at the same size counts as unchanged, and a change of the cell size alone still reaches
 /// the shell as `SIGWINCH`. The equal case is watched through the frame's version, which gates a
