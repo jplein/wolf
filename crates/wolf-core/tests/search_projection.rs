@@ -12,6 +12,9 @@
 //! `#[cfg(test)]` module inside `src/search.rs`; this file only exercises the
 //! public re-exported pure fns.
 //!
+//! `context_window` is also given a range that runs past its line, as rg reports for a regex
+//! that takes the `\r` of a CRLF line, and must clamp it rather than panic.
+//!
 //! The tests construct `SearchMatch` values directly via a struct literal, so
 //! `SearchMatch`'s fields
 //! (`abs_path`/`rel_path`/`line_number`/`column`/`line_text`/`match_ranges`)
@@ -308,4 +311,52 @@ fn context_window_emoji_line_slices_on_scalar_boundaries() {
             "range end must be a char boundary"
         );
     }
+}
+
+/// A range that runs past the end of `line` is clamped to it, so `context_window` neither
+/// underflows nor indexes past its boundary table.
+///
+/// The `SearchMatch` is the one `match_from_event` built from a measured rg event: pinned rg
+/// 15.2.0 reports `world.*` on `hello world\r\n` as `start` 6, `end` 12, because `.` takes the
+/// `\r`, one byte past the 11-byte stripped line. On macOS a panic here sits inside a bridged
+/// call and aborts the app.
+#[test]
+fn context_window_clamps_a_crlf_range_past_the_line() {
+    let m = SearchMatch {
+        abs_path: PathBuf::from("/r/crlf.md"),
+        rel_path: "crlf.md".to_string(),
+        line_number: 1,
+        column: 6,
+        line_text: "hello world".to_string(),
+        match_ranges: vec![(6, 12)],
+    };
+
+    let groups = project(std::slice::from_ref(&m));
+    assert_eq!(
+        groups.len(),
+        1,
+        "one match projects to one group; anything else means project mishandled a match whose \
+         range runs past its line"
+    );
+
+    // A budget below the line's 11 characters takes the windowing branch, not the whole line.
+    let cw = context_window(&m.line_text, &m.match_ranges, 5);
+    assert!(
+        !cw.truncated_right,
+        "the clamped match ends at the line end, so the window must reach it; a right ellipsis \
+         means the range was not clamped to the line: {cw:?}"
+    );
+    assert_eq!(
+        cw.ranges.len(),
+        1,
+        "the one in-line range survives the clamp; none means it was dropped as lying outside \
+         the window, two means it was split: {cw:?}"
+    );
+    let (s, e) = cw.ranges[0];
+    assert_eq!(
+        cw.text.get(s as usize..e as usize),
+        Some("world"),
+        "the bold range is `world`, the matched text inside the line; `None` means the range \
+         runs past the window text, other text means it was re-based wrongly: {cw:?}"
+    );
 }

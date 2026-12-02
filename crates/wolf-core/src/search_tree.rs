@@ -128,8 +128,10 @@ pub fn file_label(rel_path: &str) -> String {
 /// with roughly equal context on either side, and re-bases the bold `ranges` to
 /// the returned window.
 ///
-/// If `line`'s char count is `<= budget` the whole line is returned unchanged
-/// (both sides un-truncated, `ranges` untouched). Otherwise the window is a
+/// `ranges` are first clamped to `line`'s length, so a range rg reported past the
+/// line (a regex taking a CRLF line's `\r`) cannot index past the line. If
+/// `line`'s char count is `<= budget` the whole line is returned unchanged (both
+/// sides un-truncated, the clamped `ranges` as given). Otherwise the window is a
 /// `budget`-char slice: the match plus `remaining = budget - match_len` chars of
 /// context split evenly left/right, "balanced but greedy at edges" — when the
 /// match sits near one end, the leftover budget is spent on the other side. The
@@ -139,17 +141,22 @@ pub fn file_label(rel_path: &str) -> String {
 /// `truncated_right` reflect whether the window starts/ends inside the line.
 #[must_use]
 pub fn context_window(line: &str, ranges: &[(u32, u32)], budget: usize) -> ContextWindow {
+    let end = line.len() as u32;
+    let ranges: Vec<(u32, u32)> = ranges
+        .iter()
+        .map(|&(s, e)| (s.min(end), e.min(end)))
+        .collect();
     // Byte offset of each char boundary, plus the end sentinel: `boundaries[k]` is
     // the byte offset of char `k`, and `boundaries[char_count]` is `line.len()`.
     let mut boundaries: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
     boundaries.push(line.len());
     let char_count = boundaries.len() - 1;
 
-    // Short (or exact-fit) line: return whole, ranges untouched, no truncation.
+    // Short (or exact-fit) line: return whole, ranges as clamped, no truncation.
     if char_count <= budget {
         return ContextWindow {
             text: line.to_string(),
-            ranges: ranges.to_vec(),
+            ranges,
             truncated_left: false,
             truncated_right: false,
         };
@@ -195,7 +202,7 @@ pub fn context_window(line: &str, ranges: &[(u32, u32)], budget: usize) -> Conte
     // Re-base every intersecting range to window-relative byte offsets, clamping
     // partials and dropping ranges fully outside the window.
     let mut out_ranges: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
-    for &(s, e) in ranges {
+    for &(s, e) in &ranges {
         let (s, e) = (s as usize, e as usize);
         let ns = s.max(win_byte_start);
         let ne = e.min(win_byte_end);

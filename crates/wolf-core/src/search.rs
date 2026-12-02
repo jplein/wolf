@@ -50,6 +50,18 @@ use crate::redraw::WakeFn;
 /// to the UI promptly. Mirrors [`crate::files`]'s `TRAVERSAL_BATCH`.
 const SEARCH_BATCH: usize = 128;
 
+/// The most matching lines a search keeps. rg is stopped at the first matching
+/// line past it, and [`SearchState::truncated`] is set.
+pub const SEARCH_MAX_MATCHES: usize = 2_000;
+
+/// The largest file, in bytes, rg searches: passed as `--max-filesize`, so a file
+/// larger than it is skipped.
+pub const SEARCH_MAX_FILESIZE: u64 = 10 * 1024 * 1024;
+
+/// The characters a stored [`SearchMatch::line_text`] keeps on each side of its
+/// first match, which is itself cut to that many characters.
+pub const SEARCH_LINE_CONTEXT: usize = 512;
+
 /// The knobs that shape a single content search, set by the search panel's text
 /// field and its toggle buttons.
 #[derive(Clone, Debug)]
@@ -70,8 +82,9 @@ pub struct SearchOptions {
 
 /// One matching line found by the search: its file (absolute + `/`-separated
 /// relative path), the 1-based `line_number`, the 0-based byte `column` of the
-/// first submatch, the raw matched line (trailing newline stripped), and the byte
-/// `[start, end)` ranges of every submatch within `line_text`.
+/// first submatch in the file's line, the matched line (trailing newline stripped,
+/// and cut to a window around the first match when long), and the byte
+/// `[start, end)` ranges of every submatch within that stored `line_text`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchMatch {
     /// Absolute path to the file containing the match (used to issue `open_at`).
@@ -81,19 +94,22 @@ pub struct SearchMatch {
     pub rel_path: String,
     /// 1-based line number of the match (rg's `line_number`).
     pub line_number: u64,
-    /// 0-based byte column of the FIRST submatch (rg's first submatch `start`).
+    /// 0-based byte column of the FIRST submatch (rg's first submatch `start`) in
+    /// the file's line, not in [`line_text`](Self::line_text), because it feeds
+    /// `open_at`.
     pub column: u32,
-    /// The raw matched line with any trailing `\n` / `\r\n` stripped.
+    /// The matched line with any trailing `\n` / `\r\n` stripped, or, when the
+    /// line is longer than the window, the window of at most
+    /// [`SEARCH_LINE_CONTEXT`] characters each side of the first match.
     pub line_text: String,
     /// Byte `[start, end)` ranges of every submatch within
-    /// [`line_text`](Self::line_text).
+    /// [`line_text`](Self::line_text), clamped to it, with empty ranges dropped.
     pub match_ranges: Vec<(u32, u32)>,
 }
 
 /// The collected state of a [`SearchSession`]: the matches found so far, whether
 /// rg has finished, an optional error string, and a monotonic `version` bumped on
-/// every change. Mirrors [`crate::files::FileSearchState`] (minus `truncated` /
-/// `seen`).
+/// every change. Mirrors [`crate::files::FileSearchState`] (minus `seen`).
 pub struct SearchState {
     /// All matches collected so far, in rg emission order (sorted for display at
     /// projection time by [`crate::search_tree::project`]).
@@ -105,6 +121,9 @@ pub struct SearchState {
     pub error: Option<String>,
     /// Monotonic version, bumped on each append so readers can detect changes.
     pub version: u64,
+    /// `true` when rg found a matching line past [`SEARCH_MAX_MATCHES`] and was
+    /// stopped. A file skipped for exceeding [`SEARCH_MAX_FILESIZE`] does not set it.
+    pub truncated: bool,
 }
 
 impl SearchState {
@@ -116,6 +135,7 @@ impl SearchState {
             complete: false,
             error: None,
             version: 1,
+            truncated: false,
         }
     }
 
@@ -128,6 +148,7 @@ impl SearchState {
             complete: true,
             error: Some(error),
             version: 1,
+            truncated: false,
         }
     }
 }
@@ -210,8 +231,9 @@ impl Drop for SearchSession {
 /// calling `wake` after the write lock is dropped; `cancel` is checked each line
 /// (breaking + killing the child). On EOF the remainder is appended, `complete`
 /// is set (unless cancelled), any abnormal exit / spawn error is recorded in
-/// `state.error`, and a final `wake` fires. Analog of
-/// [`crate::files::spawn_traversal`].
+/// `state.error`, and a final `wake` fires. A matching line past
+/// [`SEARCH_MAX_MATCHES`] kills rg and sets `truncated` instead; that stop is
+/// complete and records no error. Analog of [`crate::files::spawn_traversal`].
 pub(crate) fn spawn_search(
     root: PathBuf,
     opts: SearchOptions,
@@ -228,6 +250,8 @@ pub(crate) fn spawn_search(
 
         let mut cmd = Command::new(&rg_bin);
         cmd.arg("--json").arg("--no-config").arg("--hidden");
+        cmd.arg("--max-filesize")
+            .arg(SEARCH_MAX_FILESIZE.to_string());
         if !opts.use_regex {
             cmd.arg("-F");
         }
@@ -260,6 +284,7 @@ pub(crate) fn spawn_search(
                     &state,
                     &mut Vec::new(),
                     true,
+                    false,
                     Some(format!("failed to spawn rg: {e}")),
                 );
                 wake();
@@ -282,6 +307,8 @@ pub(crate) fn spawn_search(
         *child_slot.lock() = Some(child);
 
         let mut batch: Vec<SearchMatch> = Vec::new();
+        let mut kept: usize = 0;
+        let mut capped = false;
         if let Some(stdout) = stdout {
             for line in BufReader::new(stdout).lines() {
                 if cancel.load(Ordering::SeqCst) {
@@ -296,6 +323,14 @@ pub(crate) fn spawn_search(
                 match parse_rg_line(&line) {
                     Some(RgEvent::Match(m)) => {
                         if let Some(sm) = match_from_event(&root, &m) {
+                            if kept == SEARCH_MAX_MATCHES {
+                                capped = true;
+                                if let Some(child) = child_slot.lock().as_mut() {
+                                    let _ = child.kill();
+                                }
+                                break;
+                            }
+                            kept += 1;
                             batch.push(sm);
                             if batch.len() >= SEARCH_BATCH {
                                 append_batch(&state, &mut batch, false);
@@ -314,13 +349,13 @@ pub(crate) fn spawn_search(
             }
         }
 
-        // Reap the child and classify its exit (rg: 0 = matches, 1 = no matches,
-        // >= 2 = a real error). A cancel leaves the result incomplete + error-free.
+        // Classify rg's exit (0 = matches, 1 = none, >= 2 = error), except after a cancel (left
+        // incomplete) or a cap stop, which killed rg; both leave no error.
         let cancelled = cancel.load(Ordering::SeqCst);
         let mut error: Option<String> = None;
         if let Some(mut child) = child_slot.lock().take() {
             match child.wait() {
-                Ok(status) if !cancelled => match status.code() {
+                Ok(status) if !cancelled && !capped => match status.code() {
                     Some(0) | Some(1) => {}
                     Some(code) => error = Some(format!("rg exited with code {code}")),
                     None => error = Some("rg terminated by signal".to_string()),
@@ -331,7 +366,7 @@ pub(crate) fn spawn_search(
         }
 
         let complete = !cancelled;
-        finalize(&state, &mut batch, complete, error);
+        finalize(&state, &mut batch, complete, capped, error);
         wake();
     });
 }
@@ -349,16 +384,18 @@ fn append_batch(state: &Arc<RwLock<SearchState>>, batch: &mut Vec<SearchMatch>, 
 }
 
 /// The final append: drains any remaining `batch`, bumps `version`, marks the
-/// search finished when `complete`, and records `error` if any.
+/// search finished when `complete`, sets `truncated`, and records `error` if any.
 fn finalize(
     state: &Arc<RwLock<SearchState>>,
     batch: &mut Vec<SearchMatch>,
     complete: bool,
+    truncated: bool,
     error: Option<String>,
 ) {
     let mut guard = state.write();
     guard.matches.append(batch);
     guard.version += 1;
+    guard.truncated = truncated;
     if complete {
         guard.complete = true;
     }
@@ -381,6 +418,28 @@ fn display_for(root: &Path, path: &Path) -> String {
 fn strip_newline(s: &str) -> &str {
     s.strip_suffix('\n')
         .map_or(s, |t| t.strip_suffix('\r').unwrap_or(t))
+}
+
+/// Cuts `line` to at most [`SEARCH_LINE_CONTEXT`] characters each side of the first
+/// of `ranges` (that range itself cut to as many), on char boundaries, and re-bases
+/// `ranges` into the window, dropping those left empty. A line inside the window
+/// comes back whole. `ranges` must lie within `line`.
+fn line_window(line: &str, ranges: &[(u32, u32)]) -> (String, Vec<(u32, u32)>) {
+    let mut boundaries: Vec<usize> = line.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(line.len());
+    let char_count = boundaries.len() - 1;
+    let (first_start, first_end) = ranges.first().copied().unwrap_or((0, 0));
+    let a = boundaries.partition_point(|&b| b < first_start as usize);
+    let b = boundaries.partition_point(|&b| b < first_end as usize);
+    let start_char = a.saturating_sub(SEARCH_LINE_CONTEXT);
+    let end_char = (b.min(a + SEARCH_LINE_CONTEXT) + SEARCH_LINE_CONTEXT).min(char_count);
+    let (lo, hi) = (boundaries[start_char] as u32, boundaries[end_char] as u32);
+    let rebased = ranges
+        .iter()
+        .map(|&(s, e)| (s.max(lo) - lo, e.min(hi).saturating_sub(lo)))
+        .filter(|&(s, e)| s < e)
+        .collect();
+    (line[lo as usize..hi as usize].to_string(), rebased)
 }
 
 // --- rg --json event model -------------------------------------------------
@@ -461,15 +520,20 @@ fn match_from_event(root: &Path, m: &RgMatch) -> Option<SearchMatch> {
     let raw_line = m.lines.text.as_deref()?;
     let line_number = m.line_number?;
 
-    let line_text = strip_newline(raw_line).to_string();
+    let line = strip_newline(raw_line);
+    let len = line.len();
     let abs_path = PathBuf::from(path_text);
     let rel_path = display_for(root, &abs_path);
-    let match_ranges: Vec<(u32, u32)> = m
+    // Clamped and filtered before `line_window`, so a range with no text in the line never
+    // centers the window: a leading `^` or a CRLF line's `\r` would.
+    let ranges: Vec<(u32, u32)> = m
         .submatches
         .iter()
-        .map(|s| (s.start as u32, s.end as u32))
+        .map(|s| (s.start.min(len) as u32, s.end.min(len) as u32))
+        .filter(|&(start, end)| start < end)
         .collect();
-    let column = m.submatches.first().map_or(0, |s| s.start as u32);
+    let (line_text, match_ranges) = line_window(line, &ranges);
+    let column = m.submatches.first().map_or(0, |s| s.start.min(len) as u32);
 
     Some(SearchMatch {
         abs_path,
@@ -607,6 +671,36 @@ mod tests {
             match_from_event(Path::new("/root"), &m).is_none(),
             "a non-UTF-8 line has no text and is skipped"
         );
+    }
+
+    /// A range rg reports past the stripped line is clamped to it, and one left
+    /// empty is dropped: pinned rg 15.2.0 reports `\r` on `hello world\r\n` as
+    /// `start` 11, `end` 12, and `^` as `start` 0, `end` 0. `column` keeps rg's start.
+    #[test]
+    fn match_from_event_drops_ranges_left_empty() {
+        let cr = decode_match(
+            r#"{"type":"match","data":{"path":{"text":"/root/c.md"},"lines":{"text":"hello world\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":"\r"},"start":11,"end":12}]}}"#,
+        );
+        let sm = match_from_event(Path::new("/root"), &cr).expect("match should convert");
+        assert_eq!(sm.line_text, "hello world", "\\r\\n stripped");
+        assert_eq!(
+            sm.match_ranges,
+            Vec::<(u32, u32)>::new(),
+            "the `\\r` range is empty once clamped to the line, so it is dropped"
+        );
+        assert_eq!(sm.column, 11, "column is rg's first submatch start");
+
+        let caret = decode_match(
+            r#"{"type":"match","data":{"path":{"text":"/root/c.md"},"lines":{"text":"hello world\r\n"},"line_number":1,"absolute_offset":0,"submatches":[{"match":{"text":""},"start":0,"end":0}]}}"#,
+        );
+        let sm = match_from_event(Path::new("/root"), &caret).expect("match should convert");
+        assert_eq!(sm.line_text, "hello world", "\\r\\n stripped");
+        assert_eq!(
+            sm.match_ranges,
+            Vec::<(u32, u32)>::new(),
+            "the empty `^` range is dropped"
+        );
+        assert_eq!(sm.column, 0, "column is rg's first submatch start");
     }
 
     /// A `match` event missing `line_number` is SKIPPED.

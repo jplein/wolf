@@ -19,6 +19,13 @@
 //!   lands at line/col (observed via `read_snapshot().current_file`).
 //! - The `.git/` / `.wolf/` exclusion: in both glob modes rg skips those two
 //!   directories while still searching other dot-directories (`.github/`).
+//! - The ceiling on a search: `SearchState::truncated` set when rg finds a matching line past
+//!   `wolf_core::SEARCH_MAX_MATCHES` and is stopped, and unset at exactly the cap; a file over
+//!   `wolf_core::SEARCH_MAX_FILESIZE` bytes skipped; and a long matched line stored as a window of
+//!   `wolf_core::SEARCH_LINE_CONTEXT` characters each side of its first match.
+//! - A range rg reports past the stripped line, as for a regex taking a CRLF line's `\r`, is
+//!   clamped to `line_text`. A range with no text in the stripped line, empty or in its line
+//!   ending, never places the stored window, and ranges are cut to the window.
 //!
 //! ## rg-availability guard
 //!
@@ -40,7 +47,10 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wolf_core::{project, SearchMatch, SearchOptions, SearchSession, WakeFn, WolfCore};
+use wolf_core::{
+    context_window, project, SearchMatch, SearchOptions, SearchSession, WakeFn, WolfCore,
+    SEARCH_LINE_CONTEXT, SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES,
+};
 
 /// Upper bound for a single content search to reach `complete`. Generous: it
 /// includes amortized nvim startup plus the rg subprocess spawn + JSON stream.
@@ -118,6 +128,58 @@ fn run_search(core: &WolfCore, opts: SearchOptions) -> Vec<SearchMatch> {
         }
         let _ = wakes.recv_timeout(POLL_INTERVAL);
     }
+}
+
+/// What a finished search published, read under one guard.
+#[derive(Debug)]
+struct SearchOutcome {
+    matches: Vec<SearchMatch>,
+    truncated: bool,
+    error: Option<String>,
+}
+
+/// Runs a single search to completion and returns its matches, `truncated` flag and error.
+fn run_search_outcome(core: &WolfCore, opts: SearchOptions) -> SearchOutcome {
+    let (wake, wakes) = search_wake();
+    let session: SearchSession = core.start_search(opts, wake);
+    let deadline = Instant::now() + SEARCH_TIMEOUT;
+    loop {
+        {
+            let view = session.read();
+            if view.complete {
+                let out = SearchOutcome {
+                    matches: view.matches.clone(),
+                    truncated: view.truncated,
+                    error: view.error.clone(),
+                };
+                drop(view);
+                drop(session);
+                return out;
+            }
+        }
+        if Instant::now() >= deadline {
+            panic!("content search did not reach `complete` within {SEARCH_TIMEOUT:?}");
+        }
+        let _ = wakes.recv_timeout(POLL_INTERVAL);
+    }
+}
+
+/// A file of exactly `size` bytes whose first line is `needle` and whose rest is filler lines
+/// that do not match it. No NUL byte, so rg never takes it for binary.
+fn needle_file_of_size(size: usize) -> String {
+    let filler = format!("{}\n", "x".repeat(63));
+    let mut s = String::with_capacity(size + filler.len());
+    s.push_str("needle\n");
+    while s.len() < size {
+        s.push_str(&filler);
+    }
+    s.truncate(size);
+    s
+}
+
+/// `count` lines `needle <i>`, each a match of a `needle` search.
+fn needle_lines(count: usize) -> String {
+    (0..count).map(|i| format!("needle {i}\n")).collect()
 }
 
 /// The set of `rel_path` strings across a slice of matches.
@@ -488,6 +550,379 @@ fn open_at_round_trip() {
     assert!(
         core.read_snapshot().seq >= 1,
         "core should stay responsive after open_at (snapshot seq >= 1)"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (6) A regex that takes the `\r` of a CRLF line gets ranges clamped to the stripped line.
+///
+/// Measured premise: pinned rg 15.2.0 reports `world.*` on `<100 x> hello world\r\n` as `start`
+/// 107, `end` 113, because `.` takes the `\r`: one byte past the 112-byte stripped line.
+#[test]
+fn crlf_regex_range_stays_within_the_line() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let line = format!("{} hello world", "x".repeat(100));
+    write_file(&cwd.join("crlf.md"), &format!("{line}\r\n"));
+
+    let core = start_core_in(&cwd);
+    let matches = run_search(&core, opts("world.*", true, false, false));
+
+    assert_eq!(
+        matches.len(),
+        1,
+        "the one CRLF line matches once; none means the search failed: {matches:?}"
+    );
+    let m = &matches[0];
+    assert_eq!(
+        m.line_text, line,
+        "a line shorter than the window is stored whole with its \\r\\n stripped"
+    );
+    for &(s, e) in &m.match_ranges {
+        assert!(
+            s <= e && e as usize <= m.line_text.len(),
+            "every range must end within the {}-byte line_text; ({s}, {e}) runs past it, so rg's \
+             range over the \\r was copied unclamped: {m:?}",
+            m.line_text.len()
+        );
+    }
+    let &(s, e) = m
+        .match_ranges
+        .first()
+        .expect("the match keeps its non-empty range");
+    assert_eq!(
+        m.line_text.get(s as usize..e as usize),
+        Some("world"),
+        "the clamped range is `world`; `None` means it runs past the line or splits a char, other \
+         text means it was clamped to the wrong place: {m:?}"
+    );
+
+    let cw = context_window(&m.line_text, &m.match_ranges, 40);
+    assert!(
+        !cw.truncated_right,
+        "the match ends at the line end, so a window centred on it reaches the end: {cw:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (7) A matched line far longer than the sidebar shows is stored as a bounded window around
+/// its match, which `context_window` treats exactly as it would the whole line.
+#[test]
+fn long_line_is_stored_as_a_bounded_window() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let line = format!("{}needle{}", "a".repeat(20_000), "b".repeat(20_000));
+    let at = line.find("needle").expect("fixture holds the needle");
+    write_file(&cwd.join("long.md"), &format!("{line}\n"));
+
+    let core = start_core_in(&cwd);
+    let matches = run_search(&core, opts("needle", false, false, false));
+
+    assert_eq!(
+        matches.len(),
+        1,
+        "the one long line matches once; none means the search failed"
+    );
+    let m = &matches[0];
+    let stored = m.line_text.chars().count();
+    assert!(
+        stored <= 3 * SEARCH_LINE_CONTEXT,
+        "the stored line must be a window of at most {} characters, not the {}-character line: \
+         got {stored}",
+        3 * SEARCH_LINE_CONTEXT,
+        line.chars().count()
+    );
+    assert_eq!(
+        m.match_ranges.len(),
+        1,
+        "one submatch, one range: {:?}",
+        m.match_ranges
+    );
+    let (s, e) = m.match_ranges[0];
+    assert_eq!(
+        m.line_text.get(s as usize..e as usize),
+        Some("needle"),
+        "the range indexes the stored window; `None` means it still holds the file line's \
+         offset ({s}, {e}) rather than one re-based into the window"
+    );
+    assert_eq!(
+        m.column, at as u32,
+        "column stays the byte column in the file's line, which open_at needs; the window's \
+         offset of the match means it was taken from the re-based range"
+    );
+
+    let whole = [(at as u32, (at + "needle".len()) as u32)];
+    for budget in [40, SEARCH_LINE_CONTEXT - 1] {
+        assert_eq!(
+            context_window(&m.line_text, &m.match_ranges, budget),
+            context_window(&line, &whole, budget),
+            "at budget {budget}, the stored window must project as the whole line does; a \
+             difference means the window keeps too little context on one side of the match"
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (8) A search finding more matching lines than `SEARCH_MAX_MATCHES` keeps exactly that many,
+/// sets `truncated`, and records no error for the rg it stopped.
+///
+/// The matches are split over two files because the cap counts lines across files, which rg's
+/// per-file `--max-count` would not. Their JSON is about 1.2 MB, measured with pinned rg 15.2.0,
+/// far more than a pipe buffer, so rg is still running when core stops it.
+#[test]
+fn search_stops_at_the_match_cap() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let body = needle_lines(SEARCH_MAX_MATCHES);
+    write_file(&cwd.join("a.md"), &body);
+    write_file(&cwd.join("b.md"), &body);
+
+    let core = start_core_in(&cwd);
+    let out = run_search_outcome(&core, opts("needle", false, false, false));
+
+    assert_eq!(
+        out.matches.len(),
+        SEARCH_MAX_MATCHES,
+        "the search keeps exactly the cap; {} means no cap, fewer means it stopped early",
+        2 * SEARCH_MAX_MATCHES
+    );
+    assert!(
+        out.truncated,
+        "a search stopped at the cap must publish `truncated`, or a panel cannot tell it from \
+         a complete one"
+    );
+    assert_eq!(
+        out.error, None,
+        "stopping rg at the cap is not an error; an error means the killed rg's exit was \
+         classified as a failure"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (9) A search with exactly `SEARCH_MAX_MATCHES` matching lines keeps them all and is not
+/// truncated: only a match past the cap stops rg.
+#[test]
+fn search_at_the_match_cap_is_not_truncated() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    write_file(&cwd.join("exact.md"), &needle_lines(SEARCH_MAX_MATCHES));
+
+    let core = start_core_in(&cwd);
+    let out = run_search_outcome(&core, opts("needle", false, false, false));
+
+    assert_eq!(
+        out.matches.len(),
+        SEARCH_MAX_MATCHES,
+        "every one of exactly the cap's matches is kept; fewer means the cap stops a match early"
+    );
+    assert!(
+        !out.truncated,
+        "a search that found exactly the cap was not cut short, so `truncated` must stay unset"
+    );
+    assert_eq!(out.error, None, "the search ran to its end without error");
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (10) rg skips a file over `SEARCH_MAX_FILESIZE` bytes and searches one of exactly that size.
+///
+/// Measured premise: pinned rg 15.2.0's `--max-filesize N` keeps a file of N bytes and skips
+/// one of N + 1.
+#[test]
+fn search_skips_files_over_the_size_limit() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let limit = usize::try_from(SEARCH_MAX_FILESIZE).expect("the size limit fits a usize");
+    write_file(&cwd.join("small.md"), "needle\n");
+    write_file(&cwd.join("edge.md"), &needle_file_of_size(limit));
+    write_file(&cwd.join("big.md"), &needle_file_of_size(limit + 1));
+    for (name, size) in [
+        ("edge.md", SEARCH_MAX_FILESIZE),
+        ("big.md", SEARCH_MAX_FILESIZE + 1),
+    ] {
+        let len = fs::metadata(cwd.join(name)).expect("fixture written").len();
+        assert_eq!(len, size, "fixture {name} must be exactly {size} bytes");
+    }
+
+    let core = start_core_in(&cwd);
+    let found = rel_paths(&run_search(&core, opts("needle", false, false, false)));
+
+    assert!(
+        found.contains("small.md"),
+        "small.md must hit; its absence means the search itself failed: {found:?}"
+    );
+    assert!(
+        found.contains("edge.md"),
+        "a file of exactly the limit is searched; its absence means rg got a smaller limit: \
+         {found:?}"
+    );
+    assert!(
+        !found.contains("big.md"),
+        "a file one byte over the limit is skipped; its presence means rg got no size limit, \
+         or a larger one: {found:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (11) An empty range, such as the leading one `^|needle` gives, never places the stored
+/// window: the window centers on the first range with text in the line.
+///
+/// Measured premise: pinned rg 15.2.0 reports `^|needle` on `<2000 a>needle\n` as the
+/// submatches `(0, 0)` and `(2000, 2006)`, on macOS and Linux alike.
+#[test]
+fn empty_leading_range_does_not_place_the_window() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    write_file(
+        &cwd.join("caret.md"),
+        &format!("{}needle\n", "a".repeat(2000)),
+    );
+
+    let core = start_core_in(&cwd);
+    let matches = run_search(&core, opts("^|needle", true, false, false));
+
+    assert_eq!(
+        matches.len(),
+        1,
+        "the one line matches once; none means the search failed: {matches:?}"
+    );
+    let m = &matches[0];
+    assert_eq!(
+        m.match_ranges.len(),
+        1,
+        "the `needle` range is kept and the empty one dropped; no range means the empty `(0, 0)` \
+         placed the window at the line's head and `needle` fell outside it, two means the empty \
+         range was kept: {:?}",
+        m.match_ranges
+    );
+    let (s, e) = m.match_ranges[0];
+    assert_eq!(
+        m.line_text.get(s as usize..e as usize),
+        Some("needle"),
+        "the kept range indexes `needle` in the stored window; other text or `None` means the \
+         window or its re-based range is wrong: {m:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (12) A range rg puts wholly in the stripped line ending, such as a CRLF line's `\r`, is
+/// clamped empty and dropped before it can place the stored window, so the window is the
+/// line's head, as for a match with no range.
+///
+/// Measured premise: pinned rg 15.2.0 reports `\r` on `head<2000 a>tail\r\n` as the one
+/// submatch `(2008, 2009)`, past the 2008-byte stripped line, on macOS and Linux alike.
+#[test]
+fn line_ending_range_does_not_place_the_window() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    write_file(
+        &cwd.join("crlf_long.md"),
+        &format!("head{}tail\r\n", "a".repeat(2000)),
+    );
+
+    let core = start_core_in(&cwd);
+    let matches = run_search(&core, opts(r"\r", true, false, false));
+
+    assert_eq!(
+        matches.len(),
+        1,
+        "the one CRLF line matches once; none means the search failed: {matches:?}"
+    );
+    let m = &matches[0];
+    assert!(
+        m.match_ranges.is_empty(),
+        "the `\\r` range has no text in the stripped line, so none is kept: {:?}",
+        m.match_ranges
+    );
+    assert!(
+        m.line_text.starts_with("head"),
+        "the stored window is the line's head; a window ending in `tail` means the unclamped \
+         `\\r` range placed it at the line's tail: {:?}…{:?}",
+        m.line_text.get(..8),
+        m.line_text.get(m.line_text.len().saturating_sub(8)..)
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (13) A match running past the stored window's right edge is cut at it, and a match wholly
+/// past the window is dropped.
+///
+/// Measured premise: pinned rg 15.2.0 reports `needleb*` on
+/// `<2000 a>needle<20000 b>needle\n` as the submatches `(2000, 22006)` and `(22006, 22012)`,
+/// on macOS and Linux alike. The window is `3 * SEARCH_LINE_CONTEXT` characters from
+/// `2000 - SEARCH_LINE_CONTEXT`.
+#[test]
+fn ranges_are_cut_to_the_stored_window() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    write_file(
+        &cwd.join("far.md"),
+        &format!("{}needle{}needle\n", "a".repeat(2000), "b".repeat(20_000)),
+    );
+
+    let core = start_core_in(&cwd);
+    let matches = run_search(&core, opts("needleb*", true, false, false));
+
+    assert_eq!(
+        matches.len(),
+        1,
+        "the one line matches once; none means the search failed: {matches:?}"
+    );
+    let m = &matches[0];
+    for &(s, e) in &m.match_ranges {
+        assert!(
+            s < e && e as usize <= m.line_text.len(),
+            "every range is non-empty and ends within the {}-byte line_text; ({s}, {e}) running \
+             past it means a range was not cut to the window, and a reversed one means a range \
+             past the window was not dropped: {:?}",
+            m.line_text.len(),
+            m.match_ranges
+        );
+    }
+    assert_eq!(
+        m.match_ranges,
+        vec![(SEARCH_LINE_CONTEXT as u32, (3 * SEARCH_LINE_CONTEXT) as u32)],
+        "the first match is cut at the window's right edge and the second, past the window, is \
+         dropped"
     );
 
     core.shutdown().expect("shutdown should be Ok");

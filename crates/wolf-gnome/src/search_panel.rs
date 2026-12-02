@@ -131,7 +131,8 @@ use crate::window::TREE_PANE_WIDTH;
 /// This bounds the WIDGETS, which is what the GTK main thread pays for. It does
 /// NOT bound the work behind them: [`panel_rows`] hands the WHOLE match slice to
 /// [`wolf_core::project`], which groups and sorts every match before the cap
-/// applies. `SearchState::matches` itself is unbounded while `rg` runs.
+/// applies. `SearchState::matches` itself is bounded only by core's
+/// [`wolf_core::SEARCH_MAX_MATCHES`].
 const SEARCH_MAX_ROWS: usize = 200;
 
 /// The number of lines a line row's label may wrap to before it ellipsizes, and

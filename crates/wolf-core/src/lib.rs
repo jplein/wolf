@@ -148,7 +148,10 @@ pub use render::{
     SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport,
     WinBuffer, WinInfo,
 };
-pub use search::{SearchMatch, SearchOptions, SearchReadGuard, SearchSession};
+pub use search::{
+    SearchMatch, SearchOptions, SearchReadGuard, SearchSession, SEARCH_LINE_CONTEXT,
+    SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES,
+};
 pub use search_tree::{context_window, file_label, project, ContextWindow, SearchFileGroup};
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
