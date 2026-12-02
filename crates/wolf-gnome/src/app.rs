@@ -184,7 +184,7 @@ pub(crate) fn measure_metrics(config: &WolfConfig) -> CellMetrics {
 /// The `CARGO_MANIFEST_DIR` fallback is what keeps `cargo run` and every compositor
 /// smoke working, so it is passed unconditionally rather than guarded.
 ///
-/// Under `wrapGAppsHook4` the installed `$out/bin/wolf-gnome` is a wrapper that
+/// Under the package's wrapper the installed `$out/bin/wolf-gnome` is a wrapper that
 /// `exec`s `$out/bin/.wolf-gnome-wrapped`, and `current_exe()` reads
 /// `/proc/self/exe` — so the parent directory is still `$out/bin` and the
 /// `../share/…` join still resolves. A wrapper does not break the middle branch; do

@@ -781,8 +781,8 @@ fn the_packaged_wrapper_carries_every_variable_the_running_app_needs() {
          supplies the GSettings schemas, which is why no GSETTINGS_SCHEMA_DIR appears in this \
          list — so its absence means the hook did not run at all rather than that a \
          `--set-default` line was deleted; `adw::Application` then aborts on `activate`. Read as \
-         BYTES on purpose: the hook may emit a shell script or a `makeBinaryWrapper` ELF, and the \
-         names are present either way.",
+         BYTES on purpose: the names are present whether the wrapper is a shell script or a \
+         `makeBinaryWrapper` ELF.",
         wrapper.display(),
         bytes.len()
     );

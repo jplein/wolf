@@ -157,7 +157,8 @@ pub struct TerminalFrame {
     /// Whether the program tracks the mouse, so clicks go to it rather than selecting.
     pub mouse_tracking: bool,
     pub title: String,
-    /// The directory the shell last reported, decoded.
+    /// The directory of the shell's last local `OSC 7` report, decoded and not checked to exist.
+    /// A report from another host leaves it as it was.
     pub pwd: Option<PathBuf>,
     /// The basename of the session's program, such as `zsh`.
     pub shell: String,

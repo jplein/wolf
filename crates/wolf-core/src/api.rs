@@ -465,9 +465,9 @@ impl WolfCore {
         let nav_history: NavHistoryCell =
             Arc::new(Mutex::new(crate::nav_history::NavHistory::default()));
 
+        crate::state::keep_state_private();
         // The pump records opens into `mru` under nvim's live cwd, the redraw handler cwd changes
         // into `recent_dirs`; only palette activation records into `command_mru`.
-        crate::state::keep_state_private();
         let (mru, recent_dirs, command_mru) = open_stores();
 
         // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
