@@ -40,20 +40,20 @@
 //! path resolves, the gate is a strict no-op: the buffer keeps the markdown
 //! highlighting nvim starts on its own, and no fence is injected.
 //!
-//! ## SKIP-when-unset policy
+//! ## Skipping without the vendored trees
 //!
-//! Like its siblings this test needs a pinned nvim (`nvim_bin_or_skip`); it ALSO
+//! Like its siblings this test fails without a pinned nvim (`nvim_bin_or_skip`); it ALSO
 //! needs both trees (`nvim_treesitter_dir_or_none`, `parsers_dir_or_none`). Each
 //! resolves from either provider — the Bazel-staged `WOLF_TEST_*` variables first,
 //! then the Linux devShell's `WOLF_NVIM_TREESITTER_DIR` / `WOLF_PARSERS_DIR` — so it
-//! ASSERTS on both platforms and is a loud no-op pass only on a host with neither.
+//! ASSERTS on both platforms and is a loud no-op pass only on a host with neither tree.
 //!
 //! ## The resolver test: how the two trees are RESOLVED
 //!
 //! `vendored_dirs_resolve_sibling_first_and_a_stale_env_path_is_a_no_op` covers
 //! the resolver in front of the gate rather than the gate's product, so it stages
-//! its own empty decoy directories and needs NEITHER vendored tree. It skips only
-//! when there is no pinned nvim.
+//! its own empty decoy directories and needs NEITHER vendored tree, only the pinned
+//! nvim.
 //!
 //! It also does not go through the FFI, and that is deliberate: it has to give the
 //! child nvim a specific `WOLF_NVIM_TREESITTER_DIR` / `WOLF_PARSERS_DIR`, and the
@@ -112,7 +112,7 @@ const MARK_OK: &str = "OK";
 
 #[test]
 fn markdown_treesitter_highlight_and_go_injection_active() {
-    // Loud skip without a pinned nvim. No `set_var` here: the helper publishes `WOLF_NVIM_BIN`
+    // No `set_var` here: the helper publishes `WOLF_NVIM_BIN`
     // race-free; see crates/wolf-ffi/tests/README.md#the-shared-harness--commonmodrs
     let Some(_nvim_bin) = common::nvim_bin_or_skip() else {
         return;
@@ -596,8 +596,8 @@ fn probe_vendored_gate(
 /// because the environment failed to reach it.
 #[test]
 fn vendored_dirs_resolve_sibling_first_and_a_stale_env_path_is_a_no_op() {
-    // The only skip. Not gated on the vendored trees: every directory below is a decoy this test
-    // creates, so it runs on the cargo/Linux path too.
+    // Not gated on the vendored trees: every directory below is a decoy this test creates, so it
+    // runs on the cargo/Linux path too.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

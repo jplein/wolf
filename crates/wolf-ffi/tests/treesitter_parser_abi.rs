@@ -27,9 +27,9 @@
 //!   line 2: parsing `"package main\nfunc f() {}"` with `get_string_parser` yields
 //!           a root of type `source_file` with `not root:has_error()`
 //!
-//! ## SKIP-when-unset policy
+//! ## Skipping without a go parser
 //!
-//! Like its siblings this test needs a pinned nvim (`nvim_bin_or_skip`); it ALSO
+//! Like its siblings this test fails without a pinned nvim (`nvim_bin_or_skip`); it ALSO
 //! needs a parsers tree (`parsers_dir_or_none`) and the go parser `.so` within it.
 //! That tree resolves from either provider — the Bazel-staged `WOLF_TEST_PARSERS_DIR`
 //! first, then the Linux devShell's `WOLF_PARSERS_DIR` — and the two lay it out
@@ -61,14 +61,13 @@ const MARK_OK: &str = "OK";
 
 #[test]
 fn compiled_go_parser_is_abi_compatible_with_pinned_nvim() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
     std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
 
-    // SKIP too when no parsers tree resolves from either provider, since this test
+    // SKIP when no parsers tree resolves from either provider, since this test
     // asserts only when there is a real `.so` to load.
     let Some(parsers_dir) = common::parsers_dir_or_none() else {
         eprintln!(

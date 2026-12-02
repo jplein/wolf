@@ -6,7 +6,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is the sibling of `panes.rs` / `close_pane.rs` (same
-//! staging / SKIP-when-unset machinery, reusing `tests/common/mod.rs`, and the same
+//! staging, reusing `tests/common/mod.rs`, and the same
 //! `read_frame()` / `windows()` live-grid polling pattern).
 //!
 //! ## Bridge surface
@@ -31,11 +31,6 @@
 //! process-global `WOLF_STATE_DIR` (shutdown-flush hygiene) and drives one core
 //! through create/switch/split-rebind/non-current-cwd/close, then a second `shutdown`
 //! neutral-value check — with a single test there is nothing to race.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Loudly SKIPS (no-op pass) when no pinned nvim is available, via
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -85,8 +80,7 @@ fn canon(p: &str) -> std::path::PathBuf {
 
 #[test]
 fn tabpage_lifecycle_over_the_bridge() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available. Otherwise export the
-    // resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

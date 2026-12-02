@@ -23,11 +23,6 @@
 //! - A command other than `""` runs as `/bin/sh -c <command>`, so `cd <dir> && exec /bin/sh`
 //!   leaves a shell whose cwd, as the operating system reports it, is `<dir>`.
 //! - The drawer opens focused, so `toggle_full_width` acts on the drawer's placeholder.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Loudly SKIPS (no-op pass) when no pinned nvim is available, via
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 

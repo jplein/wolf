@@ -36,7 +36,7 @@
 //! single misapplied event leaves stale cells forever.
 //!
 //! When this test SKIPs, and what a SKIP means: like `orlando_load`, a loud no-op
-//! pass when the pinned nvim or the vendored orlando tree is absent. That tree is
+//! pass when the vendored orlando tree is absent. That tree is
 //! staged on BOTH supported paths — Bazel stages `//bazel/orlando:orlando_tree`
 //! into the runfiles and wires `WOLF_TEST_ORLANDO_DIR`, and `flake.nix`'s
 //! `linuxShell.shellHook` exports the same variable from the `wolfOrlando`

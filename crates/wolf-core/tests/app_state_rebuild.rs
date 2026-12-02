@@ -31,6 +31,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::path::Path;
 
 use common::{poll_until, FlushWaiter};
@@ -61,7 +62,10 @@ const RESIZED_ROWS: u16 = 12;
 /// A file of `lines` numbered lines in `dir`, named `name`, and its path.
 fn numbered_file(dir: &Path, name: &str, lines: usize) -> String {
     let path = dir.join(name);
-    let text: String = (1..=lines).map(|i| format!("line {i}\n")).collect();
+    let text = (1..=lines).fold(String::new(), |mut text, i| {
+        writeln!(text, "line {i}").expect("writing to a String cannot fail");
+        text
+    });
     std::fs::write(&path, text).expect("failed to write a numbered fixture");
     path.to_str().expect("the fixture path is UTF-8").to_owned()
 }

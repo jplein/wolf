@@ -18,11 +18,6 @@
 //!     `command_kind() -> u8`, `window_index() -> u16`, `path() -> String`,
 //!     `mru_key() -> String`
 //!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
-//!
 //! ## SINGLE #[test]
 //!
 //! The whole flow lives in ONE `#[test]` because it mutates the process-global
@@ -125,8 +120,7 @@ fn has_static_command(rows: &[wolf_ffi::FfiCommandRow], command_kind: u8) -> boo
 
 #[test]
 fn command_palette_ranks_static_dynamic_and_mru_rows() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

@@ -19,7 +19,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is the sibling of `commands.rs` (same
-//! staging / SKIP-when-unset machinery, reusing `tests/common/mod.rs`, and the
+//! staging, reusing `tests/common/mod.rs`, and the
 //! same "poll `read_frame()` until attached" pattern).
 //!
 //! ## What backs `new_buffer`
@@ -27,12 +27,6 @@
 //! The `wolf_core::InputEvent::NewBuffer` variant runs the `wolf_new_untitled()` Lua
 //! helper (naming + `filetype=markdown`, no auto-write). The
 //! `//crates/wolf-ffi:file_actions` `rust_test` target runs this file under Bazel.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 //!
 //! ## SINGLE #[test]
 //!
@@ -83,8 +77,7 @@ fn is_untitled_name(name: &str) -> bool {
 
 #[test]
 fn file_actions_chdir_and_new_buffer() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

@@ -6,14 +6,6 @@
 //! `wolf_ffi_start` / `read_frame` / `send_key` / `resize` / `shutdown` directly,
 //! exactly as the generated Swift glue does.
 //!
-//! ## SKIP-when-unset policy
-//!
-//! Like the wolf-core suite, the bridge needs a pinned nvim, located via
-//! `WOLF_NVIM_BIN` or the Bazel-staged tree. UNLIKE wolf-core (which panics), this
-//! test **loudly SKIPS** when neither is available, so a run outside both the
-//! devShell and Bazel is a no-op rather than a failure. See
-//! `common::nvim_bin_or_skip`.
-//!
 //! ## Wake
 //!
 //! The test never registers a wake (`wolf_ffi_set_wake`), so the wake is a no-op
@@ -55,8 +47,8 @@ fn frame_text(frame: &FfiFrame) -> String {
 
 #[test]
 fn bridge_smoke() {
-    // Loud skip (no-op pass) without a pinned nvim. wolf-core locates nvim only via
-    // `WOLF_NVIM_BIN`, which may name an explicit binary or the Bazel-staged tree.
+    // wolf-core locates nvim only via `WOLF_NVIM_BIN`, which may name an explicit binary or the
+    // Bazel-staged tree.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

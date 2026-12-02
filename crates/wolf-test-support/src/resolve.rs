@@ -84,6 +84,10 @@ fn resolve_nvim_bin() -> Option<PathBuf> {
     None
 }
 
+/// Set to `1`, it lets [`nvim_bin_or_skip`] skip a test that finds no pinned Neovim, which it
+/// otherwise fails.
+pub const NVIM_SKIP_ENV: &str = "WOLF_TEST_ALLOW_NVIM_SKIP";
+
 /// Caches the pinned-nvim resolution for the whole test binary, so `WOLF_NVIM_BIN` is written at
 /// most once and every reader is ordered after that write.
 ///
@@ -130,8 +134,9 @@ pub fn require_nvim_bin() -> PathBuf {
     }
 }
 
-/// Returns the pinned nvim binary, published once per binary in `WOLF_NVIM_BIN`, or
-/// `None` after printing a loud skip banner to stderr.
+/// Returns the pinned nvim binary, published once per binary in `WOLF_NVIM_BIN`. Panics when
+/// none resolves, unless [`NVIM_SKIP_ENV`] is `1`: then it prints a loud skip banner to stderr
+/// and returns `None`.
 ///
 /// The publish is how a caller that goes through `wolf_ffi_start` gets the Bazel-staged binary
 /// launched: the bridge offers no per-spawn environment and reads that one variable.
@@ -140,14 +145,27 @@ pub fn require_nvim_bin() -> PathBuf {
 /// [`crate::config_in`] does, so a test that starts a core without a `CoreConfig` from this crate
 /// calls it before starting, even when it already has a binary.
 ///
+/// The panic is the default because a test that passes having run nothing reads as coverage.
 /// A caller that gets `None` must `return` from the test (a no-op pass), never panic and never
-/// assert success. The banner makes the skip visible in `--nocapture` output so a misconfigured
-/// environment is never mistaken for coverage, and it is printed on every skipping call.
+/// assert success. The banner makes the opted-in skip visible in `--nocapture` output, and it is
+/// printed on every skipping call.
 #[must_use]
 pub fn nvim_bin_or_skip() -> Option<PathBuf> {
     crate::core_config::ensure_hermetic_state_dir();
     if let Some(bin) = NVIM_BIN.get_or_init(resolve_and_publish_nvim_bin) {
         return Some(bin.clone());
+    }
+
+    if std::env::var(NVIM_SKIP_ENV).as_deref() != Ok("1") {
+        panic!(
+            "No pinned Neovim could be resolved, and this test drives a real one. \
+             Provide one of:\n\
+             - an ABSOLUTE, existing WOLF_NVIM_BIN (exported by the flake devShell; \
+             enter it via `direnv allow`), or\n\
+             - the Bazel-staged tree via WOLF_TEST_NVIM_DIR (run the test through \
+             `bazel test`).\n\
+             Set {NVIM_SKIP_ENV}=1 to skip such a test instead of failing it."
+        );
     }
 
     eprintln!(

@@ -2,8 +2,8 @@
 //!
 //! This drives the RUST half of the swift-bridge mouse/scroll machinery against a
 //! REAL, hermetic Neovim — NO mocks, per the project testing policy. It is a
-//! sibling of `panes.rs` / `tree_search.rs` / `file_search.rs` (same staging /
-//! SKIP-when-unset machinery, reusing `tests/common/mod.rs`) but exercises the
+//! sibling of `panes.rs` / `tree_search.rs` / `file_search.rs` (same staging,
+//! reusing `tests/common/mod.rs`) but exercises the
 //! input surface:
 //!
 //!   * `WolfCoreHandle::send_mouse(ev: FfiMouseEvent)` (button/action/mods + grid +
@@ -27,12 +27,6 @@
 //!     contract.
 //!   * The scroll DIRECTION discriminant (UP = 0 decreases `topline`, DOWN = 1
 //!     increases it).
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN` (or
-//! the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available,
-//! via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -125,8 +119,7 @@ fn scroll_event(direction: u8, grid: u64, row: u32, col: u32) -> FfiScrollEvent 
 
 #[test]
 fn mouse_scroll_click_drag_and_wheel() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

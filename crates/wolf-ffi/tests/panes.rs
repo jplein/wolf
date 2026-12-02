@@ -2,8 +2,8 @@
 //!
 //! This drives the RUST half of the swift-bridge pane machinery against a REAL,
 //! hermetic Neovim — NO mocks, per the project testing policy. It is the sibling
-//! of `tree_search.rs` / `file_search.rs` (same staging / SKIP-when-unset
-//! machinery, reusing `tests/common/mod.rs`) but exercises the pane surface:
+//! of `tree_search.rs` / `file_search.rs` (same staging, reusing
+//! `tests/common/mod.rs`) but exercises the pane surface:
 //!
 //!   * `WolfCoreHandle::windows() -> Vec<FfiWinInfo>` (`grid()`, `win()`,
 //!     `hidden()`)
@@ -22,12 +22,6 @@
 //! Intent kind: SPLIT = 0, FOCUS_DIR = 1. Orientation: HORIZONTAL = 0,
 //! VERTICAL = 1. These MUST match `mod intent_kind` / `mod orientation` in
 //! `wolf-ffi/src/lib.rs` and the Swift `Orientation` / `FocusDir` ports.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 //!
 //! ## What this asserts
 //!
@@ -78,8 +72,7 @@ const RESIZE_ROWS: u16 = 20;
 
 #[test]
 fn panes_split_resize_focus_close() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

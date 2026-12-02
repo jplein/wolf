@@ -2,7 +2,7 @@
 //!
 //! This drives the RUST half of the swift-bridge file-tree surface against a
 //! REAL, hermetic Neovim — NO mocks, per the project testing policy. It is the
-//! sibling of `file_search.rs` (same staging / SKIP-when-unset machinery,
+//! sibling of `file_search.rs` (same staging,
 //! reusing `tests/common/mod.rs`) but exercises the NEW tree surface added for
 //! the macOS file-tree sidebar:
 //!
@@ -14,12 +14,6 @@
 //!   * `WolfCoreHandle::current_file() -> String` (empty for `None`)
 //!   * `WolfCoreHandle::cwd() -> String` (nvim's live, already-canonicalized
 //!     working directory; empty until nvim first reports it / after shutdown)
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like `file_search`, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 //!
 //! ## What this asserts
 //!
@@ -64,7 +58,6 @@ const FILE_IGNORED: &str = "ignored.md";
 
 #[test]
 fn tree_search_projects_children_and_reveals_current_file() {
-    // Loud skip (no-op pass) without a pinned nvim, exactly like `file_search`.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

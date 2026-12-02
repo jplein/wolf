@@ -3,7 +3,7 @@
 //!
 //! This drives the RUST half of the swift-bridge command machinery against a REAL,
 //! hermetic Neovim — NO mocks, per the project testing policy. It is the sibling of
-//! `close_pane.rs` (same staging / SKIP-when-unset machinery, reusing
+//! `close_pane.rs` (same staging, reusing
 //! `tests/common/mod.rs`, and the same `read_frame` live-grid polling pattern).
 //!
 //! The bridge methods are backed by `WolfCore::copy_visual_selection` / `paste` /
@@ -13,12 +13,6 @@
 //!   * `fn is_visual_mode(&self) -> bool;`
 //!   * `fn copy_selection(&self) -> String;` (empty string when not visual / empty)
 //!   * `fn paste(&self, text: String);`
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -93,8 +87,7 @@ fn poll_until(mut pred: impl FnMut() -> bool) -> bool {
 
 #[test]
 fn copy_selection_and_paste_round_trip() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

@@ -14,11 +14,11 @@
 //! (`open_preview` → wait for the preview window → `previews()` → `source_bufnr()` →
 //! `render_preview`).
 //!
-//! ## SKIP-when-unset policy
+//! ## Skipping without the vendored trees
 //!
-//! Like `treesitter_highlight.rs`, this test needs a pinned nvim
-//! (`nvim_bin_or_skip`) AND both trees (`nvim_treesitter_dir_or_none`,
-//! `parsers_dir_or_none`). Each resolves from either provider — the Bazel-staged
+//! Like `treesitter_highlight.rs`, this test fails without a pinned nvim
+//! (`nvim_bin_or_skip`) and skips without both trees (`nvim_treesitter_dir_or_none`,
+//! `parsers_dir_or_none`). Each tree resolves from either provider — the Bazel-staged
 //! `WOLF_TEST_*` variables first, then the Linux devShell's exports — so this test
 //! asserts on both platforms and skips only on a host carrying neither.
 //!
@@ -72,7 +72,7 @@ const STYLED_SPAN_SIGNATURE: &str = "<span style=\"color:#";
 
 #[test]
 fn code_block_go_highlighted_and_unknown_lang_plain() {
-    // --- Graceful SKIP guards (loud no-op pass), same shape as treesitter_highlight.rs
+    // --- Guards as in treesitter_highlight.rs: no nvim fails, a missing tree skips loudly.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

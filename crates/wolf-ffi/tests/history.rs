@@ -4,7 +4,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is modeled on `tests/preview.rs`, reusing
-//! `tests/common/mod.rs` and the same loud SKIP-when-no-nvim guard.
+//! `tests/common/mod.rs`.
 //!
 //! ## Bridge surface
 //!
@@ -27,11 +27,6 @@
 //! every pane's history starts with an `Edit` row for it. These assertions key on
 //! the newest-first ROW PREFIX and on relative behavior, never on an absolute
 //! stack depth.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
 
 mod common;
 
@@ -130,7 +125,6 @@ fn seed_three_markdown_files() -> tempfile::TempDir {
 /// and MOVE the pane, and a row's `index()` round-trips through `history_jump`.
 #[test]
 fn history_bridge_tracks_navigation_back_forward_and_jump() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -262,7 +256,6 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
 /// `Vec` from every history method.
 #[test]
 fn history_bridge_is_neutral_for_unknown_windows_the_drawer_and_after_shutdown() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

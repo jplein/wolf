@@ -5,16 +5,10 @@
 //! (`remove_file` + `:bdelete!`), with `version()` advancing on each swap and
 //! the directories-before-files projection intact.
 //!
-//! Modeled on `tree_search.rs` (same staging / SKIP-when-unset machinery,
+//! Modeled on `tree_search.rs` (same staging,
 //! reusing `tests/common/mod.rs`, same canonical-cwd comparisons and bounded
 //! poll loops). The keystrokes ride the same `send_key` / `FfiKeyEvent` path
 //! the generated Swift glue uses, mirroring `cmdline_ui.rs`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -68,7 +62,6 @@ fn type_str(handle: &WolfCoreHandle, s: &str) {
 
 #[test]
 fn tree_search_rescan_reflects_write_and_delete() {
-    // Loud skip (no-op pass) without a pinned nvim, exactly like `tree_search`.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

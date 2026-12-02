@@ -21,9 +21,15 @@ build --incompatible_strict_action_env
 # See notes/.bazelrc.md#exec-strip
 build --@rules_rust//rust/settings:extra_exec_rustc_flags=-Cstrip=none
 
-# Keep the bzlmod lockfile current as deps resolve.
+# A person's commands keep the bzlmod lockfile current as deps resolve. gates.sh passes
+# --lockfile_mode=error, so a gate fails on a lockfile it would rewrite.
 common --lockfile_mode=update
 
 # clippy fails on any lint. It runs as a build action of the rust_clippy targets behind
 # //tools/lint:clippy, so a lint fails `bazel build //...` as well as `bazel test //...`.
 build --@rules_rust//rust/settings:clippy_flags=-Dwarnings
+
+# clippy and rustfmt over every Rust target named, tests included, which gates.sh runs over
+# //...; the :clippy and :rustfmt targets of //tools/lint name library and binary targets only.
+build:lint --aspects=@rules_rust//rust:defs.bzl%rust_clippy_aspect,@rules_rust//rust:defs.bzl%rustfmt_aspect
+build:lint --output_groups=clippy_checks,rustfmt_checks

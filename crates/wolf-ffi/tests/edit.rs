@@ -7,7 +7,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is modeled on `tests/preview.rs`, reusing
-//! `tests/common/mod.rs` and the same loud SKIP-when-no-nvim guard.
+//! `tests/common/mod.rs`.
 //!
 //! ## The surface under test
 //!
@@ -15,11 +15,6 @@
 //!   * `open_preview(&self) -> i64` — takes no `mode`; always acts in place
 //!   * `edit_source(&self) -> i64` — takes no `mode`; always acts in place,
 //!     returning the preview's SOURCE bufnr, or `0` off a preview pane / on error
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
 
 mod common;
 
@@ -84,7 +79,6 @@ fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str
 
 #[test]
 fn edit_gates_on_preview_pane_and_neutralizes_on_shutdown() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -182,7 +176,7 @@ fn edit_gates_on_preview_pane_and_neutralizes_on_shutdown() {
 #[test]
 fn edit_in_place_leaves_the_other_pane_alone() {
     // Two panes: the in-place edit never creates a pane, moves focus, or touches the alpha.md
-    // editor beside it. Loud skip (no-op pass) without a pinned nvim.
+    // editor beside it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -268,7 +262,6 @@ fn edit_in_place_leaves_the_other_pane_alone() {
 
 #[test]
 fn edit_source_is_a_noop_off_a_preview_pane() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

@@ -22,11 +22,6 @@
 //!   character takes a wide cell followed by a spacer-tail cell.
 //! - A session starts at 80x24 with a cell of 8x16 pixels; core maps a pointer position to
 //!   the cell `floor(px / cell_px)` of the last `resize_terminal`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Loudly SKIPS (no-op pass) when no pinned nvim is available, via
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 

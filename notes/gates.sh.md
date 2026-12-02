@@ -38,6 +38,12 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 The `doc-lint` gate runs `--root --skip-doc-anchor --skip-readme-entry`, so it checks every rule but whether a linked anchor matches a heading and whether each source file has its README entry. The documentation gate's `doc-lint --root` runs both. A README heading or entry is written after the implementation gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, or a new source file, could not otherwise pass this gate in the change that adds it. A path that does not exist still fails here, as `doc-ref`, whether a comment, a string or a plain-text file holds it.
 
+## Lockfiles
+
+Every Bazel command a gate runs passes `--lockfile_mode=error`, and every cargo command that reads a lockfile passes `--locked`, so a gate fails on a lockfile it would rewrite rather than passing on the rewrite. Under regina the Linux gate runs in a remote snapshot, where a rewritten `Cargo.lock` never reaches the commit the gate passed.
+
+`.bazelrc` keeps `--lockfile_mode=update` for a person's own commands, which refresh `MODULE.bazel.lock` after a dependency change, as [build.md](../build.md#repinning-a-vendored-asset) and the vendored-asset READMEs direct. `cargo fmt` reads no lockfile, and crate_universe already fails a build whose `Cargo.Bazel.lock` is out of date unless `CARGO_BAZEL_REPIN` is set, so neither takes a flag.
+
 ## Linux gates
 
 `--all-targets` on clippy is what makes it lint `tests/*.rs` and every `#[cfg(test)] mod tests` rather than only the libraries and binaries. `cargo test` omits it deliberately, because that flag drops the doctests, and takes `--no-fail-fast` so a failing test binary does not hide the ones after it.

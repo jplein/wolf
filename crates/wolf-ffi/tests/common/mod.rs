@@ -3,11 +3,10 @@
 //! These tests drive a real, hermetic Neovim process (no mocks). The helpers the wolf-core and
 //! wolf-gnome tests share live in the `wolf_test_support` crate and are re-exported here, among
 //! them [`Lighthouse`], the oracle that reads expected colours from the pinned `lighthouse.lua`,
-//! and its [`Background`]. Where the wolf-core suite panics when it finds no nvim, the wolf-ffi
-//! suite loudly skips:
-//! [`nvim_bin_or_skip`] returns `None` only when neither an absolute, existing `WOLF_NVIM_BIN`
-//! nor the Bazel-staged tree (`WOLF_TEST_NVIM_DIR` → `//bazel/nvim:nvim_tree`) resolves, and
-//! every test in the suite then returns as a no-op pass. A relative or missing `WOLF_NVIM_BIN`
+//! and its [`Background`]. Like the wolf-core suite, the wolf-ffi suite fails when it finds no
+//! nvim: [`nvim_bin_or_skip`] panics when neither an absolute, existing `WOLF_NVIM_BIN` nor the
+//! Bazel-staged tree (`WOLF_TEST_NVIM_DIR` → `//bazel/nvim:nvim_tree`) resolves, unless
+//! [`NVIM_SKIP_ENV`] (`WOLF_TEST_ALLOW_NVIM_SKIP`) is `1`. A relative or missing `WOLF_NVIM_BIN`
 //! falls through to the staged tree. It is also the state-dir funnel, so every test calls it before
 //! `wolf_ffi_start`.
 //!
@@ -31,7 +30,8 @@ use wolf_test_support::{resolve_test_runfile, FLUSH_TIMEOUT, POLL_INTERVAL};
 pub use wolf_test_support::{
     assert_child_passed, deescape, fresh_cwd, init_lua_path, list_tree, nvim_bin_or_skip,
     pin_default_shell, plant_home, planted_home_or_return, rg_bin_or_skip, run_child, Background,
-    Lighthouse, ScratchDir, DEFAULT_COLS, DEFAULT_ROWS, PLANT_BODY, PLANT_ENV, PLATFORM_STATE_REL,
+    Lighthouse, ScratchDir, DEFAULT_COLS, DEFAULT_ROWS, NVIM_SKIP_ENV, PLANT_BODY, PLANT_ENV,
+    PLATFORM_STATE_REL,
 };
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --

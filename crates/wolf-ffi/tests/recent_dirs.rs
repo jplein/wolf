@@ -25,12 +25,6 @@
 //! The `//crates/wolf-ffi:recent_dirs` `rust_test` target runs this file under
 //! Bazel.
 //!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
-//!
 //! ## SINGLE #[test]
 //!
 //! The whole flow lives in ONE `#[test]` because it mutates the process-global
@@ -84,8 +78,7 @@ fn wait_for_cwd(handle: &wolf_ffi::WolfCoreHandle, target: &Path) {
 
 #[test]
 fn recent_dirs_reports_chdir_targets_newest_first() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

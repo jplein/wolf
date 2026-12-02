@@ -2,7 +2,7 @@
 //!
 //! This drives the RUST half of the swift-bridge command machinery against a REAL,
 //! hermetic Neovim — NO mocks, per the project testing policy. It is the sibling
-//! of `panes.rs` (same staging / SKIP-when-unset machinery, reusing
+//! of `panes.rs` (same staging, reusing
 //! `tests/common/mod.rs`) but exercises the command surface:
 //!
 //!   * `WolfCoreHandle::drain_commands() -> Vec<FfiCommand>`
@@ -69,8 +69,7 @@ fn first_drained_kind(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> u8 {
 
 #[test]
 fn every_command_drains_as_its_registry_index() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

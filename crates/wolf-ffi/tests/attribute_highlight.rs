@@ -15,13 +15,6 @@
 //! and applying it to the `X` via `vim.fn.matchadd`, the cell whose `text() == "X"`
 //! has the BOLD, ITALIC and UNDERLINE flag bits set and reports `special().set ==
 //! true` with `special().rgb == 0x0000FF00`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings this test needs a pinned nvim (`nvim_bin_or_skip`); when none
-//! is available (the cargo / Linux path where Bazel does not stage the pinned nvim
-//! tree) it is a loud no-op pass, so it only ASSERTS when there is a real nvim to
-//! exercise (Bazel/macOS).
 
 mod common;
 
@@ -57,8 +50,7 @@ const MARKED_CHAR: &str = "X";
 
 #[test]
 fn attribute_highlight_flags_and_special_cross_ffi() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

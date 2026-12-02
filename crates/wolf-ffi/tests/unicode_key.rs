@@ -9,12 +9,6 @@
 //! involve Swift, AppKit, or any window — it constructs `FfiKeyEvent`s by hand and
 //! calls `wolf_ffi_start` / `read_frame` / `send_key` directly, exactly like
 //! `bridge_smoke`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like `bridge_smoke`, this needs a pinned nvim located via `WOLF_NVIM_BIN` (an
-//! explicit env var, or the Bazel-staged tree). It **loudly SKIPS** (no-op pass)
-//! when no pinned nvim is available. See `common::nvim_bin_or_skip`.
 
 mod common;
 
@@ -65,7 +59,6 @@ fn frame_text(frame: &FfiFrame) -> String {
 
 #[test]
 fn composed_scalar_lands_in_buffer() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

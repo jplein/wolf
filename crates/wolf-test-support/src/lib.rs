@@ -29,7 +29,7 @@ pub use reexec::{
 };
 pub use resolve::{
     init_lua_path, nvim_bin_or_skip, require_nvim_bin, resolve_runfile_value, resolve_test_runfile,
-    rg_bin_or_skip,
+    rg_bin_or_skip, NVIM_SKIP_ENV,
 };
 pub use terminal::{
     frame_of, frame_text, open_session, pin_default_shell, poll_frame, sh_script, wait_for_text,

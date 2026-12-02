@@ -2,7 +2,7 @@
 //!
 //! This drives the RUST half of the statusbar machinery against a REAL, hermetic
 //! Neovim — NO mocks, per the project testing policy. It is the sibling of
-//! `panes.rs` (same staging / SKIP-when-unset machinery, reusing
+//! `panes.rs` (same staging, reusing
 //! `tests/common/mod.rs`) but exercises the opaque `FfiPaneStatus` surface:
 //!
 //!   * `WolfCoreHandle::pane_status_for_grid(grid: u64) -> FfiPaneStatus`
@@ -11,12 +11,6 @@
 //!   * `FfiPaneStatus::abs_path() -> String`
 //!
 //! The `//crates/wolf-ffi:pane_status` `rust_test` target runs this file under Bazel.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`.
 //!
 //! ## What this asserts
 //!
@@ -55,8 +49,7 @@ const INTENT_DRAWER_OPEN: u8 = 2;
 
 #[test]
 fn pane_status_reports_filename_and_path_per_grid() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

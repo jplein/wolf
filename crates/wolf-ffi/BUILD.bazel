@@ -304,6 +304,28 @@ rust_test(
     ],
 )
 
+# Headless: runs :gen_bindings into a scratch tree and compares what it writes with generated/.
+rust_test(
+    name = "generated_bindings",
+    srcs = ["tests/generated_bindings.rs"],
+    crate_root = "tests/generated_bindings.rs",
+    size = "small",
+    edition = "2021",
+    data = [
+        ":gen_bindings",
+        "generated/SwiftBridgeCore.h",
+        "generated/SwiftBridgeCore.swift",
+        "generated/wolf-ffi.h",
+        "generated/wolf-ffi.swift",
+        "src/lib.rs",
+    ],
+    env = {
+        "WOLF_TEST_BRIDGE_SRC": "$(rootpath src/lib.rs)",
+        "WOLF_TEST_GEN_BINDINGS": "$(rootpath :gen_bindings)",
+    },
+    deps = ["//crates/wolf-test-support:wolf_test_support"] + all_crate_deps(normal_dev = True),
+)
+
 wolf_nvim_test(name = "rebuild_tab")
 
 # Real nvim. Re-executes its own binary under a scratch HOME holding a planted init_user.lua;
@@ -312,6 +334,9 @@ wolf_nvim_test(
     name = "state_isolation",
     deps = ["//crates/wolf-core:wolf_core"],
 )
+
+# Real nvim staged, then withheld: it re-executes its own binary with the nvim variables removed.
+wolf_nvim_test(name = "no_nvim")
 
 wolf_nvim_test(name = "recent_dirs")
 

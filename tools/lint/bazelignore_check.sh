@@ -44,7 +44,9 @@ if ! printf '%s\n' 'filegroup(name = "probe")' >"${probe}/BUILD.bazel"; then
   exit 2
 fi
 
-packages=$(bazel query --keep_going --color=no --curses=no --output=package //...)
+# --lockfile_mode=error, as in gates.sh, so this gate step never rewrites MODULE.bazel.lock.
+packages=$(bazel query --lockfile_mode=error --keep_going --color=no --curses=no \
+  --output=package //...)
 rc=$?
 
 leaked=$(printf '%s\n' "${packages}" | grep -E '^\.worktrees(/|$)')

@@ -25,8 +25,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is modeled on `tests/buffer_picker.rs` and
-//! `tests/pane_status.rs`, reusing `tests/common/mod.rs` and the same loud
-//! SKIP-when-no-nvim guard.
+//! `tests/pane_status.rs`, reusing `tests/common/mod.rs`.
 //!
 //! ## The surface under test
 //!
@@ -39,11 +38,6 @@
 //!
 //! The picker union it asserts — an unlisted scratch plus a buflisted source — is
 //! built in `runtime/nvim/init.lua`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
 
 mod common;
 
@@ -276,8 +270,7 @@ fn assert_no_preview_rows(rows: &[FfiBufferRow], desc: &str) {
 
 #[test]
 fn preview_opens_in_place_and_round_trips_with_edit() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -473,7 +466,6 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
 
 #[test]
 fn preview_picker_shows_one_cwd_relative_row_for_subdir_source() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -553,7 +545,6 @@ fn preview_picker_shows_one_cwd_relative_row_for_subdir_source() {
 
 #[test]
 fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -670,7 +661,6 @@ fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
 
 #[test]
 fn render_preview_renders_latex_math_and_inlines_fonts() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -755,7 +745,6 @@ fn render_preview_renders_latex_math_and_inlines_fonts() {
 
 #[test]
 fn preview_file_repoints_pane_and_keeps_the_source_buflisted() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -1093,7 +1082,7 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
 #[test]
 fn preview_renders_untitled_buffer() {
     // A fresh session with no markdown on disk lands on a markdown `Untitled.md`, so the preview
-    // gate passes. Loud skip (no-op pass) without a pinned nvim.
+    // gate passes.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

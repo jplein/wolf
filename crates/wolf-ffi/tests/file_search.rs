@@ -2,19 +2,13 @@
 //!
 //! This drives the RUST half of the swift-bridge file-search surface against a
 //! REAL, hermetic Neovim — NO mocks, per the project testing policy. It is the
-//! sibling of `bridge_smoke.rs` (same staging / SKIP-when-unset machinery,
+//! sibling of `bridge_smoke.rs` (same staging,
 //! reusing `tests/common/mod.rs`) but exercises the picker surface:
 //!
 //!   * `WolfCoreHandle::start_file_search() -> FfiFileSearch`
 //!   * `FfiFileSearch::ranked(query: String, max: usize) -> Vec<FfiFileEntry>`
 //!   * `FfiFileEntry::display() -> String` / `FfiFileEntry::path() -> String`
 //!   * `WolfCoreHandle::open(path: String)`
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like `bridge_smoke`, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 //!
 //! ## What this asserts (and what it does NOT)
 //!
@@ -83,7 +77,6 @@ fn is_ci_subsequence(needle: &str, haystack: &str) -> bool {
 
 #[test]
 fn file_search_ranks_and_opens() {
-    // Loud skip (no-op pass) without a pinned nvim, exactly like `bridge_smoke`.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -241,7 +234,7 @@ fn file_search_ranks_and_opens() {
 ///   * every returned display contains an `a-l-p-h-a` subsequence (all survivors
 ///     are genuine matches).
 ///
-/// Follows the same SKIP-when-unset + poll-until-streamed machinery as
+/// Follows the same poll-until-streamed machinery as
 /// `file_search_ranks_and_opens`.
 #[test]
 fn file_search_bounds_large_tree() {

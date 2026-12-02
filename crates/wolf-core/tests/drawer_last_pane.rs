@@ -39,6 +39,7 @@
 
 mod common;
 
+use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -398,7 +399,10 @@ fn bd_after_jumps(beside: bool) -> JumpPick {
         "with the drawer closed"
     };
     let f = Fixture::start();
-    let lines: String = (1..=SECOND_LINES).map(|n| format!("line {n}\n")).collect();
+    let lines = (1..=SECOND_LINES).fold(String::new(), |mut lines, n| {
+        writeln!(lines, "line {n}").expect("writing to a String cannot fail");
+        lines
+    });
     std::fs::write(f.cwd.join(SECOND), lines).expect("failed to rewrite the second file");
     for name in LATER {
         std::fs::write(f.cwd.join(name), format!("# {name}\n"))

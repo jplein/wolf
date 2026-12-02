@@ -12,8 +12,7 @@
 //!
 //! The directory is the compiled entry the build stages in `WOLF_TEST_TERMINFO_DIR`: Bazel
 //! `data` on macOS, the devShell's export of `${wolfGhosttyVt}/share/terminfo` on Linux. The
-//! test panics when it does not resolve, since both environments always stage it, and loudly
-//! skips without a pinned Neovim, as the suite does.
+//! test panics when it does not resolve, since both environments always stage it.
 
 mod common;
 

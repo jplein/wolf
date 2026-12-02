@@ -19,11 +19,6 @@
 //!
 //! The whole flow lives in one `#[test]`: it sets the process-global `WOLF_STATE_DIR` before the
 //! process-wide app-state store first opens, so a second test in this binary would race both.
-//!
-//! ## Skip when no nvim
-//!
-//! Loudly skips (a no-op pass) when no pinned nvim is available, through
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 

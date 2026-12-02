@@ -2,7 +2,7 @@
 //!
 //! This drives the RUST half of the swift-bridge theme machinery against a REAL,
 //! hermetic Neovim — NO mocks, per the project testing policy. It is the sibling
-//! of `panes.rs` (same staging / SKIP-when-unset machinery, reusing
+//! of `panes.rs` (same staging, reusing
 //! `tests/common/mod.rs`) but exercises the theme surface:
 //!
 //!   * `WolfCoreHandle::theme_titlebar_bg() -> FfiColor` (`.rgb` / `.set`, the
@@ -22,11 +22,9 @@
 //! below is followed by an explicit `:doautocmd ColorScheme` — REQUIRED by
 //! design, not a test convenience.
 //!
-//! ## SKIP-when-unset policy
+//! ## No colorscheme at startup
 //!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. The plain repo `init.lua` is used
+//! The plain repo `init.lua` is used
 //! with NO lighthouse sibling, so no colorscheme defines the Wolf groups at
 //! startup (startup pickup from the real scheme is `lighthouse_load.rs`'s job).
 //!
@@ -72,8 +70,7 @@ const TITLEBAR_BG: u32 = 0x0010_1010;
 
 #[test]
 fn theme_titlebar_and_cursor_follow_wolf_groups() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

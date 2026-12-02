@@ -3,6 +3,7 @@
 //! The fixture layout and the sidecar format are described in `tools/doc-lint/tests/README.md`.
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -774,15 +775,18 @@ fn cli_files_mode_reports_workflow_references_in_their_source_case() {
         "a file with workflow references must exit 1 (0 = --files does not run workflow-ref, \
          2 = usage or I/O error); stdout:\n{out}\nstderr:\n{err}"
     );
-    let want: String = [(1, "OQ7"), (3, "NOTE TO CODER"), (5, "Note to the coder")]
+    let want = [(1, "OQ7"), (3, "NOTE TO CODER"), (5, "Note to the coder")]
         .iter()
-        .map(|(line, matched)| {
-            format!(
-            "{path}:{line}: [workflow-ref] workflow reference \"{matched}\": it cites a planning \
-             document that is not in the repo; state the reason in present tense or delete it\n"
-        )
-        })
-        .collect();
+        .fold(String::new(), |mut want, (line, matched)| {
+            writeln!(
+                want,
+                "{path}:{line}: [workflow-ref] workflow reference \"{matched}\": it cites a \
+                 planning document that is not in the repo; state the reason in present tense or \
+                 delete it"
+            )
+            .expect("writing to a String cannot fail");
+            want
+        });
     assert_eq!(
         out, want,
         "stdout must hold exactly the three workflow-ref findings. A missing line 1 means doc \

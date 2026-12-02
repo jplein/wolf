@@ -13,7 +13,7 @@
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is modeled on `tests/preview.rs` / `tests/edit.rs`
 //! (helpers, poll idiom) and `tests/panes.rs` (the Split layout-intent drain),
-//! reusing `tests/common/mod.rs` and the same loud SKIP-when-no-nvim guard.
+//! reusing `tests/common/mod.rs`.
 //!
 //! ## The surface under test
 //!
@@ -27,11 +27,6 @@
 //!
 //! Both are backed by the `_G.wolf_preview_in_other` / `_G.wolf_edit_in_other`
 //! helpers in `runtime/nvim/init.lua`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
 
 mod common;
 
@@ -234,7 +229,6 @@ fn open_alpha(handle: &wolf_ffi::WolfCoreHandle) {
 #[test]
 fn preview_in_other_splits_right_and_keeps_focus() {
     // Case 1 (split-preview) + case 7 (post-shutdown neutrals).
-    // Loud skip (no-op pass) without a pinned nvim, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -325,7 +319,7 @@ fn preview_in_other_splits_right_and_keeps_focus() {
 #[test]
 fn edit_in_other_splits_and_moves_focus_to_the_source_editor() {
     // Case 2 (split-edit): the scratch stays in the new right window, the source binds into the
-    // original left one and takes focus. Loud skip (no-op pass) without a pinned nvim.
+    // original left one and takes focus.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -406,7 +400,6 @@ fn edit_in_other_splits_and_moves_focus_to_the_source_editor() {
 #[test]
 fn preview_in_other_reuses_an_existing_pane_without_splitting() {
     // Case 3 (reuse-preview): passing an open second pane reuses it, with no Split and no focus move.
-    // Loud skip (no-op pass) without a pinned nvim, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -472,7 +465,6 @@ fn preview_in_other_reuses_an_existing_pane_without_splitting() {
 #[test]
 fn edit_in_other_reuses_an_existing_pane_and_focuses_it() {
     // Case 4 (reuse-edit): the source binds into the passed pane and focuses it; the preview stays.
-    // Loud skip (no-op pass) without a pinned nvim, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -541,7 +533,7 @@ fn edit_in_other_reuses_an_existing_pane_and_focuses_it() {
 #[test]
 fn gates_reject_without_splitting_and_invalid_target_falls_back_to_split() {
     // Cases 5 (gates) and 6 (invalid target): the gate runs before any split, so a rejected call
-    // leaves the layout untouched. Loud skip (no-op pass) without a pinned nvim.
+    // leaves the layout untouched.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -689,7 +681,7 @@ fn assert_terminal_target_rejected(
 #[test]
 fn drawer_target_is_rejected_and_falls_back_to_split() {
     // The drawer is never a bind target (`w:wolf_drawer`), so passing it takes the split path and
-    // the drawer keeps its session. Loud skip (no-op pass) without a pinned nvim.
+    // the drawer keeps its session.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -733,7 +725,7 @@ fn drawer_target_is_rejected_and_falls_back_to_split() {
 #[test]
 fn terminal_pane_target_is_rejected_and_falls_back_to_split() {
     // A split terminal pane is never a bind target (`b:wolf_terminal_id`), so passing it takes the
-    // split path and the pane keeps its session. Loud skip (no-op pass) without a pinned nvim.
+    // split path and the pane keeps its session.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -777,7 +769,7 @@ fn terminal_pane_target_is_rejected_and_falls_back_to_split() {
 #[test]
 fn edit_in_other_falls_back_to_edit_when_the_source_bufnr_is_stale() {
     // Stale-bufnr fallback: with the source wiped, `wolf_edit_in_other` `:edit`s its path and still
-    // returns non-zero, unlike `wolf_edit_source`. Loud skip (no-op pass) without a pinned nvim.
+    // returns non-zero, unlike `wolf_edit_source`.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

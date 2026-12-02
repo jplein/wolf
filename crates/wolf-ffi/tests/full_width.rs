@@ -16,8 +16,8 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is the sibling of `terminal.rs` (the other
-//! editor-affecting toggle) and `preview.rs` (same staging / SKIP-when-unset
-//! machinery, reusing `tests/common/mod.rs`).
+//! editor-affecting toggle) and `preview.rs` (same staging, reusing
+//! `tests/common/mod.rs`).
 //!
 //! ## What backs it
 //!
@@ -33,12 +33,6 @@
 //! (exactly as `terminal.rs` drives `toggle_terminal()` directly). The command
 //! channel itself is proven separately below by draining the kind `wolf_ffi_command_kind` gives
 //! `full_width`.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available, via
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -132,8 +126,7 @@ fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str
 
 #[test]
 fn full_width_toggles_active_buffer_and_routes_the_command() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -210,7 +203,6 @@ fn full_width_toggles_active_buffer_and_routes_the_command() {
 
 #[test]
 fn full_width_flag_flows_to_the_preview_source() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

@@ -120,14 +120,14 @@ print_failure() {
 
 # Crate names only, across every target, so macOS-only deps count. See notes/gates.sh.md#linux-gates
 core_deps_cargo() {
-  cargo tree -e no-dev -p wolf-core -p wolf-test-support --target all --prefix none \
+  cargo tree --locked -e no-dev -p wolf-core -p wolf-test-support --target all --prefix none \
     --format '{p}' \
     | cut -d ' ' -f 1 | sort -u | ./tools/lint/wolf_core_deps_check.sh
 }
 
 # kind(rule, …) keeps source paths such as libc's glibc/ out. See notes/gates.sh.md#macos-gates
 core_deps_bazel() {
-  bazel query --color=no --curses=no \
+  bazel query --lockfile_mode=error --color=no --curses=no \
     'kind(rule, deps(//crates/wolf-core:wolf_core) + deps(//crates/wolf-test-support:wolf_test_support))' \
     | ./tools/lint/wolf_core_deps_check.sh
 }
@@ -135,6 +135,9 @@ core_deps_bazel() {
 # Anchors and README entries are checked by the documentation gate, after the docs are written.
 # See notes/gates.sh.md#doc-anchor
 doc_lint_scope=(--skip-doc-anchor --skip-readme-entry)
+
+# Each Bazel command passes --lockfile_mode=error and each resolving cargo command --locked.
+# See notes/gates.sh.md#lockfiles
 
 # Fast to slow, so a formatting slip fails in seconds. See notes/gates.sh.md#gate-order
 if [ "$platform" = linux ]; then
@@ -163,31 +166,33 @@ if [ "$platform" = linux ]; then
   run rustfmt-files-test ./tools/lint/rustfmt_files_test.sh
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh
-  run clippy-doc-lint cargo clippy --manifest-path tools/doc-lint/Cargo.toml --all-targets \
-    -- -D warnings
-  run test-doc-lint cargo test --manifest-path tools/doc-lint/Cargo.toml
-  run doc-lint cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . \
+  run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
+    --all-targets -- -D warnings
+  run test-doc-lint cargo test --locked --manifest-path tools/doc-lint/Cargo.toml
+  run doc-lint cargo run --locked --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . \
     "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_cargo
-  run clippy cargo clippy --workspace --all-targets -- -D warnings
+  run clippy cargo clippy --locked --workspace --all-targets -- -D warnings
   run rustdoc-links-test ./tools/lint/rustdoc_links_test.sh
-  run rustdoc-links ./tools/lint/rustdoc_links.sh
-  run build cargo build --workspace --all-targets
+  run rustdoc-links ./tools/lint/rustdoc_links.sh --locked
+  run build cargo build --locked --workspace --all-targets
   # Flush the build's output first, or the tests' file operations stall behind its writeback.
   # See notes/gates.sh.md#linux-gates
   run writeback sync
-  run test cargo test --workspace --no-fail-fast
+  run test cargo test --locked --workspace --no-fail-fast
 else
   # See notes/gates.sh.md#macos-gates
-  bazel_flags=(--keep_going --color=no --curses=no --show_progress_rate_limit=30)
+  bazel_flags=(--keep_going --color=no --curses=no --show_progress_rate_limit=30
+    --lockfile_mode=error)
   test_flags=(--test_output=errors --test_summary=short)
   run prettier prettier --check "**/*.md"
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
-  run doc-lint bazel run --color=no --curses=no //tools/doc-lint:doc_lint -- --root "$PWD" \
-    "${doc_lint_scope[@]}"
+  run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
+    -- --root "$PWD" "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel
   run lint bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:check
+  run lint-rust bazel build "${bazel_flags[@]}" --config=lint //...
   run bazelignore ./tools/lint/bazelignore_check.sh
   run build bazel build "${bazel_flags[@]}" //...
   run test bazel test "${bazel_flags[@]}" "${test_flags[@]}" //...

@@ -2,8 +2,8 @@
 //!
 //! This drives the RUST half of the multi-core bridge against TWO REAL, hermetic
 //! Neovim instances — NO mocks, per the project testing policy. It is the sibling
-//! of `tests/panes.rs` (same staging / SKIP-when-unset
-//! machinery, reusing `tests/common/mod.rs`) and exercises the per-core identity
+//! of `tests/panes.rs` (same staging, reusing `tests/common/mod.rs`) and exercises
+//! the per-core identity
 //! + wake-routing surface:
 //!
 //!   * `wolf_ffi_start(init_lua, cwd, cols, rows)` — NO trailing `window_index`
@@ -28,12 +28,6 @@
 //! The whole flow lives in ONE `#[test]` because it registers the process-global
 //! wake callback (and sets `WOLF_STATE_DIR` for shutdown-flush hygiene): with a
 //! single test in this binary there is nothing to race.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -127,8 +121,7 @@ fn wait_attached(handle: &wolf_ffi::WolfCoreHandle) {
 
 #[test]
 fn multi_core_identity_snapshots_and_wake_routing() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

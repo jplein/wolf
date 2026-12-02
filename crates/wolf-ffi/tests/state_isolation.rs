@@ -39,7 +39,7 @@
 //!   or `$HOME/.local/state`. [`isolated_payload`] asserts it before anything else.
 //! - `init_user.lua` has been sourced by the time `ignorecase()` answers, and setting
 //!   `vim.o.ignorecase` there is visible to it. [`control_payload`] asserts it.
-//! - The SKIP-when-unset policy of `common::nvim_bin_or_skip` applies to the parent.
+//! - The parent fails without Neovim, as every test here does, unless `WOLF_TEST_ALLOW_NVIM_SKIP=1`.
 //!   A child that cannot resolve the nvim its parent resolved is a failure, not a skip.
 
 mod common;

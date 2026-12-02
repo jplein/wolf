@@ -43,6 +43,7 @@
 mod common;
 
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -196,7 +197,10 @@ fn needle_file_of_size(size: usize) -> String {
 
 /// `count` lines `needle <i>`, each a match of a `needle` search.
 fn needle_lines(count: usize) -> String {
-    (0..count).map(|i| format!("needle {i}\n")).collect()
+    (0..count).fold(String::new(), |mut lines, i| {
+        writeln!(lines, "needle {i}").expect("writing to a String cannot fail");
+        lines
+    })
 }
 
 /// The set of `rel_path` strings across a slice of matches.

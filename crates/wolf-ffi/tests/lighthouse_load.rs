@@ -37,10 +37,10 @@
 //!
 //! ## When this test SKIPs, and what a SKIP means
 //!
-//! Like its siblings this test needs a pinned nvim (`nvim_bin_or_skip`); it ALSO
-//! needs the vendored lighthouse tree (`lighthouse_dir_or_none`). That tree is
-//! staged on BOTH supported paths, so this test ASSERTS on macOS and on Linux
-//! alike:
+//! Like its siblings this test fails without a pinned nvim (`nvim_bin_or_skip`); it
+//! ALSO needs the vendored lighthouse tree (`lighthouse_dir_or_none`), and skips
+//! without it. That tree is staged on BOTH supported paths, so this test ASSERTS on
+//! macOS and on Linux alike:
 //!
 //!   * Bazel stages `//bazel/lighthouse:lighthouse_tree` into the runfiles and
 //!     wires `WOLF_TEST_LIGHTHOUSE_DIR` from the `rust_test` target's `env`.
@@ -87,8 +87,7 @@ const CURSOR_GLYPH_KEY: &str = "cursorFG";
 
 #[test]
 fn lighthouse_colorscheme_active_from_sibling_dir() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

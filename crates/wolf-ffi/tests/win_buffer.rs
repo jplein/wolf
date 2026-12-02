@@ -21,11 +21,6 @@
 //! The flow is one `#[test]`, like `tabpages.rs`: it sets the process-global
 //! `WOLF_STATE_DIR` to a temp dir for the shutdown flush, so a second test in this
 //! binary would race it.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Loudly SKIPS (no-op pass) when no pinned nvim is available, via
-//! `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 

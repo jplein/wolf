@@ -3,7 +3,7 @@
 //!
 //! This drives the RUST half of the swift-bridge cmdline machinery against a REAL,
 //! hermetic Neovim — NO mocks, per the project testing policy. It is the sibling
-//! of `panes.rs` / `theme.rs` (same staging / SKIP-when-unset machinery, reusing
+//! of `panes.rs` / `theme.rs` (same staging, reusing
 //! `tests/common/mod.rs`) but exercises the cmdline / pum / toast accessors:
 //!
 //!   * `WolfCoreHandle::cmdline() -> FfiCmdline` (`active()`, `firstc()`, `text()`,
@@ -16,12 +16,6 @@
 //!     the highlight table like `FfiCell`).
 //!
 //! The `//crates/wolf-ffi:cmdline_ui` `rust_test` target runs this file under Bazel.
-//!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. See `tests/common/mod.rs`.
 
 mod common;
 
@@ -206,8 +200,7 @@ fn emsg_toast_keeps_styled_color() {
 
 #[test]
 fn cmdline_pum_and_toast_over_the_bridge() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

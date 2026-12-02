@@ -23,7 +23,7 @@
 //!
 //! ## When these tests SKIP
 //!
-//! As `lighthouse_load.rs`: without a pinned Neovim, or without `WOLF_TEST_LIGHTHOUSE_DIR`.
+//! As `lighthouse_load.rs`: without `WOLF_TEST_LIGHTHOUSE_DIR`.
 //! Bazel stages the tree and the devShell exports it, so inside either a skip is a lost export.
 
 mod common;

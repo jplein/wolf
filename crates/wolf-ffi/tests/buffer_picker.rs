@@ -11,11 +11,6 @@
 //! `tests/panes.rs`, reusing `tests/common/mod.rs`; the
 //! `//crates/wolf-ffi:buffer_picker` `rust_test` target runs it under Bazel.
 //!
-//! ## SKIP-when-unset policy
-//!
-//! Like its siblings, this test needs a pinned nvim (`WOLF_NVIM_BIN` or the
-//! Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is available.
-//!
 //! ## Test-per-session
 //!
 //! Each `#[test]` walks a stateful sequence against its OWN single embedded
@@ -146,8 +141,7 @@ fn wait_for_active_topline(handle: &wolf_ffi::WolfCoreHandle, target: u64, desc:
 
 #[test]
 fn buffer_picker_lists_switches_and_restores_view() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
@@ -304,7 +298,6 @@ fn rows_ending_with(rows: &[FfiBufferRow], suffix: &str) -> usize {
 #[test]
 fn buffer_picker_lists_the_union_of_edited_and_previewed_files() {
     // One row per file, edited or previewed; the unlisted preview scratch adds no row.
-    // Loud skip (no-op pass) without a pinned nvim, like the siblings.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

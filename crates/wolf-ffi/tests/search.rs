@@ -2,8 +2,8 @@
 //!
 //! This drives the RUST half of the swift-bridge search surface against a REAL,
 //! hermetic Neovim AND a REAL, pinned `rg` subprocess — NO mocks, per the project
-//! testing policy. It is the sibling of `tree_search.rs` (same staging /
-//! SKIP-when-unset machinery, reusing `tests/common/mod.rs`) but exercises the
+//! testing policy. It is the sibling of `tree_search.rs` (same staging, reusing
+//! `tests/common/mod.rs`) but exercises the
 //! search surface of the macOS sidebar search panel:
 //!
 //!   * `WolfCoreHandle::start_search(query, use_regex, case_sensitive, all_files)
@@ -21,12 +21,12 @@
 //! their lengths agree, so a column that drifts from the others fails by name, not by an index
 //! out of range.
 //!
-//! ## SKIP-when-unset policy
+//! ## The pinned nvim and rg
 //!
 //! Like `tree_search`, this test needs a pinned nvim (`WOLF_NVIM_BIN` /
 //! `WOLF_TEST_NVIM_DIR`) — resolved via `common::nvim_bin_or_skip` — AND a pinned
-//! `rg` (`WOLF_RG_BIN`), resolved by the shared `common::rg_bin_or_skip`. It **loudly
-//! SKIPS** (no-op pass) when either is unavailable. The Bazel `rust_test` injects
+//! `rg` (`WOLF_RG_BIN`), resolved by the shared `common::rg_bin_or_skip`. It fails without
+//! the nvim and **loudly SKIPS** (no-op pass) without `rg`. The Bazel `rust_test` injects
 //! `WOLF_RG_BIN` as `$(rootpath //bazel/rg:rg_tree)/rg/rg` (RUNFILES-RELATIVE);
 //! `common::rg_bin_or_skip` resolves it to an ABSOLUTE path and re-exports it so the
 //! bridged `start_search` spawns the right binary regardless of the child's cwd.
@@ -200,8 +200,7 @@ fn rel_paths_under(rows: &[FileRow], root: &Path) -> Vec<String> {
 
 #[test]
 fn search_projection_columns_carry_the_rows_and_open_at_line() {
-    // Loud SKIP (no-op pass) when either the pinned nvim or the pinned rg is
-    // unavailable.
+    // Fails without the pinned nvim, and skips loudly without the pinned rg.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };

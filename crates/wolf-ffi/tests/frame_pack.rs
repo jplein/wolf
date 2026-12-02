@@ -1,8 +1,8 @@
 //! Headless, deterministic unit coverage for `FfiFrame`'s snapshot -> frame
 //! packing.
 //!
-//! Unlike `tests/bridge_smoke.rs` — which needs a real, staged Neovim and loudly
-//! SKIPS without one — this test builds a [`wolf_core::Snapshot`] BY HAND (no nvim,
+//! Unlike `tests/bridge_smoke.rs` — which needs a real, staged Neovim and fails
+//! without one — this test builds a [`wolf_core::Snapshot`] BY HAND (no nvim,
 //! no `WolfCore`, no Swift) and asserts exactly what [`FfiFrame::from_snapshot`]
 //! produces: color packing, the style-flag bitset, reverse-video resolution, cursor
 //! shape/visibility, the reverse-video cursor fill/glyph, the default colors, and

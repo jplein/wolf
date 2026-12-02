@@ -5,7 +5,7 @@
 //!
 //! This drives the RUST half of the swift-bridge appearance machinery against a
 //! REAL, hermetic Neovim — NO mocks, per the project testing policy. It is the
-//! sibling of `theme.rs` (same staging / SKIP-when-unset machinery, reusing
+//! sibling of `theme.rs` (same staging, reusing
 //! `tests/common/mod.rs`, and the same `send_key` Ex-command + `cursor_fill`
 //! observation).
 //!
@@ -22,11 +22,9 @@
 //! `set_background` is backed by `wolf_core::InputEvent::SetBackground`; the
 //! `//crates/wolf-ffi:appearance` `rust_test` target runs this file under Bazel.
 //!
-//! ## SKIP-when-unset policy
+//! ## The starting `&background`
 //!
-//! Like its siblings, this test needs a pinned nvim located via `WOLF_NVIM_BIN`
-//! (or the Bazel-staged tree). It **loudly SKIPS** (no-op pass) when none is
-//! available, via `common::nvim_bin_or_skip`. The plain repo `init.lua` is used
+//! The plain repo `init.lua` is used
 //! (no lighthouse sibling), so its lighthouse branch — the only place it sets
 //! `vim.o.background` — never runs, and the initial observed state is Neovim's own
 //! default, `dark`.
@@ -95,8 +93,7 @@ fn assert_background_is(handle: &WolfCoreHandle, want_light: bool) {
 
 #[test]
 fn set_background_over_the_bridge() {
-    // Loud SKIP (no-op pass) when no pinned nvim is available, exactly like the
-    // sibling tests. Otherwise export the resolved binary so wolf-core launches it.
+    // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
