@@ -93,7 +93,13 @@ Headless; real temp files for the existence checks.
 
 Headless; real SQLite files in tempdirs.
 
-**Covers** — `AppStateStore` against [§1](../../../specs/application-state.md#1-storage), [§4](../../../specs/application-state.md#4-saving) and [§5](../../../specs/application-state.md#5-restoring-at-launch): the round trip, an unchanged tree writing nothing, a burst writing once, `flush`, `PROJECT_STATE_LIMIT` eviction, the chosen tab and frame, each newer table left alone while the other is used, and a write's single transaction. Also a failed write retried by the next identical submit, numbers that are not finite saved finite, read back and not rewritten on resubmit, and a window that does not parse skipped while the others are read. The older-version migration is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
+**Covers**
+
+- `AppStateStore` against [§1](../../../specs/application-state.md#1-storage), [§4](../../../specs/application-state.md#4-saving) and [§5](../../../specs/application-state.md#5-restoring-at-launch): the round trip, an unchanged tree writing nothing, a burst writing once, `flush`, `PROJECT_STATE_LIMIT` eviction, the chosen tab and frame, each newer table left alone while the other is used, and a write's single transaction.
+- A failed write retried by the next identical submit.
+- Numbers that are not finite saved finite, read back and not rewritten on resubmit.
+- A window that does not parse skipped while the others are read.
+- The older-version migration is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
 
 #### `appearance.rs`
 
