@@ -173,6 +173,8 @@ Purpose: the pure rulebook for composed and input-method text: where a window-le
 
 Purpose: a GDK keyval and modifier state as a `wolf_core::KeyEvent` (`gdk_key`), a free function so it runs with no display. It answers `None` for bare modifiers and locks, and for a keyval whose unicode is absent or a control character.
 
+**Decisions** — keypad keyvals map onto the main cluster's named keys rather than Neovim's `<kHome>` family, so one `<Home>` mapping serves both. `KP_Begin` has no named key and is left unmapped.
+
 **Gotchas**
 
 - `SUPER_MASK` maps to `meta`, so an unbound Super chord is forwarded for Neovim to mangle ([The accelerator namespace](../../../notes/wolf-gnome/the-accelerator-namespace.md)).

@@ -8,7 +8,7 @@ A few read something else. [`PreviewKeyEquivalentTests.swift`](#previewkeyequiva
 bazel test //crates/wolf-macos:WolfMacOSTests
 ```
 
-[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test, and [`PreviewTrustTests.swift`](#previewtrusttestsswift) the web view's configuration and its navigation delegate's verdicts. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items.
+[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test, and [`PreviewTrustTests.swift`](#previewtrusttestsswift) the web view's configuration and its navigation delegate's verdicts. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items. [`EditorTextInputTests.swift`](#editortextinputtestsswift) calls `insertText` and reads Neovim's grid text.
 
 **Adding a file means editing `srcs`.** As for [`WolfKeyMapTests`](../WolfKeyMapTests/README.md), the target's `srcs` is a hand-maintained list, not a glob, so a file missing from it never compiles and never runs. Helpers such as `OffscreenRenderer.swift` are listed too. A file-scope function belongs in a helper file, one with no `XCTestCase` subclass, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either.
 
@@ -80,7 +80,7 @@ Purpose: Starts a real core over the staged Neovim for the tests that need one. 
 
 #### `TerminalViewFixture.swift`
 
-Purpose: A `PaneContainerView` over a [`LiveCore`](#livecoreswift), hosted offscreen at a fixed `windowSize` with its first pane bound, for the drawer and terminal-pane flow tests and [`PreviewViewFixture`](#previewviewfixtureswift). It asserts nothing.
+Purpose: A `PaneContainerView` over a [`LiveCore`](#livecoreswift), hosted offscreen at a fixed `windowSize` with its first pane bound, for the flow tests that drive a live container and [`PreviewViewFixture`](#previewviewfixtureswift). It asserts nothing.
 
 **Public API**
 
@@ -229,6 +229,12 @@ Over a real core, a clicked `.txt` link core declines to preview is cancelled an
 #### `CloseTabMenuTests.swift`
 
 **Covers** — `AppMenu.install(target:)` over a bare `AppDelegate`: the File menu carries Close Tab directly between Close Pane and Close Window, targeting the delegate with `handleCommandMenuItem(_:)`, its tag decoding to `.closeTab`, and with no key equivalent. No item is fired; what the dispatch does is [`CloseTabDispatchTests`](#closetabdispatchtestsswift)'.
+
+#### `EditorTextInputTests.swift`
+
+**Covers** — `PaneContainerView.insertText` with no terminal active, over a [`TerminalViewFixture`](#terminalviewfixtureswift)'s editor pane: the text, a precomposed `ï` and an emoji outside the BMP, reaches Neovim's buffer, and it is typed rather than pasted, so an insert-mode abbreviation expands on it. Each test reads row 0 of the active window's grid.
+
+**Gotchas** — `insertText` is called directly, since AppKit routes no event offscreen, so the emoji picker and dictation themselves are manual-smoke only.
 
 #### `OtherPaneFlowTests.swift`
 

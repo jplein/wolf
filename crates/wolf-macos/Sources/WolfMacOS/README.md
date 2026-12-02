@@ -366,12 +366,12 @@ Purpose: Places a file opened from outside Wolf or picked in the sidebar, the pi
 
 #### `PaneContainerView+Input.swift`
 
-Purpose: Every `NSResponder` event handler — keys, mouse, scroll — and the terminal text-input client, whatever pane kind they route to.
+Purpose: Every `NSResponder` event handler — keys, mouse, scroll — and the text-input client, whatever pane kind they route to.
 
 **Decisions**
 
 - Scroll follows `scrollingDeltaY`'s natural-scroll-aware sign; `isDirectionInvertedFromDevice` double-corrects.
-- Only a terminal pane gets `NSTextInputClient` ([why](../../../../notes/wolf-macos-decisions.md#terminal-panes)), its input going to its session; `doCommand(by:)` [passes the rest on](../../../../notes/wolf-macos-decisions.md#key-equivalents-over-a-preview).
+- A terminal pane's keys go through the input method, its input going to its session, and an editor pane's do not. Text inserted with no keystroke is typed into Neovim when no terminal is active ([why](../../../../notes/wolf-macos-decisions.md#text-input)). `doCommand(by:)` [passes the rest on](../../../../notes/wolf-macos-decisions.md#key-equivalents-over-a-preview).
 
 #### `PaneContainerView+Painting.swift`
 

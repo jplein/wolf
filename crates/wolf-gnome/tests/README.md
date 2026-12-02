@@ -92,7 +92,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- Table-driven `gdk_key(keyval, state) -> Option<KeyEvent>`: named keys, arrows, F-keys, the printable shift contract (`shift` is always false for `Key::Char`; the keyval carries the case), modifiers on both named and printable keys, and bare modifier/lock keys yielding `None`. Runs with no display and no nvim.
+- Table-driven `gdk_key(keyval, state) -> Option<KeyEvent>`: named keys, arrows, F-keys up to `F24` and GDK's last, `F35`, Insert and `KP_Insert`, the keypad navigation keyvals mapping onto the main cluster's keys, the printable shift contract (`shift` is always false for `Key::Char`; the keyval carries the case), modifiers on both named and printable keys, and bare modifier/lock keys yielding `None`. Runs with no display and no nvim.
 
 **Gotchas**
 

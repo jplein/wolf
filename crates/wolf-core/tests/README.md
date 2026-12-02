@@ -292,9 +292,9 @@ Headless; `tempfile` dirs passed to `load_or_create`.
 
 #### `input_keys.rs`
 
-Real Neovim, which only the cursor and mode case uses.
+Real Neovim for the cursor, mode and Insert key cases; the `key_to_notation` cases need none.
 
-**Covers** — cursor advance and insert-mode `ModeInfo` selection against a live nvim, and `key_to_notation` for special keys, function keys and the modifier order.
+**Covers** — cursor advance and insert-mode `ModeInfo` selection against a live nvim, `Key::Insert` reaching Neovim as `<Insert>` and entering insert then Replace mode, and `key_to_notation` for special keys, function keys and the modifier order.
 
 #### `layout_intents.rs`
 
@@ -741,7 +741,7 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 **Covers**
 
 - The `<C-w>` router: `s` and `v` splitting with a new session, `c` and `q` closing the pane, the focus keys emitting `FocusDir`, any other key following the held `^W`, a lone `<C-w>` sent after `TERMINAL_PREFIX_TIMEOUT`, and a `meta` chord never arriving.
-- Keys encoded from the program's modes, bracketed paste, mouse reports and Shift's bypass, a drag selecting without tracking, columns a program's `DECCOLM` changed, the wheel and its snap back on typing, and focus reports under mode 1004.
+- Keys encoded from the program's modes, Insert encoded as `CSI 2 ~`, bracketed paste, mouse reports and Shift's bypass, a drag selecting without tracking, columns a program's `DECCOLM` changed, the wheel and its snap back on typing, and focus reports under mode 1004.
 - A router split starting in the origin shell's directory, or in an `OSC 7` report's directory.
 
 #### `terminal_lifecycle.rs`

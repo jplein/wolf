@@ -45,6 +45,14 @@ Coverage comes from the pure seams via [`Tests/WolfKeyMapTests/`](../crates/wolf
 
 Swift sends a structured `FfiKeyEvent`; `wolf-core` owns nvim notation. Do not add notation-building to Swift.
 
+## Text input
+
+An editor pane's keys go to Neovim through `KeyComposer` or `WolfKeyMap.translate`, never through the input context. Only a terminal pane's keys go through `interpretKeyEvents`, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift)'s rules. Neovim's normal-mode keys are commands, so an input method in front of every key would compose them. Routing insert-mode keys alone through it would also need marked text drawn over a Neovim pane, which only a terminal pane's view draws.
+
+Text inserted with no keystroke, from the emoji picker (the Character Viewer) or dictation, reaches `insertText` in either pane. With no terminal active it is typed into Neovim as one modifier-free `Char` per scalar, control scalars dropped (`KeyComposition.charEvents`), as GNOME types its input method's commit.
+
+It is typed, not pasted. On the pinned Neovim, `nvim_paste` in insert mode skips abbreviations and `textwidth` wrapping, and in Replace mode it replaces the rest of the line, where typed keys act as typing does. Undo and `.` measured the same either way. In normal mode the text runs as the commands typing it would.
+
 ## Threading
 
 `wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)); `WakeBridge` hops it onto the AppKit main thread and hands it to the token's `TabCore`, whose view runs `onRenderWake` and repaints.
@@ -237,7 +245,7 @@ Arrow keys and space scroll the page through WebCore's own key handlers and neve
 
 A terminal pane's content is painted by its own [`TerminalPaneView`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/README.md#terminalpaneviewswift) subview, for the reason that entry gives, while the container still paints its statusbar and scrollbar and never reads its placeholder grid. Any drawing subview of `PaneContainerView` must clip to its bounds or fill only its bounds: under the SDK's default `clipsToBounds == false` a dirty-rect fill reaches past the view and covers the panes the container painted, so an unclipped terminal pane blanks every Neovim pane beside it.
 
-Input methods reach a terminal pane through `NSTextInputClient`, and only a terminal pane: Neovim panes keep `KeyComposer` unchanged, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift)'s rules. A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending. `syncTerminalSizes` resends a session's size while its frame shows another, by [Sizing a session](../specs/terminal-panes.md#sizing-a-session), so a program's `DECCOLM` grid lasts only until the next render wake.
+A terminal pane's keys reach the input method by `TerminalInputSeam`'s rules, and an editor pane's do not ([Text input](#text-input)). A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending. `syncTerminalSizes` resends a session's size while its frame shows another, by [Sizing a session](../specs/terminal-panes.md#sizing-a-session), so a program's `DECCOLM` grid lasts only until the next render wake.
 
 `syncTerminalFocus` sets each `TerminalPaneView`'s `focused`, which picks the cursor's shape under [the render contract](../specs/terminal-panes.md#the-render-contract). The painter decides rather than core, because focus belongs to a pane and a frame to a session, and the container knows its active pane at once, where core would learn it a wake late and publish a frame although no cell changed.
 
@@ -276,6 +284,7 @@ The Mono face is the one cascaded because it is drawn unscaled, and every Mono g
 - Markdown preview ships one theme. Cursor-follow anchors to the containing block's top inside a fenced code block, an HTML block or a table, and inside a paragraph hard-wrapped across several short source lines; an image's alt text collapses to a single anchor just after the image. The marker rules are in [the preview position-marker contract](wolf-core-decisions.md).
 - A symbols-face icon draws unscaled, about one em wide, over part of the cell after it, rather than fitted to its own cell as Ghostty fits it.
 - The command line, the completion popup and the toasts draw a Private Use Area icon from `LastResort`, not the symbols face. `overlayFont(metrics:)` builds a plain `NSFont` of the grid's family, without the symbols cascade `CellMetrics` gives the grid's faces, and AppKit's fallback does not reach the process-registered face.
+- An input method cannot compose in an editor pane, because its keys never reach the input context ([Text input](#text-input)), so Chinese, Japanese and Korean input work only in a terminal pane. Dead keys are not part of the gap in the default option-as-option mode: they compose there through `KeyComposer`.
 - In a terminal pane, the cursor and blinking text draw steady, and double, dotted and dashed underlines draw as the single straight line.
 - The empty state's "no folder open" view (`EmptyStateView`) draws in the window background colour, where `wolf-gnome`'s takes its tab's `Normal` background ([Theming](../specs/architecture.md#theming)), so the colorscheme does not reach it.
 - `gtk-titlebar-style` is a configured key this front-end ignores, as the GNOME front-end ignores `macos-option-as-alt`: one config file is shared across both, and the key's name says which platform it is for.

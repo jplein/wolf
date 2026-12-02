@@ -68,7 +68,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `send_key(&self, ev: FfiKeyEvent)` — Mapped into a `wolf_core::KeyEvent` here, so nvim notation stays core's business.
 - `send_mouse(&self, ev: FfiMouseEvent)` — `nvim_input_mouse` against `ev.grid`. An unrecognized button or action discriminant drops the event silently.
 - `send_scroll(&self, ev: FfiScrollEvent)` — `nvim_input_mouse("wheel", …)`. Same drop-on-unknown-discriminant contract.
-- `FfiKeyEvent { kind, ch, fnum, ctrl, shift, alt, meta }` — Transparent. `kind` per `mod kind`; for a char key, `ch` is the already-shifted Unicode scalar, and Swift did the shifting.
+- `FfiKeyEvent { kind, ch, fnum, ctrl, shift, alt, meta }` — Transparent. `kind` per `mod kind`; for a char key, `ch` is the Unicode scalar Swift already shifted.
 - `FfiMouseEvent { button, action, grid, row, col, ctrl, shift, alt }` — Transparent. `grid` is the target window grid under `ext_multigrid` and `row`/`col` are grid-local.
 - `FfiScrollEvent { direction, grid, row, col }` — Transparent. Same grid-local convention.
 - `copy_selection(&self) -> String` — The visual selection yanked to text. Blocks briefly; `""` when not in visual mode or the selection is empty, and Swift writes the pasteboard only for a non-empty result.
@@ -329,7 +329,7 @@ These `u8` values are the ABI: Swift decodes raw integers, so the numbers are co
 | `open_kind`             | `wolf_core::OpenTarget`                            | `ACTIVATE` 0, `DIRECTORY` 1, `FILE` 2                               |
 | `pane_placement`        | `wolf_core::PanePlacement`                         | `FOCUS` 0, `OPEN` 1, `CONVERT` 2, `SPLIT_LEFT` 3                    |
 
-`mod kind` mirrors `wolf_core::Key`: `CHAR` 0, `ENTER` 1, `ESC` 2, `TAB` 3, `BACKSPACE` 4, `DELETE` 5, `LEFT` 6, `RIGHT` 7, `UP` 8, `DOWN` 9, `HOME` 10, `END` 11, `PAGE_UP` 12, `PAGE_DOWN` 13, `FUNCTION` 14.
+`mod kind` mirrors `wolf_core::Key`: `CHAR` 0, `ENTER` 1, `ESC` 2, `TAB` 3, `BACKSPACE` 4, `DELETE` 5, `LEFT` 6, `RIGHT` 7, `UP` 8, `DOWN` 9, `HOME` 10, `END` 11, `PAGE_UP` 12, `PAGE_DOWN` 13, `FUNCTION` 14, `INSERT` 15.
 
 `mod flag` is a bitset rather than an enum: `BOLD` `1 << 0`, `ITALIC` `1 << 1`, `UNDERLINE` `1 << 2`, `UNDERCURL` `1 << 3`, `STRIKETHROUGH` `1 << 4`, packed into `FfiCell::flags` and `FfiToastChunk::flags`.
 

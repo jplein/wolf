@@ -315,6 +315,7 @@ Purpose: Pure key translation for the macOS front end — the fields an `NSView.
 
 - The Shift contract must match `wolf-core/src/input.rs`. Named keys keep the real `shift` flag so core can emit `<S-Tab>` / `<S-Left>`; printable characters instead carry the already-shifted glyph in `ch` with `shift = false`, because core ignores `shift` for `Key::Char` and would otherwise double-apply it.
 - Named keys are recognized from `keyCode` before `characters` is consulted, since a named key's `characters` is usually a control scalar.
+- Keypad Enter is Enter, as on GNOME, and `kVK_Help` is Insert, because AppKit delivers a PC keyboard's Insert key as `kVK_Help`. The Mac keypad has no Num Lock and always types digits, so no keypad key maps to a navigation key.
 
 #### `LivenessSeam.swift`
 

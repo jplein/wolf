@@ -70,7 +70,7 @@ Per-cell text attributes (`FfiCell::flags()`) and the special/underline color (`
 
 **Covers**
 
-The baseline handle lifecycle: `wolf_ffi_start`, `read_frame` (dense `cols * rows` cells, cursor in bounds), `send_key` with hand-built `FfiKeyEvent`s, `resize`, `shutdown` — no Swift involved. Spawns a real Neovim: needs `WOLF_NVIM_BIN`, and the `:bridge_smoke` target stages the nvim runfiles and is tagged `no-sandbox`.
+The baseline handle lifecycle: `wolf_ffi_start`, `read_frame` (dense `cols * rows` cells, cursor in bounds), `send_key` with hand-built `FfiKeyEvent`s, `resize`, `shutdown` — no Swift involved. A `kind` `INSERT` key reaches Neovim as Insert, entering insert mode. Spawns a real Neovim: needs `WOLF_NVIM_BIN`, and the `:bridge_smoke` target stages the nvim runfiles and is tagged `no-sandbox`.
 
 **Gotchas**
 

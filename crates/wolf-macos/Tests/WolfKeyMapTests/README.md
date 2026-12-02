@@ -172,7 +172,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 #### `KeyMapTests.swift`
 
-**Covers** — `WolfKeyMap.translate(...)` driven by the scalar fields an `NSView.keyDown(with:)` pulls off an `NSEvent`. Pins the Shift contract (a `Char` carries the already-shifted glyph with `shift == false`; only named keys keep a true `shift`), that ctrl / alt / meta combos take the lowercased glyph from `charactersIgnoringModifiers`, and that bare modifiers and unmodified control characters yield nil.
+**Covers** — `WolfKeyMap.translate(...)` driven by the scalar fields an `NSView.keyDown(with:)` pulls off an `NSEvent`. Pins the Shift contract (a `Char` carries the already-shifted glyph with `shift == false`; only named keys keep a true `shift`), that ctrl / alt / meta combos take the lowercased glyph from `charactersIgnoringModifiers`, and that bare modifiers and unmodified control characters yield nil. Pins keypad Enter as Enter, `kVK_Help` as Insert, F13 to F20, and a keypad digit staying a character.
 
 **Gotchas** — the `Kind` discriminants and `kVK_*` codes are local copies that must stay in lockstep with the Rust `FfiKeyEvent` and `wolf-core/src/input.rs`; note that Backspace is `kVK_Delete` and forward-delete is `kVK_ForwardDelete`, which are easy to transpose. `assertKey` compares field by field because the generated `FfiKeyEvent` is not `Equatable`.
 
