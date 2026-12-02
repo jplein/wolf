@@ -147,11 +147,13 @@ if [ "$platform" = linux ]; then
   run prettier prettier --check "**/*.md"
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
+  run rust-version ./tools/lint/rust_version_check.sh
   run markdown ./tools/lint/markdown_all.sh
   run markdown-check-test ./tools/lint/markdown_check_test.sh
   run markdown-all-test ./tools/lint/markdown_all_test.sh
   run prettier-claude-test ./tools/lint/prettier_claude_test.sh
   run regina-sections-check-test ./tools/lint/regina_sections_check_test.sh
+  run rust-version-check-test ./tools/lint/rust_version_check_test.sh
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
@@ -188,6 +190,7 @@ else
   run prettier prettier --check "**/*.md"
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
+  run rust-version ./tools/lint/rust_version_check.sh
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
     -- --root "$PWD" "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel

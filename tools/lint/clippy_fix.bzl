@@ -2,10 +2,11 @@
 
 The Darwin devShell ships no standalone cargo/rustc/clippy/rustfmt. These rules
 resolve the `@rules_rust//rust:toolchain_type` (the toolchain rules_rust
-downloads: 1.85.0) and stage its whole sysroot (cargo, cargo-clippy,
-clippy-driver, rustc, rustfmt, rust_std, rustc_lib) as runfiles, then generate a
-launcher that puts the toolchain `bin/` on PATH and runs the fixer(s) in
-`$BUILD_WORKSPACE_DIRECTORY` (the developer's real checkout).
+downloads, at the version MODULE.bazel pins) and stage its whole sysroot
+(cargo, cargo-clippy, clippy-driver, rustc, rustfmt, rust_std, rustc_lib) as
+runfiles, then generate a launcher that puts the toolchain `bin/` on PATH and
+runs the fixer(s) in `$BUILD_WORKSPACE_DIRECTORY` (the developer's real
+checkout).
 
 Two rules:
   - `clippy_fix`: runs `cargo clippy --fix --allow-dirty --allow-staged` on wolf-core and

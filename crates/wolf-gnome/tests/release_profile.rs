@@ -68,9 +68,9 @@ const EXPECT_STRIP: &str = "none";
 /// denied so that nobody reaches for it believing it is a cheaper spelling of the
 /// line-tables value.
 ///
-/// This list is complete against cargo's documented set for the toolchain in use
-/// (rustc 1.99.1) and cannot stay complete by itself: a spelling cargo adds later
-/// would pass this test and be caught only by
+/// This list is complete against cargo's documented set as of rustc 1.99.1, and
+/// cannot stay complete by itself: a spelling cargo adds later would pass this
+/// test and be caught only by
 /// [`the_binary_under_test_carries_line_tables`], and only under `--release`. That
 /// is the residual, stated rather than hidden — an allow-list would trade it for
 /// the opposite failure, rejecting a new and perfectly good value.

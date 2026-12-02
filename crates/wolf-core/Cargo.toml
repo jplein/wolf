@@ -4,6 +4,7 @@ description = "Platform-agnostic Rust core of Wolf: embeds and supervises a herm
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "wolf_core"

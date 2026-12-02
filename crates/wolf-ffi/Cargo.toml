@@ -4,6 +4,7 @@ description = "swift-bridge FFI surface over wolf-core: the staticlib the macOS 
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+rust-version.workspace = true
 
 [lib]
 name = "wolf_ffi"

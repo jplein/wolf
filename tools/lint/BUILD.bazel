@@ -412,6 +412,14 @@ sh_test(
     data = ["regina_sections_check.sh"],
 )
 
+# ---- Rust version ----
+
+sh_test(
+    name = "rust_version_check_test",
+    srcs = ["rust_version_check_test.sh"],
+    data = ["rust_version_check.sh"],
+)
+
 # ---- aggregates ----
 
 test_suite(
@@ -432,6 +440,7 @@ test_suite(
         ":prettier_claude_test",
         ":regina_run_clean_test",
         ":regina_sections_check_test",
+        ":rust_version_check_test",
         ":rustfmt_core",
         ":rustfmt_doc_lint",
         ":rustfmt_ffi",

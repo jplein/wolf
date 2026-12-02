@@ -12,6 +12,12 @@ macOS pins its own Neovim and nvim-treesitter under `bazel/`, matched by hand to
 
 The input must not lag the host. The GTK process dlopens the host's Mesa from `/run/opengl-driver`, and that Mesa needs a glibc at least as new as the system's. A `nixpkgs` lock older than the NixOS host leaves the process on an older glibc, the driver fails to load, and WebKit's web process aborts with `Could not create default EGL display: EGL_BAD_PARAMETER`, which shows as a blank Markdown preview.
 
+## Rust toolchain pin
+
+One Rust version builds both platforms. `rustToolchain` names it as `rust-bin.stable."<version>"` for the devShell and the package, `MODULE.bazel` as `rust.toolchain`'s `versions`, and the workspace `Cargo.toml`, whose members inherit it, and `tools/doc-lint/Cargo.toml` as `rust-version`. A lint or API one platform's compiler accepts is then one the other's accepts, cargo refuses an older compiler, and resolver 3 prefers dependencies whose `rust-version` the pin satisfies. `gates.sh`'s `rust-version` step runs [`rust_version_check.sh`](../tools/lint/rust_version_check.sh), which fails when they differ.
+
+The version is the newest stable that the pinned rules_rust ships archive hashes for, in its `rust/private/known_shas.bzl`, and that rust-overlay's locked revision provides. A later one moves them together. One that rules_rust has no hashes for needs a rules_rust bump, which moves crate_universe's own cargo and so the `Cargo.Bazel.lock` checksum, and owes the fixture query in [`tools/lint/README.md`](../tools/lint/README.md#how-each-target-works). One that rust-overlay's lock lacks needs `nix flake update rust-overlay`, which by itself moves no toolchain.
+
 ## Darwin eval laziness
 
 `rustToolchain`, `wolfPointerInject`, `iaWriterMono`, `wolfNerdFontsSymbols`, the three treesitter bindings, `wolfNeovim`, `wolfRipgrep`, `wolfOrlando`, `wolfLighthouse`, `wolfGhosttyVtDeps`, `wolfGhosttyVt`, `wolfGnomePackage` and the GTK and Neovim packages are forced only when `linuxShell` or the package output is evaluated. On Darwin `devShells.default` resolves to `darwinShell`, which references none of them, so laziness keeps them off the Darwin eval path. `wolfPointerInject` is a Wayland program that cannot build on Darwin at all; `iaWriterMono` and `wolfNerdFontsSymbols` are arch-independent data and the grammars are ordinary C, so for those the argument is the weaker "safer there than here", but the rule is the same.

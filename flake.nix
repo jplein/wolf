@@ -5,7 +5,7 @@
 
   inputs = {
     # One input for GTK and runtime assets, and it must not lag the NixOS host; rust-overlay
-    # pins the Rust toolchain. See notes/flake.nix.md#single-nixpkgs-input
+    # supplies the Rust toolchain. See notes/flake.nix.md#single-nixpkgs-input
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
     rust-overlay = {
@@ -32,14 +32,17 @@
 
         # The Linux-only bindings below stay off the Darwin eval path by laziness alone; never guard them.
         # See notes/flake.nix.md#darwin-eval-laziness
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
-          extensions = [
-            "rust-src"
-            "rust-analyzer"
-            "clippy"
-            "rustfmt"
-          ];
-        };
+        rustToolchain =
+          # The Rust version MODULE.bazel and the Cargo.toml rust-versions name; gates.sh checks them.
+          # See notes/flake.nix.md#rust-toolchain-pin
+          pkgs.rust-bin.stable."1.96.1".default.override {
+            extensions = [
+              "rust-src"
+              "rust-analyzer"
+              "clippy"
+              "rustfmt"
+            ];
+          };
 
         # nixpkgs `bazelisk` ships only `bazelisk`, and Bazel workflows call `bazel`, hence this shim.
         # bazelisk fetches the `.bazelversion` pin whichever name launched it.

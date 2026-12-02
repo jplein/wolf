@@ -4,7 +4,8 @@
 name = "doc-lint"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+# The Rust version MODULE.bazel and flake.nix pin. See notes/flake.nix.md#rust-toolchain-pin
+rust-version = "1.96.1"
 publish = false
 
 [lib]

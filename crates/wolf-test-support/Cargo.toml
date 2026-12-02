@@ -4,6 +4,7 @@ description = "The real-WolfCore test harness shared by the wolf-core, wolf-ffi 
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+rust-version.workspace = true
 publish = false
 
 [lib]

@@ -4,6 +4,7 @@ description = "Safe binding over libghostty-vt, Ghostty's terminal-emulation lib
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+rust-version.workspace = true
 publish = false
 # Cargo links the static archive through build.rs; Bazel links //bazel/ghostty-vt:ghostty_vt.
 links = "ghostty-vt"
