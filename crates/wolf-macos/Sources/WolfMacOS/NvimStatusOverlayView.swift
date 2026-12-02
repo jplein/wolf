@@ -22,8 +22,8 @@ final class NvimStatusOverlayView: NSView {
   /// restart is still to come (`.dead(retrying: true)`).
   private static let deadMessage = "Neovim crashed — restarting…"
 
-  /// The status message shown for a crashed captive nvim once the automatic
-  /// attempt is spent and only the button is left (`.dead(retrying: false)`).
+  /// The status message shown for a crashed captive nvim once core refuses an
+  /// automatic restart and only the button is left (`.dead(retrying: false)`).
   /// wolf-gnome's `CRASHED_FAILED_MESSAGE`, verbatim.
   private static let deadRetryFailedMessage = "Neovim crashed — automatic restart failed"
 

@@ -15,7 +15,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Runtime;
@@ -38,6 +38,7 @@ use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recent_dirs::RecentDirs;
 use crate::redraw::{CommandQueue, IntentQueue, NavHistoryCell, RedrawHandler, TrackedCwd, WakeFn};
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
+use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
@@ -286,6 +287,9 @@ pub struct WolfCore {
     /// Reentrancy guard for [`restart_nvim`](WolfCore::restart_nvim): a concurrent
     /// or nested restart request is a no-op while one is in flight.
     restarting: AtomicBool,
+    /// The automatic-restart limit: [`may_auto_restart`](WolfCore::may_auto_restart) answers
+    /// from it, and [`restart_nvim`](WolfCore::restart_nvim) records each attempt.
+    restart_budget: Mutex<RestartBudget>,
     /// The live file-search session registry (see [`files::SearchRegistry`]).
     /// Created once at [`WolfCore::start`] and cloned into the redraw handler,
     /// which routes each `wolf_fs_changed` notification into it;
@@ -588,6 +592,7 @@ impl WolfCore {
             handler,
             nvim_cfg,
             restarting: AtomicBool::new(false),
+            restart_budget: Mutex::new(RestartBudget::default()),
             search_registry,
             terminals,
             waits,
@@ -2182,6 +2187,15 @@ impl WolfCore {
         self.read_snapshot().open_files.get(&handle).cloned()
     }
 
+    /// Whether core restarts this tab's Neovim by itself, by [`RestartBudget::decide`]: `false`
+    /// unless [`liveness`](Self::liveness) is `Dead`, and one answer per death. A front-end asks
+    /// before it schedules an automatic restart, and never before the user's.
+    #[must_use]
+    pub fn may_auto_restart(&self) -> bool {
+        let liveness = liveness::get(&self.liveness);
+        self.restart_budget.lock().decide(liveness, Instant::now())
+    }
+
     /// Restarts the captive Neovim IN PLACE after a crash or stall: force-kills the
     /// old process, respawns a fresh nvim in the same cwd, re-runs the full setup
     /// chain, and swaps the new process + handle in.
@@ -2213,6 +2227,9 @@ impl WolfCore {
     /// - `Err(_)` — the respawn or setup chain FAILED. Liveness is marked `Dead`
     ///   (never left stale-`Alive`) so the front-end keeps its crash overlay, the
     ///   `restarting` guard is released, and the error is returned.
+    ///
+    /// Every call that is not the `Ok(false)` no-op counts toward
+    /// [`may_auto_restart`](Self::may_auto_restart)'s limit, a failed one included.
     pub fn restart_nvim(&self) -> Result<bool, CoreError> {
         // Reentrancy guard: only one restart proceeds at a time. A concurrent
         // request is a no-op (`Ok(false)`), NOT an actual restart.
@@ -2238,6 +2255,8 @@ impl WolfCore {
         if liveness::get(&self.liveness) == Liveness::Alive {
             return Ok(false);
         }
+        // Counted before the respawn, so a respawn that keeps failing meets the limit too.
+        self.restart_budget.lock().record(Instant::now());
 
         // `shutting_down` is set first so the old supervisor does not re-fire Dead. The `RefMut`
         // stays in this sync frame, never across an `.await` (`clippy::await_holding_refcell_ref`).

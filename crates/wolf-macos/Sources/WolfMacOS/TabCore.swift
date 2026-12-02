@@ -49,17 +49,12 @@ final class TabCore {
   /// Animation commits; an immediate main-queue block does not guarantee that.
   /// wolf-gnome measured the same thing: an idle callback never presented the
   /// overlay, and a 50 ms timer did (`RESTART_DEFER` in
-  /// `crates/wolf-gnome/src/shell.rs`). The latency is cosmetic and paid at most
-  /// once per crash.
+  /// `crates/wolf-gnome/src/shell.rs`). The latency is cosmetic and paid once per
+  /// automatic restart.
   private static let autoRestartDelay: TimeInterval = 0.05
 
   /// Reentrancy guard for `respawnNeovim` (a nested/concurrent restart is a no-op).
   private var restarting = false
-
-  /// Automatic restart attempts since the core was last seen `Alive`, capped by
-  /// `LivenessSeam.maxAutoRestartAttempts`. Reset by an `Alive` reading, a
-  /// successful respawn and the button; incremented when an attempt is scheduled.
-  private var autoRestartAttempts = 0
 
   /// Whether an automatic restart is scheduled but not yet run, so a burst of
   /// `Dead` wakes schedules exactly one attempt.
@@ -160,10 +155,7 @@ final class TabCore {
 
     let liveness = currentLiveness()
     let decision = LivenessSeam.decision(
-      liveness: liveness, autoRestartAttempts: autoRestartAttempts)
-    if liveness == .alive {
-      autoRestartAttempts = 0
-    }
+      liveness: liveness, mayAutoRestart: handle.may_auto_restart())
     applyOverlay(decision.overlay)
     if decision.render {
       view?.onRenderWake()
@@ -212,11 +204,10 @@ final class TabCore {
     }
   }
 
-  /// Schedules ONE automatic respawn `autoRestartDelay` from now, counting the
-  /// attempt at scheduling time, as wolf-gnome's `schedule_restart` does.
+  /// Schedules ONE automatic respawn `autoRestartDelay` from now. It counts
+  /// nothing: core counts the restart when it runs.
   private func scheduleAutoRestart() {
     restartScheduled = true
-    autoRestartAttempts += 1
     DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoRestartDelay) { [weak self] in
       guard let self else { return }
       self.restartScheduled = false
@@ -225,10 +216,8 @@ final class TabCore {
   }
 
   /// Restarts the captive Neovim IN PLACE: the "Restart Neovim" button's entry.
-  /// An explicit restart resets the automatic attempt count, so the cap never
-  /// refuses the user.
+  /// It asks core nothing, so core's restart limit never refuses the user.
   func restartNeovim() {
-    autoRestartAttempts = 0
     respawnNeovim()
   }
 
@@ -242,8 +231,8 @@ final class TabCore {
   /// its files with the active one LAST so it lands focused. Guarded against re-entry.
   ///
   /// When no restart happened, it applies only the overlay of a fresh decision,
-  /// never its `autoRestart`: scheduling is `onWake`'s alone, and scheduling here
-  /// would bypass the cap.
+  /// never its `autoRestart`: scheduling is `onWake`'s alone, behind
+  /// `restartScheduled`.
   private func respawnNeovim() {
     guard !restarting else { return }
     restarting = true
@@ -261,11 +250,10 @@ final class TabCore {
     guard handle.restart() else {
       applyOverlay(
         LivenessSeam.decision(
-          liveness: currentLiveness(), autoRestartAttempts: autoRestartAttempts
+          liveness: currentLiveness(), mayAutoRestart: handle.may_auto_restart()
         ).overlay)
       return
     }
-    autoRestartAttempts = 0
 
     view?.resetAfterRestart()
     // The pump applies these in order, so the opens resolve against the re-rooted cwd.

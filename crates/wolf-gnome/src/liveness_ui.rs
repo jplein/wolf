@@ -13,8 +13,9 @@
 //! Five decisions live here:
 //!
 //! 1. [`liveness_ui`] — the three-state mapping from a liveness reading (plus
-//!    whether an automatic restart attempt is still allowed) to *what the overlay
-//!    shows*, *whether to auto-restart*, and *whether to paint this wake at all*.
+//!    whether core allows an automatic restart) to *what the overlay shows*,
+//!    *whether to auto-restart*, and *whether to paint this wake at all*; and
+//!    [`liveness_ui_of`], that mapping of a core's own reading and answer.
 //! 2. [`overlay_message`] — the message string each overlay mode carries.
 //! 3. [`restart_outcome`] — what to do after `WolfCore::restart_nvim()` returns,
 //!    given that an `Ok(false)` is a no-op rather than a failure.
@@ -39,31 +40,27 @@
 
 use std::path::{Path, PathBuf};
 
-use wolf_core::{Liveness, TerminalId};
+use wolf_core::{Liveness, TerminalId, WolfCore};
 
 /// What the full-bleed crash/stall overlay is showing.
 ///
 /// `Crashed { retrying }` distinguishes the two very different things a user can
-/// be looking at while the core is `Dead`: the automatic attempt budget still
-/// has room, so a restart is coming without the user doing anything
-/// (`retrying: true`), or the budget is spent and only the button is left
-/// (`retrying: false`).
+/// be looking at while the core is `Dead`: core allows an automatic restart, so
+/// one is coming without the user doing anything (`retrying: true`), or core
+/// refuses one and only the button is left (`retrying: false`).
 ///
-/// `retrying` is derived PURELY from the attempt budget
-/// ([`MAX_AUTO_RESTART_ATTEMPTS`]) — it says an automatic attempt is still
-/// PERMITTED, not that one is currently running. `shell::schedule_restart`
-/// increments the counter when it schedules the attempt, i.e. BEFORE the attempt
-/// runs, so a `Dead` reading taken while an automatic restart is in flight
-/// reports `retrying: false`.
+/// `retrying` is core's answer, [`WolfCore::may_auto_restart`]: it says an
+/// automatic restart is PERMITTED, not that one is currently running. Scheduling
+/// one counts nothing; core counts the restart when it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OverlayMode {
     /// No overlay: the editor is usable and paints normally.
     Hidden,
-    /// The captive Neovim died. `retrying` is whether an automatic restart
-    /// attempt is still permitted.
+    /// The captive Neovim died. `retrying` is whether core permits an automatic
+    /// restart.
     Crashed {
-        /// Whether the attempt budget still allows an automatic restart. NOT
-        /// "an attempt is in flight" — see the type's docs.
+        /// Whether core allows an automatic restart. NOT "an attempt is in
+        /// flight" — see the type's docs.
         retrying: bool,
     },
     /// The captive Neovim is wedged (a synchronous RPC or an input batch outlasted
@@ -100,7 +97,7 @@ pub enum RestartOutcome {
 /// The overlay message while an automatic restart is still to come.
 pub const CRASHED_RETRYING_MESSAGE: &str = "Neovim crashed — restarting…";
 
-/// The overlay message once the automatic restart budget is spent and the only
+/// The overlay message once core refuses an automatic restart and the only
 /// remaining route back is the button.
 pub const CRASHED_FAILED_MESSAGE: &str = "Neovim crashed — automatic restart failed";
 
@@ -118,15 +115,6 @@ pub const RESTART_BUTTON_LABEL: &str = "Restart Neovim";
 /// "restarted" with — any [`overlay_message`] result: the two cage smokes assert
 /// on OCR text, and a term that appeared in both would let one satisfy the other.
 pub const RESTARTED_BANNER_MESSAGE: &str = "Neovim was restarted";
-
-/// How many AUTOMATIC restart attempts are made per crash before the front-end
-/// stops and leaves the button.
-///
-/// The cap exists solely to stop a retry loop against a permanently failing
-/// respawn (`WolfCore::restart_nvim`'s `Err` arm re-marks the core `Dead` and
-/// fires another wake, which would otherwise re-enter this path forever). It is
-/// NOT a limit on the user: an explicit button press resets the counter.
-pub const MAX_AUTO_RESTART_ATTEMPTS: u32 = 1;
 
 /// How long the "Neovim was restarted" banner stays up, in seconds.
 pub const BANNER_VISIBLE_SECS: f64 = 4.0;
@@ -158,7 +146,7 @@ pub const RESTART_BUTTON_HEIGHT: i32 = 64;
 /// | `Dead` | `false` | `Crashed { retrying: false }` | `false` | `false` |
 ///
 /// `Alive` and `NotResponding` are deliberately INSENSITIVE to
-/// `may_auto_restart`: a spent attempt budget must never stop the editor
+/// `may_auto_restart`: core's refusal must never stop the editor
 /// painting, and a wedged (but recoverable) nvim must never be force-killed
 /// automatically — `restart_nvim` on a stall loses everything not in a swap file,
 /// so that decision belongs to the user's button press alone.
@@ -185,6 +173,13 @@ pub fn liveness_ui(liveness: Liveness, may_auto_restart: bool) -> LivenessUi {
     }
 }
 
+/// [`liveness_ui`] of `core`'s liveness and of its answer to
+/// [`WolfCore::may_auto_restart`], which keeps the restart limit.
+#[must_use]
+pub fn liveness_ui_of(core: &WolfCore) -> LivenessUi {
+    liveness_ui(core.liveness(), core.may_auto_restart())
+}
+
 /// The message an overlay mode shows, or `None` when the overlay is hidden.
 ///
 /// TOTAL by construction: a `match` with **no `_` arm** (see the module docs).
@@ -208,10 +203,11 @@ pub fn overlay_message(mode: OverlayMode) -> Option<&'static str> {
 ///
 /// `Refresh` is built with `may_auto_restart: false`, and that is load-bearing:
 /// if a `Refresh` could carry `auto_restart: true`, a persistently failing
-/// respawn would retry from INSIDE the restart path, bypassing the attempt cap
-/// entirely and spinning forever. Scheduling an automatic attempt is
-/// `AppShell::on_liveness_wake`'s job alone; the caller must never act on
-/// `Refresh`'s `auto_restart` field.
+/// respawn would retry from INSIDE the restart path, around the guards that keep
+/// one restart scheduled at a time. Scheduling an automatic attempt is
+/// `AppShell::on_liveness_wake`'s job alone, behind its `scheduled` and
+/// `restarting` guards; the caller must never act on `Refresh`'s `auto_restart`
+/// field.
 #[must_use]
 pub fn restart_outcome(respawned: bool, fresh: Liveness) -> RestartOutcome {
     if respawned {
@@ -790,8 +786,8 @@ mod tests {
     /// The infinite-respawn-loop guard, stated over every fresh liveness reading.
     ///
     /// If a `Refresh` could ever carry `auto_restart: true`, a persistently failing
-    /// respawn would retry from INSIDE the restart path, bypassing the attempt cap
-    /// entirely and spinning for as long as the window is open.
+    /// respawn would retry from INSIDE the restart path, around the guards that keep
+    /// one restart scheduled at a time.
     #[test]
     fn refresh_never_requests_an_auto_restart() {
         for fresh in ALL_LIVENESS {
@@ -800,9 +796,9 @@ mod tests {
                     !ui.auto_restart,
                     "restart_outcome(false, {fresh:?}) returned a Refresh carrying \
                      auto_restart = true. A Refresh must NEVER request an automatic restart: \
-                     scheduling one is on_liveness_wake's job alone, and a Refresh that asked for \
-                     one would retry a failing respawn forever, ignoring \
-                     MAX_AUTO_RESTART_ATTEMPTS."
+                     scheduling one is on_liveness_wake's job alone, behind its scheduled and \
+                     restarting guards, and a Refresh that asked for one would retry a failing \
+                     respawn from inside the restart path."
                 ),
                 RestartOutcome::Respawned => panic!(
                     "restart_outcome(false, {fresh:?}) must be a Refresh: `respawned == false` \
@@ -1331,9 +1327,8 @@ mod tests {
     ///
     /// The geometry four are what the widget builder realises as size requests and
     /// what `restart_button_rect` derives from, so a smoke that clicks a derived
-    /// pixel cannot be silently retargeted by a drift here. The other two are
-    /// product decisions: one automatic attempt per crash, and a four-second
-    /// banner.
+    /// pixel cannot be silently retargeted by a drift here. The other one is a
+    /// product decision: a four-second banner.
     #[test]
     #[allow(
         clippy::float_cmp,
@@ -1363,12 +1358,6 @@ mod tests {
             "RESTART_BUTTON_HEIGHT must be 64 px: the button's size request, and the vertical \
              slack that absorbs GTK's odd-leftover rounding when a cage smoke clicks the derived \
              centre"
-        );
-        assert_eq!(
-            MAX_AUTO_RESTART_ATTEMPTS, 1,
-            "MAX_AUTO_RESTART_ATTEMPTS must be 1: exactly one AUTOMATIC attempt per crash, which \
-             is what stops a permanently failing respawn from spinning forever. It is not a limit \
-             on the user — an explicit button press resets the counter."
         );
         assert_eq!(
             BANNER_VISIBLE_SECS, 4.0,

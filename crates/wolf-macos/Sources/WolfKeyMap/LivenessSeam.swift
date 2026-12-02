@@ -16,26 +16,16 @@ public enum NvimLiveness: UInt8 {
   case dead = 2
 }
 
-/// Maps a liveness reading and the automatic restart count to what the front-end
-/// does with a wake. A namespace (`enum` with only static members).
+/// Maps a liveness reading and core's answer on an automatic restart to what the
+/// front-end does with a wake. A namespace (`enum` with only static members).
 public enum LivenessSeam {
-  /// How many automatic restart attempts are made per crash before only the
-  /// "Restart Neovim" button is left.
-  ///
-  /// The cap exists only to stop a retry loop against a respawn that keeps
-  /// failing: a failed respawn re-marks the core `Dead` and wakes, which would
-  /// otherwise schedule another attempt forever. It does not limit the user,
-  /// because the button resets the count.
-  public static let maxAutoRestartAttempts: Int = 1
-
   /// What the full-bleed crash/stall overlay shows.
   public enum Overlay: Equatable {
     /// No overlay: the editor is usable and paints normally.
     case hidden
-    /// The captive Neovim died. `retrying` means an automatic attempt is still
-    /// permitted by the cap, not that one is running: the count is incremented
-    /// when an attempt is scheduled, so a `Dead` reading taken while that attempt
-    /// is pending reports `retrying: false`.
+    /// The captive Neovim died. `retrying` is core's answer, `may_auto_restart`:
+    /// an automatic restart is permitted, not that one is running. Scheduling one
+    /// counts nothing; core counts the restart when it runs.
     case crashed(retrying: Bool)
     /// The captive Neovim is wedged.
     case stalled
@@ -67,23 +57,22 @@ public enum LivenessSeam {
     }
   }
 
-  /// Decides what a wake does, given `liveness` and the number of automatic
-  /// restart attempts made since the core was last seen `Alive`.
+  /// Decides what a wake does, given `liveness` and `mayAutoRestart`, core's
+  /// answer to whether it restarts a dead Neovim by itself.
   ///
-  /// | liveness | attempts | overlay | autoRestart | render | drain | persist |
+  /// | liveness | mayAutoRestart | overlay | autoRestart | render | drain | persist |
   /// | --- | --- | --- | --- | --- | --- | --- |
   /// | `alive` | any | `hidden` | false | true | true | true |
   /// | `notResponding` | any | `stalled` | false | false | true | false |
-  /// | `dead` | < max | `crashed(retrying: true)` | true | false | true | false |
-  /// | `dead` | ≥ max | `crashed(retrying: false)` | false | false | true | false |
+  /// | `dead` | `true` | `crashed(retrying: true)` | true | false | true | false |
+  /// | `dead` | `false` | `crashed(retrying: false)` | false | false | true | false |
   ///
   /// The `switch` has no `default`, so a new `NvimLiveness` case fails to compile
   /// until it is classified. `notResponding` never auto-restarts: a restart
   /// force-kills Neovim, and anything not yet in a swap file is lost, so that is
-  /// the user's call alone. `alive` and `notResponding` ignore the count, so a
-  /// spent budget never stops a live editor painting.
-  public static func decision(liveness: NvimLiveness, autoRestartAttempts: Int) -> Decision {
-    let mayAutoRestart = autoRestartAttempts < maxAutoRestartAttempts
+  /// the user's call alone. `alive` and `notResponding` ignore core's answer, so a
+  /// refusal never stops a live editor painting.
+  public static func decision(liveness: NvimLiveness, mayAutoRestart: Bool) -> Decision {
     switch liveness {
     case .alive:
       return Decision(

@@ -121,6 +121,15 @@ rust_test(
 )
 
 rust_test(
+    name = "restart_budget",
+    srcs = ["tests/restart_budget.rs"],
+    crate_root = "tests/restart_budget.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
     name = "gtk_titlebar_style",
     srcs = ["tests/gtk_titlebar_style.rs"],
     crate_root = "tests/gtk_titlebar_style.rs",

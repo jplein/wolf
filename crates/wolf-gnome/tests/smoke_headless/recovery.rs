@@ -236,19 +236,20 @@ const RESTART_WRAPPER_NAME: &str = "nvimwrap.sh";
 
 /// The file whose EXISTENCE makes [`RESTART_WRAPPER_NAME`] refuse to exec Neovim.
 ///
-/// Smoke B `touch`es it before the kill (so the single automatic restart attempt
-/// fails and the overlay dwells) and `rm`s it before clicking the button (so the
-/// user-driven restart succeeds). Same naming constraint as the wrapper.
+/// Smoke B `touch`es it before the kill (so every automatic restart attempt fails
+/// until core's `wolf_core::AUTO_RESTART_LIMIT` stops them, and the overlay dwells)
+/// and `rm`s it before clicking the button (so the user-driven restart succeeds).
+/// Same naming constraint as the wrapper.
 const RESTART_FAIL_MARKER_NAME: &str = "failmark";
 
 /// The file [`RESTART_WRAPPER_NAME`] appends one line to every time it REFUSES to
 /// exec Neovim, i.e. once per automatic restart attempt the front-end makes while
 /// [`RESTART_FAIL_MARKER_NAME`] exists.
 ///
-/// It is what actually measures `liveness_ui::MAX_AUTO_RESTART_ATTEMPTS`. A refused
-/// wrapper exits BEFORE its `exec`, so it is never a process named `nvim` and the
-/// `/proc` scan is structurally blind to it — MEASURED by running the revert: with the cap set
-/// to `u32::MAX` the scan-only check left smoke B fully GREEN. Same naming
+/// It is what actually measures core's `wolf_core::AUTO_RESTART_LIMIT`, which the
+/// scenario reads as `$RESTART_LIMIT`. A refused wrapper exits BEFORE its `exec`, so
+/// it is never a process named `nvim` and the `/proc` scan is structurally blind to
+/// it: an unbounded retry loop reads there as no respawn at all. Same naming
 /// constraint as the wrapper: the tree sidebar lists it.
 const RESTART_ATTEMPTS_NAME: &str = "spawnlog";
 
@@ -384,8 +385,9 @@ const STALL_RPC_TIMEOUT_MS: &str = "800";
 /// * `16` — the APP died. Its own code, never folded into anything else.
 /// * `17` — the number of live `nvim` children of the app was not exactly one.
 /// * `18` — the SIGKILLed Neovim never left the process table.
-/// * `20` — a new Neovim child appeared during a quiet window that must stay empty
-///   (smoke B only: the single automatic attempt must not have become a retry loop).
+/// * `20` — smoke B only: a new Neovim child appeared during a quiet window that must
+///   stay empty, or the wrapper's log does not hold exactly `$RESTART_LIMIT` refused
+///   attempts, so the automatic attempts did not stop at core's `AUTO_RESTART_LIMIT`.
 ///
 /// `wait_nvim_count` raises none of them: its CALLER names the code, because two
 /// scenarios asking "are there two Neovims?" at two different moments are two
@@ -559,8 +561,8 @@ assert_app_alive() {
 # the failing-respawn smoke to prove the crash overlay really DWELLS: it trips if a
 # respawn ever succeeds while the wrapper is armed.
 #
-# NOTE it does NOT, on its own, prove MAX_AUTO_RESTART_ATTEMPTS -- see
-# assert_one_restart_attempt, which does.
+# NOTE it does NOT, on its own, prove core's AUTO_RESTART_LIMIT -- see
+# assert_restart_limit_attempts, which does.
 assert_no_nvim_respawn() {
     t=0
     while [ "$t" -lt "$NVIM_QUIET_TRIES" ]; do
@@ -577,22 +579,20 @@ assert_no_nvim_respawn() {
     done
 }
 
-# Assert the app made EXACTLY ONE automatic respawn attempt against the refusing
-# WOLF_NVIM_BIN wrapper -- i.e. that MAX_AUTO_RESTART_ATTEMPTS held.
+# Assert the app made EXACTLY $RESTART_LIMIT automatic respawn attempts against the
+# refusing WOLF_NVIM_BIN wrapper -- i.e. that core's AUTO_RESTART_LIMIT, which the
+# Rust side passes as $RESTART_LIMIT, stopped them.
 #
 # $ATTEMPTS is appended to by the wrapper itself, one line per REFUSED spawn, so
 # its line count is the number of automatic attempts the front-end made. Reading it
-# is the only sound way to measure the cap:
+# is the only sound way to measure the limit:
 #
-#   MEASURED 2026-08-02. `assert_no_nvim_respawn` alone does NOT
-#   discriminate the cap, and this was proven by running the revert: with
-#   `MAX_AUTO_RESTART_ATTEMPTS = u32::MAX` the smoke stayed GREEN. The reason is
-#   that a refused wrapper never becomes `nvim` at all -- it is a /bin/sh script
-#   that exits 1 BEFORE its `exec`, so the app's child is named `sh` for a few
-#   milliseconds and disappears. A scan that counts children named `nvim` therefore
-#   sees an unbounded retry loop as zero respawns, and exit 20 was unreachable.
-#   With the wrapper's own log the same revert measured 75 attempts in the 4s quiet
-#   window, against the capped build's 1.
+#   MEASURED 2026-08-02. `assert_no_nvim_respawn` alone does NOT discriminate an
+#   unbounded retry loop. A refused wrapper never becomes `nvim` at all -- it is a
+#   /bin/sh script that exits 1 BEFORE its `exec`, so the app's child is named `sh`
+#   for a few milliseconds and disappears. A scan that counts children named `nvim`
+#   therefore sees an unbounded retry loop as zero respawns. With the wrapper's own
+#   log an uncapped build measured 75 attempts in the 4s quiet window.
 #
 # Called AFTER the quiet window, so a retry loop has had the whole window to run.
 #
@@ -606,16 +606,18 @@ assert_no_nvim_respawn() {
 # never a blank one. When the file is MISSING -- the reachable "zero attempts" case
 # -- the shell may print its own "cannot open" line before `|| echo 0` fires; that
 # is noise on an already-failing path, and $attempts is still 0.
-assert_one_restart_attempt() {
+assert_restart_limit_attempts() {
     attempts=$(wc -l < "$ATTEMPTS" 2>/dev/null || echo 0)
-    if [ "$attempts" -ne 1 ]; then
+    if [ "$attempts" -ne "$RESTART_LIMIT" ]; then
         echo "wolf-gnome smoke: the app made $attempts automatic respawn attempt(s)" >&2
-        echo "  against the refusing WOLF_NVIM_BIN wrapper; MAX_AUTO_RESTART_ATTEMPTS is 1, so" >&2
-        echo "  exactly one is the contract." >&2
-        echo "  MORE than one means the cap is gone and a permanently failing respawn now" >&2
-        echo "  retries forever -- the exact hazard the cap exists to prevent." >&2
-        echo "  ZERO means no automatic restart was attempted at all, so the crash overlay" >&2
-        echo "  below is showing CRASHED_RETRYING_MESSAGE for a restart that never ran." >&2
+        echo "  against the refusing WOLF_NVIM_BIN wrapper; core's AUTO_RESTART_LIMIT is" >&2
+        echo "  $RESTART_LIMIT, so exactly $RESTART_LIMIT is the contract." >&2
+        echo "  MORE means the limit is gone, or the front-end does not ask core, and a" >&2
+        echo "  permanently failing respawn retries forever -- the hazard the limit stops." >&2
+        echo "  ZERO means no automatic restart ran at all, so the crash overlay" >&2
+        echo "  promised a restart that never came." >&2
+        echo "  Between the two means the attempts stopped before the limit: a failed" >&2
+        echo "  respawn was counted twice, or its wake scheduled no further attempt." >&2
         exit 20
     fi
 }
@@ -930,8 +932,8 @@ exit 0
 ///
 /// Composed with [`with_nvim_pid_helper`], which supplies `wait_nvim_pid` and
 /// `assert_app_alive` and their exit codes. It uses nothing else from that fragment
-/// and never expands `$ATTEMPTS`, so `set -u` is satisfied — the helper defines
-/// functions only, and an uncalled function body is never evaluated.
+/// and never expands `$ATTEMPTS` or `$RESTART_LIMIT`, so `set -u` is satisfied — the
+/// helper defines functions only, and an uncalled function body is never evaluated.
 ///
 /// ## The lever
 ///
@@ -1104,8 +1106,8 @@ exit 0
 ///   fixture again.
 /// * `20` — either a new Neovim child appeared during the quiet window (the wrapper
 ///   did not refuse, so the overlay would not dwell) or the wrapper's own spawn log
-///   did not hold exactly one refused attempt (the attempt cap did not hold, or no
-///   automatic restart ran at all).
+///   did not hold exactly `$RESTART_LIMIT` refused attempts (the automatic attempts
+///   did not stop at core's `AUTO_RESTART_LIMIT`, or none ran at all).
 const POINTER_RESTART_BUTTON_BODY: &str = r#"
 # --- Step 1: open the fixture and record the BEFORE buffer -----------------
 wtype -- ":e $RESTART_FILE"
@@ -1135,8 +1137,8 @@ read_cursor "$POS0"
 
 # --- Step 3: arm the refusing wrapper, then kill the Neovim child ----------
 #
-# The marker is created BEFORE the kill, so the app's single automatic restart
-# attempt runs against a wrapper that already refuses.
+# The marker is created BEFORE the kill, so every automatic restart attempt the
+# app makes runs against a wrapper that already refuses.
 touch "$FAIL_MARKER"
 wait_nvim_pid
 # `|| true` only because `set -e` would abort on a kill aimed at a process that has
@@ -1149,11 +1151,12 @@ assert_app_alive
 #
 # No new nvim child may appear, which is what makes the capture below meaningful --
 # a successful respawn here would clear the overlay. Then read the wrapper's OWN
-# spawn log: the automatic attempt must have run, failed, and STOPPED at exactly
-# one. The scan cannot see a refused spawn (it never becomes `nvim`), so the log is
-# what actually proves MAX_AUTO_RESTART_ATTEMPTS -- see assert_one_restart_attempt.
+# spawn log: the automatic attempts must have run, failed, and STOPPED at exactly
+# $RESTART_LIMIT. The scan cannot see a refused spawn (it never becomes `nvim`), so
+# the log is what actually proves core's AUTO_RESTART_LIMIT -- see
+# assert_restart_limit_attempts.
 assert_no_nvim_respawn
-assert_one_restart_attempt
+assert_restart_limit_attempts
 assert_app_alive
 
 # --- Step 5: the DWELL capture ---------------------------------------------
@@ -1871,8 +1874,8 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
 ///   still renders the `bfile.md` row — and `bfile` is not `bounceback`.
 /// * `bounceback` PRESENT after the click — the BUTTON drove a real recovery and
 ///   the Tier-1 reopen ran.
-/// * scenario exit 20 — the single automatic attempt really is capped, measured off
-///   the wrapper's OWN spawn log rather than off a `/proc` scan (a refused wrapper
+/// * scenario exit 20 — the automatic attempts really stop at core's
+///   `wolf_core::AUTO_RESTART_LIMIT`, measured off the wrapper's OWN spawn log rather than off a `/proc` scan (a refused wrapper
 ///   exits before its `exec` and is never named `nvim`, so the scan is blind to it —
 ///   see [`RESTART_ATTEMPTS_NAME`]).
 ///
@@ -1976,7 +1979,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
         .unwrap_or_else(|e| panic!("failed to write the fixture {}: {e}", fixture.display()));
 
     // Literal paths and `exec`, so the app's child is still `nvim` for `find_nvim_pid`. A refused spawn
-    // logs to `$attempts`, the only count a `/proc` scan cannot miss; see `assert_one_restart_attempt`.
+    // logs to `$attempts`, the count a `/proc` scan cannot miss; see `assert_restart_limit_attempts`.
     let fail_marker = cwd.join(RESTART_FAIL_MARKER_NAME);
     let attempts = cwd.join(RESTART_ATTEMPTS_NAME);
     let wrapper = cwd.join(RESTART_WRAPPER_NAME);
@@ -2002,7 +2005,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
     let pos0 = cwd.join("probe_pos0.txt");
     let after = cwd.join("bufname_after.txt");
     // The marker must NOT exist at launch, or the very first spawn is refused. The
-    // attempt log must not either: a leftover would make the cap look breached.
+    // attempt log must not either: a leftover would make the limit look breached.
     for path in [&before, &pos0, &after, &fail_marker, &attempts] {
         clear_evidence(path, SMOKE);
     }
@@ -2038,6 +2041,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
         "the restart button y",
     );
     let btn_x_env = btn_x.to_string();
+    let restart_limit = wolf_core::AUTO_RESTART_LIMIT.to_string();
     let btn_y_env = btn_y.to_string();
 
     let body = with_nvim_pid_helper(POINTER_RESTART_BUTTON_BODY);
@@ -2051,6 +2055,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
             ("WOLF_NVIM_BIN", wrapper.as_os_str()),
             ("FAIL_MARKER", fail_marker.as_os_str()),
             ("ATTEMPTS", attempts.as_os_str()),
+            ("RESTART_LIMIT", OsStr::new(&restart_limit)),
             ("RESTART_FILE", OsStr::new(RESTART_FILE_NAME)),
             ("BEFORE", before.as_os_str()),
             ("POS0", pos0.as_os_str()),
@@ -2077,10 +2082,10 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
          Exit 20: EITHER a new Neovim child appeared during the quiet window — so the \
          WOLF_NVIM_BIN wrapper did not refuse (check that {} is executable and that the marker \
          path baked into it matches {}) and the overlay never dwelled — OR the wrapper's own \
-         spawn log did not hold EXACTLY ONE refused attempt, which means \
-         `MAX_AUTO_RESTART_ATTEMPTS` no longer caps the automatic retry (more than one) or no \
-         automatic restart ran at all (zero). Read the scenario's stderr: it prints which, and \
-         the count.\n\
+         spawn log did not hold EXACTLY `wolf_core::AUTO_RESTART_LIMIT` refused attempts, which \
+         means core's limit no longer stops the automatic retry (more), no automatic restart \
+         ran at all (zero), or the attempts stopped early (between). Read the scenario's \
+         stderr: it prints which, and the count.\n\
          Captures expected at {} (dwell) and {}.",
         wrapper.display(),
         fail_marker.display(),
@@ -2172,7 +2177,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
         "{SMOKE}: the dwell capture did not contain {RESTART_OCR_OVERLAY:?}, so the crash overlay \
          was not on screen. The scenario reached this point, which means the app survived the kill \
          and no Neovim respawned during the quiet window — so the state IS `Dead` with the \
-         automatic attempt spent, and the overlay should be showing \
+         automatic attempts stopped by core's limit, and the overlay should be showing \
          `liveness_ui::CRASHED_FAILED_MESSAGE`. Check, in order: (1) `CrashOverlay::set_mode` \
          still calls `set_visible(true)`; (2) the crash overlay is still added to the \
          `gtk::Overlay` ABOVE the picker and the empty state; (3) `shell::on_liveness_wake` still \

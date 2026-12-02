@@ -20,8 +20,8 @@
 //! interchangeable:
 //!
 //! - [`AppShell::on_liveness_wake`] reads the tab's captive nvim's
-//!   [`wolf_core::Liveness`] ONCE, applies the pure [`crate::liveness_ui()`]
-//!   mapping, drives the crash/stall overlay when the tab is the selected one,
+//!   [`wolf_core::Liveness`] ONCE, applies [`crate::liveness_ui::liveness_ui_of`],
+//!   drives the crash/stall overlay when the tab is the selected one,
 //!   schedules an automatic restart for a `Dead` core whatever its selection, and
 //!   RETURNS whether the pane view and the tree should paint at all. It must run
 //!   before any handler that can early-return: liveness is LEVEL-triggered (an
@@ -64,10 +64,9 @@
 //! (a respawn wipes the mirror), then on an actual respawn resets that tab's pane
 //! view and reopens the captured files with the ACTIVE one LAST. The overlay and the
 //! banner follow the selected tab alone, so a background tab's crash restarts it
-//! silently. Automatic attempts are capped at
-//! [`crate::liveness_ui::MAX_AUTO_RESTART_ATTEMPTS`] per crash and per tab; the
-//! overlay's button restarts the selected tab and RESETS its counter, because the
-//! cap exists to stop a retry loop, never to refuse a user.
+//! silently. An automatic attempt runs only when the tab's core allows one
+//! ([`wolf_core::WolfCore::may_auto_restart`]); the overlay's button restarts the
+//! selected tab without asking, because the limit stops a loop, never a user.
 //!
 //! ## Three entry paths, one namespace
 //!
@@ -211,8 +210,7 @@ use crate::crash_overlay::CrashOverlay;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::liveness_ui::{
-    liveness_ui, reopen_order, restart_outcome, terminal_restore, OverlayMode, RestartOutcome,
-    MAX_AUTO_RESTART_ATTEMPTS,
+    reopen_order, restart_outcome, terminal_restore, OverlayMode, RestartOutcome,
 };
 use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::other_pane_seam::Side;
@@ -294,8 +292,7 @@ const SAVE_DIALOG_TITLE: &str = "Save As";
 /// [`crate::liveness_ui::CRASHED_RETRYING_MESSAGE`].
 ///
 /// The value is one compositor frame at a pessimistic refresh rate plus slack. It
-/// is a COSMETIC latency knob paid at most
-/// [`MAX_AUTO_RESTART_ATTEMPTS`] times per crash, and no assertion anywhere
+/// is a COSMETIC latency knob paid once per automatic restart, and no assertion anywhere
 /// depends on it: the cage smokes' `crashed` OCR term is satisfied by
 /// [`crate::liveness_ui::CRASHED_FAILED_MESSAGE`] too, which is the state that
 /// genuinely dwells.
@@ -567,13 +564,12 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
     });
     let shell = AppShell { inner };
 
-    // The button and the `Dead` path share this; resetting the counter first means the cap stops a
-    // retry loop, never a user. See notes/crates/wolf-gnome/src/shell.rs.md#one-press-two-respawns
+    // The button and the `Dead` path share this. The button asks core nothing, so its
+    // restart limit stops a loop, never the user.
     let weak = Rc::downgrade(&shell.inner);
     shell.inner.crash_overlay.connect_restart(move || {
         if let Some(shell) = upgrade(&weak) {
             if let Some(tab) = shell.inner.tabs.selected() {
-                tab.restart().attempts.set(0);
                 shell.restart_nvim(&tab);
             }
         }
@@ -1559,8 +1555,8 @@ impl AppShell {
         }
     }
 
-    /// Reads `tab`'s captive nvim's [`Liveness`] ONCE per wake, applies the pure
-    /// [`liveness_ui`] mapping, and reports whether the tab's pane view and the file
+    /// Reads `tab`'s captive nvim's [`Liveness`] ONCE per wake, applies
+    /// [`crate::liveness_ui::liveness_ui_of`], and reports whether the tab's pane view and the file
     /// tree should run.
     ///
     /// Called FIRST on every wake, before `panes.on_render_wake()`. The placement
@@ -1579,19 +1575,10 @@ impl AppShell {
     ///
     /// Returns `false` (do not paint) when the tab has no core at all.
     pub fn on_liveness_wake(&self, tab: &TabHandle) -> bool {
-        let Some(liveness) = tab.liveness() else {
+        let Some(ui) = tab.liveness_ui() else {
             return false;
         };
         let restart = tab.restart();
-
-        let may_auto_restart = restart.attempts.get() < MAX_AUTO_RESTART_ATTEMPTS;
-        let ui = liveness_ui(liveness, may_auto_restart);
-
-        // A healthy core clears the budget, so a LATER, unrelated crash gets its
-        // own automatic attempt rather than inheriting an exhausted counter.
-        if liveness == Liveness::Alive {
-            restart.attempts.set(0);
-        }
 
         if tab.is_selected() {
             self.apply_overlay(ui.overlay);
@@ -1659,9 +1646,6 @@ impl AppShell {
     fn schedule_restart(&self, tab: &TabHandle) {
         let restart = tab.restart();
         restart.scheduled.set(true);
-        restart
-            .attempts
-            .set(restart.attempts.get().saturating_add(1));
 
         let weak = Rc::downgrade(&self.inner);
         let weak_tab = tab.downgrade();
@@ -1711,7 +1695,6 @@ impl AppShell {
                 }
             }
             RestartOutcome::Respawned => {
-                restart.attempts.set(0);
                 tab.panes().reset_after_restart();
                 self.reopen_captured(tab, captured.as_ref());
                 self.restore_terminals(tab, drawer_open);

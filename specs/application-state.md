@@ -195,6 +195,8 @@ The window state (§2) holds the tab in the window it moved to, at its tab-bar p
 
 Every tab runs its own captive Neovim, on both platforms. It starts when the tab is created or restored, background tabs included, and ends when the tab closes. Tabs never share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.
 
+A crashed Neovim restarts by itself unless its tab's Neovim has been restarted `wolf_core::AUTO_RESTART_LIMIT` times within the last `wolf_core::AUTO_RESTART_WINDOW`. Every restart counts, the user's included, and so does a respawn that fails. Past the limit the tab stays in its crashed state, with its Restart Neovim button, until the user restarts it, even once the window has passed, so a Neovim that dies because of what it reopens is not restarted forever. That button restarts whatever the count.
+
 The cost is that tabs share nothing live: no registers, undo history or jump list, beyond what Neovim's shada file merges when an instance exits. Each tab also runs its own copy of every language server.
 
 Two tabs can edit the same file, and the captive `runtime/nvim/init.lua` makes that quiet:

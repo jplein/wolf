@@ -93,6 +93,7 @@ use wolf_core::{
 
 use crate::appearance;
 use crate::drawer::DrawerShare;
+use crate::liveness_ui::{liveness_ui_of, LivenessUi};
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
 use crate::picker::FocusTarget;
@@ -187,8 +188,7 @@ pub struct TabParts {
 
 /// One tab's restart state, read and written by [`crate::shell`]'s restart path.
 ///
-/// Per tab because liveness is: a crash restarts its own tab, and one tab's
-/// exhausted budget must not refuse another tab's first automatic attempt.
+/// Per tab because liveness is: a crash restarts its own tab.
 #[derive(Default)]
 pub struct TabRestart {
     /// FRONT-END re-entrancy guard for the restart. Needed in addition to the
@@ -198,9 +198,6 @@ pub struct TabRestart {
     /// Whether a deferred automatic restart is already pending, so a burst of
     /// `Dead` wakes schedules exactly one.
     pub scheduled: Cell<bool>,
-    /// AUTOMATIC restart attempts since this tab's core was last seen `Alive`,
-    /// capped at [`crate::liveness_ui::MAX_AUTO_RESTART_ATTEMPTS`].
-    pub attempts: Cell<u32>,
 }
 
 /// One tab's shared state.
@@ -297,6 +294,14 @@ impl TabHandle {
     #[must_use]
     pub fn liveness(&self) -> Option<Liveness> {
         self.inner.core.borrow().as_ref().map(WolfCore::liveness)
+    }
+
+    /// This tab's core's [`LivenessUi`], from its liveness and its answer to
+    /// [`WolfCore::may_auto_restart`], or `None` once the core has been taken out.
+    /// Never an RPC.
+    #[must_use]
+    pub fn liveness_ui(&self) -> Option<LivenessUi> {
+        self.inner.core.borrow().as_ref().map(liveness_ui_of)
     }
 
     /// Marks this tab's next close as confirmed, so the `close-page` veto closes it

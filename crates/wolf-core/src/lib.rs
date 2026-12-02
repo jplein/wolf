@@ -41,6 +41,8 @@
 //! - [`input`]: abstract input events and their translation to Neovim RPC.
 //! - [`redraw`]: the `redraw` handler that folds events into the snapshot.
 //! - [`nvim`]: spawning/supervising the captive, hermetic Neovim.
+//! - [`restart_budget`]: how often core restarts a crashed Neovim by itself
+//!   ([`RestartBudget`], asked through [`WolfCore::may_auto_restart`]).
 //! - [`search`]: the ripgrep-backed, streaming content search and its
 //!   `SearchSession` (sibling of [`files`], `rg --json` subprocess in place of the
 //!   walk).
@@ -93,6 +95,7 @@ pub mod rank;
 pub mod recent_dirs;
 pub mod redraw;
 pub mod render;
+pub mod restart_budget;
 pub mod search;
 pub mod search_tree;
 pub mod state;
@@ -149,6 +152,7 @@ pub use render::{
     SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport,
     WinBuffer, WinInfo,
 };
+pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{
     SearchMatch, SearchOptions, SearchReadGuard, SearchSession, SearchState, SEARCH_LINE_CONTEXT,
     SEARCH_MAX_FILESIZE, SEARCH_MAX_MATCHES,

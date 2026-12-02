@@ -27,6 +27,9 @@
 //!     or navigation history of the dead nvim's windows is left. A fresh nvim
 //!     numbers its windows from 1000 again, so anything kept would be read as the
 //!     fresh nvim's.
+//!   * `WolfCore::may_auto_restart(&self) -> bool` — whether core restarts its dead nvim
+//!     by itself: one answer per death, and `false` once `wolf_core::AUTO_RESTART_LIMIT`
+//!     restarts began within `wolf_core::AUTO_RESTART_WINDOW`. `restart_nvim` never asks it.
 //!   * Evidence tests, green on the base code: every death mode (SIGKILL with a
 //!     surviving child, SIGTERM, a scripted `qa!`, `:cq`) is seen and restarted on
 //!     one core; a death releases a call waiting on nvim; a restart leaves a
@@ -49,7 +52,7 @@ use common::{
     ch, ex_command, key, poll_until, probe_values, self_sigkill, temp_md, type_str, FlushWaiter,
     FLUSH_TIMEOUT, POLL_INTERVAL,
 };
-use wolf_core::{InputEvent, Key, LayoutIntent, Liveness, WinBuffer, WolfCore};
+use wolf_core::{InputEvent, Key, LayoutIntent, Liveness, WinBuffer, WolfCore, AUTO_RESTART_LIMIT};
 
 /// Distinctive fixture bodies so a wrong buffer cannot fake a pass.
 const DOC_A: &str = "# Alpha fixture\n";
@@ -1076,6 +1079,75 @@ fn every_death_mode_is_seen_and_each_restart_recovers() {
              round's marker means the fresh buffer recovered a swap of a dead one"
         );
     }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// N1: a Neovim killed again after each respawn stops being restarted automatically once
+/// [`AUTO_RESTART_LIMIT`] restarts began within the window, and stays refused while it is dead,
+/// but the user's `restart_nvim` still respawns it.
+///
+/// The no-op restarts first show that only a restart past the `Alive` check counts. Each round
+/// asks `may_auto_restart` once its nvim is `Dead`, as a front-end's wake does, and restarts it
+/// only when allowed. The bound of one round past the limit lets a missing limit show as a
+/// count above it rather than as a loop.
+#[test]
+fn repeated_crashes_stop_automatic_restarts_at_the_limit() {
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let _first_win = attach_and_first_window(&core, &waiter);
+
+    for i in 0..AUTO_RESTART_LIMIT {
+        let respawned = core
+            .restart_nvim()
+            .expect("restart_nvim on a live core should be Ok");
+        assert!(
+            !respawned,
+            "precondition: no-op restart {} on an Alive core must be Ok(false); true means the \
+             live nvim was torn down",
+            i + 1
+        );
+    }
+
+    let mut restarts = 0;
+    for round in 1..=AUTO_RESTART_LIMIT + 1 {
+        let what = format!("SIGKILL round {round}");
+        self_sigkill(&core);
+        wait_for_dead(&core, &waiter, &what);
+        let allowed = core.may_auto_restart();
+        if round == 1 {
+            assert!(
+                allowed,
+                "the first crash must be restarted automatically after {AUTO_RESTART_LIMIT} \
+                 Ok(false) restarts of the live nvim: false means the no-op restarts were \
+                 counted, or may_auto_restart refuses a first death"
+            );
+        }
+        if !allowed {
+            break;
+        }
+        restart_from_dead(&core, &what);
+        restarts += 1;
+    }
+
+    assert_eq!(
+        restarts, AUTO_RESTART_LIMIT,
+        "core must allow exactly AUTO_RESTART_LIMIT ({AUTO_RESTART_LIMIT}) automatic restarts \
+         of a Neovim that dies after each respawn: more means the limit is gone and such a \
+         Neovim is restarted forever; fewer means a restart was counted twice or the limit \
+         refuses early"
+    );
+    assert_eq!(
+        core.liveness(),
+        Liveness::Dead,
+        "the refused crash must leave the core Dead, its stopped state, until the user restarts it"
+    );
+    assert!(
+        !core.may_auto_restart(),
+        "may_auto_restart must keep refusing the same death when asked again: true means a \
+         stopped tab's next wake restarts the loop"
+    );
+
+    restart_from_dead(&core, "the refused crash, restarted by the user");
 
     core.shutdown().expect("shutdown should be Ok");
 }

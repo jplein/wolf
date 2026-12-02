@@ -35,6 +35,13 @@ private final class RecordingTabCoreView: TabCoreView {
       return false
     }
   }
+
+  /// Whether the last overlay shown is the stopped state: the crash overlay saying the
+  /// automatic restart failed.
+  var showsStopped: Bool {
+    guard case .dead(let retrying)? = overlays.last else { return false }
+    return !retrying
+  }
 }
 
 /// Each tab owns its own captive Neovim: two tabs on one directory run two processes, closing
@@ -61,6 +68,16 @@ final class TabCoreTests: XCTestCase {
 
   /// The unsaved text typed into the surviving tab of the crash test. Absent from the fixture.
   private static let marker = "WOLFSURVIVOR"
+
+  /// The `:lua` line that SIGKILLs the Neovim that runs it.
+  private static let selfKill = "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)"
+
+  /// How many crashes K4 drives at most, far above core's restart limit, so a missing limit
+  /// fails the test rather than looping it.
+  private static let crashRoundBound = 10
+
+  /// How long K4 keeps waking the stopped tab, so a restart the refusal let through can run.
+  private static let stoppedSettle: TimeInterval = 1
 
   /// K1: two tabs on one directory each start their own core and Neovim process.
   func testTwoTabsOnOneDirectoryRunTwoNeovims() {
@@ -164,7 +181,7 @@ final class TabCoreTests: XCTestCase {
       before.line1.contains(Self.marker),
       "premise: tab b's buffer must hold the typed unsaved edit; line 1 is \(before.line1)")
 
-    typeEx("lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)", into: a)
+    typeEx(Self.selfKill, into: a)
     var bDropped = false
     let restarted = LiveCore.spin(timeout: Self.timeout) {
       a.onWake()
@@ -211,6 +228,78 @@ final class TabCoreTests: XCTestCase {
     XCTAssertTrue(
       survivor.line1.contains(Self.marker),
       "K3: tab b's unsaved edit must survive a's crash; line 1 is \(survivor.line1)")
+  }
+
+  /// K4: a Neovim killed again after each automatic restart stops being restarted once core
+  /// refuses, and the tab stays stopped, through later wakes, until the button restarts it.
+  func testRepeatedCrashesStopAtCoresLimitAndWaitForTheUser() {
+    guard let dir = LiveCore.scratchDirectory() else { return }
+    var cores: [TabCore] = []
+    defer { shutDown(cores) }
+    guard let tab = start(at: dir, into: &cores) else { return }
+    let view = RecordingTabCoreView()
+    tab.view = view
+
+    var automaticRestarts = 0
+    var refused = false
+    var round = 0
+    while round < Self.crashRoundBound && !refused {
+      round += 1
+      let resetsBefore = view.resets
+      typeEx(Self.selfKill, into: tab)
+      let settled = LiveCore.spin(timeout: Self.timeout) {
+        tab.onWake()
+        if view.showsStopped {
+          refused = true
+          return true
+        }
+        return view.resets > resetsBefore && tab.handle.liveness() == alive
+      }
+      XCTAssertTrue(
+        settled,
+        "K4: crash \(round) must end in an automatic restart or in core's refusal; liveness"
+          + " \(tab.handle.liveness()), overlays \(view.overlays), resets \(view.resets). A"
+          + " crash overlay with no reset means a restart was scheduled and failed")
+      guard settled else { return }
+      if !refused { automaticRestarts += 1 }
+    }
+
+    XCTAssertTrue(
+      refused,
+      "K4: core must refuse an automatic restart within \(Self.crashRoundBound) crashes, far"
+        + " above its limit; \(automaticRestarts) automatic restarts and no stopped overlay mean"
+        + " onWake does not ask core, so a Neovim that dies on what it reopens loops forever")
+    XCTAssertGreaterThan(
+      automaticRestarts, 0,
+      "K4: at least one automatic restart must precede the refusal; none means the first crash"
+        + " was refused, so a tab never recovers by itself")
+    guard refused else { return }
+
+    let resetsAtRefusal = view.resets
+    LiveCore.spin(timeout: Self.stoppedSettle) {
+      tab.onWake()
+      return false
+    }
+    XCTAssertEqual(
+      view.resets, resetsAtRefusal,
+      "K4: wakes after the refusal must restart nothing; a reset means the refusal changed with"
+        + " a later wake and the loop goes on with nobody asking")
+    XCTAssertEqual(
+      tab.handle.liveness(), NvimLiveness.dead.rawValue,
+      "K4: the refused tab's Neovim must stay dead until the user restarts it")
+    XCTAssertFalse(
+      tab.handle.may_auto_restart(),
+      "K4: core must keep refusing the same death when asked again")
+    XCTAssertTrue(view.showsStopped, "K4: the tab must still show the stopped overlay")
+
+    tab.restartNeovim()
+    XCTAssertEqual(
+      tab.handle.liveness(), alive,
+      "K4: the button's restartNeovim() must respawn the stopped tab whatever core's count;"
+        + " a dead core means the limit refuses the user too")
+    XCTAssertEqual(
+      view.resets, resetsAtRefusal + 1,
+      "K4: the user's restart must reset the tab's view once, as a respawn does")
   }
 
   // MARK: - Helpers

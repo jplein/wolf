@@ -394,6 +394,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$restart(ptr)
     }
 
+    public func may_auto_restart() -> Bool {
+        __swift_bridge__$WolfCoreHandle$may_auto_restart(ptr)
+    }
+
     public func open_files_for_tabpage(_ tab: Int64) -> FfiOpenFiles {
         FfiOpenFiles(ptr: __swift_bridge__$WolfCoreHandle$open_files_for_tabpage(ptr, tab))
     }

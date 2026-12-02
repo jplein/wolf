@@ -612,7 +612,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 
 **Decisions**
 
-- Attempts count when scheduled and reset on `Alive`, a successful respawn or the button, so a press against a failing respawn can cost two respawns ([why](../../../../notes/crates/wolf-gnome/src/shell.rs.md#one-press-two-respawns)).
+- `onWake` asks core whether to restart a dead Neovim by itself, through `may_auto_restart`, and `restartNeovim()`, the button's entry, asks nothing, so core's [restart limit](../../../../notes/wolf-core-decisions.md#liveness-and-restart) stops a loop and never the user.
 
 **Gotchas**
 

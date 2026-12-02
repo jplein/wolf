@@ -662,6 +662,9 @@ mod ffi {
         // Force-kills and respawns the captive nvim in place, re-running setup; false when the core
         // is gone or the respawn failed. Capture `open_files_for_tabpage` first: a respawn wipes it.
         fn restart(&self) -> bool;
+        // `WolfCore::may_auto_restart`: whether core restarts the dead nvim by itself, one answer
+        // per death; false when the core is gone or its nvim is not dead.
+        fn may_auto_restart(&self) -> bool;
         // The Tier-1 open-file mirror for `tab`, a snapshot read with no RPC; capture it before a
         // `restart`. Empty-backed when the core is gone or the tab is unknown.
         fn open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles;
@@ -3208,6 +3211,18 @@ impl WolfCoreHandle {
                 false
             }
         }
+    }
+
+    /// Whether core restarts the dead nvim by itself, through
+    /// [`WolfCore::may_auto_restart`]: one answer per death, and `false` unless liveness is
+    /// `DEAD` or when the core is gone. The front-end asks it before it schedules an automatic
+    /// [`restart`](Self::restart), and never before the user's.
+    #[must_use]
+    pub fn may_auto_restart(&self) -> bool {
+        self.core
+            .borrow()
+            .as_ref()
+            .is_some_and(WolfCore::may_auto_restart)
     }
 
     /// The Tier-1 open-file mirror entry KEYED BY tabpage `tab`, a cheap snapshot
