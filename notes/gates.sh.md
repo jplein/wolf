@@ -1,6 +1,6 @@
 # `gates.sh`
 
-Last verified at commit `480f182af96e66a7d7feaa05d1250f299c18ccf6`.
+Last verified at commit `7b9be3dba8bdc5ece1a2577620736718aeabb32c`.
 
 ## Dev shell entry
 
@@ -26,7 +26,7 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests.
 
-doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
+doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
 
 Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The glob is quoted so prettier expands it rather than the shell, whose `**` without `globstar` descends one directory only. Prettier 3.9.10 follows no symlinked directory while it expands that glob: with the ignore file disabled it reports nothing under `.direnv/` or the `bazel-*` links, whose Markdown it flags when named directly, and the check takes about a second on macOS.
 
@@ -79,6 +79,8 @@ The step costs about 60 s net on a relinking run, since the same writeback other
 `bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` is one too, since a Bazel target would need the agent definitions staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `item-ref`, and `code-count` and `registry-range` over Markdown — run only from the `doc-lint` gate's `--root`.
 
 `lint` runs `//tools/lint:check` alone, so a lint failure is named as one, and `build` separates a compile failure from a test failure; `test` reuses both. `WolfRelease` and `InstallWolf` stay out: both are `manual`, and the first rebuilds the whole graph at `-c opt`.
+
+`lint-rust` builds `//...` under `.bazelrc`'s `lint` config, which applies `rust_clippy_aspect` and `rustfmt_aspect` to every Rust target: the `rust_test` targets, wolf-core's `wolf_core_lib_test` and the binaries as well as the libraries `lint` covers. An aspect over a pattern needs no list, so a new test is linted with no wiring, where a `rust_clippy` target naming the tests would miss the next one silently. The config requests only the `clippy_checks` and `rustfmt_checks` output groups, so the step builds no test binary.
 
 `bazelignore` fails when `//...` lists a probe package under `.worktrees/`, which [`.bazelignore`](../tools/lint/README.md#caveats) keeps out. `.bazelignore` names paths of the workspace, so the probe has to be a package of the checkout itself, gitignored like `target/gates` and the `bazel-*` links, and the script removes it on exit. Why it is a gate step and not a target is in [tools/lint](../tools/lint/README.md). It runs just before `build`, which loads every package of `//...` anyway, so on the warm server the query adds only the probe and takes under a second.
 

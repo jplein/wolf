@@ -44,7 +44,7 @@ Purpose: resolves the pinned `nvim` and `rg`, the captive `init.lua`, and Bazel 
 
 **Public API**
 
-- `require_nvim_bin()` panics when no Neovim resolves, for the test bodies that handle no skip. `nvim_bin_or_skip()` prints a skip banner and returns `None`, and its caller must `return`, never panic or assert success. `rg_bin_or_skip()` follows the same contract. A skip passes, so green does not prove the binary ran.
+- `require_nvim_bin()` panics when no Neovim resolves, for the test bodies that handle no skip. `nvim_bin_or_skip()` panics too unless `NVIM_SKIP_ENV` (`WOLF_TEST_ALLOW_NVIM_SKIP`) is `1`, then prints a skip banner and returns `None`; its caller must `return`, never panic or assert success. `rg_bin_or_skip()` skips with no opt-out, and a skip passes.
 - `nvim_bin_or_skip()` also sets up the throwaway `WOLF_STATE_DIR` ([`core_config.rs`](#core_configrs)), so a test that starts a core with no `CoreConfig` from this crate, as through `wolf_ffi_start`, calls it first.
 - `resolve_runfile_value(value)` takes an absolute or runfiles-relative path. `resolve_test_runfile(env_key)` reads it from a variable, unset and empty alike giving `None`.
 

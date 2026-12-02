@@ -25,7 +25,7 @@ Everything is at the crate root as `wolf_test_support::…`. [`src/README.md`](s
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `lib.rs`         | `DEFAULT_COLS`, `DEFAULT_ROWS`, `FLUSH_TIMEOUT`, `POLL_INTERVAL`, `deescape`                                                                           |
 | `reexec.rs`      | `PLANT_ENV`, `PLANT_BODY`, `PLATFORM_STATE_REL`, `ScratchDir`, `plant_home`, `run_child`, `assert_child_passed`, `list_tree`, `planted_home_or_return` |
-| `resolve.rs`     | `require_nvim_bin`, `nvim_bin_or_skip`, `rg_bin_or_skip`, `init_lua_path`, `resolve_runfile_value`, `resolve_test_runfile`                             |
+| `resolve.rs`     | `require_nvim_bin`, `nvim_bin_or_skip`, `NVIM_SKIP_ENV`, `rg_bin_or_skip`, `init_lua_path`, `resolve_runfile_value`, `resolve_test_runfile`            |
 | `core_config.rs` | `config`, `config_in`, `fresh_cwd`, `unique_temp_dir`, `hermetic_state_dir`                                                                            |
 | `wake.rs`        | `FlushWaiter`, `wake_channel`, `recording_wake_channel`, `WakeLog`, `start_core_sized`                                                                 |
 | `terminal.rs`    | `pin_default_shell`, `sh_script`, `open_session`, `frame_of`, `frame_text`, `poll_frame`, `wait_for_text`                                              |

@@ -12,7 +12,7 @@ The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs i
 
 ## Policy: checks gate
 
-Every check target runs under `bazel test //...`, and any finding fails it. clippy runs with `-Dwarnings` by default, set in `.bazelrc`, and runs as a build action of the `rust_clippy` targets, so a clippy warning fails `bazel build //...` as well. The fix targets are tagged `manual`, because they rewrite the developer's checkout and must run only when named by label.
+Every check target runs under `bazel test //...`, and any finding fails it. clippy runs with `-Dwarnings` by default, set in `.bazelrc`, and runs as a build action of the `rust_clippy` targets, so a clippy warning fails `bazel build //...` as well. `bazel build --config=lint //...`, the macOS `lint-rust` gate step, runs the same clippy and rustfmt over every Rust target, test targets included. The fix targets are tagged `manual`, because they rewrite the developer's checkout and must run only when named by label.
 
 ## Toolchains and binaries
 
@@ -183,7 +183,7 @@ Each lists files with `find -L`, because runfiles are symlinks, and tells `tests
 
 ### `nvim_test_macro`
 
-A `.rs` file directly under `crates/wolf-core/tests/` or `crates/wolf-ffi/tests/` with a `mod common;` line fails unless its crate's `BUILD.bazel` has a column-0 `wolf_nvim_test(` call whose first `name = "…"` is the file's stem, and such a call fails without that file. The macro is what stages Neovim and drops the sandbox, so a wolf-ffi real-nvim test declared as a plain `rust_test` [skips as a pass](../../notes/wolf-ffi-decisions.md#testing-posture).
+A `.rs` file directly under `crates/wolf-core/tests/` or `crates/wolf-ffi/tests/` with a `mod common;` line fails unless its crate's `BUILD.bazel` has a column-0 `wolf_nvim_test(` call whose first `name = "…"` is the file's stem, and such a call fails without that file. The macro is what stages Neovim and drops the sandbox, so a wolf-ffi real-nvim test declared as a plain `rust_test` [fails for want of a Neovim](../../notes/wolf-ffi-decisions.md#testing-posture).
 
 - Only top-level files: one in a subdirectory is a module of a test, with no target of its own.
 - `mod common;` must open its line, so a doc comment quoting it does not count.
@@ -215,7 +215,7 @@ The script holds both helper paths, and one that is missing or holds no read fai
 - swift-format scope. Only hand-written `wolf-macos` Swift is covered: every file under its `Sources/` and `Tests/`. The machine-generated swift-bridge bindings under `crates/wolf-ffi/generated/` are excluded. The file list lives in `//crates/wolf-macos:swift_format_srcs` because Bazel forbids cross-package globbing.
 - swift-format check and fix. `:swift_format` runs `swift-format lint --strict`, which reports the pretty-printer's findings (`Indentation`, `AddLines`, `LineLength`) as well as the lint-category rules, so a file that `format` would re-indent or re-wrap fails it. `:swift_format.fix`, and `:fix` through it, run `format`, which applies no lint-only rule: a `.forEach { }` they leave still fails `ReplaceForEachWithForLoop`. After formatting a file with `bazel run //tools/lint:swift_format.fix -- <file>`, check it as the target does with `xcrun swift-format lint --strict --follow-symlinks <file>`.
 - Two rustfmts. `:rustfmt_files.fix` runs the rules_rust nightly above, while Linux's `fmt` gate runs the devShell's `rustfmt 1.10.0-stable`, and the Linux gate is the judge of wolf-gnome's formatting. Run with `--check` over every tracked `crates/wolf-gnome/*.rs` file, the fixer exits 0 with no diff, so the two agree on the tree as it stands.
-- Two clippies. `:clippy` runs on macOS, under the toolchain [Toolchains and binaries](#toolchains-and-binaries) names, over only the library and binary targets its `rust_clippy` targets list, so it never sees a crate's `tests/`, a `#[cfg(test)]` block, wolf-gnome or code under `cfg(target_os = "linux")`. Linux's `clippy` and `clippy-doc-lint` gate steps run the devShell's stable clippy, whose release follows `flake.lock`, with `--all-targets`. Neither platform's run stands for the other, so check a Rust change on Linux with `cargo clippy -p <crate> --all-targets -- -D warnings` before the gate.
+- Two clippies. On macOS, under the toolchain [Toolchains and binaries](#toolchains-and-binaries) names, `:clippy` covers only the library and binary targets its `rust_clippy` targets list, while `bazel build --config=lint //...`, the `lint-rust` gate step, runs the same clippy and rustfmt over every Rust target, a crate's `tests/` and `#[cfg(test)]` blocks included. Neither sees wolf-gnome or code under `cfg(target_os = "linux")`. Linux's `clippy` and `clippy-doc-lint` gate steps run the devShell's stable clippy, whose release follows `flake.lock`, with `--all-targets`. Neither platform's run stands for the other, so check a Rust change on Linux with `cargo clippy -p <crate> --all-targets -- -D warnings` before the gate.
 - `.bazelignore`. Each entry keeps a tree that is not this repository's source out of `//...`, which `bazel build`, `bazel test` and the rustfmt writer's (`:rustfmt.fix`) internal query expand. `.workspace` and `.worktrees` belong to the regina harness, [`.claude/skills/regina`](../../.claude/skills/regina/README.md).
   - `.direnv`: the nix and direnv symlink tree, whose links into the Nix store break the rustfmt writer's query.
   - `.workspace`: regina's run directories. The `state` link in each reaches the run's state root, which holds every task's full checkout.
@@ -281,7 +281,7 @@ Purpose: the `:markdown_all_test` body, also the Linux gate step `markdown-all-t
 
 #### `bazelignore_check.sh`
 
-Purpose: macOS only, the `bazelignore` gate. It writes a probe package under `.worktrees/` of the checkout, creating `.worktrees` if absent, runs `bazel query --output=package //...`, and on exit removes the probe, and `.worktrees` too if it created it. It prints `FAIL: <package>` per package under `.worktrees/` and exits 1, whatever the query's status, and otherwise prints the package count and exits 0. It exits 2 with an `ERROR:` line on any argument, a probe it cannot write, or a query that failed or listed no package, and it must run under macOS `/bin/bash` 3.2.
+Purpose: macOS only, the `bazelignore` gate. It writes a probe package under `.worktrees/` of the checkout, creating `.worktrees` if absent, runs `bazel query --output=package //...` with `--lockfile_mode=error`, as `gates.sh` does, and on exit removes the probe, and `.worktrees` too if it created it. It prints `FAIL: <package>` per package under `.worktrees/` and exits 1, whatever the query's status, and otherwise prints the package count and exits 0. It exits 2 with an `ERROR:` line on any argument, a probe it cannot write, or a query that failed or listed no package, and it must run under macOS `/bin/bash` 3.2.
 
 #### `doc_lint_check.sh`
 

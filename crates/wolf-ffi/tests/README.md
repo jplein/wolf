@@ -12,17 +12,17 @@ bazel test //crates/wolf-ffi:bridge_smoke  # one target, on the macOS Bazel host
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
 - **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#defsbzl) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `deps`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
-- **Headless** — a plain `rust_test`: no `data`, no env, no tag, no `common/`.
+- **Headless** — a plain `rust_test` with no tag and no `common/`. It stages nothing unless it runs a crate binary, which it gets as a `data` entry with the `env` value naming it, as `generated_bindings` does.
 
 Some targets pass the macro more to stage: `search` adds `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`; `orlando_load`, `lighthouse_load` and `terminal_lighthouse` add their vendored plugin trees; `terminal_terminfo` adds `//bazel/ghostty-vt:ghostty_terminfo` as `WOLF_TEST_TERMINFO_DIR`; the `treesitter_*` targets add the parser and `nvim-treesitter` trees. Each entry below says which kind it is and what it needs.
 
 ## The shared harness — `common/mod.rs`
 
-The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `deescape()`, `DEFAULT_COLS` and `DEFAULT_ROWS`, the [Lighthouse oracle](../../wolf-test-support/src/README.md#lighthousers) `Lighthouse` and its `Background`, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses.
+The shared harness for every real-nvim `wolf-ffi` bridge test. It re-exports the helpers the three crates' tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules: `nvim_bin_or_skip()` and its `NVIM_SKIP_ENV`, `rg_bin_or_skip()`, `init_lua_path()`, `fresh_cwd()`, `pin_default_shell()`, `deescape()`, `DEFAULT_COLS` and `DEFAULT_ROWS`, the [Lighthouse oracle](../../wolf-test-support/src/README.md#lighthousers) `Lighthouse` and its `Background`, and the re-exec helpers [`state_isolation.rs`](#state_isolationrs) uses.
 
 A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
-Where the wolf-core suite panics without a real nvim, these tests skip loudly through `nvim_bin_or_skip()`, so a host that cannot provision the pinned Neovim is a no-op pass rather than a failure. That helper is also the state-dir funnel, so every test calls it before `wolf_ffi_start`; [`state_isolation.rs`](#state_isolationrs) is the guard.
+Like the wolf-core suite, these tests fail without a real nvim: `nvim_bin_or_skip()` panics, because a pass that drove nothing reads as coverage, unless `WOLF_TEST_ALLOW_NVIM_SKIP=1` turns that into a loud skip. [`no_nvim.rs`](#no_nvimrs) guards both outcomes. That helper is also the state-dir funnel, so every test calls it before `wolf_ffi_start`; [`state_isolation.rs`](#state_isolationrs) is the guard.
 
 - Because the helper publishes `WOLF_NVIM_BIN`, a test body needs no `std::env::set_var("WOLF_NVIM_BIN", …)` of its own — do not copy one from a sibling. Most real-nvim binaries here still carry that redundant write at the top of each test body, which the helper makes a no-op and which races its neighbours' environment reads in any binary holding more than one test. Removing them is pure plumbing that touches no assertion, and nobody has done it.
 - The key, Ex and wait helpers the suite shares: `char_key`, `enter_key`, `send_ex_command`, `live_windows`, `live_window_count`, `wait_for_attach`, `wait_for_current_file`, `wait_for_markdown_active`, `wait_for_active_win`, `wait_for_previews`, `focus_markdown_source`, `seed_markdown_cwd` and `start_attached`. `send_ex_command`'s `cmd` includes the `:`, and the command goes through `init.lua`'s abbreviations, so `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running ([why](../../../runtime/nvim/README.md#decisions)). Each wait panics after `FLUSH_TIMEOUT`.
@@ -193,7 +193,7 @@ The Edit surface: the `is_preview_active()` gate and the in-place `edit_source()
 
 #### `file_actions.rs`
 
-Real-nvim coverage of the native file-action methods on `WolfCoreHandle`, all driven against one session in a single `#[test]`. Target `//crates/wolf-ffi:file_actions` stages the nvim runfiles and runs unsandboxed; without a pinned nvim (`WOLF_NVIM_BIN` or the staged tree) it loud-skips.
+Real-nvim coverage of the native file-action methods on `WolfCoreHandle`, all driven against one session in a single `#[test]`.
 
 **Covers**
 
@@ -206,7 +206,7 @@ Real-nvim coverage of the native file-action methods on `WolfCoreHandle`, all dr
 
 #### `file_search.rs`
 
-Real-nvim coverage of the file-picker bridge: `start_file_search`, `FfiFileSearch::ranked`, and the `FfiFileEntry` accessors, seeded from a temp cwd. Target `//crates/wolf-ffi:file_search` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of the file-picker bridge: `start_file_search`, `FfiFileSearch::ranked`, and the `FfiFileEntry` accessors, seeded from a temp cwd.
 
 **Covers**
 
@@ -240,7 +240,7 @@ Headless, deterministic coverage of `FfiFrame::from_snapshot`: it builds a `wolf
 
 #### `full_width.rs`
 
-Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, `is_full_width_active`, `full_width_for_win`, and `FfiPreview::source_full_width`, plus `:WolfFullWidth` reaching the command channel. Target `//crates/wolf-ffi:full_width` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, `is_full_width_active`, `full_width_for_win`, and `FfiPreview::source_full_width`, plus `:WolfFullWidth` reaching the command channel.
 
 **Gotchas**
 
@@ -248,9 +248,15 @@ Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, 
 - After `:e alpha.md`, wait on `current_file()` rather than [`is_markdown_active()`](../src/README.md#preview), which returns immediately.
 - A split leaves the preview scratch pane active, so focus the markdown source before toggling or the flag lands on the wrong buffer.
 
+#### `generated_bindings.rs`
+
+**Covers** — that the committed `generated/` is what [`gen_bindings`](../src/README.md#bingen_bindingsrs) writes from `src/lib.rs` ([why](../../../notes/wolf-ffi-decisions.md#generated-bindings-are-committed)). Run into a scratch tree holding a copy of `src/lib.rs`, it must write exactly the four generated files, each byte-identical to its committed copy; a failure names each stale file and its first differing line. The hand-written `module.modulemap` and `wolf_ffi_wake.h` are not compared. Headless — the target stages `:gen_bindings`, `src/lib.rs` and the four files, naming the first two in `WOLF_TEST_GEN_BINDINGS` and `WOLF_TEST_BRIDGE_SRC`.
+
+**Gotchas** — the `WOLF_TEST_BRIDGE_SRC` runfile wins over `CARGO_MANIFEST_DIR`, which under Bazel is a build-sandbox path gone at run time.
+
 #### `history.rs`
 
-Real-nvim coverage of the per-pane navigation-history bridge — the six `WolfCoreHandle::history_*` methods and the opaque `FfiHistoryEntry` rows behind the History menu. Core owns the history and covers it in depth; these tests pin only what the bridge adds. Target `//crates/wolf-ffi:history` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of the per-pane navigation-history bridge — the six `WolfCoreHandle::history_*` methods and the opaque `FfiHistoryEntry` rows behind the History menu. Core owns the history and covers it in depth; these tests pin only what the bridge adds.
 
 **Covers**
 
@@ -270,7 +276,7 @@ Real-nvim coverage of the per-pane navigation-history bridge — the six `WolfCo
 
 #### `lighthouse_load.rs`
 
-Real-nvim proof that the captive `runtime/nvim/init.lua` both finds and activates a sibling vendored `lighthouse/` colorscheme. Target `//crates/wolf-ffi:lighthouse_load` stages the nvim runfiles plus `//bazel/lighthouse:lighthouse_tree` (`WOLF_TEST_LIGHTHOUSE_DIR`) and runs unsandboxed; the Linux devShell exports the same variable from its own lighthouse derivation, so the test asserts on both platforms and loud-skips only where the pinned nvim or the tree is absent.
+Real-nvim proof that the captive `runtime/nvim/init.lua` both finds and activates a sibling vendored `lighthouse/` colorscheme. Target `//crates/wolf-ffi:lighthouse_load` stages the nvim runfiles plus `//bazel/lighthouse:lighthouse_tree` (`WOLF_TEST_LIGHTHOUSE_DIR`) and runs unsandboxed; the Linux devShell exports the same variable from its own lighthouse derivation, so the test asserts on both platforms and loud-skips only where the tree is absent.
 
 **Covers**
 
@@ -284,7 +290,7 @@ Real-nvim proof that the captive `runtime/nvim/init.lua` both finds and activate
 
 #### `mouse_scroll.rs`
 
-Real-nvim coverage of `send_mouse` / `send_scroll` and the `FfiFrame` viewport accessors (`topline` / `botline` / `curline` / `linecount`). Target `//crates/wolf-ffi:mouse_scroll` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of `send_mouse` / `send_scroll` and the `FfiFrame` viewport accessors (`topline` / `botline` / `curline` / `linecount`).
 
 **Covers**
 
@@ -298,7 +304,7 @@ Real-nvim coverage of `send_mouse` / `send_scroll` and the `FfiFrame` viewport a
 
 #### `multi_window.rs`
 
-Real-nvim coverage of multi-core identity and wake routing, running two cores at distinct cwds. Target `//crates/wolf-ffi:multi_window` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of multi-core identity and wake routing, running two cores at distinct cwds.
 
 **Covers**
 
@@ -308,6 +314,14 @@ Real-nvim coverage of multi-core identity and wake routing, running two cores at
 
 - Deliberately one `#[test]`: it installs the process-global wake callback and sets `WOLF_STATE_DIR`, so new cases belong inside that test rather than beside it.
 - Baselines are captured after a settle pause, so a late startup redraw wake is not mistaken for a misrouted one.
+
+#### `no_nvim.rs`
+
+**Covers** — that a real-nvim test finding no Neovim fails, naming `WOLF_TEST_ALLOW_NVIM_SKIP` and printing no skip banner, and that the opt-out set to `1` makes it a loud skip that passes. Real nvim; target `//crates/wolf-ffi:no_nvim`.
+
+**Decisions** — the staged Neovim, its resolution cached per process and the process-wide variables put neither outcome in reach in-process. So each test re-executes its binary to run the ignored `no_nvim_payload` with both Neovim variables removed, and the opt-out removed or set.
+
+**Gotchas** — the payload shows as ignored and runs only through the parent.
 
 #### `open_folder.rs`
 
@@ -334,7 +348,7 @@ Real-nvim coverage of multi-core identity and wake routing, running two cores at
 
 #### `orlando_bg_stress.rs`
 
-Real-nvim regression test for cells drawing with the wrong background inside an orlando code block: it stages the vendored plugin like `orlando_load` and hammers a fenced-code document with seeded-random scrolling, motion, edit+undo, and fence churn. Target `//crates/wolf-ffi:orlando_bg_stress` stages the nvim runfiles, `//bazel/orlando:orlando_tree`, and `//bazel/lighthouse:lighthouse_tree`, runs unsandboxed, and is `size = "medium"`; it skips without a pinned nvim or the orlando tree, and lighthouse is optional. Inside the Linux devShell both trees are exported, so it runs there against the vendored colorscheme rather than Neovim's defaults.
+Real-nvim regression test for cells drawing with the wrong background inside an orlando code block: it stages the vendored plugin like `orlando_load` and hammers a fenced-code document with seeded-random scrolling, motion, edit+undo, and fence churn. Target `//crates/wolf-ffi:orlando_bg_stress` stages the nvim runfiles, `//bazel/orlando:orlando_tree`, and `//bazel/lighthouse:lighthouse_tree`, runs unsandboxed, and is `size = "medium"`; it skips without the orlando tree, and lighthouse is optional. Inside the Linux devShell both trees are exported, so it runs there against the vendored colorscheme rather than Neovim's defaults.
 
 **Covers**
 
@@ -348,7 +362,7 @@ Real-nvim regression test for cells drawing with the wrong background inside an 
 
 #### `orlando_load.rs`
 
-Real-nvim proof that the captive `runtime/nvim/init.lua` finds a sibling vendored `orlando/` tree, puts it on `runtimepath`, and sources it. Target `//crates/wolf-ffi:orlando_load` stages the nvim runfiles plus `//bazel/orlando:orlando_tree` (`WOLF_TEST_ORLANDO_DIR`) and runs unsandboxed; the Linux devShell exports the same variable from its own orlando derivation, so the test asserts on both platforms and loud-skips only where the pinned nvim or the tree is absent.
+Real-nvim proof that the captive `runtime/nvim/init.lua` finds a sibling vendored `orlando/` tree, puts it on `runtimepath`, and sources it. Target `//crates/wolf-ffi:orlando_load` stages the nvim runfiles plus `//bazel/orlando:orlando_tree` (`WOLF_TEST_ORLANDO_DIR`) and runs unsandboxed; the Linux devShell exports the same variable from its own orlando derivation, so the test asserts on both platforms and loud-skips only where the tree is absent.
 
 **Gotchas**
 
@@ -357,7 +371,7 @@ Real-nvim proof that the captive `runtime/nvim/init.lua` finds a sibling vendore
 
 #### `pane_status.rs`
 
-Real-nvim coverage of the per-pane statusbar bridge: `pane_status_for_grid` and the opaque `FfiPaneStatus` accessors. It opens one file, splits, opens a second, and requires the two grids to report distinct names — the assertion that makes the status per-window rather than global. A second case opens the terminal drawer and requires its grid to report `sh` with an empty `display_path()`. Target `//crates/wolf-ffi:pane_status` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of the per-pane statusbar bridge: `pane_status_for_grid` and the opaque `FfiPaneStatus` accessors. It opens one file, splits, opens a second, and requires the two grids to report distinct names — the assertion that makes the status per-window rather than global. A second case opens the terminal drawer and requires its grid to report `sh` with an empty `display_path()`.
 
 **Gotchas**
 
@@ -366,7 +380,7 @@ Real-nvim coverage of the per-pane statusbar bridge: `pane_status_for_grid` and 
 
 #### `panes.rs`
 
-Real-nvim coverage of the split-panes bridge — `windows()`, `active_win`, `grid_for_win`, `read_frame_for_grid`, `drain_intents`, `resize_grid`, `focus_win` — over a split/resize/focus/close sequence. Target `//crates/wolf-ffi:panes` stages the nvim runfiles and runs unsandboxed; loud-skips without a pinned nvim.
+Real-nvim coverage of the split-panes bridge — `windows()`, `active_win`, `grid_for_win`, `read_frame_for_grid`, `drain_intents`, `resize_grid`, `focus_win` — over a split/resize/focus/close sequence.
 
 **Gotchas**
 
@@ -397,7 +411,7 @@ Also `preview_buffer(win, bufnr)` — markdown binds and returns the source bufn
 
 #### `search.rs`
 
-**Covers** — the content-search bridge: `start_search(query, use_regex, case_sensitive, all_files) -> FfiSearch`, the `projection(budget)` columns decoded into file and line rows with their truncation flags, highlight ranges and empty notice, `ignorecase()`, and `open_at(path, line, col)`. Real nvim plus a real `rg` child; target `//crates/wolf-ffi:search`, which additionally stages `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`, and skips loudly when either binary is missing.
+**Covers** — the content-search bridge: `start_search(query, use_regex, case_sensitive, all_files) -> FfiSearch`, the `projection(budget)` columns decoded into file and line rows with their truncation flags, highlight ranges and empty notice, `ignorecase()`, and `open_at(path, line, col)`. Real nvim plus a real `rg` child; target `//crates/wolf-ffi:search`, which additionally stages `//bazel/rg:rg_tree` and wires `WOLF_RG_BIN`, and fails without nvim but skips loudly without rg.
 
 **Gotchas** — The seeded `notes.txt` is there to prove the non-`all_files` filter drops it.
 
@@ -447,7 +461,7 @@ To print a session's cells and colours while debugging, add a scratch `#[test]` 
 
 **Covers** — `wolf_ffi_start` reading `WOLF_TERMINFO_DIR`, so a session's shell gets `TERM=xterm-ghostty` and that `TERMINFO` over an inherited decoy. Core's choice itself is `crates/wolf-core/tests/terminal_terminfo.rs`' case. Real nvim and a real `/bin/sh`; target `//crates/wolf-ffi:terminal_terminfo` (nvim runfiles plus `//bazel/ghostty-vt:ghostty_terminfo` as `WOLF_TEST_TERMINFO_DIR`, `tags = ["no-sandbox"]`).
 
-**Gotchas** — it sets `WOLF_TERMINFO_DIR`, `TERM` and `TERMINFO` in its own process, so it stays the only test in its binary. It panics when `WOLF_TEST_TERMINFO_DIR` does not resolve, and skips only without a pinned Neovim.
+**Gotchas** — it sets `WOLF_TERMINFO_DIR`, `TERM` and `TERMINFO` in its own process, so it stays the only test in its binary. It panics when `WOLF_TEST_TERMINFO_DIR` does not resolve.
 
 #### `theme.rs`
 

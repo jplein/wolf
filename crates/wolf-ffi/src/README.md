@@ -386,7 +386,7 @@ Purpose: the standalone codegen behind `bazel run //crates/wolf-ffi:gen_bindings
 
 **Public API**
 
-- `main()` — takes no arguments; reads `BUILD_WORKSPACE_DIRECTORY` and exits 1 with a usage message when it is unset.
+- `main()` — takes no arguments. It reads and writes only under `BUILD_WORKSPACE_DIRECTORY`, which `bazel run` sets and [`generated_bindings`](../tests/README.md#generated_bindingsrs) points at a scratch tree, and exits 1 when it is unset.
 
 **Decisions**
 
@@ -395,5 +395,4 @@ Purpose: the standalone codegen behind `bazel run //crates/wolf-ffi:gen_bindings
 
 **Gotchas**
 
-- `generated/module.modulemap` and `generated/wolf_ffi_wake.h` are hand-written and are never overwritten here, so re-running this binary cannot restore them.
-- Writing in-tree requires `bazel run`; see [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md).
+- `generated/module.modulemap` and `generated/wolf_ffi_wake.h` are hand-written, so re-running this binary cannot restore them.

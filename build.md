@@ -28,7 +28,7 @@ A nixpkgs package's version, such as WebKitGTK's, is the one at `flake.lock`'s n
 
 The `shellHook` generates that file by substituting store paths into `$PWD/crates/wolf-gnome/testdata/fonts.conf`, a repo-relative template, so every `nix develop` command in this document is run from the repository root. Started anywhere else the substitution has no template to read, and the font pinning every golden render rests on is gone. Do not reach for a system `cargo`, `rustc`, `nvim` or `rg` — `flake.nix` pins all four, and builds and tests must run inside the shell.
 
-`WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core integration tests panic loudly rather than skip. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error.
+`WOLF_NVIM_BIN` is the only way core and its tests locate Neovim: never `PATH`, never a scan of `/nix/store`. Unset, `WolfCore::start` fails with `NvimError::BinNotSet` and the wolf-core and wolf-ffi integration tests panic loudly rather than skip, wolf-ffi's unless `WOLF_TEST_ALLOW_NVIM_SKIP=1`. `WOLF_RG_BIN` locates ripgrep the same way; unset, content search degrades to an empty session carrying an error.
 
 Two more exports name vendored Neovim assets rather than binaries. `WOLF_NVIM_TREESITTER_DIR` points at a runtimepath-shaped nvim-treesitter tree, [assembled](notes/flake.nix.md#treesitter-plugin-tree) with `queries/`, `lua/` and `plugin/` as siblings, and `WOLF_PARSERS_DIR` at a `symlinkJoin` of compiled grammars laid out as `parser/<lang>.so`. The captive `init.lua` reads both as the fallback half of its treesitter gate — see [`runtime/nvim`](runtime/nvim/README.md), which owns the resolution order and what the gate delivers.
 
@@ -264,7 +264,7 @@ The Swift and C bindings under `crates/wolf-ffi/generated/` are committed. After
 bazel run //crates/wolf-ffi:gen_bindings
 ```
 
-`gen_bindings` writes in-tree because it reads `BUILD_WORKSPACE_DIRECTORY`, which only `bazel run` provides — a genrule cannot write into the source tree.
+`gen_bindings` writes in-tree because it reads `BUILD_WORKSPACE_DIRECTORY`, which only `bazel run` provides — a genrule cannot write into the source tree. Until they are regenerated, [`//crates/wolf-ffi:generated_bindings`](crates/wolf-ffi/tests/README.md#generated_bindingsrs) fails, under `bazel test //...` and `cargo test` alike.
 
 ### Generating the Xcode project
 
@@ -445,8 +445,9 @@ tail -f /tmp/wolf-frame-stats.txt
 The lint and format targets live in [`//tools/lint`](tools/lint/README.md): clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [`CLAUDE.md`](CLAUDE.md), and the comment checks of [doc-lint](tools/doc-lint/README.md). Each has a check target run with `bazel test` and, where a fixer exists, a fix target run with `bazel run`.
 
 ```sh
-bazel test //tools/lint:check   # every check
-bazel run  //tools/lint:fix     # every fixer, in place
+bazel test //tools/lint:check     # every check
+bazel run  //tools/lint:fix       # every fixer, in place
+bazel build --config=lint //...   # clippy and rustfmt over every Rust target, tests included
 ```
 
 The checks gate on both platforms, under `bazel test //...` on macOS and through [the verification gate](#the-verification-gate) on Linux. How each runs, its toolchain and its caveats are in [`tools/lint/README.md`](tools/lint/README.md).
@@ -486,6 +487,8 @@ nix develop --command ./gates.sh    # after a flake.nix edit
 ```
 
 Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments.
+
+The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 
 Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes. Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
 

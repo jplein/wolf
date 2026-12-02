@@ -1,6 +1,6 @@
 # wolf-ffi decisions
 
-Last verified at commit `eb604cf73c783fdc4a72469a0e0de1022c8a5d34`.
+Last verified at commit `7b9be3dba8bdc5ece1a2577620736718aeabb32c`.
 
 The durable constraints behind the Rust-to-Swift bridge. Read this before changing anything here — most of the surface is an ABI contract, so a change that compiles can still break a consumer silently. Per-file detail lives in [`src/README.md`](../crates/wolf-ffi/src/README.md).
 
@@ -58,10 +58,12 @@ CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-ffi:wolf_ffi     # after a Cargo d
 
 `gen_bindings` must be a `bazel run` binary rather than a genrule: it writes in-tree by reading `BUILD_WORKSPACE_DIRECTORY`, which only `bazel run` provides, and a genrule cannot write into the source tree.
 
+Swift compiles against the committed files, and C linkage carries no types, so a `lib.rs` signature changed without a regeneration still compiles and links, then corrupts arguments at run time. `//crates/wolf-ffi:generated_bindings` therefore regenerates into a scratch tree and fails on any difference from `generated/`.
+
 ## Testing posture
 
 Tests drive a real pinned Neovim, never a mock, because the thing under test is a live RPC round-trip. They carry `tags = ["no-sandbox"]` since spawning a child nvim does not work under the macOS build sandbox; results are still cached.
 
-A test loudly skips only when neither an explicit `WOLF_NVIM_BIN` nor the staged nvim tree is available. Staging is `wolf_nvim_test`'s, so a real-nvim test declared as a plain `rust_test` would skip on the Bazel host; [`nvim-test-macro`](../tools/lint/README.md#nvim_test_macro) fails such a declaration. See [`tests/README.md`](../crates/wolf-ffi/tests/README.md).
+A test that finds neither an absolute `WOLF_NVIM_BIN` nor the staged nvim tree fails, because a pass that ran nothing reads as coverage; `WOLF_TEST_ALLOW_NVIM_SKIP=1` turns that into a loud skip. Staging is `wolf_nvim_test`'s, so a real-nvim test declared as a plain `rust_test` fails on the Bazel host, and [`nvim-test-macro`](../tools/lint/README.md#nvim_test_macro) names the cause first by failing the declaration. See [`tests/README.md`](../crates/wolf-ffi/tests/README.md).
 
 The harness keeps tests off the user's Wolf state dir by publishing a throwaway `WOLF_STATE_DIR` from `nvim_bin_or_skip()`, not by changing `HOME` or adding a Bazel `env`. A Bazel `env` value cannot expand to a per-run path, so it would share one fixed directory across concurrently running targets, and it does nothing for `cargo test`, which inherits the user's `HOME`. A scratch `HOME` for every target would also break wolf-core's `swap_recovery`, which needs the real one through `env_inherit`. `//crates/wolf-ffi:state_isolation` guards the funnel.
