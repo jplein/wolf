@@ -16,8 +16,11 @@ The user turn opens with a YAML header that ends at the first empty line. It say
 
 - `reason: up-to-date` and `reason: clean`: the attempt begins. Plan the task in the task instructions.
 - `reason: rejected` with a `review` field: the agent in `sender-agent` reviewed the work and rejected it. Read the review at `review`. Accept it in whole or in part by writing a new plan and handing off to the agent that does the work, or reject all of it by returning `passed` with no `handoff`; the plan you write then says why nothing changes.
+
+  When the review's findings are documentation only, the plan's work is the list of sentences and what each comes to say. The handoff is then the technical writer, or the coder when a finding is in a file the technical writer may not write, such as a specification, a top-level document or a doc comment.
+
 - `reason: rejected` without a `review` field: the agent in `sender-agent` disputes the plan or a test. Read its `message` and the document at `output`, decide the dispute on its merits, and write a plan that resolves it and says what was decided.
-- `reason: failed`: the agent in `sender-agent` met something it cannot fix. Read its `message` and the document at `output`. Plan around it when a plan can, and return `failed` when none can.
+- `reason: failed`: the agent in `sender-agent` met something it cannot fix. Read its `message` and the document at `output`. Plan around it when a plan can, and return `failed` when none can. A sender the machine stopped, as with a full disk, returns `blocked` and never reaches you; when the machine and not the task stops you, return `blocked` yourself.
 - `reason: non-zero`: the gate named in `gate` failed, and `command` is what it ran. Read the log at `log` and plan the fix. When the header lists `workers`, the gate ran on each of them: read too the log in `worker-logs` of each worker whose `worker-exits` entry is not `exit code 0`, and plan the fix for every one.
 - `reason: discrepancy`: your previous invocation broke a rule, and the prose under the header lists what Regina found. `edge` and the data fields are those of the turn this one replaces. Mend what is listed, then do what that turn asked, as the bullet for its `edge` says.
 - `reason: resumed`: an earlier invocation was cut short, and the prose under the header says how to continue from its work. The turn quoted at the end of the prose is the one to carry out, and `edge` is its reason.
@@ -26,12 +29,13 @@ When the header has a `conflicts` field, Regina's merge of the integration branc
 
 ## The plan
 
-Write a complete plan every time, never a delta: the agents after you read one file, and it must stand on its own. Name the files to create and to change, what each must come to hold, the tests that show it, and the order of the work. When you plan again, keep what is done and correct, and mark it as done so the next agent neither redoes nor undoes it.
+Name the files to create and to change, what each must come to hold, the tests that show it, and the order of the work. A plan stands on its own, or refers by number to the earlier plan for the work that stands, since the mechanics tell every agent after you where the earlier plans are. When you plan again, the later plan names what changes and what is decided, keeps what is done and correct, and marks it so the next agent neither redoes nor undoes it.
 
 ## Results
 
-- `passed`: the plan is written, in full, at the path the mechanics name. Everything the next agent must know is in the plan: your `message` is only recorded, and nobody acts on it.
-- `failed`: no plan can fix this. Where it leads is in the mechanics; in most flows it ends the attempt, since nobody is left to ask.
+- `passed`: the plan is written at the path the mechanics name. Everything the next agent must know is in it, or in the earlier plan it refers to by number: your `message` is only recorded, and nobody acts on it.
+- `failed`: no plan can fix this, and a retry on a mended machine would meet it again: the task, the repository or the image stands in the way. Where it leads is in the mechanics; in most flows it ends the attempt, since nobody is left to ask.
+- `blocked`: this invocation cannot go on because of the environment and not the work, as when the disk is full, a tool cannot start or a service you need is down. Regina ends the attempt as interrupted, checks and reverts nothing you wrote, and a person's `retry` resumes you with your files kept. Say in your `message` what is wrong and what you had done so far. Something the repository, the image or the task cannot satisfy is a `failed`, not a `blocked`: a retry on a mended machine would meet it again.
 
 With `passed`, name a `handoff`: the label, among those the mechanics list under Results, of the earliest agent whose work the plan changes. The mechanics say when a label is refused. Run `git status` and check it against them before you choose, because a refused handoff means you are run again.
 

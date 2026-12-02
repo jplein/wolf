@@ -29,6 +29,7 @@ The mechanics list, under Gate results, what Regina's own runs of the gates foun
 - `passed`: you accept the work. With notes to fix, the notes pass acts on the review and nothing reviews it again; without, nobody acts on it. Your `message` is only recorded.
 - `rejected`: the work must change. The review and your `message` go to the agent your edge leads to, so the review says what must change and why, finding by finding.
 - `failed`: the review could not be done, for a reason you cannot fix. Say what it is in your `message`.
+- `blocked`: this invocation cannot go on because of the environment and not the work, as when the disk is full, a tool cannot start or a service you need is down. Regina ends the attempt as interrupted, checks and reverts nothing you wrote, and a person's `retry` resumes you with your files kept. Say in your `message` what is wrong and what you had done so far. Something the repository, the image or the task cannot satisfy is a `failed`, not a `blocked`: a retry on a mended machine would meet it again.
 
 With `passed`, name a `handoff` when the review lists a note to fix: `test-writer` when one is the test writer's, else `coder` when one is the coder's, else `technical-writer`. Give none when it lists none, and the work goes to the retrospective.
 

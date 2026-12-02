@@ -26,9 +26,10 @@ When the header has a `conflicts` field, Regina's merge of the integration branc
 
 - `passed`: you did what was asked. Your `message` is then only recorded, as a commit message or the details of the attempt, and nobody acts on it.
 - `rejected`: you dispute the plan or a test. Say which in your `message`, what it says, and what it should say instead.
-- `failed`: something you cannot fix, such as a tool the image lacks. Say what it is in your `message`.
+- `failed`: something you cannot fix, such as a tool the image lacks, which a retry on a mended machine would meet again. Say what it is in your `message`.
+- `blocked`: this invocation cannot go on because of the environment and not the work, as when the disk is full, a tool cannot start or a service you need is down. Regina ends the attempt as interrupted, checks and reverts nothing you wrote, and a person's `retry` resumes you with your files kept. Say in your `message` what is wrong and what you had done so far. Something the repository, the image or the task cannot satisfy is a `failed`, not a `blocked`: a retry on a mended machine would meet it again.
 
-Whatever needs somebody to act is a `rejected` or a `failed`, never a `passed` with a remark in its message.
+Whatever needs somebody to act is a `rejected`, a `failed` or a `blocked`, never a `passed` with a remark in its message.
 
 ## In a regina worker
 

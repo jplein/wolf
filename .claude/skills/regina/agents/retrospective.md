@@ -28,6 +28,7 @@ When the header has a `conflicts` field, Regina's merge of the integration branc
 
 - `passed`: the report is written. Your `message` is then only recorded, as a commit message, and nobody acts on it.
 - `failed`: the report cannot be written, or the gate fails on a file that is not yours. Say which in your `message`. It ends the attempt, which is how a person learns of it.
+- `blocked`: this invocation cannot go on because of the environment and not the work, as when the disk is full, a tool cannot start or a service you need is down. Regina ends the attempt as interrupted, checks and reverts nothing you wrote, and a person's `retry` resumes you with your files kept. Say in your `message` what is wrong and what you had done so far. Something the repository, the image or the task cannot satisfy is a `failed`, not a `blocked`: a retry on a mended machine would meet it again.
 
 There is no `rejected`, because you dispute nothing. What you would have had the plan, a test or the work say instead is a finding in the report.
 
@@ -148,7 +149,7 @@ The reader is whoever plans a later cleanup round. They have the repository and 
 
 ## Rules
 
-- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in the report. A `failed` message is as long as its reader needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
+- When you return `passed`, your `message` is a commit message, and brief: a first line of at most 60 characters saying what was done, and nothing more unless it is needed. If it is, leave the second line empty and keep the whole to six lines and 500 characters at the outside. Everything else goes in the report. A `failed` or `blocked` message is as long as its reader needs. Count the first line with `printf '%s' '<line>' | wc -c` before you write your output document.
 - Run the gate the mechanics mark as the one your `passed` leads to, exactly as its command is given, before you claim `passed`. Nothing but a check of what the commits cover follows your report, so what that gate misses lands.
 - Change nothing but your report. What you would change in the code, a test, a definition or another note is a recommendation.
 - Never rewrite another task's report, even to correct it: a report is the record of its task. What an earlier one got wrong is a sentence in yours.

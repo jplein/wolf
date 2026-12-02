@@ -4,8 +4,9 @@
 set -eu
 
 project=wolf
-# The oldest regina with the Seatbelt grants and the host profile's /dev/shm lift wolf's gate needs.
-regina_floor=7b72b1ec575c2dcd20e21bb6c100dcd215c62d47
+# The oldest regina whose protocol the definitions copy: the blocked result, Seatbelt grants, and
+# the host profile's /dev/shm lift wolf's gate needs.
+regina_floor=a9ceabcd6dc4a6b1c7a036660334703cb481e0d2
 # Bazel's TEST_TMPDIR nests under the state root, and short_tempdir refuses one past
 # SHORT_TEMP_ROOT_MAX (crates/wolf-core/tests/common/mod.rs); README.md has the reason.
 state_max=60
@@ -108,7 +109,7 @@ start() {
     [ -z "$(tracked_changes "$regina_src")" ] ||
         refuse "$regina_src has uncommitted changes, which nix would build into the binary"
     git -C "$regina_src" merge-base --is-ancestor "$regina_floor" HEAD 2>/dev/null ||
-        refuse "$regina_src does not contain $regina_floor, whose Seatbelt grants and /dev/shm lift wolf's gate needs"
+        refuse "$regina_src does not contain $regina_floor, whose protocol the agent definitions copy"
     regina_commit=$(git -C "$regina_src" rev-parse HEAD)
 
     mkdir -p "$state" || refuse "cannot create the state root $state"
