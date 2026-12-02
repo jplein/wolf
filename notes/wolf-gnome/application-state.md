@@ -6,7 +6,7 @@ The saved state is the `window_state` and `project_state` rows of `wolf.sqlite`,
 
 Each window re-gathers every one of its tabs on every render wake of any of them, with no timer and no debounce, and once more as the first thing its close handler does; the coordinator assembles the window state from every window and submits it. A wake refreshes only the waking window and reads the others out of their caches, so the cost does not grow with idle neighbours. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
-That is affordable because two coalescers already sit beneath it: the store is a no-op on an unchanged tree, and the writer thread coalesces before it writes. The crate's no-polling property survives, and a kill loses at most one coalesce window.
+That is affordable because two coalescers already sit beneath it: the store is a no-op on a tree it has already written, and the writer thread coalesces before it writes. The crate's no-polling property survives, and a kill loses at most one coalesce window.
 
 **Every gather is gated, and the gate prevents data loss rather than churn.** A tab gathered while Neovim is dead, before the first pane binds a grid, or before Neovim has reported its per-window buffer map would persist an empty layout and overwrite the user's saved one with nothing. The gate is read once per tab, against that tab's own core, and it is asked about every tab.
 

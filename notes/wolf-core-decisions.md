@@ -78,6 +78,12 @@ The pump's budget re-arms each time it elapses, and when a Neovim prompt is show
 
 A crashed core stays `Dead` until `restart_nvim`, which force-kills and reaps the dead child, respawns in the same working directory and config, and re-runs the full setup chain.
 
+`start` and `restart_nvim` both run the attach and the setup chain through `nvim::launch`, within `NvimConfig::start_timeout`: `START_TIMEOUT_DEFAULT`, or `WOLF_START_TIMEOUT_MS`. `init.lua` sources the user's `init_user.lua` last, and a hang there is no error, so without the limit a looping user file would block the UI thread for good, and with session restore the app would never launch. The default is a judgment, not a measurement: it only has to tell a hang from a slow start, so it sits far above any start the gates run, and a hang costs the UI thread that long per tab.
+
+A failed step or the end of the limit kills the process with `kill_in_place` before the error returns, so it is reaped and its supervisor, which shares the tab's liveness cell, cannot mark a later replacement `Dead`. The spawn sits outside the limit: nvim-rs 0.9.2's `new_child_cmd` only spawns the child and starts its io loop, never waiting on Neovim, so the timeout path always holds a process to kill.
+
+`spawn` also sets `kill_on_drop`, for a drop that never reaches that kill, such as a `WolfCore` dropped without `shutdown`. Without it the dropped Neovim lives on, because nvim-rs's io loop holds a clone of the RPC writer, which keeps the child's stdin open.
+
 Core decides whether a dead Neovim restarts automatically, and a front-end asks `may_auto_restart` and keeps no count, so both platforms obey one [limit](../crates/wolf-core/src/README.md#restart_budgetrs). It stops a Neovim that dies on what it reopens from restarting forever. The user's `restart_nvim` never asks, so it stops a loop and never a user.
 
 Every `restart_nvim` past its `Ok(false)` no-ops counts, the user's and a failed respawn included, and counts before the respawn. A failed respawn re-marks `Dead` and wakes, so counting only successes would retry a respawn that keeps failing forever.
@@ -234,24 +240,32 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 
 ## The application-state store
 
-`AppStateStore` keeps [§1](../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns.
+`AppStateStore` keeps [§1](../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns: it reports that the write was attempted, never that it committed.
+
+A failed write, one that cannot open `wolf.sqlite` included, clears the store's unchanged-tree baseline while its tree is still the latest, so the next `submit` writes even an identical tree, the one at quit included. Otherwise the failed write would be taken for saved state and every identical submit skipped. When a newer tree is pending, that tree is the baseline already, and the next pass writes it.
+
+`submit` replaces each number that is not finite as [§4](../specs/application-state.md#4-saving) says, before it compares the tree with the baseline. `serde_json` writes such a number as `null`, which no `f64` parses, and `NaN` never equals itself, so an unsanitized tree would never match the baseline and every submit would write. A broken layout takes equal weights rather than a zero, because a zero weight collapses its pane and all-zero weights fail GNOME's `PaneTree::from_layout`.
+
+`window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session.
 
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
 
 ## One connection for the recency stores
 
-`WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules, so none goes on writing to an unlinked file. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
+`WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
 
 ## The heal guard
 
-A heal deletes `wolf.sqlite` and its sidecars only while the path names the device and inode of the file the failing connection opened. Otherwise it removes nothing and opens the file the path names, and so does a failed open that carries no connection, since nothing records which file failed. A connection keeps reading an unlinked file until it meets the fault, so another handle's or process's heal may already have replaced the file, and the replacement holds every front-end's state ([§1](../specs/application-state.md#1-storage)).
+A heal deletes `wolf.sqlite` and its sidecars only while the path names the device and inode of the file the failing connection opened. Otherwise it removes nothing and opens the file the path names, and so does a failed open that carries no connection, since nothing records which file failed. Another handle's or process's heal may have replaced the file between the failing connection's check below and its fault, and the replacement holds every front-end's state ([§1](../specs/application-state.md#1-storage)).
 
 - The id is read before SQLite opens the file, or just after the open when the open creates it. A swap between the read and the open then only skips a removal, where an id read after the open could name a replacement and delete it.
 - The failing connection is dropped after the comparison, never before. Its descriptor keeps the inode allocated, so the replacement cannot reuse the number, which a filesystem such as ext4 may do once the inode is freed.
 - Size is not compared. A healthy file grows after the connection opens it, so a recorded size would make a single process's `with_conn` heal skip the removal it needs.
 - Dropping a stale connection beside a live replacement is safe. SQLite's close checks `SQLITE_FCNTL_HAS_MOVED` and then neither checkpoints nor deletes the path's sidecars (`databaseIsUnmoved` in the bundled 3.45.0).
 
-Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode, and a connection whose cached pages never meet the fault keeps writing to the unlinked file.
+Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store and every tab's core each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
+
+Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode. The check and the use are separate calls too, so a heal between them loses that use's write, and the next use reopens.
 
 ## Opening files from outside Wolf
 

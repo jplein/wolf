@@ -53,7 +53,7 @@ These hold for every file below, and an entry repeats none of them.
 - A settle, wedge or bound constant is widened, never tightened, when its case flakes: tightening it makes a false pass likelier, or brings back the race the case pins.
 - Temp paths are canonicalized, or compared through `pwd -P`, because macOS `/tmp` and `/var` are symlinks.
 - The startup buffer is a named `<cwd>/Untitled.md`. Reaching `[No Name]` needs a raw typed `:enew`, since `InputEvent::NewBuffer` names its buffer, and history depths and buffer counts are asserted relative to the startup buffer.
-- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit or a global `tracing` subscriber, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
+- A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_START_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit or a global `tracing` subscriber, holds its file's lock or owns its binary, because libtest runs a binary's tests on parallel threads.
 - Cases assert membership, counts and round trips such as `grid_for_win`, never literal window or grid handles or map order.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
@@ -93,7 +93,7 @@ Headless; real temp files for the existence checks.
 
 Headless; real SQLite files in tempdirs.
 
-**Covers** — `AppStateStore` against [§1](../../../specs/application-state.md#1-storage) and [§4](../../../specs/application-state.md#4-saving): the round trip, an unchanged tree writing nothing, a burst writing once, `flush`, `PROJECT_STATE_LIMIT` eviction, the chosen tab and frame, each newer table left alone while the other is used, and a write's single transaction. The older-version migration is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
+**Covers** — `AppStateStore` against [§1](../../../specs/application-state.md#1-storage), [§4](../../../specs/application-state.md#4-saving) and [§5](../../../specs/application-state.md#5-restoring-at-launch): the round trip, an unchanged tree writing nothing, a burst writing once, `flush`, `PROJECT_STATE_LIMIT` eviction, the chosen tab and frame, each newer table left alone while the other is used, and a write's single transaction. Also a failed write retried by the next identical submit, numbers that are not finite saved finite, read back and not rewritten on resubmit, and a window that does not parse skipped while the others are read. The older-version migration is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
 
 #### `appearance.rs`
 
@@ -194,8 +194,8 @@ Headless; real SQLite files in tempdirs.
 
 **Covers**
 
-- The cache half of [the storage rules](../../../specs/application-state.md#1-storage): a `schema` row per table, a cache table at another version recreated while the others keep their rows, a file that is not a database replaced, a second heal keeping the file the first one made, the legacy files removed with nothing imported, and concurrent opens of every store losing no row.
-- The busy-database rule is in [`mru.rs`](#mrurs), and each store's table with no `schema` row is in its own file.
+- The cache half of [the storage rules](../../../specs/application-state.md#1-storage): a `schema` row per table, a cache table at another version recreated while the others keep their rows, a file that is not a database replaced, a store left on a deleted `wolf.sqlite` writing to the file the path names, the legacy files removed with nothing imported, and concurrent opens of every store losing no row.
+- The busy-database rule is in [`mru.rs`](#mrurs), and each store's table with no `schema` row is in its own file. The heal guard is the in-source `db.rs` tests', in `//crates/wolf-core:wolf_core_lib_test`.
 
 **Gotchas** — The not-a-database fixture writes a garbage `-shm` and no `-wal`. A garbage `-wal` makes SQLite delete both sidecars itself when the failing connection closes, which hides whether the heal deleted them; the `-shm` is checked by inode against a hard-linked witness.
 
@@ -652,6 +652,12 @@ Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 **Covers** — `WolfCore::split_pane` both ways from an editor, a terminal and a preview pane, each yielding a `Split` intent and a new window on the same buffer, a second live session or a preview of the same source; from the drawer, nothing. `open_split_left` answering a new current window showing the file as the first child of the root, and on a missing path creating no file.
 
 **Gotchas** — The `Split` intent is sent from inside the split, ahead of the new window's notifications, so a case reads the new window only after a blocking request and `SPLIT_SETTLE`.
+
+#### `start_failure.rs`
+
+Real Neovim, in a binary of its own because it sets the process-global `WOLF_STATE_DIR` and `WOLF_START_TIMEOUT_MS`.
+
+**Covers** — a start whose `init_user.lua` never returns failing with `NvimError::StartTimeout` within a bound, its Neovim killed and reaped, and a restart whose last setup step fails leaving no Neovim behind and the next restart `Alive` and answering.
 
 #### `state_unit.rs`
 

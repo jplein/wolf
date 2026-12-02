@@ -364,7 +364,7 @@ The durable dictionary is the global `'spellfile'` at `WOLF_SPELL_DIR/en.utf-8.a
 
 With no `curl` on `PATH` for the download, the handler toasts a warning instead of prompting, and the wolf-gnome package adds none of its own ([mechanism](../../notes/captive-nvim-options.md#spell-file-downloads)). After a download it puts back the `'spell'` the plugin's reload toggles off. The file lands in `WOLF_SPELL_DIR` through a `stdpath("data")/site/spell` link, since that data dir is private, and `stdpath("data")/site` on `'runtimepath'` is where Neovim finds it.
 
-**`init_user.lua` loads last, and its errors warn instead of failing startup**, so user settings override every Wolf default and a broken user file costs a `:messages` warning rather than the editor. Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
+**`init_user.lua` loads last, and its errors warn instead of failing startup**, so user settings override every Wolf default and a broken user file costs a `:messages` warning rather than the editor. A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core-decisions.md#liveness-and-restart)). Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
 
 **A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
 

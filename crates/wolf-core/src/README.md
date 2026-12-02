@@ -50,9 +50,9 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 
 **Public API**
 
-- `NvimConfig::from_env` resolves the binary and creates the private state root. Its `Arc<TempDir>` keeps those directories while any clone of the config lives.
+- `NvimConfig::from_env` resolves the binary, `start_timeout` from `WOLF_START_TIMEOUT_MS`, and creates the private state root. Its `Arc<TempDir>` keeps those directories while any clone of the config lives.
 - `NvimProcess::handle` yields a cloned RPC handle usable without borrowing the process; the browser-preview server re-renders through one.
-- The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. A respawn re-runs the chain, and a fresh nvim emits nothing until then.
+- The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. `launch` spawns, then runs the attach and that chain within `start_timeout`, for start and restart alike, and on a failed step or `NvimError::StartTimeout` kills and reaps the process before returning the error ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 - `NvimError::Timeout` and `NvimError::WaitingOnUser` come only from `api`'s blocking queries, the second when the `waits_on_user` probe, or the input pump's ahead of a query's turn, finds Neovim waiting on the user.
 
 **Decisions**
@@ -174,8 +174,8 @@ Purpose: `AppStateStore`, over the `window_state` and `project_state` state tabl
 **Public API**
 
 - `open(dir)` — infallible. Clones share the writer.
-- `window_state()` for launch, and `project_state(directory)` for Open Folder, which marks the row most recently used. Each reads `None` for no row, a row that does not parse (left as it is), or a table from a newer build.
-- `submit(state, recency)` — the whole window state plus each window's tab recency, which feeds `project_tab` and is never stored. Only a changed tree wakes the writer; a changed recency alone waits for the next write.
+- `window_state()` for launch, and `project_state(directory)` for Open Folder, which marks the row most recently used. Each reads `None` for no row, a row that does not parse (left as it is), or a table from a newer build; `window_state()` skips a window that does not parse and reads the rest.
+- `submit(state, recency)` — the whole window state plus each window's tab recency, which feeds `project_tab` and is never stored. Only a changed tree wakes the writer, or after a failed write any tree ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)); a changed recency alone waits for the next write. Numbers that are not finite are cleaned first, as [§4](../../../specs/application-state.md#4-saving) says.
 - `flush(timeout)` — `false` when `timeout` passed first. `PROJECT_STATE_LIMIT` is the spec's limit.
 
 **Decisions**
@@ -356,7 +356,7 @@ Purpose: the crate-private open, versioning and recovery of `wolf.sqlite`, by [�
 **Public API** (crate-private)
 
 - `Table::open(dir, spec)`, and `open_all(dir, specs)` for several tables on one connection — infallible and eager, so the file exists once it returns. `Table::disabled(spec)` never connects.
-- `with_conn(f)` — `None` for a disabled handle and on any failure; a missing connection is reopened lazily.
+- `with_conn(f)` — `None` for a disabled handle and on any failure; a missing connection is reopened lazily, and so is one whose path names another file than it opened, removing nothing ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
 - `is_newer(spec)` — lock-free, so a `with_conn` closure may call it.
 
 **Decisions**
