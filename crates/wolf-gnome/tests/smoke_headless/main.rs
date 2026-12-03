@@ -4640,7 +4640,7 @@ fn pointer_err_path(cwd: &Path) -> PathBuf {
 ///
 /// The per-smoke environment arrives as a SLICE rather than as positional
 /// parameters. That is a deliberate lint-shape decision, following the `GridTarget`
-/// precedent in `pane_view_pointer.rs`: eight more positional parameters would trip
+/// precedent in `pane_view/pointer.rs`: eight more positional parameters would trip
 /// `clippy::too_many_arguments`, which is gating here (`cargo clippy --workspace
 /// --all-targets -- -D warnings`), and the only honest fix would be an `#[allow]`.
 fn run_pointer_scenario(
@@ -4968,12 +4968,12 @@ fn assert_probe_cell_and_pane_origin_at(
          column {col}, but both must be >= {MIN_PROBE_CELL}. `(1, 1)` is exactly where the cursor \
          already was, so a `(1, 1)` readback means THE PRESS NEVER REACHED NEOVIM and every delta \
          below would be measuring a no-op. Check, in order: (1) \
-         `pane_view_pointer.rs::on_pane_press` \
+         `pane_view/pointer.rs::on_pane_press` \
          still calls `self.send_pane_mouse(target, MouseAction::Press, button, x, y, g)`; (2) the \
          `gtk::GestureDrag` built in `pane_view.rs::make_pane_area` still has \
          `set_button(gdk::BUTTON_PRIMARY)` and the injected button is still \
          {POINTER_BUTTON_LEFT}; (3) \
-         `pane_view_pointer.rs::grid_and_dims` resolved a grid at all (an \
+         `pane_view/pointer.rs::grid_and_dims` resolved a grid at all (an \
          unbound pane sends nothing); (4) the helper really delivered — its stderr is echoed by \
          the scenario, and every command is acked only after a `wl_display_roundtrip`. Raw \
          readback was {raw:?}. PNG kept at {}.",

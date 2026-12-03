@@ -2,7 +2,7 @@
 
 Last verified at commit `b6f5c579e326d998e72ce0eb893afcab8b6c8bab`.
 
-The task re-took the reading behind `load_preview_document`'s base-URI decision in `crates/wolf-gnome/src/pane_view_preview.rs` on the Linux worker. No document of the eleven fired `web-process-terminated`, and the `SIGKILL` falsifier read `reason=Crashed`. So the finding was kept, worded to cite the method instead of a version. Its commits are `d6818e2` (the coder) and `b6f5c57` (the technical writer), so `git diff 9d2ee80` is this task's change.
+The task re-took the reading behind `load_preview_document`'s base-URI decision in `crates/wolf-gnome/src/pane_view/preview.rs` on the Linux worker. No document of the eleven fired `web-process-terminated`, and the `SIGKILL` falsifier read `reason=Crashed`. So the finding was kept, worded to cite the method instead of a version. Its commits are `d6818e2` (the coder) and `b6f5c57` (the technical writer), so `git diff 9d2ee80` is this task's change.
 
 Plan 1 was the only plan. There was no rejection, discrepancy or resumed turn, every gate passed on its first run on both workers, and review 1 approved with no notes to fix. The four invocations cost about $6.88: `architect-1` $3.35 (45 turns, 13 minutes), `coder-1` $1.21 (33 turns, 14 minutes), `technical-writer-1` $0.74 (18 turns) and `reviewer-1` $1.58 (25 turns).
 

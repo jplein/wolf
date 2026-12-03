@@ -2,7 +2,7 @@
 //!
 //! The crate's pure-seam rule (`notes/wolf-gnome-decisions.md#the-pure-seams`)
 //! splits the panes feature into a PURE layout core (this module) and a GTK glue
-//! layer (`pane_view.rs` and its `pane_view_*.rs` child modules). This module owns the
+//! layer (`pane_view.rs` and its `pane_view/*.rs` child modules). This module owns the
 //! pane-layout TREE and every geometry
 //! decision that can be reasoned about without a display server, a widget, or a
 //! live Neovim. The weight and divider decisions it carries — the suffix
@@ -39,7 +39,7 @@
 //!
 //! Keeping this GTK-free is exactly what lets it be unit-tested headlessly, the
 //! same way `geometry.rs`, `cursor.rs`, and `tree.rs` keep their decisions pure.
-//! `pane_view_divider.rs` (the GTK glue) is the only place that turns a [`PaneTree`] into
+//! `pane_view/divider.rs` (the GTK glue) is the only place that turns a [`PaneTree`] into
 //! nested `gtk::Paned` widgets over the panes' `DrawingArea`s.
 
 use wolf_core::FocusDir;
@@ -496,7 +496,7 @@ fn frame_from_layout(layout: &PaneLayout) -> Option<Frame> {
 }
 
 /// A read-only mirror of the [`PaneTree`] structure, produced by
-/// [`PaneTree::layout`]. The widget layer (`pane_view_divider.rs`) walks this to build a
+/// [`PaneTree::layout`]. The widget layer (`pane_view/divider.rs`) walks this to build a
 /// right-leaning chain of binary `gtk::Paned`s, reusing each leaf's `DrawingArea`
 /// by [`PaneId`].
 #[derive(Debug, Clone, PartialEq)]

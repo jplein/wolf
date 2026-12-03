@@ -22,7 +22,7 @@ A click the app itself makes through `evaluate_javascript` reports a gesture, so
 
 **The bound is as load-bearing as the hazard.** This crate sets only `enable-javascript-markup` on `webkit6::Settings`, so `allow-file-access-from-file-urls` and `allow-universal-access-from-file-urls` keep their `FALSE` defaults: script-initiated cross-origin access is gated, the declarative loads above are not. Such a document can show local images but cannot read local files back out.
 
-Dropping the base URI to narrow that origin would take every relative link with it. `load_preview_document`'s doc comment in [`src/pane_view_preview.rs`](../../crates/wolf-gnome/src/pane_view_preview.rs) carries the termination hazard `load_html`'s API documentation warns of, the method that measures it, and that method's reading, which is of an unsandboxed web process.
+Dropping the base URI to narrow that origin would take every relative link with it. `load_preview_document`'s doc comment in [`src/pane_view/preview.rs`](../../crates/wolf-gnome/src/pane_view/preview.rs) carries the termination hazard `load_html`'s API documentation warns of, the method that measures it, and that method's reading, which is of an unsandboxed web process.
 
 **A source switch needs a full load, and the head-offset guard cannot see one.** The rendered `<head>` is byte-identical across files by design, which is exactly why the in-place body swap's own guard is blind to a link follow. `preview_ui::document_update` is a separate conjunct ahead of it, keyed on the source bufnr; without it a linked file's body lands in a document whose base URI still names the previous file's directory.
 

@@ -4097,7 +4097,7 @@ fn preview_click_keeps_window_chords_under_cage() {
              the legs below would run over the source. After the click, it means the click \
              changed Neovim's window, so the chords below would not be measured over a \
              clicked preview: a click on the already active preview moved Neovim's focus, and \
-             the web view's click gesture in `pane_view_preview.rs`'s `sync_preview_view` must \
+             the web view's click gesture in `pane_view/preview.rs`'s `sync_preview_view` must \
              focus its own pane."
         );
     }

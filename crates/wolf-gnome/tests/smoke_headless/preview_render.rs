@@ -2918,7 +2918,7 @@ exit 0
 /// The three transient overlays are children of the WINDOW-level `gtk::Overlay`
 /// (`picker.rs`, `palette.rs`, `buffer_picker.rs`), while a
 /// preview pane's `webkit6::WebView` is added to that PANE's own overlay
-/// (`pane_view_preview.rs`). The claim that the first therefore paints above the second was an
+/// (`pane_view/preview.rs`). The claim that the first therefore paints above the second was an
 /// argument from construction with no test behind it, and
 /// `notes/wolf-gnome/window-structure.md` named a residual risk beside it — a WebKit rendering
 /// through a Wayland subsurface, which would sit outside GTK's ordering entirely. This smoke is

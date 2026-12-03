@@ -10,7 +10,7 @@
 //!    [`wolf_core::ScrollDirection::Down`], because a GDK `dy > 0` is
 //!    `GDK_SCROLL_DOWN`. Read that function's doc comment before "fixing" it.
 //! 2. [`PaneScroll`] keeps the reset-the-carry-when-the-target-grid-changes rule
-//!    in this module, so it is reachable headlessly; in `pane_view_pointer.rs` it would
+//!    in this module, so it is reachable headlessly; in `pane_view/pointer.rs` it would
 //!    need a live display.
 //!
 //! What this module deliberately does NOT do: it never reads a snapshot and never
@@ -209,7 +209,7 @@ impl ScrollAccumulator {
 ///
 /// This is the whole of `pane_view`'s scroll bookkeeping, expressed as a pure
 /// value. The rule it exists for — **a change of target grid discards the carried
-/// sub-line remainder** — lives here rather than in `pane_view_pointer.rs`, which needs a
+/// sub-line remainder** — lives here rather than in `pane_view/pointer.rs`, which needs a
 /// live display. Four cage smokes drive real `wl_pointer` events through the
 /// controllers (`crates/wolf-gnome/tests/smoke_headless/README.md#pointer-injection`),
 /// but discriminating a per-grid carry end to

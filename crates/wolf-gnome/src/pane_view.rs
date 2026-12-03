@@ -8,8 +8,8 @@
 //! avoid reference cycles, and short snapshot/borrow scopes (never held across a
 //! `WolfCore` call).
 //!
-//! The `pane_view_*.rs` files beside this one are its child modules, one concern each, declared
-//! through `#[path]` so that they read `PaneInner`'s private fields.
+//! The `pane_view/*.rs` files are its child modules, one concern each, so that they read
+//! `PaneInner`'s private fields.
 //!
 //! ## Per-pane render
 //!
@@ -143,17 +143,11 @@ use crate::terminal::input as terminal_input;
 use crate::terminal::SMOKE_TERMINAL_ENV;
 use crate::{cursor, grid_size_for, paint, CellMetrics};
 
-#[path = "pane_view_cmdline.rs"]
 mod cmdline;
-#[path = "pane_view_divider.rs"]
 mod divider;
-#[path = "pane_view_initial.rs"]
 mod initial;
-#[path = "pane_view_pointer.rs"]
 mod pointer;
-#[path = "pane_view_preview.rs"]
 mod preview;
-#[path = "pane_view_statusbar_font.rs"]
 mod statusbar_font;
 
 use cmdline::strip_height;

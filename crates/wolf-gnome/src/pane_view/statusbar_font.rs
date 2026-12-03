@@ -97,7 +97,7 @@ mod tests {
     }
 
     /// How many named rows the family table carries — the ARRAY'S length, for exactly
-    /// the reason `NAMED_PAYLOAD_ROWS` in `pane_view_preview.rs` is: dropping a row is a
+    /// the reason `NAMED_PAYLOAD_ROWS` in `pane_view/preview.rs` is: dropping a row is a
     /// compile error rather than a check that could itself be edited away. Row 5 is the
     /// row that most needs that protection, being the only one the trim-and-empty guard
     /// answers to.
@@ -191,7 +191,7 @@ mod tests {
     }
 
     /// How many named rows the strip-font table carries — the ARRAY'S length, for the
-    /// reason `NAMED_PAYLOAD_ROWS` in `pane_view_preview.rs` is.
+    /// reason `NAMED_PAYLOAD_ROWS` in `pane_view/preview.rs` is.
     const NAMED_STRIP_ROWS: usize = 4;
 
     /// The three properties [`strip_font`] applies, in the four combinations that tell

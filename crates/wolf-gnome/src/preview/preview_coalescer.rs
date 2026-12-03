@@ -215,7 +215,7 @@ mod tests {
     use super::*;
 
     // The timer is driven by hand and every `Instant` is one `now()` plus a `Duration`; nothing sleeps.
-    // See notes/crates/wolf-gnome/src/preview_coalescer.rs.md#test-clock-and-constants.
+    // See notes/crates/wolf-gnome/src/preview/preview_coalescer.rs.md#test-clock-and-constants.
 
     /// The `Arm` payload, or a panic naming the request that rendered instead.
     fn armed(decision: RenderDecision, what: &str) -> (u64, Duration) {

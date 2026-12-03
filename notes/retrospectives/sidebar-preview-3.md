@@ -2,7 +2,7 @@
 
 Last verified at commit `9d1ce78cd9b09565cdbfc37dc86291591182a8e9`.
 
-The task moved the preview's column cap from the web view's frame into the page, on both front-ends. The view now spans its pane below the statusbar strip, and an inline style on `<html>` caps and centres the content. The new seams are `PreviewWidthSeam.swift` and `crates/wolf-gnome/src/preview_width.rs`. The change is `e88be5f`, `3c8c0ed` and `9d1ce78`.
+The task moved the preview's column cap from the web view's frame into the page, on both front-ends. The view now spans its pane below the statusbar strip, and an inline style on `<html>` caps and centres the content. The new seams are `PreviewWidthSeam.swift` and `crates/wolf-gnome/src/preview/preview_width.rs`. The change is `e88be5f`, `3c8c0ed` and `9d1ce78`.
 
 It took thirteen invocations at $43.38. Two round trips added $8.49: `coder-1`'s rejection over two test defects, and review 1's rejection over unfalsified tests and two false comments. Every gate run exited 0 on both workers.
 

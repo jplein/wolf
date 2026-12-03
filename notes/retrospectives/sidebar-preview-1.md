@@ -2,7 +2,7 @@
 
 Last verified at commit `8ce1e72484c8960ef4eb4a86df1682d4f284aeec`.
 
-The task fixed `crates/wolf-gnome/src/tree_view.rs`. A launch reveal of a current file below the fold left the rows above it blank, so the reveal scrolls from a frame tick after layout, and a root-store rebuild reveals the current file again. The task added the cage smoke `tree_reveal.rs` with its fixture guard and `ASSERTED_OCR_TERMS` rows, and the note `notes/wolf-gnome/the-sidebar-reveal.md`. It took ten invocations at $22.03 in all, with one review round trip.
+The task fixed `crates/wolf-gnome/src/sidebar/tree_view.rs`. A launch reveal of a current file below the fold left the rows above it blank, so the reveal scrolls from a frame tick after layout, and a root-store rebuild reveals the current file again. The task added the cage smoke `tree_reveal.rs` with its fixture guard and `ASSERTED_OCR_TERMS` rows, and the note `notes/wolf-gnome/the-sidebar-reveal.md`. It took ten invocations at $22.03 in all, with one review round trip.
 
 ## What went well
 

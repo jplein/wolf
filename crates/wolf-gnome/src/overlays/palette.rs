@@ -1288,7 +1288,7 @@ mod tests {
                 want: WantAction::Dispatch(Command::Copy),
             },
             // No hardcoded Deferred row: it would go red the day its feature ships.
-            // See notes/crates/wolf-gnome/src/palette.rs.md#no-hardcoded-deferred-row
+            // See notes/crates/wolf-gnome/src/overlays/palette.rs.md#no-hardcoded-deferred-row
             PaletteCase {
                 desc: "Static + HideApplication: NoGnomeEquivalent, so unsupported",
                 kind: PaletteRowKind::Static,

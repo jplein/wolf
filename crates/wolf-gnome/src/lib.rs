@@ -114,6 +114,7 @@ pub mod about;
 pub mod actions;
 pub mod app;
 pub mod appearance;
+#[path = "overlays/buffer_picker.rs"]
 pub mod buffer_picker;
 pub mod cell_metrics_math;
 pub mod clipboard_ui;
@@ -139,16 +140,23 @@ pub mod nav_ui;
 pub mod open_folder;
 pub mod open_request;
 pub mod other_pane_seam;
+#[path = "overlays/overlay_style.rs"]
 mod overlay_style;
+#[path = "overlays/palette.rs"]
 pub mod palette;
 pub mod pane_layout;
 pub mod pane_view;
 pub mod pane_zoom;
 pub mod persistence;
+#[path = "overlays/picker.rs"]
 pub mod picker;
+#[path = "preview/preview_coalescer.rs"]
 pub mod preview_coalescer;
+#[path = "preview/preview_link.rs"]
 pub mod preview_link;
+#[path = "preview/preview_ui.rs"]
 pub mod preview_ui;
+#[path = "preview/preview_width.rs"]
 pub mod preview_width;
 pub mod ready_seam;
 pub mod refresh_coalescer;
@@ -156,9 +164,12 @@ pub mod refusal;
 pub mod render;
 pub mod save_ui;
 pub mod scrollbar;
+#[path = "sidebar/search_panel.rs"]
 pub mod search_panel;
 pub mod shell;
+#[path = "sidebar/sidebar.rs"]
 pub mod sidebar;
+#[path = "sidebar/sidebar_toggles.rs"]
 pub mod sidebar_toggles;
 pub mod stacking;
 pub mod state_seam;
@@ -169,8 +180,11 @@ pub mod tabs_ui;
 pub mod terminal;
 pub mod title;
 pub mod titlebar_background;
+#[path = "sidebar/tree.rs"]
 pub mod tree;
+#[path = "sidebar/tree_gate.rs"]
 pub mod tree_gate;
+#[path = "sidebar/tree_view.rs"]
 pub mod tree_view;
 pub mod window;
 pub mod workspace;

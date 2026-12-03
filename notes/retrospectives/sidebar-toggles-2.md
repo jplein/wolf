@@ -2,7 +2,7 @@
 
 Last verified at commit `e5e9cb66f63e12674c22273edc117f4435956e25`.
 
-The task replaced wolf-gnome's sidebar toggle button with an `adw::ToggleGroup` of Files and Search after Back/Forward, removed the sidebar's `gtk::StackSwitcher`, and derived the group's state in the new `crates/wolf-gnome/src/sidebar_toggles.rs`. Its commits are `86394c6` (code and tests) and `e5e9cb6` (documentation). It ran once through the flow with no rework: no rejection, no failed gate, no discrepancy, and review 1 approved with minor notes.
+The task replaced wolf-gnome's sidebar toggle button with an `adw::ToggleGroup` of Files and Search after Back/Forward, removed the sidebar's `gtk::StackSwitcher`, and derived the group's state in the new `crates/wolf-gnome/src/sidebar/sidebar_toggles.rs`. Its commits are `86394c6` (code and tests) and `e5e9cb6` (documentation). It ran once through the flow with no rework: no rejection, no failed gate, no discrepancy, and review 1 approved with minor notes.
 
 The five invocations cost $23.01 over about 67 minutes. `architect-1` was the largest ($7.59, 80 turns, 23 minutes), then `test-writer-1` ($6.05, 76 turns), `reviewer-1` ($3.21), `coder-1` ($3.11) and `technical-writer-1` ($3.05).
 
@@ -26,7 +26,7 @@ No finding below cost a round trip. Each cost minutes inside one invocation, or 
 - **The architect has no Linux worker.** Only the test writer's and the coder's system prompts offered `regina on linux`, and `coder-1` used it to read the libadwaita crate's source (command 1). [open-items-13](open-items-13.md) recommendation 4 covers Rust crates under Bazel's `external/`, which does not hold a C library that only the Linux build links.
 - **The wolf-gnome READMEs grew again.** `crates/wolf-gnome/tests/README.md` went from 104,832 to 106,722 bytes and `crates/wolf-gnome/src/README.md` from 89,517 to 91,255, and the Linux documentation gate warned on both. `test-writer-1` printed the whole tests README in one `cat`. This came up in [regina-land-linux-titlebar](regina-land-linux-titlebar.md) and [ghostty-4](ghostty-4.md).
 - **One smoke module cost 120 lines in `fixture_guards.rs`.** Three rows went into the shared registries, and because `TG_TREE_FILE`'s name carries its own OCR term, a hand-written exemption block repeats for it what the project-search smokes' block already does. Each later smoke that reads a tree row by file name will write a third.
-- **Comments that count landed again.** "The one site that sets the group" on `SidebarInner::relay` and "the only writer of the page" in `crates/wolf-gnome/src/sidebar.rs` state counts (review 1 §8.4). This is [ghostty-5](ghostty-5.md) recommendation 6 and [sidebar-toggles-1](sidebar-toggles-1.md) recommendation 4, come up again.
+- **Comments that count landed again.** "The one site that sets the group" on `SidebarInner::relay` and "the only writer of the page" in `crates/wolf-gnome/src/sidebar/sidebar.rs` state counts (review 1 §8.4). This is [ghostty-5](ghostty-5.md) recommendation 6 and [sidebar-toggles-1](sidebar-toggles-1.md) recommendation 4, come up again.
 - **Two documents kept a claim this task made false.** `notes/wolf-gnome/window-structure.md` still says every pointer smoke derives its targets from the pane origin, though its SHA was bumped after a whole-file check. The sidebar toggle smoke's doc in `smoke_headless/sidebar.rs` keeps a "covers that nothing else does" heading over a paragraph naming S2 (review 1 §8.2 and §8.3).
 
 ## Recommendations

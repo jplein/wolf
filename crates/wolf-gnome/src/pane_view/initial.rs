@@ -68,7 +68,7 @@ mod tests {
     }
 
     /// How many named rows the initial-window table carries — the ARRAY'S length, for the
-    /// reason `NAMED_PAYLOAD_ROWS` in `pane_view_preview.rs` is.
+    /// reason `NAMED_PAYLOAD_ROWS` in `pane_view/preview.rs` is.
     const NAMED_INITIAL_WINDOW_ROWS: usize = 3;
 
     /// The active window binds, and nothing else does while it has no grid.

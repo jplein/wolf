@@ -2,7 +2,7 @@
 
 Last verified at commit `da50382f66d95bcaed08c6c8e5881fe5b0a62f7f`.
 
-The task added `Aa` and `.*` toggles under the query field of `crates/wolf-gnome/src/search_panel.rs`, made Enter re-run when they change, and showed rg's error exit in the status line. Its commits are `97db711` (code and tests) and `da50382` (documentation). Eight invocations cost $22.30 over about 74 minutes. `test-writer-1` ($6.09, 59 turns) and `architect-1` ($5.80, 61 turns, 17 minutes) were the largest, then `reviewer-1` ($3.43) and `coder-1` ($2.46).
+The task added `Aa` and `.*` toggles under the query field of `crates/wolf-gnome/src/sidebar/search_panel.rs`, made Enter re-run when they change, and showed rg's error exit in the status line. Its commits are `97db711` (code and tests) and `da50382` (documentation). Eight invocations cost $22.30 over about 74 minutes. `test-writer-1` ($6.09, 59 turns) and `architect-1` ($5.80, 61 turns, 17 minutes) were the largest, then `reviewer-1` ($3.43) and `coder-1` ($2.46).
 
 There was one round trip: `coder-1` disputed one OCR assertion, which plan 2 settled. Both gates passed on their first run on both workers, and review 1 approved with minor notes.
 
@@ -30,4 +30,4 @@ There was one round trip: `coder-1` disputed one OCR assertion, which plan 2 set
 1. **Write the OCR term rules into § Smoke conventions.** In `crates/wolf-gnome/tests/README.md`, say that a term from a label no smoke has read is measured first with `tesseract --psm 11` on a render of the real string. When a drawn word misreads, assert another word or fragment that reads, as `CONFIRM_OCR_OPTIONS` and `ST_OCR_RG_EXITED` do, and never add a reader or restyle the label. Add [round-3-11](round-3-11.md) recommendation 4's accent-selection fact, still missing. Plan 1 would then have planned `exited`, saving `architect-2` and `test-writer-2`.
 2. **Rewrite the status-line gap bullet in `crates/wolf-gnome/tests/README.md`.** Say what still reaches no assertion, the `WOLF_RG_BIN unset` arm, the windowing of a row to `char_budget`, a row's Pango ellipsis and the re-windowing after a divider drag, and drop the claim that no smoke reads the status line.
 3. **Split the two wolf-gnome READMEs.** This is [sidebar-toggles-2](sidebar-toggles-2.md) recommendation 4, come up again. The `search_panel.rs` entry has no room left for its next change, and `architect-1`, `test-writer-1` and `technical-writer-1` each read in the 107 KB tests README.
-4. **Rewrap the two long doc lines** in `crates/wolf-gnome/src/search_panel.rs` and `crates/wolf-gnome/tests/smoke_headless/sidebar.rs` that review 1 §8 names.
+4. **Rewrap the two long doc lines** in `crates/wolf-gnome/src/sidebar/search_panel.rs` and `crates/wolf-gnome/tests/smoke_headless/sidebar.rs` that review 1 §8 names.

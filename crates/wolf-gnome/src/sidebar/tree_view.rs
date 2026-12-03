@@ -612,7 +612,7 @@ impl TreeInner {
         let _ = self.search.borrow_mut().take();
 
         // `entries`, the memo and `entries_version` are one triple, cleared together before any GTK call.
-        // See notes/crates/wolf-gnome/src/tree_view.rs.md#the-reroot-triple.
+        // See notes/crates/wolf-gnome/src/sidebar/tree_view.rs.md#the-reroot-triple.
         self.entries.borrow_mut().clear();
         *self.memo.borrow_mut() = TreeIndexCache::new();
         self.entries_version.set(0);
@@ -870,7 +870,7 @@ fn build_factory(
             return;
         };
         // Remove only our own registration: GTK may bind a recycled row before unbinding the surplus one.
-        // See notes/crates/wolf-gnome/src/tree_view.rs.md#unbinding-the-current-file-label.
+        // See notes/crates/wolf-gnome/src/sidebar/tree_view.rs.md#unbinding-the-current-file-label.
         let is_ours = unbind_labels.borrow().get(&rel_path) == Some(&label);
         if is_ours {
             unbind_labels.borrow_mut().remove(&rel_path);

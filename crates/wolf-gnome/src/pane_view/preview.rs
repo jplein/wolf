@@ -231,7 +231,7 @@ impl PaneInner {
             self.load_preview_document(id, &html, &source_path, update);
             frame_metrics::end(Bucket::PrevLoad, load_start);
             // Recorded whatever the HTML, empty included; sound only because every due pane has a view.
-            // See notes/crates/wolf-gnome/src/pane_view_preview.rs.md#every-due-pane-has-a-view
+            // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
             if let Some(p) = self.panes.borrow().get(&id) {
                 p.loaded.set(Some(load));
             }
