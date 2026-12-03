@@ -1,0 +1,45 @@
+# Retrospective: Save As's pin carries the restart generation
+
+Last verified at commit `8e6bf05d5f8125cd0ce96cbe6f7cf236f6a470cc`.
+
+The task carried out recommendation 5 of [review-2-15](review-2-15.md) and the spec gap that report names. Core gained `WolfCore::restart_generation` and `WolfCore::send_input_pinned`. The pump replaces a `SaveBufferAs` stamped before the last restart with an `EchoError` of `SAVE_AS_AFTER_RESTART`, and GNOME's `open_save_dialog` in `crates/wolf-gnome/src/shell.rs` pins the generation with its buffer. `specs/architecture.md` § "Input: events" names `SaveBufferAs { buf, path, force }` and its refusal, and macOS, which has no Save As, is unchanged.
+
+The restart case of C11 in `notes/recommendations-2026-11-27.md` ("Save As is not pinned to its buffer on GNOME") is closed by commits `88ef81e` and `8e6bf05`. As the task instructions said, C11's row keeps its `Done` cell and gains nothing, so this is the only place that records it.
+
+It ran five invocations for about $13.46: `architect-1` $7.80 (95 turns, about 18 minutes), `test-writer-1` $1.12, `coder-1` $1.84, `technical-writer-1` $1.00 and `reviewer-1` $1.70. There was no rejection, discrepancy, resume or failed gate. Both gates passed on their first run on both workers. Review 1 approved outright, so no notes pass ran and neither notes check ran.
+
+## What went well
+
+- **The pump already compared a generation stamp.** The refusal is one match arm on the `stale` test that already dropped typing in `Pump::run` (plan 1 §3), so the core change was 29 lines in `pump.rs` and 41 in `api.rs`. Test A copies its kill and respawn from `restart_from_dead` in `crates/wolf-core/tests/nvim_restart.rs`, with `common::self_sigkill`, so it drives a real Neovim through a real restart.
+- **`notes/feat-list.md` answered the macOS question in one search.** Its sentence "there is no save panel, no Save or Save As menu item" let plan 1 §1 settle the macOS half without reading the front-end. Review 1 §1 confirmed it with one `git grep`.
+- **The architect's scratch-copy checks again kept every quoted line true.** `coder-1` reports that "the plan's quoted shapes applied verbatim and were already rustfmt-clean", and its first gate run passed on both workers. [split-frames-2](split-frames-2.md) found the same.
+- **`regina on linux` let the coder falsify the GNOME pin without touching the workspace.** `coder-1` applied P6's edit with `sed` inside the Linux snapshot and ran the `smoke_headless` test there. A checksum showed the local `shell.rs` unchanged (its report). The test file `save_open.rs` was already wired by `wolf_nvim_test(name = "save_open")`, so no `BUILD.bazel` edit was needed (review 1 §3).
+
+## What did not go well
+
+- **The architect was more than half the cost again.** `architect-1` cost $7.80 against $5.66 for the other four together, as in [split-frames-1](split-frames-1.md) and [split-frames-2](split-frames-2.md); of its 92 `Bash` calls, 21 were searches and 18 were scratch checks; most of the rest read source (measured in its transcript). That the restart rule's spread, below, drove most of the searches is a guess.
+- **The rule for what a restart stops is restated across eight files.** Plan 1 §5 swept eleven phrases, such as "state input still applies" and "survives a restart". Its §3 edits three doc comments in `api.rs`, two in `input.rs`, a comment in `pump.rs`, two doc paragraphs in `shell.rs`, three passages in `save_ui.rs`, three entries in `crates/wolf-core/src/README.md`, `crates/wolf-gnome/README.md` and `notes/wolf-gnome/crash-and-stall-recovery.md` (measured: plan 1, `git diff`). This is [review-2-4](review-2-4.md) recommendation 3, come up again.
+- **Two `save_ui.rs` test failure messages restate the restart rationale.** Their subject is the gating table, but they explained why a save behind a crash overlay is dangerous, which this task made half false, so `coder-1` reworded both (plan 1 §3). A failure message that restates a reason elsewhere has to change whenever that reason does.
+- **The sweep still missed one sentence.** The comment in `restart_nvim` in `crates/wolf-core/src/api.rs`, "so the pump drops typing queued before this point", leaves out the refused `SaveBufferAs` (review 1 §2). It is still true, so it did not block, but the phrase sweep did not match it. This is [review-2-16](review-2-16.md) recommendation 1, come up again.
+- **`toast_text` is defined in ten test files.** `git grep 'fn toast_text' crates/wolf-core/tests` finds it in `messages.rs`, `save_open.rs` and eight others. Plan 1 §3 told the test writer to add one to `save_open.rs` "shaped like `messages.rs`'s, which is private there". `save_open.rs` already had one, which `test-writer-1` reused (its report), where a second definition would not have compiled.
+- **The documents near the ceilings grew again.** `crates/wolf-core/src/README.md`'s `api.rs` entry was at 249 of 250 words on the base, so plan 1 cut a clause to fit one. That file is at 49,573 bytes, 427 under the `big-file` warning, and `crates/wolf-core/tests/README.md` went to 60,495 (`technical-writer-1`'s report). This is [split-frames-2](split-frames-2.md) recommendation 4, come up again.
+- **The GNOME gap has nowhere to be recorded.** No smoke restarts Neovim under an open Save As dialog, so nothing tests that GNOME reads the generation when the dialog opens rather than in its callback (review 1 §3, `coder-1`'s report). `notes/crates/wolf-gnome/tests/what-is-still-unproven.md` would hold it, but it is at 49,746 bytes, and plan 1 measured that the entry takes it to 50,130. So this report is the only record of the gap.
+- **A small note's verification line is 382 commits stale.** `notes/wolf-gnome/crash-and-stall-recovery.md` is 9.5 KB, and ten commits have edited it since its `Last verified` commit `63cb77c`. `technical-writer-1` edited one sentence and left the line, since it could not recheck every behavioural claim; [ghostty-4](ghostty-4.md) found the same for `notes/wolf-gnome-decisions.md` and blamed its size. This file is small, so size is not the whole cause (a guess).
+
+Plan 1 asked for "four markers" where each of the two tests types one. `test-writer-1` read it as a slip at no cost, and nothing in the repository invited it.
+
+Review 1 lists three notes for the retrospective:
+
+- **The GNOME restart under an open dialog is untested**, and its note has no room, as above.
+- **C11's restart follow-up is done.** This report's opening records that.
+- **The narrow window stays open.** If the pump reads its batch target before a restart's swap, a save stamped with the old generation goes to the killed Neovim. It fails on transport and is lost, with only a log line (plan 1 §1, review 1 §2). No run measured it.
+
+## Recommendations
+
+1. **Give the restart rule one owner.** This is [review-2-4](review-2-4.md) recommendation 3, come up again. Let the `pump.rs` entry in `crates/wolf-core/src/README.md` own what a restart's swap stops. The doc comments of `input_tx`, `send_input` and `restart_nvim` in `api.rs`, `is_typing` in `input.rs`, the `shell.rs` and `save_ui.rs` module docs and `notes/wolf-gnome/crash-and-stall-recovery.md` would then link it, and the next change to the rule would edit one place rather than eight files.
+2. **Cut the rationale out of `save_ui.rs`'s failure messages.** In the two `#[cfg(test)]` messages that explain a write `applied by a RESTARTED instance`, keep what the table asserts and link the module doc for why. Plan 1 had to reword both because the reason changed.
+3. **Move `toast_text` into `crates/wolf-core/tests/common/mod.rs`.** Move the eight copies that take a `&WolfCore` and return a `String`, and rename the two in `swap_recovery.rs` and `prompt_input.rs`, whose signatures differ. `tools/lint/shared_helpers_check.sh` would then refuse an eleventh, like the one plan 1 told the test writer to add.
+4. **Make room in `what-is-still-unproven.md`, then record the GNOME gap.** Split `notes/crates/wolf-gnome/tests/what-is-still-unproven.md` by test file or topic, then add review 1's first note: no smoke restarts Neovim under an open Save As dialog. Plan 1 left it out only because the file was 254 bytes short.
+5. **Decide whether the narrow window should tell the user.** Review 1's third note. In `Pump::run` in `crates/wolf-core/src/pump.rs`, a `SaveBufferAs` that fails on transport could be answered with `SAVE_AS_AFTER_RESTART` too, so no lost save is silent. That it is worth the change is a guess, since no run has hit the window.
+6. **Re-verify `notes/wolf-gnome/crash-and-stall-recovery.md` whole, in a task of its own.** It is small enough for one task, and its stale line means every edit leaves it unverified. This extends [ghostty-4](ghostty-4.md) recommendation 5 to a note whose size is not the obstacle.
+7. **Split the READMEs over the size warning.** This is [split-frames-2](split-frames-2.md) recommendation 4, come up again. Start with `crates/wolf-core/src/README.md`, whose `api.rs` entry needed a cut to take one bullet.
