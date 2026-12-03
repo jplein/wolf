@@ -149,8 +149,10 @@ if [ "$platform" = linux ]; then
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
   run markdown ./tools/lint/markdown_all.sh
+  run markdown-size ./tools/lint/markdown_size_check.sh
   run markdown-check-test ./tools/lint/markdown_check_test.sh
   run markdown-all-test ./tools/lint/markdown_all_test.sh
+  run markdown-size-check-test ./tools/lint/markdown_size_check_test.sh
   run prettier-claude-test ./tools/lint/prettier_claude_test.sh
   run regina-sections-check-test ./tools/lint/regina_sections_check_test.sh
   run rust-version-check-test ./tools/lint/rust_version_check_test.sh
@@ -193,6 +195,7 @@ else
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
+  run markdown-size ./tools/lint/markdown_size_check.sh
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
     -- "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel

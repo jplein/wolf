@@ -16,4 +16,9 @@ for f in "${listed[@]}"; do
     files+=("${f}")
   fi
 done
+# --list prints the scope, one path per line, for markdown_size_check.sh on both platforms.
+if [[ "${1:-}" == "--list" ]]; then
+  printf '%s\n' "${files[@]}"
+  exit 0
+fi
 exec "${here}/markdown_check.sh" "${files[@]}"

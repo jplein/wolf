@@ -251,6 +251,20 @@ sh_test(
     tags = ["external"],
 )
 
+# git and bash 4+ come from the client PATH, not Bazel inputs: `external` keeps a cached pass
+# from hiding a change to them.
+sh_test(
+    name = "markdown_size_check_test",
+    srcs = ["markdown_size_check_test.sh"],
+    data = [
+        "markdown_all.sh",
+        "markdown_check.sh",
+        "markdown_size_check.sh",
+    ],
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
 # ---- wolf-core dependencies ----
 
 sh_test(
@@ -448,6 +462,7 @@ test_suite(
         ":markdown",
         ":markdown_all_test",
         ":markdown_check_test",
+        ":markdown_size_check_test",
         ":nvim_test_macro",
         ":nvim_test_macro_check_test",
         ":prettier_claude_test",
