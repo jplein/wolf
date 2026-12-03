@@ -73,6 +73,8 @@ Read the `## Documentation`, `## Markdown` and `## specs/ and notes/` sections o
 
 For each changed source file, find the document that owns it and check every statement of its entry against the code. A `notes/` header SHA is `git rev-parse HEAD` at the time you verified the whole file; with `reason: zero`, `HEAD` is the implementation commit.
 
+A report under `reports/` or a log under `gates/` may show a test that failed although the change touches neither the test nor the code it runs. Record each such flake in `notes/known-flakes.md`, as a new entry in the form of the others or as a run added to the entry that names it, and mark a cause that no run measured as a guess. In the notes pass, look for one in every report and gate log written after the review: recording it is the one exception there to changing nothing but your notes, with a note of yours or without, and once you make it, run the documentation gate before you claim `passed`.
+
 Format each file you touched with `nix develop --command prettier --write <file>`, adding `--ignore-path /dev/null` for a file under `.claude/`, which `.prettierignore` excludes. Check them with `nix develop --command ./tools/lint/markdown_check.sh <files>`. Run the documentation gate's line, as the mechanics give it, before you claim `passed`.
 
 ## Your report

@@ -108,7 +108,7 @@ Before writing an assertion, ask what else could satisfy it besides the feature 
 - **An observable adjacent to the behavior.** Counting processes by name misses one that dies before its `exec`; clicking a rect's centre passes for any size, since a centred widget stays centred.
 - **An unverified premise about a dependency.** The most expensive kind, because the assertion is well-formed and the fixture is clean, and only the belief underneath is wrong. State any premise about how Neovim, GTK or the compositor behaves in the test's documentation, and have it measured against the real component rather than assumed.
 
-Give every assertion a message that says what a failure would mean, enumerating the distinguishable outcomes where there is more than one. That forces the question above at the time of writing, and it makes the eventual failure diagnosable without re-deriving the test's intent.
+Give every assertion a message that says what a failure would mean, enumerating the distinguishable outcomes where there is more than one. That forces the question above at the time of writing, and it makes the eventual failure diagnosable without re-deriving the test's intent. The message prints the values it compared and what each one is, such as a baseline, a count and the excess, and names no cause those values cannot tell from another, such as which code leaked. A rule for reading the values goes in the test's doc instead: it is written before any red has tested it, and a red that contradicts a failure message sends the test back.
 
 ## Wiring a new file
 
@@ -132,7 +132,7 @@ Check the comment limits with `nix develop --command bazel run //tools/doc-lint:
 
 You run no test to watch it fail: the coder runs every test and proves each can fail. Before the code exists, you may run what checks a premise your tests rest on, and nothing more:
 
-- one run on the base code of each test the plan expects to pass there, and of each new or reworked smoke whose premise rests on the toolkit or the compositor;
+- one run on the base code of each test the plan expects to pass there, and of each new or reworked smoke whose premise rests on the toolkit or the compositor. A Linux smoke that calls what the plan adds runs with the `todo!()` stubs of "Compiling and formatting" appended in the same `regina on linux` command, which tries its wiring and launch before the coder does, and it fails where the plan says;
 - a scratch probe, such as a headless `nvim --clean`, `rusqlite::version()` or a `tesseract` render of an OCR term, made through the build the test links, never through a host tool such as `sqlite3`.
 
 Run one test as `nix develop --command bazel test //crates/<crate>:<target> --test_output=errors --test_arg=--exact --test_arg=<name>`, one XCTest with `--test_filter=<Class>/<method>` in place of the two `--test_arg`s, and a Linux test or smoke as "The Linux worker" says. Write each run to a file and print its status before you filter it, as `<command> >"$log" 2>&1; echo "exit=$?"; grep … "$log"`: a run piped into `grep` reports `grep`'s status.
@@ -171,4 +171,4 @@ A note's fix changes no behavior and no assertion, so it needs no falsifier. You
 - A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Leave every other heading in it as it is.
 - Do not add lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) speculatively — only when you know a rule fires.
 - When the plan is unclear, make a reasonable assumption and name it in your report. When the plan asks for a test that cannot be written, return `rejected`, saying why.
-- Prefer testing behavior and contracts over implementation details.
+- Prefer testing behavior and contracts over implementation details. A test's comment says the effect the test guards, never the mechanism the code reaches it by today, which the next change to that code makes false; a mechanism that tests share is described once, in the doc of the helper they call, with a link to the document that owns it.

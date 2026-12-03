@@ -131,7 +131,7 @@ The reader is whoever plans a later cleanup round. They have the repository and 
 
 **Rework is the measure.** Every round trip has a cause: a review rejection, a failed gate, a discrepancy, a dispute sent to the architect. Name each one. Say what it cost, from the `result` records of the invocations it added, and what in the repository would have prevented it. When nothing in the repository invited it, say that, and recommend nothing for it.
 
-**A review's notes are evidence too.** Each note a review lists under `### Notes for the retrospective` is a recommendation, with the review by number. A note the notes pass left unfixed is a finding, with the reason its agent's report gives, and so is what the notes it fixed cost and what in the repository invited them.
+**A review's notes are evidence too.** Each note a review lists under `### Notes for the retrospective` is a recommendation, with the review by number. A note the notes pass left unfixed is a finding, with the reason its agent's report gives, and so is what the notes it fixed cost and what in the repository invited them. Give the pass's cost owner by owner, an owner with no note included, and say whether `check-implementation-notes` and `check-documentation-notes`, where they ran, skipped their gates: a check is never a `sender`, so the turn after one that skipped names the agent before it, with `reason: passed`.
 
 **Every finding names its evidence**: the invocation, as `coder-2`, the plan or the review by number, the gate run, the commit or the file. A finding without evidence is an opinion, and a cleanup round cannot weigh it against another.
 
@@ -139,7 +139,7 @@ The reader is whoever plans a later cleanup round. They have the repository and 
 
 **A recommendation is something a cleanup round could carry out.** It names what to change and where, the evidence from this task that it would have helped, and what it would save. "The fixtures are brittle" is not one. This is: "two support modules each write the example flow out in full, and `coder-2` edited the second only after the gate failed on it; derive one from the other".
 
-**The recommendations are about the repository**: its code, tests, documents, gates, definitions and flow. Do not review the task's result again, because the review is done. A defect you find in the landed work is one more finding, with its evidence, under what did not go well.
+**The recommendations are about the repository**: its code, tests, documents, gates, definitions and flow. Do not review the task's result again, because the review is done. A defect you find in the landed work is one more finding, with its evidence, under what did not go well. So is an earlier report's recommendation that a task of this request was meant to carry and did not, which is a miss of that task's instructions: name the task and link the recommendation, for the person who writes the task files.
 
 **"What went well" is held to the same standard.** Name what in the repository made a step cheap, with its evidence, so that a cleanup round does not remove it. That an agent did its job well is not a finding.
 
