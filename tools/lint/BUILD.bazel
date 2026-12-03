@@ -103,12 +103,16 @@ test_suite(
     ],
 )
 
+# Reaches no .rs fixture that a filegroup stages, which a query rechecks after a rules_rust bump.
+# See notes/tools/lint/BUILD.bazel.md#the-rustfmt-writers-fixture-query
 alias(
     name = "rustfmt.fix",
     actual = "@rules_rust//:rustfmt",
     tags = ["manual"],
 )
 
+# Not the rust toolchain's rustfmt, which aborts, nor rules_rust's wrapper, which sets no edition.
+# See notes/tools/lint/BUILD.bazel.md#which-rustfmt
 sh_binary(
     name = "rustfmt_files.fix",
     srcs = ["rustfmt_files.sh"],
