@@ -216,11 +216,13 @@ Real Neovim, in a binary of its own because it lowers the soft `RLIMIT_NOFILE` b
 
 Real Neovim and the default shell, pinned to `/bin/sh`, in the drawer's pty; `size = "medium"`.
 
-**Covers** — the tab's last pane beside the drawer, which [`wolf_setup_layout`](../../../runtime/nvim/README.md#wolf_setup_layoutchan) defines with the drawer not counting:
+**Covers** — the tab's last pane beside the drawer, which [`wolf_setup_layout`](../../../runtime/nvim/README.md#wolf_setup_layoutchan) defines with the drawer not counting, and what a typed `|` line runs after a quit or close:
 
 - `:bd` and `:bw` in the only editor window keeping it, on the file shown before or a new unnamed buffer, and refusing a modified buffer with `E89`.
-- `:q`, `:wq`, `:x`, `ZZ`, `ZQ` and `InputEvent::ClosePane` draining `CloseTab`; `:close`, `:hide`, `:wincmd c`, `<C-w>c` and `<C-w>q` refused.
+- `:q`, `:wq`, `:x`, `ZZ`, `ZQ` and `InputEvent::ClosePane` draining `CloseTab`.
+- `:close`, `:hide`, `:wincmd c`, `<C-w>c` and `<C-w>q` refused, and `:close`, `:hide` and `:wincmd c` or `q` followed by `| e other.md` opening nothing.
 - `<C-w>q` and `ClosePane` on the drawer closing only the drawer, its session live.
+- With no drawer, on one of two editor windows: `:close | e other.md` closing it and opening `other.md`, and `:q | …` on a modified buffer under `'nohidden'` refused with `E37` and skipping the rest.
 - A lone terminal pane's shell exiting keeping the pane, on an empty buffer, and the tab.
 
 #### `editorconfig.rs`

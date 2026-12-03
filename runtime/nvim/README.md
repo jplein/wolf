@@ -56,13 +56,13 @@ Rebinds the window chords and routes the typed quit, close and split commands to
 - `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: the shell resolves the neighbour and moves focus.
 - `{ action = "drawer_open", win }` — from `wolf_toggle_terminal`, through `_G.wolf_emit_drawer`.
 
-`<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` refuse the tab's last pane and report nothing ([why](#decisions)). The drawer, in no pane tree, does not count as a pane.
+The close chords and commands refuse the tab's last pane, the drawer not counting, and report nothing ([why](#decisions)).
 
-It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane).
+It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane). `wolf_do_close(win)` returns whether it closed `win`, and `wolf_do_quit(opts)` whether it closed a window or notified `close_tab`.
 
 `_G.wolf_split_pane(orient)`, the split commands' entry, is `wolf_do_split` but in a terminal placeholder, where it notifies **`wolf_terminal_split`** with the session id and `orient` for core to start the session.
 
-Bindings: the `<C-w>` chords, which in Visual mode leave it first; `ZZ` and `ZQ`; a `CmdlineLeave` router handing typed quit, close and split commands to `:WolfEx`; and `bd` and `bw` onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). [`wolf_wait_register`](#wolf_wait_registerpath-id) describes its `wolf --wait` tracking and `:cq`.
+Bindings: the `<C-w>` chords, which in Visual mode leave it first; `ZZ` and `ZQ`; a `CmdlineLeave` router onto `:WolfEx`; and `bd` and `bw` onto `:WolfBdelete` and `:WolfBwipeout` ([why](#decisions)). [`wolf_wait_register`](#wolf_wait_registerpath-id) describes its `wolf --wait` tracking and `:cq`.
 
 #### `wolf_setup_dir_tracking(chan)`
 
@@ -374,7 +374,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
 
-**Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd reads each finished `:` line after abbreviation, parses it one `|` segment at a time with `nvim_parse_cmd`, and from the first quit, close or split on rewrites it to `:WolfEx <rest>`. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole. It skips the rest after an error, a failed or refused quit, an invalid count or a split that made no window, but runs it after a close refused on the tab's last pane.
+**Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd reads each finished `:` line after abbreviation, parses it one `|` segment at a time with `nvim_parse_cmd`, and from the first quit, close or split on rewrites it to `:WolfEx <rest>`. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole. It skips the rest after an error, a failed or refused quit or close, an invalid count or a split that made no window.
 
 Each alternative fails ([measurements](../../notes/captive-nvim-command-line.md#measurements)). An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. A split drops `:tab`, since Wolf owns tabpages, and a quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
 
