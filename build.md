@@ -293,6 +293,8 @@ On macOS, `:Wolf` and `:WolfRelease` bundle it at `Wolf.app/Contents/Resources/b
 
 The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, the command on macOS launches `Wolf.app` by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux it starts the `wolf-gnome` beside it, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there it exits `2` saying Wolf is not running ([why](notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
 
+## Running the pinned Neovim
+
 ## Running the tests
 
 This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).

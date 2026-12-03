@@ -168,6 +168,7 @@ if [ "$platform" = linux ]; then
   run rustfmt-files-test ./tools/lint/rustfmt_files_test.sh
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh
+  run nvim-probe-test ./tools/lint/nvim_probe_test.sh
   run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
     --all-targets -- -D warnings
   run test-doc-lint cargo test --locked --manifest-path tools/doc-lint/Cargo.toml
@@ -199,6 +200,9 @@ else
   run bazelignore ./tools/lint/bazelignore_check.sh
   run build bazel build "${bazel_flags[@]}" //...
   run test bazel test "${bazel_flags[@]}" "${test_flags[@]}" //...
+  # Last, since the probe's bazel info makes the next Bazel build configure its targets again.
+  # See notes/gates.sh.md#macos-gates
+  run nvim-probe-test ./tools/lint/nvim_probe_test.sh
 fi
 
 for entry in $failed; do
