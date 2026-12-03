@@ -399,7 +399,7 @@ Purpose: the Linux gate step `rustdoc-links-test`: runs `rustdoc_links.sh` over 
 
 #### `nvim_probe_test.sh`
 
-Purpose: the `nvim-probe-test` gate step on both platforms, which runs [`tools/nvim-probe.sh`](../README.md#nvim-probesh) against the pinned Neovim and asserts each case's exit status, exact stdout and a fragment of its stderr:
+Purpose: the `nvim-probe-test` gate step on both platforms, which runs [`tools/nvim-probe.sh`](../README.md#nvim-probesh) against the pinned Neovim and asserts each case's exit status and exact stdout, and for a case that must fail a fragment of its stderr:
 
 - keys that set a variable print its value through `--eval`;
 - typed text leaves the mode and line that `--mode` and `--lines` print;

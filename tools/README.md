@@ -23,7 +23,7 @@ Purpose: asks the pinned Neovim a question on either platform, in the dev shell,
 
 Each read prints one line of JSON. It exits 0 when every step ran; 1 when Neovim answers a step with an error, does not answer within `STEP_TIMEOUT_MS`, or `nvim_input` takes fewer bytes than given; and 2 on a usage or setup error, such as a run outside the dev shell, no executable Neovim or a Bazel failure.
 
-**Decisions** — on macOS the binary is always Bazel's, never an exported `WOLF_NVIM_BIN`: the pinned Neovim there is the one the app bundles. Every Bazel command passes `--symlink_prefix=/` and `--lockfile_mode=error`, so a probe writes nothing in the checkout.
+**Decisions** — on macOS the binary is always Bazel's, never an exported `WOLF_NVIM_BIN`: the pinned Neovim there is the one the app bundles. Every Bazel command passes `--lockfile_mode=error`, and the build `--symlink_prefix=/`, so a probe writes nothing in the checkout.
 
 #### `nvim-probe.lua`
 
