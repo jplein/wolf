@@ -42,7 +42,7 @@ Per CLAUDE.md, a divergence between documentation and implementation is a bug. T
 
 | Location                                                             | Contradiction                                                                                                                                                 |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `crates/wolf-macos/Sources/WolfMacOS/PickerWakeBridge.swift`         | Same per-window claim, and says the wake refreshes "the right window's picker".                                                                               |
+| `crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerWakeBridge.swift` | Same per-window claim, and says the wake refreshes "the right window's picker".                                                                               |
 | `crates/wolf-gnome/src/lib.rs`, `src/pane_view.rs`                   | Say the cmdline strip paints grid 1. `draw_cmdline` reads `snap.cmdline` / `snap.toast` and never touches grid 1.                                             |
 | `crates/wolf-gnome/src/lib.rs`                                       | Says a native command line remains deferred. One exists.                                                                                                      |
 | `crates/wolf-gnome/src/cursor.rs`                                    | Says `app.rs` is the only GTK glue. `draw_cursor` lives in `pane_view.rs`.                                                                                    |

@@ -27,4 +27,4 @@ crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/RE
 
 # A8: search_panel.rs, the sidebar search panel's divergences.
 crates/wolf-gnome/src/search_panel.rs://! It follows the macOS sidebar's search panel
-crates/wolf-gnome/src/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/README.md#searchviewswift`)
+crates/wolf-gnome/src/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/Sidebar/README.md#searchviewswift`)
