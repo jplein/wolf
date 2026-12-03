@@ -4,7 +4,7 @@ Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, s
 
 Each tool has a check target (`bazel test`, reports and fails on violations) and, where a fixer exists, a fix target (`bazel run`, rewrites files in place under `$BUILD_WORKSPACE_DIRECTORY`).
 
-These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). A script with no target is a step of `gates.sh` alone, and its entry names the step and why.
+These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). A script with no target runs as a step of `gates.sh`, which its entry names, and the entry gives the reason when a target could not run it.
 
 ## Policy: checks gate
 
