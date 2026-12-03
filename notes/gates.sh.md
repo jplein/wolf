@@ -34,6 +34,10 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 `regina-sections` runs `tools/lint/regina_sections_check.sh`, which fails when two copies of a section shared by the regina agent definitions differ. `rust-version` runs `tools/lint/rust_version_check.sh`, which fails when `MODULE.bazel`, `flake.nix` and the Cargo manifests name different Rust versions.
 
+`markdown-size` runs `tools/lint/markdown_size_check.sh`, after `markdown` on Linux and after `rust-version` on macOS. It runs git in the checkout, which a Bazel test action has not, so it is a step of its own on both platforms rather than a member of `//tools/lint:check`. It judges the working tree against `HEAD`, tracked and untracked files alike, so a run on a clean tree checks nothing.
+
+Under regina the step judges the test writer's and the coder's change, which the macOS implementation gate finds uncommitted on the task's last commit. The Linux secondary checks out a snapshot commit of the workspace, whose tree holds the change, so there it finds nothing. Neither documentation gate of [`regina.conf.template`](../.claude/skills/regina/README.md#reginaconftemplate) runs `gates.sh`, so no gate holds a technical writer's edit to the limit.
+
 `run` takes one command, so each platform's `wolf-core-deps` pipeline is a function, `core_deps_cargo` or `core_deps_bazel`, which the log's first line names. Under `pipefail` a producer that fails fails the gate, and the checker exits 2 on an empty listing, so a listing that never arrived cannot pass as clean.
 
 ## `doc-anchor`
@@ -66,7 +70,7 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `dev-shell-test` runs [the dev shell check](../tools/lint/README.md#dev_shell_testsh) in the shell `gates.sh` runs in, so it asserts what that shell's `PATH` holds. On macOS it is a member of `//tools/lint:check` as well.
 
-`markdown-all-test` runs [the test of `markdown_all.sh`'s file list](../tools/lint/README.md#markdown_all_testsh), which on macOS is a member of `//tools/lint:check`. So are the tests that `prettier-claude-test`, `regina-sections-check-test` and `rust-version-check-test` run, of `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`.
+`markdown-all-test` runs [the test of `markdown_all.sh`'s file list](../tools/lint/README.md#markdown_all_testsh), which on macOS is a member of `//tools/lint:check`. So are the tests that `markdown-size-check-test`, `prettier-claude-test`, `regina-sections-check-test` and `rust-version-check-test` run, of `markdown_size_check.sh`, `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`.
 
 `nvim-probe-test` runs [the probe client's test](../tools/lint/README.md#nvim_probe_testsh) against the shell's `WOLF_NVIM_BIN`. On macOS it is a gate step as well, and no member of `//tools/lint:check`, for the reason [tools/lint](../tools/lint/README.md#nvim_probe_testsh) gives.
 

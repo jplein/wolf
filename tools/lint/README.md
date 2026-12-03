@@ -31,6 +31,7 @@ Every check target runs under `bazel test //...`, and any finding fails it. clip
 | markdown check                     | `:markdown`                      |
 | markdown checker test              | `:markdown_check_test`           |
 | markdown scope test                | `:markdown_all_test`             |
+| markdown size checker test         | `:markdown_size_check_test`      |
 | swift-format checker test          | `:swift_format_check_test`       |
 | swift-format fixer test            | `:swift_format_fix_test`         |
 | wolf-core deps checker test        | `:wolf_core_deps_check_test`     |
@@ -78,18 +79,20 @@ Bazel forbids cross-package globbing, so every package collects its own files. A
 
 The documentation rules live in [CLAUDE.md](../../CLAUDE.md); this target enforces the half a machine can see.
 
-| Rule           | Fails on                                                                                                                                                                 |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `long-line`    | A line over `WOLF_MD_MAX_LINE` (800) characters, excluding table rows.                                                                                                   |
-| `changelog`    | Prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt, since a note may record how the code came to be. |
-| `allcaps`      | An all-caps word that is not an allowlisted acronym and contains no digit.                                                                                               |
-| `entry-budget` | A `####` per-file entry over `WOLF_MD_MAX_ENTRY_WORDS` (250) words.                                                                                                      |
-| `notes-header` | A file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.    |
-| `big-file`     | A doc over `WOLF_MD_MAX_BYTES` (50000) bytes. Warning only, since a directory with many source files needs a longer README.                                              |
+| Rule           | Fails on                                                                                                                                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `long-line`    | A line over `WOLF_MD_MAX_LINE` (800) characters, excluding table rows.                                                                                                                                                                                 |
+| `changelog`    | Prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt, since a note may record how the code came to be.                                                                               |
+| `allcaps`      | An all-caps word that is not an allowlisted acronym and contains no digit.                                                                                                                                                                             |
+| `entry-budget` | A `####` per-file entry over `WOLF_MD_MAX_ENTRY_WORDS` (250) words.                                                                                                                                                                                    |
+| `notes-header` | A file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.                                                                                  |
+| `big-file`     | A doc over `WOLF_MD_MAX_BYTES` (50000) bytes. Warning only, since a directory with many source files needs a longer README. [`markdown_size_check.sh`](#markdown_size_checksh) fails a file over it that grows against `HEAD`, and a new file over it. |
 
 Text inside backticks and fenced code blocks is exempt from the `changelog` and `allcaps` rules, so a doc can name a banned word by writing it as code.
 
 `markdown_check.sh --entry-words <files>` prints one `<file>:<line>: <words>/<budget> words: <heading>` line per `####` entry, in file order, and nothing else. It counts as `entry-budget` does: the whitespace-separated words of every line after the heading, inline code and link targets included and fenced code blocks excluded, up to the next heading of level 1 to 4 or the end of the file. It runs no rule and exits 0 even for an entry over budget, so it is how to see how close an entry is before the check fails it.
+
+`markdown_check.sh --max-bytes` prints the `big-file` limit, `WOLF_MD_MAX_BYTES` or else its default, and exits 0. `markdown_size_check.sh` reads its limit from there, so one number governs both.
 
 `long-line` exists because `.prettierrc` sets `proseWrap: never` for Markdown: a paragraph is stored as exactly one line, so line length is paragraph length, and prettier will never split it. That is also why there is no `:markdown.fix` — shortening a paragraph is an authorial act, not a formatting one.
 
@@ -236,11 +239,25 @@ Purpose: the `:markdown_check_test` body, also a Linux gate step, with the cases
 
 #### `markdown_all.sh`
 
-Purpose: Linux only: the checker over the Linux scope above. It calls the host `git`, which the devShell inherits from the host `PATH` because it is not a pure shell.
+Purpose: with no argument, the checker over the Linux scope above, as the Linux `markdown` step. With `--list` it prints that scope, one path per line, and runs no checker; that is what `markdown_size_check.sh` reads on both platforms. It calls the host `git`, which the devShell inherits from the host `PATH` because it is not a pure shell.
 
 #### `markdown_all_test.sh`
 
 Purpose: the `:markdown_all_test` body, also the Linux gate step `markdown-all-test`. It runs a copy of `markdown_all.sh` in a scratch repository beside a stub checker that prints its arguments, and asserts the exact file list, failing each extra path with the reason it is out. Its git and the bash 4 that `mapfile` needs come from the client `PATH`, so the target fails outside the dev shell, like `:dev_shell_test`.
+
+#### `markdown_size_check.sh`
+
+Purpose: the `markdown-size` gate step on both platforms, run from the checkout root it finds from its own path. It compares each file `markdown_all.sh --list` prints, tracked or untracked, with the same file in `HEAD`, against the limit `markdown_check.sh --max-bytes` prints, so on a clean tree it checks nothing.
+
+It fails a file over the limit in `HEAD` that grew (`[big-file-grew]`) and a file absent from `HEAD` that is over the limit (`[big-file-new]`), and exits 1 with a count. A file at or under the limit in `HEAD` may grow past it, which `big-file` then warns of. It exits 2 with an `ERROR:` line on an argument, a `HEAD` that does not resolve, a limit that is not a number, or an empty listing.
+
+**Decisions** — it has no target, since a Bazel test action has no repository to run git in. The base size is `git cat-file -s`'s blob size, which equals `wc -c` of the checked-out file, as `big-file` measures it, only while no `.gitattributes` filter rewrites it.
+
+**Gotchas** — a renamed file counts as new. Under regina only the macOS implementation gate gives it a change to judge ([why](../../notes/gates.sh.md#gate-order)).
+
+#### `markdown_size_check_test.sh`
+
+Purpose: the `:markdown_size_check_test` body, also the Linux gate step `markdown-size-check-test`. In a scratch repository per case, under a lowered `WOLF_MD_MAX_BYTES`, it runs copies of `markdown_size_check.sh`, `markdown_all.sh` and `markdown_check.sh`, and asserts the exit status, the exact finding line or none, and stderr. The cases are a file over the limit that grows, shrinks or stays; a new file over the limit, staged or untracked; a new file at the limit; a file at the limit that crosses it; a repository with no commit; and one with no Markdown. Its git and bash 4 come from the client `PATH`, as for `:markdown_all_test`.
 
 #### `bazelignore_check.sh`
 

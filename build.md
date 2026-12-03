@@ -489,12 +489,13 @@ On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's
 bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…
 ```
 
-The markdown checker runs standalone, which is how to check a document on a host without Bazel, and `markdown_all.sh` runs it over the scope that [`tools/lint/README.md`](tools/lint/README.md#what-markdown-checks) defines:
+The markdown checker runs standalone, which is how to check a document on a host without Bazel, `markdown_all.sh` runs it over the scope that [`tools/lint/README.md`](tools/lint/README.md#what-markdown-checks) defines, and `markdown_size_check.sh` fails a file of that scope that grew against `HEAD` while over the checker's size limit, or that is new and over it:
 
 ```sh
 ./tools/lint/markdown_check.sh <files>
 ./tools/lint/markdown_check.sh --entry-words <files>   # each #### entry's word count
 ./tools/lint/markdown_all.sh
+./tools/lint/markdown_size_check.sh                    # the working tree against HEAD
 ```
 
 doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the named files, and `--root .` runs every rule over the checkout. Its rules and commands are in [`tools/doc-lint/README.md`](tools/doc-lint/README.md).
@@ -509,6 +510,8 @@ nix develop --command ./gates.sh    # after a flake.nix edit
 ```
 
 Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments, and runs every doc-lint rule; with `WOLF_GATES_DOCS_PENDING=1` in its environment, as regina's implementation gate sets it, the `doc-lint` step skips `doc-anchor` and `readme-entry` ([why](notes/gates.sh.md#doc-anchor)).
+
+Its `markdown-size` step judges the working tree against `HEAD`, so it sees a documentation change only before the change is committed, and on a clean tree it checks nothing ([why](notes/gates.sh.md#gate-order)).
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 

@@ -8,7 +8,7 @@ The rules of a size pass, a task that brings documents under the markdown checke
 
 The rules themselves are in [`tools/lint/README.md`](../tools/lint/README.md#what-markdown-checks). A size pass needs these facts besides:
 
-- `big-file` is the whole file's bytes, by `wc -c`, tables and fenced code included. It only warns, so no gate stops a file from growing back over it, which [cleanup-11](retrospectives/cleanup-11.md) found.
+- `big-file` is the whole file's bytes, by `wc -c`, tables and fenced code included. It only warns, and in [cleanup-11](retrospectives/cleanup-11.md) four files already over it grew. The `markdown-size` step of `gates.sh` ([`markdown_size_check.sh`](../tools/lint/README.md#markdown_size_checksh)) fails a file over the limit in `HEAD` that grows, and a new file over it, and lets a file at or under it grow past it. Under regina only the implementation gate runs `gates.sh`, so the step never judges a technical writer's edit ([why](gates.sh.md#gate-order)).
 - `entry-budget` counts the words of one `####` entry, and it fails. The two limits are separate: a file can pass one and not the other.
 - `markdown_check.sh --entry-words <file>` prints each entry's count. `./tools/lint/markdown_all.sh` on Linux lists every file over the warning, since its scope, every Markdown file git knows of, is the widest; an architect runs it as `regina on linux -- ./tools/lint/markdown_all.sh`.
 - Measure at the task's start, never from the request's figures. cleanup-15's request was stale, and its `markdown_all.sh` run found a README over the warning that the request had left out.
