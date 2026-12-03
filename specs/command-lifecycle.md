@@ -35,7 +35,7 @@ CommandSpec {
 
 `crates/wolf-core/src/nvim.rs::setup_commands` builds an array of `[id, ex_command]` pairs from `COMMAND_SPECS` and hands it, together with this RPC channel's id, to `_G.wolf_setup_commands(chan, commands)` in `runtime/nvim/init.lua` over `nvim_exec_lua`. Both arguments travel as Lua varargs, never interpolated into the code string. It is one step of `WolfCore::start`'s attach sequence.
 
-For each pair the helper seeds `package.loaded["wolf"][id]` — the Lua face, and seeding `package.loaded` is what makes `require('wolf')` resolve under `--clean` — and creates the `:<ex_command>` user command, the Ex-command face. Both faces `rpcnotify` the same `wolf_command` channel with the canonical id. See [`runtime/nvim/README.md`](../runtime/nvim/README.md#wolf_setup_commandschan-commands).
+For each pair the helper seeds `package.loaded["wolf"][id]` — the Lua face, and seeding `package.loaded` is what makes `require('wolf')` resolve under `--clean` — and creates the `:<ex_command>` user command, the Ex-command face. Both faces `rpcnotify` the same `wolf_command` channel with the canonical id. See [`wolf_setup_commands`](init-lua-contract.md#wolf_setup_commandschan-commands).
 
 ## 4. Face B — the native discriminant
 
@@ -101,7 +101,7 @@ Only those pass the call, one per answer and in their order. State events keep t
 
 A blocking query queued behind a call that waits on the user answers at once as waiting and is never sent, as when Neovim already waits on the user as it is asked.
 
-The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helper, whose behavior is defined in [`runtime/nvim/README.md`](../runtime/nvim/README.md) rather than in Rust. Four worked chains span the range:
+The `apply` arm is either a plain Ex-command or a call into a `wolf_*` Lua helper, whose behavior is defined in [the `init.lua` contract](init-lua-contract.md) rather than in Rust. Four worked chains span the range:
 
 - **`SplitHorizontal`** — `WolfCoreHandle::split_horizontal` → `WolfCore::split_pane(SplitOrientation::Horizontal)` → `InputEvent::SplitPane { orientation }` → `nvim_exec_lua("wolf_split_pane(...)", ["h"])`.
 - **`SwitchBuffer`** — `WolfCoreHandle::switch_buffer(bufnr)`, which resolves the active window live, → `WolfCore::switch_buffer(win, bufnr)` → `InputEvent::SwitchBuffer { win, bufnr }` → `nvim_exec_lua("wolf_switch_buffer(...)", [win, bufnr])`.

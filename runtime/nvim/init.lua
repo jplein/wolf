@@ -1,4 +1,5 @@
--- Wolf's captive Neovim config. Contract and decisions: runtime/nvim/README.md.
+-- Wolf's captive Neovim config. Contract: specs/init-lua-contract.md.
+-- Decisions: runtime/nvim/README.md.
 
 local opt = vim.opt
 
@@ -411,7 +412,7 @@ if nvim_treesitter_dir then
 	end
 end
 
--- See runtime/nvim/README.md#wolf_setup_current_file_trackingchan.
+-- See specs/init-lua-contract.md#wolf_setup_current_file_trackingchan.
 function _G.wolf_setup_current_file_tracking(chan)
 	local group = vim.api.nvim_create_augroup("WolfCurrentFile", { clear = true })
 	local function emit()
@@ -447,7 +448,7 @@ function _G.wolf_setup_current_file_tracking(chan)
 end
 
 -- Set only through wolf_suppress_buffers: a flag left true kills buffer tracking for the session.
--- See runtime/nvim/README.md#wolf_suppress_buffersfn.
+-- See specs/init-lua-contract.md#wolf_suppress_buffersfn.
 _G.wolf_buffers_suppressed = false
 
 -- Nests: only the outermost call re-emits, and an error is re-raised after the flag is restored.
@@ -510,7 +511,7 @@ function _G.wolf_setup_buffer_tracking(chan)
 	-- once a multi-step window build finishes.
 	_G.wolf_emit_buffers = emit
 	-- Emits now, then waits on a request core answers only once that emit is applied.
-	-- See runtime/nvim/README.md#wolf_rebuild_layoutspec_json.
+	-- See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
 	function _G.wolf_sync_buffers()
 		if not _G.wolf_buffers_suppressed then
 			emit_now()
@@ -525,7 +526,7 @@ function _G.wolf_setup_buffer_tracking(chan)
 	emit()
 end
 
--- See runtime/nvim/README.md#wolf_setup_full_widthchan.
+-- See specs/init-lua-contract.md#wolf_setup_full_widthchan.
 function _G.wolf_setup_full_width(chan)
 	local group = vim.api.nvim_create_augroup("WolfFullWidth", { clear = true })
 	local function emit()
@@ -550,7 +551,7 @@ function _G.wolf_setup_full_width(chan)
 	emit()
 end
 
--- See runtime/nvim/README.md#wolf_setup_dir_trackingchan.
+-- See specs/init-lua-contract.md#wolf_setup_dir_trackingchan.
 function _G.wolf_setup_dir_tracking(chan)
 	local group = vim.api.nvim_create_augroup("WolfDir", { clear = true })
 	vim.api.nvim_create_autocmd("DirChanged", {
@@ -565,7 +566,7 @@ function _G.wolf_setup_dir_tracking(chan)
 	vim.rpcnotify(chan, "wolf_cwd", vim.fn.getcwd(), true)
 end
 
--- See runtime/nvim/README.md#wolf_setup_theme_trackingchan.
+-- See specs/init-lua-contract.md#wolf_setup_theme_trackingchan.
 function _G.wolf_setup_theme_tracking(chan)
 	local function group(name)
 		local ok, h = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
@@ -609,7 +610,7 @@ function _G.wolf_setup_theme_tracking(chan)
 end
 
 -- Never return an empty table for a block (msgpack reads it as a map): use false. Module level on
--- purpose; see runtime/nvim/README.md#wolf_highlight_code_blocksblocks.
+-- purpose; see specs/init-lua-contract.md#wolf_highlight_code_blocksblocks.
 function _G.wolf_highlight_code_blocks(blocks)
 	-- Resolve a capture to its style via @name, trimming dotted suffixes like treesitter's fallback.
 	-- nil when there is no fg and no emphasis, so no empty <span style=""> is emitted.
@@ -967,7 +968,7 @@ function _G.wolf_wait_register(path, id)
 	table.insert(waits[buf], id)
 end
 
--- See runtime/nvim/README.md#wolf_setup_layoutchan; split, close and focus are asymmetric.
+-- See specs/init-lua-contract.md#wolf_setup_layoutchan; split, close and focus are asymmetric.
 function _G.wolf_setup_layout(chan)
 	wait_chan = chan
 	-- 'h' = :split (stacked), 'v' = :vsplit. With `cmd`, a parsed split, it runs that instead and
@@ -1428,7 +1429,7 @@ function _G.wolf_setup_layout(chan)
 end
 
 -- Seeding package.loaded is what makes require('wolf') resolve under --clean; a global would not.
--- See runtime/nvim/README.md#wolf_setup_commandschan-commands.
+-- See specs/init-lua-contract.md#wolf_setup_commandschan-commands.
 function _G.wolf_setup_commands(chan, commands)
 	-- Seed the `wolf` module so `require('wolf')` resolves under --clean.
 	local wolf_tbl = package.loaded["wolf"] or {}
@@ -1451,7 +1452,7 @@ function _G.wolf_setup_commands(chan, commands)
 	end
 end
 
--- See runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods.
+-- See specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods.
 function _G.wolf_path_cmd(cmd, path, bang, mods)
 	-- nvim_cmd still reads a leading `+` as +cmd and `++` as ++opt, and :tcd reads `-` and `~`.
 	if path ~= "" and path:sub(1, 1) ~= "/" then
@@ -1470,7 +1471,7 @@ function _G.wolf_path_cmd(cmd, path, bang, mods)
 	return ok
 end
 
--- See runtime/nvim/README.md#wolf_buf_path_cmdbuf-cmd-path-bang.
+-- See specs/init-lua-contract.md#wolf_buf_path_cmdbuf-cmd-path-bang.
 function _G.wolf_buf_path_cmd(buf, cmd, path, bang)
 	if not vim.api.nvim_buf_is_valid(buf) then
 		echo_error(string.format("E86: Buffer %d does not exist", buf))
@@ -1483,7 +1484,7 @@ end
 
 -- Tabpage helpers (one nvim tabpage per front-end view), at module level so setup order is moot.
 
--- See runtime/nvim/README.md#wolf_create_tabpagecwd.
+-- See specs/init-lua-contract.md#wolf_create_tabpagecwd.
 function _G.wolf_create_tabpage(cwd)
 	vim.cmd("tabnew")
 	if cwd ~= nil and cwd ~= "" then
@@ -1516,7 +1517,7 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 end
 
 -- Handles come back in DFS leaf order, which must match the front-end's PaneTree.leaves(). See
--- runtime/nvim/README.md#wolf_rebuild_layoutspec_json.
+-- specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
 function _G.wolf_rebuild_layout(spec_json)
 	local ok, spec = pcall(vim.json.decode, spec_json)
 	if not ok or spec == nil then
@@ -1587,7 +1588,7 @@ function _G.wolf_rebuild_layout(spec_json)
 	return handles
 end
 
--- See runtime/nvim/README.md#wolf_close_tabpagehandle.
+-- See specs/init-lua-contract.md#wolf_close_tabpagehandle.
 function _G.wolf_close_tabpage(handle)
 	local ok, n = pcall(vim.api.nvim_tabpage_get_number, handle)
 	if not ok or n == nil then
@@ -1775,7 +1776,7 @@ function _G.wolf_terminal_close(win)
 	return 0
 end
 
--- See runtime/nvim/README.md#wolf_toggle_full_width.
+-- See specs/init-lua-contract.md#wolf_toggle_full_width.
 function _G.wolf_toggle_full_width()
 	local cur = vim.api.nvim_get_current_buf()
 	-- Resolve the effective buffer: the SOURCE buffer when the current pane is a
@@ -1799,7 +1800,7 @@ function _G.wolf_toggle_full_width()
 	end
 end
 
--- See runtime/nvim/README.md#wolf_tab_cwdhandle.
+-- See specs/init-lua-contract.md#wolf_tab_cwdhandle.
 function _G.wolf_tab_cwd(handle)
 	local ok, n = pcall(vim.api.nvim_tabpage_get_number, handle)
 	if not ok or n == nil then
@@ -1812,7 +1813,7 @@ function _G.wolf_tab_cwd(handle)
 	return dir
 end
 
--- See runtime/nvim/README.md#wolf_setup_tabschan; the tabpage lockout is under Decisions.
+-- See specs/init-lua-contract.md#wolf_setup_tabschan; the tabpage lockout is under Decisions.
 function _G.wolf_setup_tabs(chan)
 	local group = vim.api.nvim_create_augroup("WolfTabs", { clear = true })
 	vim.api.nvim_create_autocmd({ "TabEnter", "TabNewEntered" }, {
@@ -1868,7 +1869,7 @@ function _G.wolf_setup_tabs(chan)
 	end
 end
 
--- See runtime/nvim/README.md#wolf_setup_open_fileschan.
+-- See specs/init-lua-contract.md#wolf_setup_open_fileschan.
 function _G.wolf_setup_open_files(chan)
 	local group = vim.api.nvim_create_augroup("WolfOpenFiles", { clear = true })
 
@@ -1932,7 +1933,7 @@ function _G.wolf_setup_open_files(chan)
 	emit()
 end
 
--- See runtime/nvim/README.md#wolf_setup_fs_eventschan.
+-- See specs/init-lua-contract.md#wolf_setup_fs_eventschan.
 function _G.wolf_setup_fs_events(chan)
 	local group = vim.api.nvim_create_augroup("WolfFsEvents", { clear = true })
 	vim.api.nvim_create_autocmd({ "BufWritePost", "BufFilePost", "BufDelete" }, {
@@ -1959,7 +1960,7 @@ function _G.wolf_setup_fs_events(chan)
 	})
 end
 
--- See runtime/nvim/README.md#wolf_setup_view_tracking.
+-- See specs/init-lua-contract.md#wolf_setup_view_tracking.
 function _G.wolf_setup_view_tracking()
 	local view_cache = {}
 
@@ -1985,7 +1986,7 @@ function _G.wolf_setup_view_tracking()
 	})
 
 	-- Keyed on (win, buf) so a pane never borrows another pane's scroll. Returns pcall's ok flag; see
-	-- runtime/nvim/README.md#wolf_switch_bufferwin-buf.
+	-- specs/init-lua-contract.md#wolf_switch_bufferwin-buf.
 	function _G.wolf_switch_buffer(win, buf)
 		local ok = pcall(function()
 			vim.api.nvim_win_set_buf(win, buf)
@@ -2031,7 +2032,7 @@ function _G.wolf_history_set_buf(win, bufnr)
 end
 
 -- Rebind an existing buffer before bufadd, so an unsaved Untitled N.md is restored, not re-read.
--- See runtime/nvim/README.md#wolf_history_openwin-path.
+-- See specs/init-lua-contract.md#wolf_history_openwin-path.
 function _G.wolf_history_open(win, path)
 	if path == nil or path == "" then
 		return 0
@@ -2107,7 +2108,7 @@ untitled_swap_file = function(abspath)
 end
 
 -- Two criteria, either sufficient: the exact mangled .swp, then an owner-path scan of the swap dir.
--- See runtime/nvim/README.md#wolf_untitled_swap_existsabspath.
+-- See specs/init-lua-contract.md#wolf_untitled_swap_existsabspath.
 function _G.wolf_untitled_swap_exists(abspath)
 	local uv = vim.uv or vim.loop
 	if not uv then
@@ -2141,7 +2142,7 @@ function _G.wolf_untitled_swap_exists(abspath)
 end
 
 -- Pure: swap existence arrives only through extra_collision. See
--- runtime/nvim/README.md#wolf_next_untitledcwd-exclude_buf-extra_collision.
+-- specs/init-lua-contract.md#wolf_next_untitledcwd-exclude_buf-extra_collision.
 function _G.wolf_next_untitled(cwd, exclude_buf, extra_collision)
 	local uv = vim.uv or vim.loop
 	local i = 1
@@ -2200,7 +2201,7 @@ function _G.wolf_new_untitled()
 end
 
 -- Never renames a saved file. extra_collision defaults to the swap check; see
--- runtime/nvim/README.md#wolf_name_untitled_currentextra_collision.
+-- specs/init-lua-contract.md#wolf_name_untitled_currentextra_collision.
 function _G.wolf_name_untitled_current(extra_collision)
 	local uv = vim.uv or vim.loop
 	if vim.bo.buftype ~= "" or vim.bo.modified then
@@ -2242,7 +2243,7 @@ vim.api.nvim_create_autocmd("VimEnter", {
 -- so wolf_open_preview reuses one preview buffer per source across invocations.
 _G.wolf_preview_bufs = _G.wolf_preview_bufs or {}
 
--- See runtime/nvim/README.md#wolf_ensure_preview_bufsource_buf-source_path.
+-- See specs/init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path.
 function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	local preview_buf = _G.wolf_preview_bufs[source_buf]
 	if not preview_buf or not vim.api.nvim_buf_is_valid(preview_buf) then
@@ -2264,7 +2265,7 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	return preview_buf
 end
 
--- See runtime/nvim/README.md#wolf_open_preview.
+-- See specs/init-lua-contract.md#wolf_open_preview.
 function _G.wolf_open_preview()
 	if vim.bo.filetype ~= "markdown" then
 		return 0
@@ -2295,7 +2296,7 @@ function _G.wolf_open_preview()
 	return preview_buf
 end
 
--- See runtime/nvim/README.md#wolf_edit_source.
+-- See specs/init-lua-contract.md#wolf_edit_source.
 function _G.wolf_edit_source()
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source
@@ -2331,7 +2332,7 @@ function _G.wolf_edit_source()
 	return source_bufnr or 0
 end
 
--- See runtime/nvim/README.md#wolf_preview_bufferwin-bufnr.
+-- See specs/init-lua-contract.md#wolf_preview_bufferwin-bufnr.
 function _G.wolf_preview_buffer(win, bufnr)
 	if bufnr == nil or bufnr == 0 or not vim.api.nvim_buf_is_valid(bufnr) then
 		return 0
@@ -2379,7 +2380,7 @@ function _G.wolf_preview_buffer(win, bufnr)
 end
 
 -- path is already absolute; this does no relative-path resolution. See
--- runtime/nvim/README.md#wolf_preview_filewin-path.
+-- specs/init-lua-contract.md#wolf_preview_filewin-path.
 function _G.wolf_preview_file(win, path)
 	if path == nil or path == "" then
 		return 0
@@ -2419,7 +2420,7 @@ local function wolf_other_pane_target_ok(target_win)
 	return true
 end
 
--- Gated before any split. See runtime/nvim/README.md#wolf_preview_in_othertarget_win.
+-- Gated before any split. See specs/init-lua-contract.md#wolf_preview_in_othertarget_win.
 function _G.wolf_preview_in_other(target_win)
 	if vim.bo.filetype ~= "markdown" then
 		return 0
@@ -2456,7 +2457,7 @@ function _G.wolf_preview_in_other(target_win)
 end
 
 -- Returns the bound window's buffer, deliberately unlike wolf_edit_source; see
--- runtime/nvim/README.md#wolf_edit_in_othertarget_win.
+-- specs/init-lua-contract.md#wolf_edit_in_othertarget_win.
 function _G.wolf_edit_in_other(target_win)
 	local cur_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.b[cur_buf].wolf_preview_source
@@ -2515,7 +2516,7 @@ function _G.wolf_open_split_left(path)
 	return vim.api.nvim_get_current_win()
 end
 
--- See runtime/nvim/README.md#wolf_setup_previewchan.
+-- See specs/init-lua-contract.md#wolf_setup_previewchan.
 function _G.wolf_setup_preview(chan)
 	local group = vim.api.nvim_create_augroup("WolfPreview", { clear = true })
 

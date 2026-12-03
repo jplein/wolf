@@ -23,7 +23,7 @@ The rule is checked rather than assumed, by the `wolf-core-deps` gate of [`gates
 | [`wolf-macos`](../crates/wolf-macos/README.md) | The AppKit front-end, over the bridge.                                                                                                                                                                                          | Bazel                 |
 | [`wolf-gnome`](../crates/wolf-gnome/README.md) | The GTK 4 front-end, consuming core as an ordinary crate dependency.                                                                                                                                                            | Cargo, Linux only     |
 | [`wolf-vt`](../crates/wolf-vt/README.md)       | The binding over libghostty-vt, Ghostty's terminal-emulation library; GUI-free, drawing no pixels. `wolf-core` depends on it for its terminal sessions. See [Building libghostty-vt](terminal-panes.md#building-libghostty-vt). | Cargo and Bazel       |
-| [`runtime/nvim`](../runtime/nvim/README.md)    | The captive Neovim configuration, and the `_G.wolf_*` RPC contract core drives it through.                                                                                                                                      | Bundled as a resource |
+| [`runtime/nvim`](../runtime/nvim/README.md)    | The captive Neovim configuration, and [the `_G.wolf_*` RPC contract](init-lua-contract.md) core drives it through.                                                                                                              | Bundled as a resource |
 
 Both front-ends do the same four things: paint the render state core produces, provide native chrome and dialogs, translate OS input into core's abstract input events, and bridge their native event loop to core's async runtime. They differ in how they reach core — see decision 1 — and in what they have built, which each crate's README states.
 
@@ -123,7 +123,7 @@ The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, 
 - **A drainable queue.** Core enqueues discrete requests — layout intents, commands — in arrival order, and the front-end drains them on each wake.
 - **A blocking query.** A few calls need an answer from Neovim before the front-end can act. Each returns a neutral fallback (`""`, `0`, `None`, an empty `Vec`) on any error or timeout, so no error channel crosses the boundary and a wedged nvim is indistinguishable from an empty answer.
 
-One rule governs every wake: only a redraw `flush` bumps `Snapshot.seq`. The snapshot-facing out-of-band `wolf_*` notifications fire the same wake without bumping it, so a front-end that gates its repaint on `seq` alone misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/README.md#redrawrs)).
+One rule governs every wake: only a redraw `flush` bumps `Snapshot.seq`. The snapshot-facing out-of-band [`wolf_*` notifications](init-lua-contract.md#setup-helpers) fire the same wake without bumping it, so a front-end that gates its repaint on `seq` alone misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/README.md#redrawrs)).
 
 A `wolf_*` notification wakes the front-end when it changes something a front-end reads: the snapshot, a drainable queue, or the state behind a `WolfCore` accessor such as `live_cwd`, `live_terminals` or `terminal_frame`. A new notification is checked against this condition rather than against a list. Its handler fires the wake once the change is in place, unless the change brings a later wake of its own, and fires none when it changes nothing a front-end reads. The notifications whose handler fires no wake are examples:
 
@@ -149,7 +149,7 @@ The native widget surfaces are folded inside the redraw batch, so they advance `
 - `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
-The remaining facets arrive out-of-band, each from its own `wolf_*` notification, each firing the wake without bumping `seq`:
+The remaining facets arrive out-of-band, each from its own [`wolf_*` notification](init-lua-contract.md#setup-helpers), each firing the wake without bumping `seq`:
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
 - `active_win: Option<i64>`, `current_tabpage: i64` — the focused window and tabpage.
@@ -181,7 +181,7 @@ A content-search session also hands the front-ends the rows they draw. `SearchSe
 
 ### Output: intents (core → front-end)
 
-An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's `wolf_layout` notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. The shell owns the resulting pane geometry and binds each pane to a Neovim window and its grid.
+An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's [`wolf_layout`](init-lua-contract.md#wolf_setup_layoutchan) notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. The shell owns the resulting pane geometry and binds each pane to a Neovim window and its grid.
 
 The asymmetry between the three is the load-bearing part. A split and a drawer-open are performed by nvim and also reported, so the window and its grid genuinely exist by the time the shell reacts; a focus move is a pure intent that nvim does not act on, leaving the shell to resolve the neighbour in its own layout; a close has no intent in either direction and is observed through the `win_close` redraw event. Reversing any of the three breaks the side that depends on the other behaviour ([`layout.rs`](../crates/wolf-core/src/README.md#layoutrs)).
 
@@ -201,7 +201,7 @@ Rebuilding a saved layout runs the other way and is a three-party contract rathe
 
 ### Output: commands (core → front-end)
 
-A `Command` is a no-parameter, no-return user action, and its registry is canonical in core: one `CommandSpec { command, id, ex_command, title, menu }` per row of `COMMAND_SPECS`. A single snake_case id derives both faces — the Ex-command `:Wolf<Pascal>` and the Lua function `require('wolf').<snake>()` — and invoking either `rpcnotify`s `wolf_command`, which core folds onto the queue behind `drain_commands()` (decision 10). Commands are user-triggered only: nothing is emitted on attach, so a freshly attached core drains empty.
+A `Command` is a no-parameter, no-return user action, and its registry is canonical in core: one `CommandSpec { command, id, ex_command, title, menu }` per row of `COMMAND_SPECS`. A single snake_case id derives both faces — the Ex-command `:Wolf<Pascal>` and the Lua function `require('wolf').<snake>()` — and invoking either `rpcnotify`s [`wolf_command`](init-lua-contract.md#wolf_setup_commandschan-commands), which core folds onto the queue behind `drain_commands()` (decision 10). Commands are user-triggered only: nothing is emitted on attach, so a freshly attached core drains empty.
 
 The `Command` variant order is the FFI `command_kind` discriminant and is append-only; the value table lives in [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md#discriminant-tables). Only that discriminant crosses the FFI, so a native menu keeps its own item list while the command palette reads titles and groups from the registry through its own session.
 
@@ -209,7 +209,7 @@ Where a command lands is a front-end decision, and there are three answers: enti
 
 ### Output: preview (core → front-end)
 
-A preview pane is a real Neovim scratch buffer carrying `b:wolf_preview_source`, so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`, and each source buffer's `changedtick` in `Snapshot.markdown_ticks`. The front-end joins the two by `source_bufnr`: when a tick advances it re-pulls through the blocking `render_preview(source_bufnr)`, which returns a complete HTML document with CSS and fonts inlined. Because the in-app render pins one theme and full width, that document's `<head>` is byte-identical on every render, including across a dark/light flip, so a front-end may replace only the body.
+A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`, and each source buffer's `changedtick` in `Snapshot.markdown_ticks`. The front-end joins the two by `source_bufnr`: when a tick advances it re-pulls through the blocking `render_preview(source_bufnr)`, which returns a complete HTML document with CSS and fonts inlined. Because the in-app render pins one theme and full width, that document's `<head>` is byte-identical on every render, including across a dark/light flip, so a front-end may replace only the body.
 
 What a previewed document may do — the content security policy in that head, page script off in both web views, and the cancelling of every navigation a front-end did not issue — is specified in [Preview trust](preview-trust.md).
 
@@ -254,7 +254,7 @@ Key translation happens in core, not the front-end: `key_to_notation` is the sin
 
 A `Key`, `Mouse` or `Scroll` also dismisses a showing message toast unless that toast is a `confirm` prompt, and so does the same deliberate action aimed at a terminal pane: a key, text, paste, mouse press or scroll sent to its session, a `ToggleTerminal` in either direction, or a `FocusWin` into a terminal pane. A `confirm` prompt is never dismissed this way. A dismissal by a terminal pane's action fires the wake without bumping `seq`, since no redraw flush need follow it. The exemption for a scroll gesture landing over the toast lives in the front-end, which never forwards that gesture.
 
-Several variants delegate to helpers in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/README.md#inputrs)).
+Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/README.md#inputrs)).
 
 ## Threading and event-loop model
 
@@ -272,7 +272,7 @@ Theming goes through Neovim's highlight groups rather than through a parallel st
 
 **Front-end to Neovim, a present limitation.** Neither front-end reads live OS colours, such as `NSColor` or the accent colour, into Neovim's highlight groups. What crosses from the OS into Neovim is only the resolved appearance, as `background` ("OS appearance to Neovim" below). The limitation is recorded for each front-end in [`notes/wolf-gnome/present-limitations.md`](../notes/wolf-gnome/present-limitations.md) and [`notes/wolf-macos-decisions.md`](../notes/wolf-macos-decisions.md#present-limitations).
 
-**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them. Core installs a `ColorScheme` autocmd that notifies `wolf_theme` with the groups' effective colors, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
+**Neovim to app chrome.** A colorscheme drives two app-level colors through the optional highlight groups `WolfCursor` (background is the cursor fill, foreground the glyph color) and `WolfTitlebar` (background is the titlebar). These are never painted on the grid, so the redraw stream never carries them. Core installs a `ColorScheme` autocmd that notifies [`wolf_theme`](init-lua-contract.md#wolf_setup_theme_trackingchan) with the groups' effective colors, folded into the snapshot's theme field. An unset `WolfCursor` falls back to the reverse-video logic, and the vendored Lighthouse colorscheme defines it.
 
 On both front-ends the titlebar background is `WolfTitlebar`'s background when set, and otherwise the `Normal` background the grid fills with, so the two match; only before the first frame, when neither is known, does it keep the toolkit's own colour. It follows a live `:colorscheme` or `:set background`, and is the same whether or not the window is focused. On `wolf-gnome` the titlebar is the header bar, and the tab bar, which sits inside it or below it according to `gtk-titlebar-style` and has no macOS counterpart, takes the same colour by the same rule either way. Lighthouse leaves `WolfTitlebar` unset, so the titlebar takes its `Normal` background.
 
@@ -303,7 +303,7 @@ The `.app` bundles its own pinned Neovim, the captive `init.lua`, the vendored p
 
 These are scoped deliberately, and each has a clear direction.
 
-- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which `wolf_do_split` in `runtime/nvim/init.lua` reports, from the drawer's `drawer_open`, or from a window core hands back to the front-end that asked for it, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
+- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which [`wolf_do_split`](init-lua-contract.md#wolf_setup_layoutchan) in `runtime/nvim/init.lua` reports, from the drawer's `drawer_open`, or from a window core hands back to the front-end that asked for it, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
 - **Floating and external windows are ignored**, so they never appear as panes.
 
 The lockout on Neovim-internal tabpage navigation is best-effort, because it lives in `runtime/nvim/init.lua`, so a determined user can still move a Neovim to a tabpage its front-end does not show ([`runtime/nvim/README.md`](../runtime/nvim/README.md)).
