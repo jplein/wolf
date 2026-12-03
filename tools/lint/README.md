@@ -1,6 +1,6 @@
 # tools/lint
 
-Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, [four checks over the test sources](#what-the-test-source-checks-check), a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script, of the check of regina's copied definition sections and of the check that every Rust version pin agrees, and the comment checks of [doc-lint](../doc-lint/README.md).
+Lint and format targets for the macOS Bazel host: clippy and rustfmt for Rust, swift-format for Swift, a markdown checker for the documentation rules in [CLAUDE.md](../../CLAUDE.md), a check that wolf-gnome's sources name macOS only at an accepted divergence, [four checks over the test sources](#what-the-test-source-checks-check), a check that the dev shell supplies its own `python3`, tests of the regina harness's `regina-run.sh clean`, of the `.claude/` prettier script, of the check of regina's copied definition sections, of the check that every Rust version pin agrees and of the [Neovim probe client](../README.md#nvim-probesh), and the comment checks of [doc-lint](../doc-lint/README.md).
 
 Each tool has a check target (`bazel test`, reports and fails on violations) and, where a fixer exists, a fix target (`bazel run`, rewrites files in place under `$BUILD_WORKSPACE_DIRECTORY`).
 
@@ -8,7 +8,7 @@ These targets need Bazel and Xcode, neither of which the Linux devShell has. Lin
 
 The same holds for `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`, which the `prettier-claude`, `regina-sections` and `rust-version` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
 
-The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs it, because Linux has no Bazel, and a test action can neither write its probe into the source tree nor query its own workspace, whose server is busy running that test.
+The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs it, because Linux has no Bazel, and a test action can neither write its probe into the source tree nor query its own workspace, whose server is busy running that test. `nvim_probe_test.sh` has no target either, for that last reason: on macOS its probe builds and queries the pinned Neovim through Bazel, so it is the `nvim-probe-test` gate step on both platforms.
 
 ## Policy: checks gate
 
@@ -396,6 +396,19 @@ Purpose: the Linux `rustdoc-links` gate step: `cargo doc --workspace --no-deps -
 #### `rustdoc_links_test.sh`
 
 Purpose: the Linux gate step `rustdoc-links-test`: runs `rustdoc_links.sh` over scratch crates, where a broken link in a private item must fail and links between a public and a private item must pass. It must run under macOS `/bin/bash` 3.2.
+
+#### `nvim_probe_test.sh`
+
+Purpose: the `nvim-probe-test` gate step on both platforms, which runs [`tools/nvim-probe.sh`](../README.md#nvim-probesh) against the pinned Neovim and asserts each case's exit status, exact stdout and a fragment of its stderr:
+
+- keys that set a variable print its value through `--eval`;
+- typed text leaves the mode and line that `--mode` and `--lines` print;
+- an `--ex` command's effect reads back through a `--lua` file's return value;
+- a Lua file that raises exits 1 naming its error;
+- keys beyond what `nvim_input` takes exit 1;
+- a run outside the dev shell exits 2.
+
+It must run under macOS `/bin/bash` 3.2.
 
 #### `testdata/markdown/`
 

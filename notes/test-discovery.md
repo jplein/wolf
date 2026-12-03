@@ -1,6 +1,6 @@
 # Test discovery
 
-Last verified at commit `138d0e91ed11883e9ff6adef71add3bfe3740ee3`.
+Last verified at commit `47c48b3d1366066c73e6e91bc6e55f0c7438311a`.
 
 Where each suite's test files are wired, for the rule in [`CLAUDE.md`](../CLAUDE.md) that every new test runs. A file left out of its target is skipped without an error.
 
@@ -8,4 +8,4 @@ Where each suite's test files are wired, for the rule in [`CLAUDE.md`](../CLAUDE
 - **Swift (`crates/wolf-macos/Tests/WolfKeyMapTests/*.swift` and `crates/wolf-macos/Tests/WolfMacOSTests/*.swift`)**: each directory runs only through its `swift_test` target, `//crates/wolf-macos:WolfKeyMapTests` or `//crates/wolf-macos:WolfMacOSTests`. Each target's `srcs` is an explicit hand-maintained list, not a glob, so add every new `.swift` file to it, fixtures and helpers included, or the file never compiles into the test binary and never runs. There is no `cargo`-style fallback, so the `srcs` list is the sole source of truth.
 - **Swift test methods**: XCTest does discover the `test…` methods inside a file that is already listed, so the gap is only at the file level. The nearby `swift_format_srcs` glob feeds lint and format only, not test execution, so a new file can look picked up while still being unrun.
 - **doc-lint (`tools/doc-lint/tests/*.rs`)**: doc-lint is a Cargo workspace of its own, outside the root one, so `cargo test --workspace` never reaches it; `gates.sh` runs it on Linux with `cargo test --manifest-path tools/doc-lint/Cargo.toml`. Bazel runs it only through the `rust_test` targets in `tools/doc-lint/BUILD.bazel`, so add a target for every new file.
-- **Lint scripts (`tools/lint/*_test.sh`)**: each needs an `sh_test` in `tools/lint/BUILD.bazel` for macOS and a `run` line in the Linux gates of [`gates.sh`](../gates.sh). Neither side finds the script on its own. A test that needs the host Xcode `swift-format`, which Linux lacks, gets the `sh_test` only, and one that needs `cargo`, which the macOS dev shell lacks, the `run` line only; its entry in `tools/lint/README.md` says why.
+- **Lint scripts (`tools/lint/*_test.sh`)**: each needs an `sh_test` in `tools/lint/BUILD.bazel` for macOS and a `run` line in the Linux gates of [`gates.sh`](../gates.sh). Neither side finds the script on its own. A test that needs the host Xcode `swift-format`, which Linux lacks, gets the `sh_test` only, and one that needs `cargo`, which the macOS dev shell lacks, the `run` line only. A test whose subject runs Bazel itself, as `nvim_probe_test.sh`'s probe does on macOS, gets a `run` line in both platforms' gates and no `sh_test`, since a test action cannot run its own workspace's Bazel; each exception's entry in `tools/lint/README.md` says why.

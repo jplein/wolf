@@ -24,7 +24,7 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 ## Gate order
 
-Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests.
+Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, and for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)).
 
 doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
 
@@ -64,6 +64,8 @@ doc-lint is a Cargo workspace of its own, so `--workspace` never reaches it and 
 
 `markdown-all-test` runs [the test of `markdown_all.sh`'s file list](../tools/lint/README.md#how-each-target-works), which on macOS is a member of `//tools/lint:check`. So are the tests that `prettier-claude-test`, `regina-sections-check-test` and `rust-version-check-test` run, of `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`.
 
+`nvim-probe-test` runs [the probe client's test](../tools/lint/README.md#nvim_probe_testsh) against the shell's `WOLF_NVIM_BIN`. On macOS it is a gate step as well, and no member of `//tools/lint:check`, for the reason [tools/lint](../tools/lint/README.md) gives.
+
 `rustdoc-links` runs `tools/lint/rustdoc_links.sh`, which denies `rustdoc::broken_intra_doc_links` alone, so an unresolved or ambiguous link fails. It passes `--document-private-items` because without it rustdoc drops a library's private items before resolving their links, so a broken link in a private item passes. `private_intra_doc_links`, a public doc linking a private item, stays a warning: wolf-core and wolf-gnome carry nearly a hundred each. `rustdoc-links-test` runs the script's test, `tools/lint/rustdoc_links_test.sh`. `env` scopes `RUSTDOCFLAGS` to this one step, since exported for the run it would also reach the rustdoc invocations of `cargo test`'s doctests. `--no-deps` documents only the workspace's own crates, whose links are the only ones this repository can fix.
 
 The gate is Linux only because only Cargo builds wolf-gnome, the macOS dev shell has no `cargo`, and no Bazel target runs rustdoc.
@@ -85,6 +87,8 @@ The step costs about 60 s net on a relinking run, since the same writeback other
 `lint-rust` builds `//...` under `.bazelrc`'s `lint` config, which applies `rust_clippy_aspect` and `rustfmt_aspect` to every Rust target: the `rust_test` targets, wolf-core's `wolf_core_lib_test` and the binaries as well as the libraries `lint` covers. An aspect over a pattern needs no list, so a new test is linted with no wiring, where a `rust_clippy` target naming the tests would miss the next one silently. The config requests only the `clippy_checks` and `rustfmt_checks` output groups, so the step builds no test binary.
 
 `bazelignore` fails when `//...` lists a probe package under `.worktrees/`, which [`.bazelignore`](../tools/lint/README.md#caveats) keeps out. `.bazelignore` names paths of the workspace, so the probe has to be a package of the checkout itself, gitignored like `target/gates` and the `bazel-*` links, and the script removes it on exit. Why it is a gate step and not a target is in [tools/lint](../tools/lint/README.md). It runs just before `build`, which loads every package of `//...` anyway, so on the warm server the query adds only the probe and takes under a second.
+
+`nvim-probe-test` runs last, after `test`, because its probe resolves Neovim through `bazel info`, after which the next Bazel build configures its targets again (measured on `//bazel/nvim:nvim_tree`, where a `cquery` alone does not). Anywhere before `build`, the step would cost `build` a re-analysis of `//...`.
 
 `wolf-core-deps` queries `kind(rule, deps(//crates/wolf-core:wolf_core) + deps(//crates/wolf-test-support:wolf_test_support))`, and the `kind(rule, …)` wrapper is load-bearing. A bare `deps()` also returns every source file in the graph, and `libc` vendors its bindings under `src/new/glibc/…`, whose paths match the `glib` pattern, so the gate would fail on every run. crate_universe resolves only the darwin triples in `MODULE.bazel`, so this gate covers the macOS graph alone, and Linux's `--target all` covers every target.
 

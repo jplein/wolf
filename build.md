@@ -176,13 +176,6 @@ bazel build //crates/wolf-core:wolf_core
 bazel build //crates/wolf-ffi:wolf_ffi
 ```
 
-The Darwin shell puts no `nvim` on `PATH` and exports no `WOLF_NVIM_BIN`. To run the pinned Neovim by hand, build its tree and print the binary's absolute path:
-
-```sh
-bazel build //bazel/nvim:nvim_tree
-echo "$(bazel info execution_root)/$(bazel cquery --output=files //bazel/nvim:nvim_tree)/nvim/bin/nvim"
-```
-
 ### Repinning Rust dependencies
 
 After changing a crate's Cargo dependencies, regenerate the `crate_universe` lock by repinning against any Rust target:
@@ -294,6 +287,18 @@ On macOS, `:Wolf` and `:WolfRelease` bundle it at `Wolf.app/Contents/Resources/b
 The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, the command on macOS launches `Wolf.app` by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux it starts the `wolf-gnome` beside it, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there it exits `2` saying Wolf is not running ([why](notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
 
 ## Running the pinned Neovim
+
+The Linux dev shell exports the pinned binary as `WOLF_NVIM_BIN` ([Activating the dev environment](#activating-the-dev-environment)). The Darwin shell exports none and puts no `nvim` on `PATH`, so on macOS build its tree and print the binary's absolute path, from the repository root. `--symlink_prefix=/` keeps the build from making `bazel-*` links in the checkout:
+
+```sh
+nvim=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ //bazel/nvim:nvim_tree && echo "$(bazel info execution_root)/$(bazel cquery --output=files //bazel/nvim:nvim_tree)/nvim/bin/nvim"')
+```
+
+[`tools/nvim-probe.sh`](tools/README.md#nvim-probesh) asks that Neovim a question on either platform. It starts it headless and clean in a scratch directory, runs the steps it is given in order, and prints one line per read. This prints `42`, `"i"` and `["hello"]`, one to a line:
+
+```sh
+nix develop --command tools/nvim-probe.sh --keys ':let g:x = 6 * 7<CR>ihello' --eval g:x --mode --lines
+```
 
 ## Running the tests
 
