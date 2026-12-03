@@ -615,7 +615,7 @@ Real Neovim and deliberately no rg: the target stages no `rg_tree` and sets no `
 
 Headless.
 
-**Covers** — `search_tree`'s public projection: `file_label`, `project`'s grouping and order, and `context_window` truncation at either end and the middle of a line, on multibyte and emoji boundaries, and clamping a CRLF range that runs past its line rather than panicking. Also `project_rows`' cap across files in `project`'s order, `SearchProjectionCache` building once per version and budget and again when either changes, and `notice()`'s wording, with `+` only when `truncated`. The private rg-JSON parsers are the in-source tests' of `src/search.rs`.
+**Covers** — `search_tree`'s public projection: `file_label`, `project`'s grouping and order, and `context_window` truncation at either end and the middle of a line, on multibyte and emoji boundaries, and clamping a CRLF range that runs past its line rather than panicking. Also `project_rows`' cap across files in `project`'s order, `SearchProjectionCache` building once per version and budget and again when either changes, a budget past `SEARCH_MAX_BUDGET` clamped to it so a line core cut keeps its cut, the head stored for a match with no range included, and `notice()`'s wording, with `+` only when `truncated`. The private rg-JSON parsers are the in-source tests' of `src/search.rs`.
 
 #### `search_root_out_of_band.rs`
 

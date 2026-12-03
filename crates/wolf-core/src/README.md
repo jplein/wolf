@@ -296,7 +296,7 @@ Purpose: the ripgrep-backed content search behind the sidebar panel's `SearchSes
 - `SearchState::matches` — in rg emission order; [`search_tree::project`](#search_treers) imposes the display order.
 - `SearchState::truncated` — rg was stopped past `SEARCH_MAX_MATCHES`. A file skipped over `SEARCH_MAX_FILESIZE` does not set it.
 - `SEARCH_LINE_CONTEXT` — the characters a stored line keeps each side of its first match.
-- `SearchSession::projection(budget)` — the rows a panel draws, a [`SearchProjection`](#search_treers) of the current version. It is built at most once per version and budget, under the state's read lock, and every read shares the `Arc`, so a front-end reads it per refresh rather than projecting `matches` itself.
+- `SearchSession::projection(budget)` — the rows a panel draws, a [`SearchProjection`](#search_treers) of the current version with `budget` clamped to `SEARCH_MAX_BUDGET`. It is built at most once per version and clamped budget, and every read shares the `Arc`, so a front-end reads it per refresh rather than projecting `matches` itself.
 
 **Decisions**
 
@@ -305,16 +305,16 @@ Purpose: the ripgrep-backed content search behind the sidebar panel's `SearchSes
 
 #### `search_tree.rs`
 
-Purpose: the pure projection of a flat `SearchMatch` list into the panel's two-level file/line tree, plus the per-line context window that trims a long line to the sidebar's width.
+Purpose: the pure projection of a flat `SearchMatch` list into the panel's file and line rows, each line trimmed to the sidebar's width.
 
 **Public API**
 
-- `project` — groups by `abs_path`, sorts groups by `rel_path` case-insensitively with the raw `rel_path` as tie-break, and stable-sorts each group's lines by line number.
+- `project` — groups by `abs_path`, sorts groups by `rel_path` case-insensitively, and stable-sorts each group's lines by line number.
 - `SearchFileGroup::match_indices` — indices into the exact slice passed to `project`; they mean nothing against any other snapshot.
-- `context_window(line, ranges, budget)` — `budget` counts characters, never pixels. `ranges` are first clamped to `line`, so one past it cannot panic ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)). The returned `ranges` are byte offsets re-based into the returned `text`.
+- `context_window(line, ranges, budget)` — `ranges` are first clamped to `line`, so one past it cannot panic ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)). The returned `ranges` are byte offsets re-based into the returned `text`.
 - `project_rows(matches, budget, max_lines)` — `project`'s order, each line windowed, at most `max_lines` line rows across files; a file with none under the cap is left out.
 - `SearchProjection` — one version as a panel draws it, capped at `SEARCH_MAX_ROWS`. `notice()` is the line both panels show when a match is left out, `+` marking a stopped rg.
-- `SearchProjectionCache::projection_for(state, budget)` — builds only when the version or budget changes.
+- `SearchProjectionCache::projection_for(state, budget)` — clamps `budget` to `SEARCH_MAX_BUDGET` ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)), then builds only when the version or the clamped budget changes.
 
 **Decisions**
 
