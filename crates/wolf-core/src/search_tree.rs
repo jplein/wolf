@@ -24,12 +24,18 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::search::{SearchMatch, SearchState};
+use crate::search::{SearchMatch, SearchState, SEARCH_LINE_CONTEXT};
 
 /// The most line rows a [`SearchProjection`] carries across all its files. A panel
 /// draws no more, so what one version costs a front-end does not grow with the
 /// matches.
 pub const SEARCH_MAX_ROWS: usize = 200;
+
+/// The widest character budget a [`SearchProjection`] windows its lines to. A budget as wide as
+/// a stored [`SearchMatch::line_text`] shows it whole, dropping the ellipsis of a line core cut,
+/// and the shortest window core stores for a cut line, the head of a match with no range, is
+/// [`SEARCH_LINE_CONTEXT`] characters.
+pub const SEARCH_MAX_BUDGET: usize = SEARCH_LINE_CONTEXT - 1;
 
 /// One matched file in the projected search tree: its absolute path, its
 /// `/`-separated relative path (the sort key), the display `label`
@@ -306,7 +312,8 @@ pub fn project_rows(
 pub struct SearchProjection {
     /// The [`SearchState::version`] this was built from.
     pub version: u64,
-    /// The character budget every line row is windowed to.
+    /// The character budget every line row is windowed to: the budget read at, clamped to
+    /// [`SEARCH_MAX_BUDGET`].
     pub budget: usize,
     /// The file rows, in display order.
     pub files: Vec<ProjectedFile>,
@@ -372,10 +379,11 @@ impl SearchProjectionCache {
         SearchProjectionCache::default()
     }
 
-    /// Returns the projection of `state` at `budget`, building it (and bumping
-    /// [`build_count`](Self::build_count)) only when the cache is empty or holds
-    /// another version or budget.
+    /// Returns the projection of `state` at `budget` clamped to [`SEARCH_MAX_BUDGET`], building
+    /// it (and bumping [`build_count`](Self::build_count)) only when the cache is empty or holds
+    /// another version or clamped budget.
     pub fn projection_for(&mut self, state: &SearchState, budget: usize) -> Arc<SearchProjection> {
+        let budget = budget.min(SEARCH_MAX_BUDGET);
         if let Some(cached) = &self.cached {
             if cached.version == state.version && cached.budget == budget {
                 return Arc::clone(cached);

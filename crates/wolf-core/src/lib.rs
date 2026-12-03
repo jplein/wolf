@@ -159,7 +159,7 @@ pub use search::{
 };
 pub use search_tree::{
     context_window, file_label, project, project_rows, ContextWindow, ProjectedFile, ProjectedLine,
-    SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_ROWS,
+    SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_BUDGET, SEARCH_MAX_ROWS,
 };
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,

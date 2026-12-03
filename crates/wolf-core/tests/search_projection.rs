@@ -5,7 +5,8 @@
 //!   * `project(&[SearchMatch]) -> Vec<SearchFileGroup>`
 //!   * `context_window(line, ranges, budget) -> ContextWindow`
 //!   * `SearchProjectionCache::projection_for(&SearchState, budget) -> Arc<SearchProjection>`,
-//!     which caps the rows at `SEARCH_MAX_ROWS` and builds once per version and budget
+//!     which clamps the budget to `SEARCH_MAX_BUDGET`, caps the rows at `SEARCH_MAX_ROWS` and
+//!     builds once per version and budget
 //!   * `SearchProjection::notice() -> Option<String>`
 //!
 //! These functions are PURE (no nvim, no rg, no filesystem), so this test needs
@@ -32,7 +33,8 @@ use std::sync::Arc;
 
 use wolf_core::{
     context_window, file_label, project, ContextWindow, SearchFileGroup, SearchMatch,
-    SearchProjection, SearchProjectionCache, SearchState, SEARCH_MAX_ROWS,
+    SearchProjection, SearchProjectionCache, SearchState, SEARCH_LINE_CONTEXT, SEARCH_MAX_BUDGET,
+    SEARCH_MAX_ROWS,
 };
 
 /// A generous character budget under which even the longest test lines fit whole,
@@ -539,6 +541,121 @@ fn projection_cache_builds_once_per_version_and_budget() {
     assert_eq!(
         narrow.budget, OTHER_BUDGET,
         "the projection read at budget {OTHER_BUDGET} must be windowed to it"
+    );
+}
+
+/// The window of the one line row of `projection`, which a single-match fixture must give.
+fn only_window(projection: &SearchProjection) -> &ContextWindow {
+    let file = projection
+        .files
+        .first()
+        .expect("a single-match fixture projects to one file row; none means it was dropped");
+    &file
+        .lines
+        .first()
+        .expect("the file row of a single-match fixture carries its one line row")
+        .window
+}
+
+/// A budget past `SEARCH_MAX_BUDGET` is clamped to it, so a line core cut on both sides keeps
+/// both ellipses, and a read far wider than `SEARCH_LINE_CONTEXT` projects the same as one at
+/// exactly `SEARCH_LINE_CONTEXT`.
+///
+/// The match is the window core stores for `"a"×20_000 + "needle" + "b"×20_000`, the line
+/// `long_line_is_stored_as_a_bounded_window` in `tests/search.rs` searches with real rg:
+/// `SEARCH_LINE_CONTEXT` characters each side of the match, at its file column 20_000. A budget
+/// that holds all of that window returns it whole, with neither ellipsis, though core cut the
+/// line; a row of the whole stored window with both flags false is that unclamped read.
+#[test]
+fn projection_clamps_a_wide_budget_so_a_cut_line_keeps_its_cut() {
+    const WIDE: usize = 8 * SEARCH_LINE_CONTEXT;
+    let stored = format!(
+        "{}needle{}",
+        "a".repeat(SEARCH_LINE_CONTEXT),
+        "b".repeat(SEARCH_LINE_CONTEXT)
+    );
+    let stored_chars = stored.chars().count();
+    let state = finished_state(
+        vec![SearchMatch {
+            abs_path: PathBuf::from("/r/long.md"),
+            rel_path: "long.md".to_string(),
+            line_number: 1,
+            column: 20_000,
+            line_text: stored,
+            match_ranges: vec![(SEARCH_LINE_CONTEXT as u32, (SEARCH_LINE_CONTEXT + 6) as u32)],
+        }],
+        1,
+    );
+
+    let wide = SearchProjectionCache::new().projection_for(&state, WIDE);
+    let exact = SearchProjectionCache::new().projection_for(&state, SEARCH_LINE_CONTEXT);
+
+    let window = only_window(&wide);
+    assert!(
+        window.truncated_left && window.truncated_right,
+        "the stored window is cut on both sides, so its row read at budget {WIDE} must keep both \
+         ellipses; got truncated_left={} truncated_right={} over {} of the {stored_chars} stored \
+         characters, at projection budget {}",
+        window.truncated_left,
+        window.truncated_right,
+        window.text.chars().count(),
+        wide.budget
+    );
+    assert_eq!(
+        wide.budget, SEARCH_MAX_BUDGET,
+        "read at {WIDE}, the projection must be windowed to SEARCH_MAX_BUDGET \
+         ({SEARCH_MAX_BUDGET}); {WIDE} means the budget was not clamped, another value means it \
+         was clamped to another width"
+    );
+    let exact_window = only_window(&exact);
+    assert!(
+        *wide == *exact,
+        "reads at {WIDE} and at SEARCH_LINE_CONTEXT ({SEARCH_LINE_CONTEXT}) must project the same; \
+         got budgets {} and {}, windows of {} and {} characters, flags ({}, {}) and ({}, {})",
+        wide.budget,
+        exact.budget,
+        window.text.chars().count(),
+        exact_window.text.chars().count(),
+        window.truncated_left,
+        window.truncated_right,
+        exact_window.truncated_left,
+        exact_window.truncated_right
+    );
+}
+
+/// The head core stores for a long line whose match has no range, as `^` reports, is
+/// `SEARCH_LINE_CONTEXT` characters, the shortest window core stores for a line it cut; a read
+/// at a budget of exactly `SEARCH_LINE_CONTEXT` still shows its right ellipsis.
+///
+/// `notes/wolf-core-decisions.md#the-content-search-ceiling` records that a match left with no
+/// range is stored as the line's head. A row of all of the head with `truncated_right` false is
+/// a budget that held it whole.
+#[test]
+fn projection_cuts_a_head_stored_with_no_range_at_the_line_context() {
+    let head = "a".repeat(SEARCH_LINE_CONTEXT);
+    let head_chars = head.chars().count();
+    let state = finished_state(
+        vec![SearchMatch {
+            abs_path: PathBuf::from("/r/head.md"),
+            rel_path: "head.md".to_string(),
+            line_number: 1,
+            column: 0,
+            line_text: head,
+            match_ranges: Vec::new(),
+        }],
+        1,
+    );
+
+    let projection = SearchProjectionCache::new().projection_for(&state, SEARCH_LINE_CONTEXT);
+
+    let window = only_window(&projection);
+    assert!(
+        window.truncated_right,
+        "the stored head is the start of a longer line, so its row read at SEARCH_LINE_CONTEXT \
+         ({SEARCH_LINE_CONTEXT}) must keep its right ellipsis; got truncated_right=false over {} \
+         of the {head_chars} stored characters, at projection budget {}",
+        window.text.chars().count(),
+        projection.budget
     );
 }
 

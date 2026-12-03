@@ -207,9 +207,10 @@ impl SearchSession {
         }
     }
 
-    /// The current version capped at [`crate::SEARCH_MAX_ROWS`] line rows and
-    /// windowed to `budget` characters. It is built at most once per version and
-    /// budget, under the state's read lock, and every read shares it until either
+    /// The current version capped at [`crate::SEARCH_MAX_ROWS`] line rows and windowed to
+    /// `budget` characters, clamped to [`crate::SEARCH_MAX_BUDGET`] so that no budget shows a
+    /// cut line's stored window whole, without its ellipsis. It is built at most once per version
+    /// and clamped budget, under the state's read lock, and every read shares it until either
     /// changes.
     #[must_use]
     pub fn projection(&self, budget: usize) -> Arc<SearchProjection> {
