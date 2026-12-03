@@ -1010,16 +1010,18 @@ function _G.wolf_setup_layout(chan)
 		return do_split("h", vim.api.nvim_parse_cmd("new", {}))
 	end
 
-	-- CLOSE: guarded against closing the tab's last pane. No intent.
+	-- CLOSE: guarded against closing the tab's last pane. No intent. Returns whether it closed.
 	local function do_close(win)
 		win = win or 0
-		if closable(win) then
+		local closes = closable(win)
+		if closes then
 			vim.api.nvim_win_close(win, false)
 		end
+		return closes
 	end
 
-	-- A failed write is echoed and aborts the quit; `write` is a parsed write command, or true for
-	-- :write. all=true closes the tab whatever the pane count.
+	-- A failed write or close is echoed and aborts the quit; `write` is a parsed write command, or
+	-- true for :write. all=true closes the tab whatever the pane count.
 	local function do_quit(opts)
 		if opts.write then
 			local write = opts.write
@@ -1034,8 +1036,11 @@ function _G.wolf_setup_layout(chan)
 		end
 		local win = opts.win or vim.api.nvim_get_current_win()
 		if not opts.all and closable(win) then
-			pcall(vim.api.nvim_win_close, win, opts.force or false)
-			return true
+			local closed, err = pcall(vim.api.nvim_win_close, win, opts.force or false)
+			if not closed then
+				echo_error(err)
+			end
+			return closed
 		end
 		-- Closing the tab refuses on any unsaved buffer of its Neovim. Forced, :q passes over its own
 		-- window's buffer, as Vim's :q! does, and :qa checks nothing.
@@ -1249,7 +1254,7 @@ function _G.wolf_setup_layout(chan)
 		if win == nil then
 			return false
 		end
-		do_close(win)
+		return do_close(win)
 	end
 	-- In a waited window :cq abandons the wait and keeps Neovim, which quitting would crash.
 	-- See specs/cli-and-file-open.md#6-waiting
@@ -1296,6 +1301,18 @@ function _G.wolf_setup_layout(chan)
 		v = split_vertical,
 		n = split_new,
 	}
+	-- nvim_parse_cmd, but a `|` after a one-character :wincmd argument starts the next command, as
+	-- :wincmd itself reads it: the parse leaves it in the argument.
+	local function parse_segment(line)
+		local p = vim.api.nvim_parse_cmd(line, {})
+		if p.cmd == "wincmd" then
+			local arg, rest = (p.args[1] or ""):match("^(%S)%s*|%s*(.*)$")
+			if arg ~= nil then
+				p.args[1], p.nextcmd = arg, rest
+			end
+		end
+		return p
+	end
 	local function route_of(p)
 		if p.cmd == "wincmd" then
 			return wincmds[p.args[1]]
@@ -1307,7 +1324,7 @@ function _G.wolf_setup_layout(chan)
 	local function intercept(line)
 		local prefix, rest = "", line
 		while true do
-			local ok, p = pcall(vim.api.nvim_parse_cmd, rest, {})
+			local ok, p = pcall(parse_segment, rest)
 			if not ok then
 				return line
 			end
@@ -1321,10 +1338,10 @@ function _G.wolf_setup_layout(chan)
 		end
 	end
 	-- No `bar`, so the rest of the line arrives verbatim. It is skipped when the command raises or
-	-- its route returns false; a close refused on the tab's last pane returns nothing, so it runs on.
+	-- its route returns false, as every route does when it refuses.
 	vim.api.nvim_create_user_command("WolfEx", function(o)
 		local ok, err = pcall(function()
-			local p = vim.api.nvim_parse_cmd(o.args, {})
+			local p = parse_segment(o.args)
 			local route = route_of(p)
 			local done = nil
 			if route ~= nil then

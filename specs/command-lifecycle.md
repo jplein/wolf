@@ -57,7 +57,7 @@ Both faces converge on the same drain path.
 
 The layout helper's `:q` and `:qa` interception is a third, internal source of the same notification. On the tab's last pane, where the terminal drawer does not count, the `:q` family's `do_quit` notifies `wolf_command "close_tab"`, and the `:qa` family (`all = true`) notifies it whatever the number of panes. No quit command notifies `close_window`.
 
-Both families first check every modified buffer in the tab, shown or hidden, and a refusal notifies nothing. The forced `:q` family, as `:q!`, `:wq!` and `ZQ`, skips only the closed window's own buffer, and the forced `:qa` family checks nothing.
+Both families first check every modified buffer in the tab, shown or hidden, and a refusal notifies nothing. The forced `:q` family, as `:q!`, `:wq!` and `ZQ`, skips only the closed window's own buffer, and the forced `:qa` family checks nothing. A refused quit or close stops the rest of its typed command line, as a Neovim error does, so `:close | e other.md` refused on the tab's last pane opens nothing.
 
 Close Pane's `InputEvent::ClosePane` runs `wolf_close_pane`, which on the tab's last pane runs that same `do_quit` check and notification, and elsewhere closes the pane as `<C-w>c` does. The front-end closes the tab that queued `close_tab`, and its window when that is the window's only tab — see [`runtime/nvim/README.md`](../runtime/nvim/README.md).
 

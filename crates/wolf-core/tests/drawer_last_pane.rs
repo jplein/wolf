@@ -2,10 +2,13 @@
 //! the quit family and `InputEvent::ClosePane`, which close the tab there; the close chords,
 //! `:close`, `:hide` and `:wincmd c`, which are refused there; core's terminal router; and the
 //! shell of a lone terminal pane exiting, which keeps the pane, on an empty buffer, and the tab.
-//! Each runs on the tab's only pane while the drawer is open, and `:bd` also with the drawer
-//! closed. A differential case checks that the buffer `:bd` shows beside the drawer is the one
-//! Neovim's own `:bd` picks from the jumplist with the drawer closed. A real, hermetic Neovim
-//! holds the windows, and a real `/bin/sh` runs in the drawer's pty.
+//! Typed `|` lines check that a refused close or quit skips the rest of the line, and a close
+//! that succeeds runs it. Most cases run on the tab's only pane while the drawer is open; `:bd`
+//! runs also with the drawer closed, and the `|` line whose close succeeds and the one whose
+//! `:q` meets `E37` run on one of two editor windows with the drawer never opened. A
+//! differential case checks that the buffer `:bd` shows beside the drawer is the one Neovim's
+//! own `:bd` picks from the jumplist with the drawer closed. A real, hermetic Neovim holds the
+//! windows, and a real `/bin/sh` runs in the drawer's pty.
 //!
 //! The drawer is a Neovim window (`w:wolf_drawer`) that neither front-end's pane tree holds
 //! (`specs/terminal-panes.md`, "The drawer"), so a close that counts Neovim's windows sees two
@@ -36,6 +39,8 @@
 //!   while the drawer is current still reaches Neovim's command line.
 //! - Neovim reports `E89` for `:bd` of a modified buffer without `!`, and `ext_messages` puts
 //!   an error echoed into history in the snapshot's toast.
+//! - Under `'nohidden'`, Neovim refuses with `E37` to close the only window of a modified
+//!   buffer (C38).
 //! - `<C-w>c` and `<C-w>q` sent to a session go through core's router to `wolf_terminal_close`
 //!   for that session's window, whichever window is current.
 
@@ -62,6 +67,10 @@ const FIRST: &str = "alpha.md";
 
 /// The file edited second, current when `:bd` or `:bw` runs.
 const SECOND: &str = "beta.md";
+
+/// The file the rest of a typed `|` line edits. It is on no disk: `:e` of it makes a buffer
+/// of that name, and nothing else does.
+const OTHER: &str = "other.md";
 
 /// The line typed into a buffer to make it modified.
 const MARKER: &str = "typed beside the drawer";
@@ -127,6 +136,24 @@ impl Fixture {
         let first = self.edit(FIRST);
         let second = self.edit(SECOND);
         (self.current_win(), first, second)
+    }
+
+    /// Edits [`FIRST`], then `:vsplit`s [`SECOND`] beside it. Returns [`FIRST`]'s window and
+    /// the new one, which is current.
+    fn split_first_and_second(&self) -> (i64, i64) {
+        self.edit(FIRST);
+        let first = self.current_win();
+        ex_command(&self.core, &format!("vsplit {SECOND}"));
+        let values = self.probe(&["win_getid()".to_owned(), "expand('%:t')".to_owned()]);
+        assert!(
+            values[0] != first.to_string() && values[1] == SECOND,
+            "premise: `:vsplit {SECOND}` beside the window {first} must make a new window \
+             current on {SECOND}; (current window, its file) read {values:?}"
+        );
+        let second = values[0]
+            .parse()
+            .unwrap_or_else(|e| panic!("win_getid() read {:?}, not a window id: {e}", values[0]));
+        (first, second)
     }
 
     /// Neovim's current window.
@@ -830,6 +857,135 @@ fn hide_beside_the_drawer_is_refused() {
 #[test]
 fn wincmd_c_beside_the_drawer_is_refused() {
     close_refused_beside_the_drawer("`:wincmd c`", |core| ex_command(core, "wincmd c"));
+}
+
+/// `<close> | e` [`OTHER`] typed on the tab's only editor window beside the drawer refuses the
+/// close and skips the rest of the line, as Neovim skips it after an error: both windows stay,
+/// the editor current on its buffer, and no buffer of [`OTHER`] exists.
+fn bar_line_refused_beside_the_drawer(close: &str) {
+    let f = Fixture::start();
+    let first = f.edit(FIRST);
+    let editor = f.current_win();
+    let (drawer, _id) = f.open_drawer_beside(editor);
+
+    let line = format!("{close} | e {OTHER}");
+    ex_command(&f.core, &line);
+    let values = f.probe(&[
+        format!("win_id2win({editor}) > 0"),
+        format!("win_id2win({drawer}) > 0"),
+        "win_getid()".to_owned(),
+        format!("winbufnr({editor})"),
+        format!("bufexists('{OTHER}')"),
+    ]);
+    assert_eq!(
+        values,
+        [
+            "1".to_owned(),
+            "1".to_owned(),
+            editor.to_string(),
+            first.clone(),
+            "0".to_owned(),
+        ],
+        "`:{line}` on the tab's only editor window {editor} (buffer {first}) beside the drawer \
+         {drawer} must refuse the close and skip the rest of the line: (editor open, drawer \
+         open, current window, the editor's buffer, a buffer of {OTHER} exists) must read (1, 1, \
+         {editor}, {first}, 0). Another buffer in the editor and {OTHER} existing mean the close \
+         was refused and the rest of the line ran anyway; editor open 0 with the drawer current \
+         means the tab's last pane was closed, as Neovim's own close does."
+    );
+    f.shutdown();
+}
+
+/// C33: `:close | e other.md` on the last pane beside the drawer is refused and opens nothing.
+#[test]
+fn close_bar_line_beside_the_drawer_is_refused_and_opens_nothing() {
+    bar_line_refused_beside_the_drawer("close");
+}
+
+/// C34: `:hide | e other.md` on the last pane beside the drawer is refused and opens nothing.
+#[test]
+fn hide_bar_line_beside_the_drawer_is_refused_and_opens_nothing() {
+    bar_line_refused_beside_the_drawer("hide");
+}
+
+/// C35: `:wincmd c | e other.md` on the last pane beside the drawer is refused and opens
+/// nothing, as `:close | e other.md` is.
+#[test]
+fn wincmd_c_bar_line_beside_the_drawer_is_refused_and_opens_nothing() {
+    bar_line_refused_beside_the_drawer("wincmd c");
+}
+
+/// C36: `:wincmd q | e other.md` on the last pane beside the drawer is refused and opens
+/// nothing, as `:close | e other.md` is.
+#[test]
+fn wincmd_q_bar_line_beside_the_drawer_is_refused_and_opens_nothing() {
+    bar_line_refused_beside_the_drawer("wincmd q");
+}
+
+/// C37: `:close | e other.md` on one of two editor windows, with the drawer never opened,
+/// closes that window and runs the rest of the line in the window left current.
+#[test]
+fn close_bar_line_on_a_closable_pane_runs_the_rest() {
+    let f = Fixture::start();
+    let (a, b) = f.split_first_and_second();
+
+    ex_command(&f.core, &format!("close | e {OTHER}"));
+    let values = f.probe(&[
+        format!("win_id2win({b}) > 0"),
+        "win_getid()".to_owned(),
+        format!("fnamemodify(bufname(winbufnr({a})), ':t')"),
+    ]);
+    assert_eq!(
+        values,
+        ["0".to_owned(), a.to_string(), OTHER.to_owned()],
+        "`:close | e {OTHER}` in the window {b} on {SECOND}, beside the window {a} on {FIRST}, \
+         must close {b} and run the rest in {a}: (window {b} open, current window, the file {a} \
+         shows) must read (0, {a}, {OTHER}). {FIRST} in {a} with {b} closed means the rest of \
+         the line was skipped after a close that succeeded; {b} open means the close was refused."
+    );
+    f.shutdown();
+}
+
+/// C38: under `'nohidden'`, `:q | let g:wolf_rest = 1` on the only window of a modified
+/// buffer, one of two editor windows, is refused with `E37`, which shows as a toast, and the
+/// rest of the line is skipped.
+#[test]
+fn q_bar_line_refused_with_e37_under_nohidden_skips_the_rest() {
+    let f = Fixture::start();
+    let (_first, win) = f.split_first_and_second();
+    f.modify();
+    ex_command(&f.core, "set nohidden");
+    assert_eq!(
+        f.probe1("&hidden"),
+        "0",
+        "premise: `:set nohidden` must turn 'hidden' off"
+    );
+
+    ex_command(&f.core, "q | let g:wolf_rest = 1");
+    // A probe clears the toast, so the toast is read before any.
+    poll_until(
+        &f.waiter,
+        &format!(
+            "the toast to show E37 after `:q | let g:wolf_rest = 1` on the modified {SECOND} \
+             under 'nohidden'; none means the close went through, or was refused without an echo"
+        ),
+        || toast_text(&f.core),
+        |text| text.contains("E37"),
+    );
+    let values = f.probe(&[
+        format!("win_id2win({win}) > 0"),
+        "exists('g:wolf_rest')".to_owned(),
+        "winnr('$')".to_owned(),
+    ]);
+    assert_eq!(
+        values,
+        ["1", "0", "2"],
+        "a `:q` refused with E37 in the window {win} on the modified {SECOND} must keep it and \
+         skip the rest of the line: (window {win} open, g:wolf_rest exists, window count) must \
+         read (1, 0, 2). g:wolf_rest existing means the rest of the line ran after the refusal; \
+         window {win} closed means the quit closed it after all."
+    );
+    f.shutdown();
 }
 
 /// C18: `InputEvent::ClosePane` on the last pane beside the drawer closes the tab, as `:q` does.
