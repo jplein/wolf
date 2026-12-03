@@ -740,5 +740,5 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 
 **Decisions**
 
-- A tab that closes without its Neovim's check, which [`TabCloseGate`](#tabclosegateswift) marks on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
+- A tab that closes without its Neovim's check, marked in [`TabCloseGate`](#tabclosegateswift) on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
 - Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
