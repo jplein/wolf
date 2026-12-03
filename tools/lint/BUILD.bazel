@@ -420,6 +420,14 @@ sh_test(
     data = ["rust_version_check.sh"],
 )
 
+# ---- doc-lint scope ----
+
+sh_test(
+    name = "doc_lint_scope_test",
+    srcs = ["doc_lint_scope_test.sh"],
+    data = ["doc_lint_scope.sh"],
+)
+
 # ---- aggregates ----
 
 test_suite(
@@ -428,6 +436,7 @@ test_suite(
         ":clippy",
         ":comments",
         ":dev_shell_test",
+        ":doc_lint_scope_test",
         ":falsifier_text",
         ":falsifier_text_check_test",
         ":macos_test_tmpdir",

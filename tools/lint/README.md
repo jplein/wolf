@@ -289,6 +289,10 @@ Purpose: macOS only, the `bazelignore` gate. It writes a probe package under `.w
 
 Purpose: the `:comments` body: `doc-lint --files` over the files it is passed.
 
+#### `doc_lint_scope.sh`
+
+#### `doc_lint_scope_test.sh`
+
 #### `wolf_core_forbidden_deps.txt`
 
 Purpose: the patterns no entry of the dependency listing of `wolf-core` and `wolf-test-support` may contain, one per line, with `#` comment lines and blank lines skipped. Each is a case-insensitive substring, so a stem covers its variants: `gtk` covers `gtk4`, and `objc` covers the `objc2-core-*` crates an exact name would miss. It is the one copy both platforms' gates read.

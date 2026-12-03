@@ -132,9 +132,9 @@ core_deps_bazel() {
     | ./tools/lint/wolf_core_deps_check.sh
 }
 
-# Anchors and README entries are checked by the documentation gate, after the docs are written.
+# Every doc-lint rule, or all but anchors and README entries under WOLF_GATES_DOCS_PENDING=1.
 # See notes/gates.sh.md#doc-anchor
-doc_lint_scope=(--skip-doc-anchor --skip-readme-entry)
+doc_lint_scope=(--root "$PWD" $(./tools/lint/doc_lint_scope.sh))
 
 # Each Bazel command passes --lockfile_mode=error and each resolving cargo command --locked.
 # See notes/gates.sh.md#lockfiles
@@ -154,6 +154,7 @@ if [ "$platform" = linux ]; then
   run prettier-claude-test ./tools/lint/prettier_claude_test.sh
   run regina-sections-check-test ./tools/lint/regina_sections_check_test.sh
   run rust-version-check-test ./tools/lint/rust_version_check_test.sh
+  run doc-lint-scope-test ./tools/lint/doc_lint_scope_test.sh
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
@@ -172,7 +173,7 @@ if [ "$platform" = linux ]; then
   run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
     --all-targets -- -D warnings
   run test-doc-lint cargo test --locked --manifest-path tools/doc-lint/Cargo.toml
-  run doc-lint cargo run --locked --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . \
+  run doc-lint cargo run --locked --quiet --manifest-path tools/doc-lint/Cargo.toml -- \
     "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_cargo
   run clippy cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -193,7 +194,7 @@ else
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
-    -- --root "$PWD" "${doc_lint_scope[@]}"
+    -- "${doc_lint_scope[@]}"
   run wolf-core-deps core_deps_bazel
   run lint bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:check
   run lint-rust bazel build "${bazel_flags[@]}" --config=lint //...

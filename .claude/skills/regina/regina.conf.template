@@ -20,8 +20,9 @@ base = @BASE@
 workflow = nix
 # Read from the starting checkout, as the definitions it names are: part of the tool.
 flow = @ORIGIN@/.claude/skills/regina/flow.yaml
-# Regina starts it inside nix develop, where gates.sh runs its gates directly.
-gate-implementation = ./gates.sh
+# Regina starts it inside nix develop, where gates.sh runs its gates directly. The variable leaves
+# anchors and README entries, which are written after this gate, to the documentation gate.
+gate-implementation = WOLF_GATES_DOCS_PENDING=1 ./gates.sh
 # Prettier, the Markdown rules and doc-lint's checkout-wide rules, each run whatever the last gave.
 gate-documentation = s=0; prettier --check "**/*.md" || s=1; ./tools/lint/prettier_claude.sh || s=1; bazel test --color=no --curses=no --test_output=errors //tools/lint:markdown || s=1; bazel run --color=no --curses=no //tools/doc-lint:doc_lint -- --root "$PWD" || s=1; exit $s
 
