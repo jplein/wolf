@@ -501,7 +501,7 @@ Purpose: Checks the symbols cascade [`CellMetrics`](../../Sources/WolfMacOS/READ
 
 #### `SearchRowsTests.swift`
 
-Purpose: Checks that one version of a live content search decodes through [`SearchRows`](../../Sources/WolfMacOS/README.md#searchrowsswift) in a fixed number of bridge calls, over a real core and the pinned `rg` and five fixture files holding more matches than `SEARCH_MAX_ROWS`.
+Purpose: Checks that one version of a live content search decodes through [`SearchRows`](../../Sources/WolfMacOS/Sidebar/README.md#searchrowsswift) in a fixed number of bridge calls, over a real core and the pinned `rg` and five fixture files holding more matches than `SEARCH_MAX_ROWS`.
 
 **Covers**
 

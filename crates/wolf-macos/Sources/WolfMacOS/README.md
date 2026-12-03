@@ -10,6 +10,8 @@ Each compiles into this module and has its own README with the entries for its f
 
 - [`Terminal/`](Terminal/README.md) — the terminal pane view and the glyph painter.
 - [`Preview/`](Preview/README.md) — a Markdown preview web view's delegate and script-message handlers.
+- [`Sidebar/`](Sidebar/README.md) — the sidebar's file tree and content-search panels, the view that shows one at a time, and their wake bridges.
+- [`Pickers/`](Pickers/README.md) — the floating file picker, buffer picker and command palette, and the panel, chrome and rows they share.
 
 ## Files
 
@@ -52,24 +54,6 @@ Purpose: Builds and installs `NSApp.mainMenu`. Each Wolf command item carries th
 
 - About Wolf targets the coordinator's `showAboutPanel(_:)` rather than going nil-targeted to `NSApplication`, whose stock action shows no credits.
 - The front-end-only items (History, Project, Search, Install and Uninstall `wolf` Command) target the coordinator directly instead of carrying a tag, so `CommandKind.toggleSidebar`, `.sidebarShowProject` and `.searchInProject` never reach `CommandDispatcher` from a menu item. They still reach it from the nvim-drained path and from the command palette, whose static rows dispatch through it.
-
-#### `BufferPickerView.swift`
-
-Purpose: The floating buffer picker — a search field plus a results list backed by an `FfiBufferPicker` session, hosted in a picker panel. `BufferPickerRow` carries the chosen buffer's label, handle and modified flag out through `onActivate`, which the controller uses to switch the active pane.
-
-**Public API**
-
-- `open()` / `close()` — idempotent. `open()` snapshots a fresh session from the core's listed buffers.
-- `refresh()`, `moveSelection(delta:)`, `activateSelection()` — activation calls `onActivate` and then closes; with zero rows it does nothing.
-- `host` — set by `WolfWindowController` after construction. Weak, because the host owns this view as its panel's `contentView`.
-
-**Decisions**
-
-- The initial empty-query open preselects row 2, so a bare Return switches to the most-recently-used other buffer (telescope-style, like `Ctrl-^`). Later refreshes follow the shared `PickerSeam.restoredIndex` rule.
-- Activation records no MRU; ordering comes from Neovim's buffer list.
-- Candidates are fixed at open, so there is no wake bridge — `ranked()` re-filters synchronously per keystroke.
-- `close()` clears `isOpen` before dismissing the panel, because `orderOut` re-enters through `windowDidResignKey`; the guard makes that re-entry a no-op.
-- The panel background and the search bar are `PickerChrome` backdrops; the border alone stays a `CGColor`, which ignores appearance changes, so `viewDidChangeEffectiveAppearance()` re-resolves it inside `performAsCurrentDrawingAppearance`.
 
 #### `CellMetrics.swift`
 
@@ -119,25 +103,6 @@ Purpose: Maps a decoded `CommandKind` to its native AppKit action. Both the menu
 - The switch carries no `default` case, so adding a `CommandKind` variant fails to compile until it is handled here.
 - `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`TabCloseGate`](#tabclosegateswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed, so `windowShouldClose` lets it through unasked ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
 - `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
-
-#### `CommandPaletteView.swift`
-
-Purpose: The floating command palette — a search field plus a results list backed by an `FfiCommandPalette` session, hosted in a picker panel. `CommandPaletteRow` carries the label plus the payload for one of three actions: dispatch a static command, raise a window, or Open Folder on a recent folder.
-
-**Public API**
-
-- `open(otherWindows:)` — idempotent. `otherWindows` must exclude this window, which cannot switch to itself.
-- `close()`, `refresh()`, `moveSelection(delta:)`, `activateSelection()` — activation records the row's MRU key, hands the row to `onActivate`, then closes.
-- `host` — set by `WolfWindowController` after construction. Weak, because the host owns this view.
-
-**Decisions**
-
-- Candidates are fixed at open (recent dirs plus the added windows), so there is no wake bridge — `ranked()` re-filters synchronously per keystroke.
-- A row whose `row_kind` discriminant does not decode is skipped rather than trapped.
-
-**Gotchas**
-
-- Panel hosting, close re-entrancy and appearance-driven chrome re-resolution behave as in `BufferPickerView.swift`.
 
 #### `CompletionPopupView.swift`
 
@@ -200,23 +165,6 @@ Purpose: The "no folder open" overlay — a full-bleed subview of `PaneContainer
 **Gotchas**
 
 - It constrains itself to its superview in `viewDidMoveToSuperview`, so it must be added as a subview of the view it is meant to fill.
-
-#### `FileTreeView.swift`
-
-Purpose: The file-tree sidebar: an `NSOutlineView` driven by a long-lived `FfiFileSearch`, rooted at a synthetic cwd node.
-
-**Public API**
-
-- `start()` / `close()` — open and drop the tree-search session.
-- `refresh()` is immediate; `scheduleRefresh()` coalesces traversal batches to about one reload per frame.
-- `onRenderWake()` — re-roots on a cwd change, then accents and reveals what the active pane shows.
-- `setSidebarVisible(_:)` — relays the split item's `isCollapsed` KVO; refresh defers while collapsed.
-
-**Decisions**
-
-- `onRenderWake()`, `reroot(to:)`'s only caller, re-roots when `handle.cwd()` differs from its root: Neovim's cwd is the one authority. wolf-gnome's settle-point re-root ([`shell.rs`](../../../wolf-gnome/src/README.md#shellrs)) is an accepted divergence.
-- `TreeCellView` marks what the active pane shows with a [`SidebarRowStyle`](../WolfKeyMap/Sidebar/README.md#sidebarrowstyleswift) label color, never the selection tint.
-- `applyLabelColor()` re-sets the label's string, an apparent no-op: after an emphasized click AppKit ignores `textColor`, leaving the formerly current row accented. `WolfMacOSTests` fails without it.
 
 #### `FontRegistration.swift`
 
@@ -433,155 +381,6 @@ Purpose: Zoom Pane: one pane shown alone over the whole pane area.
 
 - `toggleZoom()`, `isZoomed`, `zoomedPaneId`, `visiblePaneFrames` — Zoom Pane, the saved zoom, frames by window ([why](../../../../notes/wolf-macos-decisions.md#zoom-pane)).
 
-#### `PickerChrome.swift`
-
-Purpose: Builds the two `NSVisualEffectView` backdrops a picker panel is made of — the full-bleed panel background and the rounded search-bar background.
-
-**Public API**
-
-- `PickerChrome.panelBackdrop(cornerRadius:)` / `searchBarBackdrop(cornerRadius:)` — configured, masked subviews the caller pins with constraints.
-
-**Decisions**
-
-- The backdrops are materials rather than `windowBackgroundColor` and `controlBackgroundColor` fills, because when the desktop tints windows the tint lives in the material, not in the colour. The results list is an `NSTableView`, which paints its own tinted material, so a flat fill leaves the list one shade and the padding and search bar around it another. Drawing the colour live instead of freezing it into a `CGColor` does not help: measured, both are the untinted shade.
-- `state` is `.active` rather than the default, which would drop the material — and the tint with it — whenever the panel is not key, which it is not while the editor behind it holds focus.
-- Corners come from `maskImage`, not a layer `cornerRadius`: a behind-window material is composited outside the view's own layer, leaving a layer mask with nothing to clip.
-
-#### `PickerPanel.swift`
-
-Purpose: The reusable borderless, non-activating child window that hosts one transient picker overlay in front of its owning main window. Constructed and driven by `PickerPanelHost`.
-
-**Decisions**
-
-- Key eligibility is the only reason this subclass exists: a borderless panel cannot become key by default, and the hosted search field's field editor needs a key window to accept typing. `canBecomeMain` stays `false` — the panel is transient chrome.
-- Hosting a picker in a child window rather than as a `PaneContainerView` subview is what puts it above the Markdown-preview `WKWebView`, which otherwise draws over sibling views regardless of subview order. The window server always composites a child window in front of its parent's content.
-
-#### `PickerPanelHost.swift`
-
-Purpose: Drives one picker's `PickerPanel` — presents it as a child window of the owning main window, sizes and positions it top-center, and funnels every dismissal into the picker's `close()`.
-
-**Public API**
-
-- `protocol PickerPanelHosting` — `presentPanel()` / `dismissPanel()` / `refitPanel()`, the seam a picker view calls through its weak `host`. Ownership runs the other way: controller to host to panel to picker view, all strong.
-- `init(parentWindow:paneContainer:contentView:onResignKey:)` — `onResignKey` must capture the picker weakly, since the host already reaches it strongly through the panel.
-
-**Decisions**
-
-- `windowDidResignKey` is the single dismissal funnel for click-outside, Cmd-Tab, Mission Control, and another window activating. Adding separate paths for these duplicates it.
-- `dismissPanel()` deliberately omits `makeKeyAndOrderFront` and `NSApp.activate`: a user who Cmd-Tabbed away should not be yanked back. It only hands first responder to the pane container for when the parent is next key.
-- `refitPanel()` measures height by pinning a temporary width constraint and reading `fittingSize`, because AppKit has no equivalent of UIKit's `systemLayoutSizeFitting(_:withHorizontalFittingPriority:verticalFittingPriority:)`.
-
-#### `PickerRow.swift`
-
-Purpose: A file-agnostic value type describing one row of a picker list: an optional icon, a single-line title, and an opaque activation `payload`.
-
-**Decisions**
-
-- Deliberately general, so the same panel and cell back other selectors. Only the picker's `activateSelection()` interprets `payload` — for files it is the absolute path; a buffer selector would put a buffer token there.
-- For files the title is the whole working-directory-relative path rather than the basename, because Neovim users expect to see paths.
-
-#### `PickerRowCellView.swift`
-
-Purpose: A reusable `NSTableCellView` rendering a `PickerRow` as a leading icon plus one title label, general enough to back any picker or selector.
-
-**Public API**
-
-- `init(iconLeadingInset:labelLeadingInset:)` — the caller derives both insets from the search-bar layout so the icon lines up with the magnifier and the text with the typed text.
-- `rowHeight(iconSize:titleFont:verticalPadding:)` — the fixed list row height: the taller of icon and title line, plus padding that leaves room for descenders.
-
-**Decisions**
-
-- The title's first baseline is pinned slightly above the icon view's bottom edge rather than to it, because Finder icon images carry a transparent bottom margin below the drawn glyph; anchoring to the raw bottom leaves the text visibly low.
-
-#### `PickerView.swift`
-
-Purpose: The floating file picker: a hand-built search bar over an `NSTableView`, fed by a live `FfiFileSearch` session and presented in its own child panel.
-
-**Public API**
-
-- `open()` / `close()` — idempotent; `close()` drops the search session, cancelling the background traversal.
-- `weak var host: PickerPanelHosting?` — set by `WolfWindowController`. Presentation, dismissal, and refit all go through it, so this view is never added to a superview.
-- `refresh()` (immediate), `scheduleRefresh()` (coalesced), `moveSelection(delta:)`, and `activateSelection()` — which opens the selected row (or the first when none is selected) and closes, and is a no-op with no rows.
-
-**Gotchas**
-
-- Close re-entrancy and the chrome's appearance handling behave as in [`BufferPickerView.swift`](#bufferpickerviewswift).
-- While open, the panel is key and the search field holds first responder, so `PaneContainerView.keyDown` never fires and keys do not reach Neovim.
-
-#### `PickerWakeBridge.swift`
-
-Purpose: Installs the process-global file-search wake callback so wolf-core's traversal batches reach the picker of the tab whose core fired. Same thunk shape as [`TreeWakeBridge`](#treewakebridgeswift).
-
-**Public API**
-
-- `install()` — called once at launch.
-
-**Decisions**
-
-- The wake requests a coalesced `scheduleRefresh()` rather than `refresh()`, so a large traversal's burst of batch wakes collapses to one re-rank per frame. A wake after the picker has closed is a no-op.
-
-#### `SearchRows.swift`
-
-Purpose: Decodes one version of core's search projection, the columns of [`FfiSearchProjection`](../../../wolf-ffi/src/README.md#content-search), into `SearchView`'s rows and its notice.
-
-**Public API**
-
-- `SearchProjectionColumns` — the projection's columns under camel-case names. `FfiSearchProjectionRef` conforms; a test wraps it to count reads.
-- `SearchRows.build(from:)` — reads each column exactly once, so a version costs a fixed number of bridge calls however many rows it has.
-
-**Decisions**
-
-- The conformance copies each vector through `as_ptr()` and `len()` inside `withExtendedLifetime`. Iterating a `RustVec` makes a bridge call per element, and without the lifetime extension Swift may release the vector before `Array` has copied it.
-- Columns whose lengths or offsets disagree yield no rows and the notice, because decoding them would trap on an index and abort the app.
-
-#### `SearchView.swift`
-
-Purpose: The sidebar content-search panel — a query field and three toggles above an `NSOutlineView` of ripgrep-backed results, grouped as matched files with their matching lines beneath. The rows are core's capped projection, decoded by [`SearchRows`](#searchrowsswift), and a label under the toggles shows core's notice when they do not hold every match. Line windowing, the byte-to-UTF-16 span mapping, and the char budget live in wolf-core's `search_tree` and the `WolfKeyMap` seams, not here.
-
-**Public API**
-
-- `init(handle:paneContainer:)`, `seedToggles()`, `focusSearchField()`, `setSidebarVisible(_:)`, `scheduleRefresh()`, `refresh()`, `close()`.
-- `query`, `caseSensitive`, `useRegex`, `allFiles`, `searchedQuery`, `restore(…)` — the panel the window state saves and restores. `onChange` reports Return and toggle clicks, which wake no core.
-- `SearchFileItem` / `SearchLineItem` — the outline's row models. `absPath` is the identity `NSOutlineView` keys expansion and selection on.
-
-**Decisions**
-
-- Searching is wired to the field's action (Return), and `controlTextDidChange` and the toggles deliberately run nothing, because each run spawns an rg subprocess. Assigning `search` replaces the session, which cancels the previous subprocess.
-- Activating a line row opens through [`PaneContainerView.openPickedFile`](#panecontainerviewfileopenswift) at the match's line and column. A preview has no cursor, so they reach nvim only when the file is edited.
-- The notice label shares a vertical `NSStackView` with the toggles, because a hidden arranged view is detached with its spacing, so an empty notice leaves no gap.
-
-#### `SearchWakeBridge.swift`
-
-Purpose: Installs the process-global content-search wake so each streamed ripgrep batch reaches the `SearchView` of the tab whose core fired. Same thunk shape as [`TreeWakeBridge`](#treewakebridgeswift).
-
-**Public API**
-
-- `install()` — called once at launch.
-
-**Decisions**
-
-- The wake asks for a coalesced refresh, which an idle panel no-ops on its own version gate.
-
-#### `SidebarContainerView.swift`
-
-Purpose: The sidebar body — `FileTreeView` or `SearchView`, one shown at a time, chosen by the toolbar's sidebar control in [`MainWindow.swift`](#mainwindowswift). Adopted directly as the sidebar's hosted view.
-
-**Public API**
-
-- `init(tree:search:)`, plus `tree` and `search` so the controller can reach either child.
-- `mode`, `setMode(_:)`, and `setSidebarVisible(_:)`, which is where the split item's `isCollapsed` KVO is relayed.
-- `onChange` — fired by a mode change and relayed from `search.onChange`, so the controller can schedule a state write.
-
-**Decisions**
-
-- Both children stay in the view hierarchy and the inactive one is hidden, so switching modes preserves each panel's state.
-- `setSidebarVisible` passes `visible && mode == …` down, so the inactive child's refresh gate stays closed and it does no work while off-screen.
-- Both children are pinned to the top of the safe area, not of the view, which keeps them clear of the transparent full-size-content titlebar.
-
-**Gotchas**
-
-- `setMode(_:)` only swaps which child is shown. Seeding the search toggles and focusing its field is the caller's job: `MainWindow.showSidebar(panel:)` focuses, and the toolbar control's action also seeds.
-
 #### `StatePersistence.swift`
 
 Purpose: Watches one window's geometry, sidebar collapse state, and tab-group membership/selection, calling an injected `onChange` on every change. The owning `WolfWindowController` wires that closure to the coordinator's coalesced whole-tree snapshot, so the window state tracks the live UI.
@@ -666,28 +465,9 @@ Purpose: The `ext_messages` message toast — an overlay view that `PaneContaine
 - `acceptsFirstResponder` is false: the container decides whether a wheel gesture reaches `scrollBy`. Scrolling while hovering the toast is the single gesture that must not reach Neovim or a terminal session, because any input dismisses the toast core-side — making this view a responder-chain scroll target would defeat that.
 - The scroll offset resets only when the line count changes, so a repeat wake carrying the same message keeps the user's position.
 
-#### `TreeWakeBridge.swift`
-
-Purpose: Registers the file-tree traversal wake with the Rust core at launch and routes each wake to the sidebar of the tab whose core fired it.
-
-Shared `*WakeBridge` shape: core fires the registered `extern "C"` callback carrying its core's token on whichever thread made the change, the main thread included ([why](../../../../notes/wolf-ffi-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)); the thunk always hops to the main thread asynchronously, resolves the token through `WindowRegistry`, and calls one method on the resulting `TabCore`.
-
-**Public API**
-
-- `install()` — call once per process, at launch.
-
-**Decisions**
-
-- The thunk closure captures nothing but the global `WindowRegistry`. That is what lets it convert to a `@convention(c)` function pointer; capturing any per-window state breaks the conversion outright.
-- The tree is asked for a coalesced refresh, so a large directory's batch wakes collapse to at most one reload per frame.
-
-**Gotchas**
-
-- A wake arriving after a tree has closed is harmless — the refresh is a no-op when closed.
-
 #### `WakeBridge.swift`
 
-Purpose: Registers the editor render wake with the Rust core at launch, driving a repaint of the right window. Same thunk shape as `TreeWakeBridge`.
+Purpose: Registers the editor render wake with the Rust core at launch, driving a repaint of the right window. Same thunk shape as [`TreeWakeBridge`](Sidebar/README.md#treewakebridgeswift).
 
 **Public API**
 
