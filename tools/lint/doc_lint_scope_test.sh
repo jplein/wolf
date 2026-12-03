@@ -9,7 +9,7 @@ if [[ ! -f "${script}" ]]; then
   echo "FAIL: ${script} not found (under Bazel it must be in the sh_test data)" >&2
   exit 1
 fi
-# gates.sh runs the script by its path, so a missing exec bit would fail the doc-lint step.
+# gates.sh runs the script by its path; without the exec bit it silently drops the skips.
 if [[ ! -x "${script}" ]]; then
   echo "FAIL: ${script} is not executable, so gates.sh cannot run it by its path" >&2
   exit 1
@@ -65,7 +65,8 @@ finish() {
 # expect_clean_exit: status 0 and nothing on stderr, which gates.sh would not show as a failure.
 expect_clean_exit() {
   if [[ "${status}" -ne 0 ]]; then
-    fail "exited ${status}, want 0: gates.sh's set -e would stop before any gate ran"
+    fail "exited ${status}, want 0: gates.sh ignores this status, so the failure goes unseen" \
+      "and doc-lint runs with whatever was printed"
   fi
   if [[ -s "${err}" ]]; then
     fail "wrote to stderr: the script errs or warns where it should only print its flags"
