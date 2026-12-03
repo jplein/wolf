@@ -1,0 +1,31 @@
+# Retrospective: split `notes/recommendations-2026-11-27.md` into parts and shorten its statuses
+
+Last verified at commit `95dccd2746a65d658557c0dd321ffb59ca64b94c`.
+
+The task moved the finding sections of the 100,577-byte review note whole into three parts under `notes/recommendations-2026-11-27/`, of 31,410, 21,295 and 25,968 bytes, and left the note at 21,520. Every status line and `Done` cell that named a task beside a retrospective link and a commit now names the task alone, as `review-1 task 1`. Plan 1 was `documentation-only`, so `technical-writer-1` made the whole change in commit `95dccd2`.
+
+There was no rejection, discrepancy, resume or failed gate. Both gates passed on their first run on both workers, and review 1 approved with no note to fix, so there was no notes pass and neither `check-implementation-notes` nor `check-documentation-notes` ran.
+
+The three invocations cost $4.88 and about 12.6 minutes of agent time (measured: their `result` records). `architect-1` cost $2.98 (52 turns, 8.5 minutes), `reviewer-1` $1.14 (23 turns) and `technical-writer-1` $0.75 (17 turns).
+
+## What went well
+
+- **A site-by-site table let the writer apply the change in 17 turns.** Plan 1 §5.2 listed each status to rewrite by the text that locates it, with its new text and occurrence count. `technical-writer-1` cut the ranges with `sed`, applied the table with one `perl` call, and got the byte sizes the plan measured (measured: its transcript and report). This supports [split-frames-10](split-frames-10.md) recommendation 4: a mechanical change whose plan carries exact texts costs its maker little.
+- **The byte-identical heading rule of `notes/doc-size-pass.md` left no anchor to fix outside the note.** Only one fragment link crossed the split, `[Races](#races)`, and the moved text's relative links needed only a `../` prefix (plan 1 §5.1, §5.3).
+- **doc-lint's `md-link` and `md-anchor` proved the retargets on both workers.** The documentation gate's `doc_lint --root` on macOS and its Cargo run on Linux exited 0, so every `../` link and the new `races-and-scale.md#races` link resolve (`documentation-1` and its Linux log; review 1 §7). Nobody had to check a link by hand to trust it, though the reviewer also did.
+- **`markdown_check.sh` over named files is the request's own check.** "Done means" asked for no `big-file` warning on four files, and the architect, the writer and the Linux gate's `markdown_all.sh` each ran it directly (measured: their transcripts and `documentation-1.linux.log`).
+
+## What did not go well
+
+- **The task instructions expected links to retarget that did not exist.** They said links into moved headings were "most in `notes/retrospectives/`" and gave them to the coder. `git grep 'recommendations-2026-11-27.md#'` prints nothing at the base commit `3306a80`, at `c79dc88` or at `HEAD` (measured: plan 1 §1, review 1 §2, and a run here). It cost `architect-1` two commands, and the empty coder half allowed the `documentation-only` route. Why the instructions assumed links is a guess: earlier splits in this request, such as [split-frames-10](split-frames-10.md), had them.
+- **The rehearsal was again most of the cost.** `architect-1` spent $2.98 of $4.88, 61%. From its 31st of 51 tool calls on, it built the whole change in a scratch tree with its own Python split and rewrite scripts and linted it with prettier, `markdown_check.sh` and `doc_lint` (measured: its transcript). The writer then rebuilt the same result from the plan's prose with `sed` and `perl`. This is the pattern [split-frames-10](split-frames-10.md) names in "What did not go well", come up again.
+- **The section comparison was scripted by hand in all three agents again.** `architect-1` compared the parts against the original in its scratch tree, `technical-writer-1` sorted the heading lines of the four files and compared them with `cmp`, and `reviewer-1` cut the ranges from `git show c79dc88:` and word-diffed each against its part (measured: their transcripts). This is [split-frames-10](split-frames-10.md) recommendation 3, come up again.
+- **"Done means" named `./gates.sh` for a documentation-only task.** The flow ran the implementation gate on `c79dc88`, the tree before any edit, and never on `95dccd2`, so plan 1 §6.5 and review 1 §7 each had to argue that the two gates together amount to `./gates.sh`. That gate run took about ten minutes between `architect-1`'s end and the writer's prompt (a guess from file times). This is [cleanup-15](cleanup-15.md) recommendation 5, come up again; the task's instructions did not carry it.
+
+## Recommendations
+
+1. **Write a documentation-only task's "Done means" against the documentation gate.** Carry [cleanup-15](cleanup-15.md) recommendation 5 into the task template in `.claude/skills/regina/SKILL.md` § "The task files". Here it would have spared plan 1 §6.5 and review 1 §7 their argument that the gate that ran stands in for the one named.
+2. **Give the section comparison a command.** This is [split-frames-10](split-frames-10.md) recommendation 3, come up again for the fifth time in this request. Here three agents each wrote their own comparison of moved sections against `git show <landed>:<file>`.
+3. **Check a task file's premise about links before writing it.** The person who writes the task files could run the `git grep` the instructions quote and name the files it prints, or say there are none. Here the claim was false and cost one check, but a false claim that hands work to the coder can force a `code` route where `documentation-only` would do.
+4. **Decide whether a commit-only status whose task is known names the task** (review 1, first note). T5's `Done` cell in `notes/recommendations-2026-11-27/structure.md` says "Partly: the macro, `9cfc875`." while D3's line names the same work "the `wolf_nvim_test` macro of cleanup task 5". The instructions kept commit-only cells, so this is a choice for a later request, which would make the form uniform.
+5. **Name the `Settled` column in the note's status paragraph** (review 1, second note). The paragraph in `notes/recommendations-2026-11-27.md` names status lines and `Done` columns, but the documentation table's `Settled` column holds statuses too, and this task set one of its cells to the short form.
