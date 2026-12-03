@@ -449,6 +449,12 @@ Real Neovim.
 
 **Covers** — a typed `:cd` landing its target at rank 0 of the recent-dirs MRU.
 
+#### `redraw_frames.rs`
+
+Headless.
+
+**Covers** — `RedrawFold`'s publish at `flush`, and the row versions and stamps each kind of grid change sets.
+
 #### `redraw_grid.rs`
 
 Real Neovim.

@@ -10,7 +10,7 @@ No reviewer found a data race, a lock-order cycle, or a guard held across an `.a
 
 ### R1. A paint can read half of a redraw
 
-Open.
+Done: split-frames task 13.
 
 **Medium. Verified for the mechanism; visible tearing is suspected.**
 

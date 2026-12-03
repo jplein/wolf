@@ -8,7 +8,7 @@ A part of the [code review of 2026-11-27](../recommendations-2026-11-27.md), who
 
 ### A1. Publish editor frames, as terminal frames are published
 
-Open.
+Partly done: core publishes editor frames by split-frames task 13.
 
 **The one structural change that pays for itself several times. Design recommendation.**
 
@@ -196,7 +196,7 @@ The repository's rule is that such a disagreement is a defect in one of the two.
 | Document | Says | Code | Settled |
 | --- | --- | --- | --- |
 | [`architecture.md`](../../specs/architecture.md), decision 10 | No user-config source path is added | `init.lua` loads `init_user.lua` last | Fixed in review-2 task 16 |
-| [`architecture.md`](../../specs/architecture.md) | The snapshot is a complete, paint-ready frame | Not between redraw batches (R1) | Fixed in review-2 task 16; R1 stays open |
+| [`architecture.md`](../../specs/architecture.md) | The snapshot is a complete, paint-ready frame | Not between redraw batches (R1) | Fixed in review-2 task 16; R1 by split-frames task 13 |
 | [`application-state.md`](../../specs/application-state.md) §5 | Launch recreates every window | GNOME caps it (C3) | Fixed in review-2 task 16; C3 stays open |
 | [`wolf-core-decisions.md`](../wolf-core-decisions.md) | The browser preview is blank after a restart until the command is run again | Re-running reuses the server and its stale handle, so it never recovers. The code is wrong; give the server the shared handle | No longer holds: review-1 task 6 records the spawn-time handle as a present limitation. The server is not given the shared handle |
 | [`wolf-core-decisions.md`](../wolf-core-decisions.md) | Cancelling a search kills ripgrep | Not before the child is published (R4) | Fixed in review-2 task 16; R4's cancelled search stays open |

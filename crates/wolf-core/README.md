@@ -27,7 +27,7 @@ Everything below is re-exported from the crate root as `wolf_core::…`. The own
 | Area               | Entry points                                                                                                                                  |
 | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | Lifecycle          | `WolfCore`, `CoreConfig`, `CoreError`, `SnapshotReadGuard`                                                                                    |
-| Render state       | `Snapshot`, `SharedSnapshot`, `Grid`, `Cell`, `Cursor`, `WinInfo`, `Viewport`                                                                 |
+| Render state       | `Snapshot`, `SharedSnapshot`, `GridFrame`, `Grid`, `Cell`, `Cursor`, `WinInfo`, `Viewport`                                                    |
 | Wake               | `WakeFn`                                                                                                                                      |
 | Input              | `InputEvent`, `KeyEvent`, `MouseEvent`, `ScrollEvent`, `key_to_notation`                                                                      |
 | Layout intents     | `LayoutIntent`, `SplitOrientation`, `FocusDir`                                                                                                |

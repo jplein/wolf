@@ -64,11 +64,16 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 
 #### `redraw.rs`
 
-The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core/threading.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../specs/init-lua-contract.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
+The `nvim-rs` handler: folds each `redraw` notification into `RedrawFold`, which publishes into `Snapshot` at `flush`, and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core/threading.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../specs/init-lua-contract.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
+
+**Public API**
+
+- `RedrawFold` is public for the headless tests alone.
 
 **Decisions**
 
-- Only `flush` bumps `seq`; out-of-band notifications wake without bumping it, so a repaint gated on `seq` alone misses them. Which notifications wake at all is the condition in [the core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract).
+- [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake and that only `flush` bumps `seq`.
+- `default_colors_set` stamps every row of every grid, because Neovim leaves the repaint after new default colors to the UI; `hl_attr_define` stamps none, because Neovim redraws the cells of an id it redefines.
 
 **Gotchas**
 
@@ -77,14 +82,14 @@ The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the 
 
 #### `render.rs`
 
-The toolkit-agnostic render-state model: `Snapshot` is a paint-ready frame once a `flush` has been applied ([why](../../../specs/architecture.md#output-render-state-core--front-end)), and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core/threading.md`](../../../notes/wolf-core/threading.md#threading-and-locking).
+The toolkit-agnostic render-state model: `Snapshot` holds only flushed redraw state ([why](../../../specs/architecture.md#output-render-state-core--front-end)), each grid an immutable `GridFrame` behind an `Arc`, and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core/threading.md`](../../../notes/wolf-core/threading.md#threading-and-locking).
 
 **Public API**
 
+- `grid_mut` copies a shared frame and stamps no row: it builds a snapshot by hand and never stands in for the fold.
 - A `Cell` with empty `text` is either never-painted or the trailing half of a double-width glyph; `Grid::row_text` renders both as one space to keep columns aligned.
 - `active_grid` falls back to a shared empty `0x0` grid, so a caller never dereferences a missing grid.
 - `Toast::is_prompt` is the dismiss-on-input gate: a `confirm` toast must survive a passing keystroke.
-- `Snapshot.markdown_cursors` is keyed by source buffer number. `MarkdownCursor.line` is 1-based and `col` a 0-based character column; an absent entry or `line == 0` means unknown.
 
 **Decisions**
 
