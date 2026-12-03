@@ -483,7 +483,7 @@ cargo fmt                        # rewrite in place
 
 These cover `wolf-gnome` too, which the Bazel targets deliberately skip. swift-format has no Cargo equivalent and needs a macOS host.
 
-On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's rustfmt, with paths relative to the repository root. Linux's `fmt` gate stays the judge, since it runs a different rustfmt; [`tools/lint/README.md`](tools/lint/README.md#caveats) says how far the two agree.
+On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's rustfmt, with paths relative to the repository root. Linux's `fmt` gate stays the judge, since it runs a different rustfmt; [`tools/lint/README.md`](tools/lint/README.md#rustfmt_filessh) says how far the two agree.
 
 ```sh
 bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…
