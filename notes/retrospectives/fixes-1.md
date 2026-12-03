@@ -23,7 +23,7 @@ The eight invocations cost about $22.66 and 83 minutes. `architect-1` was the la
 - **Running one XCTest method is still not in `build.md`.** `coder-1` found `--test_filter=<Class>/<method>` by trying it and named the gap in its report. Plan 2 left it to the retrospective. This is recommendation 5 of [open-items-11](open-items-11.md), come up again.
 - **The new real-Neovim `rust_test` was written out by hand again.** `crates/wolf-core/BUILD.bazel` gained 28 lines for `sigpipe`, repeating the runfiles, `WOLF_*` env, tags and deps of `nvim_liveness`. This is recommendation 1 of [round-4-3](round-4-3.md), and recommendation 6 of [regina-land-terminfo-2](regina-land-terminfo-2.md), come up again.
 - **A G1 readback name is written in three places.** Each of G1's five readback constants is declared in `smoke_headless/terminal.rs`, imported into `fixture_guards.rs`, and listed in `RELAUNCH_FIXTURE_NAMES` with its name as a string and its test's name. That is about 28 lines in `fixture_guards.rs` for one smoke. Plan 1 said G1 "registers no terms", and `test-writer-1` registered the names anyway, following the termflow smoke, reading the plan as meaning OCR terms only.
-- **One earlier report is now wrong.** [ghostty-3](ghostty-3.md) says "Nothing in the repository ignores `SIGPIPE`". `WolfCore::start` now does, as `notes/wolf-core-decisions.md` § Liveness and restart says.
+- **One earlier report is now wrong.** [ghostty-3](ghostty-3.md) says "Nothing in the repository ignores `SIGPIPE`". `WolfCore::start` now does, as `notes/wolf-core/threading.md` § Liveness and restart says.
 
 ## Recommendations
 
