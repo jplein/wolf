@@ -6,7 +6,7 @@ Last verified at commit `d73a3076575aaf2ed5ae4b25117131998e0035cf`.
 
 nixpkgs supplies the GTK stack, the runtime assets the package ships (Neovim, ripgrep and nvim-treesitter), and the Zig 0.17 that builds libghostty-vt, so `nix flake update nixpkgs` moves them together. An update that drops `zig_0_17`, like a libghostty-vt bump that needs another Zig minor, moves both `wolfGhosttyVt`'s Zig and `//bazel/zig`. The Rust toolchain is rust-overlay's build of [the pinned version](#rust-toolchain-pin), for the devShell and the package alike: rustc, cargo, clippy, rustfmt, and the `rust-src` and `rust-analyzer` extensions.
 
-The single input is deliberate: do not split the runtime assets into an input of their own. An update that moves Neovim owes the full verification gate in `build.md`, because [`runtime/nvim/README.md`](../runtime/nvim/README.md), [the init.lua notes](runtime/nvim/init.lua.md) and the test comments state measured claims per Neovim version.
+The single input is deliberate: do not split the runtime assets into an input of their own. An update that moves Neovim owes the full verification gate in `build.md`, because [`runtime/nvim/README.md`](../runtime/nvim/README.md), [`specs/init-lua-contract.md`](../specs/init-lua-contract.md), [the init.lua notes](runtime/nvim/init.lua.md) and the test comments state measured claims per Neovim version.
 
 macOS pins its own Neovim and nvim-treesitter under `bazel/`, matched by hand to this lock, so an update that moves either also owes the matching `bazel/nvim` or `bazel/nvim-treesitter` bump and a run of `//bazel/treesitter-parsers:queries_compile_test` on the macOS host.
 

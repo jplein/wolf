@@ -197,7 +197,7 @@ Real Neovim, in a binary of its own.
 
 Real Neovim and the default shell, pinned to `/bin/sh`, in the drawer's pty; `size = "medium"`.
 
-**Covers** — the tab's last pane beside the drawer, which [`wolf_setup_layout`](../../../runtime/nvim/README.md#wolf_setup_layoutchan) defines with the drawer not counting.
+**Covers** — the tab's last pane beside the drawer, which [`wolf_setup_layout`](../../../specs/init-lua-contract.md#wolf_setup_layoutchan) defines with the drawer not counting.
 
 #### `editorconfig.rs`
 

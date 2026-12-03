@@ -64,7 +64,7 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 
 #### `redraw.rs`
 
-The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core/threading.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../runtime/nvim/README.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
+The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core/threading.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../specs/init-lua-contract.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
 
 **Decisions**
 
@@ -233,7 +233,7 @@ The toolkit-neutral input vocabulary and its translation into Neovim keystroke n
 **Decisions**
 
 - `is_typing` decides what a restart drops as typing ([`api.rs`](#apirs)), and `is_fast_input` what the [pump](#pumprs) may send past a waiting call.
-- `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, and `SaveBufferAs` through `wolf_buf_path_cmd`, which calls it with the pinned buffer current. None goes through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
+- `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, and `SaveBufferAs` through `wolf_buf_path_cmd`, which calls it with the pinned buffer current. None goes through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
 - Every request an event makes logs Neovim's error answer and echoes the Ex error in it, since Neovim shows none a request raised ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 
 **Gotchas**
