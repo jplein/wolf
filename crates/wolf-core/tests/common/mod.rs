@@ -391,7 +391,7 @@ pub fn ex_command(core: &WolfCore, cmd: &str) {
 ///
 /// nvim dies inside its own `:lua` command, so what the snapshot's command line shows afterwards
 /// is not pinned: a dying nvim's last frames may never land.
-/// See notes/wolf-core-decisions.md#threading-and-locking
+/// See notes/wolf-core/threading.md#threading-and-locking
 pub fn self_sigkill(core: &WolfCore) {
     ex_command(core, "lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)");
 }

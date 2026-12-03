@@ -627,7 +627,7 @@ fn projection_clamps_a_wide_budget_so_a_cut_line_keeps_its_cut() {
 /// `SEARCH_LINE_CONTEXT` characters, the shortest window core stores for a line it cut; a read
 /// at a budget of exactly `SEARCH_LINE_CONTEXT` still shows its right ellipsis.
 ///
-/// `notes/wolf-core-decisions.md#the-content-search-ceiling` records that a match left with no
+/// `notes/wolf-core/search.md#the-content-search-ceiling` records that a match left with no
 /// range is stored as the line's head. A row of all of the head with `truncated_right` false is
 /// a budget that held it whole.
 #[test]

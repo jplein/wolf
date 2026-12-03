@@ -308,7 +308,7 @@ async fn join_slot<T>(slot: &mut Option<JoinHandle<T>>) -> Result<T, JoinError> 
 /// The [`Rpc`] one batch is applied through. While a call is unanswered it keeps receiving input,
 /// releases held fast input to a Neovim that waits on a keystroke, and answers a queued turn then.
 ///
-/// See notes/wolf-core-decisions.md#threading-and-locking
+/// See notes/wolf-core/threading.md#threading-and-locking
 struct Driver<'a> {
     target: &'a PumpTarget,
     rx: &'a mut UnboundedReceiver<QueuedInput>,

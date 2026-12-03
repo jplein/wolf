@@ -9,7 +9,7 @@
 //!
 //! ## Measured premises (pinned Neovim 0.12.6)
 //!
-//! Recorded in `notes/wolf-core-decisions.md#threading-and-locking`.
+//! Recorded in `notes/wolf-core/threading.md#threading-and-locking`.
 //!
 //! - After `<C-w>` and after a count, `nvim_get_mode` answers at once with `blocking: true`,
 //!   while any other request on the channel waits for the next key. With a `<C-w>` mapping

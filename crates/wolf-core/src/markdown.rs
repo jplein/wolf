@@ -2237,7 +2237,7 @@ mod tests {
     }
 
     // Inline-level marker anchoring.
-    // See notes/wolf-core-decisions.md#the-preview-position-marker-contract
+    // See notes/wolf-core/preview.md#the-preview-position-marker-contract
 
     /// The rendered document's `<body …>` INNER html: the slice between the body
     /// start tag's `>` and the closing `</body>`.
@@ -3048,7 +3048,7 @@ mod tests {
     }
 
     /// A split lands INSIDE an inline element. Both the module docs and
-    /// `notes/wolf-core-decisions.md#the-preview-position-marker-contract` state that an
+    /// `notes/wolf-core/preview.md#the-preview-position-marker-contract` state that an
     /// interior anchor is placed within the rendered inline flow — including inside
     /// `<em>` / `<strong>` / `<a>` text — and nothing else in the suite pins it.
     ///

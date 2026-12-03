@@ -62,7 +62,7 @@ const RPC_TIMEOUT_DEFAULT: Duration = Duration::from_secs(5);
 
 /// Worker threads of each core's tokio runtime: each tab owns a core, so tokio's default of a
 /// worker per CPU core multiplies by the tabs, and nothing in core holds a worker for long.
-/// See notes/wolf-core-decisions.md#threading-and-locking
+/// See notes/wolf-core/threading.md#threading-and-locking
 const RUNTIME_WORKER_THREADS: usize = 2;
 
 /// The name of every thread of a core's tokio runtime, its blocking pool's included. Within the
@@ -397,7 +397,7 @@ fn raise_descriptor_limit() {
 
 /// `MruStore`, `RecentDirs` and `CommandMru` on one `wolf.sqlite` connection, or disabled
 /// stores when [`state_dir`] cannot be resolved.
-/// See notes/wolf-core-decisions.md#one-connection-for-the-recency-stores
+/// See notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores
 fn open_stores() -> (MruStore, RecentDirs, CommandMru) {
     let Some(dir) = state_dir() else {
         return (
@@ -435,7 +435,7 @@ impl WolfCore {
     /// A Neovim that does not finish its attach and setup within
     /// [`NvimConfig::start_timeout`] is killed, and `start` fails with
     /// [`NvimError::StartTimeout`].
-    /// See notes/wolf-core-decisions.md#liveness-and-restart
+    /// See notes/wolf-core/threading.md#liveness-and-restart
     pub fn start(cfg: CoreConfig, wake: WakeFn) -> Result<Self, CoreError> {
         // SAFETY: setting a disposition to `SIG_IGN` installs no handler.
         unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
@@ -546,7 +546,7 @@ impl WolfCore {
         ))?;
 
         // The single FIFO input consumer fuses consecutive `Key` events into one `nvim_input`.
-        // See notes/wolf-core-decisions.md#threading-and-locking
+        // See notes/wolf-core/threading.md#threading-and-locking
         let (input_tx, input_rx) = mpsc::unbounded_channel::<QueuedInput>();
         // A restart swaps the respawned nvim's handle in here, and the pump reads it per batch.
         let shared_handle = Arc::new(RwLock::new(PumpTarget {
@@ -807,7 +807,7 @@ impl WolfCore {
     /// shutdown) is logged and yields an empty string, which the front-end web view
     /// loads as a blank document rather than failing.
     ///
-    /// The call reaches Neovim at once, ahead of queued input (notes/wolf-core-decisions.md#threading-and-locking).
+    /// The call reaches Neovim at once, ahead of queued input (notes/wolf-core/threading.md#threading-and-locking).
     #[must_use]
     pub fn render_preview(&self, source_bufnr: i64) -> String {
         let nvim = self.nvim.borrow();
@@ -1368,7 +1368,7 @@ impl WolfCore {
     /// Blocks briefly on the captive nvim via
     /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout)) to run the `wolf_rebuild_layout` helper, which
-    /// reaches Neovim at once, ahead of queued input (notes/wolf-core-decisions.md#threading-and-locking).
+    /// reaches Neovim at once, ahead of queued input (notes/wolf-core/threading.md#threading-and-locking).
     /// nvim produces only the window COUNT + TOPOLOGY + per-window BUFFER, plus the
     /// cursor and top line an edit leaf carries as `cursor` and `top_line`, with the
     /// line clamped to the buffer; sizes come from the front-end's weights. An RPC
@@ -1963,7 +1963,7 @@ impl WolfCore {
     /// The session starts in the tabpage cwd of the target window, falling back to the
     /// live and then the configured cwd. Blocks on Neovim through
     /// [`block_on_rpc`](Self::block_on_rpc), reaching it at once, ahead of queued input
-    /// (notes/wolf-core-decisions.md#threading-and-locking); when it returns, the binding is in
+    /// (notes/wolf-core/threading.md#threading-and-locking); when it returns, the binding is in
     /// [`Snapshot::win_buffers`](crate::render::Snapshot::win_buffers) and the session's
     /// first frame is published.
     #[must_use]
@@ -2000,7 +2000,7 @@ impl WolfCore {
     /// session. Front-ends rebind every [`live_terminals`](Self::live_terminals) entry this
     /// way after a [`restart_nvim`](Self::restart_nvim). Blocks as
     /// [`open_terminal`](Self::open_terminal) does, reaching Neovim at once, ahead of queued
-    /// input (notes/wolf-core-decisions.md#threading-and-locking); [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
+    /// input (notes/wolf-core/threading.md#threading-and-locking); [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
     #[must_use]
     pub fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
         self.terminals.is_live(id) && self.bind_placeholder(id, target)

@@ -171,7 +171,7 @@ Field-level detail — why `Grid::resize` preserves rather than clears, why `Win
 
 `start_file_search(wake)` returns a `FileSearch` whose `read()` yields an owned guard over `entries: Vec<FileEntry>`, `complete`, `truncated`, and a monotonic `version`. The recent-files seed is present synchronously; a background walk streams the rest in, bumping `version` and firing the same wake after each batch. Dropping or cancelling the handle stops the traversal. A `FileEntry` carries an absolute `path`, a root-relative `display`, and an optional `mru_rank`.
 
-A live session also tracks the filesystem: a change performed through the captive Neovim re-walks the session and swaps its entry list, bumping `version` and firing the same wake, so a long-lived session — the tree sidebar — follows the project. Changes made outside nvim surface at the next trigger edge, such as the app regaining focus, rather than immediately ([`wolf-core-decisions.md`](../notes/wolf-core-decisions.md)).
+A live session also tracks the filesystem: a change performed through the captive Neovim re-walks the session and swaps its entry list, bumping `version` and firing the same wake, so a long-lived session — the tree sidebar — follows the project. Changes made outside nvim surface at the next trigger edge, such as the app regaining focus, rather than immediately ([`wolf-core/search.md`](../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 
 Ranking belongs to core, not the front-end: `rank_matches` decides which entries match a query and in what order ([`rank.rs`](../crates/wolf-core/src/README.md#rankrs)), so both front-ends and the tests agree on the result. Selection feeds back as an `Open` input event, which core also records in the per-project recent-files cache.
 
@@ -262,7 +262,7 @@ Several variants delegate to helpers in `runtime/nvim/init.lua`, so their behavi
 
 Core owns a tokio runtime on its own threads and updates the render-state snapshot there. On `flush` it invokes a front-end-registered wake callback. The callback marshals onto the UI thread — a glib idle source on Linux, dispatch-to-main on macOS — and triggers a paint that reads the snapshot. Input flows the other way as plain calls into core, which hands them to the tokio side to issue RPC.
 
-The wake is the one piece each front-end implements. The snapshot and the RPC are entirely in core. Core's locking discipline around that snapshot is in [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md).
+The wake is the one piece each front-end implements. The snapshot and the RPC are entirely in core. Core's locking discipline around that snapshot is in [`wolf-core/threading.md`](../notes/wolf-core/threading.md#threading-and-locking).
 
 On macOS the wake is routed rather than global, because one process-global callback per channel serves every tab's core. Each wake carries its core's token, which the front-end resolves to the owning tab. The mechanism, and why identity crosses the boundary as a plain scalar, is in [`wolf-ffi-decisions.md`](../notes/wolf-ffi-decisions.md); how a tab's core hands a wake to its view is in [`wolf-macos-decisions.md`](../notes/wolf-macos-decisions.md). `wolf-gnome` gives each tab's core a wake closure of its own, so a wake carries no token and needs no routing at all.
 

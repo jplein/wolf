@@ -225,7 +225,7 @@ impl Table {
 
         let mut guard = self.conn.lock();
         // A connection whose path names another file, as after another handle's heal, would
-        // write to an unlinked file. See notes/wolf-core-decisions.md#the-heal-guard
+        // write to an unlinked file. See notes/wolf-core/layout-and-state.md#the-heal-guard
         let path = db_path(dir);
         if guard.as_ref().is_some_and(|opened| opened.moved(&path)) {
             *guard = None;
