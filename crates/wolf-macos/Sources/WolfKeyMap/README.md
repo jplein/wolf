@@ -53,7 +53,7 @@ Purpose: Pure line-height and baseline math for the grid cell, split out of `Cel
 
 #### `CloseTabSeam.swift`
 
-Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, as [`WolfWindowController`](../WolfMacOS/README.md#wolfwindowcontrollerswift)'s `windowShouldClose(_:)` and `closeTabChecked()` decide it. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
+Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, as [`TabCloseGate`](../WolfMacOS/README.md#tabclosegateswift) decides it. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
 
 **Public API**
 

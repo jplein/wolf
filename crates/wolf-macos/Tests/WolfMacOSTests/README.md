@@ -8,7 +8,9 @@ A few read something else. [`PreviewKeyEquivalentTests.swift`](#previewkeyequiva
 bazel test //crates/wolf-macos:WolfMacOSTests
 ```
 
-[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test, and [`PreviewTrustTests.swift`](#previewtrusttestsswift) the web view's configuration and its navigation delegate's verdicts. [`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items. [`EditorTextInputTests.swift`](#editortextinputtestsswift) calls `insertText` and reads Neovim's grid text.
+[`PreviewMarginTests.swift`](#previewmargintestsswift) samples no pixels either: it reads a preview web view's frame, its recorded root style and AppKit's hit test, and [`PreviewTrustTests.swift`](#previewtrusttestsswift) the web view's configuration and its navigation delegate's verdicts.
+
+[`CloseTabDispatchTests.swift`](#closetabdispatchtestsswift) reads the close calls a dispatch makes on a window, with no core, [`TabCloseGateTests.swift`](#tabclosegatetestsswift) whether a never-shown window closed and how often its check asked, and [`CloseTabMenuTests.swift`](#closetabmenutestsswift) the File menu's items. [`EditorTextInputTests.swift`](#editortextinputtestsswift) calls `insertText` and reads Neovim's grid text.
 
 **Adding a file means editing `srcs`.** As for [`WolfKeyMapTests`](../WolfKeyMapTests/README.md), the target's `srcs` is a hand-maintained list, not a glob, so a file missing from it never compiles and never runs. Helpers such as `OffscreenRenderer.swift` are listed too. A file-scope function belongs in a helper file, one with no `XCTestCase` subclass, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either.
 
@@ -338,6 +340,16 @@ A `wolf --wait` popped into `Request(owning:)` exits `0` at `:q` in its pane.
 **Decisions**
 
 - A recording `NSWindow` subclass stands in for both calls. Its `performClose(_:)` records and goes no further, because AppKit's would call `close()` itself, and a dispatch that asks first would then look like one that closes.
+
+#### `TabCloseGateTests.swift`
+
+**Covers** — [`TabCloseGate`](../../Sources/WolfMacOS/README.md#tabclosegateswift) over a never-shown window whose delegate hands it `windowShouldClose(_:)`, for a live tab whose Neovim refuses, every close a dispatched `.closeTab`. A drained `close_tab` closes unasked and clears the unchecked mark. One that AppKit declines leaves the next Close Tab asking once, and the window open.
+
+**Decisions**
+
+- A disabled close button stands in for a sheet, since no sheet attaches on the worker, which has no window server. `performClose(_:)` then neither asks nor closes, which the test asserts as its premise.
+
+**Gotchas** — `WolfWindowController` cannot be built offscreen, so its forwards to the gate are checked by reading only.
 
 #### `TerminalDrawerTests.swift`
 

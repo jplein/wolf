@@ -117,7 +117,7 @@ Purpose: Maps a decoded `CommandKind` to its native AppKit action. Both the menu
 **Decisions**
 
 - The switch carries no `default` case, so adding a `CommandKind` variant fails to compile until it is handled here.
-- `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`CloseTabSeam`](../WolfKeyMap/README.md#closetabseamswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed and closes at once ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
+- `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`TabCloseGate`](#tabclosegateswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed, so `windowShouldClose` lets it through unasked ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
 - `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
 
 #### `CommandPaletteView.swift`
@@ -597,6 +597,20 @@ Purpose: Watches one window's geometry, sidebar collapse state, and tab-group me
 - Trigger-only glue, the normal frame aside: no file IO, no per-field state writes. Persistence is a whole-tree snapshot the coordinator walks, so writing anything here would duplicate that walk rather than extend it.
 - The `didResize` observer bails while `inLiveResize`. A live drag emits it once per frame, and `didEndLiveResize` already catches the final size; the `didResize` registration exists only for discrete resizes such as zoom and a programmatic `setFrame`.
 
+#### `TabCloseGate.swift`
+
+Purpose: One tab's close decisions, which `WolfWindowController`'s `windowShouldClose(_:)`, `closeTabChecked()` and command drain hand over: Close Tab's check through [`CloseTabSeam`](../WolfKeyMap/README.md#closetabseamswift), a drained `close_tab`'s confirmation, and the unchecked mark the controller's `teardown()` reads. It stands apart from the controller, which cannot be built offscreen, so [a test](../../Tests/WolfMacOSTests/README.md#tabclosegatetestsswift) drives it over a never-shown window.
+
+**Public API**
+
+- `closeDrained(_:)` — runs a drained `close_tab`'s dispatch confirmed for that one close, whether or not the window closes ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)), and clears `closeUnchecked`.
+- `shouldClose(_:coordinator:liveness:ask:)` — `windowShouldClose(_:)`'s answer. `ask` runs only for an unconfirmed close of a live one-tab window.
+- `closeUnchecked` — set by a close its Neovim did not check, here or by the controller's `unsavedAnswer()`.
+
+**Decisions**
+
+- `shouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+
 #### `TabCore.swift`
 
 Purpose: One tab's captive Neovim, wake token and crash restart, serving its view through `TabCoreView`. Main-thread-only.
@@ -726,6 +740,5 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 
 **Decisions**
 
-- `windowShouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
-- A tab that closes without its Neovim's check, on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
+- A tab that closes without its Neovim's check, which [`TabCloseGate`](#tabclosegateswift) marks on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
 - Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
