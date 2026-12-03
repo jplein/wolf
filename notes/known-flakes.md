@@ -17,3 +17,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: run 1's tab 2 saves `tbravo.md` and not `tcharlie.md`.
 - Rate: it failed once in a Linux gate in [round-3-11](retrospectives/round-3-11.md), then passed 5 of 5 runs alone. On 2026-11-27 it failed 0 of 20 with `pick_initial_window`'s lowest-grid fallback and 0 of 20 without it, 4 test processes at a time.
 - Cause: unknown. round-3-11's lead, a first pane binding the previous tab's window after `:tabnew`, cannot occur here: each GNOME tab runs its own Neovim, and no `wolf-gnome` code opens a Neovim tabpage.
+
+## `paint_golden`: a crash before any test reports
+
+- Target: `cargo test -p wolf-gnome --test paint_golden`, Linux.
+- Signature: the test binary dies with `signal: 11, SIGSEGV` before any of its tests reports.
+- Rate: it failed once in a Linux gate in [review-2-13](retrospectives/review-2-13.md). The binary then failed 0 of 2,360 runs alone, and the whole Linux gate passed once after it.
+- Cause: unknown. A `SIGSEGV` gives no Rust backtrace, and none was taken; review-2-13 records a guess, fontconfig's first initialisation on parallel test threads.
