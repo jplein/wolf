@@ -1,13 +1,14 @@
 //! Tests for app-level file semantics delegated to nvim: opening an existing
 //! markdown file (with a syntax-highlight smoke check), saving the current
-//! buffer, and saving to a new path. Requires a real nvim via `WOLF_NVIM_BIN`.
+//! buffer, saving to a new path, and a save pinned to its buffer, which writes
+//! nothing once Neovim restarted after the pin. Requires a real nvim via `WOLF_NVIM_BIN`.
 
 mod common;
 
 use std::time::Duration;
 
 use common::{ch, key, FLUSH_TIMEOUT};
-use wolf_core::{InputEvent, Key};
+use wolf_core::{InputEvent, Key, Liveness};
 
 /// Heading content used by the open + highlight test.
 const HEADING_DOC: &str = "# Title\nbody text here\n";
@@ -531,6 +532,203 @@ fn save_buffer_as_writes_the_pinned_buffer() {
         std::fs::read_to_string(other.path()).ok().as_deref(),
         Some(CURRENT_TEXT),
         "B's own file must be untouched: other text means the save wrote B too"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Text typed into the fresh Neovim's buffer after a restart, which only a save pinned after
+/// that restart may write.
+const RESTARTED_TEXT: &str = "typed after the respawn";
+
+/// Text typed into the buffer a save pinned with no restart between writes.
+const UNRESTARTED_TEXT: &str = "same instance throughout";
+
+/// Polls the active window's `win_buffers` entry until it names a buffer, and returns its number.
+fn focused_bufnr(core: &wolf_core::WolfCore, waiter: &common::FlushWaiter, what: &str) -> i64 {
+    common::poll_until(
+        waiter,
+        &format!("premise: the active window's buffer in win_buffers {what}"),
+        || {
+            let snap = core.read_snapshot();
+            snap.active_win
+                .and_then(|win| snap.win_buffers.get(&win))
+                .map(|entry| entry.bufnr)
+        },
+        |bufnr| bufnr.is_some_and(|n| n > 0),
+    )
+    .unwrap_or_default()
+}
+
+/// A `SaveBufferAs` pinned before a restart writes nothing and renames no buffer, and the
+/// message toast says the save did not happen.
+///
+/// A restart renumbers buffers, so the number pinned in the old Neovim can name another buffer
+/// in the fresh one. Measured on the pinned Neovim: both instances' startup buffer is `1`, since
+/// `runtime/nvim/init.lua` names that buffer rather than making another, so here the stale number
+/// names a live buffer, and an unrefused save would write it. A2 confirms this under core.
+///
+/// The last save is pinned after the restart, to the same number and path, and must write. It
+/// shows that the fresh buffer was writable there, so the refusal is not a failed write, and
+/// that `restart_generation` moved with the restart. The typing before it is asserted only
+/// through that write, so that this save is what fails when the generation does not move.
+#[test]
+fn save_buffer_as_pinned_before_a_restart_writes_nothing() {
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let pinned = focused_bufnr(&core, &waiter, "before the restart");
+    let generation = core.restart_generation();
+
+    common::self_sigkill(&core);
+    common::poll_until(
+        &waiter,
+        "liveness() to become Dead after the self-SIGKILL",
+        || core.liveness(),
+        |l| *l == Liveness::Dead,
+    );
+    let restarted = core
+        .restart_nvim()
+        .unwrap_or_else(|e| panic!("restart_nvim after the SIGKILL must be Ok, got {e:?}"));
+    assert!(
+        restarted,
+        "premise: restart_nvim() after the SIGKILL must report a respawn (Ok(true)); Ok(false) \
+         means it left the dead Neovim in place, so no restart came between pin and save"
+    );
+
+    let fresh = focused_bufnr(&core, &waiter, "after the restart");
+    assert_eq!(
+        fresh, pinned,
+        "premise: the fresh Neovim's current buffer is {fresh}, the number pinned before the \
+         restart is {pinned}. Unequal means the stale number names no buffer the save would \
+         write, so a write refused here would also fail without the generation check"
+    );
+
+    core.send_input(ch('i'));
+    common::type_str(&core, RESTARTED_TEXT);
+    core.send_input(key(Key::Esc));
+
+    let name_before = core
+        .list_buffers()
+        .into_iter()
+        .find(|info| info.bufnr == pinned)
+        .map(|info| info.name);
+    assert!(
+        name_before.is_some(),
+        "premise: buffer {pinned} must be listed in the fresh Neovim, or the save below has no \
+         buffer to write and A3 holds for that reason alone"
+    );
+
+    let (_dir, path) = common::temp_md_path();
+    assert!(
+        !path.exists(),
+        "premise: the SaveBufferAs target must not exist yet"
+    );
+    core.send_input_pinned(
+        generation,
+        InputEvent::SaveBufferAs {
+            buf: pinned,
+            path: path.clone(),
+            force: false,
+        },
+    );
+
+    // `list_buffers` answers only once the input pump applied the save queued before it.
+    let after = core.list_buffers();
+    let written = std::fs::read_to_string(&path).ok();
+    assert!(
+        written.is_none(),
+        "A3: a SaveBufferAs pinned at generation {generation}, before the restart, wrote {}; \
+         it holds {written:?}. Holding {RESTARTED_TEXT:?} means the pump applied the stale save \
+         to the fresh Neovim's buffer {pinned}",
+        path.display()
+    );
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    let name_after = after
+        .iter()
+        .find(|info| info.bufnr == pinned)
+        .map(|info| info.name.clone());
+    assert_eq!(
+        name_after, name_before,
+        "A4: buffer {pinned}'s name was {name_before:?} before the stale save and is \
+         {name_after:?} after it; a name ending in {file_name:?} means `:saveas` ran on it, \
+         None means the buffer is gone from the list"
+    );
+    let renamed: Vec<_> = after
+        .iter()
+        .filter(|info| info.name.ends_with(file_name))
+        .collect();
+    assert!(
+        renamed.is_empty(),
+        "A4: listed buffers named after the stale save's target {file_name:?}: {renamed:?}"
+    );
+
+    let toast = common::poll_until(
+        &waiter,
+        "A5: the toast to hold SAVE_AS_AFTER_RESTART after the stale save. Without it the save \
+         was refused and nobody was told, or it was applied",
+        || toast_text(&core),
+        |text| text.contains(wolf_core::SAVE_AS_AFTER_RESTART),
+    );
+    assert!(
+        toast.contains(wolf_core::SAVE_AS_AFTER_RESTART),
+        "A5: the toast reads {toast:?}"
+    );
+
+    let current = core.restart_generation();
+    core.send_input_pinned(
+        current,
+        InputEvent::SaveBufferAs {
+            buf: pinned,
+            path: path.clone(),
+            force: false,
+        },
+    );
+    // A6: a timeout means the save pinned after the restart was refused too.
+    let contents = wait_for_file_contains(&path, RESTARTED_TEXT);
+    assert!(
+        contents.contains(RESTARTED_TEXT),
+        "A6: the save pinned at generation {current}, after the restart, must write buffer \
+         {pinned}'s text; the file holds {contents:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A `SaveBufferAs` pinned with no restart before it writes, so the refusal is of a stale pin
+/// only, not of every pinned save.
+#[test]
+fn save_buffer_as_pinned_without_a_restart_writes() {
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let pinned = focused_bufnr(&core, &waiter, "at startup");
+    let generation = core.restart_generation();
+
+    core.send_input(ch('i'));
+    common::type_str(&core, UNRESTARTED_TEXT);
+    core.send_input(key(Key::Esc));
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+
+    let (_dir, path) = common::temp_md_path();
+    assert!(
+        !path.exists(),
+        "premise: the SaveBufferAs target must not exist yet"
+    );
+    core.send_input_pinned(
+        generation,
+        InputEvent::SaveBufferAs {
+            buf: pinned,
+            path: path.clone(),
+            force: false,
+        },
+    );
+
+    // B1: a timeout means a save pinned at the current generation was refused.
+    let contents = wait_for_file_contains(&path, UNRESTARTED_TEXT);
+    assert!(
+        contents.contains(UNRESTARTED_TEXT),
+        "B1: the save pinned at generation {generation} must write buffer {pinned}'s text; the \
+         file holds {contents:?}"
     );
 
     core.shutdown().expect("shutdown should be Ok");

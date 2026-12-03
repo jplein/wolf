@@ -43,6 +43,11 @@ pub(crate) const INPUT_COALESCE_DELAY: Duration = Duration::from_millis(8);
 /// `BufWritePre`, and a held key or a queued turn must then learn of it.
 pub(crate) const PROBE_RETRY_DELAY: Duration = Duration::from_millis(10);
 
+/// What the message toast shows in place of a [`SaveBufferAs`](InputEvent::SaveBufferAs) the
+/// pump refuses because Neovim restarted after its buffer was pinned.
+pub const SAVE_AS_AFTER_RESTART: &str =
+    "Save as not performed: Neovim restarted while the save dialog was open";
+
 /// The handle the input pump applies batches to, and the restart generation it
 /// belongs to. [`WolfCore::restart_nvim`](crate::WolfCore::restart_nvim) swaps both in one
 /// write-lock section.
@@ -52,7 +57,8 @@ pub(crate) struct PumpTarget {
     pub(crate) generation: u64,
 }
 
-/// An item of the input queue, stamped with the restart generation current when it was sent.
+/// An item of the input queue, stamped with the restart generation current when it was sent, or
+/// the one [`WolfCore::send_input_pinned`](crate::WolfCore::send_input_pinned) was given.
 pub(crate) struct QueuedInput {
     pub(crate) generation: u64,
     pub(crate) event: Queued,
@@ -141,16 +147,21 @@ impl Pump {
             // Read the CURRENT handle for this batch (survives a restart swap).
             let target: PumpTarget = self.shared_handle.read().clone();
 
-            // Typing sent before the last restart's swap is dropped, so a half-typed `:` cannot
-            // reach the fresh nvim as normal-mode keys; state input still applies.
+            // Typing sent before the last restart's swap is dropped, so a half-typed `:` cannot reach the
+            // fresh nvim as normal-mode keys; a `SaveBufferAs` is refused, and other state applies.
             let queued_len = queued.len();
             let mut batch: Vec<InputEvent> = Vec::with_capacity(queued_len);
             let mut turn = None;
             for q in queued {
-                if q.generation != target.generation && q.event.is_typing() {
+                let stale = q.generation != target.generation;
+                if stale && q.event.is_typing() {
                     continue;
                 }
                 match q.event {
+                    // A restart renumbers buffers, so the pinned number may name another buffer.
+                    Queued::Input(InputEvent::SaveBufferAs { .. }) if stale => {
+                        batch.push(refused_save_as());
+                    }
                     Queued::Input(event) => batch.push(event),
                     Queued::Turn(tx) => turn = Some(tx),
                 }
@@ -221,6 +232,16 @@ impl Pump {
                 self.mru.record(&record_cwd, path);
             }
         }
+    }
+}
+
+/// What stands in for a [`SaveBufferAs`](InputEvent::SaveBufferAs) stamped before the last
+/// restart: an [`EchoError`](InputEvent::EchoError) of [`SAVE_AS_AFTER_RESTART`], so the save
+/// writes nothing and the message toast says so.
+fn refused_save_as() -> InputEvent {
+    tracing::warn!("{SAVE_AS_AFTER_RESTART}");
+    InputEvent::EchoError {
+        message: SAVE_AS_AFTER_RESTART.to_string(),
     }
 }
 

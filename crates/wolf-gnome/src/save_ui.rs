@@ -54,14 +54,15 @@
 //! main-loop turn, so nothing here can time out and nothing here can mark the core
 //! `NotResponding`.
 //!
-//! Both presses are gated on `Some(Liveness::Alive)` anyway, for
-//! [`crate::clipboard_ui::paste_decision`]'s reason rather than
+//! Both presses are gated on `Some(Liveness::Alive)` anyway. [`save_press`]'s reason is
+//! [`crate::clipboard_ui::paste_decision`]'s rather than
 //! [`crate::nav_ui::nav_press`]'s: a save queued behind an opaque crash overlay
 //! would reach a RESTARTED Neovim minutes later and be applied to whatever buffer
-//! that fresh instance happens to be on.
+//! that fresh instance happens to be on. That reason does not reach Save As, whose
+//! write core refuses once Neovim has restarted since the dialog opened.
 //!
-//! [`save_as_press`] adds a second, sharper reason that must not be collapsed into
-//! the first — the [`crate::clipboard_ui`] convention for Copy and Paste. A native
+//! [`save_as_press`] has a sharper reason of its own, which must not be collapsed into
+//! Save's — the [`crate::clipboard_ui`] convention for Copy and Paste. A native
 //! MODAL dialog opening over the opaque stall overlay invites the user to name a
 //! file that will never be written, and it covers the overlay's Restart button,
 //! which is the only route out of a stall.
@@ -1009,10 +1010,10 @@ mod tests {
                  nothing is written, where the dialog would have named the file. A WRITE or \
                  a CHOOSE where a REFUSAL belongs acts on a pane that cannot be written at all (a \
                  preview scratch is rendered output; a terminal pane has no file) or \
-                 against a core that is wedged, dead or already taken out, where the queued save \
-                 would be applied by a RESTARTED instance to whatever buffer it happens to be on. \
-                 A REFUSAL where Write belongs makes Ctrl+Shift+S do nothing on a perfectly \
-                 healthy editor.",
+                 against a core that is wedged, dead or already taken out, where a WRITE would be \
+                 applied by a RESTARTED instance to whatever buffer it happens to be on, and a \
+                 CHOOSE's modal would cover the overlay's Restart button. A REFUSAL where Write \
+                 belongs makes Ctrl+Shift+S do nothing on a perfectly healthy editor.",
                 case.liveness, case.target.name, case.want, case.desc
             );
         }
@@ -1129,11 +1130,11 @@ mod tests {
              press — a core reading Alive, focused on an ordinary editor buffer, whether or not it \
              has a name. An EXTRA entry means Save acts against a core already known to be wedged \
              or dead (so the write is applied by the RESTARTED instance to whatever buffer it \
-             happens to be on), against a core the close handler has already taken out, or over a \
-             preview scratch or a terminal that cannot be written. An entry MISSING means \
-             Ctrl+Shift+S does nothing on a healthy editor, since Alive with an ordinary buffer is \
-             what one always reports. (The keys are `liveness_key`'s: 0 Alive, 1 NotResponding, 2 \
-             Dead, 3 absent.)"
+             happens to be on, or a dialog covers the overlay's Restart button), against a core \
+             the close handler has already taken out, or over a preview scratch or a terminal that \
+             cannot be written. An entry MISSING means Ctrl+Shift+S does nothing on a healthy \
+             editor, since Alive with an ordinary buffer is what one always reports. (The keys \
+             are `liveness_key`'s: 0 Alive, 1 NotResponding, 2 Dead, 3 absent.)"
         );
         assert!(
             !accepting.is_empty(),

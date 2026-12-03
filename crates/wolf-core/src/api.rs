@@ -195,7 +195,9 @@ pub struct WolfCore {
     /// single consumer task, the input pump, in FIFO order, so keystrokes never
     /// reorder (which would garble typed text). [`WolfCore::send_input`] gives the
     /// exceptions to the order. Each event carries the restart generation it was
-    /// sent under, so the pump can drop typing that predates a restart.
+    /// sent under, or the one [`WolfCore::send_input_pinned`] was given, so the pump
+    /// can drop typing, and refuse a [`SaveBufferAs`](InputEvent::SaveBufferAs), that
+    /// predates a restart.
     input_tx: UnboundedSender<QueuedInput>,
     /// The always-on GLOBAL recent-files MRU (`file_mru` in `<state_dir>/wolf.sqlite`).
     /// Constructed once at [`WolfCore::start`] from [`state_dir`] (or
@@ -619,15 +621,43 @@ impl WolfCore {
     /// ([`Key`](InputEvent::Key), [`Paste`](InputEvent::Paste),
     /// [`Mouse`](InputEvent::Mouse) or [`Scroll`](InputEvent::Scroll)) still
     /// queued when a [`restart_nvim`](Self::restart_nvim) swaps in the fresh nvim
-    /// is dropped, never delivered to it; state input still applies.
+    /// is dropped, never delivered to it, and a [`SaveBufferAs`](InputEvent::SaveBufferAs)
+    /// is refused as [`send_input_pinned`](Self::send_input_pinned) says; other state
+    /// input still applies.
     pub fn send_input(&self, event: InputEvent) {
         self.enqueue(Queued::Input(event));
+    }
+
+    /// Queues `event` as [`send_input`](Self::send_input) does, stamped with `generation` rather
+    /// than the current restart generation.
+    ///
+    /// `generation` is [`restart_generation`](Self::restart_generation) as read when the
+    /// front-end pinned the event's target, as a save dialog pins its buffer number when it
+    /// opens. A restart renumbers buffers, so when one has swapped in a fresh nvim since, a
+    /// [`SaveBufferAs`](InputEvent::SaveBufferAs) writes nothing and the message toast shows
+    /// [`SAVE_AS_AFTER_RESTART`](crate::SAVE_AS_AFTER_RESTART). Typing is dropped as for
+    /// `send_input`, and other state input still applies.
+    pub fn send_input_pinned(&self, generation: u64, event: InputEvent) {
+        self.enqueue_at(generation, Queued::Input(event));
+    }
+
+    /// The restart generation: `0` at [`start`](Self::start), and one more after each
+    /// [`restart_nvim`](Self::restart_nvim) that respawns. A front-end reads it with a buffer
+    /// number it pins, for [`send_input_pinned`](Self::send_input_pinned).
+    #[must_use]
+    pub fn restart_generation(&self) -> u64 {
+        self.shared_handle.read().generation
     }
 
     /// Stamps `event` with the current restart generation and queues it for the input pump.
     /// Returns whether the pump took it.
     fn enqueue(&self, event: Queued) -> bool {
-        let generation = self.shared_handle.read().generation;
+        self.enqueue_at(self.restart_generation(), event)
+    }
+
+    /// Stamps `event` with `generation` and queues it for the input pump. Returns whether the
+    /// pump took it.
+    fn enqueue_at(&self, generation: u64, event: Queued) -> bool {
         if self
             .input_tx
             .send(QueuedInput { generation, event })
@@ -2225,8 +2255,9 @@ impl WolfCore {
     ///   [`wait_on`](Self::wait_on) has ended with `1`, since the dead nvim's buffers are gone.
     ///   Typing [`send_input`](Self::send_input) enqueued before the swap is dropped
     ///   rather than delivered to the fresh nvim, so a half-typed Ex command cannot
-    ///   arrive as normal-mode keys; state input (resize, focus, tabpage, ...) still
-    ///   applies.
+    ///   arrive as normal-mode keys, and a [`SaveBufferAs`](InputEvent::SaveBufferAs)
+    ///   enqueued then writes nothing, since its buffer number may name another buffer;
+    ///   other state input (resize, focus, tabpage, ...) still applies.
     /// - `Ok(false)` — a NO-OP: either the current liveness is already `Alive` (a
     ///   redundant restart must NOT disturb a live nvim) or a restart is already in
     ///   flight (the `restarting` CAS was set). The process is left untouched.

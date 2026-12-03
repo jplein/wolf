@@ -176,11 +176,12 @@
 //! (`InputEvent::Save` / `InputEvent::SaveBufferAs`) and the native dialog resolves on a
 //! later main-loop turn, so nothing on either path can time out.
 //! [`crate::save_ui::save_press`] and [`crate::save_ui::save_as_press`] gate them
-//! anyway, for [`crate::clipboard_ui::paste_decision`]'s reason and NOT the blocking
-//! one: a save queued behind an opaque crash overlay would be applied by a RESTARTED
-//! Neovim to whatever buffer it happens to be on. Save As adds a second reason that
-//! must not be collapsed into the first — a native modal over the stall overlay
-//! covers the Restart button, which is the only route out of a stall.
+//! anyway, and NOT for the blocking reason. Save's is
+//! [`crate::clipboard_ui::paste_decision`]'s: a save queued behind an opaque crash
+//! overlay would be applied by a RESTARTED Neovim to whatever buffer it happens to be
+//! on. Core refuses a Save As pinned before a restart, so its gate rests on a reason of
+//! its own — a native modal over the stall overlay covers the Restart button, which is
+//! the only route out of a stall.
 //!
 //! The sidebar's search panel ([`crate::search_panel`]) adds NO blocking call of its
 //! own either, and that is worth stating because the symmetry with the buffer picker
@@ -338,6 +339,9 @@ struct SaveShape {
     /// `Snapshot::win_buffers[active_win].bufnr` — the focused buffer, which Save As
     /// pins; `0`, Neovim's current buffer, when unknown.
     bufnr: i64,
+    /// `WolfCore::restart_generation` at the same read, which Save As pins with `bufnr`,
+    /// since a restart renumbers buffers.
+    generation: u64,
 }
 
 /// The widgets and handles [`build`] needs, as one struct rather than eight
@@ -1394,6 +1398,7 @@ impl AppShell {
         let cell = self.selected_core();
         let core_ref = cell.borrow();
         let core = core_ref.as_ref()?;
+        let generation = core.restart_generation();
         let snapshot = core.read_snapshot();
         let buffer = snapshot
             .active_win
@@ -1403,6 +1408,7 @@ impl AppShell {
             is_preview: snapshot.is_preview_active(),
             is_terminal: buffer.is_some_and(|buffer| buffer.terminal.is_some()),
             bufnr: buffer.map_or(0, |buffer| buffer.bufnr),
+            generation,
         })
     }
 
@@ -1477,11 +1483,14 @@ impl AppShell {
     /// seam — this function decides nothing, including the `force` flag, which comes
     /// out of [`save_ui::save_as_target`] with its reason.
     ///
-    /// It pins the selected tab's core and the focused buffer when the dialog opens, as
-    /// [`AppShell::paste_clipboard`] pins its target at the press: the write goes to
-    /// that buffer through `InputEvent::SaveBufferAs`, whichever tab or buffer is
-    /// current when the dialog answers. The core is held as a `Weak` and borrowed in a
-    /// statement of its own, so an answer after the tab closed writes nothing.
+    /// It pins the selected tab's core, the focused buffer and the restart generation
+    /// when the dialog opens, as [`AppShell::paste_clipboard`] pins its target at the
+    /// press: the write goes to that buffer through `InputEvent::SaveBufferAs`,
+    /// whichever tab or buffer is current when the dialog answers. The core is held as
+    /// a `Weak` and borrowed in a statement of its own, so an answer after the tab
+    /// closed writes nothing. The save is sent through `WolfCore::send_input_pinned`,
+    /// so an answer after a Neovim restart writes nothing too, and core's message toast
+    /// says so.
     fn open_save_dialog(&self, shape: Option<&SaveShape>) {
         // Cloned out in its own statement, the borrow discipline the rest of this
         // module follows; it needs no core borrow at all and follows every re-root.
@@ -1500,6 +1509,7 @@ impl AppShell {
 
         let pinned_core = Rc::downgrade(&self.selected_core());
         let pinned_buf = shape.map_or(0, |s| s.bufnr);
+        let pinned_generation = shape.map_or(0, |s| s.generation);
         dialog.save(
             Some(&self.inner.window),
             gio::Cancellable::NONE,
@@ -1521,11 +1531,14 @@ impl AppShell {
                 };
                 let core_ref = cell.borrow();
                 if let Some(core) = core_ref.as_ref() {
-                    core.send_input(InputEvent::SaveBufferAs {
-                        buf: pinned_buf,
-                        path: request.path,
-                        force: request.force,
-                    });
+                    core.send_input_pinned(
+                        pinned_generation,
+                        InputEvent::SaveBufferAs {
+                            buf: pinned_buf,
+                            path: request.path,
+                            force: request.force,
+                        },
+                    );
                 }
             },
         );

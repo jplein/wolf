@@ -245,7 +245,7 @@ The front-end pushes `InputEvent`s onto an ordered FIFO channel that a single co
 
 - Input proper — `Key`, `Mouse`, `Scroll`. A mouse or scroll event carries its target grid with grid-local row and column, because under `ext_multigrid` each pane has its own window grid.
 - Geometry — `Resize { cols, rows }` for the outer UI, `ResizeGrid { grid, cols, rows }` per pane, and `FocusWin { win }` for click-to-focus and resolved focus moves.
-- Documents — `Open { path }`, `OpenAt { path, line, col }`, `Save`, `SaveAs { path, force }`, `NewBuffer`, `Paste { text }`, `SwitchBuffer { win, bufnr }`, `ClosePane`.
+- Documents — `Open { path }`, `OpenAt { path, line, col }`, `Save`, `SaveAs { path, force }`, `SaveBufferAs { buf, path, force }`, `NewBuffer`, `Paste { text }`, `SwitchBuffer { win, bufnr }`, `ClosePane`. `SaveBufferAs` saves buffer `buf` rather than the current one. A restart renumbers buffers, so a front-end that pins `buf` reads `restart_generation` with it and sends the event through `send_input_pinned`, and core refuses the event when Neovim restarted after its buffer was pinned: it writes nothing, and the message toast says the save did not happen.
 - Views — `Chdir { path }`, `SetTabpage { handle }`, `CloseTabpage { handle }`. `Chdir` applies `:tcd`, so in a Neovim that holds several tabpages it moves only the current one. On both front-ends every tab runs its own Neovim with one tabpage, so `:tcd` moves that tab alone.
 - Toggles — `SetBackground { dark }`, `ToggleTerminal { id }`, `ToggleFullWidth`, `SetUiFocus { gained }`.
 - Terminals — `BindTerminal { id, target }`, which shows a running session in a window behind the input queued before it.

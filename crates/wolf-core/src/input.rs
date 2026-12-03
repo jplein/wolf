@@ -258,6 +258,11 @@ pub enum InputEvent {
     /// Save buffer `buf` to a new path, as [`SaveAs`](InputEvent::SaveAs) saves the current one
     /// (delegated to `:saveas` through `wolf_buf_path_cmd`, which leaves the current window and
     /// buffer as they were).
+    ///
+    /// A restart renumbers buffers, so the input pump refuses one stamped with a restart
+    /// generation other than the current one: it writes nothing, and the message toast shows
+    /// [`SAVE_AS_AFTER_RESTART`](crate::SAVE_AS_AFTER_RESTART). A front-end that pins `buf` sends
+    /// it through [`WolfCore::send_input_pinned`](crate::WolfCore::send_input_pinned).
     SaveBufferAs {
         /// The buffer to write; `0` is the current one, as in Neovim's API.
         buf: i64,
@@ -432,8 +437,9 @@ impl InputEvent {
     ///
     /// The input pump drops typing enqueued before a restart's handle swap, so a
     /// half-typed Ex command never reaches the fresh nvim as normal-mode keys;
-    /// state still applies. The match is exhaustive on purpose: a new variant does
-    /// not compile until it is classified.
+    /// state still applies, but for a refused [`SaveBufferAs`](InputEvent::SaveBufferAs).
+    /// The match is exhaustive on purpose: a new variant does not compile until it is
+    /// classified.
     pub(crate) fn is_typing(&self) -> bool {
         match self {
             InputEvent::Key(_)
@@ -1168,7 +1174,7 @@ fn key_base(key: Key) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Pins [`InputEvent::is_typing`], which decides what survives a restart, and
+    //! Pins [`InputEvent::is_typing`], which decides what a restart drops as typing, and
     //! [`InputEvent::is_fast_input`], which decides what the pump may send past a waiting
     //! call. The end-to-end drop is covered by `tests/nvim_restart.rs`, and the release by
     //! `tests/prompt_input.rs`. Also pins [`report`]'s rule for which error answers it echoes;
