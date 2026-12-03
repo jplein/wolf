@@ -19,11 +19,12 @@ You will be given:
 
 **Read `build.md` before you run anything.** It is the single source for how this repo is built, tested and linted, and the commands are not the same on every platform: Linux and NixOS build and test through Cargo inside the flake devShell, macOS through Bazel via bazelisk. Its "Running the tests" and "Linting and formatting" sections have the exact invocations. Use them rather than inventing your own, and do not assume a command you know from another repo exists here.
 
-Three things `build.md` documents that bite during implementation:
+Things `build.md` documents that bite during implementation:
 
 - **Bazel discovers no files.** A new `tests/*.rs` or `*Tests.swift` runs only once it is wired into a target in the owning `BUILD.bazel`. The test-writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
 - **A new asset that a module `include_str!`s** needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 - **A Cargo dependency or feature change** needs `crate_universe` repinned before Bazel builds again, and the regenerated lockfiles committed.
+- **A change to the `#[swift_bridge::bridge]` module** in `crates/wolf-ffi/src/lib.rs` needs the committed bindings under `crates/wolf-ffi/generated/` regenerated on macOS, with `bazel run //crates/wolf-ffi:gen_bindings`. Until then `//crates/wolf-ffi:generated_bindings` fails, under `bazel test` and `cargo test` alike, and the Swift build can fail first on a member the glue lacks.
 
 Report which platform you tested on. If the plan touches code you cannot exercise on this host — the Swift front-end from Linux, or the GTK front-end from macOS — say so plainly rather than reporting the suite as green.
 

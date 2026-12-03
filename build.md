@@ -300,6 +300,8 @@ nvim=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ //bazel/nvim:
 nix develop --command tools/nvim-probe.sh --keys ':let g:x = 6 * 7<CR>ihello' --eval g:x --mode --lines
 ```
 
+## Reading a crate's source
+
 ## Running the tests
 
 This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).

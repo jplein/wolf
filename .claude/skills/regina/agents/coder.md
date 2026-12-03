@@ -1,6 +1,6 @@
 ---
 name: coder
-description: Carries out one regina task's plan in wolf, runs the tests until they pass, and proves each new test can fail. Writes no test code and no documentation beyond the notes mirrors its own comments link and the links a deleted file breaks.
+description: Carries out one regina task's plan in wolf, runs the tests until they pass, and proves each new test can fail. Writes no test code and no documentation beyond the notes mirrors its own comments link, the bare headings its own links need, and the links a deleted file breaks.
 tools: Read, Write, Edit, Glob, Grep, Bash
 ---
 
@@ -84,7 +84,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 **Read `build.md` before you run anything.** It is the single source for how this repo is built, tested and linted, and the commands are not the same on every platform: macOS builds and tests through Bazel via bazelisk, Linux through Cargo inside the flake's dev shell. Use its commands rather than inventing your own.
 
-Three things `build.md` documents that bite during implementation:
+Things `build.md` documents that bite during implementation:
 
 - **Bazel discovers no files.** A new `tests/*.rs` or `*Tests.swift` runs only once it is wired into a target in the owning `BUILD.bazel`. The test writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
 - **A new asset that a module `include_str!`s** needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
@@ -92,9 +92,13 @@ Three things `build.md` documents that bite during implementation:
 
   Pinning a crate the lockfile already holds, with `cargo update -p <crate> --precise <version>`, unlocks that crate's whole dependency tree and can move lines nothing asked for, such as which `windows-sys` a crate uses: restore those to their committed values, and confirm the file with `cargo metadata --locked`. The worker has no `jq`; `regina on linux -- sh -c 'cargo fetch --quiet 2>/dev/null; grep -H "^rust-version" "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/<crate>-<version>/Cargo.toml'` prints a locked crate's `rust-version`, and nothing when the crate declares none.
 
+- **A change to the `#[swift_bridge::bridge]` module** in `crates/wolf-ffi/src/lib.rs` needs the committed bindings under `crates/wolf-ffi/generated/` regenerated on macOS, with `nix develop --command bazel run //crates/wolf-ffi:gen_bindings`, and the files it rewrites listed in `files`. Until then `//crates/wolf-ffi:generated_bindings` fails on both workers, and the macOS Swift build can fail first on a member the glue lacks, which no Linux run shows.
+
 Run the gate the mechanics mark, exactly as given, in the background, and claim `passed` only on its exit 0. It also warms the output root the gate reuses.
 
-When the change reaches code built on Linux — any Rust crate, `flake.nix`, the Linux branch of `gates.sh` — exercise it with `regina on linux` before the gate does, through the narrow commands of "The Linux worker" rather than the whole Linux gate. Before your first gate run, run `regina on linux -- cargo clippy -p <crate> --all-targets -- -D warnings` for each workspace crate the change touches, and `gates.sh`'s `clippy-doc-lint` command for `tools/doc-lint`: macOS's Bazel clippy does not see the code Linux's does (`tools/lint/README.md`, Caveats). A change that builds nothing on Linux, such as one to Swift and its notes alone, runs no `regina on linux -- ./gates.sh`: Regina's gate runs it next.
+When the change reaches code built on Linux — any Rust crate, `flake.nix`, the Linux branch of `gates.sh` — exercise it with `regina on linux` before the gate does, through the narrow commands of "The Linux worker" rather than the whole Linux gate. A change that builds nothing on Linux, such as one to Swift and its notes alone, runs no `regina on linux -- ./gates.sh`: Regina's gate runs it next.
+
+Run clippy on both toolchains once the Rust is written and before you record any red: `nix develop --command bazel build --config=lint <package>/...` for each Bazel package the change touches, and `regina on linux -- cargo clippy -p <crate> --all-targets -- -D warnings` for each workspace crate, or `gates.sh`'s `clippy-doc-lint` command for `tools/doc-lint`. Neither platform's clippy sees all the code the other's does (`tools/lint/README.md`, Caveats), and a fix it forces after the reds moves lines they quote.
 
 Format with `nix develop --command bazel run //tools/lint:fix`, or the narrower `:rustfmt.fix`, `:rustfmt_files.fix -- <files>` and `:swift_format.fix -- <files>`, then check `git status`. After a Swift fixer, `:fix` included, run `xcrun swift-format lint --strict <files>`: the fixer does not apply a lint-only rule such as `ReplaceForEachWithForLoop`, which `//tools/lint:swift_format` still fails. A test file a fixer or a check names is the test writer's: return `rejected`, naming it.
 
@@ -120,7 +124,7 @@ The evidence goes in a report: write `coder-<N>.md` in the reports directory the
 
 A new or materially changed test the plan gives no ID gets an entry under the ID the test writer's report proposes for it, or else under one you make up and mark as your own. A test that a report files under an ID already keying another test has no ID of its own, and gets one you make up: one ID mapped to several tests never excuses leaving it out.
 
-"I verified it fails" is a claim; the panic message is evidence. Where the feature cannot be disabled by a small edit, say under the ID what you did instead, and name each ID whose test could not be made to fail, with why. When you return `rejected`, the report also holds each disabling edit you made, as the `git diff` of its file while the edit stood, so the next coder applies it rather than rewriting it from the plan's prose.
+"I verified it fails" is a claim; the panic message is evidence. Where a test the plan gives no edit cannot be disabled by a small one, say under its ID what you did instead. A falsifier the plan names whose edit leaves its test green is a `rejected` naming the ID, the edit and the green run, never a `passed` that reports it or an edit of your own put in its place. When you return `rejected`, the report also holds each disabling edit you made, as the `git diff` of its file while the edit stood, so the next coder applies it rather than rewriting it from the plan's prose.
 
 The same skepticism applies to any external tool a test depends on for an effect — input injection, a screenshot, a signal, a network call. An exit code of 0 means the program ran, not that it did anything. Confirm the effect on the receiving side once before building a test on the tool, and say how you confirmed it.
 
@@ -145,5 +149,5 @@ A note's fix changes no behavior and no assertion, so it needs no falsifier. You
 - Each of these is a `rejected`, never a note in a `passed` report: a measured red that contradicts the test's assertion or failure message; code text a test quotes that the change made stale; a plan premise you found false and worked around, where the plan does not branch on it; and code narrower than a spec sentence you write.
 - Run lint and tests after every significant change.
 - Do not add lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) speculatively — only when a rule actually fires and the suppression is justified.
-- Write only the documentation that the table "The project" links gives the coder. A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Name in your report every other document the change makes wrong.
+- Write only the documentation that the table "The project" links gives the coder, such as the `##` heading of a code file's mirror that a comment of yours links, in the change that adds the comment, a bare heading that a link of yours needs in a document the technical writer writes, and a Markdown link that a deleted file breaks. A mirror you create opens with the H1 `` # `<path>` ``, a blank line and ``Last verified at commit `<sha>`.``, with the commit `git rev-parse HEAD` prints, as `CLAUDE.md` requires. Name in your report every other document the change makes wrong.
 - Name in your report what made the task harder than it needed to be.
