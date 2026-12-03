@@ -22,7 +22,7 @@ The binary takes no command-line arguments: the `wolf` command, and GNOME Files 
 
 The picker, the sidebar, the primary menu's native `gtk::FileDialog`s and Neovim itself all open files the same way, through `InputEvent::Open`, which core performs as `:e`. A result in the sidebar's search panel opens a location rather than a file, through `InputEvent::OpenAt`, which core performs as `:edit` followed by `nvim_win_set_cursor` in one input-pump step; over a preview pane it repoints the preview through `preview_file` instead, falling back to `OpenAt` when core declines.
 
-Save, from the primary menu and `Ctrl+Shift+S`, goes through `InputEvent::Save`, and `:w` and `:saveas` typed inside Neovim save there. Save As, from the primary menu, goes through `InputEvent::SaveBufferAs`, and so does a Save on a nameless buffer. Both open a native dialog, which writes the buffer that was focused when it opened.
+Save, from the primary menu and `Ctrl+Shift+S`, goes through `InputEvent::Save`, and `:w` and `:saveas` typed inside Neovim save there. Save As, from the primary menu, goes through `InputEvent::SaveBufferAs`, and so does a Save on a nameless buffer. Both open a native dialog, which writes the buffer that was focused when it opened, or nothing when Neovim restarted while it was open.
 
 While the selected tab's terminal drawer is its active pane, the picker, the sidebar and the Open dialog place the file by core's pane choice, as a file from `wolf` is placed, since `:e` would edit in the drawer ([The drawer](../../specs/terminal-panes.md#the-drawer)).
 

@@ -593,6 +593,7 @@ Real Neovim.
 - Opening an existing Markdown file, with a heading-versus-body `hl_id` check, `InputEvent::Save`, and `InputEvent::SaveAs` creating a new path.
 - Both arms of `SaveAs`'s `force` against an existing file: without it the file and the buffer's name are left alone, and with it both are replaced.
 - `SaveBufferAs` writing the buffer it names, not the current one: an unnamed buffer saved to a new path while a named buffer is current takes the new name and file, and the current buffer stays current with its file untouched.
+- A `SaveBufferAs` sent through `send_input_pinned` with the generation read before a restart writing no file, renaming no buffer and showing `SAVE_AS_AFTER_RESTART` in the toast, while one pinned after the restart, or with no restart, writes.
 - A failed `Save` showing Neovim's error in the toast: `E505` for a file made read-only after it opened, and `E212` into an unwritable directory, where no file appears.
 
 #### `search.rs`

@@ -19,7 +19,7 @@ Crate root. Declares every module and flattens the public surface into root re-e
 **Public API**
 
 - Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
-- A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` (the FFI's `rebuild_tab`) reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+- A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
 - `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` its state starts over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
 - `kill` force-kills Neovim where `shutdown` sends `qa!`, so an unchecked close keeps the swap files.
@@ -29,7 +29,7 @@ Crate root. Declares every module and flattens the public surface into root re-e
 
 - `block_on_rpc` detaches a call outliving `WOLF_RPC_TIMEOUT_MS`: dropping its `nvim-rs` response receiver kills the io loop, which reads as a crash.
 - `block_on_rpc` probes `nvim_get_mode` first, sending a waiting Neovim nothing ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
-- `send_input`'s generation stamp, not liveness, keeps typing sent before a restart's swap from the fresh nvim, while state input reaches it: input sent while `Alive` can still be queued then.
+- The generation stamp, not liveness, decides what a restart's swap stops, as input sent while `Alive` can still be queued then: typing, and a `SaveBufferAs` that `send_input_pinned` may stamp at its pin ([why](#pumprs)).
 
 #### `pump.rs`
 
@@ -37,12 +37,13 @@ The input pump, which consumes `send_input`'s channel and the blocking queries' 
 
 **Decisions**
 
-- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer, as during a `:sleep`, releases nothing and clears no stall ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
+- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer releases nothing and clears no stall ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
 - A turn is never released, and a waiting answer answers every queued turn `Waiting`: its query would wait behind the call.
 - The first poll writes the call before any probe, unless nvim-rs's writer lock is held. nvim-rs signals no write, so then a released key can land first. The answer waits out any release in flight, so no later key overtakes it.
 - A paste is never released, nor stops a release, so a key lands ahead of an earlier paste ([spec](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)), even in a wait that ends by itself, such as a pending mapping's.
 - The call is pinned, never dropped ([why](#apirs)); probes and releases are spawned tasks, which dropping only detaches.
 - A prompt showing at the budget's end clears the stall rather than marking it ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- A `SaveBufferAs` stamped before the last restart is applied as an `EchoError` of `SAVE_AS_AFTER_RESTART`, since a restart renumbers buffers.
 
 #### `nvim.rs`
 
@@ -231,7 +232,7 @@ The toolkit-neutral input vocabulary and its translation into Neovim keystroke n
 
 **Decisions**
 
-- `is_typing` decides what survives a restart ([`api.rs`](#apirs)), and `is_fast_input` what the [pump](#pumprs) may send past a waiting call.
+- `is_typing` decides what a restart drops as typing ([`api.rs`](#apirs)), and `is_fast_input` what the [pump](#pumprs) may send past a waiting call.
 - `Open`, `OpenAt`, `SaveAs` and `Chdir` run their Ex command through `init.lua`'s `wolf_path_cmd` over `nvim_exec_lua`, and `SaveBufferAs` through `wolf_buf_path_cmd`, which calls it with the pinned buffer current. None goes through `nvim_command` with the path in the command text, so no file name is parsed as Ex ([why](../../../runtime/nvim/README.md#wolf_path_cmdcmd-path-bang-mods)). A failed one shows as a message toast.
 - Every request an event makes logs Neovim's error answer and echoes the Ex error in it, since Neovim shows none a request raised ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 
