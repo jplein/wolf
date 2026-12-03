@@ -89,7 +89,7 @@ enum CommandDispatcher {
       controller?.zoomPane()
     case .closeTab:
       // windowShouldClose decides whether to ask the tab's Neovim; a drained close_tab arrives
-      // confirmed, so it closes at once.
+      // confirmed, so it is let through unasked.
       window?.performClose(nil)
     }
   }

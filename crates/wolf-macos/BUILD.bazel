@@ -339,6 +339,7 @@ swift_test(
         "Tests/WolfMacOSTests/SplitCommandTests.swift",
         "Tests/WolfMacOSTests/StatusbarStripColourTests.swift",
         "Tests/WolfMacOSTests/SymbolsFallbackTests.swift",
+        "Tests/WolfMacOSTests/TabCloseGateTests.swift",
         "Tests/WolfMacOSTests/TabCoreTests.swift",
         "Tests/WolfMacOSTests/TabIdTests.swift",
         "Tests/WolfMacOSTests/TerminalClosePaneTests.swift",

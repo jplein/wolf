@@ -104,13 +104,9 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   private(set) var handle: WolfCoreHandle?
 
   private var window: MainWindow?
-  /// Confirmed while a drained `close_tab`, Neovim's own verdict, closes the window, so
-  /// `windowShouldClose(_:)` does not ask again. It lasts only for that close, so a close AppKit
-  /// declines leaves the tab's next close asking.
-  private let closeConfirmation = CloseTabSeam.Confirmation()
-  /// Set when this tab closes without its Neovim's check, so `teardown()` kills its Neovim and
-  /// its swap files survive; cleared by a drained `close_tab`.
-  private var closeUnchecked = false
+  /// This tab's close decisions and state: a drained `close_tab`'s confirmation and the unchecked
+  /// mark `teardown()` reads.
+  private let closeGate = TabCloseGate()
   private var paneContainer: PaneContainerView?
   /// Accessed by `WakeBridge` / `TreeWakeBridge` (via `WindowRegistry`) to
   /// refresh the sidebar on render/tree wakes.
@@ -462,8 +458,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     for cmd in handle.drain_commands() {
       guard let kind = CommandKind(ffi: cmd.kind()) else { continue }
       if kind == .closeTab {
-        closeUnchecked = false
-        closeConfirmation.confirming {
+        closeGate.closeDrained {
           CommandDispatcher.dispatch(
             kind, window: window, coordinator: coordinator, originatingCwd: currentCwd,
             controller: self)
@@ -992,54 +987,28 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
   // MARK: - NSWindowDelegate
 
-  /// The should-close path of the tab's close button, the red close button and Close Tab. A
-  /// drained `close_tab` or a confirmed termination closes at once. A window of a tab group with
-  /// several windows answers no and files the request with the coordinator's `CloseScopeSeam`,
-  /// which tells the red button, sent to every window of the group, from one tab's close. A
-  /// one-tab window takes Close Tab's check here, decided by `CloseTabSeam`: it stays open while
-  /// its Neovim refuses or waits on the user, and a close its Neovim did not check kills it.
+  /// The should-close path of the tab's close button, the red close button and Close Tab,
+  /// decided by `TabCloseGate`.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
-    if closeConfirmation.isConfirmed || coordinator?.isTerminating == true {
-      return true
-    }
-    let group = sender.tabGroup?.windows ?? [sender]
-    if group.count > 1, let coordinator {
-      coordinator.requestCloseScope(sender, group: group)
-      return false
-    }
-    return closeTabCheck()
+    closeGate.shouldClose(
+      sender, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
   }
 
-  /// Close Tab's check through `CloseTabSeam`: an unconfirmed close of a live tab answers no
-  /// and asks the tab's Neovim, after raising the tab so its refusal, or the key it waits on,
-  /// shows; its drained `close_tab` then closes the window. A close without the check marks the
-  /// tab, so its teardown kills its Neovim.
-  private func closeTabCheck() -> Bool {
-    let handle = self.handle
-    let decision = CloseTabSeam.decision(
-      confirmed: closeConfirmation.isConfirmed || coordinator?.isTerminating == true,
-      liveness: liveness(),
-      ask: {
-        raise()
-        guard let handle else { return .noAnswer }
-        return CloseTabAnswer(rawValue: handle.request_close_tab()) ?? .noAnswer
-      })
-    switch decision {
-    case .close:
-      return true
-    case .closeUnchecked:
-      closeUnchecked = true
-      return true
-    case .keep:
-      return false
-    }
+  /// Close Tab's ask of the tab's Neovim, after raising the tab so its refusal, or the key it
+  /// waits on, shows; its drained `close_tab` then closes the window. A gone handle or an unknown
+  /// discriminant is `.noAnswer`.
+  private func askCloseTab() -> CloseTabAnswer {
+    raise()
+    guard let handle else { return .noAnswer }
+    return CloseTabAnswer(rawValue: handle.request_close_tab()) ?? .noAnswer
   }
 
   /// `CloseScopeSeam`'s `.tab` decision, one tab's own close in a group of several: Close Tab's
   /// check, and the window closes, confirmed, when it lets the close through.
   func closeTabChecked() {
-    guard !isTornDown, let window, closeTabCheck() else { return }
-    closeConfirmation.confirming { window.close() }
+    guard !isTornDown, let window else { return }
+    closeGate.closeChecked(
+      window, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
   }
 
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).
@@ -1053,7 +1022,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
         guard let handle else { return .noAnswer }
         return UnsavedAnswer(rawValue: handle.request_unsaved()) ?? .noAnswer
       })
-    closeUnchecked = answer == .unreachable
+    closeGate.closeUnchecked = answer == .unreachable
     return answer
   }
 
@@ -1140,7 +1109,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paletteHost = nil
     bufferPickerHost = nil
 
-    if closeUnchecked {
+    if closeGate.closeUnchecked {
       tabCore.kill()
     } else {
       tabCore.shutdown()
