@@ -207,7 +207,7 @@ Done: [review-1 task 6](retrospectives/review-1-6.md), `c8f62b0`.
 
 **Medium. Verified by reading.**
 
-[`wolf-core-decisions.md`](wolf-core-decisions.md#browser-preview-security) calls the guard a hard requirement. `build_target` can produce an empty root: an unnamed Markdown buffer gives an empty pinned path, and when the working-directory query fails or that directory no longer exists, the fallback chain ends in `pinned_abs.clone()` (`crates/wolf-core/src/browser_preview.rs:429`). `resolve_path` then joins the request onto the empty root, canonicalizes it against the process's working directory, and tests `canonical.starts_with(root)`, which is true for an empty root (`:515`).
+[`wolf-core/preview.md`](wolf-core/preview.md#browser-preview-security) calls the guard a hard requirement. `build_target` can produce an empty root: an unnamed Markdown buffer gives an empty pinned path, and when the working-directory query fails or that directory no longer exists, the fallback chain ends in `pinned_abs.clone()` (`crates/wolf-core/src/browser_preview.rs:429`). `resolve_path` then joins the request onto the empty root, canonicalizes it against the process's working directory, and tests `canonical.starts_with(root)`, which is true for an empty root (`:515`).
 
 The app's working directory is `/` when launched from Finder, so `GET /etc/passwd` is served. `build_target` has no test.
 
@@ -253,7 +253,7 @@ Partly done: changes 1 to 3 by [review-1 task 2](retrospectives/review-1-2.md), 
 
 Three behaviours chain together.
 
-**A waiting Neovim looks hung.** Neovim does not answer an ordinary request while it waits on a keystroke: after `<C-w>`, a count, an operator, or at a prompt such as the overwrite question from `:w`. [`wolf-core-decisions.md`](wolf-core-decisions.md#threading-and-locking) records this, and the input pump handles it by probing `nvim_get_mode`. `block_on_rpc` does not: it waits the full `RPC_TIMEOUT_DEFAULT` of 5 s on the UI thread, then marks the tab `NotResponding` (`crates/wolf-core/src/api.rs:2236`). So typing `<C-w>` and then clicking another tab freezes the app for 5 s and raises "Neovim stopped responding" over a healthy Neovim, because the tab switch captures the cursor with a blocking call (`AppDelegate.swift:418`).
+**A waiting Neovim looks hung.** Neovim does not answer an ordinary request while it waits on a keystroke: after `<C-w>`, a count, an operator, or at a prompt such as the overwrite question from `:w`. [`wolf-core/threading.md`](wolf-core/threading.md#threading-and-locking) records this, and the input pump handles it by probing `nvim_get_mode`. `block_on_rpc` does not: it waits the full `RPC_TIMEOUT_DEFAULT` of 5 s on the UI thread, then marks the tab `NotResponding` (`crates/wolf-core/src/api.rs:2236`). So typing `<C-w>` and then clicking another tab freezes the app for 5 s and raises "Neovim stopped responding" over a healthy Neovim, because the tab switch captures the cursor with a blocking call (`AppDelegate.swift:418`).
 
 **No answer means close.** Both close seams treat a timeout, and any liveness other than `Alive`, as "close unchecked" (`CloseTabSeam.swift`, `crates/wolf-gnome/src/tabs_ui.rs:111`), and Close Window and Quit count such a tab as clean. A tab falsely marked stalled is not asked at all.
 

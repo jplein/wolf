@@ -1,6 +1,6 @@
 # wolf-core/src/terminal
 
-The submodules of [`terminal.rs`](../README.md#terminalrs), which holds the public types and the registry. [Terminal panes](../../../../specs/terminal-panes.md) is authoritative for what a session does, and the threading and ownership decisions are in [wolf-core-decisions.md](../../../../notes/wolf-core-decisions.md#terminal-sessions).
+The submodules of [`terminal.rs`](../README.md#terminalrs), which holds the public types and the registry. [Terminal panes](../../../../specs/terminal-panes.md) is authoritative for what a session does, and the threading and ownership decisions are in [wolf-core/terminal-sessions.md](../../../../notes/wolf-core/terminal-sessions.md#terminal-sessions).
 
 ## Files
 
@@ -14,7 +14,7 @@ Purpose: every `libc` call a session makes. It opens the pty pair, spawns the pr
 - The `pre_exec` hook calls only `setsid` and `ioctl(TIOCSCTTY)`, because it runs in the forked child, where only async-signal-safe calls are sound.
 - The shell leads its own session, so its process group is its pid, and a signal to `-pid` reaches every job it started.
 - [Terminal sessions](../../../../specs/terminal-panes.md#terminal-sessions) owns a shell's environment. The `xterm-ghostty` entry counts in either layout: `x/xterm-ghostty`, which nixpkgs' `tic` writes, or `78/xterm-ghostty`, which macOS's `tic` writes and its libncurses reads.
-- `decode_pwd` takes a `file://` URI whose host is empty, `localhost` or `gethostname`'s, read at each call, and percent-decodes its path; or a bare absolute path. Anything else, another host's path included, names no directory ([why](../../../../notes/wolf-core-decisions.md#terminal-sessions)).
+- `decode_pwd` takes a `file://` URI whose host is empty, `localhost` or `gethostname`'s, read at each call, and percent-decodes its path; or a bare absolute path. Anything else, another host's path included, names no directory ([why](../../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 
 **Gotchas**
 
@@ -37,7 +37,7 @@ Purpose: one session: its emulator state under a `parking_lot::Mutex`, its publi
 **Decisions**
 
 - The reader thread does everything but the writes. Any other thread changes state under the lock and writes a byte to a self-pipe the reader polls beside the master.
-- Every pty write goes through the writer's channel, the emulator's `WRITE_PTY` replies included, so a full pty cannot stall the reader or a caller. Replies alone count against `TERMINAL_REPLY_QUEUE_MAX` until written ([why](../../../../notes/wolf-core-decisions.md#terminal-sessions)).
+- Every pty write goes through the writer's channel, the emulator's `WRITE_PTY` replies included, so a full pty cannot stall the reader or a caller. Replies alone count against `TERMINAL_REPLY_QUEUE_MAX` until written ([why](../../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 - The reader's sleep is capped at `EXIT_POLL_CAP`, because a background job holding the pty open hides the shell's exit from the read side, and `try_wait` is what notices it.
 - Each reader tick sets the pty back to `TermState.size` when `TIOCGWINSZ` reports another ([why](../../../../specs/terminal-panes.md#sizing-a-session)). `resize` holds the lock on its master copy from setting `TermState.size` to its `TIOCSWINSZ`, so the tick, which takes that lock too, never sets an older size. The hang-up closes the copy under it, so neither meets a closed descriptor.
 - `resize` skips a request only when the grid and `TermState.size` both match it, and a drag clamps its cell to the grid, because a program's `DECCOLM` resizes the grid alone ([sizing](../../../../specs/terminal-panes.md#sizing-a-session)).

@@ -331,7 +331,7 @@ Purpose: The crash/stall recovery rulebook: what a wake does by liveness and cor
 **Decisions**
 
 - `drain` is true in every state: it is how a close or quit queued before a crash reaches the window.
-- The seam takes core's answer, `may_auto_restart`, and keeps no count, since core keeps the restart limit for both platforms ([why](../../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- The seam takes core's answer, `may_auto_restart`, and keeps no count, since core keeps the restart limit for both platforms ([why](../../../../notes/wolf-core/threading.md#liveness-and-restart)).
 
 #### `OtherPaneSeam.swift`
 

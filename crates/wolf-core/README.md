@@ -4,7 +4,7 @@ The platform-agnostic Rust core of Wolf. Core contains everything Neovim-related
 
 The crate also holds the [`wolf` command](../../specs/cli-and-file-open.md) and the channel the command reaches a running Wolf through, with the rules that place the path it opens.
 
-**Read [wolf-core-decisions.md](../../notes/wolf-core-decisions.md) before changing anything in this crate.** It holds the one hard rule about the dependency tree, the threading and locking model, and the constraints a refactor would otherwise undo.
+**Read [wolf-core-decisions.md](../../notes/wolf-core-decisions.md), and the topic files under `notes/wolf-core/` it links, before changing anything in this crate.** They hold the one hard rule about the dependency tree, the threading and locking model, and the constraints a refactor would otherwise undo.
 
 For workspace context see [`architecture.md`](../../specs/architecture.md) and [`build.md`](../../build.md).
 
@@ -50,7 +50,7 @@ Everything below is re-exported from the crate root as `wolf_core::…`. The own
 | Persisted state    | `AppStateStore`, `PROJECT_STATE_LIMIT`, `state_dir`, `WindowCursor`                                                                           |
 | Logging            | `init_tracing`                                                                                                                                |
 
-`app_state::…` is reached through its module rather than the root: the model `AppStateStore` saves, with the rule that picks a directory's project state and the restore helpers, among them `tab_rebuild_spec`, which renders a saved tab into the JSON `WolfCore::rebuild_layout` takes, so a front-end restoring a pane layout never hand-rolls that document ([entry](src/README.md#app_staters)). [wolf-core-decisions.md](../../notes/wolf-core-decisions.md#the-rebuild-layout-wire-format) has the contract it shares with `init.lua`.
+`app_state::…` is reached through its module rather than the root: the model `AppStateStore` saves, with the rule that picks a directory's project state and the restore helpers, among them `tab_rebuild_spec`, which renders a saved tab into the JSON `WolfCore::rebuild_layout` takes, so a front-end restoring a pane layout never hand-rolls that document ([entry](src/README.md#app_staters)). [wolf-core/layout-and-state.md](../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format) has the contract it shares with `init.lua`.
 
 ## Building and testing
 

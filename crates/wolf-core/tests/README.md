@@ -497,7 +497,7 @@ Real Neovim.
 
 Real Neovim and the real pinned `rg`, `//bazel/rg:rg_tree` staged as `data`.
 
-**Covers** — `start_search` streaming into a `SearchSession`, the `open_at` round trip, the [ceiling](../../../notes/wolf-core-decisions.md#the-content-search-ceiling) and `SearchSession::projection`.
+**Covers** — `start_search` streaming into a `SearchSession`, the `open_at` round trip, the [ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling) and `SearchSession::projection`.
 
 #### `search_no_rg.rs`
 

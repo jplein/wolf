@@ -4,7 +4,7 @@ The modules of [`wolf-core`](../README.md), one entry each. Everything the crate
 
 Each module's comments carry its own rules and their reasons; an entry keeps what a reader of one file would miss.
 
-**Read [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md) first.** The GUI-free dependency rule, the threading and locking model, liveness and restart, the snapshot-and-wake session pattern, and the browser-preview security requirements all live there and are not repeated here.
+**Read [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md) first**, with the topic files it links. The GUI-free dependency rule, the threading and locking model, liveness and restart, the snapshot-and-wake session pattern, and the browser-preview security requirements all live there and are not repeated here.
 
 ### The core loop
 
@@ -18,31 +18,31 @@ Crate root. Declares every module and flattens the public surface into root re-e
 
 **Public API**
 
-- Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
-- A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+- Blocking queries (`list_buffers`, `request_close_tab` and siblings) fall back to empty, zero or `NoAnswer` on an RPC error or timeout, and at once while Neovim waits on the user, the close asks with `Waiting`. `open_split_left(path)` makes [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's split ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)). The rest is fire-and-forget, on the ordered input channel, so `split_pane`, `set_window_cursor` ([why](../../../notes/wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)) and `wait_on` land behind the `focus_win`, resize or `Open` queued before them.
+- A blocking query reaches Neovim only behind the input queued before it, but `render_preview`, `open_terminal`, `bind_terminal` and `rebuild_layout` reach it at once. So a step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - `request_unsaved` asks silently, so every tab a close would end can be asked; `show_unsaved` echoes, in the tab then selected.
-- `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` its state starts over ([what carries](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `restart_nvim` returns `Ok(false)` when no respawn happened and reopens nothing: capture `open_files_for_tabpage` first. After `Ok(true)` its state starts over ([what carries](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - `kill` force-kills Neovim where `shutdown` sends `qa!`, so an unchecked close keeps the swap files.
-- `start` ignores `SIGPIPE` and raises `RLIMIT_NOFILE` process-wide ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart), [why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
+- `start` ignores `SIGPIPE` and raises `RLIMIT_NOFILE` process-wide ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 
 **Decisions**
 
 - `block_on_rpc` detaches a call outliving `WOLF_RPC_TIMEOUT_MS`: dropping its `nvim-rs` response receiver kills the io loop, which reads as a crash.
-- `block_on_rpc` probes `nvim_get_mode` first, sending a waiting Neovim nothing ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+- `block_on_rpc` probes `nvim_get_mode` first, sending a waiting Neovim nothing ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The generation stamp, not liveness, decides what a restart's swap stops, as input sent while `Alive` can still be queued then: typing, and a `SaveBufferAs` that `send_input_pinned` may stamp at its pin ([why](#pumprs)).
 
 #### `pump.rs`
 
-The input pump, which consumes `send_input`'s channel and the blocking queries' turns. While a batch's call is unanswered it keeps taking input, so a key can answer a prompt the call raised ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)).
+The input pump, which consumes `send_input`'s channel and the blocking queries' turns. While a batch's call is unanswered it keeps taking input, so a key can answer a prompt the call raised ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 
 **Decisions**
 
-- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer releases nothing and clears no stall ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
+- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer releases nothing and clears no stall ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
 - A turn is never released, and a waiting answer answers every queued turn `Waiting`: its query would wait behind the call.
 - The first poll writes the call before any probe, unless nvim-rs's writer lock is held. nvim-rs signals no write, so then a released key can land first. The answer waits out any release in flight, so no later key overtakes it.
 - A paste is never released, nor stops a release, so a key lands ahead of an earlier paste ([spec](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)), even in a wait that ends by itself, such as a pending mapping's.
 - The call is pinned, never dropped ([why](#apirs)); probes and releases are spawned tasks, which dropping only detaches.
-- A prompt showing at the budget's end clears the stall rather than marking it ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- A prompt showing at the budget's end clears the stall rather than marking it ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - A `SaveBufferAs` stamped before the last restart is applied as an `EchoError` of `SAVE_AS_AFTER_RESTART`, since a restart renumbers buffers.
 
 #### `nvim.rs`
@@ -53,18 +53,18 @@ Spawns and supervises the captive Neovim, and wraps every RPC core issues to it.
 
 - `NvimConfig::from_env` resolves the binary, `start_timeout` from `WOLF_START_TIMEOUT_MS`, and creates the private state root. Its `Arc<TempDir>` keeps those directories while any clone of the config lives.
 - `NvimProcess::handle` yields a cloned RPC handle usable without borrowing the process; the browser-preview server re-renders through one.
-- The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. `launch` spawns, then runs the attach and that chain within `start_timeout`, for start and restart alike, and on a failed step or `NvimError::StartTimeout` kills and reaps the process before returning the error ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- The `setup_*` methods install the nvim-side wiring behind every out-of-band `wolf_*` notification. `launch` spawns, then runs the attach and that chain within `start_timeout`, for start and restart alike, and on a failed step or `NvimError::StartTimeout` kills and reaps the process before returning the error ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - `NvimError::Timeout` and `NvimError::WaitingOnUser` come only from `api`'s blocking queries, the second when the `waits_on_user` probe, or the input pump's ahead of a query's turn, finds Neovim waiting on the user.
 
 **Decisions**
 
 - Every method reachable from that chokepoint returns `impl Future<..> + Send + 'static`, over a cloned handle and owned arguments, never `async fn(&self)`: the timeout path detaches the future as a task, which cannot hold a borrow.
 - Channel and window ids, modes and paths reach `nvim_exec_lua` as varargs, never interpolated into the code.
-- `kill_in_place` waits, bounded, for the supervisor ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `kill_in_place` waits, bounded, for the supervisor ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 
 #### `redraw.rs`
 
-The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core-decisions.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../runtime/nvim/README.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
+The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the out-of-band `wolf_*` notifications into its sibling cells, queues and registries. It answers two requests: `wolf_barrier` ([why](../../../notes/wolf-core/threading.md#threading-and-locking)), and `wolf_wait_live` with the waits still connected. The [wait tracking](../../../runtime/nvim/README.md#wolf_wait_registerpath-id)'s `wolf_wait_ended` ends waits and fires no wake.
 
 **Decisions**
 
@@ -72,12 +72,12 @@ The `nvim-rs` handler: folds each `redraw` batch into `Snapshot` and routes the 
 
 **Gotchas**
 
-- `RedrawHandler` is `Clone`; a respawn's clone shares the snapshot, queues and history, which the restart starts over but for the commands queue ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `RedrawHandler` is `Clone`; a respawn's clone shares the snapshot, queues and history, which the restart starts over but for the commands queue ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - Lock order: the nav-history fold takes the snapshot write lock then the nav mutex, with no `.await` between; `WolfCore` takes the nav mutex alone. Reversing one cycles.
 
 #### `render.rs`
 
-The toolkit-agnostic render-state model: `Snapshot` is a paint-ready frame once a `flush` has been applied ([why](../../../specs/architecture.md#output-render-state-core--front-end)), and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md).
+The toolkit-agnostic render-state model: `Snapshot` is a paint-ready frame once a `flush` has been applied ([why](../../../specs/architecture.md#output-render-state-core--front-end)), and `SharedSnapshot` is the one lock guarding it. The locking model is in [`wolf-core/threading.md`](../../../notes/wolf-core/threading.md#threading-and-locking).
 
 **Public API**
 
@@ -94,7 +94,7 @@ The toolkit-agnostic render-state model: `Snapshot` is a paint-ready frame once 
 
 #### `liveness.rs`
 
-The captive nvim's liveness cell: a lock-free `Alive` / `NotResponding` / `Dead` state over an `AtomicU8`, plus the transition helpers that mutate it. The state machine's meaning and who drives each edge are in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md#liveness-and-restart).
+The captive nvim's liveness cell: a lock-free `Alive` / `NotResponding` / `Dead` state over an `AtomicU8`, plus the transition helpers that mutate it. The state machine's meaning and who drives each edge are in [`wolf-core/threading.md`](../../../notes/wolf-core/threading.md#liveness-and-restart).
 
 **Public API**
 
@@ -116,7 +116,7 @@ The automatic-restart limit: how often core restarts a tab's crashed Neovim by i
 - `allows(now)` reads the window. `decide(liveness, now)` is `false` unless `liveness` is `Dead`, and otherwise answers `allows` at its first call and repeats that answer until the next `record(now)`, which counts a restart and drops it.
 - Every method takes the instant, so a test drives the clock.
 
-**Decisions** — What counts, why an answer is kept for the whole death and why the user's restart never asks are in [`wolf-core-decisions.md`](../../../notes/wolf-core-decisions.md#liveness-and-restart).
+**Decisions** — What counts, why an answer is kept for the whole death and why the user's restart never asks are in [`wolf-core/threading.md`](../../../notes/wolf-core/threading.md#liveness-and-restart).
 
 #### `logging.rs`
 
@@ -166,11 +166,11 @@ Purpose: the model of [§2](../../../specs/application-state.md#2-the-state-mode
 - `project_tab(state, recency, directory)` — [§4's rule](../../../specs/application-state.md#which-tab-becomes-a-directorys-project-state), as `(window, tab)`; `None` for `""`. `recency[w]` lists window `w`'s tabs most recent first, and empty recency is correct at launch.
 - `project_states(state, recency)` — one entry per distinct non-empty directory: the chosen tab and its window's frame.
 - `restored_tab(content)` — a missing edit file or preview source becomes an empty edit pane in place, which keeps the focus; a zoom on it, out of range or hiding nothing is dropped.
-- `tab_rebuild_spec(content)` — the `wolf_rebuild_layout` document ([why its own shape](../../../notes/wolf-core-decisions.md#the-rebuild-layout-wire-format)), `None` without a root, its leaves depth-first as `rebuild_layout` returns handles. It checks no file, so pass it `restored_tab`'s output.
+- `tab_rebuild_spec(content)` — the `wolf_rebuild_layout` document ([why its own shape](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)), `None` without a root, its leaves depth-first as `rebuild_layout` returns handles. It checks no file, so pass it `restored_tab`'s output.
 
 **Decisions**
 
-- `PaneRef` is a depth-first index, not a per-leaf mark ([why](../../../notes/wolf-core-decisions.md#the-persisted-zoom-mark)).
+- `PaneRef` is a depth-first index, not a per-leaf mark ([why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 #### `app_state_store.rs`
 
@@ -180,7 +180,7 @@ Purpose: `AppStateStore`, over the `window_state` and `project_state` state tabl
 
 - `open(dir)` — infallible. Clones share the writer.
 - `window_state()` for launch, and `project_state(directory)` for Open Folder, which marks the row most recently used. Each reads `None` for no row, a row that does not parse (left as it is), or a table from a newer build; `window_state()` skips a window that does not parse and reads the rest.
-- `submit(state, recency)` — the whole window state plus each window's tab recency, which feeds `project_tab` and is never stored. Only a changed tree wakes the writer, or after a failed write any tree ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)); a changed recency alone waits for the next write. Numbers that are not finite are cleaned first, as [§4](../../../specs/application-state.md#4-saving) says.
+- `submit(state, recency)` — the whole window state plus each window's tab recency, which feeds `project_tab` and is never stored. Only a changed tree wakes the writer, or after a failed write any tree ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)); a changed recency alone waits for the next write. Numbers that are not finite are cleaned first, as [§4](../../../specs/application-state.md#4-saving) says.
 - `flush(timeout)` — `false` when `timeout` passed first. `PROJECT_STATE_LIMIT` is the spec's limit.
 
 **Decisions**
@@ -189,7 +189,7 @@ Purpose: `AppStateStore`, over the `window_state` and `project_state` state tabl
 
 **Gotchas**
 
-- Two handles on one directory are safe in the database, but the unchanged-tree baseline and the newer-table flags are per handle, so a front-end opens one per process ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)).
+- Two handles on one directory are safe in the database, but the unchanged-tree baseline and the newer-table flags are per handle, so a front-end opens one per process ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)).
 
 #### `layout.rs`
 
@@ -254,7 +254,7 @@ Pure Markdown to themed-HTML rendering for the preview pane: a `&str` to `String
 
 **Decisions**
 
-- Marker placement, its byte-identity guard, its exclusions, and the document-order guarantee consumers depend on are one contract with a long half-life: see [the preview position-marker contract](../../../notes/wolf-core-decisions.md#the-preview-position-marker-contract).
+- Marker placement, its byte-identity guard, its exclusions, and the document-order guarantee consumers depend on are one contract with a long half-life: see [the preview position-marker contract](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract).
 - The head carries [`licenses.rs`](#licensesrs)'s notices as a constant HTML comment, which may not move into the body; see [`markdown/README.md`](markdown/README.md).
 - The head's first element after the charset is `PREVIEW_CSP` as a policy `<meta>`, and the policy is a constant, so the head stays byte-identical. Raw HTML passes through to the body, and the policy is what keeps its script, frames and forms from running ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)).
 
@@ -275,7 +275,7 @@ Two compiled-in registries of verbatim licence texts: every bundled font and sta
 
 #### `files.rs`
 
-Purpose: the streaming file-list traversal behind the picker's `FileSearch` session — a synchronous MRU seed, then a background `ignore`-crate walk — plus the `SearchRegistry`, which re-walks live sessions on `wolf_fs_changed` and on its own `notify` watcher's events. The traversal rules are in the module doc, the rescan's why in [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap), and the session shape is [the snapshot-and-wake pattern](../../../notes/wolf-core-decisions.md#the-snapshot-and-wake-session-pattern).
+Purpose: the streaming file-list traversal behind the picker's `FileSearch` session — a synchronous MRU seed, then a background `ignore`-crate walk — plus the `SearchRegistry`, which re-walks live sessions on `wolf_fs_changed` and on its own `notify` watcher's events. The traversal rules are in the module doc, the rescan's why in [wolf-core/search.md](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap), and the session shape is [the snapshot-and-wake pattern](../../../notes/wolf-core-decisions.md#the-snapshot-and-wake-session-pattern).
 
 **Public API**
 
@@ -302,7 +302,7 @@ Purpose: the ripgrep-backed content search behind the sidebar panel's `SearchSes
 **Decisions**
 
 - `--no-config` keeps results independent of the user's ripgrep config, `-e` protects a query starting with a dash, and `--` separates the root.
-- The match cap, the file-size limit, the line window and the range clamp are the [content-search ceiling](../../../notes/wolf-core-decisions.md#the-content-search-ceiling).
+- The match cap, the file-size limit, the line window and the range clamp are the [content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling).
 
 #### `search_tree.rs`
 
@@ -312,10 +312,10 @@ Purpose: the pure projection of a flat `SearchMatch` list into the panel's file 
 
 - `project` — groups by `abs_path`, sorts groups by `rel_path` case-insensitively, and stable-sorts each group's lines by line number.
 - `SearchFileGroup::match_indices` — indices into the exact slice passed to `project`; they mean nothing against any other snapshot.
-- `context_window(line, ranges, budget)` — `ranges` are first clamped to `line`, so one past it cannot panic ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)). The returned `ranges` are byte offsets re-based into the returned `text`.
+- `context_window(line, ranges, budget)` — `ranges` are first clamped to `line`, so one past it cannot panic ([why](../../../notes/wolf-core/search.md#the-content-search-ceiling)). The returned `ranges` are byte offsets re-based into the returned `text`.
 - `project_rows(matches, budget, max_lines)` — `project`'s order, each line windowed, at most `max_lines` line rows across files; a file with none under the cap is left out.
 - `SearchProjection` — one version as a panel draws it, capped at `SEARCH_MAX_ROWS`. `notice()` is the line both panels show when a match is left out, `+` marking a stopped rg.
-- `SearchProjectionCache::projection_for(state, budget)` — clamps `budget` to `SEARCH_MAX_BUDGET` ([why](../../../notes/wolf-core-decisions.md#the-content-search-ceiling)), then builds only when the version or the clamped budget changes.
+- `SearchProjectionCache::projection_for(state, budget)` — clamps `budget` to `SEARCH_MAX_BUDGET` ([why](../../../notes/wolf-core/search.md#the-content-search-ceiling)), then builds only when the version or the clamped budget changes.
 
 **Decisions**
 
@@ -361,16 +361,16 @@ Purpose: the crate-private open, versioning and recovery of `wolf.sqlite`, by [�
 **Public API** (crate-private)
 
 - `Table::open(dir, spec)`, and `open_all(dir, specs)` for several tables on one connection — infallible and eager, so the file exists once it returns. `Table::disabled(spec)` never connects.
-- `with_conn(f)` — `None` for a disabled handle and on any failure; a missing connection is reopened lazily, and so is one whose path names another file than it opened, removing nothing ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
+- `with_conn(f)` — `None` for a disabled handle and on any failure; a missing connection is reopened lazily, and so is one whose path names another file than it opened, removing nothing ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
 - `is_newer(spec)` — lock-free, so a `with_conn` closure may call it.
 
 **Decisions**
 
-- A newer state table's flag is sticky across reopens and heals ([why](../../../notes/wolf-core-decisions.md#the-application-state-store)).
-- Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, and only while the path names the file the failing connection opened ([why](../../../notes/wolf-core-decisions.md#the-heal-guard)).
+- A newer state table's flag is sticky across reopens and heals ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)).
+- Only `SQLITE_CORRUPT` or `SQLITE_NOTADB` deletes the file and its sidecars, and only while the path names the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
 - Every `Table::open_all` deletes the files [§1 removes](../../../specs/application-state.md#files-wolf-removes), `state.json` among them.
 - Each connection makes the database and its sidecars `DB_FILE_MODE` right after SQLite's open, before the pragmas, and creates a missing state directory private ([why](../../../notes/wolf-core-decisions.md#private-state)).
-- A core's `MruStore`, `RecentDirs` and `CommandMru` share one `open_all` handle, which `WolfCore::start` builds through each store's crate-private `with_table` ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)).
+- A core's `MruStore`, `RecentDirs` and `CommandMru` share one `open_all` handle, which `WolfCore::start` builds through each store's crate-private `with_table` ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)).
 
 #### `mru.rs`
 
@@ -378,7 +378,7 @@ Purpose: the recent-files cache — the global `file_mru` table of `wolf.sqlite`
 
 **Public API**
 
-- `MruStore::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)). A failed open leaves the store inert and retries on the next call.
+- `MruStore::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). A failed open leaves the store inert and retries on the next call.
 - `MruStore::disabled()` — every method a no-op, for an unresolvable state directory.
 - `record(directory, file)` / `recent(directory)` — `mru_rank` is the 0-based position in the returned list; `recent` omits and deletes rows whose backing file is gone.
 
@@ -445,7 +445,7 @@ Purpose: The global most-recently-used cache of command palette activations — 
 
 **Public API**
 
-- `CommandMru::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core-decisions.md#one-connection-for-the-recency-stores)). A failed open is silent, and is retried on the next call.
+- `CommandMru::open(dir)` — infallible, on a connection of its own, while a core's store shares one ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). A failed open is silent, and is retried on the next call.
 - `CommandMru::disabled()` — every method a silent no-op; used when `state::state_dir` cannot be resolved.
 - `record(key)` — fire-and-forget move-or-add-to-top, pruned to `COMMAND_MRU_LIMIT`.
 - `recent()` — keys newest-first, empty on any failure.
@@ -501,7 +501,7 @@ It answers only its own `Host`, under a random path prefix, and serves the pinne
 
 **Decisions**
 
-- The loopback-only bind, the `Host` check, the prefix and the path guards are security requirements — see [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#browser-preview-security).
+- The loopback-only bind, the `Host` check, the prefix and the path guards are security requirements — see [wolf-core/preview.md](../../../notes/wolf-core/preview.md#browser-preview-security).
 - A failed accept waits `ACCEPT_BACKOFF` before the next, rather than spinning ([why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 - It stops after `IDLE_TIMEOUT` with no connection or re-point, which `WOLF_BROWSER_PREVIEW_IDLE_MS` overrides for a test. `open_in_browser` replaces a stopped server, so its URL changes then. There is no explicit stop: the idle period ends the loop, and the runtime's drop at the end of `shutdown` and `kill` cancels it.
 - The reload script's text is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s one `script-src` hash admits. Its render-time tick rides the element's `data-wolf-tick` attribute, and it reads the prefix from the page's location ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)). Putting either into the text, or editing any byte of it without re-hashing, blocks the script and the browser tab stops reloading; [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
@@ -515,11 +515,11 @@ Purpose: the terminal sessions core owns, each a pty, a shell, a `wolf_vt::Termi
 **Public API**
 
 - `open_terminal` and `bind_terminal` block through `block_on_rpc` and return once the binding is in `win_buffers`. The other session methods never wait on Neovim.
-- `terminfo_dir_from_env()` reads `WOLF_TERMINFO_DIR` for `CoreConfig.terminfo_dir`, which reaches a shell verbatim as `TERMINFO` and must be absolute ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
-- `live_terminals` lists running sessions only, while an exited session's frame stays readable until its pane closes ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
+- `terminfo_dir_from_env()` reads `WOLF_TERMINFO_DIR` for `CoreConfig.terminfo_dir`, which reaches a shell verbatim as `TERMINFO` and must be absolute ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
+- `live_terminals` lists running sessions only, while an exited session's frame stays readable until its pane closes ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 - The drawer, restart and restore methods, `toggle_terminal`, `drawer_terminal`, `queue_bind_terminal` and `terminal_cwd`, are specified in [Terminal panes](../../../specs/terminal-panes.md#the-drawer). `toggle_terminal` answers `false` when no drawer session could start, so no `drawer_open` follows.
 - `set_tab_id` reaches only the sessions started after it ([§3](../../../specs/cli-and-file-open.md#3-tab-ids)).
-- `TERMINAL_REPLY_QUEUE_MAX` bounds the bytes of query replies a session holds for its pty ([why](../../../notes/wolf-core-decisions.md#terminal-sessions)).
+- `TERMINAL_REPLY_QUEUE_MAX` bounds the bytes of query replies a session holds for its pty ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 - `terminal_cwd` checks no path on the calling thread, so a front-end may call it on its UI thread; the directory it returns may have gone since the reader checked it.
 
 **Decisions**
@@ -553,26 +553,26 @@ Purpose: the rules that place a path opened from outside Wolf. `OpenTarget::of` 
 **Decisions**
 
 - Rule 2 of §5.1 considers only the nearest open directory above the repository root `R`. When `R` is a linked worktree of that directory's repository, `P` is `R`, and no farther open directory is tried.
-- A linked worktree is recognised by reading `.git`'s `gitdir:` line and the `commondir` file it leads to, not by running `git` ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
+- A linked worktree is recognised by reading `.git`'s `gitdir:` line and the `commondir` file it leads to, not by running `git` ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 #### `open_channel.rs`
 
-Purpose: the channel of [§2](../../../specs/cli-and-file-open.md#2-the-channel), a Unix-domain socket named `OPEN_SOCKET_NAME` in the state directory. `OpenClient` is the command's side and `OpenListener` the app's. Its decisions are in [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf).
+Purpose: the channel of [§2](../../../specs/cli-and-file-open.md#2-the-channel), a Unix-domain socket named `OPEN_SOCKET_NAME` in the state directory. `OpenClient` is the command's side and `OpenListener` the app's. Its decisions are in [wolf-core/opening-files.md](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf).
 
 **Public API**
 
 - `open_socket_path` refuses a path over `OPEN_SOCKET_PATH_MAX` bytes, measured as given. `connect`, `connect_or_launch` and `bind` check it before touching the filesystem.
-- `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. It makes the state directory `0700` before it binds, and refuses one it cannot make private with `Io`. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
+- `OpenListener::bind` returns `InUse` while a live listener holds the socket, and ignores `SIGPIPE` process-wide, as `WolfCore::start` does. It makes the state directory `0700` before it binds, and refuses one it cannot make private with `Io`. A plain request is queued and `wake` fired before the client reads `Taken`; a wait is queued just after its `Taken`, so a drain right after it may miss it until the next wake ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 - `ACCEPT_BACKOFF` is how long both accept loops, this listener's and `browser_preview.rs`'s, wait after a failed accept ([why](../../../notes/wolf-core-decisions.md#the-descriptor-limit)).
 - `drain_taken` returns each request as a `TakenRequest` holding its `OpenWait` when it waits, which answers its command once, `1` when it drops unended; `drain_requests` drops every wait.
 - The listener refuses, and never queues, a malformed request, a relative path, a line over `OPEN_REQUEST_MAX`, one not sent within `OPEN_REQUEST_TIMEOUT`, and a wait whose target is not a file.
 
 #### `bin/wolf.rs`
 
-Purpose: the `wolf` command of [§1](../../../specs/cli-and-file-open.md#1-the-command), which sends one `OpenRequest` and exits with the status its replies give. It makes `PATH` absolute against the working directory without resolving it, and sends `WOLF_TAB_ID` only when `TabId::parse` accepts it. Stdout stays empty. Why it lives in this crate is in [wolf-core-decisions.md](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf).
+Purpose: the `wolf` command of [§1](../../../specs/cli-and-file-open.md#1-the-command), which sends one `OpenRequest` and exits with the status its replies give. It makes `PATH` absolute against the working directory without resolving it, and sends `WOLF_TAB_ID` only when `TabId::parse` accepts it. Stdout stays empty. Why it lives in this crate is in [wolf-core/opening-files.md](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf).
 
 **Decisions**
 
 - A refused invocation, `--wait DIR` included, exits `2` before connecting, so it never reaches the app. A path that is not UTF-8 exits `2` too, because the request is JSON.
-- `launcher()` is the hook that starts Wolf when nothing listens. On macOS it runs `open -b` on Wolf's bundle identifier, unless `WOLF_STATE_DIR` is set and non-empty; on Linux it starts the `wolf-gnome` beside the executable, when there is one ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)). Otherwise it is `None`, so nothing listening exits `2` with "Wolf is not running". A launcher makes the command use `connect_or_launch` with `LAUNCH_TIMEOUT`.
+- `launcher()` is the hook that starts Wolf when nothing listens. On macOS it runs `open -b` on Wolf's bundle identifier, unless `WOLF_STATE_DIR` is set and non-empty; on Linux it starts the `wolf-gnome` beside the executable, when there is one ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)). Otherwise it is `None`, so nothing listening exits `2` with "Wolf is not running". A launcher makes the command use `connect_or_launch` with `LAUNCH_TIMEOUT`.
 - It waits `REPLY_TIMEOUT` for `Taken`, then without a limit for a wait's end.

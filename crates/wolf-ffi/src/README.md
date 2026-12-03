@@ -29,7 +29,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 
 - `liveness(&self) -> u8` — `mod liveness`. A lock-free snapshot read, no RPC, so the front-end can call it on every wake to drive the crash and stall overlay.
 - `restart(&self) -> bool` — Force-kills and respawns the captive nvim in place, re-running the setup chain. Capture `open_files_for_tabpage` before calling, keyed by `active_tabpage`, which a dead core still answers: a respawn wipes the mirror.
-- `may_auto_restart(&self) -> bool` — Whether core restarts the dead nvim by itself; ask it before an automatic `restart`, never the user's. One answer per death, `false` when the core is gone or nvim is not dead ([why](../../../notes/wolf-core-decisions.md#liveness-and-restart)).
+- `may_auto_restart(&self) -> bool` — Whether core restarts the dead nvim by itself; ask it before an automatic `restart`, never the user's. One answer per death, `false` when the core is gone or nvim is not dead ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - `open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles` — The Tier-1 open-file mirror; a snapshot read, no RPC. Only `active_path` is per-tabpage; `files` is not (below).
 - `FfiOpenFiles::active_path(&self) -> String` — `""` for an unnamed buffer.
 - `FfiOpenFiles::files(&self) -> Vec<String>` — Absolute paths. Reopen the active one last so it lands focused. This is the instance-global buflisted set, so a core showing several tabpages over-reopens.
@@ -160,7 +160,7 @@ Core's tabpage API, for a front-end whose tabs are tabpages of one Neovim. A mac
 
 ### The open channel
 
-The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-open.md#2-the-channel), over core's [`OpenListener`](../../wolf-core/src/README.md#open_channelrs). The listener is process-wide, not per core ([why](../../../notes/wolf-core-decisions.md#opening-files-from-outside-wolf)).
+The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-open.md#2-the-channel), over core's [`OpenListener`](../../wolf-core/src/README.md#open_channelrs). The listener is process-wide, not per core ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 - `wolf_ffi_open_listen(state_dir: String) -> String` — Binds the listener in `state_dir`, `""` meaning core's, first dropping one already bound. `""` on success, else the error's message.
 - `wolf_ffi_open_stop()` — Drops the listener, which removes its socket.

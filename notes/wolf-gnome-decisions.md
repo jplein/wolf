@@ -210,7 +210,7 @@ Every tab is gathered from its own Neovim on every render wake behind a gate tha
 
 ## Crash and stall recovery
 
-A dead Neovim is restarted automatically, within core's [restart limit](wolf-core-decisions.md#liveness-and-restart), and a wedged one never is, each restart touches its own tab alone, no blocking RPC may run on the restart path, and every blocking call a running window issues is gated on `Alive`. [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) holds the inventory of those calls.
+A dead Neovim is restarted automatically, within core's [restart limit](wolf-core/threading.md#liveness-and-restart), and a wedged one never is, each restart touches its own tab alone, no blocking RPC may run on the restart path, and every blocking call a running window issues is gated on `Alive`. [Crash and stall recovery](wolf-gnome/crash-and-stall-recovery.md) holds the inventory of those calls.
 
 ## The headless smoke test
 

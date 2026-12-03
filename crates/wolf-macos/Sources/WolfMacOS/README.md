@@ -626,7 +626,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 
 **Decisions**
 
-- `onWake` asks core whether to restart a dead Neovim by itself, through `may_auto_restart`, and `restartNeovim()`, the button's entry, asks nothing, so core's [restart limit](../../../../notes/wolf-core-decisions.md#liveness-and-restart) stops a loop and never the user.
+- `onWake` asks core whether to restart a dead Neovim by itself, through `may_auto_restart`, and `restartNeovim()`, the button's entry, asks nothing, so core's [restart limit](../../../../notes/wolf-core/threading.md#liveness-and-restart) stops a loop and never the user.
 
 **Gotchas**
 

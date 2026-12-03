@@ -37,7 +37,7 @@ Purpose: The pure codec between the live `PaneTree` layout and the shapes that p
 
 **Decisions**
 
-- There is no Swift renderer for the layout-rebuild document: `WolfCoreHandle.rebuild_tab` renders the restored `FfiAppTab` in Rust, so the format cannot drift between front-ends ([the rebuild-layout wire format](../../../../../notes/wolf-core-decisions.md#the-rebuild-layout-wire-format)).
+- There is no Swift renderer for the layout-rebuild document: `WolfCoreHandle.rebuild_tab` renders the restored `FfiAppTab` in Rust, so the format cannot drift between front-ends ([the rebuild-layout wire format](../../../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 - A `preview` leaf stores the source Markdown file's absolute path, not the scratch buffer's, because restore reopens it through `wolf_preview_file` rather than `:edit`.
 
 **Gotchas**

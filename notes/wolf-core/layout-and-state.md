@@ -4,12 +4,51 @@ Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
 
 ## The rebuild-layout wire format
 
+`app_state::tab_rebuild_spec` renders a saved tab into the JSON `_G.wolf_rebuild_layout` decodes, and the shared `runtime/nvim/init.lua` is its one decoder, so a change to the shape lands in `app_state.rs` and `init.lua` only. GNOME calls `tab_rebuild_spec` directly; macOS hands the restored `FfiAppTab` back across the FFI to `WolfCoreHandle::rebuild_tab`, which renders it in Rust, so no front-end can drift from the other. The shape is documented once, in [`runtime/nvim/README.md`](../../runtime/nvim/README.md).
+
+The document keeps `preview` and `terminal` booleans rather than the model's `kind`, because that is the shape `init.lua` decodes. An edit leaf's `cursor` and `top_line` are emitted only when set, and `"focused": true` only on the tab's focused leaf.
+
+The wire document is deliberately not the model's serde shape, so nothing can be shared by serializing the type directly. A leaf path is arbitrary filesystem text, and one unescaped quote makes the Lua side's `pcall(vim.json.decode, …)` fail and abort the whole restore with no window handles at all — which is why the renderer does not hand-roll the JSON, and why it lives in core rather than once per front-end.
+
+Leaf order is the other half of the contract. Children are emitted depth-first, the order `WolfCore::rebuild_layout` returns nvim window handles in, so a front-end zips those handles onto its own depth-first leaf list. Reordering either side transposes every restored pane while every count-based assertion stays green.
+
 ## A saved view is applied twice
+
+The rebuild applies each edit leaf's saved cursor and top line at the size Neovim gives the window, and a front-end sizes each grid only afterwards. Under Neovim's default `splitkeep=cursor`, a change of a window's inner height re-scrolls it to keep the cursor's relative row, so a saved top line survives only when the cursor sat on the window's top row. A front-end that sizes its grids after the rebuild therefore applies each view again with `WolfCore::set_window_cursor` once they have settled, as GNOME's pane view does. The call is fire-and-forget on the ordered input channel, so it lands behind every resize queued before it, and the rebuild still applies the views so the first frames show the restored region.
+
+`splitkeep=topline` in `init.lua` is rejected: it is global, changing how every split scrolls on both platforms, and under it Neovim moves the cursor when a window shrinks past it, so a restored cursor could be lost instead. Re-applying on a window's first `WinResized` is rejected too. It depends on the event firing, while `nvim_ui_try_resize_grid` changes only the inner size and `WinResized` compares the layout size, which was read in Neovim's source rather than measured; and only the front-end knows when its sizes are final.
 
 ## The persisted zoom mark
 
+A tab's `zoomed` is a depth-first pane index, as [the spec's JSON](../../specs/application-state.md#2-the-state-model) has it. The index is safe because `app_state::restored_tab` drops no pane: a pane it cannot restore becomes an empty edit pane in the same position, so no index shifts, and a zoom on that pane is dropped. A zoom is dropped for a replaced pane only, never because a pane was saved with an empty path, which restores as it was saved. A terminal pane restores whether or not its directory exists, so its zoom is kept.
+
+The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` ends with Neovim's current window on the first zoomed leaf, else on the focused one. Under the contract, Neovim reporting another pane is a focus move, which unzooms. A `focus_win` sent after the rebuild would leave a round trip in which a wake reads the last rebuilt window and unzooms the restore; making the window current inside the rebuild leaves no focus move in flight when `rebuild_layout` returns. A focused pane is made current inside the rebuild for the same reason, and a zoom wins over a focus, since the zoomed pane is the one shown.
+
 ## The application-state store
+
+`AppStateStore` keeps [§1](../../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns: it reports that the write was attempted, never that it committed.
+
+A failed write, one that cannot open `wolf.sqlite` included, clears the store's unchanged-tree baseline while its tree is still the latest, so the next `submit` writes even an identical tree, the one at quit included. Otherwise the failed write would be taken for saved state and every identical submit skipped. When a newer tree is pending, that tree is the baseline already, and the next pass writes it.
+
+`submit` replaces each number that is not finite as [§4](../../specs/application-state.md#4-saving) says, before it compares the tree with the baseline. `serde_json` writes such a number as `null`, which no `f64` parses, and `NaN` never equals itself, so an unsanitized tree would never match the baseline and every submit would write. A broken layout takes equal weights rather than a zero, because a zero weight collapses its pane and all-zero weights fail GNOME's `PaneTree::from_layout`.
+
+`window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session.
+
+A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
 
 ## One connection for the recency stores
 
+`WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
+
 ## The heal guard
+
+A heal deletes `wolf.sqlite` and its sidecars only while the path names the device and inode of the file the failing connection opened. Otherwise it removes nothing and opens the file the path names, and so does a failed open that carries no connection, since nothing records which file failed. Another handle's or process's heal may have replaced the file between the failing connection's check below and its fault, and the replacement holds every front-end's state ([§1](../../specs/application-state.md#1-storage)).
+
+- The id is read before SQLite opens the file, or just after the open when the open creates it. A swap between the read and the open then only skips a removal, where an id read after the open could name a replacement and delete it.
+- The failing connection is dropped after the comparison, never before. Its descriptor keeps the inode allocated, so the replacement cannot reuse the number, which a filesystem such as ext4 may do once the inode is freed.
+- Size is not compared. A healthy file grows after the connection opens it, so a recorded size would make a single process's `with_conn` heal skip the removal it needs.
+- Dropping a stale connection beside a live replacement is safe. SQLite's close checks `SQLITE_FCNTL_HAS_MOVED` and then neither checkpoints nor deletes the path's sidecars (`databaseIsUnmoved` in the bundled 3.45.0).
+
+Before each use, `Table::with_conn` compares the device and inode the path names with its connection's, and when they differ, or the path names no file, drops the connection and opens what the path names, removing nothing. The app-state store and every tab's core each hold a connection to `wolf.sqlite`, so a heal through one unlinks the file under the others. A connection that never met the fault would otherwise go on reading and writing the deleted file, where no new connection sees its writes. The cost is one `stat` per use.
+
+Its limitations: the comparison and the unlink are separate calls, because POSIX has no unlink conditioned on an inode. The check and the use are separate calls too, so a heal between them loses that use's write, and the next use reopens.

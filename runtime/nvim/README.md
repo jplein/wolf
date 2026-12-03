@@ -166,13 +166,13 @@ Runs `tabnew`, which starts the new tab in the directory of the tab current at t
 
 Realizes a saved pane-split tree in the current tabpage's lone window and returns the window handles in depth-first leaf order, so each handle zips to its rebuilt leaf. A malformed spec returns an empty list.
 
-`spec_json` is a JSON string: a leaf is `{ leaf = true, path, preview, terminal, zoomed }`, where an edit leaf may add `cursor = { line, col }` and `top_line`, the focused leaf adds `focused = true`, and a split is `{ orientation = "h"|"v", weights, children }`. Core's `app_state` builds it ([why](../../notes/wolf-core-decisions.md#the-rebuild-layout-wire-format)).
+`spec_json` is a JSON string: a leaf is `{ leaf = true, path, preview, terminal, zoomed }`, where an edit leaf may add `cursor = { line, col }` and `top_line`, the focused leaf adds `focused = true`, and a split is `{ orientation = "h"|"v", weights, children }`. Core's `app_state` builds it ([why](../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
-A preview leaf with a path becomes a preview of that source in place, keeping its window's handle; a plain leaf with a path is `:edit`ed and takes its cursor and `top_line` under [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line)'s clamps; an empty leaf keeps its inherited buffer. A terminal leaf's window is returned untouched, since its `path` is a directory: core binds the leaf's session there. nvim supplies no sizes: the front-end drives them from its own weights, then applies each view again ([why](../../notes/wolf-core-decisions.md#a-saved-view-is-applied-twice)).
+A preview leaf with a path becomes a preview of that source in place, keeping its window's handle; a plain leaf with a path is `:edit`ed and takes its cursor and `top_line` under [`wolf_set_window_cursor`](#wolf_set_window_cursorwin-line-col-top_line)'s clamps; an empty leaf keeps its inherited buffer. A terminal leaf's window is returned untouched, since its `path` is a directory: core binds the leaf's session there. nvim supplies no sizes: the front-end drives them from its own weights, then applies each view again ([why](../../notes/wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)).
 
-It then makes the first zoomed leaf's window current, else the first focused leaf's ([why](../../notes/wolf-core-decisions.md#the-persisted-zoom-mark)).
+It then makes the first zoomed leaf's window current, else the first focused leaf's ([why](../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
-It ends with `_G.wolf_sync_buffers`, so core reports every returned window before the RPC answers ([why a request](../../notes/wolf-core-decisions.md#threading-and-locking)). Without it, a commit straight after the RPC could persist the startup `Untitled.md` over each restored file.
+It ends with `_G.wolf_sync_buffers`, so core reports every returned window before the RPC answers ([why a request](../../notes/wolf-core/threading.md#threading-and-locking)). Without it, a commit straight after the RPC could persist the startup `Untitled.md` over each restored file.
 
 #### `wolf_set_window_cursor(win, line, col, top_line)`
 
@@ -370,7 +370,7 @@ With no `curl` on `PATH` for the download, the handler toasts a warning instead 
 
 **`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads, and a broken user file costs a `:messages` warning rather than the editor. Two kinds of Wolf setting come later and win. The keys, abbreviations and commands the `wolf_setup_*` steps install once core has attached, such as the `<C-w>` window chords, replace a user mapping of the same key, and the options `init.lua`'s autocommands set per buffer, such as `'spell'`, override a user's global value.
 
-A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core-decisions.md#liveness-and-restart)). Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
+A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)). Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
 
 **A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
 
