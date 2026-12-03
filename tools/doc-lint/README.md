@@ -14,7 +14,7 @@ doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
 ```
 
-Each `--skip-` flag may be given once, in any order, and drops its rule's findings; an unknown or repeated flag is a usage error. `gates.sh` passes both, the implementation gate's run.
+Each `--skip-` flag may be given once, in any order, and drops its rule's findings; an unknown or repeated flag is a usage error. `gates.sh` passes both under `WOLF_GATES_DOCS_PENDING=1`, regina's implementation gate.
 
 Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, and 2 is a usage or I/O error. Paths are root-relative under `--root` and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped.
 
@@ -160,7 +160,7 @@ cargo fmt --manifest-path tools/doc-lint/Cargo.toml -- --check
 cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root .
 ```
 
-On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` as `--root <dir> --skip-doc-anchor --skip-readme-entry`; see [`build.md`](../../build.md#the-verification-gate). Plain `--root`, which checks `doc-anchor` and `readme-entry` too, is the documentation gate's run, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor).
+On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:comments` runs `doc-lint --files` over every package's `comment_srcs`; no Bazel test runs `--root`. [`gates.sh`](../../gates.sh) gates on all of these on both platforms, `--root` with every rule, as the documentation gate runs it; see [`build.md`](../../build.md#the-verification-gate). Under `WOLF_GATES_DOCS_PENDING=1`, regina's implementation gate, it runs `--root <dir> --skip-doc-anchor --skip-readme-entry` instead, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor).
 
 ## Decisions
 

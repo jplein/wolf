@@ -508,7 +508,7 @@ doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the 
 nix develop --command ./gates.sh    # after a flake.nix edit
 ```
 
-Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments.
+Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments, and runs every doc-lint rule; with `WOLF_GATES_DOCS_PENDING=1` in its environment, as regina's implementation gate sets it, the `doc-lint` step skips `doc-anchor` and `readme-entry` ([why](notes/gates.sh.md#doc-anchor)).
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 
@@ -518,7 +518,7 @@ The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a
 
 ### Under regina
 
-`./gates.sh` is the implementation gate of a regina run, and regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
+`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, and regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
 
 On macOS the Xcode a worker reads, regina's `xcode` key or else whatever `xcode-select -p` names, must resolve to `/Applications/Xcode.app`, the one the dev shell and `.bazelrc` name, or `gates.sh` exits 2. Regina gives each task its own Bazel output root, so a task's first gate builds cold, while the repository cache is shared. Bazel's `darwin-sandbox` cannot nest inside Seatbelt and falls back to the process-wrapper sandbox by itself, so no sandbox flag is needed.
 

@@ -6,7 +6,7 @@ Each tool has a check target (`bazel test`, reports and fails on violations) and
 
 These targets need Bazel and Xcode, neither of which the Linux devShell has. Linux runs the same checks directly in its verification gate — see [`build.md`](../../build.md#the-verification-gate). The wolf-core dependency checker has no target of its own: the `wolf-core-deps` gate of [`gates.sh`](../../gates.sh) runs it on both platforms, and only its test is a target.
 
-The same holds for `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`, which the `prettier-claude`, `regina-sections` and `rust-version` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
+The same holds for `prettier_claude.sh`, `regina_sections_check.sh` and `rust_version_check.sh`, which the `prettier-claude`, `regina-sections` and `rust-version` gates run; the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate) run `prettier_claude.sh` too. `doc_lint_scope.sh` has no target either: `gates.sh` runs it, and only its test is a target. `rustdoc_links.sh` and its test have no target either: they are the Linux `rustdoc-links` and `rustdoc-links-test` gate steps, since the macOS dev shell has no `cargo`.
 
 The `.bazelignore` checker has neither: only the macOS `bazelignore` gate runs it, because Linux has no Bazel, and a test action can neither write its probe into the source tree nor query its own workspace, whose server is busy running that test. `nvim_probe_test.sh` has no target either, for that last reason: on macOS its probe builds and queries the pinned Neovim through Bazel, so it is the `nvim-probe-test` gate step on both platforms.
 
@@ -57,6 +57,7 @@ Every check target runs under `bazel test //...`, and any finding fails it. clip
 | .claude/ prettier test             | `:prettier_claude_test`          | `bazel test //tools/lint:prettier_claude_test`                     |
 | regina sections checker test       | `:regina_sections_check_test`    | `bazel test //tools/lint:regina_sections_check_test`               |
 | Rust version checker test          | `:rust_version_check_test`       | `bazel test //tools/lint:rust_version_check_test`                  |
+| doc-lint scope test                | `:doc_lint_scope_test`           | `bazel test //tools/lint:doc_lint_scope_test`                      |
 | all checks                         | `:check`                         | `bazel test //tools/lint:check`                                    |
 | all fixes                          | `:fix`                           | `bazel run //tools/lint:fix`                                       |
 
@@ -104,6 +105,7 @@ Internal targets: `:clippy_core`, `:clippy_ffi`, `:clippy_test_support`, `:clipp
 - `:prettier_claude_test` runs `prettier_claude_test.sh`, which runs a copy of `prettier_claude.sh` from outside a scratch repository holding formatted files in each gated `.claude/` directory and misformatted ones in the rest of `.claude/`, in a gitignored file and at the root. It first checks that this prettier flags each misformatted file, else the out-of-scope assertions would prove nothing. The clean scope must exit 0 with no `[warn]` or `[error]` line, and a misformatted file added to any of them must exit 1 naming it. prettier comes from the client `PATH`, through `env_inherit`, so the target is `external`. It is also the Linux gate step `prettier-claude-test`.
 - `:regina_sections_check_test` runs `regina_sections_check_test.sh`, which runs a copy of `regina_sections_check.sh` over six scratch definitions, rebuilt before each case. An unmutated set passes, though its unlisted sections and the two worker versions differ; a change to some copies of a listed section or paragraph exits 1 with `FAIL:` lines naming it alone; and a shared section renamed in every copy fails as missing from each. It is sandboxed, under macOS `/bin/bash` 3.2 and BSD awk, and also the Linux gate step `regina-sections-check-test`.
 - `:rust_version_check_test` runs `rust_version_check_test.sh`, which runs a copy of `rust_version_check.sh` over a scratch `MODULE.bazel`, `flake.nix` and pair of Cargo manifests, rebuilt before each case. It runs the copy from outside that checkout, so the check must find its sources from its own path. Agreeing versions pass, though decoy `versions` and `rust-version` lines sit outside the call and tables the check reads; one source changed alone exits 1 with exactly the `FAIL:` lines that set it against `MODULE.bazel`; an unpinned or extra `rust-bin` toolchain fails; and a missing `rust-version` fails rather than passing as agreement. It is sandboxed, under macOS `/bin/bash` 3.2 and BSD awk, and also the Linux gate step `rust-version-check-test`.
+- `:doc_lint_scope_test` runs `doc_lint_scope_test.sh`, which runs `doc_lint_scope.sh` by its path, so a missing exec bit fails it as it would fail `gates.sh`. With `WOLF_GATES_DOCS_PENDING` unset or `0` the script must print nothing, and with `1` exactly the two skip flags, one per line; every case must exit 0 with an empty stderr. Each case sets or unsets the variable itself, whatever the caller exports. It is sandboxed and also the Linux gate step `doc-lint-scope-test`.
 
 - `:fix` is the custom `fix_all` rule: it stages the rust toolchain, the separate rules_rust rustfmt toolchain, `:swift_format.fix` and the libghostty-vt archive, then runs rustfmt over `wolf-core`, `wolf-ffi`, `wolf-test-support` and `wolf-vt`, then `cargo clippy --fix`, then that fixer with no arguments, which formats every wolf-macos source and test, all in place.
 
@@ -291,7 +293,11 @@ Purpose: the `:comments` body: `doc-lint --files` over the files it is passed.
 
 #### `doc_lint_scope.sh`
 
+Purpose: prints `--skip-doc-anchor` and `--skip-readme-entry`, one per line, when `WOLF_GATES_DOCS_PENDING` is exactly `1`, and nothing otherwise. `gates.sh` appends its output to the arguments of its `doc-lint` step, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor). It must run under macOS `/bin/bash` 3.2.
+
 #### `doc_lint_scope_test.sh`
+
+Purpose: the `:doc_lint_scope_test` body, also the Linux gate step `doc-lint-scope-test`.
 
 #### `wolf_core_forbidden_deps.txt`
 

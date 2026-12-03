@@ -38,7 +38,11 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 ## `doc-anchor`
 
-The `doc-lint` gate runs `--root --skip-doc-anchor --skip-readme-entry`, so it checks every rule but whether a linked anchor matches a heading and whether each source file has its README entry. The documentation gate's `doc-lint --root` runs both. A README heading or entry is written after the implementation gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, or a new source file, could not otherwise pass this gate in the change that adds it. A path that does not exist still fails here, as `doc-ref`, whether a comment, a string or a plain-text file holds it.
+With no setting, the `doc-lint` gate runs `--root` with every rule, as the documentation gate does, so a person's `./gates.sh` fails what that gate would. With `WOLF_GATES_DOCS_PENDING=1` it adds `--skip-doc-anchor --skip-readme-entry`, and so checks neither whether a linked anchor matches a heading nor whether each source file has its README entry. Any other value adds nothing. A path that does not exist still fails under the variable, as `doc-ref`, whether a comment, a string or a plain-text file holds it.
+
+Regina's `gate-implementation` sets the variable. A README heading or entry is written after that gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, or a new source file, could not otherwise pass it in the change that adds it.
+
+The choice lives in `tools/lint/doc_lint_scope.sh` so that its test, the `doc-lint-scope-test` step on Linux and a member of `//tools/lint:check` on macOS, reaches it without running the gates. The `doc_lint_scope` array holds `--root` and `$PWD` beside the script's flags, so it is never empty ([why](#dev-shell-entry)). The root is absolute because on macOS `bazel run` starts doc-lint in its runfiles tree.
 
 ## Lockfiles
 
