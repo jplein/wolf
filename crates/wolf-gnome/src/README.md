@@ -6,6 +6,16 @@ The GTK front-end's modules, one entry each. The pure seams here are the Linux c
 
 ## Files
 
+Subdirectories, each with a README of its files' entries:
+
+- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker and the look they share.
+- [`pane_view/`](pane_view/README.md): the child modules of [`pane_view.rs`](#pane_viewrs).
+- [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
+- [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
+- [`terminal/`](terminal/README.md): the submodules of [`terminal.rs`](#terminalrs).
+
+`lib.rs` declares the files under `overlays/`, `preview/` and `sidebar/` by `#[path]` as top-level modules: the directories group entries, and no module path, such as `wolf_gnome::search_panel`, names one.
+
 #### `about.rs`
 
 Purpose: the About dialog: a pure text seam over the bundled fonts' and linked libraries' licence notices, and the toplevel window that shows it. It discharges their attribution obligations, so its content has legal weight.
@@ -48,14 +58,6 @@ Purpose: what a configured `appearance` resolves to against the desktop's prefer
 **Gotchas**
 
 - What `set_color_scheme` reaches beyond the chrome, and the GTK version that ends it: [The preview's light and dark](../../../notes/wolf-gnome-decisions.md#the-previews-light-and-dark).
-
-#### `buffer_picker.rs`
-
-Purpose: the buffer-picker overlay, a search entry over the selected tab's listed buffers ranked by `wolf_core::rank_buffers`; a row switches the active window to its buffer.
-
-**Decisions**
-
-- Candidates are snapshotted once at open, by a blocking RPC, so [`picker.rs`](#pickerrs)'s wake bridge must not be added for symmetry. A refusal returns before any widget is touched, and nothing is shown until the snapshot returns.
 
 #### `cell_metrics_math.rs`
 
@@ -223,7 +225,7 @@ Purpose: the GDK pointer rulebook, [`input.rs`](#inputrs)'s analogue: `mouse_inp
 
 #### `nav_ui.rs`
 
-Purpose: the pure rulebook for per-pane Back and Forward: which window a press acts on (`nav_query_win`, which refuses `0` per [`buffer_picker.rs`](#buffer_pickerrs)'s rule), whether it may be issued (`nav_press`), and each button's sensitivity (`nav_buttons`). A sensitive button implies an accepted press, but not the converse.
+Purpose: the pure rulebook for per-pane Back and Forward: which window a press acts on (`nav_query_win`, which refuses `0` per [`buffer_picker.rs`](overlays/README.md#buffer_pickerrs)'s rule), whether it may be issued (`nav_press`), and each button's sensitivity (`nav_buttons`). A sensitive button implies an accepted press, but not the converse.
 
 #### `open_folder.rs`
 
@@ -246,28 +248,6 @@ Purpose: the pure rule for the pane Preview or Edit in Another Pane binds into (
 - A port of [`OtherPaneSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#otherpaneseamswift) with no divergence; [`tests/other_pane_seam.rs`](../tests/README.md#other_pane_seamrs) mirrors its tests.
 - The caller passes the raw pane-area size, as for [`drawer.rs`](#drawerrs)'s `focus_target`, so the preferred neighbour is the pane `<C-w>h/l` reaches.
 
-#### `overlay_style.rs`
-
-Purpose: the shared look of the transient overlays ([`picker.rs`](#pickerrs), [`palette.rs`](#paletters), [`buffer_picker.rs`](#buffer_pickerrs)), a GNOME-menu surface as one CSS class in libadwaita's named colours. Call `apply` instead of `add_css_class("background")`, whose window colours it replaces.
-
-**Decisions**
-
-- The scroller, its viewport and the list are forced transparent, since GTK gives a bare `list` the view background. The viewport paints nothing under Adwaita dark, captures byte-identical, and is named for the light path and future themes.
-- A thread-local flag installs the provider once per process ([compared](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md)). `mod overlay_style;` is private in [`lib.rs`](#librs), since nothing outside the crate consumes it.
-
-**Gotchas**
-
-- The `entry`/`label` bottom margin is scoped to direct children: a new direct child of the box gains it, and row labels deliberately do not.
-
-#### `palette.rs`
-
-Purpose: the command-palette overlay: registry commands, an Open Recent row per usable recent directory, and a Switch to Window row per other window, whose `PaletteAction::SwitchWindow` carries the coordinator's window id.
-
-**Decisions**
-
-- One directory can yield both a Switch to Window row, raising that window as it stands, and an Open Recent row, Open Folder, which can focus a background tab.
-- Activation records, closes, then dispatches: Close Window may tear the window down synchronously.
-
 #### `pane_layout.rs`
 
 Purpose: the pure codec between the live pane tree and the saved `wolf_core::app_state::Node`: `resolve_leaves`, all-or-nothing, `encode_with_views`, `saved_views`, `pane_ref`, `leaf_index`, `decode`, and the `MAX_RESTORE_LEAVES` and `MAX_RESTORE_DEPTH` caps, which are restore policy rather than a tree limit.
@@ -278,46 +258,12 @@ Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane stat
 
 **Decisions**
 
-- The `pane_view_*.rs` files are its `#[path]` child modules, so they read `PaneInner`'s private fields, which a module declared in `lib.rs` could do only if every field were `pub(crate)`. Flat in `src/`, they are documented in this README, which files under a `src/pane_view/` directory would not be.
+- The `pane_view/*.rs` files are its child modules, so they read `PaneInner`'s private fields, which a module declared in `lib.rs` could do only if every field were `pub(crate)`.
 - `request_layout_rebuild` applies the [extras](../../../notes/wolf-gnome/application-state.md#restoring-the-extras) once a wake brings a grid; views are captured only at [§4's moments](../../../notes/wolf-gnome/application-state.md#capture-moments).
 - An area's pointer input is one all-button `gtk::GestureDrag` ([why](../../../notes/crates/wolf-gnome/src/pane_view.rs.md#one-drag-gesture)).
 - Each pane's status and `b:wolf_full_width` cache per wake: a use-time read re-enters `draw_pane`'s guard, and paint, pointer and resize must agree.
 - One funnel sends each wake's grid resizes against the last requested size, not the lagging snapshot, so a lifted cap re-divides a still allocation.
 - The drawer's paned exists only while bound, re-taking its share each wake; a zoom shows its host alone ([why](../../../notes/wolf-gnome/window-structure.md)). `reset_after_restart` clears the drawer `detect_closes` misses.
-
-#### `pane_view_cmdline.rs`
-
-Purpose: the command-line strip and the two overlay surfaces above it, the toast and the completion popup. Each is painted from its folded snapshot field and sized to its content on every wake, and a scroll on the toast moves the toast and never reaches core. [`cmdline_ui.rs`](#cmdline_uirs) holds the rules, and [the decisions note](../../../notes/wolf-gnome-decisions.md#the-command-line-the-message-toast-and-the-completion-popup) says why they are painted overlays.
-
-#### `pane_view_divider.rs`
-
-Purpose: the tree as a right-leaning chain of `gtk::Paned` over the pane hosts (`build_layout_widget`), the drawer's vertical paned (`build_drawer_paned`), and the `DividerGuard` that ties each divider to the tree's weights or to the tab's `DrawerShare`.
-
-**Decisions**
-
-- A dragged divider writes the tree's weights, since rebuilds destroy paneds, re-applying per `max-position` notify; a resize's clamp is refused ([why](../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
-
-#### `pane_view_initial.rs`
-
-Purpose: binds the tab's first pane to Neovim's active window, once a flush reports that window's visible grid, and to no other window (`ensure_initial_pane`).
-
-#### `pane_view_pointer.rs`
-
-Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neovim at the cell under the grid-local point, or to a terminal pane's session at its cell pixels; a primary press focuses first, and a scroll never moves focus.
-
-**Decisions**
-
-- The press pins the target grid and button for the whole sequence, and an editor pane takes only the primary button.
-
-#### `pane_view_preview.rs`
-
-Purpose: a preview pane's web view, created on the pane's host when the pane becomes a preview and dropped when it stops, framed below the strip, and filled by the coalesced render pass (the only `WolfCore::render_preview` caller) as a body swap or a full load. It also follows links and restores the scroll. The rules are [`preview_ui.rs`](#preview_uirs), [`preview_link.rs`](#preview_linkrs), [`preview_width.rs`](#preview_widthrs) and [`preview_coalescer.rs`](#preview_coalescerrs).
-
-The view is built with `preview_ui::preview_settings`, and its `decide-policy` cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../specs/preview-trust.md)). A clicked link launches only on the navigation's `is_user_gesture()`. A refused one, and a `file:` link core declines, say why through [`refusal::refuse`](#refusalrs), and a declined link never reaches the desktop's default handler.
-
-#### `pane_view_statusbar_font.rs`
-
-Purpose: the statusbar strip's fonts: the desktop UI family a `gtk-font-name` names and nothing else of it (`ui_font_family`), and each line's description at an absolute pixel size (`strip_font`).
 
 #### `pane_zoom.rs`
 
@@ -338,45 +284,6 @@ Purpose: the glue gathering one tab's contribution to the saved state, one insta
 **Gotchas**
 
 - `refresh_tab` runs inside the close handler, which then takes every core out, so each core borrow is taken and dropped in its own statement.
-
-#### `picker.rs`
-
-Purpose: the file-picker overlay, a search entry over ranked results, opened from `win.go-to-file` ([`actions.rs`](#actionsrs)). Activation tries `opener`, then sends `InputEvent::Open`, which records the file in the MRU. Its `pub(crate)` `next_selection`, `restored_index`, `activation_index` and `query_changed` are every overlay's, and `next_selection` also [`search_panel.rs`](#search_panelrs)'s.
-
-**Decisions**
-
-- Each overlay's Enter re-ranks first when `query_changed` says the entry's text differs from the last ranking's, since GTK delays `search-changed`, and an Enter inside that delay would activate the previous query's top row.
-
-**Gotchas**
-
-- `FocusTarget` is `pub(crate)`, shared by the overlays, the tree and the search panel; [Window structure](../../../notes/wolf-gnome/window-structure.md) says why it is a closure.
-
-#### `preview_coalescer.rs`
-
-Purpose: the pure state machine behind the preview's coalesced render; every entry point takes `now`. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-preview-renders-budget) owns the budget, whose three numbers live here alone, and [`pane_view_preview.rs`](#pane_view_previewrs) the glue. Call `request` only for a due pane, or a timer stays armed for nothing.
-
-**Decisions**
-
-- The leading edge needs both conjuncts, nothing pending and the last render at least `PREVIEW_LEADING_IDLE` old; dropping either renders once per keystroke under steady typing.
-- No `cancel`, because the fire re-derives the pane set, the liveness and the document, so there is no wrong content to withdraw.
-
-#### `preview_link.rs`
-
-Purpose: the pure URI rulebook for a link clicked in the preview: what it means (`classify`, over the URI WebKit already resolved against the base), the base URI a document loads against (`file_uri_for`, whose exact form [Following a link in the preview](../../../notes/wolf-gnome/following-a-link-in-the-preview.md) states), the fragment-scroll script (`scroll_into_view_js`), and a refusal's toast text (`refusal_message`). [`preview_ui.rs`](#preview_uirs) owns the gates and load strategy.
-
-**Decisions**
-
-- Only a `LAUNCH_SCHEMES` scheme answers `OpenExternally`, every other scheme but `file` and `about` is refused, and so is a `file:` authority other than empty or `localhost`: the policy the [macOS seam](../../wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift) shares ([Preview trust §5](../../../specs/preview-trust.md#5-following-a-clicked-link)).
-- Where it diverges from the macOS seam ([why](../../../notes/wolf-gnome/following-a-link-in-the-preview.md)): `require_gesture` refuses a launch the navigation's `is_user_gesture()` does not vouch for, and a `file:` link core declines is refused by the pane, where macOS edits or reveals it.
-- A linked file's Markdown-ness needs the filesystem, so this module always answers `PreviewFile` and core's gate declines.
-
-#### `preview_ui.rs`
-
-Purpose: the pure rulebook for the preview pane: its gates (`preview_press`, `edit_press`, `may_render`, `preview_file_press`, `browser_press`), how a document reaches the view (`document_update`, `needs_reload`), the pane's status (`preview_status`), the page's scroll report ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)), which navigations a view admits (`AppLoads`), and the settings every preview view is built with (`preview_settings`). A search result's repoint is [`search_panel.rs`](#search_panelrs)'s gate.
-
-#### `preview_width.rs`
-
-Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../notes/wolf-gnome-decisions.md#the-previews-content-width) says why the page caps; [`pane_view_preview.rs`](#pane_view_previewrs) is the glue.
 
 #### `ready_seam.rs`
 
@@ -414,7 +321,7 @@ Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo 
 **Gotchas**
 
 - `GlyphPainter::new(cr)` and `draw(cr, …)` take the context twice, unbound; pass the same one.
-- The fallback colours, `GlyphPainter`, `draw_glyph`, `set_source` and `draw_text_line` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`pane_view.rs`](#pane_viewrs), [`pane_view_cmdline.rs`](#pane_view_cmdliners) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path; a copy drifts from the grid paint.
+- The fallback colours, `GlyphPainter`, `draw_glyph`, `set_source` and `draw_text_line` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`pane_view.rs`](#pane_viewrs), [`pane_view/cmdline.rs`](pane_view/README.md#cmdliners) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path; a copy drifts from the grid paint.
 
 #### `save_ui.rs`
 
@@ -432,22 +339,6 @@ Purpose: a Neovim window's `win_viewport` projected onto a pane-local thumb (`sc
 
 - `x` is measured from the pane's right edge, so the thumb lies in the right padding gutter and covers no glyph. It never enters `grid_size_for_pane`, where it would drop a column whenever a buffer overflowed, reflowing text on the scroll path.
 
-#### `search_panel.rs`
-
-Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles over streaming ripgrep matches grouped by file. Escape stops a running search and hands focus to the editor.
-
-**Decisions**
-
-- The rows and the status line come from core's [`SearchSession::projection`](../../wolf-core/src/README.md#searchrs), so the panel neither projects nor caps the matches itself.
-- The wake drain only arms [`refresh_coalescer.rs`](#refresh_coalescerrs)'s trailing refresh. A drain that rebuilds on every wake never yields while `rg` outruns it, so the window cannot paint and Escape is never delivered.
-- Regex on and `All` off (Markdown-only) match the counterpart; case starts off, since `ignorecase()` blocks.
-- The list's `navigation-sidebar` class keeps the selection tint neutral, for OCR of the preselected row.
-- Escape, focus, the case default and the status line diverge from the [macOS panel](../../wolf-macos/Sources/WolfMacOS/Sidebar/README.md#searchviewswift); the module doc says why.
-
-**Gotchas**
-
-- Only a cross-file jump records history: `NavTarget::Edit` carries no line number.
-
 #### `shell.rs`
 
 Purpose: the glue for the action namespace: `gio` actions, the primary menu, the chord controller, the empty state, the command drain, and per-tab crash recovery. `install_actions` installs the `win.` rows before `present()`, so the menu resolves them.
@@ -456,36 +347,11 @@ Purpose: the glue for the action namespace: `gio` actions, the primary menu, the
 
 - The chord controller sits on the window ahead of any overlay's, with no open-overlay guard, since no overlay key is a bound chord. Accelerators are registered only for the menu's labels, `app.` rows included ([`coordinator.rs`](#coordinatorrs)).
 - One settle point, over [`workspace.rs`](#workspacers)'s `reroot_decision`, moves the sidebar's root for a typed `:cd`, a switch and a filled tab alike.
-- The search chord and a [toggle click](#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
+- The search chord and a [toggle click](sidebar/README.md#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
 - A tab moved into a window it is alone in gives the search panel its recorded fields, as a launch does, from an idle, since libadwaita selects it only after `page-attached`.
 - Save As pins the restart generation with its buffer, so a restart under its dialog refuses the save ([why](../../wolf-core/src/README.md#pumprs)).
 - Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)). A drained `close_tab` closes the tab that queued it ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)).
 - The empty state's `background` class makes it opaque and colours it until [`EmptyStateStyle`](#titlebar_backgroundrs) applies `Normal`.
-
-#### `sidebar.rs`
-
-Purpose: the window's sidebar, a `gtk::Stack` of Files ([`tree_view.rs`](#tree_viewrs)) and Search ([`search_panel.rs`](#search_panelrs)) with no switcher, both built for the window's life; it owns the header bar's [toggle group](#sidebar_togglesrs). `panel_visibility` is the pure seam: a page is live only while the sidebar is shown and the page current.
-
-**Decisions**
-
-- One relay carries every switch, show and hide into both pages' refresh gates, and is the only site setting the toggle group, from `active_toggle`, so the chords, the palette, the empty state and launch need no sync of their own.
-
-**Gotchas**
-
-- It opens on Files with no toggle active until the shell relays the sidebar shown; each tab records its page ([how](../../../notes/wolf-gnome/application-state.md#the-extras)).
-
-#### `sidebar_toggles.rs`
-
-Purpose: the header bar's sidebar control, an `adw::ToggleGroup` of Files and Search after Back/Forward, which shows the sidebar's page, switches it and hides the sidebar. The counterpart of [`SidebarToolbarSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/Sidebar/README.md#sidebartoolbarseamswift); the pure seams are `active_toggle`, `toggle_click` (the active toggle hides, another shows its page) and `toggle_at`.
-
-**Decisions**
-
-- `adw::ToggleGroup` emits nothing for a click on its active toggle, which must hide the sidebar. So a capture-phase `gtk::GestureClick` claims every primary press before the toggles see it, and maps the release to a half with `toggle_at`; no click reaches the group's own activation.
-- The group never takes focus, so Space and Enter stay with Neovim and keyboard activation cannot run the group's own logic around the rule.
-
-**Gotchas**
-
-- The Files tooltip names no chord: Ctrl+Shift+B toggles whichever page is current.
 
 #### `stacking.rs`
 
@@ -571,35 +437,6 @@ Purpose: the background of the header bar, the tab bar and an empty tab's view, 
 
 - One provider per window for the bars, following the selected tab: [`shell.rs`](#shellrs) applies the tab's colour, `stylesheet_update` replaces the stylesheet only when it changed, and [`window.rs`](#windowrs)'s close handler uninstalls it, since a closed window's id is minted again. [`tab_view.rs`](#tab_viewrs) installs one per tab for the view.
 - Both rules declare `background-color` alone, at application priority with no state selector ([why](../../../notes/wolf-gnome/window-structure.md)); the view's button and text keep libadwaita's foreground and geometry.
-
-#### `tree.rs`
-
-Purpose: a re-export shim over `wolf_core::tree`, which projects the flat file list for every front-end; it keeps the `crate::tree::…` paths resolving.
-
-#### `tree_gate.rs`
-
-Purpose: the pure gate (`TreeRefreshGate`) every refresh of the sidebar's two pages passes, visibility first and version second. A refresh requested while hidden is refused and owed, and `set_visible` answers `true` only for the catch-up that owes.
-
-**Decisions**
-
-- The search panel resets the version tracking on every run, since each `SearchSession` numbers its versions from 1, as a re-root's `FileSearch` does.
-
-**Gotchas**
-
-- Hiding destroys no store, so a catch-up at an unchanged version rightly rebuilds nothing.
-
-#### `tree_view.rs`
-
-Purpose: the file-tree sidebar, a `gtk::ListView` over a `gtk::TreeListModel` and [`sidebar.rs`](#sidebarrs)'s Files page. A file click tries `opener` first, and `start` is false in the empty state, where nothing is walked. It reads no cwd: [`shell.rs`](#shellrs) calls `reroot`, and `release_core` runs at a tab's close.
-
-**Decisions**
-
-- A reveal expands the current file's ancestors and selects its row at once, retrying on every refresh, and a rebuild re-reveals it. The scroll runs later, from a frame-clock tick while mapped and after layout, since an earlier `scroll_to` draws rows blank ([The sidebar reveal](../../../notes/wolf-gnome/the-sidebar-reveal.md)).
-- The current-file bold moves through a registry of bound labels, which is what the [version gate](#tree_gaters) costs: a suppressed rebuild re-binds no row.
-
-**Gotchas**
-
-- Manual expansion below the root does not survive a rebuild ([Present limitations](../../../notes/wolf-gnome/present-limitations.md)).
 
 #### `window.rs`
 

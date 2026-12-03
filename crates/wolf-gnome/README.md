@@ -9,6 +9,10 @@ The GTK 4 and libadwaita front-end: a runnable multi-window Linux application th
 | Directory                                                 | Contents                                            |
 | --------------------------------------------------------- | --------------------------------------------------- |
 | [`src/`](src/README.md)                                   | The application and its pure seams, one entry each. |
+| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette and buffer picker. |
+| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                      |
+| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.       |
+| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.    |
 | [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.          |
 | [`tests/`](tests/README.md)                               | Integration tests.                                  |
 | [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                |

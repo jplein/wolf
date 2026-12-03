@@ -1,6 +1,6 @@
-# `crates/wolf-gnome/src/tree_view.rs`
+# `crates/wolf-gnome/src/sidebar/tree_view.rs`
 
-Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
+Last verified at commit `c4d76e113e348d7e5df0ef75b90c1a2c9ad8068e`.
 
 ## The reroot triple
 

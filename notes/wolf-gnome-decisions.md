@@ -2,7 +2,7 @@
 
 Last verified at commit `24af6404466d9cc099af52ccec8d7c89155bc6f5`.
 
-The durable constraints behind this crate. Read this before changing anything here; most of it exists because a reasonable-looking simplification breaks something. Per-file detail lives in [`src/README.md`](../crates/wolf-gnome/src/README.md). The large sections live in topic files under `notes/wolf-gnome/`, each verified on its own, and their entries here are short ones linking them.
+The durable constraints behind this crate. Read this before changing anything here; most of it exists because a reasonable-looking simplification breaks something. Per-file detail lives in [`src/README.md`](../crates/wolf-gnome/src/README.md) and the READMEs of the subdirectories it lists. The large sections live in topic files under `notes/wolf-gnome/`, each verified on its own, and their entries here are short ones linking them.
 
 ## Scope
 
@@ -88,7 +88,7 @@ Dropping a `SearchSession` kills its `rg` child, which is the whole of what make
 
 ## The preview render's budget
 
-Typing beside a live Markdown preview would issue one blocking `render_preview` per keystroke, which [The measured reading](wolf-gnome/frame-time-instrumentation.md#the-measured-reading) records as the largest single cost on the typing path. A burst collapses instead into three kinds of render and no others: one on the first edit after a quiet gap, one whenever the burst has run `PREVIEW_MAX_STALENESS` unrendered, and one after the burst ends. The rule is a pure seam, [`preview_coalescer.rs`](../crates/wolf-gnome/src/README.md#preview_coalescerrs), which owns why the leading edge needs both of its conjuncts and why nothing cancels an armed fire.
+Typing beside a live Markdown preview would issue one blocking `render_preview` per keystroke, which [The measured reading](wolf-gnome/frame-time-instrumentation.md#the-measured-reading) records as the largest single cost on the typing path. A burst collapses instead into three kinds of render and no others: one on the first edit after a quiet gap, one whenever the burst has run `PREVIEW_MAX_STALENESS` unrendered, and one after the burst ends. The rule is a pure seam, [`preview_coalescer.rs`](../crates/wolf-gnome/src/preview/README.md#preview_coalescerrs), which owns why the leading edge needs both of its conjuncts and why nothing cancels an armed fire.
 
 The leading edge is the half a reader feels: opening a preview, or touching a document after a pause, puts the change on screen at once rather than after a debounce nobody asked for. A pause qualifies only when it exceeds roughly `PREVIEW_TRAILING_DELAY` plus `PREVIEW_LEADING_IDLE`, measured from the last keystroke, because the idle threshold is measured from the last render and a burst's trailing fire lands one trailing delay after its last key.
 
@@ -194,7 +194,7 @@ A Markdown preview follows the configured appearance through a chain whose links
 
 ## The preview's content width
 
-A preview's web view spans its pane below the statusbar strip, through its margins on the host overlay, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the drawing area, dead to the wheel. The page instead carries an inline style on its root element, [`preview_width.rs`](../crates/wolf-gnome/src/README.md#preview_widthrs)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, under the same `pane_cap` an editor's grid takes.
+A preview's web view spans its pane below the statusbar strip, through its margins on the host overlay, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the drawing area, dead to the wheel. The page instead carries an inline style on its root element, [`preview_width.rs`](../crates/wolf-gnome/src/preview/README.md#preview_widthrs)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, under the same `pane_cap` an editor's grid takes.
 
 The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. It reaches the page two ways. Every full load carries it in the document's `<html>` tag, so a load never paints uncapped, and a script sets it on each change and once more after each finished load, which lands a change made while that load was in flight. Core's render is untouched, so the head stays byte-identical and the in-place body swap stays sound.
 

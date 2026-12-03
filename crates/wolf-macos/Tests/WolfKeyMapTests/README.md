@@ -292,7 +292,7 @@ The three pure file-picker seams, each as a table of cases: `isPickerTrigger` (t
 **Gotchas**
 
 - `isPickerTrigger` matches Command+O, the platform convention for "open". Both front-ends agree on the letter; they differ only in modifier, since wolf-gnome must use Ctrl+Shift. A case asserts that Command+"p" is false, pinning the letter against drift.
-- `nextSelection` and `restoredIndex` are exact ports of `crates/wolf-gnome/src/picker.rs` and are meant to stay case-for-case in step with it.
+- `nextSelection` and `restoredIndex` are exact ports of `crates/wolf-gnome/src/overlays/picker.rs` and are meant to stay case-for-case in step with it.
 
 #### `PreviewCopySeamTests.swift`
 

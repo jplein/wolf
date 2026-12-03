@@ -480,7 +480,7 @@ Purpose: Collapses a burst of `request()` calls into a single trailing `perform(
 
 #### `PickerSeam.swift`
 
-Purpose: The pure decision functions behind the macOS file picker — trigger detection and list-selection arithmetic. The selection functions port `next_selection` and `restored_index` from wolf-gnome's `crates/wolf-gnome/src/picker.rs` with identical semantics. The trigger has no Rust counterpart, because wolf-gnome resolves the chord through its action table.
+Purpose: The pure decision functions behind the macOS file picker — trigger detection and list-selection arithmetic. The selection functions port `next_selection` and `restored_index` from wolf-gnome's `crates/wolf-gnome/src/overlays/picker.rs` with identical semantics. The trigger has no Rust counterpart, because wolf-gnome resolves the chord through its action table.
 
 **Public API**
 

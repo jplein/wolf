@@ -2,7 +2,7 @@
 
 Last verified at commit `d2611095447a69e4ad2f1c35dc0cfee95fc1b80a`.
 
-A reveal brings the current file's row into the sidebar tree: [`tree_view.rs`](../../crates/wolf-gnome/src/README.md#tree_viewrs) expands its ancestors, selects the row at once, and scrolls to it later, from a tick on the list view's frame clock. Calling `ListView::scroll_to` from `reveal` or `refresh` directly brings the bug below back, and so does a rebuild that skips the re-reveal.
+A reveal brings the current file's row into the sidebar tree: [`tree_view.rs`](../../crates/wolf-gnome/src/sidebar/README.md#tree_viewrs) expands its ancestors, selects the row at once, and scrolls to it later, from a tick on the list view's frame clock. Calling `ListView::scroll_to` from `reveal` or `refresh` directly brings the bug below back, and so does a rebuild that skips the re-reveal.
 
 ## The symptom
 
