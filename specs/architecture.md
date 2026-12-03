@@ -135,15 +135,15 @@ The FFI-level shape of each contract — the Swift-facing signatures, the opaque
 
 ### Output: render state (core → front-end)
 
-`Snapshot` is a paint-ready frame once a `flush` has been applied. The redraw handler applies each `redraw` notification under its own write lock and advances `seq` only on the one carrying `flush`, so a read between two notifications of one screen update sees that update partly applied. Its painting fields:
+`Snapshot` holds only flushed redraw state. The redraw handler applies each `redraw` notification to a working copy that only it reads, and at `flush` publishes each changed grid as an immutable frame with a version per row and a stamp per grid, replaces the other painting fields with the copy's, and advances `seq`, so a read never sees a screen update partly applied. The write lock is held only for that swap, so a reader can clone the grid frames it needs and drop the lock before painting. Its painting fields:
 
-- `grids: HashMap<u64, Grid>` — one cell grid per Neovim grid id, row-major; each `Cell` is one grapheme cluster plus an `hl_id`. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
+- `grids: HashMap<u64, Arc<GridFrame>>` — one immutable frame per Neovim grid id. A `GridFrame` derefs to its `Grid` of cells, row-major, each `Cell` one grapheme cluster plus an `hl_id`. Its `row_versions` hold the `seq` at which each row last changed and its `stamp` the `seq` at which anything in it did; a resize, a clear or new default colors set every row, and a flush that leaves a grid untouched keeps its frame. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
 - `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `linecount`) for a synthesized scrollbar.
 - `seq: u64` — the frame counter.
 
-The native widget surfaces are folded inside the redraw batch, so they advance `seq` with it:
+The native widget surfaces are folded from the same notifications and published at the same `flush`:
 
 - `cmdline: Cmdline` — `active`, `firstc`, `prompt`, `content` chunks, `pos` (a byte offset), `indent`, `level`.
 - `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line.

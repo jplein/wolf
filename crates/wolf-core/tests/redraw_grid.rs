@@ -4,8 +4,11 @@
 
 mod common;
 
-use common::{ch, key, poll_until};
-use wolf_core::{Key, Snapshot};
+use std::sync::Arc;
+use std::time::Duration;
+
+use common::{ch, key, poll_until, settle_for};
+use wolf_core::{Cell, CursorShape, Grid, GridFrame, Key, Snapshot, WolfCore};
 
 /// The outer/global grid id. Under ext_multigrid grid 1 is the global grid that
 /// a global `core.resize(..)` drives; window content lives on grids >= 2.
@@ -414,6 +417,127 @@ fn viewport_reports_line_count() {
         "viewport.botline ({}) should not exceed linecount + 1 ({})",
         viewport.botline,
         viewport.linecount + 1
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// How long the insert-mode entry is left to finish drawing before the baseline frame is taken.
+const TYPE_SETTLE: Duration = Duration::from_secs(1);
+
+/// The cells of `row`, which tell a row Neovim redrew apart from one it left as it was.
+fn row_cells(grid: &Grid, row: usize) -> Vec<Cell> {
+    (0..grid.cols)
+        .filter_map(|col| grid.cell(row, col).cloned())
+        .collect()
+}
+
+/// The active grid's id and its published frame, cloned out of the read guard.
+fn active_frame(core: &WolfCore) -> (u64, Arc<GridFrame>) {
+    let snap = core.read_snapshot();
+    let id = snap.active_grid_id();
+    let frame = snap
+        .grids
+        .get(&id)
+        .map(Arc::clone)
+        .unwrap_or_else(|| panic!("the active grid {id} must be published"));
+    (id, frame)
+}
+
+/// Typing one character advances the version of the row it lands on and its grid's stamp, and
+/// leaves the version of every row whose cells read as before.
+///
+/// Rests on a premise about Neovim: it sends no `grid_line` for a row whose cells it leaves
+/// unchanged, since its line output diffs against what it last sent. An unchanged row whose
+/// version moved is therefore a row the fold stamped without a change, or a row Neovim resent
+/// as it was, which falsifies the premise.
+#[test]
+fn typing_one_character_advances_only_the_rows_it_changed() {
+    let (core, waiter, _file) = common::start_core_with_temp_md("alpha\n\nbeta\n\ngamma\n");
+
+    core.send_input(ch('i'));
+    poll_until(
+        &waiter,
+        "after 'i', the selected ModeInfo to denote insert mode",
+        || {
+            let s = core.read_snapshot();
+            s.mode_infos
+                .get(s.cursor.mode_idx)
+                .map(|m| (m.name.clone(), m.shape))
+        },
+        |mode| {
+            mode.as_ref().is_some_and(|(name, shape)| {
+                name.to_lowercase().contains("insert") || matches!(shape, CursorShape::Vertical)
+            })
+        },
+    );
+    settle_for(&waiter, TYPE_SETTLE);
+    let (grid_id, before) = active_frame(&core);
+    assert!(
+        before.row_text(0).trim_start().starts_with("alpha"),
+        "premise: row 0 of grid {grid_id} must show the file's first line before typing; it reads \
+         {:?}",
+        before.row_text(0)
+    );
+
+    core.send_input(ch('x'));
+    let after = poll_until(
+        &waiter,
+        &format!("row 0 of grid {grid_id} to start with \"xalpha\" after typing 'x'"),
+        || core.read_snapshot().grids.get(&grid_id).map(Arc::clone),
+        |frame| {
+            frame
+                .as_ref()
+                .is_some_and(|f| f.row_text(0).trim_start().starts_with("xalpha"))
+        },
+    )
+    .expect("the polled frame is present");
+
+    assert_eq!(
+        (after.rows, after.row_versions.len()),
+        (before.rows, before.row_versions.len()),
+        "premise: typing one character must not resize grid {grid_id}; (rows, row versions) were \
+         ({}, {}) before",
+        before.rows,
+        before.row_versions.len()
+    );
+    assert!(
+        after.row_versions[0] > before.row_versions[0],
+        "row 0, which the typed 'x' changed, must carry a later version; it was {} before and is \
+         {} after",
+        before.row_versions[0],
+        after.row_versions[0]
+    );
+    assert!(
+        after.stamp > before.stamp,
+        "grid {grid_id}, which the typed 'x' changed, must carry a later stamp; it was {} before \
+         and is {} after",
+        before.stamp,
+        after.stamp
+    );
+    let mut unchanged_with_text = 0;
+    for row in 0..after.rows {
+        if row_cells(&before, row) != row_cells(&after, row) {
+            continue;
+        }
+        let text = after.row_text(row);
+        if !text.trim().is_empty() {
+            unchanged_with_text += 1;
+        }
+        assert_eq!(
+            after.row_versions[row], before.row_versions[row],
+            "row {row} reads the same before and after typing ({text:?}), so its version must \
+             stay; it was {} before and is {} after",
+            before.row_versions[row], after.row_versions[row]
+        );
+    }
+    assert!(
+        unchanged_with_text > 0,
+        "premise: at least one row with text must read the same after typing, or the check above \
+         compared only blank rows; rows after typing: {:?}",
+        (0..after.rows)
+            .map(|r| after.row_text(r))
+            .collect::<Vec<_>>()
     );
 
     core.shutdown().expect("shutdown should be Ok");

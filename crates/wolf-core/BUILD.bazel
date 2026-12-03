@@ -461,6 +461,16 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+# Headless: the redraw fold's publish at `flush`, and the row versions and stamps it sets.
+rust_test(
+    name = "redraw_frames",
+    srcs = ["tests/redraw_frames.rs"],
+    crate_root = "tests/redraw_frames.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
 # Real-nvim: the single-grid (`ext_linegrid`) redraw path — cell content, cursor,
 # and wide-char handling in the snapshot grid.
 wolf_nvim_test(name = "redraw_grid")

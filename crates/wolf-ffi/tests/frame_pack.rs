@@ -13,8 +13,6 @@
 //! names `//crates/wolf-core:wolf_core` directly so the test can build a
 //! `wolf_core::Snapshot`.
 
-use std::collections::HashMap;
-
 use wolf_core::{
     Cell, Cursor, CursorShape, DefaultColors, Grid, HighlightTable, HlAttr, ModeInfo, Rgb,
     Snapshot, ThemeGroup,
@@ -77,15 +75,13 @@ fn snapshot(
     cursor: Cursor,
     mode_infos: Vec<ModeInfo>,
 ) -> Snapshot {
-    let mut grids = HashMap::new();
-    grids.insert(grid_id, grid);
     // Default plus field assignment, not `..Snapshot::default()`: the crate-private
     // `pending_confirm` field makes functional-update syntax fail with E0451.
     let mut snap = Snapshot::default();
-    snap.grids = grids;
     snap.highlights = highlights;
     snap.cursor = cursor;
     snap.mode_infos = mode_infos;
+    *snap.grid_mut(grid_id) = grid;
     snap
 }
 

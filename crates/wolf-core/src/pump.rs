@@ -194,7 +194,7 @@ impl Pump {
         batch: &[InputEvent],
     ) {
         if batch.iter().any(InputEvent::is_toast_dismissing) {
-            clear_dismissable_toast(&self.snapshot).await;
+            self.snapshot.clear_dismissable_toast().await;
         }
         let entering = {
             let snap = self.snapshot.read();
@@ -245,19 +245,11 @@ fn refused_save_as() -> InputEvent {
     }
 }
 
-/// Clears a toast that is not a prompt, before dismissing input applies, so a `msg_show` that
-/// input produces repopulates it. The guard drops before the caller's next `.await`.
-async fn clear_dismissable_toast(snapshot: &SharedSnapshot) {
-    let mut snap = snapshot.write_async().await;
-    if !snap.toast.is_prompt() {
-        snap.clear_toast();
-    }
-}
-
 /// Dismisses a toast that is not a `confirm` prompt, keeping a stashed confirm, and fires the
-/// wake when it hid one, since no redraw flush need follow. It leaves `seq` alone.
+/// wake when it hid one, since no redraw flush need follow. It leaves `seq` alone, and
+/// [`SharedSnapshot::dismiss_toast`] carries the dismissal into the redraw fold too.
 pub(crate) async fn dismiss_toast_and_wake(snapshot: &SharedSnapshot, wake: &WakeFn) {
-    let dismissed = snapshot.write_async().await.dismiss_toast();
+    let dismissed = snapshot.dismiss_toast().await;
     if dismissed {
         wake();
     }
@@ -338,7 +330,7 @@ impl Driver<'_> {
         let snapshot = self.snapshot.clone_handle();
         Some(tokio::spawn(async move {
             if event.is_toast_dismissing() {
-                clear_dismissable_toast(&snapshot).await;
+                snapshot.clear_dismissable_toast().await;
             }
             if let Err(e) = input::apply(&mut nvim, &event).await {
                 tracing::warn!("released input apply failed: {e}");

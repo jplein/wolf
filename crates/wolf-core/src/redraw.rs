@@ -1,11 +1,12 @@
 //! The `redraw` event handler: folds Neovim's redraw stream into the shared
 //! [`Snapshot`](crate::render::Snapshot).
 //!
-//! Implements [`nvim_rs::Handler`] over the child-process writer. On each
-//! `redraw` notification it takes the snapshot write lock **once** for the whole
-//! batch, applies every event, and — on `flush` — bumps the sequence number,
-//! **drops the lock**, and only then fires the front-end wake callback. The lock
-//! is never held across an `.await`.
+//! Implements [`nvim_rs::Handler`] over the child-process writer. Each `redraw`
+//! notification is applied by a [`RedrawFold`] to a working copy that only it reads.
+//! On `flush` the fold advances the sequence number and swaps the copy's redraw state
+//! into the shared snapshot under one write lock, and the handler fires the front-end
+//! wake callback only after that lock is dropped. The lock is never held across an
+//! `.await`.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use nvim_rs::compat::tokio::Compat;
 use nvim_rs::{Handler, Neovim};
-use parking_lot::{Mutex, RwLockWriteGuard};
+use parking_lot::Mutex;
 use rmpv::Value;
 use tokio::process::ChildStdin;
 
@@ -69,10 +70,11 @@ pub type TrackedCwd = Arc<parking_lot::RwLock<Option<PathBuf>>>;
 /// also do blocking RPC, so it must not ride on the `Clone`-per-frame
 /// [`Snapshot`]. Updating it does not bump the snapshot `seq`.
 ///
-/// LOCK ORDER: the fold takes the snapshot write lock FIRST and this mutex second,
-/// with no `.await` or RPC between; the `WolfCore::history_*` side takes this mutex
-/// ALONE (never while holding the snapshot lock, never across a blocking query or its
-/// wait for a turn), so there is no lock-order cycle.
+/// LOCK ORDER: `fold_nav_targets` runs under the snapshot write lock and takes this mutex
+/// second, with no `.await` or RPC between; the closed-window prune after a redraw batch and
+/// the `WolfCore::history_*` side take this mutex ALONE (never while holding the snapshot
+/// lock, never across a blocking query or its wait for a turn), so there is no lock-order
+/// cycle.
 ///
 /// A restart clones the SAME handler but empties this history first, because a
 /// fresh nvim numbers its windows from 1000 again: a kept stack would become the
@@ -273,6 +275,9 @@ pub struct RedrawHandler {
     terminals: Arc<TerminalRegistry>,
     waits: WaitRegistry,
     wake: WakeFn,
+    /// Async because [`RedrawFold::apply`] awaits the write lock. A restart's clone of the
+    /// handler shares it, once the dead process's loop has ended.
+    fold: Arc<tokio::sync::Mutex<RedrawFold>>,
 }
 
 impl RedrawHandler {
@@ -299,7 +304,9 @@ impl RedrawHandler {
         waits: WaitRegistry,
         wake: WakeFn,
     ) -> Self {
+        let fold = Arc::new(tokio::sync::Mutex::new(RedrawFold::new(snapshot.clone())));
         Self {
+            fold,
             snapshot,
             intents,
             commands,
@@ -334,12 +341,15 @@ impl Handler for RedrawHandler {
     async fn handle_notify(&self, name: String, args: Vec<Value>, _neovim: Neovim<Self::Writer>) {
         match name.as_str() {
             "redraw" => {
-                let (fired, defaults) = self.apply_redraw(args).await;
+                let outcome = self.fold.lock().await.apply(args).await;
+                if !outcome.closed_wins.is_empty() {
+                    self.nav_history.lock().prune_many(&outcome.closed_wins);
+                }
                 // Pushed after the snapshot lock dropped, which no session lock may nest in.
-                if let Some(defaults) = defaults {
+                if let Some(defaults) = outcome.defaults {
                     self.terminals.set_default_colours(defaults.fg, defaults.bg);
                 }
-                if fired {
+                if outcome.flushed {
                     (self.wake)();
                 }
             }
@@ -496,26 +506,48 @@ impl Handler for RedrawHandler {
     }
 }
 
-impl RedrawHandler {
-    /// Applies a whole `redraw` batch under a single write lock and returns
-    /// whether a `flush` was seen (so the caller can wake AFTER the lock drops), with the
-    /// editor's default colours when the batch set them (so the caller can push them to
-    /// the terminal sessions after the lock drops).
+/// What one `redraw` notification did, for the handler to act on once no lock is held.
+#[derive(Debug, Default)]
+pub struct FoldOutcome {
+    /// The notification carried `flush`, so the fold published and the front-end must wake.
+    pub flushed: bool,
+    /// The editor's default colours, when the notification set them.
+    pub defaults: Option<DefaultColors>,
+    /// The window handles of the grids a `win_close` removed, whose navigation histories
+    /// are pruned.
+    pub closed_wins: Vec<i64>,
+}
+
+/// The redraw handler's fold: a working [`Snapshot`] that only it reads, into which each
+/// `redraw` notification is applied, published into the [`SharedSnapshot`] at `flush`.
+///
+/// Neovim may split one screen update across several notifications and only `flush` ends it,
+/// so nothing a notification changes is visible to a reader before its `flush`.
+pub struct RedrawFold {
+    /// The published snapshot.
+    shared: SharedSnapshot,
+    /// The redraw state as the notifications so far left it. Its out-of-band facets are
+    /// stale and never published.
+    working: Snapshot,
+}
+
+impl RedrawFold {
+    /// A fold publishing into `shared`, starting from what `shared` holds.
+    #[must_use]
+    pub fn new(shared: SharedSnapshot) -> Self {
+        let working = shared.read().clone();
+        Self { shared, working }
+    }
+
+    /// Applies one `redraw` notification's `batch` and, when it carries `flush`, publishes.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`] so a held
-    /// reader cannot pin this worker thread; once acquired it is NOT held across
-    /// any `.await` (the whole batch is applied synchronously below).
-    ///
-    /// A `win_close` cannot report the closed WINDOW handle (its payload is just
-    /// the grid), so `win_close` resolves it from `snap.windows` BEFORE removing
-    /// the entry and pushes it onto a `closed_wins` collector threaded through
-    /// [`apply_event`]. After the batch — still under the guard, with no `.await`
-    /// in between — those panes' navigation histories are PRUNED.
-    async fn apply_redraw(&self, batch: Vec<Value>) -> (bool, Option<DefaultColors>) {
-        let mut snap = self.snapshot.write_async().await;
-        let mut flushed = false;
+    /// A `win_close` cannot report the closed WINDOW handle (its payload is just the grid), so
+    /// `win_close` resolves it from the working `windows` BEFORE removing the entry and pushes
+    /// it onto [`FoldOutcome::closed_wins`], for the caller to prune those panes' histories.
+    pub async fn apply(&mut self, batch: Vec<Value>) -> FoldOutcome {
+        self.shared.catch_up(&mut self.working);
+        let mut outcome = FoldOutcome::default();
         let mut defaults_set = false;
-        let mut closed_wins: Vec<i64> = Vec::new();
 
         for event in batch {
             let Value::Array(parts) = event else { continue };
@@ -531,25 +563,51 @@ impl RedrawHandler {
             // The remaining items are one-or-more argument tuples, each an array.
             for call in it {
                 let Value::Array(params) = call else { continue };
-                if apply_event(&mut snap, &name, params, &mut closed_wins) {
-                    flushed = true;
+                if apply_event(&mut self.working, &name, params, &mut outcome.closed_wins) {
+                    outcome.flushed = true;
                 }
             }
         }
 
-        if flushed {
-            snap.seq = snap.seq.wrapping_add(1);
+        if defaults_set {
+            outcome.defaults = Some(self.working.highlights.defaults);
         }
-        if !closed_wins.is_empty() {
-            // No `.await` between here and the guard drop, so this brief mutex is
-            // never held across a suspension point.
-            self.nav_history.lock().prune_many(&closed_wins);
+        if outcome.flushed {
+            self.publish().await;
         }
-        let defaults = defaults_set.then_some(snap.highlights.defaults);
-        // Lock drops here as `snap` goes out of scope at function return.
-        (flushed, defaults)
+        outcome
     }
 
+    /// Advances `seq` and swaps the working copy's redraw-borne fields into the published
+    /// snapshot under one write lock, leaving the out-of-band facets alone.
+    async fn publish(&mut self) {
+        self.working.seq = self.working.seq.wrapping_add(1);
+        // Cloned before the lock is taken, so the lock is held only for the swap.
+        let grids = self.working.grids.clone();
+        let windows = self.working.windows.clone();
+        let highlights = self.working.highlights.clone();
+        let mode_infos = self.working.mode_infos.clone();
+        let cmdline = self.working.cmdline.clone();
+        let pum = self.working.pum.clone();
+        let toast = self.working.toast.clone();
+
+        let mut snap = self.shared.write_async().await;
+        snap.grids = grids;
+        snap.windows = windows;
+        snap.highlights = highlights;
+        snap.cursor = self.working.cursor;
+        snap.mode_infos = mode_infos;
+        snap.cmdline = cmdline;
+        snap.pum = pum;
+        // A dismissal made since this batch's catch-up already changed the published toast.
+        if !self.shared.toast_dismissal_pending() {
+            snap.toast = toast;
+        }
+        snap.seq = self.working.seq;
+    }
+}
+
+impl RedrawHandler {
     /// Applies a `wolf_current_file` notification: sets the snapshot's
     /// `current_file` to the canonicalized active-buffer path (or `None` for an
     /// unnamed buffer) and its `current_filetype` to the reported `vim.bo.filetype`
@@ -1163,7 +1221,7 @@ impl RedrawHandler {
 /// handle is only recoverable BEFORE the `snap.windows` entry is removed), so the
 /// caller can prune those panes' navigation histories.
 fn apply_event(
-    snap: &mut RwLockWriteGuard<'_, Snapshot>,
+    snap: &mut Snapshot,
     name: &str,
     params: Vec<Value>,
     closed_wins: &mut Vec<i64>,
@@ -1223,6 +1281,12 @@ pub(crate) fn ext_handle(v: &Value) -> Option<i64> {
     }
 }
 
+/// The `seq` the next publish gives the working copy, which a change in this batch is
+/// stamped with: the working copy's `seq` is the last published one.
+fn next_seq(snap: &Snapshot) -> u64 {
+    snap.seq.wrapping_add(1)
+}
+
 fn grid_resize(snap: &mut Snapshot, params: &[Value]) {
     // [grid, width, height]
     let (Some(grid), Some(width), Some(height)) = (
@@ -1232,7 +1296,10 @@ fn grid_resize(snap: &mut Snapshot, params: &[Value]) {
     ) else {
         return;
     };
-    snap.grid_mut(grid).resize(width as usize, height as usize);
+    let version = next_seq(snap);
+    let frame = snap.frame_mut(grid);
+    frame.grid.resize(width as usize, height as usize);
+    frame.touch(0..height as usize, version);
 }
 
 fn grid_clear(snap: &mut Snapshot, params: &[Value]) {
@@ -1240,9 +1307,11 @@ fn grid_clear(snap: &mut Snapshot, params: &[Value]) {
     let Some(grid) = params.first().and_then(as_u64) else {
         return;
     };
+    let version = next_seq(snap);
     // Drop quietly for an unknown grid (avoid materializing a phantom grid).
-    if let Some(g) = snap.grids.get_mut(&grid) {
-        g.clear();
+    if let Some(g) = snap.grids.get_mut(&grid).map(Arc::make_mut) {
+        g.grid.clear();
+        g.touch(0..g.grid.rows, version);
     }
 }
 
@@ -1268,17 +1337,24 @@ fn grid_scroll(snap: &mut Snapshot, params: &[Value]) {
     else {
         return;
     };
+    // A zero scroll changes nothing, so it must not copy a published frame or stamp a row.
+    if rows == 0 {
+        return;
+    }
+    let version = next_seq(snap);
     // Drop quietly for an unknown grid (avoid materializing a phantom grid).
-    let Some(g) = snap.grids.get_mut(&grid) else {
+    let Some(g) = snap.grids.get_mut(&grid).map(Arc::make_mut) else {
         return;
     };
-    g.scroll(
+    g.grid.scroll(
         top as usize,
         bot as usize,
         left as usize,
         right as usize,
         rows,
     );
+    // The whole region, the rows Neovim repaints after the scroll included.
+    g.touch(top as usize..bot as usize, version);
 }
 
 fn grid_line(snap: &mut Snapshot, params: Vec<Value>) {
@@ -1297,8 +1373,9 @@ fn grid_line(snap: &mut Snapshot, params: Vec<Value>) {
         return;
     };
 
+    let version = next_seq(snap);
     // Drop quietly for an unknown grid (avoid materializing a phantom grid).
-    let Some(g) = snap.grids.get_mut(&grid) else {
+    let Some(g) = snap.grids.get_mut(&grid).map(Arc::make_mut) else {
         return;
     };
 
@@ -1324,7 +1401,7 @@ fn grid_line(snap: &mut Snapshot, params: Vec<Value>) {
         // nvim already emits a wide glyph's trailing half as an empty cell; synthesizing another
         // would shift the following cells right.
         for _ in 0..repeat {
-            g.set_cell(
+            g.grid.set_cell(
                 row,
                 col,
                 Cell {
@@ -1335,6 +1412,7 @@ fn grid_line(snap: &mut Snapshot, params: Vec<Value>) {
             col += 1;
         }
     }
+    g.touch(row..row + 1, version);
 }
 
 fn hl_attr_define(snap: &mut Snapshot, params: Vec<Value>) {
@@ -1376,6 +1454,11 @@ fn default_colors_set(snap: &mut Snapshot, params: &[Value]) {
         bg: bg.map(|p| Rgb::from_packed(p as u32)),
         special: sp.map(|p| Rgb::from_packed(p as u32)),
     });
+    // Neovim leaves the repaint after new default colors to the UI, so every row changed.
+    let version = next_seq(snap);
+    for frame in snap.grids.values_mut().map(Arc::make_mut) {
+        frame.touch(0..frame.grid.rows, version);
+    }
 }
 
 fn mode_info_set(snap: &mut Snapshot, params: Vec<Value>) {

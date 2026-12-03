@@ -148,10 +148,10 @@ pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey};
 pub use recent_dirs::{RecentDirs, RECENT_DIRS_LIMIT};
 pub use redraw::WakeFn;
 pub use render::{
-    Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, HighlightTable, HlAttr,
-    MarkdownCursor, Message, ModeInfo, PreviewInfo, Pum, PumItem, ResolvedStyle, Rgb,
-    SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast, ToastChunk, Viewport,
-    WinBuffer, WinInfo,
+    Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
+    HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewInfo, Pum, PumItem,
+    ResolvedStyle, Rgb, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast,
+    ToastChunk, Viewport, WinBuffer, WinInfo,
 };
 pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{

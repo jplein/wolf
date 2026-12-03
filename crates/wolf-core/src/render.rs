@@ -1,21 +1,24 @@
 //! Render-state model: the toolkit-agnostic, in-memory description of what should
 //! be drawn on screen.
 //!
-//! `wolf-core` folds Neovim's `redraw` event stream into a [`Snapshot`] held
-//! behind a single [`SharedSnapshot`] lock. Front-ends read the snapshot on their
-//! UI thread (after a wake) and paint it natively. Nothing here draws pixels or
-//! references any GUI toolkit.
+//! `wolf-core` folds Neovim's `redraw` event stream into a working copy and
+//! publishes it at each `flush` into a [`Snapshot`] held behind a single
+//! [`SharedSnapshot`] lock. Front-ends read the snapshot on their UI thread (after
+//! a wake) and paint it natively. Nothing here draws pixels or references any GUI
+//! toolkit.
 //!
 //! ## Locking invariant
 //!
 //! There is exactly one [`parking_lot::RwLock`] guarding the snapshot. The redraw
-//! handler takes the *write* lock once for a whole `redraw` batch, never holds it
-//! across an `.await`, and fires the wake callback only *after* the lock is
-//! dropped (on `flush`). Readers take the *read* lock for the duration of a paint.
+//! handler takes the *write* lock only to swap a flushed screen update in, never
+//! holds it across an `.await`, and fires the wake callback only *after* the lock
+//! is dropped. Readers take the *read* lock, and may clone the [`GridFrame`]s they
+//! need and drop it before painting.
 
 use std::collections::HashMap;
+use std::ops::{Deref, Range};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -339,6 +342,52 @@ impl Grid {
             let cell = self.cells[src_row * self.cols + col].clone();
             self.cells[dst_row * self.cols + col] = cell;
         }
+    }
+}
+
+/// One grid as a flush published it: immutable once published, behind an `Arc` in
+/// [`Snapshot::grids`], and dereferencing to its [`Grid`].
+///
+/// A painter compares `stamp` to skip a grid nothing changed in, and `row_versions` to repaint
+/// only the rows that changed since it last painted.
+#[derive(Clone, Debug, Default)]
+pub struct GridFrame {
+    /// The cells.
+    pub grid: Grid,
+    /// Per row, the `seq` of the flush at which it last changed.
+    pub row_versions: Vec<u64>,
+    /// The `seq` of the flush at which anything in the grid last changed.
+    pub stamp: u64,
+}
+
+impl GridFrame {
+    /// A frame of `grid` whose every row and stamp read `version`.
+    #[must_use]
+    pub fn new(grid: Grid, version: u64) -> Self {
+        let row_versions = vec![version; grid.rows];
+        Self {
+            grid,
+            row_versions,
+            stamp: version,
+        }
+    }
+
+    /// Marks the rows in `rows`, clamped to the grid's height, and the grid as changed at
+    /// `version`. A row the grid gained since the last mark reads `version` too.
+    pub(crate) fn touch(&mut self, rows: Range<usize>, version: u64) {
+        self.row_versions.resize(self.grid.rows, version);
+        let end = rows.end.min(self.grid.rows);
+        let start = rows.start.min(end);
+        self.row_versions[start..end].fill(version);
+        self.stamp = version;
+    }
+}
+
+impl Deref for GridFrame {
+    type Target = Grid;
+
+    fn deref(&self) -> &Grid {
+        &self.grid
     }
 }
 
@@ -724,15 +773,16 @@ pub struct PendingConfirm {
     pub(crate) prompt: String,
 }
 
-/// Render state that is a paint-ready frame once a redraw `flush` has been applied.
+/// Render state as of the last redraw `flush`, plus the out-of-band facets.
 ///
-/// The redraw handler applies each `redraw` notification under its own write lock, so a
-/// read between two notifications of one screen update sees that update partly applied.
+/// The redraw handler folds each `redraw` notification into a working copy that only it
+/// reads, and at `flush` swaps that copy's redraw-borne fields in here under one write lock,
+/// so a read never sees a screen update partly applied.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
-    /// All live cell grids, keyed by grid id. Always contains [`OUTER_GRID_ID`]
-    /// (the global/outer grid); editor window content lives on grids `>= 2`.
-    pub grids: HashMap<u64, Grid>,
+    /// All live cell grids, keyed by grid id, each an immutable [`GridFrame`]. Always contains
+    /// [`OUTER_GRID_ID`] (the global/outer grid); editor window content lives on grids `>= 2`.
+    pub grids: HashMap<u64, Arc<GridFrame>>,
     /// Per-window layout + viewport info, keyed by the window's grid id.
     pub windows: HashMap<u64, WinInfo>,
     /// The highlight table (resolves `hl_id`s).
@@ -881,8 +931,8 @@ pub struct Snapshot {
     /// A confirm() prompt's toast messages stashed across the one-flush window
     /// between the dialog's `cmdline_hide` and a possible re-prompt
     /// `cmdline_show` (see [`PendingConfirm`]). Internal render-fold bookkeeping:
-    /// it is NEVER rendered and NEVER crossed over the FFI. `None` by default and
-    /// whenever no confirm is mid-resolve.
+    /// it lives in the redraw handler's working copy and is never published, so the
+    /// shared snapshot's is always `None`.
     pub pending_confirm: Option<PendingConfirm>,
     /// Monotonic frame sequence number, bumped on each `flush`.
     pub seq: u64,
@@ -903,7 +953,10 @@ impl Snapshot {
     #[must_use]
     pub fn new(cols: usize, rows: usize) -> Self {
         let mut grids = HashMap::new();
-        grids.insert(OUTER_GRID_ID, Grid::new(cols, rows));
+        grids.insert(
+            OUTER_GRID_ID,
+            Arc::new(GridFrame::new(Grid::new(cols, rows), 0)),
+        );
         Self {
             grids,
             cursor: Cursor {
@@ -996,21 +1049,29 @@ impl Snapshot {
     /// empty `0x0` grid if no grid is present.
     #[must_use]
     pub fn active_grid(&self) -> &Grid {
-        self.grids
-            .get(&self.active_grid_id())
+        self.grid(self.active_grid_id())
             .unwrap_or_else(|| empty_grid())
     }
 
     /// Returns the grid with id `id`, if present.
     #[must_use]
     pub fn grid(&self, id: u64) -> Option<&Grid> {
-        self.grids.get(&id)
+        self.grids.get(&id).map(|frame| &frame.grid)
+    }
+
+    /// Returns the frame of grid `id` to change, creating an empty `0x0` one if it is absent.
+    /// A frame a reader may hold is copied first, so a published frame never changes.
+    pub(crate) fn frame_mut(&mut self, id: u64) -> &mut GridFrame {
+        Arc::make_mut(self.grids.entry(id).or_default())
     }
 
     /// Returns a mutable reference to the grid with id `id`, creating an empty
-    /// `0x0` grid (which a subsequent `grid_resize` will size) if it is absent.
+    /// `0x0` grid if it is absent.
+    ///
+    /// It copies a shared frame first and stamps no row, so it is for building a snapshot by
+    /// hand; the redraw fold marks what it changes through the frame instead.
     pub fn grid_mut(&mut self, id: u64) -> &mut Grid {
-        self.grids.entry(id).or_insert_with(|| Grid::new(0, 0))
+        &mut self.frame_mut(id).grid
     }
 
     /// Returns the active grid's viewport (the active window's scroll state), or
@@ -1033,6 +1094,14 @@ impl Snapshot {
         self.toast.messages.clear();
         self.toast.visible = false;
         self.pending_confirm = None;
+    }
+
+    /// Clears the toast with [`clear_toast`](Self::clear_toast) unless it is a prompt: what
+    /// the next dismissing input does to it.
+    pub(crate) fn clear_dismissable_toast(&mut self) {
+        if !self.toast.is_prompt() {
+            self.clear_toast();
+        }
     }
 
     /// Hides a toast that is not a `confirm` prompt and empties its messages, returning whether
@@ -1169,8 +1238,7 @@ mod tests {
     /// Fills `snap` with what a dead nvim leaves behind: a window and its grid, a
     /// resized outer grid, an open command line, a `seq`, and the three capture fields.
     fn seed_dead_nvim_state(snap: &mut Snapshot) {
-        snap.grids
-            .insert(SEED_GRID, Grid::new(TEST_COLS, TEST_ROWS));
+        *snap.grid_mut(SEED_GRID) = Grid::new(TEST_COLS, TEST_ROWS);
         snap.grid_mut(OUTER_GRID_ID).resize(LIVE_COLS, LIVE_ROWS);
         snap.windows.insert(
             SEED_GRID,
@@ -1331,10 +1399,18 @@ mod tests {
 /// leaves the reset to the next writer.
 const RESET_LOCK_WAIT: Duration = Duration::from_millis(50);
 
+/// No toast dismissal is waiting for the redraw fold.
+const NO_TOAST_DISMISSAL: u8 = 0;
+/// A [`Snapshot::dismiss_toast`] is waiting for the redraw fold.
+const TOAST_HIDDEN: u8 = 1;
+/// A [`Snapshot::clear_dismissable_toast`] is waiting for the redraw fold. It ranks above
+/// [`TOAST_HIDDEN`], because a clear includes a hide.
+const TOAST_CLEARED: u8 = 2;
+
 /// A shared, lock-guarded [`Snapshot`].
 ///
 /// Cloning shares the same underlying lock (it is an `Arc`), the same initial size
-/// and the same pending-reset flag.
+/// and the same pending flags.
 #[derive(Clone)]
 pub struct SharedSnapshot {
     inner: Arc<RwLock<Snapshot>>,
@@ -1345,6 +1421,12 @@ pub struct SharedSnapshot {
     /// Set by [`reset_for_respawn`](Self::reset_for_respawn) when a reader held the lock;
     /// the next [`write`](Self::write) or [`write_async`](Self::write_async) applies it.
     reset_pending: Arc<AtomicBool>,
+    /// Set by [`reset_for_respawn`](Self::reset_for_respawn); the redraw fold's
+    /// [`catch_up`](Self::catch_up) applies it to the working copy.
+    fold_reset: Arc<AtomicBool>,
+    /// The strongest toast dismissal made in the published snapshot since the redraw fold's
+    /// last [`catch_up`](Self::catch_up), which applies it to the working copy.
+    toast_dismissal: Arc<AtomicU8>,
 }
 
 impl SharedSnapshot {
@@ -1356,6 +1438,8 @@ impl SharedSnapshot {
             cols,
             rows,
             reset_pending: Arc::new(AtomicBool::new(false)),
+            fold_reset: Arc::new(AtomicBool::new(false)),
+            toast_dismissal: Arc::new(AtomicU8::new(NO_TOAST_DISMISSAL)),
         }
     }
 
@@ -1370,8 +1454,10 @@ impl SharedSnapshot {
     ///
     /// Never blocks on the lock: a caller may hold a read guard across a restart on this
     /// very thread. When a reader keeps the lock past [`RESET_LOCK_WAIT`], the reset is
-    /// left pending and the next writer applies it before anything else.
+    /// left pending and the next writer applies it before anything else. The redraw fold's
+    /// working copy is reset at its next batch, by [`catch_up`](Self::catch_up).
     pub(crate) fn reset_for_respawn(&self) {
+        self.fold_reset.store(true, Ordering::SeqCst);
         if let Some(mut guard) = self.inner.try_write_for(RESET_LOCK_WAIT) {
             self.reset_pending.store(false, Ordering::SeqCst);
             reset_snapshot(&mut guard, self.cols, self.rows);
@@ -1387,7 +1473,56 @@ impl SharedSnapshot {
         }
     }
 
-    /// Acquires the read lock. Held for the duration of a paint.
+    /// Clears the published toast unless it is a prompt, and records the clear for the redraw
+    /// fold, so the next flush cannot bring the toast back.
+    ///
+    /// The input pump calls it before dismissing input applies, so a `msg_show` that input
+    /// produces repopulates the toast.
+    pub(crate) async fn clear_dismissable_toast(&self) {
+        let mut snap = self.write_async().await;
+        snap.clear_dismissable_toast();
+        // Recorded under the guard: a publish between the clear and this line would show the
+        // stale toast again.
+        self.toast_dismissal
+            .fetch_max(TOAST_CLEARED, Ordering::SeqCst);
+    }
+
+    /// Dismisses the published toast as [`Snapshot::dismiss_toast`] does, returning whether it
+    /// hid anything, and records the dismissal for the redraw fold.
+    pub(crate) async fn dismiss_toast(&self) -> bool {
+        let mut snap = self.write_async().await;
+        self.toast_dismissal
+            .fetch_max(TOAST_HIDDEN, Ordering::SeqCst);
+        snap.dismiss_toast()
+    }
+
+    /// Brings the redraw fold's `working` copy up to date with what changed the published
+    /// snapshot from outside the fold since its last call: a respawn reset, then a toast
+    /// dismissal. The fold calls it at the start of every batch.
+    pub(crate) fn catch_up(&self, working: &mut Snapshot) {
+        if self.fold_reset.swap(false, Ordering::SeqCst) {
+            reset_snapshot(working, self.cols, self.rows);
+        }
+        match self
+            .toast_dismissal
+            .swap(NO_TOAST_DISMISSAL, Ordering::SeqCst)
+        {
+            TOAST_CLEARED => working.clear_dismissable_toast(),
+            TOAST_HIDDEN => {
+                working.dismiss_toast();
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a toast dismissal waits for the fold's next [`catch_up`](Self::catch_up). A
+    /// publish then keeps the published toast, which the dismissal already changed.
+    pub(crate) fn toast_dismissal_pending(&self) -> bool {
+        self.toast_dismissal.load(Ordering::SeqCst) != NO_TOAST_DISMISSAL
+    }
+
+    /// Acquires the read lock. A painter may clone the [`GridFrame`]s it needs and drop the
+    /// guard before painting.
     pub fn read(&self) -> RwLockReadGuard<'_, Snapshot> {
         self.inner.read()
     }
@@ -1414,8 +1549,7 @@ impl SharedSnapshot {
     /// it would pin the worker thread until the reader drops, which can starve the
     /// runtime. Instead we retry `try_write`, yielding to the scheduler between
     /// attempts, so the worker stays free to make other progress. Once acquired,
-    /// the returned guard must still NOT be held across an `.await` (the redraw
-    /// handler applies a whole batch synchronously and drops it before returning).
+    /// the returned guard must still NOT be held across an `.await`.
     pub async fn write_async(&self) -> RwLockWriteGuard<'_, Snapshot> {
         loop {
             if let Some(mut guard) = self.inner.try_write() {

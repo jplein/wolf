@@ -498,3 +498,60 @@ fn search_count_is_suppressed() {
 
     core.shutdown().expect("shutdown should be Ok");
 }
+
+/// A toast that a key dismissed stays dismissed through the flushes that key's own redraw
+/// brings, and after them.
+///
+/// Rests on a premise about Neovim, measured against the pinned build: after an `:echomsg`,
+/// entering insert mode and typing send no `msg_clear`, so only Wolf's dismissal hides the toast.
+#[test]
+fn a_toast_cleared_by_a_key_stays_cleared_through_the_next_flush() {
+    const MARKER: &str = "dismissed toast marker lima";
+
+    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+
+    ex_command(&core, &format!("echomsg \"{MARKER}\""));
+    poll_until(
+        &waiter,
+        "the :echomsg to surface in the toast",
+        || {
+            let snap = core.read_snapshot();
+            snap.toast.visible && toast_text(&core).contains(MARKER)
+        },
+        |&ok| ok,
+    );
+
+    core.send_input(ch('i'));
+    core.send_input(ch('q'));
+    // The row and the toast come from one read, so they belong to one published flush.
+    let (_, visible, messages) = poll_until(
+        &waiter,
+        "the active grid's row 0 to start with the typed \"q\"",
+        || {
+            let snap = core.read_snapshot();
+            let typed = snap.active_grid().row_text(0).trim_start().starts_with('q');
+            (typed, snap.toast.visible, snap.toast.messages.len())
+        },
+        |(typed, _, _)| *typed,
+    );
+    assert!(
+        !visible && messages == 0,
+        "the flush that drew the typed \"q\" must keep the toast hidden, as 'i' left it; the \
+         toast is visible: {visible}, with {messages} message(s)"
+    );
+
+    sleep(SETTLE);
+    waiter.drain();
+    let (visible, messages) = {
+        let snap = core.read_snapshot();
+        (snap.toast.visible, snap.toast.messages.len())
+    };
+    assert!(
+        !visible && messages == 0,
+        "the dismissed toast must stay hidden after the typing settles; it is visible: {visible}, \
+         with {messages} message(s), reading {:?}",
+        toast_text(&core)
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}

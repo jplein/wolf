@@ -1,0 +1,542 @@
+//! Headless coverage for `RedrawFold`: Neovim's `redraw` notifications are folded into a working
+//! copy and published into the shared snapshot only at `flush`, each grid as a frame whose row
+//! versions and stamp say at which flush its rows last changed.
+//!
+//! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
+//! `[name, args...]` array per event, and reads what a front-end would read from
+//! [`SharedSnapshot::read`]. A grid frame is cloned out of the read guard before it is
+//! inspected, as a painter would.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use rmpv::Value;
+use wolf_core::redraw::{FoldOutcome, RedrawFold};
+use wolf_core::{GridFrame, Rgb, SharedSnapshot, ThemeColors, ThemeGroup};
+
+/// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
+const COLS: usize = 20;
+/// The outer grid's height.
+const ROWS: usize = 6;
+/// The outer grid's id.
+const OUTER_GRID: u64 = 1;
+/// A window grid's id.
+const GRID_A: u64 = 2;
+/// A second window grid's id.
+const GRID_B: u64 = 3;
+/// The width every window grid is created at.
+const GRID_COLS: u64 = 10;
+/// The height every window grid is created at, unless a case needs more rows.
+const GRID_ROWS: u64 = 4;
+/// The window handle `win_pos` binds to [`GRID_A`].
+const WIN_A: i64 = 1000;
+/// A source buffer number the Markdown tick facet is set for.
+const TICK_BUFNR: i64 = 7;
+/// The `changedtick` the Markdown tick facet holds for [`TICK_BUFNR`].
+const TICK: u64 = 9;
+
+/// A fold over a shared snapshot, with the runtime that drives it.
+struct Fold {
+    /// Drives the fold's `async` apply on the test thread.
+    rt: tokio::runtime::Runtime,
+    /// The published snapshot, as a front-end holds it.
+    shared: SharedSnapshot,
+    /// The fold under test, publishing into `shared`.
+    fold: RedrawFold,
+}
+
+impl Fold {
+    /// A fold over a fresh `COLS * ROWS` snapshot.
+    fn new() -> Self {
+        let shared = SharedSnapshot::new(COLS, ROWS);
+        Self::over(shared)
+    }
+
+    /// A fold publishing into `shared`.
+    fn over(shared: SharedSnapshot) -> Self {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        let fold = RedrawFold::new(shared.clone());
+        Self { rt, shared, fold }
+    }
+
+    /// Applies one `redraw` notification's batch.
+    fn apply(&mut self, batch: Vec<Value>) -> FoldOutcome {
+        self.rt.block_on(self.fold.apply(batch))
+    }
+
+    /// Applies `events` followed by a `flush`, and asserts the flush published.
+    fn flush(&mut self, mut events: Vec<Value>) {
+        events.push(flush());
+        let outcome = self.apply(events);
+        assert!(
+            outcome.flushed,
+            "a batch ending in `flush` must report itself flushed; got {outcome:?}"
+        );
+    }
+
+    /// The published frame of grid `id`, cloned out so no lock is held while it is read.
+    fn frame(&self, id: u64) -> Arc<GridFrame> {
+        let snap = self.shared.read();
+        let frame = snap.grids.get(&id).map(Arc::clone);
+        let ids: Vec<u64> = snap.grids.keys().copied().collect();
+        drop(snap);
+        frame.unwrap_or_else(|| {
+            panic!("grid {id} must be published; the published grids are {ids:?}")
+        })
+    }
+
+    /// The published `seq`.
+    fn seq(&self) -> u64 {
+        self.shared.read().seq
+    }
+}
+
+/// One event of `name` with a single argument tuple.
+fn event(name: &str, args: Vec<Value>) -> Value {
+    Value::Array(vec![Value::from(name), Value::Array(args)])
+}
+
+/// The `flush` that ends a screen update.
+fn flush() -> Value {
+    event("flush", Vec::new())
+}
+
+/// `grid_resize [grid, width, height]`.
+fn grid_resize(grid: u64, width: u64, height: u64) -> Value {
+    event(
+        "grid_resize",
+        vec![Value::from(grid), Value::from(width), Value::from(height)],
+    )
+}
+
+/// `grid_line [grid, row, col_start, cells]`, one cell per character of `text`.
+fn grid_line(grid: u64, row: u64, col: u64, text: &str) -> Value {
+    let cells = text
+        .chars()
+        .map(|c| Value::Array(vec![Value::from(c.to_string())]))
+        .collect();
+    event(
+        "grid_line",
+        vec![
+            Value::from(grid),
+            Value::from(row),
+            Value::from(col),
+            Value::Array(cells),
+        ],
+    )
+}
+
+/// `grid_clear [grid]`.
+fn grid_clear(grid: u64) -> Value {
+    event("grid_clear", vec![Value::from(grid)])
+}
+
+/// `grid_scroll [grid, top, bot, left, right, rows, cols]`.
+fn grid_scroll(grid: u64, top: u64, bot: u64, left: u64, right: u64, rows: i64) -> Value {
+    event(
+        "grid_scroll",
+        vec![
+            Value::from(grid),
+            Value::from(top),
+            Value::from(bot),
+            Value::from(left),
+            Value::from(right),
+            Value::from(rows),
+            Value::from(0),
+        ],
+    )
+}
+
+/// `win_pos [grid, win, start_row, start_col, width, height]`.
+fn win_pos(grid: u64, win: i64, width: u64, height: u64) -> Value {
+    event(
+        "win_pos",
+        vec![
+            Value::from(grid),
+            Value::from(win),
+            Value::from(0),
+            Value::from(0),
+            Value::from(width),
+            Value::from(height),
+        ],
+    )
+}
+
+/// `grid_cursor_goto [grid, row, col]`.
+fn grid_cursor_goto(grid: u64, row: u64, col: u64) -> Value {
+    event(
+        "grid_cursor_goto",
+        vec![Value::from(grid), Value::from(row), Value::from(col)],
+    )
+}
+
+/// `cmdline_show [content, pos, firstc, prompt, indent, level]` for an Ex line reading `text`.
+fn cmdline_show(text: &str) -> Value {
+    let content = Value::Array(vec![Value::Array(vec![Value::from(0), Value::from(text)])]);
+    event(
+        "cmdline_show",
+        vec![
+            content,
+            Value::from(text.len() as u64),
+            Value::from(":"),
+            Value::from(""),
+            Value::from(0),
+            Value::from(1),
+        ],
+    )
+}
+
+/// `msg_show [kind, content, replace_last, history, append, id, trigger]` of one chunk.
+fn msg_show(kind: &str, text: &str) -> Value {
+    let content = Value::Array(vec![Value::Array(vec![
+        Value::from(0),
+        Value::from(text),
+        Value::from(0),
+    ])]);
+    event(
+        "msg_show",
+        vec![
+            Value::from(kind),
+            content,
+            Value::from(false),
+            Value::from(true),
+            Value::from(false),
+            Value::from(0),
+            Value::from(""),
+        ],
+    )
+}
+
+/// `default_colors_set [rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg]`.
+fn default_colors_set() -> Value {
+    event(
+        "default_colors_set",
+        vec![
+            Value::from(0x00ff_ffff_u64),
+            Value::from(0x0000_0000_u64),
+            Value::from(0x00ff_0000_u64),
+            Value::from(0),
+            Value::from(0),
+        ],
+    )
+}
+
+/// The text the toast shows, its lines joined with `\n`.
+fn toast_text(fold: &Fold) -> String {
+    fold.shared
+        .read()
+        .toast
+        .lines()
+        .iter()
+        .map(|line| line.iter().map(|c| c.text.as_str()).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The command line's text in a batch that never flushes.
+const PENDING_CMDLINE: &str = "set wrap";
+/// The message in a batch that never flushes.
+const PENDING_MESSAGE: &str = "pending message kilo";
+
+/// A batch that changes every redraw-borne field a front-end paints, and carries no `flush`.
+fn unflushed_batch() -> Vec<Value> {
+    vec![
+        grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
+        grid_line(GRID_A, 0, 0, "a"),
+        win_pos(GRID_A, WIN_A, GRID_COLS, GRID_ROWS),
+        grid_cursor_goto(GRID_A, 0, 1),
+        cmdline_show(PENDING_CMDLINE),
+        msg_show("echomsg", PENDING_MESSAGE),
+    ]
+}
+
+#[test]
+fn a_batch_without_flush_publishes_nothing() {
+    let mut fold = Fold::new();
+
+    let outcome = fold.apply(unflushed_batch());
+
+    assert!(
+        !outcome.flushed,
+        "a batch with no `flush` must not report itself flushed; got {outcome:?}"
+    );
+    let snap = fold.shared.read();
+    assert_eq!(
+        snap.seq, 0,
+        "a batch with no `flush` must leave the published seq at its initial 0; it reads {}",
+        snap.seq
+    );
+    let ids: Vec<u64> = snap.grids.keys().copied().collect();
+    assert!(
+        !snap.grids.contains_key(&GRID_A),
+        "grid {GRID_A}, resized and drawn by a batch with no `flush`, must not be published; the \
+         published grids are {ids:?}"
+    );
+    assert!(
+        snap.windows.is_empty(),
+        "the batch's `win_pos` must not be published before its `flush`; windows hold {:?}",
+        snap.windows
+    );
+    assert_eq!(
+        snap.cursor.grid, OUTER_GRID,
+        "the batch's `grid_cursor_goto` must not be published before its `flush`; the cursor is \
+         {:?}",
+        snap.cursor
+    );
+    assert!(
+        !snap.cmdline.active,
+        "the batch's `cmdline_show` must not be published before its `flush`; the command line \
+         reads {:?}",
+        snap.cmdline.text()
+    );
+    assert!(
+        !snap.toast.visible && snap.toast.messages.is_empty(),
+        "the batch's `msg_show` must not be published before its `flush`; the toast is visible: \
+         {}, with {} message(s)",
+        snap.toast.visible,
+        snap.toast.messages.len()
+    );
+}
+
+#[test]
+fn a_flush_publishes_the_batches_before_it() {
+    let mut fold = Fold::new();
+    fold.apply(unflushed_batch());
+
+    let outcome = fold.apply(vec![grid_line(GRID_A, 1, 0, "b"), flush()]);
+
+    assert!(
+        outcome.flushed,
+        "a batch ending in `flush` must report itself flushed; got {outcome:?}"
+    );
+    assert_eq!(
+        fold.seq(),
+        1,
+        "one `flush` must advance the published seq from 0 to 1"
+    );
+    let frame = fold.frame(GRID_A);
+    let cell = |row: usize| frame.cell(row, 0).map(|c| c.text.clone());
+    assert_eq!(
+        (cell(0), cell(1)),
+        (Some("a".to_string()), Some("b".to_string())),
+        "grid {GRID_A} must show the earlier batch's \"a\" on row 0 and the flushing batch's \"b\" \
+         on row 1"
+    );
+    let snap = fold.shared.read();
+    assert_eq!(
+        snap.windows.get(&GRID_A).map(|w| w.win),
+        Some(WIN_A),
+        "the earlier batch's `win_pos` must be published at the `flush`; windows hold {:?}",
+        snap.windows
+    );
+    assert_eq!(
+        (snap.cursor.grid, snap.cursor.row, snap.cursor.col),
+        (GRID_A, 0, 1),
+        "the earlier batch's `grid_cursor_goto` must be published at the `flush`"
+    );
+    assert!(
+        snap.cmdline.active && snap.cmdline.text() == PENDING_CMDLINE,
+        "the earlier batch's `cmdline_show` must be published at the `flush`; the command line \
+         is active: {}, reading {:?}",
+        snap.cmdline.active,
+        snap.cmdline.text()
+    );
+    drop(snap);
+    let text = toast_text(&fold);
+    assert!(
+        fold.shared.read().toast.visible && text.contains(PENDING_MESSAGE),
+        "the earlier batch's `msg_show` must be published at the `flush`; the toast reads {text:?}"
+    );
+}
+
+#[test]
+fn a_flush_that_changes_one_row_advances_only_that_row_and_its_grid() {
+    let mut fold = Fold::new();
+    fold.flush(vec![
+        grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
+        grid_resize(GRID_B, GRID_COLS, GRID_ROWS),
+    ]);
+
+    fold.flush(vec![grid_line(GRID_A, 2, 0, "x")]);
+
+    assert_eq!(
+        fold.seq(),
+        2,
+        "two flushes must leave the published seq at 2"
+    );
+    let a = fold.frame(GRID_A);
+    assert_eq!(
+        a.row_versions,
+        vec![1, 1, 2, 1],
+        "grid {GRID_A}'s rows, created at seq 1, must keep version 1 but row 2, which the seq-2 \
+         flush drew and which must read 2"
+    );
+    assert_eq!(
+        a.stamp, 2,
+        "grid {GRID_A}, changed by the seq-2 flush, must carry stamp 2"
+    );
+    let b = fold.frame(GRID_B);
+    assert_eq!(
+        (b.row_versions.clone(), b.stamp),
+        (vec![1, 1, 1, 1], 1),
+        "grid {GRID_B}, untouched since the seq-1 flush, must keep every row and its stamp at 1"
+    );
+    assert_eq!(
+        fold.frame(OUTER_GRID).stamp,
+        0,
+        "the outer grid, untouched since the snapshot was created, must keep stamp 0"
+    );
+}
+
+/// A fold whose grid [`GRID_A`] has row 1 at version 2 and its other rows at 1.
+fn grid_with_one_row_ahead() -> Fold {
+    let mut fold = Fold::new();
+    fold.flush(vec![grid_resize(GRID_A, GRID_COLS, GRID_ROWS)]);
+    fold.flush(vec![grid_line(GRID_A, 1, 0, "y")]);
+    assert_eq!(
+        fold.frame(GRID_A).row_versions,
+        vec![1, 2, 1, 1],
+        "premise: a row drawn by the seq-2 flush reads 2 and the rest read 1"
+    );
+    fold
+}
+
+#[test]
+fn a_resize_sets_every_row() {
+    let mut fold = grid_with_one_row_ahead();
+
+    fold.flush(vec![grid_resize(GRID_A, GRID_COLS + 2, GRID_ROWS + 1)]);
+
+    let frame = fold.frame(GRID_A);
+    assert_eq!(
+        frame.rows,
+        GRID_ROWS as usize + 1,
+        "the resize must reach the published grid"
+    );
+    assert_eq!(
+        (frame.row_versions.clone(), frame.stamp),
+        (vec![3; GRID_ROWS as usize + 1], 3),
+        "a resize published at seq 3 must set every row, the added one included, and the stamp \
+         to 3"
+    );
+}
+
+#[test]
+fn a_clear_sets_every_row() {
+    let mut fold = grid_with_one_row_ahead();
+
+    fold.flush(vec![grid_clear(GRID_A)]);
+
+    let frame = fold.frame(GRID_A);
+    assert_eq!(
+        (frame.row_versions.clone(), frame.stamp),
+        (vec![3; GRID_ROWS as usize], 3),
+        "a clear published at seq 3 must set every row and the stamp to 3"
+    );
+}
+
+#[test]
+fn a_scroll_sets_the_rows_of_its_region() {
+    const SCROLL_GRID_ROWS: u64 = 6;
+    let mut fold = Fold::new();
+    fold.flush(vec![grid_resize(GRID_A, GRID_COLS, SCROLL_GRID_ROWS)]);
+
+    fold.flush(vec![grid_scroll(GRID_A, 1, 4, 0, GRID_COLS, 1)]);
+
+    let frame = fold.frame(GRID_A);
+    assert_eq!(
+        frame.row_versions,
+        vec![1, 2, 2, 2, 1, 1],
+        "a scroll of rows 1 to 3 published at seq 2 must set those rows to 2 and leave rows 0, 4 \
+         and 5 at 1"
+    );
+    assert_eq!(
+        frame.stamp, 2,
+        "grid {GRID_A}, scrolled by the seq-2 flush, must carry stamp 2"
+    );
+}
+
+#[test]
+fn new_default_colors_set_every_row_of_every_grid() {
+    let mut fold = Fold::new();
+    fold.flush(vec![
+        grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
+        grid_resize(GRID_B, GRID_COLS, GRID_ROWS),
+    ]);
+
+    fold.flush(vec![default_colors_set()]);
+
+    for (id, rows) in [
+        (OUTER_GRID, ROWS),
+        (GRID_A, GRID_ROWS as usize),
+        (GRID_B, GRID_ROWS as usize),
+    ] {
+        let frame = fold.frame(id);
+        assert_eq!(
+            (frame.row_versions.clone(), frame.stamp),
+            (vec![2; rows], 2),
+            "new default colors published at seq 2 must set every row of grid {id} and its stamp \
+             to 2"
+        );
+    }
+}
+
+#[test]
+fn a_flush_keeps_the_out_of_band_facets() {
+    let shared = SharedSnapshot::new(COLS, ROWS);
+    let mut fold = Fold::over(shared.clone());
+    let path = PathBuf::from("/w/facet.md");
+    let theme = ThemeColors {
+        cursor: ThemeGroup {
+            fg: Some(Rgb { r: 1, g: 2, b: 3 }),
+            bg: None,
+        },
+        ..ThemeColors::default()
+    };
+    {
+        let mut snap = shared.write();
+        snap.active_win = Some(WIN_A);
+        snap.current_file = Some(path.clone());
+        snap.buffers.insert(WIN_A, path.clone());
+        snap.theme = theme;
+        snap.markdown_ticks.insert(TICK_BUFNR, TICK);
+    }
+
+    fold.flush(vec![grid_line(OUTER_GRID, 0, 0, "z")]);
+
+    let snap = shared.read();
+    let drawn = snap
+        .grid(OUTER_GRID)
+        .and_then(|g| g.cell(0, 0))
+        .map(|c| c.text.clone());
+    assert_eq!(
+        (snap.seq, drawn.as_deref()),
+        (1, Some("z")),
+        "premise: the flush must publish, at seq 1 with \"z\" at the outer grid's origin"
+    );
+    assert_eq!(
+        snap.active_win,
+        Some(WIN_A),
+        "a flush must keep the published active_win"
+    );
+    assert_eq!(
+        snap.current_file.as_ref(),
+        Some(&path),
+        "a flush must keep the published current_file"
+    );
+    assert_eq!(
+        snap.buffers.get(&WIN_A),
+        Some(&path),
+        "a flush must keep the published buffers; they hold {:?}",
+        snap.buffers
+    );
+    assert_eq!(snap.theme, theme, "a flush must keep the published theme");
+    assert_eq!(
+        snap.markdown_ticks.get(&TICK_BUFNR),
+        Some(&TICK),
+        "a flush must keep the published markdown_ticks; they hold {:?}",
+        snap.markdown_ticks
+    );
+}
