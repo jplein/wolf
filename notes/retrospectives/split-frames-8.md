@@ -1,0 +1,33 @@
+# Retrospective: move 20 wolf-gnome sources into `pane_view/`, `sidebar/`, `preview/` and `overlays/`
+
+Last verified at commit `1f9908c737d67bccefe5093e4e045186a8f8846d`.
+
+The task moved 20 files of `crates/wolf-gnome/src/` into four subdirectories, with `#[path]` in `lib.rs` keeping every module path, and moved their entries whole into four new READMEs. `crates/wolf-gnome/src/README.md` went from 52,932 to 40,228 bytes. It carries out the first half of [regina-land-gnome-tabs-preview](regina-land-gnome-tabs-preview.md) recommendation 8.
+
+There was no rejection, discrepancy, resume or failed gate. Both gates passed on their first run on both workers. Review 1 approved with one note to fix, and the notes pass fixed it. In that pass the coder and the test writer had no note and no invocation, `check-implementation-notes` skipped its gate, and `check-documentation-notes` did not, so the documentation gate ran again and passed.
+
+The six invocations cost $13.35 and about 33 minutes of agent time (measured: their `result` records). `architect-1` cost $7.17 (96 turns, 20 minutes), `reviewer-1` $2.37, `technical-writer-1` $1.68, `coder-1` $1.05, `test-writer-1` $0.68 and `technical-writer-2` $0.39.
+
+## What went well
+
+- **`#[path]` let the move touch no `use` and no test logic.** Plan 1 kept every module path by declaring each moved module in `lib.rs` with `#[path = "<dir>/<file>.rs"]`, the idiom `pane_view.rs` already used. Review 1 §1 found the 12 files with no planned edit at 100% rename similarity, and the six test files changed only in comments and assertion strings.
+- **The recursive `src/**/*.rs` glob in the root `BUILD.bazel`'s `wolf_gnome_srcs` needed no edit.** Review 1 §5 confirms no `BUILD.bazel`, Cargo file or lockfile changed. [split-frames-7](split-frames-7.md) recorded the same for the wolf-macos globs; keep both recursive.
+- **doc-lint checks a moved mirror from both sides.** `coder-1`'s falsifier C2 pointed one `See` link at the old mirror path and got both a `doc-ref` and a `notes-unlinked` finding (measured: `coder-1`'s report). That is what let the coder retarget five `See` links and four mirrors without a second look.
+- **The rehearsal again made later steps mechanical.** The writer's byte counts matched plan 1's to the byte for all five READMEs, and the entries check printed no `MISSING`, `EXTRA` or `LINKCOUNT` line (measured: `technical-writer-1`'s report).
+
+## What did not go well
+
+- **The rehearsal is 54% of the cost, as in the last three tasks.** `architect-1` spent $7.17 of $13.35, against $3.41 for the three agents that made the change. Its tool calls 39 to 91, more than half of them, apply the change to a scratch copy and lint it. [split-frames-7](split-frames-7.md) recorded 58%, and this task again had no rework for it to prevent.
+- **The plan's greps missed an unanchored mention, as in [split-frames-6](split-frames-6.md).** Plan 1 found the README links in `crates/wolf-core/tests/nav_history_live.rs` by `#search_panelrs`, and missed an assertion message naming `crates/wolf-gnome/src/README.md` with no anchor. `test-writer-1` found it and fixed it at no extra cost (measured: its report and review 1 §1). [split-frames-6](split-frames-6.md) recommendation 1 asks `notes/doc-size-pass.md` for that second grep, and that note still gives only the `<file>#<anchor>` one.
+- **The plan's own arithmetic and expected output were off twice.** W4 said "16 links in 10 files" where its list sums to 15 in 9, and plan check 2 left out three mirror H1s it prints. `coder-1` and `technical-writer-1` each spent a moment confirming the gap was the plan's (measured: their reports). Nothing in the repository invited either slip.
+- **The task again overrode the ownership table to retarget retrospectives.** `coder-1` edited 15 sites in 11 other tasks' reports under `notes/retrospectives/`. The table in `.claude/skills/regina/README.md` still gives them to "the retrospective agent, its own task's alone". This is [split-frames-6](split-frames-6.md) recommendation 2, raised a third time (review 1, third note).
+- **A mirror kept a false crate-wide claim through its re-check.** `notes/crates/wolf-gnome/src/preview_coalescer.rs.md` said "this crate adds no `#[allow]`", which had been false since `ed4ddc7` allowed `clippy::assertions_on_constants` in `scrollbar.rs`. `technical-writer-1` re-checked it with `grep -rn -A3 '#\[allow(' . | head -20`, which cut the list to its first few matches, counted four, and bumped `Last verified` (measured: its transcript). Review 1 caught it, and `technical-writer-2` ($0.39) and the second documentation gate scoped it to the module.
+- **The count in `pane_view/README.md` stays.** The `preview.rs` entry still says "the only `WolfCore::render_preview` caller", against `CLAUDE.md`'s count rule. [review-1-5](review-1-5.md) recommendation 8 asked to fix it in the split, but the task said to move entries whole and plan 1 D8 kept it (review 1, first note).
+- **The other half of recommendation 8 was not given to any task.** [regina-land-gnome-tabs-preview](regina-land-gnome-tabs-preview.md) recommendation 8 also names `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`. The instructions left it out, and this task added 27 bytes to it, leaving it at 49,781, 219 under the warning (measured: `technical-writer-1`'s byte table).
+
+## Recommendations
+
+1. **Write the next request's split tasks for the near-limit files.** `notes/crates/wolf-gnome/tests/what-is-still-unproven.md` is at 49,781 bytes, `crates/wolf-macos/Sources/WolfKeyMap/README.md` at 49,773 and `crates/wolf-macos/Tests/WolfMacOSTests/README.md` at 49,956 (review 1, fourth note). This extends [split-frames-7](split-frames-7.md) recommendation 2; the first carries the half of [regina-land-gnome-tabs-preview](regina-land-gnome-tabs-preview.md) recommendation 8 this task did not.
+2. **Add the retrospective-retarget row to the ownership table.** This is [split-frames-6](split-frames-6.md) recommendation 2, needed by its third task in a row. It would spare the next move's instructions and plan the hand-written override.
+3. **Remove the count from the `preview.rs` entry of `crates/wolf-gnome/src/pane_view/README.md`.** Name `run_preview_render_pass` as the caller instead of saying "the only caller". This is [review-1-5](review-1-5.md) recommendation 8's second half; the next task that edits that README can carry it.
+4. **Put the plain-text grep in `notes/doc-size-pass.md`.** This is [split-frames-6](split-frames-6.md) recommendation 1, come up again. Here it cost nothing because the test writer looked past the plan, which the next move cannot count on.
