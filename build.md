@@ -186,8 +186,6 @@ CARGO_BAZEL_REPIN=1 bazel build //crates/wolf-core:wolf_core
 
 Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin moves it. Repin after a feature change too, not only after adding a crate: enabling a feature moves the Bazel lockfile even when no node joins the graph. A `rules_rust` bump needs the repin too, because the lock's checksum covers crate_universe's own version and its host cargo and rustc, which follow the `rules_rust` release.
 
-A pinned crate's source is at `$(bazel info output_base)/external/rules_rust++crate+crates__<crate>-<version>/` once a build or a fetch has fetched it, and a task's output base starts with no `external/` at all. `bazel fetch --repo=@@rules_rust++crate+crates__<crate>-<version>` fetches one crate without a build.
-
 ## Building the macOS app
 
 Two targets produce the same `Wolf.app`, code-signed ad-hoc for development, with a minimum OS of 26.0. They differ only in configuration.
@@ -301,6 +299,21 @@ nix develop --command tools/nvim-probe.sh --keys ':let g:x = 6 * 7<CR>ihello' --
 ```
 
 ## Reading a crate's source
+
+On macOS, Bazel fetches a crate's source into its output base: any crate `Cargo.Bazel.lock` pins, a Linux-only one such as `gdk4` too. A task's output base starts with no `external/`, so fetch the crate first. Neither command writes in the checkout, and `--lockfile_mode=error` keeps them from rewriting `MODULE.bazel.lock`:
+
+```sh
+nix develop --command bazel fetch --lockfile_mode=error --repo=@@rules_rust++crate+crates__<crate>-<version>
+nix develop --command sh -c 'ls "$(bazel info --lockfile_mode=error output_base)/external/rules_rust++crate+crates__<crate>-<version>"'
+```
+
+On Linux, Cargo keeps a fetched crate in its registry, since the dev shell sets no `CARGO_HOME` and the repository vendors nothing. On regina's Linux secondary a task's `$HOME` starts with no `.cargo`, so the registry holds a crate only once a `cargo` command of the task has fetched it:
+
+```sh
+ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/<crate>-<version>
+```
+
+The C headers a `-sys` crate binds come from the dev shell: `pkg-config --variable=includedir gtk4` prints GTK's include directory.
 
 ## Running the tests
 
