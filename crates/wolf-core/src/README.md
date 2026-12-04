@@ -37,13 +37,13 @@ The input pump, which consumes `send_input`'s channel and the blocking queries' 
 
 **Decisions**
 
-- Held fast input is released only on a `nvim_get_mode` probe that reads as waiting by `block_on_rpc`'s rule, one per answer: Neovim runs typeahead before queued requests, so a key behind a busy call would land first. Any other answer releases nothing and clears no stall ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)), and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt.
+- Held fast input is released one per `nvim_get_mode` answer that reads as waiting by `block_on_rpc`'s rule. Any other answer releases nothing and clears no stall, and the pump asks again after `PROBE_RETRY_DELAY` ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - A turn is never released, and a waiting answer answers every queued turn `Waiting`: its query would wait behind the call.
 - The first poll writes the call before any probe, unless nvim-rs's writer lock is held. nvim-rs signals no write, so then a released key can land first. The answer waits out any release in flight, so no later key overtakes it.
 - A paste is never released, nor stops a release, so a key lands ahead of an earlier paste ([spec](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)), even in a wait that ends by itself, such as a pending mapping's.
 - The call is pinned, never dropped ([why](#apirs)); probes and releases are spawned tasks, which dropping only detaches.
-- A prompt showing at the budget's end clears the stall rather than marking it ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - A `SaveBufferAs` stamped before the last restart is applied as an `EchoError` of `SAVE_AS_AFTER_RESTART`, since a restart renumbers buffers.
+- Input waits on a snapshot reader only to clear a toast that is not a prompt ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 
 #### `nvim.rs`
 
@@ -96,6 +96,7 @@ The toolkit-agnostic render-state model: `Snapshot` holds only flushed redraw st
 - `Grid::resize` preserves the overlap rather than clearing, because Neovim re-sends no `grid_line` for rows it considers unchanged.
 - `WinInfo.hidden` is always `false`, kept only for FFI and Swift stability: a `win_hide` removes the window from `windows` outright.
 - `ToastChunk` carries its `attr_id` across the FFI while `CmdlineChunk` is flattened to plain text, because message color is load-bearing.
+- `write_async` sleeps between tries rather than parking, which would turn new readers away, and a dismissal locks only while a toast is left to dismiss, so input passes a paint.
 
 #### `liveness.rs`
 

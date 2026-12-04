@@ -41,7 +41,7 @@ Its own helpers:
 
 **Gotchas**
 
-- The open helper fences off no later frame, and a late treesitter redraw can satisfy any later single `wait_for_flush`. So a state a test's own input produces, or one that arrives out of band (`wolf_buffers`, `wolf_current_file`, `wolf_markdown_cursor`, `wolf_theme`, `wolf_cwd`) or across several flushes, is read with `poll_until`, never once after one `wait_for_flush`. `observe` returns owned values, because a snapshot guard held across a blocking core call, the drain or the sleep stalls the redraw handler and the input pump.
+- The open helper fences off no later frame, and a late treesitter redraw can satisfy any later single `wait_for_flush`. So a state a test's own input produces, or one that arrives out of band (`wolf_buffers`, `wolf_current_file`, `wolf_markdown_cursor`, `wolf_theme`, `wolf_cwd`) or across several flushes, is read with `poll_until`, never once after one `wait_for_flush`. `observe` returns owned values, because a snapshot guard held across a blocking core call, the drain or the sleep stalls the redraw handler's publish and, while a toast shows, the input pump.
 - A fixture that needs a swap file must sit under `short_tempdir()`.
 
 ## Conventions
@@ -252,6 +252,12 @@ Real Neovim.
 Headless; `tempfile` dirs passed to `load_or_create`.
 
 **Covers** — the `gtk-titlebar-style` key by table.
+
+#### `held_read_guard.rs`
+
+Real Neovim, but for the writer case, which drives `SharedSnapshot::write_async` on a runtime of its own.
+
+**Covers** — a snapshot read guard the test holds: a key reaching Neovim past it while no toast shows, a showing toast dismissed once it drops, and a writer it blocks sleeping rather than spinning.
 
 #### `input_keys.rs`
 

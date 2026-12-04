@@ -22,7 +22,7 @@ Core wakes only on `flush`, but other things paint: a terminal publish every 8 m
 
 ### R2. The snapshot's writer spins, and every keystroke takes the write lock
 
-Open.
+Done: split-frames task 14.
 
 **Medium. Verified.**
 
