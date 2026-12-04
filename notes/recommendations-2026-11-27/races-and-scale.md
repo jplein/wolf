@@ -101,7 +101,7 @@ The project's own note measures 22 ms for one grid of a 46 ms draw. A reviewer e
 
 ### P3. Wakes are too many, and each one does everything
 
-Partly done: macOS coalesces wakes, the first bullet, by split-frames task 16. The other bullets are open.
+Partly done: macOS coalesces wakes, the first bullet, by split-frames task 16, and GNOME repaints only the panes a wake changed, the last bullet, by split-frames task 17. The other bullets are open.
 
 **Medium to high. Verified for the mechanisms; the per-keystroke counts are a reviewer's.**
 

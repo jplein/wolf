@@ -54,7 +54,7 @@ Each tab's `WolfCore` runs its Neovim on its own tokio runtime and fires its own
 
 The single slot is deliberate. It coalesces a burst of flushes into one queued redraw, and a dropped send on a full channel is correct because a redraw is already pending. Sends ignore errors, so a late wake arriving after the channel closes is harmless.
 
-A terminal session's publish fires the same wake. It bumps no `Snapshot.seq`, so it redraws every pane of its tab like any other wake, which is why a terminal pane paints through a backing surface ([Terminal panes](wolf-gnome/terminal-panes.md)).
+A terminal session's publish fires the same wake. It bumps no `Snapshot.seq` and no grid stamp, so it redraws the terminal's own pane and no editor pane whose frame did not move ([What a render wake redraws](#what-a-render-wake-redraws)), and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)).
 
 Coalescing is safe even for a signal that fires exactly once, such as a death. `async-channel` reports the channel full only while an item is queued, and the receiver frees the slot before its future resolves, so a dropped send always implies a later full handler run — and liveness is a level-triggered atomic read rather than a message, so that later run observes the death.
 
@@ -85,6 +85,21 @@ A `StyleManager` `dark` notification is neither a timer nor a poll either. It is
 The picker and the file tree each run a long-lived `FileSearch` on the same pattern, and the sidebar's search panel runs a transient `SearchSession` that is replaced on every run. Their drain tasks hold only a `Weak` reference, so dropping a handle ends the task instead of leaking a cycle, and closing any of them drops its search to cancel the work.
 
 Dropping a `SearchSession` kills its `rg` child, which is the whole of what makes a new run, an empty-query Enter, closing the tab whose core runs it or closing the window safe mid-search. It is also why the live session is taken and dropped in a statement of its own before the next one starts, rather than being overwritten in place. Escape stops a running search through `SearchSession::cancel` instead, which kills `rg` and keeps the session, so the matches it found stay drawn and the status line says it was stopped.
+
+## What a render wake redraws
+
+A render wake queues a pane's draw only when the pane's paint sample differs from the one its last draw recorded ([`pane_view/paint.rs`](../crates/wolf-gnome/src/pane_view/README.md#paintrs), by the pure [`pane_damage.rs`](../crates/wolf-gnome/src/README.md#pane_damagers)). The command-line strip, the toast and the popup are queued on every wake. A rebuilt pane area, a zoom and a change of the tab's focus queue every pane, because no wake samples them.
+
+The sample is everything the draw reads: the default colours, the strip's text and weight, the column cap, and below the strip a preview flag, a terminal frame's version and focus, or a grid frame's id and stamp, its viewport and the cursor. A facet the draw reads and the sample lacks leaves the pane stale until something else redraws it, so a new input to the draw belongs in the sample.
+
+- A cursor move stamps no grid, so the cursor is in the sample of a pane showing the cursor's grid alone, and a move between panes redraws those two.
+- The draw records the sample, not the wake, since a frame can paint a flush newer than the wake that queued it, which would then redraw once more.
+- A size needs no sample: GTK redraws a resized area with nothing queued, measured with two drawing areas in a `gtk::Paned`.
+- Of the highlight table only the default colours are sampled, because Neovim re-sends every row of a window grid on any highlight change, a colorscheme or one `:hi`, which moves every row's version (measured on v0.12.6).
+
+Within a pane that redraws, the grid paints through a [`GridCanvas`](../crates/wolf-gnome/src/README.md#grid_canvasrs), a backing surface that repaints only the rows whose version moved and is blitted whole. GTK skips the draw func of an area nobody queued, and nothing finer: under `cage`, where it renders with `GskCairoRenderer`, a draw func records its whole area, which the renderer replays every frame.
+
+A render node per row would need a custom widget with a `snapshot` vfunc in place of the `gtk::DrawingArea` that the pointer gesture, the resize handler and the focus regime are built on, and its nodes would still replay as recorded glyphs. So the canvas turns a pane's replay into one blit; [the measured reading](wolf-gnome/frame-time-instrumentation.md#the-measured-reading) has what each skip saves, and a desktop session's hardware renderer is unmeasured.
 
 ## The preview render's budget
 

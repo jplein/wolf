@@ -827,9 +827,10 @@ exit 0
 /// often it was queued, so `draw.cmdline` counts the frames that followed a wake. A command
 /// line the user is typing moves no window grid's stamp, the pane's strip text or its
 /// viewport, and the cursor stays on the pane's grid; the mode changes at `:` and at
-/// `Escape`, which changes the cursor's shape. So a pane that redraws only on a changed paint
-/// draws at startup and about twice per burst, and one queued on every wake draws on about as
-/// many frames as the strip.
+/// `Escape`, which can change the cursor's shape and colours, though Neovim's default
+/// `guicursor` gives normal and command-line mode the same block and no highlight group. So a
+/// pane that redraws only on a changed paint draws at startup and at most twice per burst, and
+/// one queued on every wake draws on about as many frames as the strip.
 ///
 /// Reading a failure of assertion 4: `draw.pane` about equal to `draw.cmdline` is the pane
 /// redrawing on every wake; a `draw.pane` well over a few per burst but under the strip's is a
@@ -894,7 +895,7 @@ fn typing_a_command_line_draws_no_pane_under_cage() {
         2 * pane < strip,
         "{SMOKE}: the pane drew {pane} time(s) and the command-line strip {strip} over {} \
          report(s); want twice the pane's count, {}, under the strip's. Typing a command line \
-         changes the pane's paint only at `:` and `Escape`. File contents were:\n{text}",
+         can change the pane's paint only at `:` and `Escape`. File contents were:\n{text}",
         blocks.len(),
         2 * pane
     );

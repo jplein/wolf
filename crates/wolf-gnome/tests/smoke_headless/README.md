@@ -77,7 +77,7 @@ The guards behind the fixture-naming rule in [Smoke conventions](#smoke-conventi
 
 #### `frame_stats.rs`
 
-The frame-time instrument's smoke: typing bursts with `WOLF_FRAME_STATS` armed, read from the report file the application appends to.
+The frame-time instrument's smokes, each typing bursts with `WOLF_FRAME_STATS` armed and reading the report file the application appends to. The first covers the live typing path. The second types command-line bursts, which change the pane's paint sample at most at `:` and `Escape` but redraw the command-line strip on every keystroke, and then the one pane must have drawn on fewer than half the frames the strip drew, so a pane queued on every wake fails it.
 
 #### `geometry_log.rs`
 

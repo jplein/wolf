@@ -26,7 +26,24 @@ Measured on an `AMD Ryzen AI MAX+ 395` under NixOS: release profile, headless `c
 
 Over the identical recipe with the two binaries alternated in one session, `draw.grid`'s count × mean fell from 496.8 to 412.6 ms/s in A (−17.0 %) and from 176.6 to 147.2 in B (−16.7 %), and `draw.pane`'s p95 median by 19.7 % and 15.4 %.
 
-**`draw.pane` sits over that 8 ms threshold even so**, at a 9.50 ms p95 median in A, and the remainder is glyph rasterization at about 1.8 µs a glyph. Getting under the threshold needs damage tracking or a shaped-glyph cache, each a unit of its own.
+**`draw.pane` sat over that 8 ms threshold even so**, at a 9.50 ms p95 median in A, the remainder glyph rasterization at about 1.8 µs a glyph. The damage-tracking session below reads its own baseline under the threshold, at 2.0–2.1 ms in its scenario A. Its recipe differs from this one in the fixture, the keystroke count and the launcher, and which difference accounts for the gap was not measured, so the two baselines are not one series.
+
+**Damage tracking is [What a render wake redraws](../wolf-gnome-decisions.md#what-a-render-wake-redraws).** It was measured on the Linux worker in one session, the before and after binaries alternated, two runs each, with the checkout's `init.lua`. The profile, the output size, the font and the report interval are the ones above; a run types about 480 keystrokes, ten bursts of `o`, a sentence and `Escape` at the end of a generated 2,000-line prose buffer, under the smokes' `cage` launcher.
+
+Scenario A is that one pane, and scenario B first splits off a 200-line buffer with `:vsplit` and types into it, leaving the first pane untouched; neither has a preview. Each cell is the range over a binary's two runs: a bucket's count, or its count × mean, summed over the run's reports.
+
+| Scenario | Binary | `draw.pane` count / ms | `draw.grid` ms | `draw.status` ms | `draw.cmdline` count | `draw.pane` p95 median |
+| -------- | ------ | ---------------------- | -------------- | ---------------- | -------------------- | ---------------------- |
+| A        | before | 736–763 / 1191–1229    | 1097–1133      | 87–88            | 736–763              | 2.0–2.1 ms             |
+| A        | after  | 467 / 228–262          | 160–182        | 64–75            | 685–789              | 1.2–1.3 ms             |
+| B        | before | 1985–2011 / 1888–1927  | 1627–1657      | 230–246          | 1011–1024            | 1.50–1.52 ms           |
+| B        | after  | 570–574 / 562–573      | 398–407        | 144–148          | 1034–1039            | 1.45–1.56 ms           |
+
+The spread between a binary's two runs reaches 14 % of a total and 15 % of a count, and every change but B's p95 is several times that. In A the pane draws on 60 to 70 % of the strip's frames rather than on every one, and `draw.grid` falls by about 85 %. In B the before binary draws both panes on every strip frame, and the after binary about 0.55 panes a strip frame, so the untouched pane is skipped; `draw.pane` falls by about 70 % and `draw.grid` by about 75 %.
+
+**B's p95 does not move**, at about 1.5 ms either way. A guess nobody measured: an `o` at the end of the buffer scrolls the window, which re-sends every row, so those frames repaint the whole canvas and make the tail. `draw.read` reads 5.6–5.7 ms over about 570 reads in B, about 0.01 ms each, the `Arc` clones and copies taken under the guard. `draw.cmdline`'s mean rises from about 0.0006 to 0.016 ms a draw in B, for no reason anyone found.
+
+**The `draw.*` buckets time recording, not rasterization.** Under `cage` GTK renders with `GskCairoRenderer`: a draw func records into a cairo recording surface, which the renderer replays outside every bucket. In a probe, a frame's paint phase less the draw func stayed between about 1.2 and 1.4 ms whether a 90 by 34 text area was skipped, drawn as text or blitted. So `draw.grid` times Pango layout and recording, and with the canvas the rasterizing of the rows it repaints, and no figure here prices the replay.
 
 **`prev.render` was indicted too, and the repair is [The preview render's budget](../wolf-gnome-decisions.md#the-preview-renders-budget).** The suspicion "Crash and stall recovery" records — that it is the one blocking RPC a burst of typing reaches — was confirmed at 988 blocking render calls, a 6.93 ms mean against 1238 keystrokes, 15.6 % of wall clock, `wake`'s p95 at 9.1 ms and its worst interval at 34 ms.
 
@@ -38,4 +55,4 @@ The coalesced reading was taken against a baseline of its own, with both binarie
 
 **Total main-thread busy falls by about 3.5 points rather than by the render's whole share.** `draw.pane`'s count rises 78 % over the same wall clock at an unchanged per-frame mean — frames GTK wanted to deliver and could not while the thread sat in a blocking RPC — and the summed families go from 29.7 % to 26.1 %. The blocking RPC is gone and the wake path is 98 % cheaper; the freed CPU is largely spent painting a smoother editor rather than going idle.
 
-**Nothing else is indicted.** `wake` in scenario A reads a 0.11 ms p95, and `wake.tree`, `wake.shell`, `wake.state`, `pane.state`, `draw.status`, `draw.cmdline` and `prev.load` all sit below the threshold at which a repair could pay for itself. `draw.read` reads 0.00 ms, which is the measurement behind the claim that `read_snapshot` copies nothing and contends with no tokio writer.
+**Nothing else is indicted.** `wake` in scenario A reads a 0.11 ms p95, and `wake.tree`, `wake.shell`, `wake.state`, `pane.state`, `draw.status`, `draw.cmdline` and `prev.load` all sit below the threshold at which a repair could pay for itself. `draw.read` reads 0.00 ms there, which is the measurement behind the claim that the snapshot read contends with no tokio writer.

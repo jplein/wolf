@@ -20,6 +20,15 @@ Purpose: the tree as a right-leaning chain of `gtk::Paned` over the pane hosts (
 
 Purpose: binds the tab's first pane to Neovim's active window, once a flush reports that window's visible grid, and to no other window (`ensure_initial_pane`).
 
+#### `paint.rs`
+
+Purpose: a pane's paint. `read_pane` reads what a pane's draw paints under one snapshot read, the grid frame and the highlight table by `Arc` and the rest by copy, and drops the guard before it returns, so no paint holds it. `draw_pane` paints the fill, the strip, then the grid through the pane's [`GridCanvas`](../README.md#grid_canvasrs) or a terminal's frame through its [`TerminalCanvas`](../terminal/README.md#canvasrs), then the cursor and the thumb.
+
+**Decisions**
+
+- The render wake's `queue_damaged` queues only the panes whose `PaneSample` differs from the one their last draw recorded, by [`pane_damage.rs`](../README.md#pane_damagers); `queue_redraw` queues every pane, for the changes no wake samples. Both queue the strips. The rule, and what the sample must hold: [What a render wake redraws](../../../../notes/wolf-gnome-decisions.md#what-a-render-wake-redraws).
+- Everything `draw_pane` paints that a wake can change comes through `read_pane`, and so through the sample: a value read anywhere else is one the redraw decision never sees.
+
 #### `pointer.rs`
 
 Purpose: a pane area's mouse and wheel input. Press, drag and release go to Neovim at the cell under the grid-local point, or to a terminal pane's session at its cell pixels; a primary press focuses first, and a scroll never moves focus.

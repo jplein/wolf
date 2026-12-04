@@ -167,6 +167,21 @@ Purpose: the pure rulebook for underline, undercurl and strikethrough, and the c
 
 - Pango carries one underline per run, so with both bits set undercurl wins; [`paint_golden.rs`](../tests/README.md#paint_goldenrs) pins the wave.
 
+#### `grid_canvas.rs`
+
+Purpose: `GridCanvas`, one editor pane's backing surface: its grid frame's painted rows, repainted only where the row versions moved, and blitted on every draw. Display-free Cairo and Pango, like [`render.rs`](#renderrs); the editor counterpart of [`terminal/canvas.rs`](terminal/README.md#canvasrs).
+
+**Public API**
+
+- `update(target, grid, frame, highlights, metrics, scale) -> Vec<usize>` — repaints the rows the surface lacks, by [`pane_damage.rs`](#pane_damagers), and returns them ascending: every row after a change of grid id, size, default background, cell size or scale, none for a frame already painted. The glyphs take `target`'s font options.
+- `paint(cr, x, y)` — blits the surface with its top-left at `x`, `y` rounded to whole pixels; nothing before the first `update`.
+
+**Decisions**
+
+- The grid id is in the paint key, since two grids can carry equal row versions. The cursor is never in the surface, so a cursor move repaints no row.
+- Each row repaints clipped to its own strip over the default background, so it equals a fresh paint of that row whatever the surface held, and a glyph's ink outside its row is cut.
+- Why a backing surface and not a render node per row: [What a render wake redraws](../../../notes/wolf-gnome-decisions.md#what-a-render-wake-redraws).
+
 #### `im_ui.rs`
 
 Purpose: the pure rulebook for composed and input-method text: where a window-level key event goes (`key_route`), and what a `commit` string becomes (`commit_keys`, `commit_decision`). [`window.rs`](#windowrs) owns the context, and routes a terminal pane's `Send` through [`commit_route`](terminal/README.md#inputrs).
@@ -248,20 +263,28 @@ Purpose: the pure rule for the pane Preview or Edit in Another Pane binds into (
 - A port of [`OtherPaneSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#otherpaneseamswift) with no divergence; [`tests/other_pane_seam.rs`](../tests/README.md#other_pane_seamrs) mirrors its tests.
 - The caller passes the raw pane-area size, as for [`drawer.rs`](#drawerrs)'s `focus_target`, so the preferred neighbour is the pane `<C-w>h/l` reaches.
 
+#### `pane_damage.rs`
+
+Purpose: the pure redraw rules [`pane_view/paint.rs`](pane_view/README.md#paintrs) and [`grid_canvas.rs`](#grid_canvasrs) apply: which panes a render wake redraws (`panes_to_redraw`, each whose sample differs from its last draw's or that has none), whether a pane's sample carries the cursor (`cursor_mark`, only on the cursor's grid), and which rows of a canvas repaint (`rows_to_rebuild`).
+
+**Decisions**
+
+- `rows_to_rebuild` compares each row's version with the painted one for inequality, not order, unlike [`terminal/damage.rs`](terminal/README.md#damagers)'s newer-than rule, so it holds whatever order versions come in.
+
 #### `pane_layout.rs`
 
 Purpose: the pure codec between the live pane tree and the saved `wolf_core::app_state::Node`: `resolve_leaves`, all-or-nothing, `encode_with_views`, `saved_views`, `pane_ref`, `leaf_index`, `decode`, and the `MAX_RESTORE_LEAVES` and `MAX_RESTORE_DEPTH` caps, which are restore policy rather than a tree limit.
 
 #### `pane_view.rs`
 
-Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane state, the wake's order, layout intents, the saved layout's gather and restore, grid sizing, paint and focus. `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
+Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane state, the wake's order, layout intents, the saved layout's gather and restore, grid sizing and focus; it paints through its child [`pane_view/paint.rs`](pane_view/README.md#paintrs). `other_pane_target` answers `Some(0)` to split and `None` for a no-op, and `toggle_zoom` and `toggle_terminal` carry out [`pane_zoom.rs`](#pane_zoomrs)'s rules.
 
 **Decisions**
 
 - The `pane_view/*.rs` files are its child modules, so they read `PaneInner`'s private fields, which a module declared in `lib.rs` could do only if every field were `pub(crate)`.
 - `request_layout_rebuild` applies the [extras](../../../notes/wolf-gnome/application-state.md#restoring-the-extras) once a wake brings a grid; views are captured only at [§4's moments](../../../notes/wolf-gnome/application-state.md#capture-moments).
 - An area's pointer input is one all-button `gtk::GestureDrag` ([why](../../../notes/crates/wolf-gnome/src/pane_view.rs.md#one-drag-gesture)).
-- Each pane's status and `b:wolf_full_width` cache per wake: a use-time read re-enters `draw_pane`'s guard, and paint, pointer and resize must agree.
+- Each pane's status and `b:wolf_full_width` cache per wake: a use-time read would re-enter the snapshot guard `read_pane` holds, and the paint, the pointer, the resize and the wake's redraw sample must agree.
 - One funnel sends each wake's grid resizes against the last requested size, not the lagging snapshot, so a lifted cap re-divides a still allocation.
 - The drawer's paned exists only while bound, re-taking its share each wake; a zoom shows its host alone ([why](../../../notes/wolf-gnome/window-structure.md)). `reset_after_restart` clears the drawer `detect_closes` misses.
 
@@ -311,7 +334,7 @@ Purpose: the surface that says why a user action did not happen ([§7](../../../
 
 #### `render.rs`
 
-Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo context. `paint` takes one grid, not a `Snapshot`, since under `ext_multigrid` each surface paints its own; `draw_cells` draws the toast's and popup's text. `CellMetrics::for_font` measures the cell from `family` alone, and its `font` names `family_list(family)`: the configured family, then `SYMBOLS_FAMILY` unless a member names it.
+Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo context. `paint` takes one grid, not a `Snapshot`, since under `ext_multigrid` each surface paints its own, and a pane's [`grid_canvas.rs`](#grid_canvasrs) paints a row at a time through `paint_row`; `draw_cells` draws the toast's and popup's text. `CellMetrics::for_font` measures the cell from `family` alone, and its `font` names `family_list(family)`: the configured family, then `SYMBOLS_FAMILY` unless a member names it.
 
 **Decisions**
 
@@ -321,7 +344,7 @@ Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo 
 **Gotchas**
 
 - `GlyphPainter::new(cr)` and `draw(cr, …)` take the context twice, unbound; pass the same one.
-- The fallback colours, `GlyphPainter`, `draw_glyph`, `set_source` and `draw_text_line` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`pane_view.rs`](#pane_viewrs), [`pane_view/cmdline.rs`](pane_view/README.md#cmdliners) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path; a copy drifts from the grid paint.
+- The fallback colours, `GlyphPainter`, `paint_row`, `draw_glyph`, `set_source`, `draw_text_line` and `device_pixels` are `pub(crate)` for [`cursor.rs`](#cursorrs), [`grid_canvas.rs`](#grid_canvasrs), [`pane_view/paint.rs`](pane_view/README.md#paintrs), [`pane_view/cmdline.rs`](pane_view/README.md#cmdliners) and [`terminal/canvas.rs`](terminal/README.md#canvasrs), so every text takes the one Pango path and both canvases size their surfaces alike; a copy drifts from the grid paint.
 
 #### `save_ui.rs`
 

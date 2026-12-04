@@ -4,7 +4,7 @@ Last verified at commit `63cb77c2575e673a9cc14565b296da20f028f908`.
 
 [Terminal panes](../../specs/terminal-panes.md) owns the contract, and [`src/terminal/`](../../crates/wolf-gnome/src/terminal/README.md) the seams and the painter. These are the choices the GTK glue makes behind them, mostly in `pane_view.rs` and `window.rs`.
 
-**Each terminal pane paints through a backing surface of its own.** A `gtk::DrawingArea` always redraws its whole area, and every wake of a tab redraws every pane of that tab, a terminal publish included. So a terminal pane keeps a `TerminalCanvas` of its painted cells, repaints only the rows the frame damaged, and blits it on every draw: the GTK form of the macOS `TerminalPaneView` subview. Editor panes redraw on every wake, so a busy terminal costs each editor pane of its tab a repaint per publish.
+**Each terminal pane paints through a backing surface of its own.** A `gtk::DrawingArea` redraws its whole area on every draw, and each publish of its session redraws the pane. So a terminal pane keeps a `TerminalCanvas` of its painted cells, repaints only the rows the frame damaged, and blits the surface on every draw, as an editor pane does its `GridCanvas`: the GTK form of the macOS `TerminalPaneView` subview. A wake redraws only the panes whose paint sample changed ([What a render wake redraws](../wolf-gnome-decisions.md#what-a-render-wake-redraws)), so a busy terminal redraws no editor pane.
 
 The cursor is drawn over the blit and never into the surface, so a cursor move damages no row. It draws steady, as blinking text does, because a blink needs the periodic timer [Threading and the wake](../wolf-gnome-decisions.md#threading-and-the-wake) forbids.
 

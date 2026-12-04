@@ -10,7 +10,9 @@ The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF
 
 Rules that are decidable from their arguments are pinned in each seam's own `#[cfg(test)] mod tests`, which is the point of the seam split in [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md).
 
-Some seams' tables are files here instead: [`drawer_share.rs`](#drawer_sharers), [`gdk_key.rs`](#gdk_keyrs), [`terminal_seams.rs`](#terminal_seamsrs), [`other_pane_seam.rs`](#other_pane_seamrs), [`open_request.rs`](#open_requestrs), [`pane_zoom.rs`](#pane_zoomrs), [`pane_views.rs`](#pane_viewsrs), [`preview_link_policy.rs`](#preview_link_policyrs), [`preview_navigation.rs`](#preview_navigationrs), [`preview_root_style.rs`](#preview_root_stylers), [`sidebar_toggles.rs`](#sidebar_togglesrs), [`titlebar_background.rs`](#titlebar_backgroundrs), [`restore_caps.rs`](#restore_capsrs), [`app_state_seam.rs`](#app_state_seamrs), [`stacking.rs`](#stackingrs), [`tab_bar_slot.rs`](#tab_bar_slotrs), [`tab_focus.rs`](#tab_focusrs), [`tab_move.rs`](#tab_movers) and [`tab_titles.rs`](#tab_titlesrs).
+Some seams' tables are files here instead: [`drawer_share.rs`](#drawer_sharers), [`gdk_key.rs`](#gdk_keyrs), [`terminal_seams.rs`](#terminal_seamsrs), [`other_pane_seam.rs`](#other_pane_seamrs), [`open_request.rs`](#open_requestrs), [`pane_damage.rs`](#pane_damagers), [`pane_zoom.rs`](#pane_zoomrs), [`pane_views.rs`](#pane_viewsrs), [`preview_link_policy.rs`](#preview_link_policyrs), [`preview_navigation.rs`](#preview_navigationrs), [`preview_root_style.rs`](#preview_root_stylers).
+
+So are the tables of the window, tab and saved-state seams: [`sidebar_toggles.rs`](#sidebar_togglesrs), [`titlebar_background.rs`](#titlebar_backgroundrs), [`restore_caps.rs`](#restore_capsrs), [`app_state_seam.rs`](#app_state_seamrs), [`stacking.rs`](#stackingrs), [`tab_bar_slot.rs`](#tab_bar_slotrs), [`tab_focus.rs`](#tab_focusrs), [`tab_move.rs`](#tab_movers) and [`tab_titles.rs`](#tab_titlesrs).
 
 The other files below cover what a seam cannot reach: a real Neovim, a real window, the built binary together with the manifest that shaped it, and the store output `nix build .#wolf-gnome` installs — a different artifact from the checkout build, making different claims.
 
@@ -97,6 +99,16 @@ A measured gap, something the code does that no test observes, is recorded in [W
 **Gotchas**
 
 - Assert only on letter casing and named keys. Shifted-punctuation unicode (that Shift+`,` yields `<`) is keyboard-layout dependent and would be flaky.
+
+#### `grid_canvas.rs`
+
+**Covers**
+
+- `grid_canvas::GridCanvas` over hand-built `GridFrame`s, blitted onto an offscreen ARGB32 surface: `update` returning every row, then none for the same frame, then the moved row alone; an incremental repaint blitting exactly what a fresh canvas of the new frame blits; the blit matching `paint` of the same grid within `BLIT_TOLERANCE`; and every row repainting under a new default background or for another grid with equal versions.
+
+**Gotchas**
+
+- No display and no Neovim; the font comes from the dev shell's `FONTCONFIG_FILE`. Each case asserts its premise: the two frames' moved row paints differently, and the highlighted cell's background is further from the editor's than the tolerance.
 
 #### `im_commit_nvim.rs`
 
@@ -187,6 +199,16 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 - Not a whole-image hash, which is too brittle across freetype/fontconfig versions. Pixel reads assume little-endian ARGB32, in-memory byte order `B, G, R, A`.
 - The PNG golden is a dev aid nothing asserts against; regenerate it with `cargo test -p wolf-gnome --test paint_golden -- --ignored regenerate_png_golden`, which needs the `png` feature on the `cairo` dependency.
+
+#### `pane_damage.rs`
+
+**Covers**
+
+- `pane_damage`'s rules over plain stamps as samples: `panes_to_redraw` redrawing no pane for unchanged samples, the pane whose stamp moved alone, and a pane with no painted sample; `cursor_mark` marking only a pane showing the cursor's grid, so a cursor move within one grid redraws that pane alone; and `rows_to_rebuild` answering every row on a bare surface, none for matching versions, a moved or lower version's row, and the rows the surface lacks.
+
+**Gotchas**
+
+- Pure: no display, no Neovim and no compositor. Whether an unqueued pane draws is [`smoke_headless/frame_stats.rs`](smoke_headless/README.md#frame_statsrs)'s question.
 
 #### `pane_views.rs`
 
