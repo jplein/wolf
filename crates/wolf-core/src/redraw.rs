@@ -589,9 +589,11 @@ impl RedrawFold {
         let mode_infos = self.working.mode_infos.clone();
         let cmdline = self.working.cmdline.clone();
         let pum = self.working.pum.clone();
-        let toast = self.working.toast.clone();
 
         let mut snap = self.shared.write_async().await;
+        // Under the guard, so no dismissal lands between this and the swap. One recorded during
+        // the batch came from input that followed its events, so it applies after them.
+        self.shared.apply_toast_dismissal(&mut self.working);
         snap.grids = grids;
         snap.windows = windows;
         snap.highlights = highlights;
@@ -599,10 +601,7 @@ impl RedrawFold {
         snap.mode_infos = mode_infos;
         snap.cmdline = cmdline;
         snap.pum = pum;
-        // A dismissal made since this batch's catch-up already changed the published toast.
-        if !self.shared.toast_dismissal_pending() {
-            snap.toast = toast;
-        }
+        snap.toast = self.working.toast.clone();
         snap.seq = self.working.seq;
     }
 }
@@ -1908,6 +1907,9 @@ mod tests {
     //! deterministically by feeding synthetic `msg_show`-shaped params straight
     //! through the fold. The real-nvim `tests/messages.rs` covers the observable
     //! push + clear-on-input paths.
+    //!
+    //! The [`RedrawFold`] tests order a toast dismissal against a batch's publish, which no
+    //! real Neovim can order deterministically.
 
     use super::*;
 
@@ -2221,6 +2223,119 @@ mod tests {
         assert!(
             snap.toast.messages.is_empty(),
             "the dropped confirm leaves no toast messages"
+        );
+    }
+
+    /// The options line a `confirm()` prompt shows on the command line.
+    const CONFIRM_OPTIONS: &str = "[O]K, (L)oad File: ";
+    /// The width of the [`fold_fixture`]'s snapshot.
+    const FIXTURE_COLS: usize = 80;
+    /// The height of the [`fold_fixture`]'s snapshot.
+    const FIXTURE_ROWS: usize = 24;
+
+    /// A current-thread runtime, a published snapshot and a fold publishing into it.
+    fn fold_fixture() -> (tokio::runtime::Runtime, SharedSnapshot, RedrawFold) {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        let shared = SharedSnapshot::new(FIXTURE_COLS, FIXTURE_ROWS);
+        let fold = RedrawFold::new(shared.clone());
+        (rt, shared, fold)
+    }
+
+    /// A clear recorded after a batch's catch-up and before its publish follows the batch's
+    /// events, so it spares the `confirm` prompt they bring, as a clear after the batch does.
+    #[test]
+    fn a_clear_during_a_batch_spares_a_confirm_prompt_the_batch_brings() {
+        let (rt, shared, mut fold) = fold_fixture();
+        fold.shared.catch_up(&mut fold.working);
+        msg_show(
+            &mut fold.working,
+            msg_show_params("confirm", "W12: changed", false, false, 0),
+        );
+        cmdline_show(&mut fold.working, &cmdline_show_params(CONFIRM_OPTIONS));
+        rt.block_on(shared.clear_dismissable_toast());
+        rt.block_on(fold.publish());
+
+        let snap = shared.read();
+        assert!(
+            snap.toast.is_prompt(),
+            "a clear during the batch must spare the batch's confirm prompt; the published \
+             toast is {:?}",
+            snap.toast
+        );
+        assert!(snap.toast.visible, "the confirm prompt must stay visible");
+        assert_eq!(
+            message_text(&snap.toast.messages[0]),
+            "W12: changed",
+            "the published prompt carries the batch's text"
+        );
+        assert_eq!(
+            snap.cmdline.prompt, CONFIRM_OPTIONS,
+            "the batch's options line publishes with its prompt"
+        );
+    }
+
+    /// A clear recorded after a batch's catch-up and before its publish clears a non-prompt
+    /// message the batch brings, so no later flush shows what the clear dismissed.
+    #[test]
+    fn a_clear_during_a_batch_clears_a_message_the_batch_brings() {
+        let (rt, shared, mut fold) = fold_fixture();
+        fold.shared.catch_up(&mut fold.working);
+        msg_show(
+            &mut fold.working,
+            msg_show_params("echomsg", "stale", false, false, 0),
+        );
+        rt.block_on(shared.clear_dismissable_toast());
+        rt.block_on(fold.publish());
+
+        let snap = shared.read();
+        assert!(
+            !snap.toast.visible,
+            "a clear during the batch must hide the batch's message; the published toast is {:?}",
+            snap.toast
+        );
+        assert!(
+            snap.toast.messages.is_empty(),
+            "the cleared toast must hold no messages; it holds {:?}",
+            snap.toast.messages
+        );
+    }
+
+    /// A clear recorded before a batch precedes the batch's events, so a message the
+    /// dismissing input brings survives it.
+    #[test]
+    fn a_clear_before_a_batch_spares_a_message_the_batch_brings() {
+        let (rt, shared, mut fold) = fold_fixture();
+        rt.block_on(shared.clear_dismissable_toast());
+        let batch = vec![
+            Value::Array(vec![
+                Value::from("msg_show"),
+                Value::Array(msg_show_params("echomsg", "fresh", false, false, 0)),
+            ]),
+            Value::Array(vec![Value::from("flush"), Value::Array(vec![])]),
+        ];
+        let outcome = rt.block_on(fold.apply(batch));
+        assert!(
+            outcome.flushed,
+            "the batch carries `flush`, so it publishes"
+        );
+
+        let snap = shared.read();
+        assert!(
+            snap.toast.visible,
+            "a clear before the batch must spare the batch's message; the published toast is \
+             {:?}",
+            snap.toast
+        );
+        assert_eq!(
+            snap.toast
+                .messages
+                .iter()
+                .map(message_text)
+                .collect::<Vec<_>>(),
+            ["fresh"],
+            "the published toast carries the batch's message"
         );
     }
 }

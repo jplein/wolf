@@ -1424,8 +1424,8 @@ pub struct SharedSnapshot {
     /// Set by [`reset_for_respawn`](Self::reset_for_respawn); the redraw fold's
     /// [`catch_up`](Self::catch_up) applies it to the working copy.
     fold_reset: Arc<AtomicBool>,
-    /// The strongest toast dismissal made in the published snapshot since the redraw fold's
-    /// last [`catch_up`](Self::catch_up), which applies it to the working copy.
+    /// The strongest toast dismissal made in the published snapshot since the redraw fold last
+    /// applied one to its working copy, by [`apply_toast_dismissal`](Self::apply_toast_dismissal).
     toast_dismissal: Arc<AtomicU8>,
 }
 
@@ -1497,12 +1497,19 @@ impl SharedSnapshot {
     }
 
     /// Brings the redraw fold's `working` copy up to date with what changed the published
-    /// snapshot from outside the fold since its last call: a respawn reset, then a toast
-    /// dismissal. The fold calls it at the start of every batch.
+    /// snapshot from outside the fold: a respawn reset, then a toast dismissal it has yet to
+    /// apply. The fold calls it at the start of every batch.
     pub(crate) fn catch_up(&self, working: &mut Snapshot) {
         if self.fold_reset.swap(false, Ordering::SeqCst) {
             reset_snapshot(working, self.cols, self.rows);
         }
+        self.apply_toast_dismissal(working);
+    }
+
+    /// Applies to the redraw fold's `working` copy the toast dismissal recorded since the fold
+    /// last applied one. The fold calls it before a batch's events, in
+    /// [`catch_up`](Self::catch_up), and after them, under the write guard of a publish.
+    pub(crate) fn apply_toast_dismissal(&self, working: &mut Snapshot) {
         match self
             .toast_dismissal
             .swap(NO_TOAST_DISMISSAL, Ordering::SeqCst)
@@ -1513,12 +1520,6 @@ impl SharedSnapshot {
             }
             _ => {}
         }
-    }
-
-    /// Whether a toast dismissal waits for the fold's next [`catch_up`](Self::catch_up). A
-    /// publish then keeps the published toast, which the dismissal already changed.
-    pub(crate) fn toast_dismissal_pending(&self) -> bool {
-        self.toast_dismissal.load(Ordering::SeqCst) != NO_TOAST_DISMISSAL
     }
 
     /// Acquires the read lock. A painter may clone the [`GridFrame`]s it needs and drop the

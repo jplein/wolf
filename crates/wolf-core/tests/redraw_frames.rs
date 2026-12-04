@@ -358,6 +358,7 @@ fn a_flush_that_changes_one_row_advances_only_that_row_and_its_grid() {
         grid_resize(GRID_A, GRID_COLS, GRID_ROWS),
         grid_resize(GRID_B, GRID_COLS, GRID_ROWS),
     ]);
+    let b_published = fold.frame(GRID_B);
 
     fold.flush(vec![grid_line(GRID_A, 2, 0, "x")]);
 
@@ -387,6 +388,13 @@ fn a_flush_that_changes_one_row_advances_only_that_row_and_its_grid() {
         fold.frame(OUTER_GRID).stamp,
         0,
         "the outer grid, untouched since the snapshot was created, must keep stamp 0"
+    );
+    assert!(
+        Arc::ptr_eq(&b_published, &b),
+        "grid {GRID_B}, untouched by the seq-2 flush, must keep the frame the seq-1 flush \
+         published: the seq-2 frame is a different allocation ({:p}) from the seq-1 frame ({:p})",
+        Arc::as_ptr(&b),
+        Arc::as_ptr(&b_published)
     );
 }
 
