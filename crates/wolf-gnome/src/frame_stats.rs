@@ -72,14 +72,16 @@
 //!   runs from a one-shot timer outside every `wake` region, so it opens a
 //!   `pane.prev` of its own with no `pane.wake` parent.
 //! - `count(draw.status) >= count(draw.grid)`: the strip is never skipped, and the
-//!   grid is skipped for a preview pane.
-//! - `count(draw.pane)` is NOT `count(wake) * panes`: GTK coalesces frames.
+//!   grid is skipped for a preview or a terminal pane.
+//! - `count(draw.pane)` is NOT `count(wake) * panes`: GTK coalesces frames, and a wake
+//!   redraws only the panes whose paint sample changed (`crate::pane_damage`).
 //!
-//! # `draw.read` copies nothing
+//! # `draw.read` copies no cell
 //!
-//! `draw.read` times `wolf_core::WolfCore::read_snapshot`'s `parking_lot`
-//! `read_arc()`, which copies nothing, so a large `draw.read` means lock contention
-//! with the tokio writer, never copying.
+//! `draw.read` times a pane draw's read of what it paints: the session frame's `Arc`, then
+//! `wolf_core::WolfCore::read_snapshot`'s `parking_lot` `read_arc()`, held while the grid frame
+//! and the highlight table are cloned by `Arc` and the rest copied. It copies no cell, so a
+//! large `draw.read` means lock contention with the tokio writer, never copying.
 
 use std::time::Duration;
 
@@ -162,10 +164,10 @@ pub enum Bucket {
     PrevLoad,
     /// One pane's whole draw func.
     DrawPane,
-    /// The snapshot read lock taken by that draw, alone.
+    /// That draw's read of what it paints, alone; see "`draw.read` copies no cell".
     DrawRead,
-    /// The grid paint inside that draw. Skipped, and so not recorded, for a preview
-    /// pane.
+    /// The grid canvas's row repaint and blit inside that draw. Skipped, and so not recorded,
+    /// for a preview or a terminal pane.
     DrawGrid,
     /// The statusbar strip inside that draw. Recorded for a preview pane too.
     DrawStatus,

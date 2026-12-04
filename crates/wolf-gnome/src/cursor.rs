@@ -8,8 +8,8 @@
 //! inverting the underlying cell (reverse video). Keeping these pure is what lets
 //! them be unit-tested headlessly, exactly like `grid_size_for` and `paint`.
 //!
-//! `app.rs` is the only GTK glue: it computes the cell box from `CellMetrics`,
-//! calls [`cursor_rect`]/[`cursor_colors`] here, and issues the opaque Cairo fill.
+//! The GTK glue is in the callers: `pane_view/paint.rs` takes [`cursor_colors`] under its
+//! snapshot read and fills the box [`cursor_rect`] gives, as `terminal/canvas.rs` fills a bar's.
 
 use wolf_core::{CursorShape, Rgb, Snapshot};
 

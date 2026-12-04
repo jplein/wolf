@@ -40,8 +40,8 @@
 //!   them into this window's entry in page order, with the tab recency. A window
 //!   gaining focus tells the coordinator, which keeps the stacking order.
 //! - **Paint:** per-pane painting and the mode-aware cursor live in
-//!   [`crate::pane_view`] (which uses the pure [`crate::paint`]/[`crate::cursor`]
-//!   seams); this module installs no draw handler of its own.
+//!   [`crate::pane_view`] (which paints through [`crate::grid_canvas`] and the pure
+//!   [`crate::cursor`] seam); this module installs no draw handler of its own.
 //! - **Input:** a window-level [`gtk::EventControllerKey`] offers each key to this
 //!   window's own [`gtk::IMMulticontext`] and routes what the context declines
 //!   through the pure [`crate::gdk_key`] seam into the SELECTED tab's

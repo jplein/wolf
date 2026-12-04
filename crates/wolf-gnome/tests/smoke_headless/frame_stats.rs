@@ -753,3 +753,149 @@ fn frame_stats_report_covers_the_live_typing_path_under_cage() {
         );
     }
 }
+
+// --- The untouched-pane smoke ---
+
+/// What each burst of [`UNTOUCHED_PANE_SCENARIO`] types after `:`: a command line, never
+/// executed, since every burst ends in `Escape`.
+const UNTOUCHED_PANE_BURST_TEXT: &str = "echo the quick brown fox jumps over the lazy dog";
+
+/// The floor for the summed `draw.cmdline` count: far below the hundred-odd frames a healthy
+/// run's bursts reach, and enough that the pane's half of assertion 4 has frames to be fewer
+/// than.
+const UNTOUCHED_PANE_MIN_STRIP_FRAMES: u64 = 40;
+
+/// The untouched-pane scenario, run as one `sh -c` string inside one `cage`.
+///
+/// [`FRAME_STATS_SCENARIO`] with a settle after readiness, and with command-line bursts in
+/// place of insert-mode ones: each types `:`, the command and `Escape` with a 30 ms delay
+/// between keystrokes, so each keystroke tends to get a frame of its own.
+///
+/// Exit codes are [`FRAME_STATS_SCENARIO`]'s: 11 the app died before it was ready, 12 between
+/// bursts, 13 during the final idle.
+const UNTOUCHED_PANE_SCENARIO: &str = r#"
+set -eu
+
+WAIT_INTERVAL=0.2
+SETTLE=1.0
+# Above WOLF_FRAME_STATS_INTERVAL, as FRAME_STATS_SCENARIO's BURST_GAP is.
+BURST_GAP=1.2
+
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome untouched-pane smoke"
+sleep "$SETTLE"
+
+for burst in 1 2 3 4; do
+    if ! kill -0 "$app_pid" 2>/dev/null; then
+        echo "wolf-gnome untouched-pane smoke: app died before burst $burst" >&2
+        exit 12
+    fi
+    wtype -d 30 -- ":$CMDLINE_BURST"
+    wtype -k Escape
+    sleep "$BURST_GAP"
+done
+
+sleep "$SETTLE"
+
+if ! kill -0 "$app_pid" 2>/dev/null; then
+    echo "wolf-gnome untouched-pane smoke: app died during the final idle" >&2
+    exit 13
+fi
+
+set +e
+kill "$app_pid" 2>/dev/null
+wait "$app_pid" 2>/dev/null
+exit 0
+"#;
+
+/// A render wake redraws only the panes whose paint changed: typing a command line into a
+/// window of one editor pane draws the command-line strip on every keystroke's frame, and the
+/// pane on fewer than half of them.
+///
+/// ## What it asserts, in order
+///
+/// 1. The scenario exited 0.
+/// 2. The report file holds at least one report block.
+/// 3. The summed `draw.cmdline` count is at least [`UNTOUCHED_PANE_MIN_STRIP_FRAMES`], so the
+///    bursts reached frames.
+/// 4. Twice the summed `draw.pane` count is less than the summed `draw.cmdline` count.
+///
+/// ## Premises
+///
+/// The strip is queued on every render wake, and GTK draws an area once per frame however
+/// often it was queued, so `draw.cmdline` counts the frames that followed a wake. A command
+/// line the user is typing moves no window grid's stamp, the pane's strip text or its
+/// viewport, and the cursor stays on the pane's grid; the mode changes at `:` and at
+/// `Escape`, which changes the cursor's shape. So a pane that redraws only on a changed paint
+/// draws at startup and about twice per burst, and one queued on every wake draws on about as
+/// many frames as the strip.
+///
+/// Reading a failure of assertion 4: `draw.pane` about equal to `draw.cmdline` is the pane
+/// redrawing on every wake; a `draw.pane` well over a few per burst but under the strip's is a
+/// facet of the pane's paint that changes while a command line is typed.
+#[test]
+fn typing_a_command_line_draws_no_pane_under_cage() {
+    const SMOKE: &str = "typing_a_command_line_draws_no_pane_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    // No fixtures: no pixel is read. The default HOME (the cwd's parent) keeps the editor branch.
+    let cwd = make_temp_cwd();
+    let stats_path = runtime_dir.join(FRAME_STATS_FILE_NAME);
+
+    // --- Assertion 1: the scenario ran to completion --------------------------
+    let status = cage_command(UNTOUCHED_PANE_SCENARIO, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        .env("WOLF_FRAME_STATS", "1")
+        .env("WOLF_FRAME_STATS_INTERVAL", FRAME_STATS_INTERVAL_SECS)
+        .env("WOLF_FRAME_STATS_FILE", &stats_path)
+        .env("CMDLINE_BURST", UNTOUCHED_PANE_BURST_TEXT)
+        .status()
+        .expect("failed to spawn `cage` for the headless untouched-pane scenario");
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage scenario exited unsuccessfully ({status}). Exit 11: the app died \
+         before it was ready for input. Exit 12: it died between bursts. Exit 13: it died during \
+         the final idle. Report file expected at {}.",
+        stats_path.display()
+    );
+
+    // --- Assertion 2: at least one report -------------------------------------
+    let text = std::fs::read_to_string(&stats_path).unwrap_or_else(|e| {
+        panic!(
+            "{SMOKE}: could not read the frame-stats report file {}: {e}. The scenario exited 0, \
+             so the app ran with `WOLF_FRAME_STATS=1` and should have created it.",
+            stats_path.display()
+        )
+    });
+    let blocks = parse_frame_stats_blocks(&text, &stats_path, SMOKE);
+    assert!(
+        !blocks.is_empty(),
+        "{SMOKE}: {} holds no report block, so there is no count to compare. File contents \
+         were:\n{text}",
+        stats_path.display()
+    );
+
+    // --- Assertion 3: the bursts reached frames -------------------------------
+    let strip = sum_frame_stats_counts(&blocks, "draw.cmdline", &stats_path, SMOKE);
+    let pane = sum_frame_stats_counts(&blocks, "draw.pane", &stats_path, SMOKE);
+    assert!(
+        strip >= UNTOUCHED_PANE_MIN_STRIP_FRAMES,
+        "{SMOKE}: `draw.cmdline` sums to {strip} over {} report(s), want at least \
+         {UNTOUCHED_PANE_MIN_STRIP_FRAMES}; `draw.pane` sums to {pane}. Four bursts of \
+         {UNTOUCHED_PANE_BURST_TEXT:?} were typed after `:`, so too few strip frames leave \
+         assertion 4 nothing to compare. File contents were:\n{text}",
+        blocks.len()
+    );
+
+    // --- Assertion 4: the pane drew on fewer than half the strip's frames -----
+    assert!(
+        2 * pane < strip,
+        "{SMOKE}: the pane drew {pane} time(s) and the command-line strip {strip} over {} \
+         report(s); want twice the pane's count, {}, under the strip's. Typing a command line \
+         changes the pane's paint only at `:` and `Escape`. File contents were:\n{text}",
+        blocks.len(),
+        2 * pane
+    );
+}

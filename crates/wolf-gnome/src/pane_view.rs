@@ -14,9 +14,10 @@
 //! ## Per-pane render
 //!
 //! Each pane binds to a Neovim window (`win`) and its grid (`>= 2`, resolved via
-//! `win_pos`; pending until then). A pane's draw func paints ITS grid via the pure
-//! [`crate::paint`] seam, and the cursor is drawn only in the pane that owns the
-//! cursor's grid (`cursor.grid`). Panes NEVER paint grid 1.
+//! `win_pos`; pending until then). A pane's draw func ([`paint`]) paints ITS grid through its
+//! [`GridCanvas`], and the cursor is drawn only in the pane that owns the cursor's grid
+//! (`cursor.grid`). Panes NEVER paint grid 1. A render wake redraws only the panes whose paint
+//! sample changed since their last draw.
 //!
 //! A pane's `DrawingArea` is larger than its grid: it also carries a two-line
 //! **statusbar strip** along the top and a uniform padding on all four sides, both
@@ -111,14 +112,15 @@ use gtk::{gio, glib};
 
 use wolf_core::app_state::{Node, TabContent};
 use wolf_core::{
-    CursorShape, InputEvent, LayoutIntent, OpenWait, PaneStatus, PreviewInfo, Rgb, Snapshot,
-    SplitOrientation, TerminalCommand, TerminalId, TerminalTarget, WindowCursor, WolfCore,
+    InputEvent, LayoutIntent, OpenWait, PaneStatus, PreviewInfo, SplitOrientation, TerminalCommand,
+    TerminalId, TerminalTarget, WindowCursor, WolfCore,
 };
 
 use crate::drawer::{self, DrawerShare, DrawerState};
 use crate::editor_inset::{self, ColumnCap, GridRect, EDITOR_PADDING_PX};
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
+use crate::grid_canvas::GridCanvas;
 use crate::layout::{Orientation, PaneId, PaneTree};
 use crate::liveness_ui::TerminalRestore;
 use crate::mouse::{PaneScroll, ScrollAccumulator};
@@ -130,8 +132,6 @@ use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
-use crate::render::{draw_glyph, draw_text_line, FALLBACK_BG, FALLBACK_FG};
-use crate::scrollbar;
 use crate::state_seam;
 use crate::statusbar_layout::{
     self, StatusbarLayout, STATUSBAR_LINE_GAP, STATUSBAR_VERTICAL_PADDING,
@@ -141,11 +141,12 @@ use crate::terminal::canvas::TerminalCanvas;
 use crate::terminal::geometry::{self as terminal_geometry, TerminalSize};
 use crate::terminal::input as terminal_input;
 use crate::terminal::SMOKE_TERMINAL_ENV;
-use crate::{cursor, grid_size_for, paint, CellMetrics};
+use crate::{grid_size_for, CellMetrics};
 
 mod cmdline;
 mod divider;
 mod initial;
+mod paint;
 mod pointer;
 mod preview;
 mod statusbar_font;
@@ -154,6 +155,7 @@ use cmdline::strip_height;
 use divider::{
     build_drawer_paned, build_layout_widget, reapply_drawer_divider, BuildCtx, DividerGuard,
 };
+use paint::PaneSample;
 use statusbar_font::{strip_font, ui_font_family};
 
 /// The id of the first (root) pane. The [`PaneTree`] is constructed with this as
@@ -174,15 +176,11 @@ const RGB_MAX: f64 = 255.0;
 ///
 /// Every mutable field is a `Cell` where its type allows, because all access is on
 /// the single GTK main thread and a `Cell` cannot have a borrow accidentally held
-/// across a [`WolfCore`] call (the rule this whole module follows). Four fields
-/// cannot be: `status` ([`PaneStatus`] owns three `String`s), `preview`
-/// ([`PreviewInfo`] owns a `PathBuf`), `web` (a `webkit6::WebView` is a
-/// refcounted `GObject`) and `pending_fragment` (a `String`), so they are `RefCell`s
-/// obeying the same rule by
-/// discipline instead. Each is borrowed only inside a single statement — cloned or
-/// copied out where it is read, written where [`PaneInner::refresh_pane_state`] or
-/// [`PaneInner::sync_preview_view`] fills it — and no such borrow is ever live
-/// across a core call.
+/// across a [`WolfCore`] call (the rule this whole module follows). A field whose type is
+/// not `Copy`, such as `status` ([`PaneStatus`] owns `String`s), is a `RefCell` obeying the
+/// same rule by discipline instead. Each is borrowed only inside a single statement or a
+/// block that makes no core call — cloned or copied out where it is read, written where its
+/// filler writes it — and no such borrow is ever live across a core call.
 struct PaneWidgets {
     /// The Neovim window handle this pane is bound to.
     win: i64,
@@ -220,10 +218,10 @@ struct PaneWidgets {
     /// This pane's statusbar strings, read from `WolfCore::pane_status` once per
     /// wake by [`PaneInner::refresh_pane_state`].
     ///
-    /// Cached rather than read at paint time because [`PaneInner::draw_pane`] holds
-    /// a snapshot read guard for its whole body while `pane_status` takes
-    /// `read_snapshot()` again internally, and `shell.rs`'s borrow-discipline
-    /// section records that a re-entrant read can deadlock behind a queued writer.
+    /// Cached rather than read at paint time: [`PaneInner::read_pane`] holds a snapshot
+    /// read guard while `pane_status` takes `read_snapshot()` again internally, and
+    /// `shell.rs`'s borrow-discipline section records that a re-entrant read can deadlock
+    /// behind a queued writer. The wake's redraw sample reads the cache too.
     status: RefCell<PaneStatus>,
     /// This pane's window's `b:wolf_full_width`, read once per wake alongside
     /// `status`.
@@ -233,7 +231,7 @@ struct PaneWidgets {
     /// a cell the painter did not draw is exactly what a mid-frame change of the cap
     /// produces. It is also read from the same place for the same reason `status`
     /// is: `WolfCore::full_width_for_win` takes `read_snapshot()` internally, which
-    /// [`PaneInner::draw_pane`] already holds.
+    /// [`PaneInner::read_pane`] already holds.
     full_width: Cell<bool>,
     /// The `(cols, rows)` this pane last ASKED Neovim for.
     ///
@@ -319,6 +317,12 @@ struct PaneWidgets {
     /// The painted cells of `terminal`'s frame, created on its first draw and dropped
     /// whenever `terminal` changes, so a canvas never blits another session's cells.
     canvas: RefCell<Option<TerminalCanvas>>,
+    /// The painted rows of the grid frame this pane paints, created on its first draw and
+    /// dropped whenever `terminal` changes.
+    grid_canvas: RefCell<Option<GridCanvas>>,
+    /// The sample this pane's last draw painted, which [`PaneInner::queue_damaged`] compares
+    /// with the wake's own; `None` before its first draw.
+    painted: RefCell<Option<PaneSample>>,
     /// The session captured at a terminal PRESS, pinned with `drag_button` for the rest of
     /// the sequence, as `drag_grid` is for an editor pane.
     drag_terminal: Cell<Option<TerminalId>>,
@@ -364,6 +368,8 @@ impl PaneWidgets {
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
             canvas: RefCell::new(None),
+            grid_canvas: RefCell::new(None),
+            painted: RefCell::new(None),
             drag_terminal: Cell::new(None),
         }
     }
@@ -430,7 +436,7 @@ struct PaneInner {
     container: gtk::Box,
     /// Hosts the nested `gtk::Paned`/`DrawingArea` tree (rebuilt from `tree`).
     pane_area: gtk::Box,
-    /// The one-row cmdline strip, painted from [`Snapshot::cmdline`].
+    /// The one-row cmdline strip, painted from [`wolf_core::Snapshot::cmdline`].
     cmdline_area: gtk::DrawingArea,
     /// The message toast, an overlay surface sitting directly above the strip.
     ///
@@ -587,7 +593,7 @@ type ShownGrid = (PaneId, u64, Option<(u16, u16)>);
 impl PaneInner {
     /// Orchestrates a render wake: ensure a first pane exists, apply layout intents,
     /// collapse closed panes, resolve pending grids, refresh each pane's statusbar
-    /// text and the active pane, then queue redraws.
+    /// text and the active pane, then queue the redraws whose samples changed.
     fn on_render_wake(self: &Rc<Self>) {
         if self.core.borrow().is_none() {
             return;
@@ -606,7 +612,7 @@ impl PaneInner {
         self.apply_intents();
         self.detect_closes();
         self.resolve_pending_grids();
-        // After `resolve_pending_grids`, the last step that can bind a grid, and before `queue_redraw`,
+        // After `resolve_pending_grids`, the last step that can bind a grid, and before `queue_damaged`,
         // or this frame paints last wake's filename in a pane that just changed buffer.
         let state_start = frame_metrics::begin();
         self.refresh_pane_state();
@@ -628,9 +634,9 @@ impl PaneInner {
         // After `update_active_pane`: the active pane is the one that sizes a session it shows.
         self.sync_terminal_sizes();
         // After `sync_pane_grids`, whose re-requested rect a grid-anchored popup reads; before
-        // `queue_redraw`, since it decides whether either surface is on screen.
+        // `queue_damaged`, since it decides whether either surface is on screen.
         self.refresh_message_surfaces();
-        self.queue_redraw();
+        self.queue_damaged();
     }
 
     /// Opens the [`SMOKE_TERMINAL_ENV`] session in the active pane's window, once, on the
@@ -1178,7 +1184,7 @@ impl PaneInner {
     ///
     /// **This is the only place `WolfCore::pane_status`, `full_width_for_win` and
     /// `display_path` are called**, and the cache is what makes that possible:
-    /// [`Self::draw_pane`] holds a snapshot read guard for its whole body while all
+    /// [`Self::read_pane`] holds a snapshot read guard while all
     /// three take `read_snapshot()` or `live_cwd()` again internally, and
     /// `shell.rs`'s borrow-discipline section records that a re-entrant read can
     /// deadlock behind a queued writer. All of them are RPC-free, and they cost
@@ -1291,6 +1297,7 @@ impl PaneInner {
                     p.current_load.set(state.load);
                     if p.terminal.replace(state.terminal) != state.terminal {
                         p.canvas.borrow_mut().take();
+                        p.grid_canvas.borrow_mut().take();
                     }
                 }
             }
@@ -1992,26 +1999,6 @@ impl PaneInner {
         }
     }
 
-    /// Queues a redraw of every pane area and the cmdline strip.
-    ///
-    /// Every pane area means the drawer's too: it iterates `panes`, and
-    /// [`Self::draw_pane`] resolves whatever grid a pane is bound to without ever
-    /// looking at its buffer type, so a scripted Neovim terminal's grid paints through
-    /// the same [`crate::paint`] seam an editor grid does. A terminal pane, whose
-    /// window shows a core session, redraws on every wake as well, and its
-    /// [`TerminalCanvas`] repaints only the rows the session's frame damaged.
-    fn queue_redraw(&self) {
-        {
-            let panes = self.panes.borrow();
-            for p in panes.values() {
-                p.area.queue_draw();
-            }
-        }
-        self.cmdline_area.queue_draw();
-        self.toast_area.queue_draw();
-        self.pum_area.queue_draw();
-    }
-
     /// Unbinds the drawer and forgets the remembered editor pane
     /// ([`DrawerState::clear`]).
     ///
@@ -2299,182 +2286,6 @@ impl PaneInner {
         }
 
         area
-    }
-
-    /// Paints the whole of pane `pane_id`: the editor background across the entire
-    /// allocation, the statusbar strip's two lines of text, then its bound grid
-    /// (fallback active grid) plus the cursor iff this pane owns the cursor's grid.
-    ///
-    /// The strip, the padding and the grid are all painted here rather than being
-    /// separate widgets, and the background fill is why: the padding must be the
-    /// EDITOR's background, a per-frame value out of the snapshot, whereas a GTK
-    /// widget's background is theme-owned. See `notes/wolf-gnome/window-structure.md`.
-    ///
-    /// **`WolfCore::pane_status` must never be called from here**, and neither may
-    /// `display_path` or `render_preview` — the same rule, for the same reason, over
-    /// the three calls a preview pane adds. This function
-    /// holds a `SnapshotReadGuard` for its whole body and `pane_status` takes
-    /// `read_snapshot()` again internally; a re-entrant read can deadlock behind a
-    /// queued writer (`shell.rs`'s borrow-discipline section). The strings come out
-    /// of the per-pane cache [`Self::refresh_pane_state`] fills on the wake.
-    ///
-    /// **The grid clip is required, not decorative.** The resize round trip is
-    /// asynchronous — GTK allocates, we call `resize_grid`, Neovim answers on a
-    /// later flush — so `snap.grid(g)` can transiently be LARGER than the current
-    /// allocation. Without the clip those extra rows paint into this pane's bottom
-    /// padding and under the neighbouring pane's strip: the widget bounds are wider
-    /// than the grid rectangle, so they do not bound the overflow.
-    ///
-    /// A terminal pane paints its session's frame through its [`TerminalCanvas`] into the
-    /// grid rectangle, in place of the placeholder's grid and the Neovim cursor, with the
-    /// thumb from the session's scrollbar. Its cursor takes the frame's style only in the
-    /// active pane of a focused tab, and is hollow elsewhere. Its frame is read before the
-    /// snapshot guard.
-    ///
-    /// The strip's clip bounds a long path to its own pane, and draws no ellipsis:
-    /// ellipsizing needs a second Pango layout builder in the widget layer, which is
-    /// exactly what `render.rs`'s one-glyph-path rule exists to prevent.
-    fn draw_pane(&self, cr: &cairo::Context, pane_id: PaneId, size: (f64, f64), scale: f64) {
-        // Top level of the draw family, not inside `wake`: GTK draws from the frame clock after the
-        // wake handler returns (`frame_stats`'s module docs).
-        let _guard = frame_metrics::scope(Bucket::DrawPane);
-        let (width, height) = size;
-        let core_ref = self.core.borrow();
-        let Some(core) = core_ref.as_ref() else {
-            return;
-        };
-        // Read before the snapshot guard below, so the session's frame lock never nests in it.
-        let frame = self
-            .pane_terminal(pane_id)
-            .and_then(|session| core.terminal_frame(session));
-        // `read_snapshot` is a `parking_lot` `read_arc()` that copies nothing, so a
-        // large `draw.read` is lock contention with the tokio writer, never copying.
-        let read_start = frame_metrics::begin();
-        let snap = core.read_snapshot();
-        frame_metrics::end(Bucket::DrawRead, read_start);
-
-        // The editor defaults, as `draw_cmdline` resolves them: the only colour source, since this
-        // front-end takes no colour from the GTK theme.
-        let style = snap.highlights.resolve(0);
-        let fg = style.fg.unwrap_or(FALLBACK_FG);
-        let bg = style.bg.unwrap_or(FALLBACK_BG);
-
-        // The WHOLE allocation, so the strip band and all four padding gutters are
-        // the editor's background rather than an unpainted or theme-coloured frame.
-        cr.set_source_rgb(
-            f64::from(bg.r) / RGB_MAX,
-            f64::from(bg.g) / RGB_MAX,
-            f64::from(bg.b) / RGB_MAX,
-        );
-        cr.rectangle(0.0, 0.0, width, height);
-        cr.fill().expect("cairo pane background fill failed");
-
-        // One borrow, one statement: `PaneStatus` is cloned out, and the full-width flag and preview
-        // predicate come with it, so paint rect, click rect, strip and grid agree within a frame.
-        let (grid_id, status, full_width, is_preview) = {
-            let panes = self.panes.borrow();
-            panes.get(&pane_id).map_or_else(
-                || (None, wolf_core::pane_status("", None, None), false, false),
-                |p| {
-                    (
-                        p.grid.get(),
-                        p.status.borrow().clone(),
-                        p.full_width.get(),
-                        p.preview.borrow().is_some(),
-                    )
-                },
-            )
-        };
-        let rect = self.pane_grid_rect_for(width, height, self.pane_cap(full_width));
-        let text =
-            statusbar_layout::statusbar_text(fg, bg, self.active_pane.get() == Some(pane_id));
-
-        // The whole strip, save to restore. Recorded for a PREVIEW pane too, which
-        // is why `count(draw.status) >= count(draw.grid)`.
-        let status_start = frame_metrics::begin();
-        cr.save().expect("cairo save failed before the statusbar");
-        cr.rectangle(0.0, 0.0, width, self.statusbar.height);
-        cr.clip();
-        let primary_font = if text.primary_bold {
-            &self.statusbar_primary_bold
-        } else {
-            &self.statusbar_primary
-        };
-        // `rect.x` and not a separate inset: the strip's text and the grid's text
-        // share ONE origin by construction (see `editor_inset`'s module docs).
-        draw_text_line(
-            cr,
-            primary_font,
-            rect.x,
-            self.statusbar.primary_line_top,
-            &status.filename,
-            text.primary,
-        );
-        // An unnamed buffer has no path line at all, rather than a blank one that still
-        // consumes its box.
-        if !status.display_path.is_empty() {
-            draw_text_line(
-                cr,
-                &self.statusbar_secondary,
-                rect.x,
-                self.statusbar.secondary_line_top,
-                &status.display_path,
-                text.secondary,
-            );
-        }
-        cr.restore()
-            .expect("cairo restore failed after the statusbar");
-        frame_metrics::end(Bucket::DrawStatus, status_start);
-
-        if let Some(frame) = frame.as_deref() {
-            // The session's cells replace the placeholder's grid and the Neovim cursor.
-            if let Some(p) = self.panes.borrow().get(&pane_id) {
-                let mut canvas = p.canvas.borrow_mut();
-                let canvas = canvas.get_or_insert_with(TerminalCanvas::new);
-                canvas.update(cr, frame, &self.metrics, scale);
-                let focused = self.tab_focused.get() && self.active_pane.get() == Some(pane_id);
-                canvas.paint(cr, rect, frame, &self.metrics, focused);
-            }
-            let viewport = scrollbar::terminal_viewport(frame.scrollbar);
-            if let Some(thumb) = scrollbar::scrollbar_thumb(width, rect, viewport) {
-                fill_thumb(cr, thumb, bg);
-            }
-            return;
-        }
-
-        // A preview skips exactly the grid and the thumb; background and strip paint as for an editor.
-        // The web view scrolls itself. See notes/wolf-gnome/window-structure.md
-        if !is_preview {
-            cr.save().expect("cairo save failed before the grid");
-            cr.rectangle(rect.x, rect.y, rect.w, rect.h);
-            cr.clip();
-            // Translating the context covers every origin `paint` and `draw_cursor`
-            // compute, which is what leaves both of them unchanged.
-            cr.translate(rect.x, rect.y);
-            let grid = grid_id
-                .and_then(|g| snap.grid(g))
-                .unwrap_or_else(|| snap.active_grid());
-            // The grid paint alone, never recorded for a preview. No per-cell bucket in `render::paint`:
-            // two clock reads per cell cost more than the thing measured.
-            let grid_start = frame_metrics::begin();
-            paint(cr, grid, &snap.highlights, &self.metrics);
-            frame_metrics::end(Bucket::DrawGrid, grid_start);
-            if let Some(g) = grid_id {
-                if snap.cursor.grid == g {
-                    draw_cursor(cr, &snap, &self.metrics);
-                }
-            }
-            cr.restore().expect("cairo restore failed after the grid");
-
-            // Outside the grid clip: the thumb lives in the right padding gutter. `Snapshot::windows` is
-            // keyed by grid id, so an unbound pane gets no thumb.
-            let viewport = grid_id
-                .and_then(|g| snap.windows.get(&g))
-                .map(|w| w.viewport);
-            if let Some(thumb) = viewport.and_then(|v| scrollbar::scrollbar_thumb(width, rect, v)) {
-                fill_thumb(cr, thumb, bg);
-            }
-        }
     }
 
     /// Handles a pane area resize: resize the pane's own grid, re-frame a preview's
@@ -3033,41 +2844,6 @@ pub fn build(
     PaneHandle { inner }
 }
 
-/// Draws the mode-aware cursor at the snapshot's cursor cell (moved from `app.rs`).
-///
-/// The shape follows the current mode's [`CursorShape`] (block in normal mode, a
-/// thin bar otherwise). The fill is opaque and contrasting via
-/// [`cursor::cursor_colors`]; for a block cursor the glyph is redrawn inverted.
-fn draw_cursor(cr: &cairo::Context, snap: &Snapshot, metrics: &CellMetrics) {
-    let mode = snap.mode_infos.get(snap.cursor.mode_idx);
-    let shape = mode.map_or(CursorShape::Block, |m| m.shape);
-    let pct = mode.and_then(|m| m.cell_percentage);
-
-    let (fill, glyph) = cursor::cursor_colors(snap);
-
-    let cell_x = snap.cursor.col as f64 * metrics.cell_w;
-    let cell_y = snap.cursor.row as f64 * metrics.cell_h;
-    let (x, y, w, h) =
-        cursor::cursor_rect(shape, cell_x, cell_y, metrics.cell_w, metrics.cell_h, pct);
-
-    cr.set_source_rgb(
-        f64::from(fill.r) / RGB_MAX,
-        f64::from(fill.g) / RGB_MAX,
-        f64::from(fill.b) / RGB_MAX,
-    );
-    cr.rectangle(x, y, w, h);
-    cr.fill().expect("cairo cursor fill failed");
-
-    if shape == CursorShape::Block {
-        if let Some(cell) = snap.active_grid().cell(snap.cursor.row, snap.cursor.col) {
-            if !cell.text.is_empty() {
-                let style = snap.highlights.resolve(cell.hl_id);
-                draw_glyph(cr, metrics, cell_x, cell_y, &cell.text, glyph, &style);
-            }
-        }
-    }
-}
-
 /// Ceils a pane dimension (px) to at least one pixel, as a content-size floor under
 /// a non-shrinking paned child. Fed from [`editor_inset::min_pane_size`], so the
 /// floor covers the statusbar strip and the padding gutters as well as the cell.
@@ -3119,18 +2895,6 @@ pub(crate) fn launch_uri(parent: Option<&gtk::Window>, uri: &str, what: &str, co
             );
         }
     });
-}
-
-/// Fills the scrollbar thumb in its colour over the editor background `bg`.
-fn fill_thumb(cr: &cairo::Context, thumb: scrollbar::ScrollbarThumb, bg: Rgb) {
-    let c = scrollbar::scrollbar_thumb_color(bg);
-    cr.set_source_rgb(
-        f64::from(c.r) / RGB_MAX,
-        f64::from(c.g) / RGB_MAX,
-        f64::from(c.b) / RGB_MAX,
-    );
-    cr.rectangle(thumb.x, thumb.y, thumb.w, thumb.h);
-    cr.fill().expect("cairo scrollbar thumb fill failed");
 }
 
 /// Rounds a device-pixel extent up to the `i32` GTK sizing calls take.

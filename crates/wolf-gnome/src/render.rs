@@ -2,8 +2,9 @@
 //! context.
 //!
 //! [`paint`] is pure and widget-free: tests bind it to an offscreen Cairo
-//! `ImageSurface`, production will bind it to a `DrawingArea`'s context. That keeps
-//! the rasterization path verifiable headlessly (no window, no display server).
+//! `ImageSurface`, and a pane paints its rows through [`paint_row`] into its
+//! [`crate::grid_canvas::GridCanvas`]. That keeps the rasterization path verifiable
+//! headlessly (no window, no display server).
 //!
 //! ## Algorithm
 //!
@@ -212,8 +213,8 @@ impl CellMetrics {
 /// pane), so this takes the grid and its highlight table directly rather than a
 /// whole `Snapshot`.
 ///
-/// Widget-free: `cr` may be backed by an offscreen `ImageSurface` (tests) or a
-/// `DrawingArea` (production). See the module docs for the per-cell algorithm.
+/// Widget-free: `cr` may be backed by any Cairo surface; a pane paints a row at a time
+/// through [`paint_row`] instead. See the module docs for the per-cell algorithm.
 ///
 /// Each row is painted in two passes, every background first and then every
 /// glyph, so a glyph wider than its cell keeps the part it draws over the next
@@ -223,34 +224,59 @@ pub fn paint(cr: &cairo::Context, grid: &Grid, highlights: &HighlightTable, metr
     // ONE layout for the whole grid, re-texted per cell. See `GlyphPainter` for
     // the measurement that put it here rather than inside the loop.
     let mut painter = GlyphPainter::new(cr);
-    let mut glyphs = Vec::new();
     for row in 0..grid.rows {
-        let y = row as f64 * metrics.cell_h;
-        for col in 0..grid.cols {
-            let Some(cell) = grid.cell(row, col) else {
-                continue;
-            };
-            let style = highlights.resolve(cell.hl_id);
-            let fg = style.fg.unwrap_or(FALLBACK_FG);
-            let bg = style.bg.unwrap_or(FALLBACK_BG);
+        paint_row(cr, &mut painter, grid, row, highlights, metrics);
+    }
+}
 
-            let x = col as f64 * metrics.cell_w;
+/// Paints row `row` of `grid` as [`paint`] paints each row: every cell's background, then every
+/// glyph. `painter` must have been built over `cr`.
+pub(crate) fn paint_row(
+    cr: &cairo::Context,
+    painter: &mut GlyphPainter,
+    grid: &Grid,
+    row: usize,
+    highlights: &HighlightTable,
+    metrics: &CellMetrics,
+) {
+    let y = row as f64 * metrics.cell_h;
+    let mut glyphs = Vec::new();
+    for col in 0..grid.cols {
+        let Some(cell) = grid.cell(row, col) else {
+            continue;
+        };
+        let style = highlights.resolve(cell.hl_id);
+        let fg = style.fg.unwrap_or(FALLBACK_FG);
+        let bg = style.bg.unwrap_or(FALLBACK_BG);
 
-            // Always fill the background rect; this keeps alignment for empty /
-            // wide-trailing cells.
-            set_source(cr, bg);
-            cr.rectangle(x, y, metrics.cell_w, metrics.cell_h);
-            cr.fill().expect("cairo background fill failed");
+        let x = col as f64 * metrics.cell_w;
 
-            // Empty text => wide-char trailing placeholder or never-painted cell:
-            // background only, no glyph.
-            if !cell.text.is_empty() {
-                glyphs.push((x, cell.text.as_str(), fg, style));
-            }
+        // Always fill the background rect; this keeps alignment for empty /
+        // wide-trailing cells.
+        set_source(cr, bg);
+        cr.rectangle(x, y, metrics.cell_w, metrics.cell_h);
+        cr.fill().expect("cairo background fill failed");
+
+        // Empty text => wide-char trailing placeholder or never-painted cell:
+        // background only, no glyph.
+        if !cell.text.is_empty() {
+            glyphs.push((x, cell.text.as_str(), fg, style));
         }
-        for (x, text, fg, style) in glyphs.drain(..) {
-            painter.draw(cr, metrics, x, y, text, fg, &style);
-        }
+    }
+    for (x, text, fg, style) in glyphs {
+        painter.draw(cr, metrics, x, y, text, fg, &style);
+    }
+}
+
+/// `value` rounded up to whole device pixels, at least 1: the size of a backing surface.
+pub(crate) fn device_pixels(value: f64) -> i32 {
+    let value = if value.is_finite() { value.ceil() } else { 1.0 };
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "value is clamped to [1, i32::MAX] and ceil'd, so the cast is exact and in range"
+    )]
+    {
+        value.clamp(1.0, f64::from(i32::MAX)) as i32
     }
 }
 

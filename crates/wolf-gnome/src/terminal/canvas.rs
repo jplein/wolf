@@ -8,7 +8,7 @@ use wolf_core::{
 
 use crate::cursor::cursor_rect;
 use crate::editor_inset::GridRect;
-use crate::render::{draw_glyph, set_source, CellMetrics, GlyphPainter};
+use crate::render::{device_pixels, draw_glyph, set_source, CellMetrics, GlyphPainter};
 
 use super::damage::{effective_painted_version, rows_to_repaint, PaintKey};
 use super::style::{cursor_colors, cursor_span, cursor_style, is_selected, resolve};
@@ -127,18 +127,6 @@ fn backing_surface(
             eprintln!("wolf-gnome: no {width}x{height} terminal surface: {err}");
             None
         }
-    }
-}
-
-/// `value` rounded up to whole device pixels, at least 1.
-fn device_pixels(value: f64) -> i32 {
-    let value = if value.is_finite() { value.ceil() } else { 1.0 };
-    #[allow(
-        clippy::cast_possible_truncation,
-        reason = "value is clamped to [1, i32::MAX] and ceil'd, so the cast is exact and in range"
-    )]
-    {
-        value.clamp(1.0, f64::from(i32::MAX)) as i32
     }
 }
 

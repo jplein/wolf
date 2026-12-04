@@ -13,6 +13,7 @@
 //! - [`cursor`]: the cursor's geometry and mode-aware colours.
 //! - [`mod@cell_metrics_math`]: the cell height and baseline the configured `line-height` drives.
 //! - [`mod@editor_inset`]: the chrome around a pane's text grid, as arithmetic.
+//! - [`mod@pane_damage`]: which panes a render wake redraws, and which grid rows a draw repaints.
 //! - [`mod@frame_stats`]: the off-by-default frame-time measurement's buckets and report.
 //! - [`mod@ready_seam`]: the test-only readiness file's predicate and contents.
 //! - [`mod@scrollbar`]: a window's `win_viewport` projected onto a pane-local thumb.
@@ -82,7 +83,7 @@
 //! command line, with the message toast and the completion popup as the pane view's
 //! two overlay surfaces above it (the command line, messages and completions all live
 //! outside the window grids under `ext_multigrid`, which is why these surfaces exist).
-//! It attaches a live [`wolf_core::WolfCore`], paints each pane's grid via [`paint`],
+//! It attaches a live [`wolf_core::WolfCore`], paints each pane's grid via [`grid_canvas`],
 //! routes keys via [`gdk_key`] and pointer events via [`mouse`] and [`cell_at`],
 //! consumes layout intents (split / focus / close) on each wake, resizes each grid via
 //! [`grid_size_for`], and — through [`shell`] —
@@ -130,6 +131,7 @@ pub mod frame_metrics;
 pub mod frame_stats;
 pub mod geometry;
 pub mod glyph_style;
+pub mod grid_canvas;
 pub mod im_ui;
 pub mod init_lua;
 pub mod input;
@@ -144,6 +146,7 @@ pub mod other_pane_seam;
 mod overlay_style;
 #[path = "overlays/palette.rs"]
 pub mod palette;
+pub mod pane_damage;
 pub mod pane_layout;
 pub mod pane_view;
 pub mod pane_zoom;
