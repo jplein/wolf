@@ -137,7 +137,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 #### `FileOpenSeamTests.swift`
 
-**Covers** — `FileOpenSeam.route`: an activate carrying the frontmost window's active tab, with a window's most recent tab standing in when none is selected; a directory with a live `WOLF_TAB_ID` using that tab as current, and with a stale one the frontmost active tab; a file with a live ID going to that tab whatever its project, and with a stale one to its project. Both stale forms are covered, an unmapped ID and one mapped to a tab in no window. A file in an open subdirectory of a repository made under `TEST_TMPDIR` gets that subdirectory as its project. `choosePane` over a terminal-only layout, a focused editor pane, a zoomed pane and a zoomed drawer, a preview beside a terminal, and an editor already on the file.
+**Covers** — `FileOpenSeam.route`: an activate carrying the frontmost window's active tab, with a window's most recent tab standing in when none is selected; a directory with a live `WOLF_TAB_ID` using that tab as current, and with a stale one the frontmost active tab; a file with a live ID going to that tab whatever its project, and with a stale one to its project. A file in an open subdirectory of a repository made under `TEST_TMPDIR` gets that subdirectory as its project. `choosePane` over a terminal-only layout, a focused editor pane, a zoomed pane and a zoomed drawer, a preview beside a terminal, and an editor already on the file.
 
 **Gotchas** — every live window list is passed out of stacking order and tab ids never equal a tab index, so only the stacking puts the answer right. Routes and placements are compared through `describe`, so no conformance is assumed. The lookups run through wolf-ffi's builder scratch, never the store, so the file needs no `StateDirFence`.
 
@@ -203,7 +203,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers** — `OtherPaneSeam.target(active:prefer:tree:width:height:)` over hand-built `PaneTree`s: a single leaf splits on both sides, the preferred-side geometric neighbor wins when it resolves, a missing neighbor falls back to the DFS-adjacent leaf with wrap (edge panes wrap; a vertical stack with no lateral neighbor still finds the other pane), a 2×2 grid resolves the cross-axis-overlap neighbor rather than the diagonal, and a non-leaf active pane — the drawer case, a fresh `PaneId` — yields `nil`.
 
-**Gotchas** — fixtures reuse `PaneTreeTests`' vocabulary (explicit pane ids, the same non-square 100×40 bounds) so width and height math stay distinguishable; the AppKit glue that maps a `Target` to a window handle (`PaneContainerView.otherPaneTarget`) is covered by [`OtherPaneFlowTests.swift`](../WolfMacOSTests/README.md#otherpaneflowtestsswift), and the nvim-side bind by the real-nvim `//crates/wolf-ffi:other_pane` test. wolf-gnome's [`tests/other_pane_seam.rs`](../../../wolf-gnome/tests/README.md#other_pane_seamrs) mirrors these cases one for one, so a case added here belongs there too.
+**Gotchas** — fixtures reuse `PaneTreeTests`' vocabulary (the same non-square bounds) so width and height math stay distinguishable; the AppKit glue that maps a `Target` to a window handle (`PaneContainerView.otherPaneTarget`) is covered by [`OtherPaneFlowTests.swift`](../WolfMacOSTests/README.md#otherpaneflowtestsswift), and the nvim-side bind by the real-nvim `//crates/wolf-ffi:other_pane` test. wolf-gnome's [`tests/other_pane_seam.rs`](../../../wolf-gnome/tests/README.md#other_pane_seamrs) mirrors these cases one for one, so a case added here belongs there too.
 
 #### `PaletteSeamTests.swift`
 
@@ -248,7 +248,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers**
 
-`PaneTree` topology and geometry: construction, split (a same-orientation split inserts a flat sibling after the target; a perpendicular one nests), remove with collapse and same-orientation merge, `neighbor` in all four directions, stable DFS ordering of `leaves()` and `paneRects()`, the `Orientation(ffi:)` / `FocusDir(ffi:)` discriminant table shared with `wolf-ffi`, and `splitRootLeft`, which puts the new pane first: beside a lone leaf, around a horizontal root, and flat in a vertical root at equal weights. Weight bookkeeping and the divider surface belong in `PaneTreeWeightsTests.swift`, not here.
+`PaneTree` topology and geometry: construction, split, remove with collapse and same-orientation merge, `neighbor` in all four directions, stable DFS ordering of `leaves()` and `paneRects()`, the `Orientation(ffi:)` / `FocusDir(ffi:)` discriminant table shared with `wolf-ffi`, and `splitRootLeft`, which puts the new pane first: beside a lone leaf, around a horizontal root, and flat in a vertical root at equal weights. Weight bookkeeping and the divider surface belong in `PaneTreeWeightsTests.swift`, not here.
 
 **Gotchas**
 
@@ -450,7 +450,7 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 
 #### `StateSeamTests.swift`
 
-**Covers**: three tables and the [§7](../../../../specs/application-state.md#7-new-windows-and-tabs) cases. `normalFrame` keeps the previous normal frame while zoomed or full screen, and is nil with none. `restoredWindowFrame` accepts a frame intersecting any screen's visible frame (second display, partly past an edge) and returns nil for non-positive width or height (the unset sentinel), a fully offscreen frame, and an empty screen list. `launchDecision` returns `.folder` only for a restored path the injected `isDirectory` closure accepts, and `.emptyState(nvimCwd: home)` for empty, deleted, plain-file, and missing paths.
+**Covers**: the [§7](../../../../specs/application-state.md#7-new-windows-and-tabs) cases. `normalFrame` keeps the previous normal frame while zoomed or full screen, and is nil with none. `restoredWindowFrame` accepts a frame intersecting any screen's visible frame (second display, partly past an edge) and returns nil for non-positive width or height (the unset sentinel), a fully offscreen frame, and an empty screen list. `launchDecision` returns `.folder` only for a restored path the injected `isDirectory` closure accepts, and `.emptyState(nvimCwd: home)` for empty, deleted, plain-file, and missing paths.
 
 `newWindowFrame` applies a stored frame on a screen, and otherwise cascades at the active window's normal size, never a zoomed or full-screen one, from the top-left of its live frame; with no active window it answers `.system`.
 
@@ -521,6 +521,10 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 **Covers** — [`WakeCoalescer`](../../Sources/WolfKeyMap/Render/README.md#wakecoalescerswift): a burst before the pass runs it once, a wake after the pass started runs it again, and each core's token has its own pending bit.
 
 **Gotchas** — no queue or thread: the injected `schedule` captures each block, which the test runs by hand.
+
+#### `WakePassTests.swift`
+
+**Covers** — [`WakePass`](../../Sources/WolfKeyMap/Render/README.md#wakepassswift): each way to each pass, and the sessions a background tab or a zoom hides.
 
 #### `WindowCloseSeamTests.swift`
 

@@ -287,6 +287,7 @@ Purpose: one tab's pane view core behind `PaneHandle` and `build`: per-pane stat
 - Each pane's status and `b:wolf_full_width` cache per wake: a use-time read would re-enter the snapshot guard `read_pane` holds, and the paint, the pointer, the resize and the wake's redraw sample must agree.
 - One funnel sends each wake's grid resizes against the last requested size, not the lagging snapshot, so a lifted cap re-divides a still allocation.
 - The drawer's paned exists only while bound, re-taking its share each wake; a zoom shows its host alone ([why](../../../notes/wolf-gnome/window-structure.md)). `reset_after_restart` clears the drawer `detect_closes` misses.
+- Every live session's shown flag is set by [`wake_pass.rs`](#wake_passrs) after each full pass, after each `rebuild_pane_area`, which a zoom and a drawer bind run with no wake to follow, and when `set_tab_selected` changes. `tab_selected` starts true, so nothing hides before a tab's first refresh.
 
 #### `pane_zoom.rs`
 
@@ -425,6 +426,7 @@ Purpose: the GTK glue for native tabs, each owning its `WolfCore`, wake drain, r
 - `shutdown` kills the Neovim of a tab marked by `set_close_unchecked`, closed without its check, so its swap files survive ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). A last tab whose window refuses to close is unconfirmed again, so its next close asks.
 - A tab is titled from its own Neovim's `live_cwd`, never the shell's read ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
 - A tab moves between windows on `page-detached` and `page-attached`, held meanwhile by the process's `SharedTabs`, which the coordinator owns and which mints every tab's id, so a moved tab keeps its id ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)). Its drain follows its owner, so its wakes reach the window it is in. A window its last tab leaves closes from an idle, unasked.
+- `wake` asks for the full pass ([`wake_pass.rs`](#wake_passrs)), and `wake_pass` records the generation that pass reads.
 - An arrived tab's focus area is grabbed again from an idle, or GTK's pending focus move hands the keys to the file tree ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 #### `tabs_ui.rs`
@@ -460,6 +462,14 @@ Purpose: the background of the header bar, the tab bar and an empty tab's view, 
 
 - One provider per window for the bars, following the selected tab: [`shell.rs`](#shellrs) applies the tab's colour, `stylesheet_update` replaces the stylesheet only when it changed, and [`window.rs`](#windowrs)'s close handler uninstalls it, since a closed window's id is minted again. [`tab_view.rs`](#tab_viewrs) installs one per tab for the view.
 - Both rules declare `background-color` alone, at application priority with no state selector ([why](../../../notes/wolf-gnome/window-structure.md)); the view's button and text keep libadwaita's foreground and geometry.
+
+#### `wake_pass.rs`
+
+Purpose: the pure rules of [the render contract](../../../specs/terminal-panes.md#the-render-contract) that [`tab_view.rs`](#tab_viewrs) and [`pane_view.rs`](#pane_viewrs) apply: what one core wake of a tab runs (`wake_pass`: `Full`, `Terminals` or `Skip`), and which of its sessions are shown (`shown_sessions`, by [`pane_zoom.rs`](#pane_zoomrs)'s `shown_alone`).
+
+**Decisions**
+
+- Queued work forces `Full` whatever the generation, because the wake that brings it, an intent, a file open waiting on Neovim or a wake the front-end queued, need not move the generation, and only the full pass does that work ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
 
 #### `window.rs`
 

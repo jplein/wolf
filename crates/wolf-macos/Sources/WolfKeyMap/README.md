@@ -697,7 +697,7 @@ Purpose: Which tab is focused, and the focus edges a change reports to the tabs'
 
 #### `TitlebarBackground.swift`
 
-Purpose: The window titlebar's background: a set `WolfTitlebar` background, else the `Normal` background the grid fills with, else the system colour. `PaneContainerView.applyTitlebarTheme` feeds it on every render wake and `MainWindow.applyTitlebarBackground(_:)` applies it.
+Purpose: The window titlebar's background: a set `WolfTitlebar` background, else the `Normal` background the grid fills with, else the system colour. `PaneContainerView.applyTitlebarTheme` feeds it on every full pass and `MainWindow.applyTitlebarBackground(_:)` applies it.
 
 **Public API**
 

@@ -16,7 +16,7 @@ Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It h
 
 ### Lifecycle
 
-- `wolf_ffi_start(init_lua: String, cwd: String, cols: u16, rows: u16) -> Option<WolfCoreHandle>` — `init_lua` and `cwd` are filesystem paths. Logs and returns `None` on any startup error. Mints this core's wake token. Takes the core's terminfo directory from `WOLF_TERMINFO_DIR` through `wolf_core::terminfo_dir_from_env()` rather than a parameter; `TabCore.swift` defaults that variable to the bundle's.
+- `wolf_ffi_start(init_lua: String, cwd: String, cols: u16, rows: u16) -> Option<WolfCoreHandle>` — `init_lua` and `cwd` are filesystem paths. Logs and returns `None` on any startup error. Mints this core's wake token. Takes the core's terminfo directory from `WOLF_TERMINFO_DIR` through `wolf_core::terminfo_dir_from_env()` rather than a parameter.
 - `WolfCoreHandle` — Opaque and main-thread-only: `WolfCore` is not `Send`.
 - `wake_token(&self) -> u64` — Routing identity for this core's wakes. Tokens start at 1, leaving 0 free as the front-end's "no core" sentinel.
 - `shutdown(&self)` — Takes the core out of the handle and shuts it down through `WolfCore::shutdown`; every method afterwards returns its empty-backed value. Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file.
@@ -27,7 +27,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 
 ### Liveness and restart
 
-- `liveness(&self) -> u8` — `mod liveness`. A lock-free snapshot read, no RPC, so the front-end can call it on every wake to drive the crash and stall overlay.
+- `liveness(&self) -> u8` — `mod liveness`. A lock-free snapshot read, no RPC, so the front-end can call it on every wake.
 - `restart(&self) -> bool` — Force-kills and respawns the captive nvim in place, re-running the setup chain. Capture `open_files_for_tabpage` before calling, keyed by `active_tabpage`, which a dead core still answers: a respawn wipes the mirror.
 - `may_auto_restart(&self) -> bool` — Whether core restarts the dead nvim by itself; ask it before an automatic `restart`, never the user's. One answer per death, `false` when the core is gone or nvim is not dead ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - `open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles` — The Tier-1 open-file mirror; a snapshot read, no RPC. Only `active_path` is per-tabpage; `files` is not (below).
@@ -81,13 +81,14 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `FfiKeyEvent { kind, ch, fnum, ctrl, shift, alt, meta }` — `kind` per `mod kind`; for a char key, `ch` is the Unicode scalar Swift already shifted.
 - `FfiMouseEvent { button, action, grid, row, col, ctrl, shift, alt }` — `grid` is the target window grid under `ext_multigrid` and `row`/`col` are grid-local.
 - `FfiScrollEvent { direction, grid, row, col }` — Same grid-local convention.
-- `copy_selection(&self) -> String` — The visual selection yanked to text. Blocks briefly; `""` when not in visual mode or the selection is empty, and Swift writes the pasteboard only for a non-empty result.
+- `copy_selection(&self) -> String` — The visual selection yanked to text. Blocks briefly; `""` when not in visual mode or the selection is empty.
 - `paste(&self, text: String)` — `nvim_paste`.
-- `is_visual_mode(&self) -> bool` — Gates the Neovim source of Edit > Copy; a selection in a Markdown preview enables that item without core's involvement.
+- `is_visual_mode(&self) -> bool` — Gates the Neovim source of Edit > Copy.
 
 ### Panes and windows
 
 - `drain_intents(&self) -> Vec<FfiLayoutIntent>` — Splits, focus-direction requests, and drawer opens, in arrival order.
+- `has_pending_intents(&self) -> bool` — A wake that moved no `snapshot_generation` can still bring an intent.
 - `windows(&self) -> Vec<FfiWinInfo>` — Every window nvim reports; Swift filters for live editor windows.
 - `grid_for_win(&self, win: i64) -> u64` — 0 when no window maps to it.
 - `active_win(&self) -> i64` — 0 until nvim reports one.
@@ -123,7 +124,8 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `terminal_mouse(&self, id: u64, kind: u8, button: u8, x: f64, y: f64, mods: u8)` — `kind` per `mod terminal_mouse_kind`, `button` per `mod mouse_button` with `NONE` for motion with nothing held, `mods` per `mod terminal_mods`. `x` and `y` are pixels from the content area's top-left, in the cell pixels of the last `resize_terminal`. An unknown discriminant drops the event.
 - `terminal_scroll(&self, id: u64, direction: u8, lines: u16, x: f64, y: f64, mods: u8)` — `direction` per `mod scroll_dir`, the rest as `terminal_mouse`.
 - `terminal_focus(&self, id: u64, gained: bool)` — Pane focus or window activation, reported to a program that set mode 1004.
-- `resize_terminal(&self, id: u64, cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32)` — Sizes the session and its pty. The cell pixel size is also the unit of later pointer positions.
+- `set_terminal_shown(&self, id: u64, shown: bool)` — Whether a pane on screen displays the session, by [the render contract](../../../specs/terminal-panes.md#the-render-contract).
+- `resize_terminal(&self, id: u64, cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32)` — Sizes the session and its pty.
 - `close_terminal(&self, id: u64)` — Hangs the session up.
 - `assign_tab_id(&self) -> String` — A fresh [tab ID](../../../specs/cli-and-file-open.md#3-tab-ids), lowercase, which every session the core starts from then on carries. `""` after shutdown.
 - `live_terminals(&self) -> Vec<u64>` — Running sessions, ascending. An exited session is not listed, though its frame stays readable.

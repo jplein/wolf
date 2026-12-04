@@ -520,6 +520,16 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 - Mismatches are collected and reported together, since bumping two assets at once is the ordinary shape and a loop of assertions reports only the first.
 - It fetches nothing, so it cannot say either hash is the hash of the archive at that revision — only that the two sides agree.
 
+#### `wake_pass.rs`
+
+**Covers**
+
+- [`wake_pass.rs`](../src/README.md#wake_passrs): each way to each pass, and the sessions a background tab or a zoom hides. Its `wake_pass` cases are those of [`WakePassTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#wakepasstestsswift).
+
+**Gotchas**
+
+- Pure: no display, no Neovim and no compositor.
+
 #### `common/mod.rs`
 
 **Covers**

@@ -270,7 +270,7 @@ Real Neovim.
 
 Real Neovim.
 
-**Covers** — the layout intent channel with the init.lua overrides installed.
+**Covers** — the layout intent channel, `has_pending_intents` included, with the init.lua overrides installed.
 
 #### `library_licenses.rs`
 
@@ -660,7 +660,7 @@ Real Neovim and a real `/bin/sh` session; `size = "medium"`.
 
 Real Neovim and real `/bin/sh` sessions in ptys; `size = "medium"`.
 
-**Covers** — the session API and the frame a session publishes, and typed `:terminal`.
+**Covers** — the session API, the frame a session publishes and the shown flag that gates it, and typed `:terminal`.
 
 #### `terminal_tab_id.rs`
 

@@ -55,7 +55,7 @@ It is typed, not pasted. On the pinned Neovim, `nvim_paste` in insert mode skips
 
 ## Threading
 
-`wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)). `WakeBridge` hands it, on the AppKit main thread, to the token's `TabCore`, whose view runs `onRenderWake` and invalidates what changed.
+`wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)). `WakeBridge` hands it, on the AppKit main thread, to the token's `TabCore`, whose view runs the pass `WakePass` picks and invalidates what changed.
 
 Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#wakecoalescerswift), which keeps a pending bit per core. A burst before the main thread runs the core's pass runs it once, and a wake after the pass started schedules another, since the pass may have read the snapshot before that wake's change. No time passes before a pass, because this wake is the frame.
 
@@ -203,7 +203,7 @@ AppKit unions a layer-backed view's invalidations into one rect per display, so 
 
 ## The titlebar
 
-The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift). Its colour is read through `default_bg()` once per wake, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
+The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift). Its colour is read through `default_bg()` once per full pass, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
 
 The title text is AppKit's, drawn in the title colours of the window's effective appearance, active or inactive. It follows Wolf's resolved appearance and not the OS's, because an OS in light mode under `appearance: dark` would otherwise draw the light-mode title, nearly invisible on the dark titlebar. It takes no colour from the colorscheme, by the user's decision.
 

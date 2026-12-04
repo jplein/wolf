@@ -297,7 +297,7 @@ Purpose: What a render wake repaints of the container. It samples what each show
 
 **Public API**
 
-- `invalidateDamage()` — the last step of every path through `onRenderWake()`, after `syncTerminalViews()`.
+- `invalidateDamage()` — the last step of every path through `onRenderWake()` and `onTerminalWake()`, after `syncTerminalViews()`.
 
 **Decisions**
 
@@ -396,6 +396,9 @@ Purpose: The terminal panes: their hosted views, their sessions' sizes, and focu
 
 - `activeTerminal`, `activeTerminalSelection` — `nil` off a terminal pane.
 - `syncTerminalFocus()` — the active pane's session holds terminal focus while the window is key, synced on its [key changes](#wolfwindowcontrollerswift).
+- `syncTerminalViews()` — also marks every live session shown or not, by [`WakePass`](../WolfKeyMap/Render/README.md#wakepassswift). Idempotent, so a wake, a zoom and a tab switch all run it.
+- `isBackgroundTab` — whether the window is a tab its group does not show; a window with no tab group, or none selected, counts as shown.
+- `onTerminalWake()` — the terminal pass: the terminal views take their frames, then `invalidateDamage()`, which repaints no unchanged editor pane.
 
 #### `PaneContainerView+Zoom.swift`
 
@@ -404,6 +407,10 @@ Purpose: Zoom Pane: one pane shown alone over the whole pane area.
 **Public API**
 
 - `toggleZoom()`, `isZoomed`, `zoomedPaneId`, `visiblePaneFrames` — Zoom Pane, the saved zoom, frames by window ([why](../../../../notes/wolf-macos-decisions.md#zoom-pane)).
+
+**Decisions**
+
+- A zoom runs `syncTerminalViews()`, because no core wake follows it to show or hide the sessions it covers.
 
 #### `StatePersistence.swift`
 
@@ -457,7 +464,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 
 #### `TabGroupObserver.swift`
 
-Purpose: Best-effort KVO on one window's native tab group — its `windows` and `selectedWindow` — so a tear-off, drag-merge, reorder, or tab switch fires `onChange`. Owned by `StatePersistence`; the native tab bar mutates the group with no call site of ours, so nothing else would notice.
+Purpose: Best-effort KVO on one window's native tab group — its `windows` and `selectedWindow` — so a tear-off, drag-merge, reorder, or tab switch fires `onChange`. Owned by `StatePersistence`, and by `WolfWindowController` for its sessions' shown flags; the native tab bar mutates the group with no call site of ours, so nothing else would notice.
 
 **Public API**
 
@@ -547,3 +554,5 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 
 - A tab that closes without its Neovim's check, marked in [`TabCloseGate`](#tabclosegateswift) on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
 - Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
+- `onRenderWake()` picks its pass by [`WakePass.decide`](../WolfKeyMap/Render/README.md#wakepassswift). The gate is here rather than in `PaneContainerView.onRenderWake()`, which the file-open, preview and full-width paths call directly as the full pass.
+- A second [`TabGroupObserver`](#tabgroupobserverswift) re-syncs the terminal views on a tab switch, which fires no core wake.

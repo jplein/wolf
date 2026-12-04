@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfKeyMap/Render
 
-The pure decisions behind an editor pane's repaint: what a render wake invalidates, how a grid row decodes into paint, and how a burst of wakes collapses into one pass. The directory compiles into the [`WolfKeyMap`](../README.md) module, not a module of its own.
+The pure decisions behind an editor pane's repaint: what a render wake runs and invalidates, how a grid row decodes into paint, and how a burst of wakes collapses into one pass. The directory compiles into the [`WolfKeyMap`](../README.md) module, not a module of its own.
 
 The views that act on these decisions are [`PaneContainerView+Damage.swift`](../../WolfMacOS/README.md#panecontainerviewdamageswift), [`PaneContainerView+Painting.swift`](../../WolfMacOS/README.md#panecontainerviewpaintingswift) and [`WakeBridge.swift`](../../WolfMacOS/README.md#wakebridgeswift), and the reasons that span them are [what a render wake repaints](../../../../../notes/wolf-macos-decisions.md#what-a-render-wake-repaints). Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/README.md).
 
@@ -51,3 +51,16 @@ Purpose: Collapses each core's burst of render wakes into one pass, with a pendi
 
 - The pass clears its token's bit before it runs, because the pass may read the snapshot before a wake's change lands; a wake during the pass schedules another.
 - No time passes before a pass, unlike [`PickerRefreshCoalescer`](../README.md#pickerrefreshcoalescerswift)'s throttle, because this wake is the frame.
+
+#### `WakePass.swift`
+
+Purpose: What one core wake of a tab runs, by [the render contract](../../../../../specs/terminal-panes.md#the-render-contract), and which of its sessions are shown. [`WolfWindowController`](../../WolfMacOS/README.md#wolfwindowcontrollerswift) and [`PaneContainerView+Terminal.swift`](../../WolfMacOS/README.md#panecontainerviewterminalswift) apply it.
+
+**Public API**
+
+- `decide(generation:painted:intentsPending:backgroundTab:)` — `.full` when `generation` differs from `painted`, the one the tab's last full pass read, or a layout intent waits; else `.terminals`, or `.skip` in a background tab.
+- `shownSessions(sessions:onScreen:backgroundTab:)` — the sessions of the `onScreen` panes, and none in a background tab.
+
+**Decisions**
+
+- A pending intent forces the full pass, because `wolf_layout` and the terminal router's `FocusDir` queue intents without moving `generation`, and only the full pass drains them.
