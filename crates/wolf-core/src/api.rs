@@ -1589,13 +1589,21 @@ impl WolfCore {
 
     /// Drains and returns all pending layout intents (in arrival order).
     ///
-    /// The front-end calls this on each wake to consume any `wolf_layout` intents
-    /// (splits / focus-direction moves) the redraw handler has pushed since the
-    /// last drain. Returns an empty `Vec` if none are pending.
+    /// A front-end calls this on each wake that runs its editor pass, which a pending intent
+    /// forces ([`has_pending_intents`](Self::has_pending_intents)), to consume any
+    /// `wolf_layout` intents (splits / focus-direction moves) the redraw handler has pushed
+    /// since the last drain. Returns an empty `Vec` if none are pending.
     #[must_use]
     pub fn drain_intents(&self) -> Vec<LayoutIntent> {
         let mut queue = self.intents.lock();
         queue.drain(..).collect()
+    }
+
+    /// Whether a layout intent waits for [`drain_intents`](Self::drain_intents). A wake that
+    /// moved no `Snapshot.generation` can still bring one.
+    #[must_use]
+    pub fn has_pending_intents(&self) -> bool {
+        !self.intents.lock().is_empty()
     }
 
     /// Drains and returns all pending commands (in arrival order).
@@ -2108,6 +2116,15 @@ impl WolfCore {
     /// program that set mode 1004 gets a focus report; a loss also rescans the file tree.
     pub fn terminal_focus(&self, id: TerminalId, gained: bool) {
         self.terminals.focus(id, gained);
+    }
+
+    /// Marks session `id` shown or not, by whether a pane on screen displays it
+    /// (`specs/terminal-panes.md#the-render-contract`). A session that is not shown feeds its
+    /// emulator and answers its program, but builds no frame and fires no wake until it is
+    /// shown again, which publishes a frame at once, or exits. Sessions start shown; an unknown
+    /// id is ignored.
+    pub fn set_terminal_shown(&self, id: TerminalId, shown: bool) {
+        self.terminals.set_shown(id, shown);
     }
 
     /// Sizes session `id` from its pane's content area: `cols` by `rows` cells of

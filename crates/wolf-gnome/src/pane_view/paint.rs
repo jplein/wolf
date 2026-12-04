@@ -193,9 +193,16 @@ impl PaneInner {
     }
 
     /// Queues a redraw of each pane whose sample differs from the one its last draw recorded,
-    /// the drawer's included, and of the strips, which redraw on every wake.
-    pub(super) fn queue_damaged(&self) {
-        let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
+    /// the drawer's included. With `terminals_only` it samples only the terminal panes and
+    /// queues no strip; otherwise it also queues the strips, which redraw on every full pass.
+    pub(super) fn queue_damaged(&self, terminals_only: bool) {
+        let ids: Vec<PaneId> = self
+            .panes
+            .borrow()
+            .iter()
+            .filter(|(_, p)| !terminals_only || p.terminal.get().is_some())
+            .map(|(&id, _)| id)
+            .collect();
         let current: BTreeMap<PaneId, PaneSample> = {
             let core_ref = self.core.borrow();
             let Some(core) = core_ref.as_ref() else {
@@ -216,6 +223,9 @@ impl PaneInner {
             }
         }
         drop(panes);
+        if terminals_only {
+            return;
+        }
         self.cmdline_area.queue_draw();
         self.toast_area.queue_draw();
         self.pum_area.queue_draw();

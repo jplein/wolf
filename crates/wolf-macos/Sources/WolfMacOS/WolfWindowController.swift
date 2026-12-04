@@ -141,6 +141,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// observer alongside `StatePersistence`'s (which persists disk state); this one
   /// keeps the tree's gating out of that focused concern. Invalidated in teardown.
   private var sidebarVisibilityObservation: NSKeyValueObservation?
+  /// Shows or hides this tab's terminal sessions when its group selects another tab, a change
+  /// no render wake makes. Invalidated in teardown.
+  private var tabSelectionObserver: TabGroupObserver?
+
+  /// The `snapshot_generation` the last full pass read; `nil` before the first.
+  private var paintedGeneration: UInt64?
 
   /// Guards `teardown()` against running twice (windowWillClose + the
   /// terminate-time backstop). The coordinator's commit walk skips a torn-down view.
@@ -317,6 +323,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     persistence.install()
     statePersistence = persistence
 
+    let selection = TabGroupObserver(window: window) { [weak self] in
+      self?.paneContainer?.syncTerminalViews()
+    }
+    selection.install()
+    tabSelectionObserver = selection
+
     // Relay the sidebar's collapse state into the refresh gate; `.initial` seeds it immediately.
     sidebarVisibilityObservation = window.sidebarItem.observe(
       \.isCollapsed, options: [.initial, .new]
@@ -334,13 +346,34 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     tabCore.view = self
   }
 
-  /// Drives this window's render wake: apply layout intents + redraw every pane
-  /// and the cmdline strip, then reveal/bold the current buffer in the sidebar.
-  /// Paints only: the tab core calls `drainAndDispatchCommands()` after it, in
-  /// every liveness state.
+  /// Drives this window's render wake, by `WakePass.decide`. The full pass applies layout
+  /// intents, redraws every pane and the cmdline strip, then reveals/bolds the current buffer
+  /// in the sidebar; the terminal pass repaints only the terminal panes; a skipped wake runs
+  /// nothing. Paints only: the tab core calls `drainAndDispatchCommands()` after it, in every
+  /// liveness state.
+  ///
+  /// The gate is here rather than in `PaneContainerView.onRenderWake()`, which the file-open,
+  /// preview and full-width paths call directly as the full pass.
   func onRenderWake() {
     let frameStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.controllerWake, frameStart) }
+
+    if let handle, let paneContainer {
+      let generation = handle.snapshot_generation()
+      switch WakePass.decide(
+        generation: generation, painted: paintedGeneration,
+        intentsPending: handle.has_pending_intents(),
+        backgroundTab: paneContainer.isBackgroundTab)
+      {
+      case .skip:
+        return
+      case .terminals:
+        paneContainer.onTerminalWake()
+        return
+      case .full:
+        paintedGeneration = generation
+      }
+    }
 
     paneContainer?.onRenderWake()
     // Two lock-free snapshot reads, no RPC. Must run after the pane container reconciles
@@ -366,7 +399,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       }
     }
 
-    // Re-derive tab titles every wake: a `:cd` changes a tab's cwd with no separate signal here.
+    // Re-derive tab titles every full pass: a `:cd` changes a tab's cwd with no signal of its own.
     if let window {
       coordinator?.refreshTabTitles(forGroupOf: window)
     }
@@ -1091,6 +1124,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
     sidebarVisibilityObservation?.invalidate()
     sidebarVisibilityObservation = nil
+    tabSelectionObserver?.invalidate()
+    tabSelectionObserver = nil
 
     tree?.close()
     tree = nil

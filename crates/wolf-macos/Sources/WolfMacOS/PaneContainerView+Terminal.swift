@@ -16,9 +16,17 @@ extension PaneContainerView {
     return handle.terminal_selection_text(session).toString()
   }
 
+  /// Whether this view's window is a tab its group does not show. A window with no tab group,
+  /// or none selected, counts as shown.
+  var isBackgroundTab: Bool {
+    guard let window, let selected = window.tabGroup?.selectedWindow else { return false }
+    return selected !== window
+  }
+
   /// Gives every terminal pane a `TerminalPaneView` over its content area, fed its
   /// session's latest frame, and drops the view of a pane that closed or whose window
-  /// no longer shows that session. Then sizes the sessions and reports focus.
+  /// no longer shows that session. Then marks every live session shown or not, by
+  /// `WakePass.shownSessions`, sizes the sessions and reports focus.
   /// Idempotent, so every wake and resize runs it.
   ///
   /// The view of a pane hidden by zoom is kept with `isHidden` set, never removed: a
@@ -39,6 +47,11 @@ extension PaneContainerView {
     for (id, view) in terminalViews {
       view.isHidden = !shown.contains(id)
     }
+    let shownSessions = WakePass.shownSessions(
+      sessions: terminalByPane, onScreen: rects.map { $0.0 }, backgroundTab: isBackgroundTab)
+    for session in Array(handle.live_terminals()) {
+      handle.set_terminal_shown(session, shownSessions.contains(session))
+    }
     for (id, rect) in rects {
       guard let session = terminalByPane[id], let win = panes[id]?.win else { continue }
       let view: TerminalPaneView
@@ -58,6 +71,15 @@ extension PaneContainerView {
     }
     syncTerminalSizes()
     syncTerminalFocus()
+  }
+
+  /// A render wake that changed nothing the snapshot holds and queued no intent, in a tab its
+  /// window shows: the terminal views take their sessions' frames and the container repaints
+  /// what it paints of their panes (their scrollbars). An editor pane's sample is unchanged,
+  /// so it repaints nothing.
+  func onTerminalWake() {
+    syncTerminalViews()
+    invalidateDamage()
   }
 
   /// Sizes each session from the content area of the pane `TerminalGeometry.sizer` picks

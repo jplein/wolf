@@ -463,6 +463,13 @@ impl TerminalRegistry {
         }
     }
 
+    /// Marks session `id` shown or not; an unknown id is ignored.
+    pub(crate) fn set_shown(&self, id: TerminalId, shown: bool) {
+        if let Some(session) = self.get(id) {
+            session.set_shown(shown);
+        }
+    }
+
     pub(crate) fn resize(&self, id: TerminalId, size: (u16, u16), cell_px: (u32, u32)) {
         if let Some(session) = self.get(id) {
             session.resize(size, cell_px);

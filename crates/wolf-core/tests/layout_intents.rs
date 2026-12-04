@@ -194,6 +194,40 @@ fn ctrl_w_v_emits_vertical_split() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
+/// `has_pending_intents` reports an intent from the moment it is queued until `drain_intents`
+/// takes it, and nothing before or after.
+#[test]
+fn a_pending_intent_is_reported_until_drained() {
+    let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
+    wait_for_initial_window(&core, &waiter);
+    let _ = core.drain_intents();
+    assert!(
+        !core.has_pending_intents(),
+        "right after a drain no intent waits, so has_pending_intents must be false; true means it \
+         reports something other than the queue drain_intents empties."
+    );
+
+    ctrl_w_then(&core, 'v');
+    poll_until(
+        &waiter,
+        "has_pending_intents to report the Split intent <C-w>v queues; false throughout means it \
+         never reads the queue",
+        || core.has_pending_intents(),
+        |&pending| pending,
+    );
+    // Lets any second intent of the chord land, so the drain below takes all of them.
+    std::thread::sleep(SETTLE);
+    let drained = core.drain_intents();
+    expect_split(&drained, "the drain after has_pending_intents reported one");
+    assert!(
+        !core.has_pending_intents(),
+        "drain_intents took {drained:?}, so has_pending_intents must be false again; true means \
+         it does not read the queue drain_intents empties."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// Typing `:vsplit<CR>`, which `init.lua`'s command-line routing hands to Wolf's split, emits a
 /// vertical split intent and performs the split. `ex_interception.rs` covers the other
 /// spellings.

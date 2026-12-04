@@ -3,7 +3,8 @@
 import AppKit
 
 /// Observes a window's tab-group membership + selection, calling `onChange` on
-/// each change. Owned by `StatePersistence`.
+/// each change. Owned by `StatePersistence`, and by `WolfWindowController` for the
+/// terminal sessions' shown flags.
 final class TabGroupObserver: NSObject {
   private weak var window: NSWindow?
   private let onChange: () -> Void

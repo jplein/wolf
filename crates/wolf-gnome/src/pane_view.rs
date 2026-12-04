@@ -141,6 +141,7 @@ use crate::terminal::canvas::TerminalCanvas;
 use crate::terminal::geometry::{self as terminal_geometry, TerminalSize};
 use crate::terminal::input as terminal_input;
 use crate::terminal::SMOKE_TERMINAL_ENV;
+use crate::wake_pass;
 use crate::{grid_size_for, CellMetrics};
 
 mod cmdline;
@@ -557,6 +558,11 @@ struct PaneInner {
     /// [`Self::sync_terminal_focus`]. Only the active pane of such a tab paints its terminal
     /// cursor in the frame's style.
     tab_focused: Cell<bool>,
+    /// Whether this tab is its window's selected one, as its last refresh or a selection
+    /// change set it. A tab that is not shows none of its sessions
+    /// ([`Self::sync_terminal_shown`]). Starts `true`, so nothing is hidden before a tab's first
+    /// refresh says otherwise.
+    tab_selected: Cell<bool>,
     /// The test-only [`SMOKE_TERMINAL_ENV`] program, waiting for the first wake with a pane
     /// ([`Self::open_pending_terminal`]).
     pending_terminal: RefCell<Option<TerminalCommand>>,
@@ -636,7 +642,37 @@ impl PaneInner {
         // After `sync_pane_grids`, whose re-requested rect a grid-anchored popup reads; before
         // `queue_damaged`, since it decides whether either surface is on screen.
         self.refresh_message_surfaces();
-        self.queue_damaged();
+        self.queue_damaged(false);
+        self.sync_terminal_shown();
+    }
+
+    /// A wake that moved no snapshot generation and asked for no full pass, in the selected
+    /// tab: sizes the sessions and queues a redraw of each terminal pane whose frame moved.
+    fn on_terminal_wake(&self) {
+        if self.core.borrow().is_none() {
+            return;
+        }
+        self.sync_terminal_sizes();
+        self.queue_damaged(true);
+    }
+
+    /// Marks every live session shown or not, by [`wake_pass::shown_sessions`] over this tab's
+    /// panes, its zoom and [`Self::tab_selected`].
+    fn sync_terminal_shown(&self) {
+        let panes: BTreeMap<PaneId, Option<TerminalId>> = self
+            .panes
+            .borrow()
+            .iter()
+            .map(|(id, p)| (*id, p.terminal.get()))
+            .collect();
+        let shown = wake_pass::shown_sessions(self.tab_selected.get(), self.zoomed.get(), &panes);
+        let core_ref = self.core.borrow();
+        let Some(core) = core_ref.as_ref() else {
+            return;
+        };
+        for id in core.live_terminals() {
+            core.set_terminal_shown(id, shown.contains(&id));
+        }
     }
 
     /// Opens the [`SMOKE_TERMINAL_ENV`] session in the active pane's window, once, on the
@@ -2442,6 +2478,8 @@ impl PaneInner {
         if had_focus {
             self.cmdline_area.grab_focus();
         }
+        // A zoom or a drawer bind changes what the pane area shows with no wake to follow.
+        self.sync_terminal_shown();
     }
 
     /// Resets the pane view to its pre-first-pane state after a SUCCESSFUL in-place
@@ -2537,6 +2575,27 @@ impl PaneHandle {
         // exceed `wake.tabs`'s. See `frame_stats`'s count identities.
         let _guard = frame_metrics::scope(Bucket::PaneWake);
         self.inner.on_render_wake();
+    }
+
+    /// Reacts to a wake that runs only the terminal panes
+    /// ([`crate::wake_pass::WakePass::Terminals`]): sizes the sessions and redraws each
+    /// terminal pane whose frame moved, and nothing else.
+    pub fn on_terminal_wake(&self) {
+        self.inner.on_terminal_wake();
+    }
+
+    /// Records whether this tab is its window's selected one, marking its sessions shown or
+    /// not when that changed.
+    pub fn set_tab_selected(&self, selected: bool) {
+        if self.inner.tab_selected.replace(selected) != selected {
+            self.inner.sync_terminal_shown();
+        }
+    }
+
+    /// Whether a file open waits for the pane view to place it, which only a full pass does.
+    #[must_use]
+    pub fn has_waiting_opens(&self) -> bool {
+        !self.inner.pending_file_opens.borrow().is_empty()
     }
 
     /// Queues a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to be
@@ -2797,6 +2856,7 @@ pub fn build(
         sent_terminal_sizes: RefCell::new(BTreeMap::new()),
         reported_focus: Cell::new(None),
         tab_focused: Cell::new(false),
+        tab_selected: Cell::new(true),
         pending_terminal: RefCell::new(None),
         pending_terminal_restore: RefCell::new(None),
         pending_file_opens: RefCell::new(VecDeque::new()),

@@ -678,6 +678,8 @@ mod ffi {
         // Drains and returns all pending layout intents (splits + focus moves) in
         // arrival order. `FfiLayoutIntent` is opaque so a `Vec` is supported.
         fn drain_intents(&self) -> Vec<FfiLayoutIntent>;
+        // Whether a layout intent waits for `drain_intents`; false for a gone core.
+        fn has_pending_intents(&self) -> bool;
         // Drains and returns all pending user-triggered commands in arrival order.
         // `FfiCommand` is opaque so a `Vec` is supported.
         fn drain_commands(&self) -> Vec<FfiCommand>;
@@ -932,6 +934,9 @@ mod ffi {
         fn terminal_scroll(&self, id: u64, direction: u8, lines: u16, x: f64, y: f64, mods: u8);
         // Pane focus or window activation, reported to a program that set mode 1004.
         fn terminal_focus(&self, id: u64, gained: bool);
+        // Marks session `id` shown while a pane on screen displays it; a hidden one publishes no
+        // frame and fires no wake. A no-op for an unknown id or a gone core.
+        fn set_terminal_shown(&self, id: u64, shown: bool);
         // Sizes session `id` and its pty from the pane's content area, in cells and pixels.
         fn resize_terminal(&self, id: u64, cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32);
         // Hangs session `id` up.
@@ -3170,6 +3175,17 @@ impl WolfCoreHandle {
             .collect()
     }
 
+    /// Whether a layout intent waits for [`drain_intents`](Self::drain_intents), which a wake
+    /// that moved no [`snapshot_generation`](Self::snapshot_generation) can still bring.
+    /// `false` once the core is shut down.
+    #[must_use]
+    pub fn has_pending_intents(&self) -> bool {
+        self.core
+            .borrow()
+            .as_ref()
+            .is_some_and(WolfCore::has_pending_intents)
+    }
+
     /// Drains and returns all pending user-triggered commands in arrival order,
     /// each mapped into an opaque [`FfiCommand`]. Returns an empty `Vec` when the
     /// core is gone.
@@ -4455,6 +4471,15 @@ impl WolfCoreHandle {
     pub fn terminal_focus(&self, id: u64, gained: bool) {
         if let Some(core) = self.core.borrow().as_ref() {
             core.terminal_focus(TerminalId(id), gained);
+        }
+    }
+
+    /// Marks session `id` shown or not, by whether a pane on screen displays it; one that is
+    /// not publishes no frame and fires no wake until it is shown again
+    /// ([`WolfCore::set_terminal_shown`]). A no-op once the core is shut down.
+    pub fn set_terminal_shown(&self, id: u64, shown: bool) {
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.set_terminal_shown(TerminalId(id), shown);
         }
     }
 

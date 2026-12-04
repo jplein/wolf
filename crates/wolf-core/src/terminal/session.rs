@@ -83,6 +83,9 @@ pub(super) struct Session {
     hangup: AtomicBool,
     removed: AtomicBool,
     exited: AtomicBool,
+    /// Whether a pane on screen displays the session, as the front-end last set it. While it is
+    /// not, the reader builds no frame and fires no wake, but for its exit's.
+    shown: AtomicBool,
     reader: Mutex<Option<JoinHandle<()>>>,
     wake: WakeFn,
 }
@@ -191,6 +194,7 @@ impl Session {
                 hangup: AtomicBool::new(false),
                 removed: AtomicBool::new(false),
                 exited: AtomicBool::new(false),
+                shown: AtomicBool::new(true),
                 reader: Mutex::new(None),
                 wake,
             });
@@ -243,6 +247,16 @@ impl Session {
     pub(super) fn request_hangup(&self) {
         self.hangup.store(true, Ordering::SeqCst);
         self.poke();
+    }
+
+    /// Marks the session shown or not. Showing a hidden one marks every row changed and wakes
+    /// the reader, which publishes a frame at once.
+    pub(super) fn set_shown(&self, shown: bool) {
+        let was = self.shown.swap(shown, Ordering::SeqCst);
+        if shown && !was {
+            self.state.lock().changed_all();
+            self.poke();
+        }
     }
 
     /// Waits for the reader, which returns once the shell is reaped.
@@ -798,7 +812,7 @@ impl Reader {
                 next = next.min(deadline);
             }
             let mut frame = None;
-            if state.dirty {
+            if state.dirty && self.session.shown.load(Ordering::SeqCst) {
                 let mut due = true;
                 if let Some(since) = state.hold_since {
                     let end = since + TERMINAL_RENDER_HOLD_MAX;

@@ -512,6 +512,7 @@ void __swift_bridge__$WolfCoreHandle$send_scroll(void* self, struct __swift_brid
 void __swift_bridge__$WolfCoreHandle$resize(void* self, uint16_t cols, uint16_t rows);
 void __swift_bridge__$WolfCoreHandle$resize_grid(void* self, uint64_t grid, uint16_t cols, uint16_t rows);
 void* __swift_bridge__$WolfCoreHandle$drain_intents(void* self);
+bool __swift_bridge__$WolfCoreHandle$has_pending_intents(void* self);
 void* __swift_bridge__$WolfCoreHandle$drain_commands(void* self);
 void* __swift_bridge__$WolfCoreHandle$windows(void* self);
 uint64_t __swift_bridge__$WolfCoreHandle$grid_for_win(void* self, int64_t win);
@@ -601,6 +602,7 @@ void __swift_bridge__$WolfCoreHandle$terminal_paste(void* self, uint64_t id, voi
 void __swift_bridge__$WolfCoreHandle$terminal_mouse(void* self, uint64_t id, uint8_t kind, uint8_t button, double x, double y, uint8_t mods);
 void __swift_bridge__$WolfCoreHandle$terminal_scroll(void* self, uint64_t id, uint8_t direction, uint16_t lines, double x, double y, uint8_t mods);
 void __swift_bridge__$WolfCoreHandle$terminal_focus(void* self, uint64_t id, bool gained);
+void __swift_bridge__$WolfCoreHandle$set_terminal_shown(void* self, uint64_t id, bool shown);
 void __swift_bridge__$WolfCoreHandle$resize_terminal(void* self, uint64_t id, uint16_t cols, uint16_t rows, uint32_t cell_w_px, uint32_t cell_h_px);
 void __swift_bridge__$WolfCoreHandle$close_terminal(void* self, uint64_t id);
 void* __swift_bridge__$WolfCoreHandle$live_terminals(void* self);

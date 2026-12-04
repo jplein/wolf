@@ -10,8 +10,11 @@
 //! cwd, the shell starting with `SIGPIPE` at its default, id allocation, a failed spawn, the
 //! placeholder's binding in `Snapshot.win_buffers`, `pane_status` for a terminal pane, row
 //! versions, publishing through the wake without `seq`, the publish coalescing, the render hold
-//! of synchronized output, the colours taken from the editor, and typed `:terminal`, and every
-//! shorter form Neovim accepts for it down to `:te`, opening a session in the current window.
+//! of synchronized output, the colours taken from the editor, typed `:terminal`, and every
+//! shorter form Neovim accepts for it down to `:te`, opening a session in the current window, a
+//! session marked not shown feeding its emulator and answering its program while it publishes
+//! nothing and fires no wake, and showing it again publishing every row at once without moving
+//! `Snapshot.generation`.
 //!
 //! ## Premises about the components
 //!
@@ -34,6 +37,10 @@
 //!   behind the `/var` → `/private/var` link.
 //! - Neovim's own `:terminal` makes a buffer whose `&buftype` is `terminal`, while a session's
 //!   placeholder is `nofile`, so `&buftype` tells which of the two a typed word opened.
+//! - Under `stty raw`, `dd bs=1 count=2` returns once it has read two bytes of the session's
+//!   reply to `ESC [ c`, on both platforms. The hidden-session test's `terminal_cwd` poll
+//!   measures it, with `terminal_reports.rs` measuring that a session answers `ESC [ c` and
+//!   `terminal_input.rs` that an `OSC 7` with an empty host is decoded.
 
 mod common;
 
@@ -797,6 +804,125 @@ fn a_publish_wakes_without_bumping_seq() {
         seq_before,
         "a terminal publish must not bump Snapshot.seq, which only a redraw flush may; it moved \
          from {seq_before}."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A session marked not shown still feeds its emulator and answers its program, but publishes
+/// no frame and fires no wake; marking it shown publishes a frame holding what it was fed, and
+/// that publish leaves `Snapshot.generation` where it was.
+///
+/// The script prints `out-7`, asks `ESC [ c` and reads two bytes of the reply before it reports
+/// `sub` with `OSC 7`, so `terminal_cwd` reading `sub` shows the hidden session's output was fed
+/// and its query answered.
+#[test]
+fn a_hidden_session_publishes_nothing_until_shown() {
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let sub = cwd.join("sub");
+    std::fs::create_dir(&sub).expect("failed to create sub");
+    let (core, waiter, wakes) = start_core_recording(cwd);
+    quiet_neovim(&core, &waiter);
+    let script = format!(
+        "stty -echo; printf ready; read x; echo out-$((3+4)); stty raw; printf '\\033[c'; \
+         dd bs=1 count=2 >/dev/null 2>&1; printf '\\033]7;file://%s\\007' '{}'; exec sleep 1000",
+        sub.display()
+    );
+    let id = open_session(&core, TerminalTarget::Window(0), sh_script(&script));
+    wait_for_text(&core, &waiter, id, "ready");
+    settle_for(&waiter, QUIET_SETTLE);
+
+    core.set_terminal_shown(id, false);
+    let version_hidden = frame_of(&core, id).version;
+    let generation_hidden = core.read_snapshot().generation;
+    wakes.clear();
+    core.terminal_key(id, term_key(Key::Enter));
+    poll_until(
+        &waiter,
+        "terminal_cwd to read `sub`, which the script reports only after `out-7` and two bytes \
+         of the reply to its `ESC [ c`; the core's cwd means the hidden session's output was not \
+         fed or its query was not answered",
+        || core.terminal_cwd(id),
+        |dir| dir.as_deref() == Some(sub.as_path()),
+    );
+    settle_for(&waiter, QUIET_SETTLE);
+
+    let generation_after = core.read_snapshot().generation;
+    assert_eq!(
+        generation_after, generation_hidden,
+        "premise: nothing may change the snapshot while the hidden session runs, but generation \
+         moved from {generation_hidden} to {generation_after}, so something changed it and the \
+         wakes counted below need not be the session's."
+    );
+    let hidden = frame_of(&core, id);
+    assert!(
+        hidden.version == version_hidden && !frame_text(&hidden).contains("out-7"),
+        "a session marked not shown must publish no frame: its version must stay \
+         {version_hidden} and its text lack `out-7`, but the version is {} and the frame \
+         reads:\n{}",
+        hidden.version,
+        frame_text(&hidden)
+    );
+    let fired = wakes.instants().len();
+    assert_eq!(
+        fired, 0,
+        "a session marked not shown must fire no wake, with the snapshot's generation unmoved, \
+         but {fired} fired after its output."
+    );
+
+    core.set_terminal_shown(id, true);
+    wait_for_text(&core, &waiter, id, "out-7");
+    let generation_shown = core.read_snapshot().generation;
+    assert_eq!(
+        generation_shown, generation_hidden,
+        "the publish that showing the session makes must leave Snapshot.generation at \
+         {generation_hidden}, which only a change to the snapshot advances, but it reads \
+         {generation_shown}."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Showing a session that was not shown publishes a frame at once with every row stamped at
+/// that frame's version, although the session printed nothing meanwhile.
+#[test]
+fn showing_a_session_publishes_every_row_at_once() {
+    let (core, waiter, _cwd) = start_core();
+    let id = open_session(
+        &core,
+        TerminalTarget::Window(0),
+        sh_script("stty -echo; printf ready; exec sleep 1000"),
+    );
+    wait_for_text(&core, &waiter, id, "ready");
+    settle_for(&waiter, QUIET_SETTLE);
+
+    core.set_terminal_shown(id, false);
+    settle_for(&waiter, QUIET_SETTLE);
+    let before = frame_of(&core, id).version;
+    core.set_terminal_shown(id, true);
+    let shown = poll_frame(
+        &core,
+        &waiter,
+        id,
+        &format!(
+            "a frame newer than version {before} after the session was shown again; none means \
+             showing a session publishes nothing until it prints"
+        ),
+        |frame| frame.version > before,
+    );
+    let stale: Vec<(usize, u64)> = shown
+        .row_versions
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|(_, version)| *version != shown.version)
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "showing a session must stamp every row with the shown frame's version {}, since a \
+         front-end skipped every frame while it was hidden; these rows (row, version) are not: \
+         {stale:?}.",
+        shown.version
     );
 
     core.shutdown().expect("shutdown should be Ok");

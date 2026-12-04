@@ -104,6 +104,7 @@ use crate::sidebar::SidebarPage;
 use crate::stacking::TabRecency;
 use crate::tabs_ui::{self, Attached, ClosePage, Detached, TabClose, TabId, TabUnsaved};
 use crate::titlebar_background::{empty_state_background, EmptyStateStyle};
+use crate::wake_pass::{self, WakePass};
 use crate::CellMetrics;
 
 /// Initial grid size handed to each tab's [`WolfCore`]; the authoritative size is
@@ -240,6 +241,10 @@ struct TabInner {
     /// Set by [`TabHandle::set_close_unchecked`]: this tab's next shutdown kills its Neovim,
     /// so its swap files survive.
     close_unchecked: Cell<bool>,
+    /// The snapshot `generation` this tab's last full pass read; `None` before the first.
+    painted_generation: Cell<Option<u64>>,
+    /// Set by [`TabHandle::wake`]: the next wake runs the full pass.
+    wake_requested: Cell<bool>,
 }
 
 /// A cloneable handle to ONE tab.
@@ -395,10 +400,44 @@ impl TabHandle {
         }
     }
 
-    /// Queues one wake on this tab's own channel, so its drain runs once more. A
-    /// full channel already holds one, and a closed one belongs to a closed tab.
+    /// Queues one wake on this tab's own channel, so its drain runs once more, and asks it to
+    /// run the full pass ([`TabHandle::wake_pass`]). A full channel already holds one, and a
+    /// closed one belongs to a closed tab.
     pub fn wake(&self) {
+        self.inner.wake_requested.set(true);
         let _ = self.inner.wake.try_send(());
+    }
+
+    /// What this wake of the tab runs, by [`wake_pass::wake_pass`], recording the generation a
+    /// full pass reads. A [`TabHandle::wake`], a pending layout intent or a file open waiting
+    /// on the pane view asks for the full pass. [`WakePass::Skip`] when the core is gone.
+    ///
+    /// Waiting opens count because the pane view places them only once Neovim is alive again,
+    /// and that return fires a wake that moves no generation.
+    #[must_use]
+    pub fn wake_pass(&self) -> WakePass {
+        let requested = self.inner.wake_requested.replace(false);
+        // Own statement: the core borrow drops before the pane view is asked.
+        let read = self
+            .inner
+            .core
+            .borrow()
+            .as_ref()
+            .map(|core| (core.read_snapshot().generation, core.has_pending_intents()));
+        let Some((generation, intents)) = read else {
+            return WakePass::Skip;
+        };
+        let work_queued = requested || intents || self.inner.panes.has_waiting_opens();
+        let pass = wake_pass::wake_pass(
+            generation,
+            self.inner.painted_generation.get(),
+            work_queued,
+            self.is_selected(),
+        );
+        if pass == WakePass::Full {
+            self.inner.painted_generation.set(Some(generation));
+        }
+        pass
     }
 
     /// Where this tab sits in the tab BAR, counting from zero.
@@ -537,9 +576,11 @@ impl TabHandle {
     /// (`TabHandle::refresh_empty_state`), and then its title and tooltip
     /// ([`TabHandle::refresh_label`]). `home` is the shell's captured home directory.
     ///
-    /// It runs on every painting wake of the tab, whether or not it is selected
-    /// (`AppShell::on_tab_wake`), and after a respawn.
+    /// It runs on each painting wake whose [`TabHandle::wake_pass`] is [`WakePass::Full`],
+    /// selected or not (`AppShell::on_tab_wake`), and after a respawn. It first tells the pane
+    /// view whether the tab is selected, which decides whether its sessions are shown.
     pub fn refresh(&self, home: &str) {
+        self.inner.panes.set_tab_selected(self.is_selected());
         self.inner.panes.on_render_wake();
         self.refresh_empty_state();
         self.refresh_label(home);
@@ -822,6 +863,8 @@ impl TabsInner {
                 new_tab_sidebar: parts.new_tab_sidebar,
                 close_confirmed: Cell::new(false),
                 close_unchecked: Cell::new(false),
+                painted_generation: Cell::new(None),
+                wake_requested: Cell::new(false),
             }),
         };
         // The real title arrives with this tab's first refresh; until then the bar

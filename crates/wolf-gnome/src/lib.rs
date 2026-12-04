@@ -189,6 +189,7 @@ pub mod tree;
 pub mod tree_gate;
 #[path = "sidebar/tree_view.rs"]
 pub mod tree_view;
+pub mod wake_pass;
 pub mod window;
 pub mod workspace;
 

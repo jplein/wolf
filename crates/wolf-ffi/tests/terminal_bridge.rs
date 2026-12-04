@@ -1,7 +1,8 @@
 //! Integration tests of the `wolf-ffi` terminal-session bridge: `WolfCoreHandle`'s
 //! `open_terminal`, `bind_terminal`, `terminal_frame`, the input calls, `resize_terminal`,
-//! `close_terminal`, `live_terminals` and `terminal_selection_text`, the opaque
-//! `FfiTerminalFrame` and `FfiTerminalCell` read path, and `FfiWinBuffer::terminal`.
+//! `close_terminal`, `live_terminals`, `terminal_selection_text`, `set_terminal_shown` and
+//! `has_pending_intents`, the opaque `FfiTerminalFrame` and `FfiTerminalCell` read path, and
+//! `FfiWinBuffer::terminal`.
 //!
 //! Each test starts a real, hermetic Neovim through `wolf_ffi_start` and a real `/bin/sh` in
 //! a pty, with no mocks, reusing `tests/common/mod.rs`. Core's own behaviour is proved by
@@ -647,6 +648,103 @@ fn split_target_and_bind() {
     handle.shutdown();
 }
 
+/// `set_terminal_shown` reaches the session: marked not shown it publishes nothing while its
+/// program runs on, and marked shown again it publishes what the program printed meanwhile.
+///
+/// The script prints `out-7`, asks `ESC [ c` and reads two bytes of the reply before it reports
+/// `sub` with `OSC 7`, so `terminal_cwd` reading `sub` shows the hidden session ran past them.
+#[test]
+fn shown_gates_publishing_over_the_bridge() {
+    let Some(handle) = start() else {
+        return;
+    };
+    let reports = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize");
+    let sub = reports.join("sub");
+    std::fs::create_dir(&sub).expect("failed to create sub");
+    let sub_text = sub.to_string_lossy().into_owned();
+    let id = open(
+        &handle,
+        0,
+        TARGET_WINDOW,
+        &format!(
+            "stty -echo; printf ready; read x; echo out-$((3+4)); stty raw; printf '\\033[c'; \
+             dd bs=1 count=2 >/dev/null 2>&1; printf '\\033]7;file://%s\\007' '{sub_text}'; \
+             exec sleep 600"
+        ),
+    );
+    wait_frame(&handle, id, "the script's `ready`", |frame| {
+        frame_text(frame).contains("ready")
+    });
+    sleep(NEGATIVE_SETTLE);
+
+    handle.set_terminal_shown(id, false);
+    let version_hidden = handle.terminal_frame(id).version();
+    handle.terminal_key(id, named_key(KIND_ENTER));
+    poll(
+        "terminal_cwd to read `sub`, which the script reports only after `out-7` and the reply \
+         to its `ESC [ c`",
+        || handle.terminal_cwd(id) == sub_text,
+    );
+    sleep(NEGATIVE_SETTLE);
+    let hidden = handle.terminal_frame(id);
+    assert!(
+        hidden.version() == version_hidden && !frame_text(&hidden).contains("out-7"),
+        "after set_terminal_shown(id, false) the session must publish no frame: its version \
+         must stay {version_hidden} and its text lack `out-7`, but the version is {} and the \
+         frame reads:\n{}",
+        hidden.version(),
+        frame_text(&hidden)
+    );
+
+    handle.set_terminal_shown(id, true);
+    wait_frame(
+        &handle,
+        id,
+        "`out-7` once set_terminal_shown(id, true) showed the session again",
+        |frame| frame_text(frame).contains("out-7"),
+    );
+
+    handle.shutdown();
+}
+
+/// `has_pending_intents` reports a queued layout intent until `drain_intents` takes it.
+#[test]
+fn pending_intents_read_over_the_bridge() {
+    let Some(handle) = start() else {
+        return;
+    };
+    let original = active_window(&handle);
+    let _ = handle.drain_intents();
+    assert!(
+        !handle.has_pending_intents(),
+        "right after a drain no intent waits, so has_pending_intents must be false"
+    );
+
+    open(&handle, original, TARGET_SPLIT_VERTICAL, "exec sleep 600");
+    poll(
+        "has_pending_intents to report the Split intent a split target queues",
+        || handle.has_pending_intents(),
+    );
+    // Lets any later intent of the open land, so the drain below takes all of them.
+    sleep(NEGATIVE_SETTLE);
+    let kinds: Vec<u8> = handle
+        .drain_intents()
+        .iter()
+        .map(|intent| intent.kind())
+        .collect();
+    assert!(
+        kinds.contains(&INTENT_SPLIT),
+        "the drain after has_pending_intents reported one must hold the Split intent \
+         (kind {INTENT_SPLIT}), but holds kinds {kinds:?}"
+    );
+    assert!(
+        !handle.has_pending_intents(),
+        "drain_intents took kinds {kinds:?}, so has_pending_intents must be false again"
+    );
+
+    handle.shutdown();
+}
+
 /// An unknown target opens nothing, and once the core is shut down every session call
 /// answers the empty value without panicking.
 #[test]
@@ -705,6 +803,10 @@ fn a_shut_down_handle_answers_empty() {
         !handle.bind_terminal(id, win, TARGET_WINDOW),
         "bind_terminal must return false once the core is gone"
     );
+    assert!(
+        !handle.has_pending_intents(),
+        "a shut-down core has no intent waiting, so has_pending_intents must be false"
+    );
     // None of these may panic on a gone core; each is a no-op.
     handle.terminal_key(id, named_key(KIND_ENTER));
     handle.terminal_text(id, "x".to_owned());
@@ -712,6 +814,7 @@ fn a_shut_down_handle_answers_empty() {
     handle.terminal_mouse(id, MOUSE_PRESS, BUTTON_LEFT, 1.0, 1.0, NO_MODS);
     handle.terminal_scroll(id, SCROLL_UP, 1, 1.0, 1.0, NO_MODS);
     handle.terminal_focus(id, true);
+    handle.set_terminal_shown(id, false);
     handle.resize_terminal(id, 10, 10, 8, 16);
     handle.close_terminal(id);
 }

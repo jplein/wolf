@@ -230,6 +230,7 @@ use crate::tab_view::{CoreCell, TabHandle, TabParts, TabsHandle};
 use crate::title;
 use crate::titlebar_background::{titlebar_background, TitlebarStyle};
 use crate::tree_view::TreeHandle;
+use crate::wake_pass::WakePass;
 use crate::window::{self, TREE_PANE_WIDTH};
 use crate::workspace;
 
@@ -1547,8 +1548,9 @@ impl AppShell {
     /// The body of one tab's drain: runs once per wake that tab's core fires,
     /// registered through [`crate::tab_view::TabsHandle::connect_wake`].
     ///
-    /// The order is fixed: liveness first, gating the tab's paint and the tree;
-    /// the UI-focus sync; then [`AppShell::on_render_wake`], last and ungated. See
+    /// The order is fixed: liveness first, gating the tab's paint and the tree; the pass
+    /// [`TabHandle::wake_pass`] chooses, which also gates the tree; the UI-focus sync; then
+    /// [`AppShell::on_render_wake`], last and ungated. See
     /// notes/wolf-gnome-decisions.md#threading-and-the-wake for why each step sits
     /// where it does.
     pub fn on_tab_wake(&self, tab: &TabHandle) {
@@ -1558,15 +1560,20 @@ impl AppShell {
             let _wake_guard = frame_metrics::scope(Bucket::Wake);
             let paint = self.on_liveness_wake(tab);
             if paint {
+                let pass = tab.wake_pass();
                 {
                     let _guard = frame_metrics::scope(Bucket::WakeTabs);
-                    tab.refresh(&self.inner.home);
+                    match pass {
+                        WakePass::Full => tab.refresh(&self.inner.home),
+                        WakePass::Terminals => tab.panes().on_terminal_wake(),
+                        WakePass::Skip => {}
+                    }
                     self.inner
                         .tabs
                         .sync_terminal_focus(self.inner.window.is_active());
                 }
                 // The tree shows the selected tab's files; a background tab's wake has nothing for it.
-                if tab.is_selected() {
+                if pass == WakePass::Full && tab.is_selected() {
                     let _guard = frame_metrics::scope(Bucket::WakeTree);
                     self.inner.tree.on_render_wake();
                 }
@@ -2224,6 +2231,7 @@ impl AppShell {
         if let Some(previous) = previous {
             previous.record_sidebar(self.inner.sidebar.page(), self.inner.search.fields());
             previous.capture_viewports();
+            previous.panes().set_tab_selected(false);
         }
         self.inner.picker.close();
         self.inner.palette.close();

@@ -120,7 +120,13 @@ Each session publishes a lock-guarded `TerminalFrame` under [the snapshot-and-wa
 
 Damage comes from libghostty-vt's render-state dirty tracking, which feeds `row_versions`. A front-end repaints the rows newer than the version it last painted, so independent readers share no dirty bits.
 
-A publish fires the core's existing wake, routed by its core's token on macOS, and never bumps `Snapshot.seq`, which keeps the rule that only a redraw flush does. A front-end gates a terminal repaint on the frame's `version`. Publishing is coalesced to at most one per named interval per session, about 8 ms. Synchronized output (mode 2026, through `RENDER_HOLD`) defers it until released or until a named maximum passes.
+A publish fires the core's existing wake, routed by its core's token on macOS, and advances neither `Snapshot.seq`, which only a redraw flush advances, nor `Snapshot.generation`, since it changes nothing the snapshot holds. Publishing is coalesced to at most one per named interval per session, about 8 ms. Synchronized output (mode 2026, through `RENDER_HOLD`) defers it until released or until a named maximum passes.
+
+On a wake that leaves `generation` where a tab's last full pass read it and brings no layout intent (`has_pending_intents`), a front-end skips the editor pass unless work of its own waits on it. The tab its window shows then repaints only the terminal panes whose frame `version` moved, and a background tab runs nothing.
+
+A session is shown while a pane on screen displays it: a pane of the tab its window shows, which no zoom hides. So a closed drawer's session is not shown, nor is a zoomed-away pane's or a background tab's. Each front-end sets the flag through `set_terminal_shown` for every live session on each full pass, on a zoom and on a tab switch, and a session starts shown.
+
+A session that is not shown feeds its emulator, answers the program's queries and keeps its title, `pwd` and exit handling, but builds no frame and fires no wake, apart from the frame its exit publishes as its reader ends. Showing it again marks every row changed and publishes a frame at once, as the interval and a hold allow.
 
 The default foreground and background come from the editor's highlight defaults. The 16 `ANSI` colours come from the colorscheme's `g:terminal_color_0` to `g:terminal_color_15`, which an extended `wolf_theme` carries. The cursor colour comes from `WolfCursor` when set. Core re-applies them on `ColorScheme`; palette entries 16 to 255 keep libghostty-vt's defaults.
 

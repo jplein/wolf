@@ -493,6 +493,10 @@ extension WolfCoreHandleRef {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$drain_intents(ptr))
     }
 
+    public func has_pending_intents() -> Bool {
+        __swift_bridge__$WolfCoreHandle$has_pending_intents(ptr)
+    }
+
     public func drain_commands() -> RustVec<FfiCommand> {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$drain_commands(ptr))
     }
@@ -847,6 +851,10 @@ extension WolfCoreHandleRef {
 
     public func terminal_focus(_ id: UInt64, _ gained: Bool) {
         __swift_bridge__$WolfCoreHandle$terminal_focus(ptr, id, gained)
+    }
+
+    public func set_terminal_shown(_ id: UInt64, _ shown: Bool) {
+        __swift_bridge__$WolfCoreHandle$set_terminal_shown(ptr, id, shown)
     }
 
     public func resize_terminal(_ id: UInt64, _ cols: UInt16, _ rows: UInt16, _ cell_w_px: UInt32, _ cell_h_px: UInt32) {

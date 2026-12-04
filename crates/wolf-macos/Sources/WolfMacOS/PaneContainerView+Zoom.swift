@@ -54,10 +54,12 @@ extension PaneContainerView {
     syncZoom()
   }
 
-  /// Sizes the panes and the preview web views to what the zoom shows, and redraws.
+  /// Sizes the panes and the preview web views to what the zoom shows, shows or hides the
+  /// terminal sessions with it, and redraws.
   private func syncZoom() {
     syncGridSizes()
     syncPreviewWebViews()
+    syncTerminalViews()
     needsDisplay = true
   }
 }
