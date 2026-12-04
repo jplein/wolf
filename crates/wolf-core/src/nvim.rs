@@ -972,12 +972,12 @@ impl NvimProcess {
     /// [`crate::render::Snapshot::markdown_cursors`].
     ///
     /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
-    /// any tabpage shows its preview scratch, as the last window scan found, or it is
-    /// the browser preview's pinned buffer. Nothing else reads them, and each costs core
-    /// a write lock and a wake. When the window scan finds a preview of a source that
-    /// the scan before it did not, it sends that source's dirty tick, and its cursor
-    /// read from a normal window showing it, before its own `wolf_preview`, so the
-    /// preview starts current. `_G.wolf_emit_markdown_dirty` and
+    /// any tabpage shows its preview scratch, as a sweep of the windows at that event
+    /// finds, or it is the browser preview's pinned buffer. Nothing else reads them,
+    /// and each costs core a write lock and a wake. When the window scan finds a
+    /// preview of a source that the scan before it did not, it sends that source's
+    /// dirty tick, and its cursor read from a normal window showing it, before its own
+    /// `wolf_preview`, so the preview starts current. `_G.wolf_emit_markdown_dirty` and
     /// `_G.wolf_emit_markdown_cursor` send ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
     /// into a window, so a freshly opened preview has an anchor immediately.
