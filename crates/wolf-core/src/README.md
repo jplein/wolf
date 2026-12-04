@@ -68,7 +68,7 @@ The `nvim-rs` handler: folds each `redraw` notification into `RedrawFold`, which
 
 **Public API**
 
-- `RedrawFold` is public for the headless tests alone.
+- `RedrawFold` and `FoldOutcome` are public for the headless tests alone.
 
 **Decisions**
 
