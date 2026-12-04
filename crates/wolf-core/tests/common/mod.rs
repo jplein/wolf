@@ -9,7 +9,8 @@
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
-//! [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the terminal extras built
+//! [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the notification counter
+//! [`count_notifications`] and [`notification_count`], the terminal extras built
 //! on the shared session helpers, [`thread_names`], and the browser preview's loopback HTTP client:
 //! [`HttpResponse`], [`own_host`], [`loopback_connect`], [`http_request`], [`http_get`], the URL
 //! splitters [`port_from_url`], [`path_from_url`] and [`prefix_from_url`], and
@@ -455,6 +456,42 @@ pub fn probe_values(core: &WolfCore, exprs: &[&str], probe: &Path) -> Vec<String
         }
         std::thread::sleep(PROBE_POLL_INTERVAL);
     }
+}
+
+/// The `:lua` line [`count_notifications`] types. The first run wraps `vim.rpcnotify`, keeping the
+/// original as `_G.wolf_test_send`; every run empties `_G.wolf_test_counts`.
+const COUNT_NOTIFICATIONS_LUA: &str = "lua if not _G.wolf_test_send then \
+     _G.wolf_test_send = vim.rpcnotify; \
+     vim.rpcnotify = function(chan, name, ...) \
+     _G.wolf_test_counts[name] = (_G.wolf_test_counts[name] or 0) + 1; \
+     return _G.wolf_test_send(chan, name, ...) end end; \
+     _G.wolf_test_counts = {}";
+
+/// Starts counting, by name, every notification `init.lua` sends from here on, from zero.
+///
+/// It types a `:lua` line through [`ex_command`], so the count starts after every key sent
+/// before it and before every key sent after it. A second call restarts the count. It counts
+/// what Neovim sends, not what core applies, and it relies on every emitter looking
+/// `vim.rpcnotify` up when it sends rather than holding its own copy. [`notification_count`]
+/// reads a count.
+pub fn count_notifications(core: &WolfCore) {
+    ex_command(core, COUNT_NOTIFICATIONS_LUA);
+}
+
+/// How many `name` notifications Neovim has sent since the last [`count_notifications`], read
+/// through [`probe_values`] at `probe`, so after every key sent before it. Panics when
+/// [`count_notifications`] never ran, since the count it would read is then missing.
+pub fn notification_count(core: &WolfCore, name: &str, probe: &Path) -> u64 {
+    let expr = format!("luaeval(\"_G.wolf_test_counts['{name}'] or 0\")");
+    let value = probe_values(core, &[&expr], probe)
+        .pop()
+        .expect("probe_values returns one value per expression");
+    value.parse().unwrap_or_else(|e| {
+        panic!(
+            "the count of {name:?} read {value:?}, which is no count ({e}): was \
+             count_notifications called first?"
+        )
+    })
 }
 
 /// The `en.utf-8.spl` the live nvim's `$VIMRUNTIME` ships, read through [`probe_values`].

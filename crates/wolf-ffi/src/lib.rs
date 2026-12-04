@@ -661,6 +661,9 @@ mod ffi {
         // Grid `grid`'s published frame, shared rather than copied; the empty frame (stamp 0, 0x0) for
         // an absent grid or a gone core.
         fn grid_frame(&self, grid: u64) -> FfiGridFrame;
+        // Advanced by every change to the snapshot, a flush and each out-of-band facet alike; 0 for
+        // a gone core.
+        fn snapshot_generation(&self) -> u64;
         fn send_key(&self, ev: FfiKeyEvent);
         // Forwards via `nvim_input_mouse` on `ev.grid` with grid-local row/col; a no-op on an
         // unrecognized button/action discriminant.
@@ -3123,6 +3126,18 @@ impl WolfCoreHandle {
             return FfiGridFrame::default();
         };
         FfiGridFrame::from_snapshot(&core.read_snapshot(), grid)
+    }
+
+    /// The snapshot's change counter, [`wolf_core::Snapshot::generation`]: every change to the
+    /// snapshot advances it, a flush and each out-of-band facet alike, so a wake that leaves it
+    /// where the front-end last read it changed nothing the snapshot holds. `0` once the core is
+    /// shut down.
+    #[must_use]
+    pub fn snapshot_generation(&self) -> u64 {
+        self.core
+            .borrow()
+            .as_ref()
+            .map_or(0, |core| core.read_snapshot().generation)
     }
 
     /// Requests a grid resize.

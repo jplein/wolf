@@ -505,6 +505,7 @@ struct __swift_bridge__$FfiColor __swift_bridge__$WolfCoreHandle$default_bg(void
 uint64_t __swift_bridge__$WolfCoreHandle$cursor_grid(void* self);
 struct __swift_bridge__$FfiViewport __swift_bridge__$WolfCoreHandle$grid_viewport(void* self, uint64_t grid);
 void* __swift_bridge__$WolfCoreHandle$grid_frame(void* self, uint64_t grid);
+uint64_t __swift_bridge__$WolfCoreHandle$snapshot_generation(void* self);
 void __swift_bridge__$WolfCoreHandle$send_key(void* self, struct __swift_bridge__$FfiKeyEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_mouse(void* self, struct __swift_bridge__$FfiMouseEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_scroll(void* self, struct __swift_bridge__$FfiScrollEvent ev);

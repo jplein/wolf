@@ -123,7 +123,7 @@ The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, 
 - **A drainable queue.** Core enqueues discrete requests — layout intents, commands — in arrival order, and the front-end drains them on each wake.
 - **A blocking query.** A few calls need an answer from Neovim before the front-end can act. Each returns a neutral fallback (`""`, `0`, `None`, an empty `Vec`) on any error or timeout, so no error channel crosses the boundary and a wedged nvim is indistinguishable from an empty answer.
 
-One rule governs every wake: only a redraw `flush` bumps `Snapshot.seq`. The snapshot-facing out-of-band [`wolf_*` notifications](init-lua-contract.md#setup-helpers) fire the same wake without bumping it, so a front-end that gates its repaint on `seq` alone misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/README.md#redrawrs)).
+One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`. A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/README.md#redrawrs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
 
 A `wolf_*` notification wakes the front-end when it changes something a front-end reads: the snapshot, a drainable queue, or the state behind a `WolfCore` accessor such as `live_cwd`, `live_terminals` or `terminal_frame`. A new notification is checked against this condition rather than against a list. Its handler fires the wake once the change is in place, unless the change brings a later wake of its own, and fires none when it changes nothing a front-end reads. The notifications whose handler fires no wake are examples:
 
@@ -135,13 +135,14 @@ The FFI-level shape of each contract — the Swift-facing signatures, the opaque
 
 ### Output: render state (core → front-end)
 
-`Snapshot` holds only flushed redraw state. The redraw handler applies each `redraw` notification to a working copy that only it reads, and at `flush` publishes each changed grid as an immutable frame with a version per row and a stamp per grid, replaces the other painting fields with the copy's, and advances `seq`, so a read never sees a screen update partly applied. The write lock is held only for that swap, so a reader can clone the grid frames it needs and drop the lock before painting. Its painting fields:
+`Snapshot` holds only flushed redraw state. The redraw handler applies each `redraw` notification to a working copy that only it reads, and at `flush` publishes each changed grid as an immutable frame with a version per row and a stamp per grid, replaces the other painting fields with the copy's, and advances `seq` and `generation`, so a read never sees a screen update partly applied. The write lock is held only for that swap, so a reader can clone the grid frames it needs and drop the lock before painting. Its painting fields:
 
 - `grids: HashMap<u64, Arc<GridFrame>>` — one immutable frame per Neovim grid id. A `GridFrame` derefs to its `Grid` of cells, row-major, each `Cell` one grapheme cluster plus an `hl_id`. Its `row_versions` hold the `seq` at which each row last changed and its `stamp` the `seq` at which anything in it did; a resize, a clear or new default colors set every row, and a flush that leaves a grid untouched keeps its frame. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
 - `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `linecount`) for a synthesized scrollbar.
 - `seq: u64` — the frame counter.
+- `generation: u64` — the change counter: every change to the snapshot advances it, a flush and each out-of-band facet alike.
 
 The native widget surfaces are folded from the same notifications and published at the same `flush`:
 
@@ -149,7 +150,7 @@ The native widget surfaces are folded from the same notifications and published 
 - `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
-The remaining facets arrive out-of-band, each from its own [`wolf_*` notification](init-lua-contract.md#setup-helpers), each firing the wake without bumping `seq`:
+The remaining facets arrive out-of-band, each from its own [`wolf_*` notification](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
 - `active_win: Option<i64>`, `current_tabpage: i64` — the focused window and tabpage.

@@ -1,6 +1,7 @@
 //! Headless coverage for `RedrawFold`: Neovim's `redraw` notifications are folded into a working
 //! copy and published into the shared snapshot only at `flush`, each grid as a frame whose row
-//! versions and stamp say at which flush its rows last changed.
+//! versions and stamp say at which flush its rows last changed. Each publish advances the
+//! snapshot's `generation` once.
 //!
 //! No Neovim runs: each case feeds hand-built batches in the wire shape Neovim sends, one
 //! `[name, args...]` array per event, and reads what a front-end would read from
@@ -489,6 +490,30 @@ fn new_default_colors_set_every_row_of_every_grid() {
              to 2"
         );
     }
+}
+
+#[test]
+fn a_flush_advances_generation_once_and_an_unflushed_batch_not_at_all() {
+    let mut fold = Fold::new();
+    let g0 = fold.shared.read().generation;
+
+    fold.apply(unflushed_batch());
+    let unflushed = fold.shared.read().generation;
+    assert_eq!(
+        unflushed, g0,
+        "a batch with no `flush` publishes nothing, so it must leave generation at {g0}; left \
+         is generation after it"
+    );
+
+    fold.flush(vec![grid_line(OUTER_GRID, 0, 0, "z")]);
+    let flushed = fold.shared.read().generation;
+    assert_eq!(
+        flushed,
+        g0 + 1,
+        "one `flush` publishes once, so it must advance generation from {g0} by exactly 1; left \
+         is generation after it, at seq {}",
+        fold.seq()
+    );
 }
 
 #[test]

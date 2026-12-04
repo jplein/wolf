@@ -415,6 +415,16 @@ end
 -- See specs/init-lua-contract.md#wolf_setup_current_file_trackingchan.
 function _G.wolf_setup_current_file_tracking(chan)
 	local group = vim.api.nvim_create_augroup("WolfCurrentFile", { clear = true })
+	-- One :edit fires several of the events below with the same state; only a change is sent.
+	-- See runtime/nvim/README.md#decisions.
+	local last = {}
+	local function send(path, filetype, is_preview, full_width)
+		if path == last[1] and filetype == last[2] and is_preview == last[3] and full_width == last[4] then
+			return
+		end
+		last = { path, filetype, is_preview, full_width }
+		vim.rpcnotify(chan, "wolf_current_file", path, filetype, is_preview, full_width)
+	end
 	local function emit()
 		local buf = vim.api.nvim_get_current_buf()
 		if vim.b[buf].wolf_preview_source ~= nil then
@@ -425,16 +435,9 @@ function _G.wolf_setup_current_file_tracking(chan)
 			if source_bufnr ~= nil and vim.api.nvim_buf_is_valid(source_bufnr) then
 				full_width = vim.b[source_bufnr].wolf_full_width == true
 			end
-			vim.rpcnotify(chan, "wolf_current_file", "", "", true, full_width)
+			send("", "", true, full_width)
 		else
-			vim.rpcnotify(
-				chan,
-				"wolf_current_file",
-				vim.fn.expand("%:p"),
-				vim.bo.filetype,
-				false,
-				vim.b[buf].wolf_full_width == true
-			)
+			send(vim.fn.expand("%:p"), vim.bo.filetype, false, vim.b[buf].wolf_full_width == true)
 		end
 	end
 	-- Exposed so a background bind, whose autocmd emit describes the wrong pane, can re-assert it.
@@ -2265,6 +2268,19 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	return preview_buf
 end
 
+-- See specs/init-lua-contract.md#wolf_pin_browser_preview.
+function _G.wolf_pin_browser_preview()
+	if vim.bo.filetype ~= "markdown" then
+		return 0
+	end
+	local buf = vim.api.nvim_get_current_buf()
+	_G.wolf_browser_preview_buf = buf
+	if _G.wolf_emit_markdown_dirty then
+		_G.wolf_emit_markdown_dirty(buf)
+	end
+	return buf
+end
+
 -- See specs/init-lua-contract.md#wolf_open_preview.
 function _G.wolf_open_preview()
 	if vim.bo.filetype ~= "markdown" then
@@ -2273,8 +2289,8 @@ function _G.wolf_open_preview()
 	local source_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.api.nvim_buf_get_name(source_buf)
 
-	-- Emit the source cursor before the bind: afterwards emit_cursor's preview-scratch guard bails,
-	-- leaving the new preview with no scroll anchor.
+	-- Sent before the bind: afterwards no normal window shows the source to read its cursor from, in
+	-- place, leaving the new preview with no scroll anchor.
 	if _G.wolf_emit_markdown_cursor then
 		_G.wolf_emit_markdown_cursor(source_buf)
 	end
@@ -2428,7 +2444,8 @@ function _G.wolf_preview_in_other(target_win)
 	local source_buf = vim.api.nvim_get_current_buf()
 	local source_path = vim.api.nvim_buf_get_name(source_buf)
 
-	-- Emit the source cursor before the bind, as in wolf_open_preview.
+	-- Sent before the bind, as in wolf_open_preview, though here the source keeps a window the scan
+	-- can read its cursor from; core drops an unchanged repeat without a wake.
 	if _G.wolf_emit_markdown_cursor then
 		_G.wolf_emit_markdown_cursor(source_buf)
 	end
@@ -2520,8 +2537,10 @@ end
 function _G.wolf_setup_preview(chan)
 	local group = vim.api.nvim_create_augroup("WolfPreview", { clear = true })
 
-	local function emit_previews()
+	-- The wolf_preview list, and the set of the valid source bufnrs it names.
+	local function sweep()
 		local list = {}
+		local sources = {}
 		for _, win in ipairs(vim.api.nvim_list_wins()) do
 			local buf = vim.api.nvim_win_get_buf(win)
 			local src = vim.b[buf].wolf_preview_source
@@ -2532,10 +2551,92 @@ function _G.wolf_setup_preview(chan)
 				local full_width = false
 				if source_bufnr ~= -1 and vim.api.nvim_buf_is_valid(source_bufnr) then
 					full_width = vim.b[source_bufnr].wolf_full_width == true
+					sources[source_bufnr] = true
 				end
 				list[#list + 1] = { win, source_bufnr, src, full_width }
 			end
 		end
+		return list, sources
+	end
+
+	-- Only a previewed buffer's tick and cursor are sent, since nothing else reads them.
+	-- See specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent
+	local function previewed(buf)
+		if buf == _G.wolf_browser_preview_buf then
+			return true
+		end
+		local _, sources = sweep()
+		return sources[buf] == true
+	end
+
+	local function emit_dirty(buf)
+		if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype == "markdown" then
+			vim.rpcnotify(chan, "wolf_markdown_dirty", buf, vim.api.nvim_buf_get_changedtick(buf))
+		end
+	end
+
+	-- Ungated, for a buffer a preview is about to show; wolf_pin_browser_preview calls it.
+	_G.wolf_emit_markdown_dirty = emit_dirty
+
+	-- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
+	local function emit_cursor(buf, win)
+		win = win or vim.api.nvim_get_current_win()
+		if not buf or not vim.api.nvim_buf_is_valid(buf) then
+			return
+		end
+		-- line('.', win) / charcol('.', win) read that window, so only the buffer it shows may report.
+		if vim.api.nvim_win_get_buf(win) ~= buf then
+			return
+		end
+		-- Load-bearing: bufload() fires BufEnter in nvim's autocmd window with a fabricated (1, 0) cursor.
+		-- Only a normal window has a real one; see runtime/nvim/README.md#decisions.
+		if vim.fn.win_gettype(win) ~= "" then
+			return
+		end
+		-- Explicit, unlike wolf_markdown_dirty's incidental exclusion: a :filetype detect on a scratch
+		-- must never leak a cursor that describes the rendered text.
+		if vim.bo[buf].filetype ~= "markdown" or vim.b[buf].wolf_preview_source ~= nil then
+			return
+		end
+		local line = vim.fn.line(".", win)
+		-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
+		-- char_len, which the front-end tolerates.
+		local char_col = vim.fn.charcol(".", win) - 1
+		if char_col < 0 then
+			char_col = 0
+		end
+		vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
+	end
+
+	-- Expose the emit closure (it closes over `chan`) so wolf_open_preview can
+	-- re-emit BEFORE it binds the preview scratch into a window -- see the call site.
+	_G.wolf_emit_markdown_cursor = emit_cursor
+
+	-- The scan runs inside nvim_win_set_buf with the scratch's window current, so the source's cursor
+	-- is read from a normal window that shows it, if any does.
+	local function emit_cursor_shown(buf)
+		for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+			if vim.fn.win_gettype(w) == "" then
+				emit_cursor(buf, w)
+				return
+			end
+		end
+	end
+
+	-- The sources the last scan found previewed.
+	local shown = {}
+
+	local function emit_previews()
+		local list, sources = sweep()
+		-- A newly previewed source sends its tick and cursor before wolf_preview, so the preview
+		-- starts current rather than from values that went stale while nothing was sent.
+		for source in pairs(sources) do
+			if not shown[source] then
+				emit_dirty(source)
+				emit_cursor_shown(source)
+			end
+		end
+		shown = sources
 		vim.rpcnotify(chan, "wolf_preview", list)
 	end
 
@@ -2554,66 +2655,26 @@ function _G.wolf_setup_preview(chan)
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
 		group = group,
 		callback = function(ev)
-			if vim.bo[ev.buf].filetype == "markdown" then
-				vim.rpcnotify(
-					chan,
-					"wolf_markdown_dirty",
-					ev.buf,
-					vim.api.nvim_buf_get_changedtick(ev.buf)
-				)
+			if previewed(ev.buf) then
+				emit_dirty(ev.buf)
 			end
 		end,
 	})
 
-	-- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
-	local function emit_cursor(buf)
-		if not buf or not vim.api.nvim_buf_is_valid(buf) then
-			return
-		end
-		-- line('.') / charcol('.') read the current window, so only the current buffer may report.
-		if buf ~= vim.api.nvim_get_current_buf() then
-			return
-		end
-		-- Load-bearing: bufload() fires BufEnter in nvim's autocmd window with a fabricated (1, 0) cursor.
-		-- Only a normal window has a real one; see runtime/nvim/README.md#decisions.
-		if vim.fn.win_gettype() ~= "" then
-			return
-		end
-		if vim.bo[buf].filetype ~= "markdown" then
-			return
-		end
-		-- Explicit, unlike wolf_markdown_dirty's incidental exclusion: a :filetype detect on a scratch
-		-- must never leak a cursor that describes the rendered text.
-		if vim.b[buf].wolf_preview_source ~= nil then
-			return
-		end
-		local line = vim.fn.line(".")
-		-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
-		-- char_len, which the front-end tolerates.
-		local char_col = vim.fn.charcol(".") - 1
-		if char_col < 0 then
-			char_col = 0
-		end
-		vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
-	end
-
-	-- Expose the emit closure (it closes over `chan`) so wolf_open_preview can
-	-- re-emit BEFORE it binds the preview scratch into a window -- see the call site.
-	_G.wolf_emit_markdown_cursor = emit_cursor
-
-	-- BufEnter/BufWinEnter are load-bearing: :edit fires CursorMoved before filetype detection, so a
-	-- buffer only looked at would report no cursor. See runtime/nvim/README.md#decisions.
+	-- BufEnter/BufWinEnter are load-bearing: a switch to a previewed buffer that keeps the window's
+	-- cursor fires no CursorMoved. See runtime/nvim/README.md#decisions.
 	vim.api.nvim_create_autocmd({ "CursorMoved", "CursorMovedI", "BufEnter", "BufWinEnter" }, {
 		group = group,
 		callback = function(ev)
+			if not previewed(ev.buf) then
+				return
+			end
 			emit_cursor(ev.buf)
 		end,
 	})
 
 	-- Initial emit so an already-open preview is reflected without a window event.
 	emit_previews()
-	-- ...and so the startup buffer's cursor is known without waiting for a move.
-	emit_cursor(vim.api.nvim_get_current_buf())
 end
 
 -- Must stay the last statement, so init_user.lua overrides what init.lua sets as it loads.

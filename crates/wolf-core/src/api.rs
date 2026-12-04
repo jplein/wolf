@@ -834,7 +834,7 @@ impl WolfCore {
     /// `WOLF_RPC_TIMEOUT_MS`) so a wedged nvim degrades to `""` (or, for the cwd
     /// query, no root) on [`NvimError::Timeout`] rather than hanging: the pinned
     /// bufnr
-    /// ([`crate::nvim::NvimProcess::current_markdown_bufnr`], non-positive → `""`),
+    /// ([`crate::nvim::NvimProcess::pin_browser_preview`], non-positive → `""`),
     /// the pinned file's absolute path
     /// ([`crate::nvim::NvimProcess::buffer_path`]), and the captive nvim's cwd
     /// ([`crate::nvim::NvimProcess::current_dir`]). These build the
@@ -852,10 +852,10 @@ impl WolfCore {
         // borrow to a local, so no `Ref` guard is held across the `.await`.
         let bufnr = {
             let nvim = self.nvim.borrow();
-            match self.block_on_queued("current_markdown_bufnr", nvim.current_markdown_bufnr()) {
+            match self.block_on_queued("pin_browser_preview", nvim.pin_browser_preview()) {
                 Ok(bufnr) => bufnr,
                 Err(e) => {
-                    tracing::warn!("open_in_browser: current_markdown_bufnr failed: {e}");
+                    tracing::warn!("open_in_browser: pin_browser_preview failed: {e}");
                     return String::new();
                 }
             }

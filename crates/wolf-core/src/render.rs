@@ -10,10 +10,12 @@
 //! ## Locking invariant
 //!
 //! There is exactly one [`parking_lot::RwLock`] guarding the snapshot. The redraw
-//! handler takes the *write* lock only to swap a flushed screen update in, never
-//! holds it across an `.await`, and fires the wake callback only *after* the lock
-//! is dropped. Readers take the *read* lock, and may clone the [`GridFrame`]s they
-//! need and drop it before painting.
+//! handler takes the *write* lock only to swap a flushed screen update in or to apply an
+//! out-of-band facet that changed, never holds it across an `.await`, and fires the wake
+//! callback only *after* the lock is dropped. Every write guard advances
+//! [`Snapshot::generation`] as it drops, so a writer that changes nothing takes none.
+//! Readers take the *read* lock, and may clone the [`GridFrame`]s they need and drop it
+//! before painting.
 
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut, Range};
@@ -892,8 +894,10 @@ pub struct Snapshot {
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
     /// one `[bufnr, tick]` entry. The front-end joins a preview's `source_bufnr` to
-    /// its tick to decide when to re-pull rendered HTML. Because it is not a redraw
-    /// frame, updating it does NOT bump `seq`. Defaults to empty.
+    /// its tick to decide when to re-pull rendered HTML. `init.lua` sends the
+    /// notification only for a previewed buffer, so a buffer no preview shows keeps a
+    /// stale entry or none. Because it is not a redraw frame, updating it does NOT bump
+    /// `seq`. Defaults to empty.
     pub markdown_ticks: HashMap<i64, u64>,
     /// Per-source-buffer editing CURSOR position, keyed by the SOURCE Markdown
     /// buffer number (an `i64`) — the SAME key space as [`Snapshot::markdown_ticks`]
@@ -901,8 +905,10 @@ pub struct Snapshot {
     /// via the `wolf_markdown_cursor` notification (see [`crate::redraw`]): each
     /// emit UPSERTS one `[bufnr, line, char_col]` triple. The front-end joins a
     /// preview's `source_bufnr` to its cursor to scroll the matching
-    /// `wl-{line}-{col}` marker into view. Because it is not a redraw frame,
-    /// updating it does NOT bump `seq`. Defaults to empty.
+    /// `wl-{line}-{col}` marker into view. `init.lua` sends the notification only for
+    /// a previewed buffer, so a buffer no preview shows keeps a stale entry or none.
+    /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
+    /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
     /// Per-tabpage tab-local working directory, keyed by the Neovim TABPAGE handle
     /// (an `i64`), each an absolute canonicalized cwd (`getcwd(-1, <number>)`).
@@ -944,6 +950,10 @@ pub struct Snapshot {
     pub pending_confirm: Option<PendingConfirm>,
     /// Monotonic frame sequence number, bumped on each `flush`.
     pub seq: u64,
+    /// The change counter, advanced as each [`SnapshotWriteGuard`] drops, so every change to
+    /// the snapshot advances it: a flush and each out-of-band facet alike. Only a flush
+    /// advances [`seq`](Self::seq).
+    pub generation: u64,
 }
 
 /// Returns a shared, empty `0x0` grid used as the [`Snapshot::active_grid`]
@@ -1235,6 +1245,8 @@ mod tests {
     const SEED_GRID: u64 = 4;
     /// The `seq` seeded before a respawn reset, which the reset must keep.
     const SEED_SEQ: u64 = 42;
+    /// The `generation` seeded before a respawn reset, which the reset must carry and advance.
+    const SEED_GENERATION: u64 = 1000;
     /// The tabpage handle seeded as current before a respawn reset.
     const SEED_TABPAGE: i64 = 3;
     /// A grid size other than the initial one, so a reset that keeps the live outer
@@ -1244,7 +1256,8 @@ mod tests {
     const LIVE_ROWS: usize = 40;
 
     /// Fills `snap` with what a dead nvim leaves behind: a window and its grid, a
-    /// resized outer grid, an open command line, a `seq`, and the three capture fields.
+    /// resized outer grid, an open command line, a `seq`, a `generation`, and the three
+    /// capture fields.
     fn seed_dead_nvim_state(snap: &mut Snapshot) {
         *snap.grid_mut(SEED_GRID) = Grid::new(TEST_COLS, TEST_ROWS);
         snap.grid_mut(OUTER_GRID_ID).resize(LIVE_COLS, LIVE_ROWS);
@@ -1259,6 +1272,7 @@ mod tests {
         snap.active_win = Some(TEST_WIN);
         snap.cmdline.active = true;
         snap.seq = SEED_SEQ;
+        snap.generation = SEED_GENERATION;
         snap.open_files.insert(
             SEED_TABPAGE,
             TabFiles {
@@ -1270,7 +1284,8 @@ mod tests {
         snap.current_tabpage = SEED_TABPAGE;
     }
 
-    /// Asserts that `snap` is a fresh snapshot that kept `seq` and the capture fields.
+    /// Asserts that `snap` is a fresh snapshot that kept `seq`, `generation` and the capture
+    /// fields.
     fn assert_reset(snap: &Snapshot, how: &str) {
         assert!(
             snap.windows.is_empty() && snap.active_win.is_none(),
@@ -1300,6 +1315,11 @@ mod tests {
             "{how}: seq is monotonic and must be carried"
         );
         assert!(
+            snap.generation > SEED_GENERATION,
+            "{how}: generation is monotonic and must be carried, never reset; got {}",
+            snap.generation
+        );
+        assert!(
             snap.open_files.contains_key(&SEED_TABPAGE),
             "{how}: open_files must be carried for a capture after a failed respawn"
         );
@@ -1313,8 +1333,8 @@ mod tests {
         );
     }
 
-    /// A respawn reset starts the snapshot over at its initial size, keeping only
-    /// `seq` and the three capture fields.
+    /// A respawn reset starts the snapshot over at its initial size, keeping only `seq`,
+    /// `generation` and the three capture fields.
     #[test]
     fn reset_for_respawn_starts_over_and_keeps_seq_and_capture_fields() {
         let shared = SharedSnapshot::new(TEST_COLS, TEST_ROWS);
@@ -1349,6 +1369,44 @@ mod tests {
             let guard = shared.write_async().await;
             assert_reset(&guard, "pending reset applied by write_async()");
         });
+    }
+
+    /// With a respawn reset pending, `publish_changed` writes a value equal to the dead nvim's,
+    /// so the reset its write applies first cannot wipe it.
+    #[test]
+    fn publish_changed_writes_an_unchanged_value_while_a_reset_is_pending() {
+        let shared = SharedSnapshot::new(TEST_COLS, TEST_ROWS);
+        seed_dead_nvim_state(&mut shared.write());
+        {
+            let _reader = shared.read();
+            shared.reset_for_respawn();
+        }
+        assert!(
+            shared.reset_pending.load(Ordering::SeqCst),
+            "premise: a reset made under a reader must be left pending"
+        );
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        let applied = rt.block_on(shared.publish_changed(
+            |snap| snap.active_win == Some(TEST_WIN),
+            |snap| snap.active_win = Some(TEST_WIN),
+        ));
+        assert!(
+            applied,
+            "with a reset pending, an active window equal to the dead nvim's must be written"
+        );
+        drop(shared.write());
+        let snap = shared.read();
+        assert!(
+            snap.windows.is_empty(),
+            "premise: the pending reset must have been applied"
+        );
+        assert_eq!(
+            snap.active_win,
+            Some(TEST_WIN),
+            "the fresh nvim's active window must survive the pending reset and the next write"
+        );
     }
 
     /// A message of `kind` holding one line of `text`.
@@ -1444,8 +1502,9 @@ pub struct SharedSnapshot {
     dismissable_toast: Arc<AtomicBool>,
 }
 
-/// A write guard over a [`SharedSnapshot`]. Dropping it records, under the lock, whether the
-/// toast it leaves holds anything a dismissal would remove.
+/// A write guard over a [`SharedSnapshot`]. Dropping it advances [`Snapshot::generation`] and
+/// records, under the lock, whether the toast it leaves holds anything a dismissal would
+/// remove. Taking one is a change, so a writer that would change nothing takes none.
 #[must_use = "if unused the write lock is released at once"]
 pub struct SnapshotWriteGuard<'a> {
     guard: RwLockWriteGuard<'a, Snapshot>,
@@ -1468,6 +1527,7 @@ impl DerefMut for SnapshotWriteGuard<'_> {
 
 impl Drop for SnapshotWriteGuard<'_> {
     fn drop(&mut self) {
+        self.guard.generation = self.guard.generation.wrapping_add(1);
         self.dismissable_toast
             .store(self.guard.toast.is_dismissable(), Ordering::SeqCst);
     }
@@ -1491,8 +1551,9 @@ impl SharedSnapshot {
     /// Starts the snapshot over, as at [`new`](Self::new), for a respawned nvim.
     ///
     /// A fresh nvim numbers its windows from 1000 and its tabpages from 1 again, so
-    /// anything the dead one left would be read as the fresh one's. Three things carry
-    /// over: `seq`, which is monotonic and which flush waiters key on; and `open_files`,
+    /// anything the dead one left would be read as the fresh one's. Five things carry
+    /// over: `seq` and `generation`, which are monotonic and which flush waiters and
+    /// front-ends key on, the reset's own guard advancing `generation`; and `open_files`,
     /// `tab_cwds` and `current_tabpage`, which front-ends capture before a restart and
     /// must still find if this respawn fails. The fresh nvim replaces each of the three
     /// wholesale during its setup.
@@ -1633,6 +1694,32 @@ impl SharedSnapshot {
         }
     }
 
+    /// Applies `change` to the published snapshot unless `unchanged` finds the value it would
+    /// write already published, and returns whether it applied it. A facet handler wakes only on
+    /// `true`, so a notification that changes nothing takes no write lock, advances no
+    /// [`Snapshot::generation`] and fires no wake.
+    ///
+    /// While a [`reset_for_respawn`](Self::reset_for_respawn) is pending it applies `change`
+    /// without comparing. Readers then still see the dead nvim's snapshot, which a fresh nvim's
+    /// first notifications often equal, since it reuses the same handles, and the reset that the
+    /// next write applies would wipe a value skipped here.
+    ///
+    /// The compare takes the read lock and the change the write lock, and no other writer
+    /// changes a facet between the two: nvim-rs applies notifications one at a time in its
+    /// handler loop, and a restart resets the snapshot, or leaves the reset pending, only after
+    /// the dead process's handler loop has ended and before the fresh one starts.
+    pub(crate) async fn publish_changed(
+        &self,
+        unchanged: impl FnOnce(&Snapshot) -> bool,
+        change: impl FnOnce(&mut Snapshot),
+    ) -> bool {
+        let apply = self.reset_pending.load(Ordering::SeqCst) || !unchanged(&self.read());
+        if apply {
+            change(&mut *self.write_async().await);
+        }
+        apply
+    }
+
     /// Clones the handle (shares the same underlying lock).
     #[must_use]
     pub fn clone_handle(&self) -> Self {
@@ -1640,11 +1727,12 @@ impl SharedSnapshot {
     }
 }
 
-/// Replaces `snap` with a fresh `cols * rows` snapshot, keeping `seq` and the three
-/// capture fields; see [`SharedSnapshot::reset_for_respawn`].
+/// Replaces `snap` with a fresh `cols * rows` snapshot, keeping `seq`, `generation` and the
+/// three capture fields; see [`SharedSnapshot::reset_for_respawn`].
 fn reset_snapshot(snap: &mut Snapshot, cols: usize, rows: usize) {
     let mut fresh = Snapshot::new(cols, rows);
     fresh.seq = snap.seq;
+    fresh.generation = snap.generation;
     fresh.open_files = std::mem::take(&mut snap.open_files);
     fresh.tab_cwds = std::mem::take(&mut snap.tab_cwds);
     fresh.current_tabpage = snap.current_tabpage;

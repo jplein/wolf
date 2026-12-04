@@ -5,7 +5,8 @@
 //! same state, and `grid_frame`'s rows must agree, cell for cell, with `read_frame_for_grid`'s
 //! cells. A row's version and the grid's stamp must move as core's published frame says: typing
 //! one character advances the row it lands on and the stamp, and leaves every row that reads as
-//! before; a resize advances every row.
+//! before; a resize advances every row. `snapshot_generation` must advance with a change to the
+//! snapshot and read 0 once the core is shut down.
 //!
 //! Every comparison with an oracle reads one state: the accessor is read between two oracle reads
 //! that agree, and a frame handle between two handles of equal stamp. The retry waits on the
@@ -682,4 +683,32 @@ fn resizing_a_grid_advances_every_row() {
     );
 
     handle.shutdown();
+}
+
+/// `snapshot_generation` advances once the snapshot changes, and reads 0 once the core is shut
+/// down.
+#[test]
+fn snapshot_generation_advances_with_a_change_and_reads_zero_once_shut_down() {
+    let Some(_nvim) = common::nvim_bin_or_skip() else {
+        return;
+    };
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let handle = start_attached(&tmp);
+
+    let g0 = handle.snapshot_generation();
+    handle.send_key(char_key('i'));
+    handle.send_key(char_key('x'));
+    let advanced = poll_for(
+        &format!("snapshot_generation() to advance past {g0} after typing 'x' in insert mode"),
+        || handle.snapshot_generation(),
+        |&g| g > g0,
+    );
+
+    handle.shutdown();
+    assert_eq!(
+        handle.snapshot_generation(),
+        0,
+        "snapshot_generation() must read 0 once the core is shut down; left is what it reads, \
+         and it read {advanced} before the shutdown"
+    );
 }

@@ -429,8 +429,8 @@ async fn read_head(stream: &mut TcpStream) -> Option<String> {
 }
 
 /// Reads the pinned buffer's live `changedtick` from the snapshot
-/// ([`crate::render::Snapshot::markdown_ticks`]), `0` until the buffer is first
-/// dirtied. The read guard is dropped before the caller `.await`s a render.
+/// ([`crate::render::Snapshot::markdown_ticks`]), `0` until a `wolf_markdown_dirty` for it
+/// lands, which the pin sends at once. The read guard is dropped before the caller `.await`s a render.
 fn current_tick(snapshot: &SharedSnapshot, bufnr: i64) -> u64 {
     snapshot
         .read()

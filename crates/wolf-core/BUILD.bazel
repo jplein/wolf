@@ -250,6 +250,8 @@ rust_test(
 
 wolf_nvim_test(name = "markdown_cursor")
 
+wolf_nvim_test(name = "out_of_band_wakes")
+
 rust_test(
     name = "pane_status_unit",
     srcs = ["tests/pane_status_unit.rs"],

@@ -178,7 +178,8 @@
 //!
 //! 1. `runtime/nvim/init.lua` emits the `wolf_markdown_cursor` notification
 //!    (`[source_bufnr, line, char_col]`) from markdown-guarded `CursorMoved` /
-//!    `CursorMovedI` / `BufEnter` / `BufWinEnter` autocmds. `line` is a 1-based
+//!    `CursorMovedI` / `BufEnter` / `BufWinEnter` autocmds, which send only for a
+//!    previewed buffer, and once when a preview of it opens. `line` is a 1-based
 //!    `line('.')`; `char_col` is `charcol('.') - 1`, which is ALREADY a 0-based
 //!    CHARACTER column — `charcol()` is `col()`'s character-index twin, so
 //!    there is **no** byte→character conversion anywhere in the chain, and none is

@@ -167,29 +167,29 @@ const THEME_EVENT: &str = "wolf_theme";
 const PREVIEW_EVENT: &str = "wolf_preview";
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
-/// pair for a Markdown source buffer that changed, emitted by the
-/// `TextChanged`/`TextChangedI`/`BufWritePost` autocmds in
-/// `runtime/nvim/init.lua`. Core UPSERTS the tick into
-/// [`Snapshot::markdown_ticks`]. Routed separately from `redraw` in
-/// [`RedrawHandler::handle_notify`].
+/// pair for a previewed Markdown source buffer, sent by the
+/// `TextChanged`/`TextChangedI`/`BufWritePost` autocmds in `runtime/nvim/init.lua` when it
+/// changes, by the preview window scan when a preview of it opens, and by the browser
+/// preview's pin. Core UPSERTS the tick into [`Snapshot::markdown_ticks`]. Routed
+/// separately from `redraw` in [`RedrawHandler::handle_notify`].
 const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 
 /// Name of the out-of-band notification carrying a `[source_bufnr, line,
-/// char_col]` triple for a Markdown source buffer whose cursor moved OR which was
-/// just entered, emitted by the `CursorMoved`/`CursorMovedI`/`BufEnter`/
-/// `BufWinEnter` autocmds in `runtime/nvim/init.lua`. `line` is 1-based
-/// (`line('.')`); `char_col` is a 0-based CHARACTER column (`charcol('.') - 1`),
-/// NOT a byte column. Core UPSERTS the pair into [`Snapshot::markdown_cursors`].
-/// Routed separately from `redraw` in [`RedrawHandler::handle_notify`].
+/// char_col]` triple for a previewed Markdown source buffer whose cursor moved OR which
+/// was just entered, sent by the `CursorMoved`/`CursorMovedI`/`BufEnter`/
+/// `BufWinEnter` autocmds in `runtime/nvim/init.lua`, and by the preview window scan when a
+/// preview of it opens. `line` is 1-based (`line('.')`); `char_col` is a 0-based
+/// CHARACTER column (`charcol('.') - 1`), NOT a byte column. Core UPSERTS the pair into
+/// [`Snapshot::markdown_cursors`]. Routed separately from `redraw` in
+/// [`RedrawHandler::handle_notify`].
 ///
-/// The two BUFFER-ENTRY events are load-bearing for freshness (`:edit foo.md` fires
-/// `CursorMoved` BEFORE filetype detection, so the markdown guard bails and nothing
-/// further fires until the user moves), and they are exactly why the emitter also
-/// guards on `win_gettype() == ""`: `vim.fn.bufload()` fires them inside nvim's
-/// synthetic AUTOCMD window, where the buffer is genuinely current but the cursor is
-/// a fabricated line 1 belonging to no user pane. Without that guard a
-/// background-loaded source would report a bogus `(1, 0)` instead of the `line == 0`
-/// "cursor unknown" sentinel the front-end relies on. See
+/// The two BUFFER-ENTRY events are load-bearing for freshness: a switch to a previewed
+/// buffer that keeps the window's cursor coordinates fires `BufEnter` and no `CursorMoved`.
+/// They are exactly why the emitter also guards on `win_gettype() == ""`: a `bufload` of a
+/// previewed, unloaded source fires both inside the autocmd window, where the buffer is
+/// genuinely current but the cursor is a fabricated line 1 belonging to no user pane.
+/// Without that guard a background-loaded source would report a bogus `(1, 0)` instead of
+/// the `line == 0` "cursor unknown" sentinel the front-end relies on. See
 /// [`crate::nvim::NvimProcess::setup_preview`] for the full guard list.
 const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 
@@ -354,39 +354,46 @@ impl Handler for RedrawHandler {
                 }
             }
             CURRENT_FILE_EVENT => {
-                // The wake fires after `apply_current_file` has dropped the write lock.
-                self.apply_current_file(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_current_file` changed it.
+                if self.apply_current_file(args).await {
+                    (self.wake)();
+                }
             }
             BUFFERS_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_buffers` drops the lock.
-                self.apply_buffers(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_buffers` changed it.
+                if self.apply_buffers(args).await {
+                    (self.wake)();
+                }
             }
             TAB_CWDS_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_tab_cwds` drops the lock.
-                self.apply_tab_cwds(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_tab_cwds` changed it.
+                if self.apply_tab_cwds(args).await {
+                    (self.wake)();
+                }
             }
             OPEN_FILES_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_open_files` drops the lock.
-                self.apply_open_files(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_open_files` changed it.
+                if self.apply_open_files(args).await {
+                    (self.wake)();
+                }
             }
             FULL_WIDTH_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_full_width` drops the lock.
-                self.apply_full_width(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_full_width` changed it.
+                if self.apply_full_width(args).await {
+                    (self.wake)();
+                }
             }
             ACTIVE_WIN_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_active_win` drops the lock.
-                self.apply_active_win(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_active_win` changed it.
+                if self.apply_active_win(args).await {
+                    (self.wake)();
+                }
             }
             TABPAGE_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_tabpage` drops the lock.
-                self.apply_tabpage(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_tabpage` changed it.
+                if self.apply_tabpage(args).await {
+                    (self.wake)();
+                }
             }
             LAYOUT_EVENT => {
                 // Out-of-band, no `seq` bump: queue under a brief Mutex, never the snapshot lock, and
@@ -409,9 +416,10 @@ impl Handler for RedrawHandler {
                 (self.wake)();
             }
             THEME_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_theme` drops the lock.
-                self.apply_theme(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_theme` changed it.
+                if self.apply_theme(args).await {
+                    (self.wake)();
+                }
             }
             TERMINAL_WIPED_EVENT => {
                 // No snapshot write, no `seq` bump; wakes because `live_terminals` and
@@ -441,19 +449,22 @@ impl Handler for RedrawHandler {
                 }
             }
             PREVIEW_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_previews` drops the lock.
-                self.apply_previews(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_previews` changed it.
+                if self.apply_previews(args).await {
+                    (self.wake)();
+                }
             }
             MARKDOWN_DIRTY_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_markdown_dirty` drops the lock.
-                self.apply_markdown_dirty(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_markdown_dirty` changed it.
+                if self.apply_markdown_dirty(args).await {
+                    (self.wake)();
+                }
             }
             MARKDOWN_CURSOR_EVENT => {
-                // Not a redraw frame, so no `seq` bump; wakes after `apply_markdown_cursor` drops the lock.
-                self.apply_markdown_cursor(args).await;
-                (self.wake)();
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_markdown_cursor` changed it.
+                if self.apply_markdown_cursor(args).await {
+                    (self.wake)();
+                }
             }
             FS_CHANGED_EVENT => {
                 // Not render state: no lock, no `seq`, no wake; a rescan that swaps wakes its session.
@@ -630,10 +641,9 @@ impl RedrawHandler {
     /// scratch this is the SOURCE buffer's flag). A missing 4th arg maps to
     /// `false`, which drives [`Snapshot::is_full_width_active`] to `false`.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`] and is NOT
-    /// held across any `.await`; it is dropped before returning so the caller's
-    /// wake fires after the lock is released.
-    async fn apply_current_file(&self, args: Vec<Value>) {
+    /// Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_current_file(&self, args: Vec<Value>) -> bool {
         let target: Option<PathBuf> = match args.first().and_then(Value::as_str) {
             Some(p) if !p.is_empty() => {
                 Some(std::fs::canonicalize(p).unwrap_or_else(|_| PathBuf::from(p)))
@@ -648,12 +658,22 @@ impl RedrawHandler {
         let is_preview = args.get(2).and_then(Value::as_bool).unwrap_or(false);
         let is_full_width = args.get(3).and_then(Value::as_bool).unwrap_or(false);
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.current_file = target;
-        snap.current_filetype = filetype;
-        snap.current_is_preview = is_preview;
-        snap.current_is_full_width = is_full_width;
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| {
+                    snap.current_file == target
+                        && snap.current_filetype == filetype
+                        && snap.current_is_preview == is_preview
+                        && snap.current_is_full_width == is_full_width
+                },
+                |snap| {
+                    snap.current_file = target.clone();
+                    snap.current_filetype = filetype.clone();
+                    snap.current_is_preview = is_preview;
+                    snap.current_is_full_width = is_full_width;
+                },
+            )
+            .await
     }
 
     /// Applies a `wolf_preview` notification: WHOLESALE-REPLACES the snapshot's
@@ -670,12 +690,10 @@ impl RedrawHandler {
     /// `false`). A tuple missing either handle is SKIPPED.
     ///
     /// The new map is built in full BEFORE the write guard is taken, then assigned
-    /// wholesale. The lock is acquired via [`SharedSnapshot::write_async`], is NOT
-    /// held across any `.await`, and is dropped before returning so the caller's
-    /// wake fires after the lock is released. This is NOT a redraw frame, so `seq`
-    /// is left unchanged; the wholesale replacement drops any closed preview
-    /// windows.
-    async fn apply_previews(&self, args: Vec<Value>) {
+    /// wholesale, which drops any closed preview windows. Returns whether it changed the
+    /// snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the caller
+    /// wakes only on a change.
+    async fn apply_previews(&self, args: Vec<Value>) -> bool {
         let mut map: HashMap<i64, PreviewInfo> = HashMap::new();
         if let Some(entries) = args.first().and_then(Value::as_array) {
             for entry in entries {
@@ -705,12 +723,17 @@ impl RedrawHandler {
             }
         }
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.previews = map;
-        // The nav target joins both maps and either notification can complete it, so fold here
-        // as well as in `apply_buffers`.
-        self.fold_nav_targets(&snap);
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.previews == map,
+                |snap| {
+                    snap.previews = map.clone();
+                    // The nav target joins both maps and either notification can complete it, so
+                    // fold here as well as in `apply_buffers`.
+                    self.fold_nav_targets(snap);
+                },
+            )
+            .await
     }
 
     /// Folds one derived [`NavTarget`](crate::nav_history::NavTarget) per window
@@ -780,20 +803,23 @@ impl RedrawHandler {
     /// front-end joins a preview's `source_bufnr` to its tick to decide when to
     /// re-pull rendered HTML.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`], is NOT held
-    /// across any `.await`, and is dropped before returning so the caller's wake
-    /// fires after the lock is released. This is NOT a redraw frame, so `seq` is
-    /// left unchanged.
-    async fn apply_markdown_dirty(&self, args: Vec<Value>) {
+    /// Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_markdown_dirty(&self, args: Vec<Value>) -> bool {
         let Some(bufnr) = args.first().and_then(ext_handle) else {
-            return;
+            return false;
         };
         let Some(tick) = args.get(1).and_then(as_u64) else {
-            return;
+            return false;
         };
-        let mut snap = self.snapshot.write_async().await;
-        snap.markdown_ticks.insert(bufnr, tick);
-        // Lock drops here as `snap` goes out of scope at function return.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.markdown_ticks.get(&bufnr) == Some(&tick),
+                |snap| {
+                    snap.markdown_ticks.insert(bufnr, tick);
+                },
+            )
+            .await
     }
 
     /// Applies a `wolf_markdown_cursor` notification: UPSERTS the reported
@@ -808,27 +834,30 @@ impl RedrawHandler {
     /// preview's `source_bufnr` to this position to scroll the corresponding
     /// `wl-{line}-{col}` marker into view.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`], is NOT held
-    /// across any `.await`, and is dropped before returning so the caller's wake
-    /// fires after the lock is released. This is NOT a redraw frame, so `seq` is
-    /// left unchanged.
-    async fn apply_markdown_cursor(&self, args: Vec<Value>) {
+    /// Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_markdown_cursor(&self, args: Vec<Value>) -> bool {
         let Some(bufnr) = args.first().and_then(ext_handle) else {
-            return;
+            return false;
         };
         let Some(line) = args.get(1).and_then(as_u64) else {
-            return;
+            return false;
         };
         let Some(col) = args.get(2).and_then(as_u64) else {
-            return;
+            return false;
         };
         let cursor = MarkdownCursor {
             line: u32::try_from(line).unwrap_or(u32::MAX),
             col: u32::try_from(col).unwrap_or(u32::MAX),
         };
-        let mut snap = self.snapshot.write_async().await;
-        snap.markdown_cursors.insert(bufnr, cursor);
-        // Lock drops here as `snap` goes out of scope at function return.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.markdown_cursors.get(&bufnr) == Some(&cursor),
+                |snap| {
+                    snap.markdown_cursors.insert(bufnr, cursor);
+                },
+            )
+            .await
     }
 
     /// Applies a `wolf_buffers` notification: WHOLESALE-REPLACES BOTH the
@@ -860,12 +889,10 @@ impl RedrawHandler {
     ///
     /// Both maps are built in full BEFORE the write guard is taken (so no filesystem
     /// work happens under the lock, sidestepping
-    /// `clippy::significant_drop_in_scrutinee`), then assigned wholesale. The lock
-    /// is acquired via [`SharedSnapshot::write_async`], is NOT held across any
-    /// `.await`, and is dropped before returning so the caller's wake fires after
-    /// the lock is released. This is NOT a redraw frame, so `seq` is left
-    /// unchanged; the wholesale replacement drops any stale/closed windows.
-    async fn apply_buffers(&self, args: Vec<Value>) {
+    /// `clippy::significant_drop_in_scrutinee`), then assigned wholesale, which drops any
+    /// stale/closed windows. Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_buffers(&self, args: Vec<Value>) -> bool {
         let mut map: HashMap<i64, PathBuf> = HashMap::new();
         let mut win_map: HashMap<i64, WinBuffer> = HashMap::new();
         if let Some(pairs) = args.first().and_then(Value::as_array) {
@@ -902,13 +929,18 @@ impl RedrawHandler {
             }
         }
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.buffers = map;
-        snap.win_buffers = win_map;
-        // The nav target joins both maps and either notification can complete it, so fold here
-        // as well as in `apply_previews`.
-        self.fold_nav_targets(&snap);
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.buffers == map && snap.win_buffers == win_map,
+                |snap| {
+                    snap.buffers = map.clone();
+                    snap.win_buffers = win_map.clone();
+                    // The nav target joins both maps and either notification can complete it, so
+                    // fold here as well as in `apply_previews`.
+                    self.fold_nav_targets(snap);
+                },
+            )
+            .await
     }
 
     /// Applies a `wolf_tab_cwds` notification: WHOLESALE-REPLACES the snapshot's
@@ -925,13 +957,11 @@ impl RedrawHandler {
     ///
     /// The new map is built in full BEFORE the write guard is taken (so no
     /// filesystem work happens under the lock, sidestepping
-    /// `clippy::await_holding_lock`), then assigned wholesale. The lock is acquired
-    /// via [`SharedSnapshot::write_async`], is NOT held across any `.await`, and is
-    /// dropped before returning so the caller's wake fires after the lock is
-    /// released. This is NOT a redraw frame, so `seq` is left unchanged; the
-    /// wholesale replacement drops any closed tabpages (a `TabClosed` cannot report
-    /// the closed handle).
-    async fn apply_tab_cwds(&self, args: Vec<Value>) {
+    /// `clippy::await_holding_lock`), then assigned wholesale, which drops any closed
+    /// tabpages (a `TabClosed` cannot report the closed handle). Returns whether it changed
+    /// the snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the
+    /// caller wakes only on a change.
+    async fn apply_tab_cwds(&self, args: Vec<Value>) -> bool {
         let mut map: HashMap<i64, PathBuf> = HashMap::new();
         if let Some(pairs) = args.first().and_then(Value::as_array) {
             for pair in pairs {
@@ -952,9 +982,12 @@ impl RedrawHandler {
             }
         }
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.tab_cwds = map;
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.tab_cwds == map,
+                |snap| snap.tab_cwds = map.clone(),
+            )
+            .await
     }
 
     /// Applies a `wolf_open_files` notification: WHOLESALE-REPLACES the snapshot's
@@ -975,12 +1008,10 @@ impl RedrawHandler {
     /// it in place of the terminal.
     ///
     /// The new map is built in full BEFORE the write guard is taken (so no
-    /// filesystem work happens under the lock), then assigned wholesale. The lock is
-    /// acquired via [`SharedSnapshot::write_async`], is NOT held across any
-    /// `.await`, and is dropped before returning so the caller's wake fires after
-    /// the lock is released. This is NOT a redraw frame, so `seq` is left unchanged;
-    /// the wholesale replacement drops any closed tabpages.
-    async fn apply_open_files(&self, args: Vec<Value>) {
+    /// filesystem work happens under the lock), then assigned wholesale, which drops any
+    /// closed tabpages. Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_open_files(&self, args: Vec<Value>) -> bool {
         /// Canonicalizes a non-empty path string, raw fallback; empty → `None`.
         fn canon(s: &str) -> Option<PathBuf> {
             if s.is_empty() {
@@ -1014,9 +1045,12 @@ impl RedrawHandler {
             }
         }
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.open_files = map;
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.open_files == map,
+                |snap| snap.open_files = map.clone(),
+            )
+            .await
     }
 
     /// Applies a `wolf_full_width` notification: WHOLESALE-REPLACES the snapshot's
@@ -1029,11 +1063,10 @@ impl RedrawHandler {
     /// its handle is SKIPPED.
     ///
     /// The new map is built in full BEFORE the write guard is taken, then assigned
-    /// wholesale. The lock is acquired via [`SharedSnapshot::write_async`], is NOT
-    /// held across any `.await`, and is dropped before returning so the caller's wake
-    /// fires after the lock is released. This is NOT a redraw frame, so `seq` is left
-    /// unchanged; the wholesale replacement drops any stale/closed windows.
-    async fn apply_full_width(&self, args: Vec<Value>) {
+    /// wholesale, which drops any stale/closed windows. Returns whether it changed the
+    /// snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the caller
+    /// wakes only on a change.
+    async fn apply_full_width(&self, args: Vec<Value>) -> bool {
         let mut map: HashMap<i64, bool> = HashMap::new();
         if let Some(pairs) = args.first().and_then(Value::as_array) {
             for pair in pairs {
@@ -1048,9 +1081,12 @@ impl RedrawHandler {
             }
         }
 
-        let mut snap = self.snapshot.write_async().await;
-        snap.full_width = map;
-        // Not a redraw frame, so `seq` is unchanged; the caller wakes after this lock drops.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.full_width == map,
+                |snap| snap.full_width = map.clone(),
+            )
+            .await
     }
 
     /// Applies a `wolf_active_win` notification: sets the snapshot's `active_win`
@@ -1061,17 +1097,18 @@ impl RedrawHandler {
     /// msgpack-`Ext`-wrapped integer; either decodes via [`ext_handle`]. A handle
     /// we cannot decode leaves `active_win` unchanged.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`], is NOT held
-    /// across any `.await`, and is dropped before returning so the caller's wake
-    /// fires after the lock is released. This is NOT a redraw frame, so `seq` is
-    /// left unchanged.
-    async fn apply_active_win(&self, args: Vec<Value>) {
+    /// Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_active_win(&self, args: Vec<Value>) -> bool {
         let Some(win) = args.first().and_then(ext_handle) else {
-            return;
+            return false;
         };
-        let mut snap = self.snapshot.write_async().await;
-        snap.active_win = Some(win);
-        // Lock drops here as `snap` goes out of scope at function return.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.active_win == Some(win),
+                |snap| snap.active_win = Some(win),
+            )
+            .await
     }
 
     /// Applies a `wolf_tabpage` notification: stores the reported current
@@ -1083,17 +1120,18 @@ impl RedrawHandler {
     /// decodes via [`ext_handle`]. A handle we cannot decode leaves
     /// `current_tabpage` unchanged.
     ///
-    /// The write lock is acquired via [`SharedSnapshot::write_async`], is NOT
-    /// held across any `.await`, and is dropped before returning so the caller's
-    /// wake fires after the lock is released. This is NOT a redraw frame, so
-    /// `seq` is left unchanged.
-    async fn apply_tabpage(&self, args: Vec<Value>) {
+    /// Returns whether it changed the snapshot, through
+    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
+    async fn apply_tabpage(&self, args: Vec<Value>) -> bool {
         let Some(tabpage) = args.first().and_then(ext_handle) else {
-            return;
+            return false;
         };
-        let mut snap = self.snapshot.write_async().await;
-        snap.current_tabpage = tabpage;
-        // Lock drops here as `snap` goes out of scope at function return.
+        self.snapshot
+            .publish_changed(
+                |snap| snap.current_tabpage == tabpage,
+                |snap| snap.current_tabpage = tabpage,
+            )
+            .await
     }
 
     /// Applies a `wolf_theme` notification: stores the reported `WolfCursor` /
@@ -1108,11 +1146,12 @@ impl RedrawHandler {
     /// a missing argument — maps to `None`.
     ///
     /// The args are parsed BEFORE the write lock is taken, so the guard is held
-    /// only for the bare assignment. The lock is acquired via
-    /// [`SharedSnapshot::write_async`], is NOT held across any `.await`, and is
-    /// dropped before the colours reach the sessions and before the caller's wake. This
-    /// is NOT a redraw frame, so `seq` is left unchanged.
-    async fn apply_theme(&self, args: Vec<Value>) {
+    /// only for the bare assignment, and it is dropped before the colours reach the
+    /// sessions. The colours reach them whether or not the snapshot changed, since
+    /// `TerminalRegistry::set_theme_colours` compares on its own. Returns whether it changed
+    /// the snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the
+    /// caller wakes only on a change.
+    async fn apply_theme(&self, args: Vec<Value>) -> bool {
         /// Maps one flat payload scalar to a color: in-range 24-bit values are
         /// colors; `-1` (and anything else) means unset.
         fn channel(v: Option<&Value>) -> Option<Rgb> {
@@ -1136,12 +1175,13 @@ impl RedrawHandler {
         };
         let ansi: [Option<Rgb>; 16] = std::array::from_fn(|i| channel(args.get(4 + i)));
 
-        {
-            let mut snap = self.snapshot.write_async().await;
-            snap.theme = theme;
-        }
+        let changed = self
+            .snapshot
+            .publish_changed(|snap| snap.theme == theme, |snap| snap.theme = theme)
+            .await;
         // After the snapshot lock dropped, which no session lock may nest in.
         self.terminals.set_theme_colours(theme.cursor.bg, ansi);
+        changed
     }
 
     /// Applies a `wolf_cwd` notification: stores the captive nvim's reported

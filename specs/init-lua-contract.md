@@ -12,7 +12,7 @@ None of the notifications below is a redraw frame, so none bumps the snapshot `s
 
 #### `wolf_setup_current_file_tracking(chan)`
 
-Tracks the active buffer. A `BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType` autocmd notifies **`wolf_current_file`** with four positional args: `expand('%:p')` (empty for an unnamed buffer), `vim.bo.filetype`, `is_preview`, and `is_full_width`. Core folds them into `Snapshot.current_file` and its `current_*` siblings.
+Tracks the active buffer. A `BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType` autocmd notifies **`wolf_current_file`** with four positional args: `expand('%:p')` (empty for an unnamed buffer), `vim.bo.filetype`, `is_preview`, and `is_full_width`. Core folds them into `Snapshot.current_file` and its `current_*` siblings. An emit whose four arguments equal the last ones sent sends nothing, `wolf_emit_current_file`'s included, so one `:edit` sends one notification.
 
 A preview scratch pane (carrying `b:wolf_preview_source`) reports `("", "", true, <source buffer's b:wolf_full_width>)`, so core never treats the `Preview: <name>` scratch name as a real file, and the full-width checkmark tracks the document. `FileType` is in the event list so the filetype follows the active buffer even when detection lands after the buffer switch. Exposes `_G.wolf_emit_current_file`.
 
@@ -94,11 +94,17 @@ Registers three things in one augroup. A window scan on `WinEnter`/`BufWinEnter`
 
 **A window whose `b:wolf_preview_source` is present but empty is filtered out of that list**, so a preview of a genuinely nameless buffer never enters `Snapshot.previews`. An unsaved buffer is not that case: [`wolf_new_untitled`](#wolf_new_untitled) names it `Untitled N.md` first.
 
-Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }`, which core upserts into `Snapshot.markdown_ticks` and the front-end joins to a preview's source to decide when to re-pull rendered HTML. `init.lua` never renders Markdown; `wolf_core::markdown` does.
+Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, which core upserts into `Snapshot.markdown_ticks` and the front-end joins to a preview's source to decide when to re-pull rendered HTML. `init.lua` never renders Markdown; `wolf_core::markdown` does.
 
-`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with three flat scalars `(source_bufnr, line, char_col)`: a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion. Core upserts it into `Snapshot.markdown_cursors`. Only the valid, current markdown buffer of a normal window that is no preview scratch emits ([why](../runtime/nvim/README.md#decisions)).
+`CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with three flat scalars `(source_bufnr, line, char_col)` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer: a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion. Core upserts it into `Snapshot.markdown_cursors`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
 
-Exposes `_G.wolf_emit_previews` and `_G.wolf_emit_markdown_cursor`.
+Exposes `_G.wolf_emit_previews`, `_G.wolf_emit_markdown_dirty` and `_G.wolf_emit_markdown_cursor`.
+
+#### When `wolf_markdown_dirty` and `wolf_markdown_cursor` are sent
+
+Only for a previewed buffer: one a window on any tabpage shows the preview scratch of, as `wolf_setup_preview`'s window scan finds them, or the one [`wolf_pin_browser_preview`](#wolf_pin_browser_preview) last pinned. The autocmds send neither for any other buffer, so typing in a Markdown buffer no preview shows sends nothing.
+
+When the window scan finds a preview of a buffer that the scan before it did not, it sends that buffer's `wolf_markdown_dirty`, and its `wolf_markdown_cursor` from a normal window showing it if one does, before its own `wolf_preview`, so the preview starts current. `wolf_emit_markdown_dirty(buf)` and `wolf_emit_markdown_cursor(buf)` send whether or not `buf` is previewed, because their callers call them for a buffer a preview is about to show.
 
 #### `wolf_setup_terminals(chan)`
 
@@ -106,7 +112,7 @@ A `BufWipeout` autocmd notifies **`wolf_terminal_wiped`** with the id of a wiped
 
 It also defines `_G.wolf_open_terminal()`, which notifies **`wolf_terminal_open`** with the current window, and the whole-word `:terminal` abbreviations [the spec](terminal-panes.md#what-goes-away) gives, which call it. The word expands even when arguments follow, so a typed `:terminal <cmd>` fails as Lua and opens nothing, and only a scripted `:terminal` makes a Neovim terminal.
 
-#### `wolf_emit_current_file`, `wolf_emit_buffers`, `wolf_emit_full_width`, `wolf_emit_previews`, `wolf_emit_markdown_cursor`, `wolf_emit_drawer`
+#### `wolf_emit_current_file`, `wolf_emit_buffers`, `wolf_emit_full_width`, `wolf_emit_previews`, `wolf_emit_markdown_dirty`, `wolf_emit_markdown_cursor`, `wolf_emit_drawer`
 
 Each is a closure exposed by its setup helper, over that helper's channel, so it exists only after that setup has run. Every caller guards with `if _G.wolf_emit_… then`.
 
@@ -244,7 +250,7 @@ Unlisted is deliberate: the buffer picker lists one row per file, the source buf
 
 Replaces the active pane's buffer with its preview scratch and returns the preview buffer's number, or `0` when the active buffer's filetype is not `markdown`, the same gate as the Preview command.
 
-It re-emits the source buffer's cursor before the bind, because afterwards the cursor emit's preview-scratch guard bails and the new preview would have no anchor. Ends with the previews and current-file re-emits.
+It sends the source buffer's cursor before the bind, because afterwards no normal window shows the source to read it from, and the new preview would have no anchor. Ends with the previews and current-file re-emits.
 
 #### `wolf_edit_source()`
 
@@ -275,6 +281,10 @@ A usable target, a valid window other than the current one and not a terminal pa
 Edits the active preview pane's source in another pane and returns `nvim_win_get_buf` of the bound window, or `0` unless the current buffer carries `b:wolf_preview_source` — gated before any split, like its sibling. Returning the bound window's buffer rather than the recorded bufnr is deliberate: the stale-bufnr `:edit` fallback still reports non-zero, a divergence from `wolf_edit_source`.
 
 A target `wolf_preview_in_other` would use has the source bound into it, as `wolf_edit_source` binds, and is focused. On the split path the new right window keeps the scratch and the original window takes the source and focus: editor left, preview right. No MRU is recorded, and the re-emits are `wolf_edit_source`'s.
+
+#### `wolf_pin_browser_preview()`
+
+Returns the current buffer's number when its filetype is `markdown`, else `0`, the Open in Browser command's gate. For a Markdown buffer it also pins the buffer as the browser preview's, in place of the last one pinned, and sends its `wolf_markdown_dirty` at once, so the server's `tick` route reads the current tick. The pin lasts until the next one or a restart, past the server's own idle stop.
 
 #### `wolf_open_split_left(path)`
 

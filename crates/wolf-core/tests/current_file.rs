@@ -2,8 +2,9 @@
 //! absolute, canonicalized path of the buffer currently being edited in nvim via
 //! `Snapshot.current_file: Option<PathBuf>`, or `None` for an unnamed buffer.
 //!
-//! The value is delivered by a `BufEnter`/`BufWinEnter`/`BufFilePost` autocmd that
-//! `rpcnotify`s `"wolf_current_file"` with `expand('%:p')`; core canonicalizes it.
+//! The value is delivered by a `BufEnter`/`BufWinEnter`/`BufFilePost`/`FileType` autocmd that
+//! `rpcnotify`s `"wolf_current_file"` with `expand('%:p')`; core canonicalizes it. An emit that
+//! repeats the last one sent is not sent, so one `:edit` sends one notification.
 //! Because that notification is SEPARATE from redraw flushes, these tests do not
 //! assume a single flush carries it — they poll `read_snapshot().current_file`
 //! with a generous timeout, draining wakes as they go.
@@ -152,6 +153,41 @@ fn current_file_follows_second_open() {
     });
 
     wait_for_current_file(&core, &waiter, file_b.path());
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// How long `wolf_current_file` notifications are left to arrive once `current_file` shows the
+/// edited file, before they are counted. Widen it if the case flakes.
+const EDIT_SETTLE: Duration = Duration::from_millis(500);
+
+/// One typed `:edit` of a file not yet loaded sends one `wolf_current_file`, since every emit it
+/// fires carries the same path, filetype and flags.
+#[test]
+fn one_edit_sends_one_current_file_notification() {
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("the fresh cwd canonicalizes");
+    let other = cwd.join("other.md");
+    std::fs::write(&other, DOC).expect("failed to write other.md");
+    let (core, waiter) = common::start_core_at(cwd);
+    let probe_dir = tempfile::tempdir().expect("failed to create the count probe dir");
+
+    common::count_notifications(&core);
+    common::ex_command(&core, &format!("edit {}", other.display()));
+    wait_for_current_file(&core, &waiter, &other);
+    common::settle_for(&waiter, EDIT_SETTLE);
+
+    let sent = common::notification_count(
+        &core,
+        "wolf_current_file",
+        &probe_dir.path().join("count.txt"),
+    );
+    assert_eq!(
+        sent,
+        1,
+        "one `:edit` of {} must send one wolf_current_file; left is how many Neovim sent from \
+         the typed `:edit` on",
+        other.display()
+    );
 
     core.shutdown().expect("shutdown should be Ok");
 }

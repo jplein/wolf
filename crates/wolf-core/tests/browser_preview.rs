@@ -223,7 +223,7 @@ fn wait_for_tick_change(port: u16, prefix: &str, baseline: u64) -> u64 {
         if Instant::now() >= deadline {
             panic!(
                 "timed out after {FLUSH_TIMEOUT:?} waiting for GET {prefix}/tick to advance past \
-                 the baseline {baseline} following a buffer edit"
+                 the baseline {baseline}"
             );
         }
         std::thread::sleep(POLL_INTERVAL);
@@ -289,7 +289,8 @@ fn open_in_browser_serves_rendered_markdown_and_live_tick() {
         redirect.head
     );
 
-    let tick_before = fetch_tick(port, &prefix);
+    // The pin sends the buffer's tick at once, so `/tick` leaves 0 with no edit.
+    let tick_before = wait_for_tick_change(port, &prefix, 0);
 
     // Same mutation as save_open.rs: `i` + typed text + <Esc>, then a flush.
     core.send_input(ch('i'));

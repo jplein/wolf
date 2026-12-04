@@ -2,7 +2,7 @@
 //! snapshot exposes, per SOURCE Markdown buffer, the editing cursor's position via
 //! `Snapshot::markdown_cursors: HashMap<i64, MarkdownCursor>`.
 //!
-//! The value is delivered by the `CursorMoved`/`CursorMovedI` autocmds installed by
+//! The value is delivered by the cursor and buffer-entry autocmds installed by
 //! `_G.wolf_setup_preview(chan)` in `runtime/nvim/init.lua`, which `rpcnotify` the
 //! `wolf_markdown_cursor` event with THREE FLAT SCALARS —
 //! `(source_bufnr, line('.'), charcol('.') - 1)`. Core UPSERTS them into
@@ -19,15 +19,17 @@
 //!    loudly by the multibyte test.
 //!  * The cursor signal is INDEPENDENT of the dirty signal: a pure normal-mode
 //!    motion updates `markdown_cursors` and leaves `markdown_ticks` alone.
-//!  * A markdown buffer that is merely OPENED — and never touched — already
-//!    reports a cursor. `:edit` fires `CursorMoved` BEFORE filetype detection, so
-//!    the steady-state autocmds alone would leave an untouched buffer with no entry
-//!    at all; `BufEnter`/`BufWinEnter` are what close that gap.
-//!  * Non-markdown buffers and PREVIEW SCRATCH buffers never become keys.
-//!  * Neither does a markdown buffer loaded in the BACKGROUND. `vim.fn.bufload()`
-//!    fires `BufEnter`/`BufWinEnter` inside nvim's synthetic AUTOCMD WINDOW with the
-//!    target buffer genuinely current, which defeats the current-buffer, filetype
-//!    and preview-scratch guards all at once; only `win_gettype() ~= ""` rejects it.
+//!  * Both signals are sent only for a PREVIEWED buffer: typing in a Markdown buffer
+//!    no preview shows sends neither. So every case that reads a cursor first opens a
+//!    preview of its source beside it, keeping the source's window focused.
+//!  * Opening a preview of a buffer sends that buffer's tick and cursor at once, with
+//!    no keystroke after it, so the preview starts current.
+//!  * A switch to a previewed buffer reports its cursor with no motion, even where the
+//!    switch keeps the window's cursor coordinates.
+//!  * Non-markdown buffers and PREVIEW SCRATCH buffers never become keys, not even
+//!    through the exposed `_G.wolf_emit_markdown_cursor`.
+//!  * Neither does a previewed markdown buffer loaded in the BACKGROUND, which
+//!    `vim.fn.bufload()` enters inside nvim's synthetic AUTOCMD WINDOW.
 //!  * `markdown_cursors` and `markdown_ticks` are keyed by the SAME source bufnr,
 //!    which is also `PreviewInfo::source_bufnr` — the join the FFI depends on.
 //!
@@ -44,10 +46,13 @@
 mod common;
 
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use common::{ch, key, type_str, FlushWaiter, FLUSH_TIMEOUT};
+use common::{
+    ch, count_notifications, key, notification_count, probe_values, type_str, FlushWaiter,
+    FLUSH_TIMEOUT,
+};
 use wolf_core::{Key, MarkdownCursor, Snapshot, WolfCore};
 
 /// A plain multi-line Markdown document. Line 1 is a heading; lines 2-4 are short
@@ -59,9 +64,9 @@ const DOC: &str = "# Cursor\nalpha\nbravo\ncharlie\n";
 /// cursor sits one past the last character.
 const DOC_LINE_2: &str = "alpha";
 
-/// A SECOND plain Markdown document, used only by the background-`bufload` guard
-/// test. Its content differs from [`DOC`] purely so a failure message is unambiguous
-/// about which of the two files it is describing.
+/// A SECOND plain Markdown document, for the cases that preview a buffer other than
+/// the one in the focused window. Its content differs from [`DOC`] purely so a failure
+/// message is unambiguous about which of the two files it is describing.
 const OTHER_DOC: &str = "# Other\ndelta\necho\n";
 
 /// A document whose third line is three `é` (2 bytes each in UTF-8) followed by
@@ -224,6 +229,68 @@ fn normalize_cursor(core: &WolfCore) {
     core.send_input(ch('0'));
 }
 
+/// Opens a preview of the focused source `bufnr` in a new pane beside it, through
+/// `preview_in_other(0)`, and returns once `previews` shows it and the source's window
+/// is the active one again, so later keys reach the source.
+fn preview_beside(core: &WolfCore, waiter: &FlushWaiter, bufnr: i64) {
+    let source = core.preview_in_other(0);
+    assert_eq!(
+        source, bufnr,
+        "preview_in_other(0) must return the focused source's bufnr {bufnr}; left is what it \
+         returned, 0 meaning it refused"
+    );
+    poll_snapshot(
+        core,
+        waiter,
+        &format!("previews to show a preview of source bufnr {bufnr}"),
+        |snap| {
+            snap.previews
+                .values()
+                .any(|p| p.source_bufnr == bufnr)
+                .then_some(())
+        },
+    );
+    wait_for_active_bufnr(
+        core,
+        waiter,
+        &format!("the source bufnr {bufnr} to stay in the active window beside its preview"),
+        |b| b == bufnr,
+    );
+}
+
+/// Types a `:vsplit` and returns the window of the two that is not the active one.
+fn split_and_other_window(core: &WolfCore, waiter: &FlushWaiter) -> i64 {
+    ex(core, "vsplit");
+    poll_snapshot(
+        core,
+        waiter,
+        "two visible windows after `:vsplit`, one of them active",
+        |snap| {
+            let active = snap.active_win?;
+            let wins: HashSet<i64> = snap
+                .windows
+                .values()
+                .filter(|w| !w.hidden)
+                .map(|w| w.win)
+                .collect();
+            if wins.len() < 2 || !wins.contains(&active) {
+                return None;
+            }
+            wins.into_iter().find(|&w| w != active)
+        },
+    )
+}
+
+/// `markdown_cursors[bufnr]`, if any.
+fn cursor_of(core: &WolfCore, bufnr: i64) -> Option<MarkdownCursor> {
+    core.read_snapshot().markdown_cursors.get(&bufnr).copied()
+}
+
+/// `markdown_ticks[bufnr]`, if any.
+fn tick_of(core: &WolfCore, bufnr: i64) -> Option<u64> {
+    core.read_snapshot().markdown_ticks.get(&bufnr).copied()
+}
+
 /// The ground-truth contract: `line` is 1-BASED and `col` is 0-BASED.
 ///
 /// Opens a plain multi-line `.md`, normalizes the cursor to line 1 / column 0, then
@@ -233,6 +300,7 @@ fn normalize_cursor(core: &WolfCore) {
 fn cursor_reports_one_based_line_and_zero_based_char_col() {
     let (core, waiter, file) = common::start_core_with_temp_md(DOC);
     let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, bufnr);
 
     normalize_cursor(&core);
     let start = wait_for_cursor(
@@ -285,57 +353,56 @@ fn cursor_reports_one_based_line_and_zero_based_char_col() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// FRESHNESS: a markdown buffer that is merely OPENED — and never touched — must
-/// ALREADY report a cursor.
+/// A switch to a previewed buffer reports its cursor with no motion.
 ///
-/// This pins why the cursor autocmd list is not just `CursorMoved`/`CursorMovedI`.
-/// Probed against the pinned nvim, `:edit foo.md` fires `CursorMoved` BEFORE
-/// filetype detection has run, so at that moment `filetype` is still `""` and
-/// `emit_cursor`'s markdown guard bails — and no FURTHER `CursorMoved` fires until
-/// the user actually moves. With only the motion events, a markdown buffer that is
-/// opened and simply LOOKED at would report no cursor at all, so a preview bound to
-/// it would sit at the `line == 0` "cursor unknown" sentinel — which the front-end
-/// deliberately refuses to scroll for — until the first keystroke. That is a real
-/// feature gap, not a test artifact. `BufEnter`/`BufWinEnter` both fire AFTER
-/// detection, with the buffer current and its filetype set, and close it.
+/// The premise, measured on the pinned Neovim: switching a window from a buffer at
+/// line 1, column 0 to a loaded buffer whose cursor is also at line 1, column 0 fires
+/// `BufEnter` and no `CursorMoved`. So the motion events alone would leave the
+/// preview of the buffer switched to with no cursor until the first keystroke.
 ///
-/// So this test sends **ZERO** keystrokes. `start_core_with_temp_md` opens the file
-/// with `InputEvent::Open` (a plain `:edit <path>`) and does nothing else; the
-/// `markdown_cursors` entry must exist purely from that. Dropping
-/// `BufEnter`/`BufWinEnter` from the autocmd list makes this time out.
+/// `other.md` is previewed through `preview_file` into the second window, which loads
+/// it in the background, so no normal window has shown it and it has no cursor key.
+/// The focused window, on the empty startup buffer at line 1, column 0, then switches
+/// to it with a typed `:buffer`.
 #[test]
-fn cursor_reported_on_buffer_entry_without_any_motion() {
-    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
-    let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+fn a_switch_to_a_previewed_buffer_reports_its_cursor_without_motion() {
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("the fresh cwd canonicalizes");
+    let other: PathBuf = cwd.join("other.md");
+    std::fs::write(&other, OTHER_DOC).expect("failed to write other.md");
+    let (core, waiter) = common::start_core_at(cwd);
 
-    // NOTE: not one `send_input` appears anywhere in this test, by design.
+    let preview_win = split_and_other_window(&core, &waiter);
+    let other_path = other
+        .to_str()
+        .expect("the fixture path must be valid UTF-8 to pass to preview_file");
+    let other_bufnr = core.preview_file(preview_win, other_path);
+    assert!(
+        other_bufnr > 0,
+        "preview_file({preview_win}, {other_path}) must return the source bufnr (> 0); got \
+         {other_bufnr}"
+    );
+
+    settle(&waiter);
+    let before = cursor_of(&core, other_bufnr);
+    assert_eq!(
+        before, None,
+        "premise: other.md (bufnr {other_bufnr}), previewed but shown in no normal window, \
+         must have no cursor before the switch; left is its markdown_cursors entry"
+    );
+
+    ex(&core, &format!("buffer {other_bufnr}"));
     let cursor = wait_for_cursor(
         &core,
         &waiter,
-        bufnr,
-        "a freshly opened, untouched .md to report a cursor with NO keystrokes sent",
+        other_bufnr,
+        "the previewed other.md to report its cursor after a `:buffer` switch with no motion",
         |c| c.line >= 1,
     );
-    assert!(
-        cursor.line >= 1,
-        "an opened-but-untouched markdown buffer must report a REAL 1-based line, \
-         never the `line == 0` cursor-unknown sentinel — otherwise a preview opened \
-         on it has no anchor until the user happens to move; got {cursor:?}"
-    );
-    // The fixture is a freshly created temp path, so no shada mark can exist for it
-    // and nvim always lands on line 1, column 0.
     assert_eq!(
         (cursor.line, cursor.col),
         (1, 0),
-        "the reported position must describe the JUST-OPENED buffer at its initial \
-         line 1 / column 0, not a stale or default value; got {cursor:?}"
-    );
-
-    let keys = cursor_keys(&core);
-    assert!(
-        keys.contains(&bufnr),
-        "the opened source buffer (bufnr {bufnr}) must be a markdown_cursors key \
-         without any motion; keys were {keys:?}"
+        "the switch must report other.md's own cursor, line 1, column 0; left is the (line, \
+         col) reported"
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -353,6 +420,7 @@ fn cursor_reported_on_buffer_entry_without_any_motion() {
 fn multibyte_line_reports_character_column_not_byte_column() {
     let (core, waiter, file) = common::start_core_with_temp_md(MULTIBYTE_DOC);
     let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, bufnr);
 
     // Jump to the multibyte line (`3G`), then to its first column (`0`).
     core.send_input(ch('3'));
@@ -405,6 +473,7 @@ fn multibyte_line_reports_character_column_not_byte_column() {
 fn insert_mode_past_eol_reports_the_character_length_column() {
     let (core, waiter, file) = common::start_core_with_temp_md(DOC);
     let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, bufnr);
 
     // Park on line 2 ("alpha") at column 0.
     normalize_cursor(&core);
@@ -443,13 +512,12 @@ fn insert_mode_past_eol_reports_the_character_length_column() {
 /// The cursor signal is INDEPENDENT of the dirty signal: a pure normal-mode motion
 /// updates `markdown_cursors` and leaves `markdown_ticks` untouched.
 ///
-/// An edit is made first so there IS a recorded tick to pin (an untouched buffer has
-/// no `markdown_ticks` entry at all, which would make the "unchanged" assertion
-/// vacuous).
+/// An edit is made first, so the tick pinned is one an edit recorded.
 #[test]
 fn cursor_updates_without_an_edit() {
     let (core, waiter, file) = common::start_core_with_temp_md(DOC);
     let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, bufnr);
 
     // Edit once so `wolf_markdown_dirty` has fired and a tick is recorded.
     core.send_input(ch('i'));
@@ -512,74 +580,75 @@ fn cursor_updates_without_an_edit() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// The filetype guard: a NON-markdown buffer never becomes a `markdown_cursors` key.
+/// The filetype guard: a previewed buffer whose filetype is not `markdown` sends
+/// neither a cursor nor a tick.
 ///
-/// The startup buffer is a markdown-named `Untitled.md`, so a genuinely non-markdown
-/// buffer is created AFTER startup with a raw `:enew` typed on the nvim command line
-/// (it does not route through `wolf_new_untitled`, so it stays unnamed with an empty
-/// filetype). Text is then typed and the cursor moved inside it — firing
-/// `CursorMovedI` and `CursorMoved` for that buffer — and the key set must be
-/// unchanged.
+/// The source is previewed beside it, so only the filetype stands between its motions
+/// and edits and the two notifications. Its filetype is set to `text`, and a motion and
+/// an edit must leave both entries as they were. Setting it back to `markdown` and
+/// moving must then move the cursor entry, so the entries held still because of the
+/// filetype and not because nothing was sent at all.
 #[test]
 fn non_markdown_buffer_reports_no_cursor() {
-    let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
+    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
+    let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, bufnr);
+    let probe_dir = tempfile::tempdir().expect("failed to create the filetype probe dir");
+    let probe = probe_dir.path().join("filetype.txt");
 
-    // Establish that the pipeline IS live: type into the markdown startup buffer so
-    // CursorMovedI fires for it and it gains a cursor entry.
-    let md_bufnr = wait_for_active_bufnr(
-        &core,
-        &waiter,
-        "the markdown startup buffer to be the active window's buffer",
-        |b| b > 0,
-    );
-    core.send_input(ch('i'));
-    type_str(&core, "alpha bravo");
-    core.send_input(key(Key::Esc));
+    normalize_cursor(&core);
+    core.send_input(ch('j'));
     wait_for_cursor(
         &core,
         &waiter,
-        md_bufnr,
-        "the markdown startup buffer to report a cursor",
-        |c| c.line >= 1,
-    );
-    let before = cursor_keys(&core);
-    assert!(
-        before.contains(&md_bufnr),
-        "sanity: the markdown startup buffer must be a markdown_cursors key before \
-         the non-markdown leg; keys were {before:?}"
+        bufnr,
+        "the previewed source to report line 2 after `j`",
+        |c| c.line == 2,
     );
 
-    // A genuinely unnamed, filetype-less buffer.
-    ex(&core, "enew");
-    let plain_bufnr = wait_for_active_bufnr(
+    ex(&core, "setlocal filetype=text");
+    let filetype = probe_values(&core, &["&filetype"], &probe);
+    assert_eq!(
+        filetype,
+        vec!["text".to_string()],
+        "premise: `:setlocal filetype=text` must leave the source's filetype `text`; left is \
+         what &filetype read"
+    );
+    settle(&waiter);
+    let (c0, t0) = (cursor_of(&core, bufnr), tick_of(&core, bufnr));
+
+    core.send_input(ch('j'));
+    core.send_input(ch('i'));
+    core.send_input(ch('x'));
+    core.send_input(key(Key::Esc));
+    settle(&waiter);
+
+    let c1 = cursor_of(&core, bufnr);
+    assert_eq!(
+        c1, c0,
+        "a motion in the previewed source with filetype `text` must leave its cursor entry; \
+         left is the entry after `j`, right the entry before it"
+    );
+    let t1 = tick_of(&core, bufnr);
+    assert_eq!(
+        t1, t0,
+        "an edit in the previewed source with filetype `text` must leave its tick entry; left \
+         is the entry after `ix<Esc>`, right the entry before it"
+    );
+
+    ex(&core, "setlocal filetype=markdown");
+    core.send_input(ch('j'));
+    let moved = wait_for_cursor(
         &core,
         &waiter,
-        "the raw `:enew` buffer to become the active window's buffer",
-        |b| b > 0 && b != md_bufnr,
+        bufnr,
+        "the cursor entry to move to line 4 once the filetype is `markdown` again",
+        |c| c.line == 4,
     );
-
-    // Move the cursor in it, in BOTH modes (insert typing fires CursorMovedI; the
-    // normal-mode motions fire CursorMoved).
-    core.send_input(ch('i'));
-    type_str(&core, "plain text, not markdown");
-    core.send_input(key(Key::Esc));
-    core.send_input(ch('0'));
-    core.send_input(ch('l'));
-    core.send_input(ch('l'));
-    core.send_input(ch('$'));
-
-    settle(&waiter);
-    let after = cursor_keys(&core);
-    assert!(
-        !after.contains(&plain_bufnr),
-        "a NON-markdown buffer (bufnr {plain_bufnr}) must never become a \
-         markdown_cursors key — the emit's `filetype == \"markdown\"` guard is what \
-         keeps every plain-text keystroke off the notification channel; keys were \
-         {after:?}"
-    );
-    assert_eq!(
-        after, before,
-        "no NEW markdown_cursors key may appear while editing a non-markdown buffer"
+    assert_ne!(
+        Some(moved),
+        c0,
+        "with the filetype back to `markdown`, `j` must move the cursor entry off {c0:?}"
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -597,6 +666,10 @@ fn non_markdown_buffer_reports_no_cursor() {
 /// `b:wolf_preview_source` guard as the only thing standing between the scratch's
 /// cursor moves and the notification — which is exactly what this test pins.
 ///
+/// A second leg calls the exposed `_G.wolf_emit_markdown_cursor` on the scratch
+/// directly, which sends whether or not its buffer is previewed, so the explicit guard is
+/// all that rejects it there too.
+///
 /// The final leg hops back to the source pane and moves the cursor there, proving the
 /// pipeline was alive the whole time so the absence of the preview key is meaningful
 /// rather than vacuous.
@@ -606,13 +679,6 @@ fn preview_scratch_buffer_reports_no_cursor() {
     let source_bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
 
     normalize_cursor(&core);
-    wait_for_cursor(
-        &core,
-        &waiter,
-        source_bufnr,
-        "the SOURCE buffer to report a cursor before the preview is opened",
-        |c| c.line == 1,
-    );
 
     // A second pane first (typed `:vsplit`), so the SOURCE keeps a window of its
     // own once the in-place open_preview() converts the active pane to a preview.
@@ -665,6 +731,20 @@ fn preview_scratch_buffer_reports_no_cursor() {
          {keys_in_preview:?}"
     );
 
+    // The exposed emit is ungated, so only its explicit scratch guard keeps the scratch out.
+    ex(
+        &core,
+        "lua _G.wolf_emit_markdown_cursor(vim.api.nvim_get_current_buf())",
+    );
+    settle(&waiter);
+    let keys_after_emit = cursor_keys(&core);
+    assert!(
+        !keys_after_emit.contains(&preview_bufnr),
+        "`_G.wolf_emit_markdown_cursor` called on the current, modifiable, markdown PREVIEW \
+         SCRATCH (bufnr {preview_bufnr}) must not make it a markdown_cursors key; keys were \
+         {keys_after_emit:?}"
+    );
+
     // Hop back to the SOURCE pane and move: proves the cursor pipeline is still live,
     // so the absence above is a real guard and not a dead notification channel.
     ex(&core, "wincmd w");
@@ -693,50 +773,34 @@ fn preview_scratch_buffer_reports_no_cursor() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// The `win_gettype()` guard: a markdown file loaded in the BACKGROUND — with no
-/// window of its own — must never become a `markdown_cursors` key.
+/// The `win_gettype()` guard: a previewed markdown buffer loaded in the BACKGROUND —
+/// with no normal window of its own — must never become a `markdown_cursors` key.
 ///
-/// **The measured fact this pins, and the whole reason the guard exists:**
-/// `vim.fn.bufload()` fires `BufEnter` **and** `BufWinEnter` for the target buffer
-/// inside nvim's synthetic **autocmd window**, with that buffer GENUINELY current.
-/// Probed against Neovim 0.12.6, that window reports
-/// `win_gettype() == "autocmd"` and carries a fabricated line 1 / column 1 cursor
-/// belonging to no user pane. Because the buffer really is current, really is a
-/// loaded markdown file (`bufload` runs filetype detection), and really has no
-/// `b:wolf_preview_source`, this defeats `emit_cursor`'s
-/// `buf ~= nvim_get_current_buf()` guard, its `filetype == "markdown"` guard and its
-/// preview-scratch guard ALL AT ONCE — guards not one of which can see the
-/// difference. Only `win_gettype() ~= ""` can: a NORMAL window is the only kind that
-/// carries a real cursor.
+/// **The measured premise this pins:** `vim.fn.bufload()` of a previewed, unloaded
+/// source fires `BufEnter` **and** `BufWinEnter` for it inside nvim's synthetic
+/// **autocmd window**, where both `win_gettype()` and `win_gettype(<its id>)` read
+/// `autocmd`. That window shows the buffer, the buffer is a loaded markdown file and no
+/// preview scratch, and a preview shows it, so every other guard passes there. Only
+/// `win_gettype() ~= ""` rejects it: a NORMAL window is the only kind that carries a
+/// real cursor. Without it the source would report the autocmd window's fabricated
+/// `(1, 0)` instead of the `line == 0` "cursor unknown" sentinel the front-end relies on
+/// to leave a freshly bound preview's scroll position alone.
 ///
-/// Without that guard every background-loaded source — which is exactly what
-/// `wolf_preview_file` produces for a link-navigated preview — would report a bogus
-/// `(1, 0)` top-of-document anchor instead of the `line == 0` "cursor unknown"
-/// sentinel the front-end relies on to leave a freshly bound preview's scroll
-/// position alone, and it would fight the `#anchor` fragment jump.
-///
-/// This is currently pinned only INDIRECTLY, through the whole FFI layer, by
-/// `crates/wolf-ffi/tests/preview.rs`'s
-/// `preview_cursor_defaults_to_zero_when_unreported`. Here it is pinned at the
-/// Lua↔core seam where the guard actually lives.
+/// The source `other.md` is previewed into the second window with `preview_buffer`,
+/// then unloaded with `:bunload` and loaded again with a typed `bufload`.
 ///
 /// **Why the negative assertion is not vacuous:**
-///  * `markdown_cursors` is UPSERT-ONLY (`apply_markdown_cursor` performs a single
-///    `insert`; nothing anywhere removes a key), so ONE key-set read taken after
-///    [`settle`] genuinely means "no key EVER appeared", not merely "none is present
-///    at this instant".
-///  * [`settle`] first burns [`NEGATIVE_SETTLE`] draining wakes, so a late emit
-///    cannot slip in behind the read.
-///  * The focused buffer's cursor is asserted to keep MOVING afterwards, so the
-///    notification channel is demonstrably alive across the whole window.
-///  * The background file is finally `:edit`ed into the real window and MUST then
-///    report a cursor — which both names the exact bufnr that had to stay absent and
-///    proves the guard rejected the synthetic autocmd WINDOW, not this buffer or
-///    this file.
+///  * `markdown_cursors` is UPSERT-ONLY, so ONE read taken after [`settle`] means "no
+///    key EVER appeared", not merely "none is present at this instant".
+///  * The buffer is finally shown in the focused window with `:buffer` and MUST then
+///    report a cursor, which proves the guard rejected the synthetic autocmd WINDOW, not
+///    this buffer or this file.
 #[test]
 fn background_bufload_of_a_markdown_file_reports_no_cursor() {
     let (core, waiter, file) = common::start_core_with_temp_md(DOC);
     let source_bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    let probe_dir = tempfile::tempdir().expect("failed to create the buffer probe dir");
+    let probe = probe_dir.path().join("buffer.txt");
 
     // A second, real markdown file on disk. Kept alive for the test's duration.
     let other = common::temp_md(OTHER_DOC);
@@ -746,93 +810,63 @@ fn background_bufload_of_a_markdown_file_reports_no_cursor() {
         .expect("the temp .md path must be valid UTF-8 to type as an ex command")
         .to_owned();
 
-    normalize_cursor(&core);
-    let source_before = wait_for_cursor(
-        &core,
-        &waiter,
-        source_bufnr,
-        "the FOCUSED source buffer's cursor to settle before the background load",
-        |c| c.line == 1 && c.col == 0,
-    );
-    let keys_before = cursor_keys(&core);
-    assert!(
-        keys_before.contains(&source_bufnr),
-        "sanity: the focused source buffer (bufnr {source_bufnr}) must already be a \
-         markdown_cursors key before the background load; keys were {keys_before:?}"
-    );
-
-    // Load in the background the way `wolf_preview_file` does; `bufadd('…')` names the existing
-    // buffer and keeps the path in a string, immune to nvim's `%`/`#` file-argument expansion.
     ex(&core, &format!("badd {other_path}"));
-    ex(&core, &format!("call bufload(bufadd('{other_path}'))"));
+    let other_bufnr: i64 = probe_values(&core, &[&format!("bufnr('{other_path}')")], &probe)[0]
+        .parse()
+        .expect("bufnr() reads an integer");
+    assert!(
+        other_bufnr > 0 && other_bufnr != source_bufnr,
+        "premise: `:badd` must add other.md as a buffer of its own; bufnr() read \
+         {other_bufnr}, and the focused source is {source_bufnr}"
+    );
 
+    let preview_win = split_and_other_window(&core, &waiter);
+    let previewed = core.preview_buffer(preview_win, other_bufnr);
+    assert_eq!(
+        previewed, other_bufnr,
+        "preview_buffer({preview_win}, {other_bufnr}) must return the source bufnr; left is \
+         what it returned, 0 meaning it refused"
+    );
+
+    ex(&core, &format!("bunload {other_bufnr}"));
+    let loaded = probe_values(&core, &[&format!("bufloaded({other_bufnr})")], &probe);
+    assert_eq!(
+        loaded,
+        vec!["0".to_string()],
+        "premise: `:bunload` must unload the previewed other.md (bufnr {other_bufnr}); left is \
+         what bufloaded() read"
+    );
     settle(&waiter);
+    let before = cursor_of(&core, other_bufnr);
+    assert_eq!(
+        before, None,
+        "premise: the previewed other.md (bufnr {other_bufnr}) has never been in a normal \
+         window, so it must have no cursor before the bufload; left is its markdown_cursors \
+         entry"
+    );
 
+    ex(&core, &format!("call bufload({other_bufnr})"));
+    settle(&waiter);
     let keys_after = cursor_keys(&core);
-    assert_eq!(
-        keys_after, keys_before,
-        "a BACKGROUND bufload must add NO markdown_cursors key. bufload fires \
-         BufEnter/BufWinEnter inside nvim's synthetic AUTOCMD WINDOW with the loaded \
-         buffer genuinely current and its markdown filetype already detected, so the \
-         current-buffer, filetype and preview-scratch guards ALL pass there — only \
-         emit_cursor's `win_gettype() == \"\"` guard can reject it. A new key here \
-         means a buffer with no window just fabricated a (1, 0) anchor. Keys before \
-         {keys_before:?}, after {keys_after:?}"
-    );
-
-    let source_after = core
-        .read_snapshot()
-        .markdown_cursors
-        .get(&source_bufnr)
-        .copied()
-        .expect("the focused source buffer must still have a cursor entry");
-    assert_eq!(
-        source_after, source_before,
-        "the FOCUSED buffer's own entry must be UNCHANGED across the background load \
-         — the autocmd window's fabricated line 1 / column 1 cursor must not leak \
-         into any entry, not even the current buffer's (the autocmd window is entered \
-         and left again around the load)"
-    );
-
-    // The notification channel is demonstrably still alive after the background
-    // load, so the absence asserted above is a real guard, not a dead channel.
-    core.send_input(ch('j'));
-    wait_for_cursor(
-        &core,
-        &waiter,
-        source_bufnr,
-        "the FOCUSED buffer's cursor to keep moving after the background load",
-        |c| c.line == 2,
-    );
-
-    // Bringing the same buffer into a normal window, which carries a real cursor, reveals the
-    // bufnr that had to stay absent, and it must now report one.
-    ex(&core, &format!("edit {other_path}"));
-    let other_bufnr = wait_for_source_bufnr(&core, &waiter, other.path());
-    assert_ne!(
-        other_bufnr, source_bufnr,
-        "the background-loaded file must be a DIFFERENT buffer from the focused one, \
-         otherwise this test is asserting about the wrong buffer entirely"
-    );
     assert!(
         !keys_after.contains(&other_bufnr),
-        "the background-loaded markdown buffer (bufnr {other_bufnr}) must never have \
-         become a markdown_cursors key while it had no window of its own; the keys \
-         observed after the load were {keys_after:?}"
+        "a BACKGROUND bufload of the previewed other.md (bufnr {other_bufnr}) must add no \
+         markdown_cursors key; it reads {:?}, and the keys were {keys_after:?}",
+        cursor_of(&core, other_bufnr)
     );
+
+    ex(&core, &format!("buffer {other_bufnr}"));
     let other_cursor = wait_for_cursor(
         &core,
         &waiter,
         other_bufnr,
-        "the background-loaded buffer to report a cursor ONCE it is shown in a NORMAL \
-         window",
+        "the previewed other.md to report a cursor once the focused NORMAL window shows it",
         |c| c.line >= 1,
     );
     assert!(
         other_cursor.line >= 1,
-        "the same buffer MUST report a cursor once a normal window shows it — that is \
-         what proves the win_gettype() guard rejects the synthetic AUTOCMD WINDOW and \
-         not this buffer or this file; got {other_cursor:?}"
+        "the same buffer MUST report a real 1-based line once a normal window shows it; got \
+         {other_cursor:?}"
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -843,12 +877,12 @@ fn background_bufload_of_a_markdown_file_reports_no_cursor() {
 /// FFI's `previews()` accessor pair depends on.
 ///
 /// Every buffer that reports a TICK must also report a CURSOR under the identical
-/// key; the converse does not hold (an unedited markdown buffer has a cursor but no
-/// tick), so the key relation asserted is a SUBSET, not equality.
+/// key, so the key relation asserted is a SUBSET.
 #[test]
 fn cursor_and_tick_share_the_source_bufnr_key() {
     let (core, waiter, file) = common::start_core_with_temp_md(DOC);
     let source_bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    preview_beside(&core, &waiter, source_bufnr);
 
     // Fire wolf_markdown_dirty (the tick) and wolf_markdown_cursor (the position).
     core.send_input(ch('i'));
@@ -914,6 +948,129 @@ fn cursor_and_tick_share_the_source_bufnr_key() {
         "every buffer that reports a TICK must report a CURSOR under the IDENTICAL key \
          (both maps are keyed by the SOURCE bufnr); tick keys {tick_key_set:?} are not \
          a subset of cursor keys {cursor_key_set:?}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The gate: typing in a Markdown buffer that no preview shows sends neither a cursor nor
+/// a tick, and once a preview shows it, the same typing sends both.
+///
+/// It counts what Neovim sends rather than what the snapshot holds, since a notification
+/// that repeats a published value leaves the snapshot as it was.
+#[test]
+fn typing_sends_no_cursor_or_dirty_until_a_preview_shows_the_buffer() {
+    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
+    let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    let probe_dir = tempfile::tempdir().expect("failed to create the count probe dir");
+    let probe = probe_dir.path().join("count.txt");
+
+    count_notifications(&core);
+    for event in [ch('j'), ch('l'), ch('i'), ch('x'), key(Key::Esc)] {
+        core.send_input(event);
+    }
+    settle(&waiter);
+    let cursors = notification_count(&core, "wolf_markdown_cursor", &probe);
+    let dirties = notification_count(&core, "wolf_markdown_dirty", &probe);
+    assert_eq!(
+        cursors, 0,
+        "`jlix<Esc>` in a Markdown buffer no preview shows must send no wolf_markdown_cursor; \
+         left is how many Neovim sent, with {dirties} wolf_markdown_dirty"
+    );
+    assert_eq!(
+        dirties, 0,
+        "`jlix<Esc>` in a Markdown buffer no preview shows must send no wolf_markdown_dirty; \
+         left is how many Neovim sent"
+    );
+
+    preview_beside(&core, &waiter, bufnr);
+    count_notifications(&core);
+    for event in [ch('j'), ch('i'), ch('x'), key(Key::Esc)] {
+        core.send_input(event);
+    }
+    settle(&waiter);
+    let cursors = notification_count(&core, "wolf_markdown_cursor", &probe);
+    let dirties = notification_count(&core, "wolf_markdown_dirty", &probe);
+    assert!(
+        cursors >= 1,
+        "`jix<Esc>` in a Markdown buffer a preview shows must send wolf_markdown_cursor; Neovim \
+         sent {cursors}, with {dirties} wolf_markdown_dirty"
+    );
+    assert!(
+        dirties >= 1,
+        "`jix<Esc>` in a Markdown buffer a preview shows must send wolf_markdown_dirty; Neovim \
+         sent {dirties}"
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Opening a preview of a buffer that sent nothing while unpreviewed sends its tick and
+/// cursor at once, with no key after the preview opens, so the preview starts current.
+///
+/// The source is moved and edited while no preview shows it, so neither entry exists. The
+/// preview is then bound into the other window of a split, leaving the source in the
+/// focused one, whose cursor is the one that must arrive.
+#[test]
+fn opening_a_preview_sends_the_source_tick_and_cursor_at_once() {
+    let (core, waiter, file) = common::start_core_with_temp_md(DOC);
+    let bufnr = wait_for_source_bufnr(&core, &waiter, file.path());
+    let probe_dir = tempfile::tempdir().expect("failed to create the tick probe dir");
+    let probe = probe_dir.path().join("tick.txt");
+
+    normalize_cursor(&core);
+    for event in [ch('j'), ch('l'), ch('x')] {
+        core.send_input(event);
+    }
+    let tick_expr = format!("getbufvar({bufnr}, 'changedtick')");
+    let changedtick: u64 = probe_values(&core, &[&tick_expr], &probe)[0]
+        .parse()
+        .expect("changedtick reads an integer");
+    settle(&waiter);
+    let (cursor0, tick0) = (cursor_of(&core, bufnr), tick_of(&core, bufnr));
+    assert_eq!(
+        (cursor0, tick0),
+        (None, None),
+        "premise: the unpreviewed source (bufnr {bufnr}) must have no cursor and no tick \
+         before its preview opens; left is its (markdown_cursors, markdown_ticks) entries"
+    );
+
+    let preview_win = split_and_other_window(&core, &waiter);
+    let source = core.preview_buffer(preview_win, bufnr);
+    assert_eq!(
+        source, bufnr,
+        "preview_buffer({preview_win}, {bufnr}) must return the source bufnr; left is what it \
+         returned, 0 meaning it refused"
+    );
+
+    let tick = poll_snapshot(
+        &core,
+        &waiter,
+        &format!("markdown_ticks[{bufnr}] to reach the source's changedtick {changedtick}"),
+        |snap| {
+            snap.markdown_ticks
+                .get(&bufnr)
+                .copied()
+                .filter(|&t| t == changedtick)
+        },
+    );
+    assert_eq!(
+        tick, changedtick,
+        "the preview's opening must send the source's current changedtick; left is the tick \
+         published"
+    );
+    let cursor = wait_for_cursor(
+        &core,
+        &waiter,
+        bufnr,
+        "the source's cursor, line 2, column 1, to arrive with no key after the preview opened",
+        |c| c.line == 2 && c.col == 1,
+    );
+    assert_eq!(
+        (cursor.line, cursor.col),
+        (2, 1),
+        "the preview's opening must send the cursor of the normal window showing the source; \
+         left is the (line, col) published"
     );
 
     core.shutdown().expect("shutdown should be Ok");

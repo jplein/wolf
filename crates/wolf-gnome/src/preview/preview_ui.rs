@@ -1423,8 +1423,8 @@ mod tests {
 
     /// A source buffer nvim has NEVER reported a `changedtick` for — the `0` sentinel
     /// `refresh_pane_state` produces when `Snapshot::markdown_ticks` carries no entry
-    /// for the bound source yet (the `wolf_markdown_dirty` notification upserts it, so
-    /// a freshly bound preview has none until the first edit or write).
+    /// for the bound source yet (the `wolf_markdown_dirty` notification upserts it, and
+    /// the preview's opening sends it, so `0` is read only before that lands).
     ///
     /// It is a real reading rather than an invented one, and it is here because `0` is
     /// the value most likely to be special-cased by an "optimization" that treats an

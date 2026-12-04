@@ -465,6 +465,10 @@ extension WolfCoreHandleRef {
         FfiGridFrame(ptr: __swift_bridge__$WolfCoreHandle$grid_frame(ptr, grid))
     }
 
+    public func snapshot_generation() -> UInt64 {
+        __swift_bridge__$WolfCoreHandle$snapshot_generation(ptr)
+    }
+
     public func send_key(_ ev: FfiKeyEvent) {
         __swift_bridge__$WolfCoreHandle$send_key(ptr, ev.intoFfiRepr())
     }

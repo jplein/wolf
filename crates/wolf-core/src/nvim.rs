@@ -495,15 +495,16 @@ impl NvimProcess {
     }
 
     /// Returns the number of the buffer currently being edited when it is a
-    /// Markdown file, else `0`.
+    /// Markdown file, else `0`, and pins that buffer for the browser preview.
     ///
     /// Runs one static, mode-agnostic Lua snippet over `nvim_exec_lua` (no string
-    /// interpolation): it returns `nvim_get_current_buf()` when the current
-    /// buffer's `&filetype == "markdown"`, else `0`. The browser-preview command
+    /// interpolation), `wolf_pin_browser_preview()`, which records the pin and sends the
+    /// buffer's `wolf_markdown_dirty` at once, so the loopback server's `tick` route reads the
+    /// current tick before the first edit. The browser-preview command
     /// ([`crate::api::WolfCore::open_in_browser`]) uses this to PIN the source
     /// buffer the loopback server re-renders, gating on markdown the same way the
     /// in-app preview does. An RPC error is propagated as [`NvimError::Rpc`].
-    pub fn current_markdown_bufnr(
+    pub fn pin_browser_preview(
         &self,
     ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
         let nvim = self.nvim.clone();
@@ -512,10 +513,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from(
-                            "return (vim.bo.filetype == 'markdown') and \
-                             vim.api.nvim_get_current_buf() or 0",
-                        ),
+                        Value::from("return wolf_pin_browser_preview()"),
                         Value::Array(vec![]),
                     ],
                 )
@@ -965,37 +963,46 @@ impl NvimProcess {
     /// the `WolfPreview` augroup: a `WinEnter`/`BufWinEnter`/`WinNew`/`WinClosed`/
     /// `BufWinLeave` window-scan that `rpcnotify`s `wolf_preview` with
     /// `[preview_win, source_bufnr, source_abs_path, source_full_width]` tuples
-    /// (emitting once immediately), plus markdown-guarded `TextChanged`/`TextChangedI`/
-    /// `BufWritePost` autocmds that `rpcnotify` `wolf_markdown_dirty` with
-    /// `[source_bufnr, changedtick]`, plus
-    /// `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
+    /// (emitting once immediately), plus `TextChanged`/`TextChangedI`/`BufWritePost`
+    /// autocmds that `rpcnotify` `wolf_markdown_dirty` with `[source_bufnr, changedtick]`,
+    /// plus `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
     /// `rpcnotify` `wolf_markdown_cursor` with the three FLAT scalars
-    /// `[source_bufnr, line('.'), charcol('.') - 1]` — a 1-based LINE and a 0-based
+    /// `[source_bufnr, line, char_col]` — a 1-based LINE and a 0-based
     /// CHARACTER column (NOT a byte column), which core UPSERTS into
     /// [`crate::render::Snapshot::markdown_cursors`].
     ///
-    /// The cursor emit is guarded on the buffer being CURRENT (so the un-winid'd
-    /// `charcol('.')` is unambiguous), on the current window being a NORMAL window
-    /// (`win_gettype() == ""`, which rejects nvim's synthetic AUTOCMD window — see
-    /// below), on `filetype == "markdown"`, and — unlike the
-    /// dirty autocmd, which excludes preview scratches only incidentally via their
+    /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
+    /// any tabpage shows its preview scratch, as the last window scan found, or it is
+    /// the browser preview's pinned buffer. Nothing else reads them, and each costs core
+    /// a write lock and a wake. When the window scan finds a preview of a source that
+    /// the scan before it did not, it sends that source's dirty tick, and its cursor
+    /// read from a normal window showing it, before its own `wolf_preview`, so the
+    /// preview starts current. `_G.wolf_emit_markdown_dirty` and
+    /// `_G.wolf_emit_markdown_cursor` send ungated, for a buffer a preview is about to
+    /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
+    /// into a window, so a freshly opened preview has an anchor immediately.
+    ///
+    /// The cursor emit is guarded on the window showing the buffer (the current one by
+    /// default; `line('.', win)` and `charcol('.', win)` read that window's cursor), on
+    /// that window being a NORMAL window (`win_gettype(win) == ""`, which rejects nvim's
+    /// synthetic AUTOCMD window — see below), on `filetype == "markdown"`, and — unlike
+    /// the dirty emit, which excludes preview scratches only incidentally via their
     /// empty filetype — on an EXPLICIT `b:wolf_preview_source == nil`, so only
-    /// SOURCE buffers ever become keys. It also emits once at setup, and
-    /// `_G.wolf_open_preview` re-emits it before binding a preview scratch into a
-    /// window so a freshly opened preview has an anchor immediately.
+    /// SOURCE buffers ever become keys. The scan reads the cursor from a window other
+    /// than the current one because it runs inside `nvim_win_set_buf`, with the
+    /// scratch's window current.
     ///
-    /// The two buffer-entry events are load-bearing for FRESHNESS: `:edit foo.md`
-    /// fires `CursorMoved` BEFORE filetype detection runs (so the markdown guard
-    /// bails) and then nothing further until the user moves, which would leave a
-    /// just-opened, un-navigated Markdown buffer with no reported cursor at all.
+    /// The two buffer-entry events are load-bearing for FRESHNESS: a switch to a
+    /// previewed buffer that keeps the window's cursor coordinates fires `BufEnter` and
+    /// no `CursorMoved`, which would leave the preview on the old buffer's position.
     ///
-    /// The `win_gettype()` guard exists because those same two entry events also fire
-    /// from `vim.fn.bufload()` — which `_G.wolf_preview_file` uses to load a linked
-    /// SOURCE file in the background — inside nvim's AUTOCMD window, where the buffer
-    /// IS current but the cursor is a fabricated line 1 belonging to no user window.
-    /// Without the guard a background-loaded source would report a bogus `(1, 0)`
-    /// instead of the `line == 0` "cursor unknown" sentinel the front-end relies on to
-    /// leave a freshly bound preview's scroll position alone.
+    /// The `win_gettype()` guard exists because a `bufload` of a previewed, unloaded
+    /// source — `_G.wolf_preview_file` uses `vim.fn.bufload()` to load a linked
+    /// SOURCE file in the background — fires both entry events inside nvim's AUTOCMD
+    /// window, where the buffer IS current but the cursor is a fabricated line 1
+    /// belonging to no user window. Without the guard a background-loaded source would
+    /// report a bogus `(1, 0)` instead of the `line == 0` "cursor unknown" sentinel the
+    /// front-end relies on to leave a freshly bound preview's scroll position alone.
     pub async fn setup_preview(&self) -> Result<(), NvimError> {
         let info = self
             .nvim
@@ -1407,7 +1414,9 @@ impl NvimProcess {
     /// `rpcnotify`s `wolf_current_file` with four args — the active buffer's
     /// absolute path (`expand('%:p')`), its filetype (`vim.bo.filetype`, which
     /// drives [`crate::render::Snapshot::is_markdown_active`]), whether it is a
-    /// preview scratch, and its full-width flag — and emits once immediately.
+    /// preview scratch, and its full-width flag — and emits once immediately. An emit
+    /// whose four arguments equal the last ones sent sends nothing, so one `:edit`,
+    /// which fires several of those events, sends one notification.
     /// `FileType` is in the event set so the filetype tracks the active buffer
     /// even when detection lands after the buffer switch. A preview
     /// scratch buffer (carrying `b:wolf_preview_source`) is SKIPPED: it emits an
