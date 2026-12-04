@@ -14,6 +14,7 @@ Purpose: Draws one cell's glyph and its underline and strikethrough with CoreTex
 
 - `drawGlyph(_:text:x:y:fg:style:)` — at the cell geometry of `metrics`.
 - `plainStyle` — the style of the glyph redrawn under a block cursor, so a bold face cannot overflow the cell.
+- `drawDecorations(_:x:y:style:)` — a cell's underline and strikethrough alone, for a cell that inks no glyph, such as an underlined space.
 
 **Decisions**
 
@@ -34,7 +35,7 @@ Purpose: A subview of `PaneContainerView` over one terminal pane's content area,
 
 **Decisions**
 
-- It is a subview rather than painted by the container because every wake dirties the whole container, and a terminal publish shares the wake without bumping `Snapshot.seq`, so the container cannot tell a terminal-only wake apart. The subview repaints only damaged rows.
+- It is a subview rather than painted by the container, so a terminal publish, which shares the render wake, repaints only the rows its session frame's versions name, through `TerminalDamage`. The container damages by Neovim's grid frames, which a publish leaves unchanged.
 - `hitTest(_:)` returns `nil`, so every event reaches the container, which routes it to the session.
 - It sets `clipsToBounds = true`. The macOS 14 and later SDK default is `false`, and `draw(_:)` fills its dirty rect, which can then reach past the bounds and cover every Neovim pane the container has painted.
 - A row fills every cell's background before any glyph, so a spacer's background cannot overpaint the right half of a wide glyph.

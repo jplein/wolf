@@ -159,6 +159,16 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Gotchas** — the style-flag bit positions are copied here from `mod flag` in `crates/wolf-ffi/src/lib.rs`, which is the source of truth; a new bit has to be added in both places. `FfiColor` is compared component-wise, since it is not assumed `Equatable`.
 
+#### `GridDamageTests.swift`
+
+**Covers** — [`GridDamage`](../../Sources/WolfKeyMap/Render/README.md#griddamageswift): rows repaint whose version differs, a lower one included, or that lie past the painted count; a pane repaints whole with nothing sampled or a changed key, no row for an unmoved stamp, else its changed rows or nothing; the view repaints whole with nothing sampled, a changed key or a changed pane set; a pane with nothing to repaint is left out; and cursor marks are none when unchanged, else the previous and current that exist.
+
+#### `GridRowPaintTests.swift`
+
+**Covers** — [`GridRowPaint`](../../Sources/WolfKeyMap/Render/README.md#gridrowpaintswift), on a row holding a wide character and a decorated space: cell texts from the joined text and its ends; a cell on the row's background fills nothing and another its own, an unset background taking `unsetBackground`; a space draws nothing unless underlined or struck, nor does an empty cell; a glyph's foreground and resolved style; disagreeing columns decoding to nothing; a packed colour's set bit; and `inkedText(at:)`.
+
+**Gotchas** — `colorSet` is checked against `1 << 24`, `mod packed_color`'s `SET` in `crates/wolf-ffi/src/lib.rs`.
+
 #### `HistorySeamTests.swift`
 
 **Covers** — `HistorySeam.rows(displays:indices:currentFlags:)` zipping the three parallel FFI arrays: order preserved verbatim, the shortest array truncating, negative indices dropped, and at most one `isCurrent` with the first winning. Also pins `itemIdentifiers`' locked toolbar order and the identifier / symbol constants.
@@ -227,7 +237,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers**
 
-`PaneOcclusion.isFullyOccluded(gridRect:by:)` — the eight conditions that must all hold before the painter may skip a pane's grid draw and its `read_frame_for_grid` FFI call because a preview web view covers it. Fixtures are built from named geometry constants (a non-square rect at a non-zero origin, plus `overhang` / `shortfall` / `hairGap`) so an `x`/`y` or `w`/`h` confusion fails; new cases should reuse those rather than introduce literals.
+`PaneOcclusion.isFullyOccluded(gridRect:by:)` — the eight conditions that must all hold before the painter may skip a pane's grid draw and its `grid_frame` read because a preview web view covers it. Fixtures are built from named geometry constants (a non-square rect at a non-zero origin, plus `overhang` / `shortfall` / `hairGap`) so an `x`/`y` or `w`/`h` confusion fails; new cases should reuse those rather than introduce literals.
 
 **Gotchas**
 
@@ -505,6 +515,12 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 **Covers**: both gates. Visibility — `requestRefresh` defers while hidden, the first `setVisible(true)` with deferred work catches up once and a second returns false, and a request while already visible proceeds. Version — `shouldReload` fires only when the version differs from the last one recorded, and `resetReloadTracking` clears that memory.
 
 **Gotchas**: one test pins the interaction of the two: requests made while hidden must not advance reload tracking, so the version still reloads after the catch-up. That is what stops a hidden sidebar from silently consuming a snapshot it never rendered.
+
+#### `WakeCoalescerTests.swift`
+
+**Covers** — [`WakeCoalescer`](../../Sources/WolfKeyMap/Render/README.md#wakecoalescerswift): a burst before the pass runs it once, a wake after the pass started runs it again, and each core's token has its own pending bit.
+
+**Gotchas** — no queue or thread: the injected `schedule` captures each block, which the test runs by hand.
 
 #### `WindowCloseSeamTests.swift`
 

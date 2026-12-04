@@ -438,6 +438,14 @@ WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_FILE=/tmp/wolf-frame-stats.txt \
 tail -f /tmp/wolf-frame-stats.txt
 ```
 
+**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/README.md#editorpanerepainttestsswift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](#running-the-tests)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
+
+```sh
+bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \
+  --test_env=WOLF_FRAME_STATS=1 --test_output=all \
+  '--test_filter=^EditorPaneRepaintTests/testEveryRowOfATextFullGridInksItsGlyphs'
+```
+
 ### Linux
 
 The bucket set is [`wolf-gnome/src/README.md`](crates/wolf-gnome/src/README.md#frame_statsrs)'s; the cadence, the `wakes/key` caveat and the measured reading are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.

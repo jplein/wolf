@@ -12,3 +12,7 @@ Close Window's and Quit's checks are tested through their [seams](WolfKeyMapTest
 - **Shift-Cmd-W on a two-tab window.** With the background tab modified, it selects that tab, shows E37 and closes nothing. With both tabs clean it closes both, and as the last window a relaunch restores both tabs.
 - **The red close button on a two-tab window**, which checks that AppKit asks every window of the group. It behaves as Shift-Cmd-W does. A tab's own close button closes that tab alone, after the settle, and refuses when it is modified.
 - **Cmd-Q with a modified buffer** in a background or minimized window. That window is raised, the tab selected and E37 shown, and nothing quits; after `:w` it quits. The Dock's Quit, and a logout that Wolf cancels, behave the same.
+
+No test sees which rects a render wake repaints, because an offscreen capture redraws the whole view, so this is a person's check too ([why](../../../notes/wolf-macos-decisions.md#what-a-render-wake-repaints)):
+
+- **No stale pixels in an editor pane** after a typed character, a cursor move, a scroll or a `:colorscheme` change, since a wake repaints only what changed.

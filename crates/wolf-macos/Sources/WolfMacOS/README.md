@@ -124,7 +124,7 @@ Purpose: The `ext_popupmenu` completion overlay — an `NSView` that lists the c
 
 #### `Cursor.swift`
 
-Purpose: Pure cursor-rectangle geometry. `CursorShape` mirrors `wolf_core::CursorShape` as packed into `FfiFrame.cursor_shape()`.
+Purpose: Pure cursor-rectangle geometry. `CursorShape` mirrors `wolf_core::CursorShape` as packed into `FfiGridCursor.shape`.
 
 **Public API**
 
@@ -132,7 +132,7 @@ Purpose: Pure cursor-rectangle geometry. `CursorShape` mirrors `wolf_core::Curso
 
 **Decisions**
 
-- Only geometry lives here. The reverse-video fill and glyph colors are resolved in Rust (`FfiFrame.cursor_fill()` / `cursor_glyph()`); do not recompute them in Swift.
+- Only geometry lives here. The reverse-video fill and glyph colors are resolved in Rust (`FfiGridCursor`'s `fill` and `glyph`); do not recompute them in Swift.
 
 #### `EditorSplitViewController.swift`
 
@@ -197,7 +197,7 @@ Purpose: Process-global glue around the pure `WolfKeyMap.FrameStats` seam: the o
 
 **Gotchas**
 
-- Measure an optimized release build, from a terminal: debug numbers are meaningless, and a double-clicked bundle inherits launchd's stderr. Recipe in `build.md`.
+- Measure an optimized release build, from a terminal: debug numbers compare only with another debug run, and a double-clicked bundle inherits launchd's stderr. Recipe in `build.md`.
 
 #### `KeyComposer.swift`
 
@@ -291,6 +291,24 @@ Purpose: The editor area: one flipped first-responder `NSView` painting every pa
 
 - Every instance stored property is declared here, because an extension cannot add one. One that another file reads is internal, or `private(set)` when only this file writes it. A static constant that only one extension reads is declared in that extension.
 
+#### `PaneContainerView+Damage.swift`
+
+Purpose: What a render wake repaints of the container. It samples what each shown pane's paint reads and the cursor, and invalidates what [`GridDamage`](../WolfKeyMap/Render/README.md#griddamageswift) finds changed since the previous wake's sample.
+
+**Public API**
+
+- `invalidateDamage()` — the last step of every path through `onRenderWake()`, after `syncTerminalViews()`.
+
+**Decisions**
+
+- `PanePaintKey` holds everything a pane's paint reads besides its rows and the cursor, and `ViewPaintKey` what every pane's paint reads. An input to `draw` that joins neither goes stale on screen, so a new one joins one of them.
+- An unmoved stamp on the same grid keeps the previous sample's row versions, unread.
+- A cursor mark invalidates its cell and the next, which a block cursor's glyph can reach.
+
+**Gotchas**
+
+- An offscreen capture draws the whole view whatever was invalidated, so [`EditorPaneRepaintTests`](../../Tests/WolfMacOSTests/README.md#editorpanerepainttestsswift) reads invalidation through the layer's `needsDisplay()`.
+
 #### `PaneContainerView+Drawer.swift`
 
 Purpose: The terminal drawer: its split of the pane area, the hit test on its top edge, and its opening.
@@ -324,6 +342,12 @@ Purpose: Every `NSResponder` event handler — keys, mouse, scroll — and the t
 #### `PaneContainerView+Painting.swift`
 
 Purpose: `draw(_:)` and what it paints: the statusbar strips, grid cells, cursor, dividers, and the synthetic scrollbars with their overlay fade.
+
+**Decisions**
+
+- Editor panes paint from `grid_frame`'s rows ([`FfiGridFrame`](../../../wolf-ffi/src/README.md#render-and-frame)), each array copied once through `as_ptr()` inside `withExtendedLifetime`, because iterating a `RustVec` crosses the bridge once per element.
+- `draw` skips each pane, statusbar strip, grid and row that `needsToDraw(_:)` rejects. Its bounds fill is every grid's background, so a grid's margins and its cells on the default background need no fill of their own.
+- The block cursor's glyph is its painted row's decoded cell, so the cursor copies no grid. The cursor draws only when its row repaints; otherwise its row keeps its pixels.
 
 #### `PaneContainerView+Persistence.swift`
 
@@ -467,7 +491,7 @@ Purpose: The `ext_messages` message toast — an overlay view that `PaneContaine
 
 #### `WakeBridge.swift`
 
-Purpose: Registers the editor render wake with the Rust core at launch, driving a repaint of the right window. Same thunk shape as [`TreeWakeBridge`](Sidebar/README.md#treewakebridgeswift).
+Purpose: Registers the editor render wake with the Rust core at launch, driving a repaint of the right window. The thunk shape of [`TreeWakeBridge`](Sidebar/README.md#treewakebridgeswift), with a coalescer before the hop to the main thread.
 
 **Public API**
 
@@ -475,7 +499,8 @@ Purpose: Registers the editor render wake with the Rust core at launch, driving 
 
 **Decisions**
 
-- Hands the wake to `TabCore.onWake()` immediately rather than coalesced: this wake is the frame.
+- Hands each wake to a [`WakeCoalescer`](../WolfKeyMap/Render/README.md#wakecoalescerswift), so a burst runs one main-queue `TabCore.onWake()` pass per core ([why](../../../../notes/wolf-macos-decisions.md#threading)), with no time-based throttle, since this wake is the frame.
+- The closure names `WakeBridge.coalescer` qualified: an unqualified static reference could capture the metatype, which a `@convention(c)` function pointer cannot hold.
 
 #### `WindowRegistry.swift`
 

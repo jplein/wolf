@@ -55,7 +55,9 @@ It is typed, not pasted. On the pinned Neovim, `nvim_paste` in insert mode skips
 
 ## Threading
 
-`wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)); `WakeBridge` hops it onto the AppKit main thread and hands it to the token's `TabCore`, whose view runs `onRenderWake` and repaints.
+`wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)). `WakeBridge` hands it, on the AppKit main thread, to the token's `TabCore`, whose view runs `onRenderWake` and invalidates what changed.
+
+Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#wakecoalescerswift), which keeps a pending bit per core. A burst before the main thread runs the core's pass runs it once, and a wake after the pass started schedules another, since the pass may have read the snapshot before that wake's change. No time passes before a pass, because this wake is the frame.
 
 `WolfCoreHandle` is not `Send` and is used only on the main thread.
 
@@ -103,7 +105,7 @@ The coordinator walks its live windows and tabs and submits the whole tree, the 
 
 The stacking order is the coordinator's own [`StackingOrder`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift), never asked of AppKit. A tab moves to the front when its window becomes main, the edge tab focus follows, so a picker panel taking key moves nothing. A minimize marks the window's whole tab group, which AppKit minimizes as one.
 
-Every Alive core wake requests a commit, beside the other triggers. Opening, splitting or closing a pane fires nothing else, and a force quit or crash skips the terminate commit, so without it those files are lost.
+Every Alive render-wake pass, which a burst of core wakes shares, requests a commit, beside the other triggers. Opening, splitting or closing a pane fires nothing else, and a force quit or crash skips the terminate commit, so without it those files are lost.
 
 **Each view contributes only a tab it can read whole, and otherwise its cache**, as [§4](../specs/application-state.md#4-saving) requires. Leaves are read by window handle from `previews` and `win_buffers`, and a view whose cwd or any leaf is not yet reported contributes its last tab, which starts as the restored one. Two restored views never gather and go on contributing their seed. One whose rebuild failed shows a fallback pane rather than its saved split. One restored to the empty state because its saved folder was missing keeps that folder until the user opens another, so remounting a volume brings the session back.
 
@@ -190,6 +192,14 @@ Weight policy: a same-orientation split re-equalizes the row or column to equal 
 Every pane's body paints identically whether active or inactive. The only active/inactive treatment is statusbar text weight and dimming, because that distinction is awkward to express inside Neovim itself.
 
 The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
+
+## What a render wake repaints
+
+A render wake invalidates only what changed since the previous wake's sample, as [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#griddamageswift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
+
+Otherwise a pane repaints the rows whose version changed, compared by inequality ([why](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#griddamageswift)), and none when its stamp did not move. The cursor's old and new cells repaint on their own, because a cursor move stamps no grid.
+
+AppKit unions a layer-backed view's invalidations into one rect per display, so a cursor jump repaints the rows between too. `draw` tests each pane, statusbar strip and row with `needsToDraw(_:)`, and paints over its bounds fill, which is every grid's background.
 
 ## The titlebar
 

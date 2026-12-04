@@ -86,7 +86,7 @@ Nothing raises the descriptor limit: there is no `setrlimit` anywhere. A reviewe
 
 ### P2. On macOS every wake repaints every cell, through the bridge, one cell at a time
 
-Partly done: the scalar accessors and the frame handle, split-frames task 15.
+Done: split-frames tasks 15 and 16.
 
 **High. Verified for the calls; timings are the project's own measurement and a reviewer's extrapolation.**
 
@@ -101,7 +101,7 @@ The project's own note measures 22 ms for one grid of a 46 ms draw. A reviewer e
 
 ### P3. Wakes are too many, and each one does everything
 
-Open.
+Partly done: macOS coalesces wakes, the first bullet, by split-frames task 16. The other bullets are open.
 
 **Medium to high. Verified for the mechanisms; the per-keystroke counts are a reviewer's.**
 

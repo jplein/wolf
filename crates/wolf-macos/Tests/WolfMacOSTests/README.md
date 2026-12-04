@@ -22,18 +22,18 @@ Offscreen differs from a shown window where the tests have met it:
 
 - **No screen.** `NSScreen.screens` is empty, so `cascadeTopLeft(from:)` squeezes a window to 1 pt wide with its top-left at (0, 0) and answers (29, −29). `setFrame(_:display:)` and `setFrameTopLeftPoint(_:)` keep what they are given. See [`NewWindowPlacementTests.swift`](#newwindowplacementtestsswift).
 - **No key window.** A table never emphasizes its selection by itself ([`OffscreenRenderer.swift`](#offscreenrendererswift)), and the titlebar's active and inactive colours are manual-smoke ([`TitlebarColourTests.swift`](#titlebarcolourtestsswift)).
-- **A layer-backed view's own `needsDisplay` stays true** in a window never ordered front, so a test reads its layer's `needsDisplay()` ([`TerminalCursorFocusTests.swift`](#terminalcursorfocustestsswift)).
+- **A capture draws the whole view, whatever was invalidated, and a layer-backed view's own `needsDisplay` stays true** in a window never ordered front, so a test reads invalidation through its layer's `needsDisplay()` ([`TerminalCursorFocusTests.swift`](#terminalcursorfocustestsswift), [`EditorPaneRepaintTests.swift`](#editorpanerepainttestsswift)).
 - **A change reaches a capture only after `displayIfNeeded()`** ([`OffscreenRenderer.swift`](#offscreenrendererswift)).
 
 **No page loads in a `WKWebView`.** One can be hosted and its responder methods called, but inside the worker's Seatbelt profile WebKit cannot issue the sandbox extensions its WebContent process needs, so no page loads and no script runs. A test must not wait on a page; [`PreviewViewFixture.swift`](#previewviewfixtureswift) never does.
 
-**A live test's own fixture files go in a `LiveCore.scratchDirectory()`**, which is under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there. [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) fails `.temporaryDirectory` anywhere under `Tests/`, and a `"TEST_TMPDIR"` read outside `LiveCore.swift` and WolfKeyMapTests' [`ScratchDirectory.swift`](../WolfKeyMapTests/README.md#scratchdirectoryswift).
+**A live test's own fixture files go in a `LiveCore.scratchDirectory()`**, which is under `TEST_TMPDIR`, or under `NSTemporaryDirectory()` when that is unset or empty. `FileManager.default.temporaryDirectory` resolves to the per-user `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there. [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) enforces it.
 
 **Do not drop the target's `CFProcessPath` env.** rules_swift places the test binary at `WolfMacOSTests.xctest/Contents/MacOS/`, where AppKit treats it as a bundled app and aborts, with no message, when it cannot check in with LaunchServices, which Seatbelt denies. A flat process path needs no check-in.
 
-The target stages Neovim, `//bazel/nvim:nvim_tree` and `//runtime/nvim:init.lua` wired as `WOLF_TEST_NVIM_DIR` and `WOLF_TEST_INIT_LUA`, the vendored Lighthouse, `//bazel/lighthouse:lighthouse_tree` as `WOLF_TEST_LIGHTHOUSE_DIR`, and the three font trees the app bundles: `//bazel/ia-writer-mono:ia_writer_mono_tree`, `//bazel/jetbrains-mono:jetbrains_mono_tree` and `//bazel/nerd-fonts-symbols:nerd_fonts_symbols_tree` as `WOLF_TEST_IA_WRITER_MONO_DIR`, `WOLF_TEST_JETBRAINS_MONO_DIR` and `WOLF_TEST_NERD_FONTS_SYMBOLS_DIR`. It carries `tags = ["no-sandbox"]`, because a test that starts a core spawns a child Neovim, which the macOS build sandbox does not allow. [`LiveCore.swift`](#livecoreswift) fences the state and config directories, and registers the fonts, before any core or config read.
+The target stages Neovim and `init.lua`, the vendored Lighthouse and the three font trees the app bundles, each under the `WOLF_TEST_*` variable `BUILD.bazel` names. It carries `tags = ["no-sandbox"]`, because a test that starts a core spawns a child Neovim, which the macOS build sandbox does not allow. [`LiveCore.swift`](#livecoreswift) fences the state and config directories, and registers the fonts, before any core or config read.
 
-The target also stages the `wolf` command, `//crates/wolf-core:wolf`, as `WOLF_TEST_WOLF_BIN`, which [`OpenRequestFlowTests.swift`](#openrequestflowtestsswift) runs, and ripgrep, `//bazel/rg:rg_tree`, as `WOLF_TEST_RG_DIR`, which `LiveCore` exports as `WOLF_RG_BIN` so a content search runs the pinned `rg`.
+The target also stages the `wolf` command, which [`OpenRequestFlowTests.swift`](#openrequestflowtestsswift) runs, and ripgrep, which `LiveCore` exports as `WOLF_RG_BIN` so a content search runs the pinned `rg`.
 
 Captures are taken in Aqua at the host's backing scale, and the accent resolves through the window's appearance, so a test compares against `controlAccentColor` resolved at run time, never a literal. Only the worker's path, at backing scale 1 with a blue accent, gates; a desktop Mac with Retina, dark mode or another accent is untested.
 
@@ -180,7 +180,7 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 - Focus needs a key window, which each test sets through `OffscreenWindow.reportsKey`; `syncTerminalFocus` sees it on the next render wake, or when a test calls it directly.
 - A hollow cursor is told from a block by its interior, which keeps the default background, and from no cursor by its top band in the cursor colour. Every checked cursor sits in row 0, so that 1-point band covers whole pixels.
-- `render()` redraws the whole view whatever was invalidated, so a pixel check cannot show the invalidation. `testAFocusChangeAloneMarksTheViewForDisplay` checks it instead, through the backing layer's `needsDisplay()`, with no wake. It reads the layer's flag because a layer-backed view's own `needsDisplay` stays true in a window never ordered front.
+- `testAFocusChangeAloneMarksTheViewForDisplay` reads the invalidation through the backing layer's `needsDisplay()`, with no wake, for the reason [offscreen](#what-renders-under-bazel-test) gives.
 
 #### `PreviewKeyEquivalentTests.swift`
 
@@ -237,6 +237,19 @@ Over a real core, a clicked `.txt` link core declines to preview is cancelled an
 **Covers** — `PaneContainerView.insertText` with no terminal active, over a [`TerminalViewFixture`](#terminalviewfixtureswift)'s editor pane: the text, a precomposed `ï` and an emoji outside the BMP, reaches Neovim's buffer, and it is typed rather than pasted, so an insert-mode abbreviation expands on it. Each test reads row 0 of the active window's grid.
 
 **Gotchas** — `insertText` is called directly, since AppKit routes no event offscreen, so the emoji picker and dictation themselves are manual-smoke only.
+
+#### `EditorPaneRepaintTests.swift`
+
+**Covers** — an editor pane over a [`TerminalViewFixture`](#terminalviewfixtureswift), read against `read_frame_for_grid` as the oracle:
+
+- Every row of a grid full of text inking its glyphs, in their colour, in its own band.
+- A block cursor filling its cell and redrawing the glyph under it in its glyph colour, beside a cell filling its own background.
+- A wake that changes nothing marking nothing for display, and a wake after a replaced cell, or after a cursor move that moves no grid stamp, marking the container.
+
+**Gotchas**
+
+- The wake tests read the container's layer's `needsDisplay()`, for the reason [offscreen](#what-renders-under-bazel-test) gives. The replaced-cell and cursor-move tests wait on the oracle without waking the container, so the one wake under test sees the whole change.
+- With `WOLF_FRAME_STATS` set, the text-full-grid test prints frame-stats reports of its full draws and of a replaced cell's repaint ([build.md](../../../../build.md#macos)).
 
 #### `OtherPaneFlowTests.swift`
 
@@ -428,7 +441,6 @@ Purpose: Checks that a pane's statusbar strip paints Lighthouse's `Normal` backg
 - The strip band is the top 2 points of a pane, inset 2 from its sides, above the text's vertical padding, so it holds no glyph. A preview's band keeps a further `EditorInset.padding` inside its web view's sides, which reach the pane's edges and, beside the divider, its band.
 - `previewDidFinishLoad(win:)` stands in for WebKit's `didFinish`, which never comes here, so `PaneOcclusion` skips the preview's grid and its frame is never read.
 - The window is no `MainWindow` and Lighthouse leaves `WolfTitlebar` unset, so a strip that follows the titlebar paints the black fallback.
-- Every stage prints a table row of the expected colour, `read_frame()`'s default background, and each region's mean and share.
 
 #### `TitlebarColourTests.swift`
 
@@ -445,7 +457,6 @@ Purpose: Checks the titlebar of a [`MainWindowFixture`](#mainwindowfixtureswift)
 
 - The window is not pinned to Aqua, for the reason [`MainWindowFixture.swift`](#mainwindowfixtureswift) gives, so the appearance test sees what it inherits from `NSApp`.
 - The appearance test sets `NSApp.appearance` and restores it on exit. The window is never key, so the active and inactive title colours are manual-smoke.
-- Each background stage prints a table row of the computed `TitlebarBackground`, the window colour and the grid's mean and share. The appearance test prints the host appearance and each mode's resolved `windowFrameTextColor`.
 
 #### `SidebarToolbarTests.swift`
 

@@ -8,7 +8,7 @@ A part of the [code review of 2026-11-27](../recommendations-2026-11-27.md), who
 
 ### A1. Publish editor frames, as terminal frames are published
 
-Partly done: core publishes editor frames by split-frames task 13.
+Partly done: core publishes editor frames by split-frames task 13, and the macOS painter paints from them by split-frames task 16. The GNOME painter is open.
 
 **The one structural change that pays for itself several times. Design recommendation.**
 

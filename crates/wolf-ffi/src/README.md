@@ -6,7 +6,7 @@ Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It h
 
 **Shapes that repeat across the whole surface.**
 
-- Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read back through accessor methods. swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. `FfiColor`, `FfiGridSize`, `FfiKeyEvent`, `FfiMouseEvent`, `FfiScrollEvent` and `FfiViewport` are the only transparent structs; they are re-exported at the crate root so rlib consumers can name them.
+- Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read back through accessor methods. swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. The transparent structs are re-exported at the crate root so rlib consumers can name them.
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — instead of an error, so the Swift side needs no error channel.
 - Colors reach Swift already resolved in Rust against the snapshot's `HighlightTable`. Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
@@ -37,7 +37,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 ### Render and frame
 
 - `read_frame(&self) -> FfiFrame` — The active grid.
-- `read_frame_for_grid(&self, grid: u64) -> FfiFrame` — The painter's read of a pane's grid, which resolves and copies every cell. An absent grid yields a `0x0` frame.
+- `read_frame_for_grid(&self, grid: u64) -> FfiFrame` — A pane's grid with every cell resolved and copied, where the painter's `grid_frame` copies none. An absent grid yields a `0x0` frame.
 - `grid_size(&self, grid: u64) -> FfiGridSize`, `default_fg(&self)`, `default_bg(&self) -> FfiColor`, `cursor_grid(&self) -> u64`, `grid_viewport(&self, grid: u64) -> FfiViewport` — Scalars read without packing a grid. `FfiGridSize { cols, rows }` is `0x0` for an absent grid, and the colours are unset until nvim reports them. `FfiViewport { topline, botline, curline, linecount }` is nvim's `win_viewport`, 0-based with `botline` one past the last visible line, and all 0 when no window draws into `grid`, as for grid 1.
 - `grid_frame(&self, grid: u64) -> FfiGridFrame` — The empty frame, stamp 0 and `0x0`, for an absent grid or after shutdown.
 - `resize(&self, cols: u16, rows: u16)` — The outer UI size.
@@ -68,6 +68,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 
 - `stamp()`, `row_version(row: u16) -> u64` — The `seq` of the flush at which the grid, or the row, last changed. A frame built by hand has no row versions, so each reads 0.
 - `cols()`, `rows()`, `row(row: u16) -> FfiGridRow` — `row` resolves each cell once, against the frame's own table.
+- `cursor() -> FfiGridCursor` — From the frame's snapshot; all 0 unless `visible`, which only the cursor's grid sets. `shape` is per `mod cursor_shape`, the colours per `mod packed_color`.
 
 `FfiGridRow::text/text_ends/fg/bg/special/flags` — Each array holds one entry per column. `text` is the cells' text joined, and `text_ends` each cell's end byte offset in it, so an empty cell, such as a wide character's placeholder, is an empty range. Colours are `u32`s per `mod packed_color`, and `flags` per `mod flag`.
 

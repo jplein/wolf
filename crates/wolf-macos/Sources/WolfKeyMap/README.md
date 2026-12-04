@@ -13,6 +13,7 @@ Each compiles into this module and has its own README with the entries for its f
 - [`Terminal/`](Terminal/README.md) — a terminal pane's cell styles, damage, sizing and input routing.
 - [`Sidebar/`](Sidebar/README.md) — the file-tree and search panels, their View menu checkmarks and their toolbar control.
 - [`Persistence/`](Persistence/README.md) — what the window state holds, in what order, how it restores, and Open Folder's step.
+- [`Render/`](Render/README.md) — what a render wake repaints of an editor pane, how a grid row decodes into paint, and the per-core wake coalescing.
 
 ## Files
 
@@ -272,7 +273,7 @@ Purpose: Resolves one cell's packed style-flag bits plus its foreground and spec
 - `GlyphFace` — the concrete face a glyph is painted with.
 - `GlyphUnderline` — `.straight` or `.wave`, the latter for Neovim's undercurl.
 - `GlyphStyle` — the resolved face, the underline as a `GlyphUnderline?` (`nil` for none), the strikethrough flag, and the colors each is stroked in. Its memberwise init is public so the renderer can build a plain `.regular` style for the cursor glyph.
-- `GlyphStyleResolver.resolve(flags:fg:special:)` — `flags` is `FfiCell.flags()`.
+- `GlyphStyleResolver.resolve(flags:fg:special:)` — `flags` is a `mod flag` bitset, as `FfiGridRow.flags()` carries one per cell.
 
 **Decisions**
 
@@ -409,7 +410,7 @@ Purpose: The pure arithmetic behind the preview-web-view occlusion skip — may 
 
 **Gotchas**
 
-- Only the grid may be skipped. The statusbar strip sits outside `gridRect`, is never covered, and always paints.
+- Only the grid may be skipped for a covering web view. The statusbar strip sits outside `gridRect` and is never covered.
 
 #### `PaneTree.swift`
 

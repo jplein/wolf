@@ -231,7 +231,7 @@ Headless, deterministic coverage of `FfiFrame::from_snapshot` and `FfiGridFrame:
 **Covers**
 
 - Color packing and set/unset flags, the style-flag bitset, reverse-video resolution, cursor shape and visibility, cursor fill/glyph precedence (theme over mode attr over plain reverse video), and the dense row-major `cells()` grid.
-- `FfiGridFrame` rows agreeing cell for cell with `FfiFrame::from_snapshot_grid`'s cells, an unset colour packing as `0`, and a hand-built frame, which has no row versions, reading 0 for its stamp and a row's version.
+- `FfiGridFrame` rows agreeing cell for cell with `FfiFrame::from_snapshot_grid`'s cells, and its `cursor()` with that frame's cursor on its grid and not visible off it; an unset colour packing as `0`; and a hand-built frame, which has no row versions, reading 0 for its stamp and a row's version.
 
 **Gotchas**
 

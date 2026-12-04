@@ -50,6 +50,8 @@ Append at the end, never renumber or reuse. `command_kind` is contiguous from `0
 
 A row crosses as one `FfiGridRow` of flat arrays, each cell resolved once, because an opaque object per cell costs an allocation and a bridge call per accessor. Its text is one string with byte ends. `FfiSearchProjection` crosses as flat columns for the same reason, so a version crosses in a fixed number of calls whatever its row count.
 
+The cursor crosses on the frame as `FfiGridFrame::cursor`, read from the same snapshot, so the painter's cursor and rows describe one flush.
+
 A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads that accessor, because `read_frame_for_grid` resolves and copies every cell.
 
 ## Generated bindings are committed
