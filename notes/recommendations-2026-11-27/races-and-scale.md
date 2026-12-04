@@ -86,7 +86,7 @@ Nothing raises the descriptor limit: there is no `setrlimit` anywhere. A reviewe
 
 ### P2. On macOS every wake repaints every cell, through the bridge, one cell at a time
 
-Open.
+Partly done: the scalar accessors and the frame handle, split-frames task 15.
 
 **High. Verified for the calls; timings are the project's own measurement and a reviewer's extrapolation.**
 

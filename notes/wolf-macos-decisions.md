@@ -189,11 +189,11 @@ Weight policy: a same-orientation split re-equalizes the row or column to equal 
 
 Every pane's body paints identically whether active or inactive. The only active/inactive treatment is statusbar text weight and dimming, because that distinction is awkward to express inside Neovim itself.
 
-The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them from grid 1's frame once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
+The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
 
 ## The titlebar
 
-The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift). Its colour is read from grid 1 once per wake, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
+The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift). Its colour is read through `default_bg()` once per wake, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
 
 The title text is AppKit's, drawn in the title colours of the window's effective appearance, active or inactive. It follows Wolf's resolved appearance and not the OS's, because an OS in light mode under `appearance: dark` would otherwise draw the light-mode title, nearly invisible on the dark titlebar. It takes no colour from the colorscheme, by the user's decision.
 

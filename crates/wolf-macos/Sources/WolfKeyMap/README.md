@@ -700,7 +700,7 @@ Purpose: The window titlebar's background: a set `WolfTitlebar` background, else
 
 **Public API**
 
-- `init(titlebar:normal:)` — takes `theme_titlebar_bg()` and grid 1's `default_bg()`. The `rgb` of an unset colour is never read.
+- `init(titlebar:normal:)` — takes `theme_titlebar_bg()` and `WolfCoreHandle::default_bg()`. The `rgb` of an unset colour is never read.
 - `.colour(UInt32)` is packed `0x00RRGGBB`, drawn in sRGB as the grid is; `.system` is the window's own colour, for when neither is known.
 
 **Decisions**

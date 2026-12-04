@@ -44,6 +44,14 @@ The `u8` discriminant modules in `src/lib.rs` are the ABI, and [`src/README.md`]
 
 Append at the end, never renumber or reuse. `command_kind` is contiguous from `0` and is the Rust side's record of each `wolf_core::Command` discriminant. The `//crates/wolf-ffi:commands` test requires every `COMMAND_SPECS` row to drain as its index, which turns a renumbering or a reorder into a test failure, and `CommandSeamTests` checks Swift's decode against it over the bridge.
 
+## Editor frames cross shared, a row at a time
+
+`grid_frame` shares core's published `Arc<GridFrame>` and a clone of the same snapshot's `HighlightTable`, whose entries core keeps behind an `Arc` (`HighlightTable::attrs` in `crates/wolf-core/src/render.rs`). So taking a frame copies no cell or entry and holds no lock afterwards, and a held frame keeps resolving as it did when taken.
+
+A row crosses as one `FfiGridRow` of flat arrays, each cell resolved once, because an opaque object per cell costs an allocation and a bridge call per accessor. Its text is one string with byte ends. `FfiSearchProjection` crosses as flat columns for the same reason, so a version crosses in a fixed number of calls whatever its row count.
+
+A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads that accessor, because `read_frame_for_grid` resolves and copies every cell.
+
 ## Generated bindings are committed
 
 `generated/` holds the swift-bridge output plus two hand-written files:

@@ -24,7 +24,7 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 
 Like the wolf-core suite, these tests fail without a real nvim: `nvim_bin_or_skip()` panics, because a pass that drove nothing reads as coverage, unless `WOLF_TEST_ALLOW_NVIM_SKIP=1` turns that into a loud skip. [`no_nvim.rs`](#no_nvimrs) guards both outcomes. That helper is also the state-dir funnel, so every test calls it before `wolf_ffi_start`; [`state_isolation.rs`](#state_isolationrs) is the guard.
 
-- Because the helper publishes `WOLF_NVIM_BIN`, a test body needs no `std::env::set_var("WOLF_NVIM_BIN", …)` of its own — do not copy one from a sibling. Most real-nvim binaries here still carry that redundant write at the top of each test body, which the helper makes a no-op and which races its neighbours' environment reads in any binary holding more than one test. Removing them is pure plumbing that touches no assertion, and nobody has done it.
+- Because the helper publishes `WOLF_NVIM_BIN`, a test body needs no `std::env::set_var("WOLF_NVIM_BIN", …)` of its own — do not copy one from a sibling. Most real-nvim binaries here still carry that redundant write at the top of each test body, which the helper makes a no-op and which races its neighbours' environment reads in any binary holding more than one test.
 - The key, Ex and wait helpers the suite shares: `char_key`, `enter_key`, `send_ex_command`, `live_windows`, `live_window_count`, `wait_for_attach`, `wait_for_current_file`, `wait_for_markdown_active`, `wait_for_active_win`, `wait_for_previews`, `focus_markdown_source`, `seed_markdown_cwd` and `start_attached`. `send_ex_command`'s `cmd` includes the `:`, and the command goes through `init.lua`'s command-line routing, so `:q` and `:qa!` are Wolf's quits, which close a pane or notify `close_tab` and leave Neovim running ([why](../../../runtime/nvim/README.md#decisions)). Each wait panics after `FLUSH_TIMEOUT`.
 - `orlando_dir_or_none()`, `lighthouse_dir_or_none()`, `parsers_dir_or_none()`, `nvim_treesitter_dir_or_none()` — staged vendored-tree resolvers, each over its own `WOLF_TEST_*_DIR`. Bazel wires all four from runfiles; the Linux devShell exports the orlando and lighthouse ones from the same derivations the Nix package installs, and the two treesitter resolvers fall back to its `WOLF_PARSERS_DIR` and `WOLF_NVIM_TREESITTER_DIR`. So every tree resolves on both platforms, and only a `cargo test` run outside the shell reaches the `None` arm, which returns the dependent test as a loud skip rather than a failure.
 - The treesitter resolvers' `WOLF_TEST_*`-first order is load-bearing, as their doc comments explain, and untested: each host sets only one of the two variables, so no run reaches both arms. That gap is accepted rather than closed.
@@ -74,7 +74,7 @@ The baseline handle lifecycle: `wolf_ffi_start`, `read_frame` (dense `cols * row
 
 **Gotchas**
 
-- `FfiFrame` carries no snapshot `seq`, so every assertion polls `read_frame()` to a timeout rather than keying on a flush counter. Prefer a sequence accessor if one is ever added.
+- `FfiFrame` carries no snapshot `seq`, so every assertion polls `read_frame()` to a timeout rather than keying on a flush counter.
 - `resize` drives the global UI size while `read_frame()` reports the active-window grid: the width matches the request exactly, the height is the request minus the cmdline row(s), so height assertions need a small tolerance.
 
 #### `buffer_picker.rs`
@@ -226,16 +226,17 @@ Real-nvim coverage of the file-picker bridge: `start_file_search`, `FfiFileSearc
 
 #### `frame_pack.rs`
 
-Headless, deterministic coverage of `FfiFrame::from_snapshot`: it builds a `wolf_core::Snapshot` by hand — no nvim, no `WolfCore`, no `tests/common/`. Target `//crates/wolf-ffi:frame_pack` needs no runfiles, no env, and no `no-sandbox` tag, so this is the packing coverage that still runs on a host with no nvim.
+Headless, deterministic coverage of `FfiFrame::from_snapshot` and `FfiGridFrame::from_snapshot`: it builds a `wolf_core::Snapshot` by hand — no nvim, no `WolfCore`, no `tests/common/`. Target `//crates/wolf-ffi:frame_pack` needs no runfiles, no env, and no `no-sandbox` tag, so this is the packing coverage that still runs on a host with no nvim.
 
 **Covers**
 
 - Color packing and set/unset flags, the style-flag bitset, reverse-video resolution, cursor shape and visibility, cursor fill/glyph precedence (theme over mode attr over plain reverse video), and the dense row-major `cells()` grid.
+- `FfiGridFrame` rows agreeing cell for cell with `FfiFrame::from_snapshot_grid`'s cells, an unset colour packing as `0`, and a hand-built frame, which has no row versions, reading 0 for its stamp and a row's version.
 
 **Gotchas**
 
-- `from_snapshot` is public solely so this test can drive it without a live core.
-- The flag and cursor-shape discriminants are copied from `src/lib.rs`; they are the values under test, so keep them in sync by hand.
+- Both `from_snapshot`s are public solely so this test can drive them without a live core.
+- The flag and cursor-shape discriminants and `packed_color::SET` are copied from `src/lib.rs`; they are the values under test, so keep them in sync by hand.
 - Build snapshots from `Snapshot::default()` plus field assignment — `..Snapshot::default()` fails with E0451 on the crate-private field.
 
 #### `full_width.rs`
@@ -253,6 +254,12 @@ Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, 
 **Covers** — that the committed `generated/` is what [`gen_bindings`](../src/README.md#bingen_bindingsrs) writes from `src/lib.rs` ([why](../../../notes/wolf-ffi-decisions.md#generated-bindings-are-committed)). Run into a scratch tree holding a copy of `src/lib.rs`, it must write exactly the four generated files, each byte-identical to its committed copy; a failure names each stale file and its first differing line. The hand-written `module.modulemap` and `wolf_ffi_wake.h` are not compared. Headless — the target stages `:gen_bindings`, `src/lib.rs` and the four files, naming the first two in `WOLF_TEST_GEN_BINDINGS` and `WOLF_TEST_BRIDGE_SRC`.
 
 **Gotchas** — the `WOLF_TEST_BRIDGE_SRC` runfile wins over `CARGO_MANIFEST_DIR`, which under Bazel is a build-sandbox path gone at run time.
+
+#### `grid_frame.rs`
+
+**Covers** — the scalar accessors `grid_size`, `default_fg`, `default_bg`, `cursor_grid` and `grid_viewport` against `read_frame_for_grid` and `read_frame`; the empty answers of an absent grid, and grid 1's all-0 viewport; `grid_frame`'s rows against `read_frame_for_grid`'s cells, cell for cell, over multi-byte, wide and styled cells; typing one character advancing the stamp and its row's version while every row that reads as before keeps its own; and a resize advancing every row. Real nvim; target `//crates/wolf-ffi:grid_frame` (staged nvim runfiles or `WOLF_NVIM_BIN`, `tags = ["no-sandbox"]`).
+
+**Gotchas** — a comparison reads one state: an accessor between two oracle reads that agree, a handle between two handles of equal stamp. The retry waits on the oracle, never on a match.
 
 #### `history.rs`
 
@@ -300,7 +307,6 @@ Real-nvim coverage of `send_mouse` / `send_scroll` and the `FfiFrame` viewport a
 
 - `topline` is 0-based, so it settles to 0 after `:1`.
 - The fixture fills the buffer with zero-padded five-char lines, quoting the format with doubled single quotes: narrow lines would clamp the click column, and a literal double quote under `:put =` is parsed as an Ex comment.
-- The drag check is deliberately soft (log, not fail) to avoid headless visual-mode flakiness.
 
 #### `multi_window.rs`
 
@@ -356,7 +362,7 @@ Real-nvim regression test for cells drawing with the wrong background inside an 
 
 **Gotchas**
 
-- It exists because wolf-core's `grid_line` clamped a zero-width clear-to-EOL `repeat` up to 1, writing a stray default-background cell that Neovim's shadow grid never repaints. Checks run only at idle, so a failure means persistent divergence, not a transient frame.
+- Checks run only at idle, so a failure means persistent divergence, not a transient frame.
 - The block background must differ from the default background, so the check cannot pass vacuously.
 - The document's block line ranges are pinned and asserted; edit `DOC` and you must update them. Seed and iteration count come from `WOLF_STRESS_SEED` / `WOLF_STRESS_ITERS`.
 
@@ -449,8 +455,6 @@ That the harness's state-dir funnel keeps a real-nvim test off the user's Wolf s
 
 **Gotchas** — an interactive `/bin/sh` echoes what it is typed, so a test looks for the result of an expression the typed text does not contain. The byte-level tests run `cat -v` under `stty raw -echo` behind a ready marker and read only the rows after it.
 
-To print a session's cells and colours while debugging, add a scratch `#[test]` here that opens the session with `start`, `open` and `wait_frame`, as `open_terminal_binds_the_window_and_publishes_styled_cells` does. `frame_text` and `row_text` give the text, and each `FfiTerminalCell` of `row_cells(row)` gives `fg()` and `bg()`, an `FfiColor` with a packed `rgb` and a `set` bit, and its `flags()`. Run it with `--nocapture`, which Bazel takes as `--test_arg=--nocapture`, then delete it.
-
 #### `terminal_lighthouse.rs`
 
 **Covers** — a session's 16 ANSI colours under the vendored Lighthouse: every foreground and background cell matching Lighthouse's dark `g:terminal_color_0` to `_15`, then, after `set_background(false)`, the same open session matching the light ones. Real nvim over a temp `init.lua` beside a copy of the tree, as `lighthouse_load.rs` stages it, and a real `/bin/sh`; target `//crates/wolf-ffi:terminal_lighthouse` (nvim runfiles plus `//bazel/lighthouse:lighthouse_tree` as `WOLF_TEST_LIGHTHOUSE_DIR`, `tags = ["no-sandbox"]`). It skips as `lighthouse_load.rs` does.
@@ -487,7 +491,7 @@ To print a session's cells and colours while debugging, add a scratch `#[test]` 
 
 Real nvim plus queries and parsers trees from either provider, so both platforms run it; target `//crates/wolf-ffi:treesitter_highlight` adds `//bazel/nvim-treesitter:nvim_treesitter_tree` and `//bazel/treesitter-parsers:parsers_tree` to the nvim runfiles (`tags = ["no-sandbox"]`), and the first test skips loudly only where neither resolves.
 
-**Gotchas** — the attached-to-the-buffer sentinel is a precondition, not evidence for the gate: the pinned Neovim starts treesitter on a markdown buffer by itself, so it reads true with the gate absent, and only the langtree sentinel discriminates. The `init.lua` block self-locates its siblings relative to its own directory, so the first test copies the real one and both trees into one temp dir; pointing nvim at the staged paths would not exercise the gate. The resolver test spawns nvim directly, because the bridge offers no per-spawn environment and mutating the process-wide one would turn its neighbour into a silent skip. Facts come back through a sentinel file nvim writes via `:lua vim.fn.writefile(...)`, since the bridge has no Lua-eval accessor.
+**Gotchas** — the `init.lua` block self-locates its siblings relative to its own directory, so the first test copies the real one and both trees into one temp dir; pointing nvim at the staged paths would not exercise the gate. Facts come back through a sentinel file nvim writes via `:lua vim.fn.writefile(...)`, since the bridge has no Lua-eval accessor.
 
 #### `treesitter_parser_abi.rs`
 

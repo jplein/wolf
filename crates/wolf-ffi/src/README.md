@@ -2,22 +2,22 @@
 
 The crate root, `lib.rs`, and the bindings generator, `bin/gen_bindings.rs`; their entries are under [Files](#files), and the surface `lib.rs` exports is below.
 
-Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It holds the durable constraints behind `lib.rs` — the registered C function pointer that carries the wake, the per-core wake tokens, the wake channels, the append-only discriminant rule, and the generated-bindings workflow — and none of that is repeated here, nor is a rule `lib.rs` states at its item.
+Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It holds the durable constraints behind `lib.rs`, and none of that is repeated here, nor is a rule `lib.rs` states at its item.
 
 **Shapes that repeat across the whole surface.**
 
-- Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read back through accessor methods. swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. `FfiColor`, `FfiKeyEvent`, `FfiMouseEvent`, and `FfiScrollEvent` are the only transparent structs; they are re-exported at the crate root so rlib consumers can name them.
+- Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read back through accessor methods. swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. `FfiColor`, `FfiGridSize`, `FfiKeyEvent`, `FfiMouseEvent`, `FfiScrollEvent` and `FfiViewport` are the only transparent structs; they are re-exported at the crate root so rlib consumers can name them.
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — instead of an error, so the Swift side needs no error channel.
 - Colors reach Swift already resolved in Rust against the snapshot's `HighlightTable`. Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
-- A session handle (`FfiFileSearch`, `FfiSearch`, `FfiCommandPalette`, `FfiBufferPicker`) is main-thread-only. A handle that mutates behind the bridge's `&self`, as `FfiFileSearch`'s tree cache and `FfiCommandPalette`'s window list do, holds a `RefCell`; `FfiSearch` needs none, since its session memoizes the projection. Dropping an `FfiSearch` cancels its ripgrep subprocess.
+- A session handle (`FfiFileSearch`, `FfiSearch`, `FfiCommandPalette`, `FfiBufferPicker`) is main-thread-only. Dropping an `FfiSearch` cancels its ripgrep subprocess.
 
 ## The bridge surface
 
 ### Lifecycle
 
 - `wolf_ffi_start(init_lua: String, cwd: String, cols: u16, rows: u16) -> Option<WolfCoreHandle>` — `init_lua` and `cwd` are filesystem paths. Logs and returns `None` on any startup error. Mints this core's wake token. Takes the core's terminfo directory from `WOLF_TERMINFO_DIR` through `wolf_core::terminfo_dir_from_env()` rather than a parameter; `TabCore.swift` defaults that variable to the bundle's.
-- `WolfCoreHandle` — Opaque and main-thread-only: `WolfCore` is not `Send`. Its `RefCell<Option<WolfCore>>` lets `shutdown` take the core by value while the bridge only ever hands Swift a `&self`.
+- `WolfCoreHandle` — Opaque and main-thread-only: `WolfCore` is not `Send`.
 - `wake_token(&self) -> u64` — Routing identity for this core's wakes. Tokens start at 1, leaving 0 free as the front-end's "no core" sentinel.
 - `shutdown(&self)` — Takes the core out of the handle and shuts it down through `WolfCore::shutdown`; every method afterwards returns its empty-backed value. Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file.
 - `kill(&self)` — `shutdown` through [`WolfCore::kill`](../../wolf-core/src/README.md#apirs), which force-kills Neovim, so the swap files of its unsaved buffers survive: for a close the tab's Neovim did not check.
@@ -37,7 +37,9 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 ### Render and frame
 
 - `read_frame(&self) -> FfiFrame` — The active grid.
-- `read_frame_for_grid(&self, grid: u64) -> FfiFrame` — One per pane, plus grid 1 for the command-line strip. An absent grid yields a `0x0` frame, which Swift reads as "grid gone".
+- `read_frame_for_grid(&self, grid: u64) -> FfiFrame` — The painter's read of a pane's grid, which resolves and copies every cell. An absent grid yields a `0x0` frame.
+- `grid_size(&self, grid: u64) -> FfiGridSize`, `default_fg(&self)`, `default_bg(&self) -> FfiColor`, `cursor_grid(&self) -> u64`, `grid_viewport(&self, grid: u64) -> FfiViewport` — Scalars read without packing a grid. `FfiGridSize { cols, rows }` is `0x0` for an absent grid, and the colours are unset until nvim reports them. `FfiViewport { topline, botline, curline, linecount }` is nvim's `win_viewport`, 0-based with `botline` one past the last visible line, and all 0 when no window draws into `grid`, as for grid 1.
+- `grid_frame(&self, grid: u64) -> FfiGridFrame` — The empty frame, stamp 0 and `0x0`, for an absent grid or after shutdown.
 - `resize(&self, cols: u16, rows: u16)` — The outer UI size.
 - `resize_grid(&self, grid: u64, cols: u16, rows: u16)` — One window grid, in cells. nvim echoes the authoritative size back via `grid_resize`.
 
@@ -48,12 +50,11 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `cursor_shape() -> u8` — `mod cursor_shape`.
 - `cursor_cell_percentage() -> u32` — The mode's cursor width as a percentage of the cell.
 - `cursor_visible() -> bool` — Per-grid: true only when the cursor sits on this frame's grid.
-- `grid_id() -> u64` — The grid this frame was packed from.
-- `cursor_grid() -> u64` — The grid the cursor lives on at pack time, so a pane can tell a foreign cursor from its own.
+- `grid_id()`, `cursor_grid() -> u64` — The grid this frame was packed from, and the one the cursor lives on at pack time, so a pane can tell a foreign cursor from its own.
 - `default_fg() -> FfiColor`, `default_bg() -> FfiColor` — The theme defaults.
-- `cursor_fill() -> FfiColor`, `cursor_glyph() -> FfiColor` — Reverse-video cursor colors, honoring the `WolfCursor` theme group first. Two scalar accessors rather than a `Vec<FfiColor>`, which swift-bridge cannot emit for a transparent struct.
+- `cursor_fill() -> FfiColor`, `cursor_glyph() -> FfiColor` — Reverse-video cursor colors, honoring the `WolfCursor` theme group first.
 - `cells() -> Vec<FfiCell>` — Flat and row-major, `cols * rows` entries.
-- `topline()`, `botline()`, `curline()`, `linecount() -> u64` — The viewport, as nvim's `win_viewport` reports it; `botline` is one past the last visible line. All 0 when the grid has no window.
+- `topline()`, `botline()`, `curline()`, `linecount() -> u64` — The viewport, as `grid_viewport` reads it.
 
 `FfiCell` accessors:
 
@@ -63,14 +64,21 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 
 `FfiColor { rgb: u32, set: bool }` is a packed `0x00RRGGBB` plus an is-set flag, standing in for `Option<Rgb>` across a boundary with no `Option`.
 
+`FfiGridFrame` shares core's `Arc<GridFrame>` and the snapshot's `HighlightTable`, so taking one copies no cell ([why](../../../notes/wolf-ffi-decisions.md#editor-frames-cross-shared-a-row-at-a-time)). Every accessor answers 0 or empty out of range and on the empty frame.
+
+- `stamp()`, `row_version(row: u16) -> u64` — The `seq` of the flush at which the grid, or the row, last changed. A frame built by hand has no row versions, so each reads 0.
+- `cols()`, `rows()`, `row(row: u16) -> FfiGridRow` — `row` resolves each cell once, against the frame's own table.
+
+`FfiGridRow::text/text_ends/fg/bg/special/flags` — Each array holds one entry per column. `text` is the cells' text joined, and `text_ends` each cell's end byte offset in it, so an empty cell, such as a wide character's placeholder, is an empty range. Colours are `u32`s per `mod packed_color`, and `flags` per `mod flag`.
+
 ### Input
 
 - `send_key(&self, ev: FfiKeyEvent)` — Mapped into a `wolf_core::KeyEvent` here, so nvim notation stays core's business.
 - `send_mouse(&self, ev: FfiMouseEvent)` — `nvim_input_mouse` against `ev.grid`. An unrecognized button or action discriminant drops the event silently.
 - `send_scroll(&self, ev: FfiScrollEvent)` — `nvim_input_mouse("wheel", …)`. Same drop-on-unknown-discriminant contract.
-- `FfiKeyEvent { kind, ch, fnum, ctrl, shift, alt, meta }` — Transparent. `kind` per `mod kind`; for a char key, `ch` is the Unicode scalar Swift already shifted.
-- `FfiMouseEvent { button, action, grid, row, col, ctrl, shift, alt }` — Transparent. `grid` is the target window grid under `ext_multigrid` and `row`/`col` are grid-local.
-- `FfiScrollEvent { direction, grid, row, col }` — Transparent. Same grid-local convention.
+- `FfiKeyEvent { kind, ch, fnum, ctrl, shift, alt, meta }` — `kind` per `mod kind`; for a char key, `ch` is the Unicode scalar Swift already shifted.
+- `FfiMouseEvent { button, action, grid, row, col, ctrl, shift, alt }` — `grid` is the target window grid under `ext_multigrid` and `row`/`col` are grid-local.
+- `FfiScrollEvent { direction, grid, row, col }` — Same grid-local convention.
 - `copy_selection(&self) -> String` — The visual selection yanked to text. Blocks briefly; `""` when not in visual mode or the selection is empty, and Swift writes the pasteboard only for a non-empty result.
 - `paste(&self, text: String)` — `nvim_paste`.
 - `is_visual_mode(&self) -> bool` — Gates the Neovim source of Edit > Copy; a selection in a Markdown preview enables that item without core's involvement.
@@ -87,12 +95,12 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `open_split_left(&self, path: String) -> i64` — [`WolfCore::open_split_left`](../../wolf-core/src/README.md#apirs), the whole-tab split with `path` on the left. No split intent follows, so the caller binds the window it returns. Blocks briefly; 0 on failure or after shutdown.
 - `rebuild_tab(&self, tab: &FfiAppTab) -> Vec<i64>` — Realizes a saved tab's root in the current tabpage's lone window, returning the window handles in leaf order; empty when the tab has no root or the core is gone. It checks no file, so pass it `FfiAppTab::restored`'s output. When it returns, `win_buffer` and `previews` already report every returned window. A terminal pane's window already shows its new session, and Neovim's current window and `active_win` are already the zoomed pane's, else the focused pane's, when the tab names one.
 - `pane_status_for_grid(&self, grid: u64) -> FfiPaneStatus` — The statusbar strings for the window drawing into `grid`.
-- `win_buffer(&self, win: i64) -> FfiWinBuffer` — What window `win` shows, read from core's `win_buffers` by handle. That map spans every tabpage, so a window on a tabpage that is not current is still reported, where `pane_status_for_grid` joins through the current-tabpage `windows` map and answers `[No Name]`. The front-end reads persisted leaf paths through it.
+- `win_buffer(&self, win: i64) -> FfiWinBuffer` — What window `win` shows, read from core's `win_buffers` by handle. The front-end reads persisted leaf paths through it.
 - `window_cursor(&self, win: i64) -> FfiWindowCursor` — Window `win`'s cursor and top line, read from Neovim through `WolfCore::window_cursor` for the state capture. It blocks, and a stalled Neovim costs the whole RPC timeout, so check liveness first.
 - `toggle_full_width(&self)` — Flips `b:wolf_full_width` on the effective buffer, which for a preview scratch is the source buffer.
 - `is_full_width_active(&self) -> bool` — Drives the View > Use full width for content checkmark.
 - `full_width_for_win(&self, win: i64) -> bool` — The per-window flag the front-end threads into a pane's geometry.
-- `FfiLayoutIntent::kind/orientation/dir/from/win` — A tagged flattening of `wolf_core::LayoutIntent`. Fields a given kind does not use read as 0; a drawer open reuses the `win` field for the new drawer window rather than adding a bridged field.
+- `FfiLayoutIntent::kind/orientation/dir/from/win` — A tagged flattening of `wolf_core::LayoutIntent`. Fields a given kind does not use read as 0.
 - `FfiWinInfo::grid/win/hidden` — `grid` is `>= 2` for editor windows.
 - `FfiPaneStatus::filename/display_path/abs_path` — core's `PaneStatus`, whose rules are [`pane_status.rs`](../../wolf-core/src/README.md#pane_statusrs)'s. `abs_path` is never relativized.
 - `FfiWinBuffer::reported/abs_path/terminal` — `reported` is whether `win_buffers` has the window; it is false for an unknown window or a shut-down core. `abs_path` is the canonical path `FfiPaneStatus::abs_path` gives a current-tabpage window, `""` when unnamed or unreported. `terminal` is the session the window shows, and a non-zero value is what makes its pane a terminal pane.
@@ -179,7 +187,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `request_unsaved(&self) -> u8` — `mod unsaved_answer`: Close Window's and Quit's silent ask of the tab's Neovim, through [`WolfCore::request_unsaved`](../../wolf-core/src/README.md#apirs). It blocks, and answers `WAITING`, as `request_close_tab` does. `NO_ANSWER`, which a shut-down core also gives, counts as clean.
 - `show_unsaved(&self) -> bool` — Echoes E37 or E162 in the tab a refused Close Window or Quit shows, once it is selected: `true` when it echoed, and `false` when nothing is unsaved, at once while Neovim waits on the user, on an error or for a shut-down core.
 - `FfiCommand::kind() -> u8` — `mod command_kind`. The packing match is exhaustive, so a new `wolf_core::Command` variant is a compile error here.
-- `wolf_ffi_command_count() -> u8` — `wolf_core::COMMAND_SPECS.len()`, one past the highest `command_kind`. Panics should the registry outgrow a `u8`, which the discriminants could not carry either.
+- `wolf_ffi_command_count() -> u8` — `wolf_core::COMMAND_SPECS.len()`, one past the highest `command_kind`.
 - `wolf_ffi_command_kind(id: String) -> u8` — The `command_kind` the command with registry id `id` drains as, or `u8::MAX` for an unknown id. The app calls neither function. They exist for the tests: `CommandSeamTests` checks Swift's decode against the registry through both, and the Rust tests read a kind by id rather than hand-typing it.
 - `command_palette(&self) -> FfiCommandPalette` — Seeded with the recent directories and the command MRU.
 - `FfiCommandPalette::add_window(&self, index: u16, cwd: String)` — One other open window; the caller excludes the current one. An empty `cwd` renders as "Untitled".
@@ -191,13 +199,13 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 
 - `start_file_search(&self) -> FfiFileSearch` — A streaming traversal of the core's cwd, fed by the file-search wake.
 - `FfiFileSearch::ranked(&self, query: String, max: usize) -> Vec<FfiFileEntry>` — Ranks in Rust with the bounded top-N variant. An empty query lists everything MRU-first.
-- `FfiFileSearch::version(&self) -> u64` — Live snapshots start at 1, so 0 uniquely means no session backs this handle. The sidebar reloads only when it advances.
+- `FfiFileSearch::version(&self) -> u64` — Live snapshots start at 1, so 0 uniquely means no session backs this handle.
 - `FfiFileEntry::display/path` — `display` is relative to the search root and is the string ranked; `path` is absolute and goes back to `open`.
 
 ### File tree
 
 - `start_tree_search(&self) -> FfiFileSearch` — A separate, long-lived session for the sidebar, fed by its own tree wake.
-- `FfiFileSearch::children_of(&self, dir: String) -> Vec<FfiTreeNode>` — Immediate children of `dir` (`""` is the root), directories first then files. Served from a version-keyed index cache, because AppKit's outline reload issues many calls at a single snapshot version.
+- `FfiFileSearch::children_of(&self, dir: String) -> Vec<FfiTreeNode>` — Immediate children of `dir` (`""` is the root), directories first then files.
 - `FfiFileSearch::rel_path_for(&self, abs: String) -> String` — Exact entry-path match; `""` when no streamed entry matches.
 - `FfiTreeNode::name/rel_path/abs_path/is_dir` — `abs_path` is `""` for a directory node.
 
@@ -207,7 +215,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `ignorecase(&self) -> bool` — Read once to seed the panel's case-sensitivity toggle as its inverse. Blocks briefly.
 - `FfiSearch::version(&self) -> u64` — Same zero-means-absent convention as `FfiFileSearch::version`.
 - `FfiSearch::projection(&self, budget: u32) -> FfiSearchProjection` — Core's [`SearchSession::projection`](../../wolf-core/src/README.md#searchrs) at `budget` characters, flattened; empty when no session backs the handle.
-- `FfiSearchProjection` — Flat columns, so a version crosses in a fixed number of calls whatever its row count, where an opaque object per row costs bridge calls per row. Rows run in display order, a file row and then its line rows.
+- `FfiSearchProjection` — Rows run in display order, a file row and then its line rows.
 - `FfiSearchProjection::text/text_ends` — Every string the rows draw packed into one: each file's label, then its absolute path, then the display text of each of its line rows. `text_ends` holds each string's end byte offset.
 - `FfiSearchProjection::file_line_counts` — The line rows under each file row. `line_numbers`, `line_columns`, `truncated_left`, `truncated_right` and `range_counts` hold one entry per line row. `line_numbers` are 1-based, and `line_columns` are byte offsets into the file's line, not the display text, because they feed `open_at`.
 - `FfiSearchProjection::range_starts/range_ends` — The bold ranges flattened in row order, `range_counts` of them per line row, as byte offsets into that row's display text.
@@ -230,7 +238,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `open_in_browser(&self) -> String` — Starts or reuses the loopback-only preview server pinned at the active markdown buffer and returns a `http://127.0.0.1:<port>/<token>/<relpath>` URL. The server refuses a path without the random `<token>` segment, and the rest is root-relative so links between markdown files resolve.
 - `preview_file(&self, win: i64, path: String) -> i64` — Previews the markdown file at `path` in window `win` — the link-follow entry, and where the file picker and open dialog route when the active pane is in preview mode. `path` is absolute. Returns the file's source bufnr, left buflisted so a preview-only file keeps its picker row, or 0, and the front-end has its own fallback for 0.
 - `preview_buffer(&self, win: i64, bufnr: i64) -> i64` — Previews an already-open buffer in window `win` — where the buffer picker routes in preview mode. Returns the source bufnr, or 0 when the buffer is invalid, unnamed, or not markdown; on 0 the front-end falls back to `switch_buffer`, converting the pane to edit mode.
-- `preview_in_other(&self, target_win: i64) -> i64` — Previews the active markdown buffer in another pane. `target_win` is the front-end-resolved target window, `0` to split a new pane on the right; the Lua helper gates before any split, so a rejected call never changes the layout, and a split surfaces as an ordinary vertical Split intent. Focus stays in the source editor. Blocks briefly; returns the source bufnr, or 0 off a markdown buffer or after shutdown.
+- `preview_in_other(&self, target_win: i64) -> i64` — Previews the active markdown buffer in another pane. `target_win` is the front-end-resolved target window, `0` to split a new pane on the right; the Lua helper gates before any split, so a rejected call never changes the layout. Focus stays in the source editor. Blocks briefly; returns the source bufnr, or 0 off a markdown buffer or after shutdown.
 - `edit_in_other(&self, target_win: i64) -> i64` — The other-pane inverse: binds the active preview's source into `target_win` (or splits, with the source landing left) and focuses the pane editing it. Returns the bound window's bufnr — non-zero even on the stale-bufnr `:edit` fallback — or 0 off a preview pane or after shutdown.
 - `previews(&self) -> Vec<FfiPreview>` — One entry per window showing a preview scratch buffer.
 - `FfiPreview::win/source_bufnr/source_name/source_path/source_display_path` — `win` is the pane the web view overlays. `source_name` is the basename, `source_display_path` the cwd-relative or `~`-prefixed form.
@@ -240,13 +248,11 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 
 ### Per-pane navigation history
 
-- `history_can_back(&self, win: i64) -> bool` — A snapshot read, no RPC. False for an unknown window, a never-navigated pane, or a terminal pane.
-- `history_can_forward(&self, win: i64) -> bool` — Same contract.
-- `history_back(&self, win: i64) -> bool` — Blocks briefly. Returns whether the pane actually moved, not whether the call was accepted.
-- `history_forward(&self, win: i64) -> bool` — Same contract.
-- `history_jump(&self, win: i64, index: u32) -> bool` — False for an out-of-range index and for the cursor's own index, so activating the checkmarked row is a true no-op.
+- `history_can_back`, `history_can_forward(&self, win: i64) -> bool` — A snapshot read, no RPC. False for an unknown window, a never-navigated pane, or a terminal pane.
+- `history_back`, `history_forward(&self, win: i64) -> bool` — Blocks briefly. Returns whether the pane actually moved, not whether the call was accepted.
+- `history_jump(&self, win: i64, index: u32) -> bool` — False for an out-of-range index and for the cursor's own index.
 - `history_entries(&self, win: i64) -> Vec<FfiHistoryEntry>` — Newest first, capped at `wolf_core::MAX_MENU_ROWS` distinct targets, disambiguated and home-abbreviated in core.
-- `FfiHistoryEntry::display/index/is_current` — `display` is finished text — draw it verbatim. `index` goes back to `history_jump`. At most one row is current, and none is when the cursor's target fell outside the cap.
+- `FfiHistoryEntry::display/index/is_current` — `index` goes back to `history_jump`. At most one row is current, and none is when the cursor's target fell outside the cap.
 
 ### Command line, completion popup, and toasts
 
@@ -257,7 +263,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `FfiPumItem::word/kind/menu/info` — `kind` is the single-letter hint.
 - `toast(&self) -> FfiToast` — `ext_messages`.
 - `FfiToast::visible/kind/lines` — `kind` is the last message's kind. Every message's lines are flattened in order.
-- `FfiToastLine::chunks`, `FfiToastChunk::text/fg/bg/special/flags` — Unlike the command line, message color is load-bearing, so each chunk's colors are resolved in Rust against the same highlight table the frame uses.
+- `FfiToastLine::chunks`, `FfiToastChunk::text/fg/bg/special/flags` — `flags` per `mod flag`.
 - `echo_error(&self, message: String)` — `WolfCore::echo_error`: shows `message` in the toast as an error and keeps it in `:messages`. macOS says through it, from `PaneContainerView.refuse(_:)`, why it refused a user action.
 
 ### Appearance and theme
@@ -331,7 +337,9 @@ These `u8` values are the ABI: Swift decodes raw integers, so the numbers are co
 
 `mod kind` mirrors `wolf_core::Key`: `CHAR` 0, `ENTER` 1, `ESC` 2, `TAB` 3, `BACKSPACE` 4, `DELETE` 5, `LEFT` 6, `RIGHT` 7, `UP` 8, `DOWN` 9, `HOME` 10, `END` 11, `PAGE_UP` 12, `PAGE_DOWN` 13, `FUNCTION` 14, `INSERT` 15.
 
-`mod flag` is a bitset rather than an enum: `BOLD` `1 << 0`, `ITALIC` `1 << 1`, `UNDERLINE` `1 << 2`, `UNDERCURL` `1 << 3`, `STRIKETHROUGH` `1 << 4`, packed into `FfiCell::flags` and `FfiToastChunk::flags`.
+`mod flag` is a bitset rather than an enum: `BOLD` `1 << 0`, `ITALIC` `1 << 1`, `UNDERLINE` `1 << 2`, `UNDERCURL` `1 << 3`, `STRIKETHROUGH` `1 << 4`, packed into `FfiCell::flags`, `FfiGridRow::flags` and `FfiToastChunk::flags`.
+
+`mod packed_color` holds `SET`, `1 << 24`, the is-set bit above the packed `0x00RRGGBB` of an `FfiGridRow` colour; an unset colour is `0`.
 
 `mod terminal_flag` is a bitset too: `BOLD` `1 << 0`, `FAINT` `1 << 1`, `ITALIC` `1 << 2`, `STRIKETHROUGH` `1 << 3`, `INVERSE` `1 << 4`, `INVISIBLE` `1 << 5`, `BLINK` `1 << 6`, packed into `FfiTerminalCell::flags`.
 
