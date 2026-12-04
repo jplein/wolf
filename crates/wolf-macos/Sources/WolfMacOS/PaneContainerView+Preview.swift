@@ -107,12 +107,13 @@ extension PaneContainerView {
   ///
   /// ATOMICITY, LOAD-BEARING: this one function both rebuilds `previewNamesByGrid`
   /// (cleared and repopulated below) and sets the webview frames, in the SAME pass,
-  /// and it runs BEFORE `needsDisplay = true` at the wake site — AppKit's `draw(_:)`
-  /// runs later in the run loop, never synchronously inside the wake. So every
+  /// and it runs BEFORE `invalidateDamage()`, the wake's last step, which samples
+  /// `previewNamesByGrid` into each pane's `PanePaintKey` and invalidates — AppKit's
+  /// `draw(_:)` runs later in the run loop, never synchronously inside the wake. So every
   /// painted frame sees a map and a webview SET written together: a pane can never
   /// be drawn with `.preview` alignment while it has no webview. Do NOT move the map
   /// rebuild out of this function, do NOT reorder the call after
-  /// `needsDisplay = true`, and do NOT convert the `removeAll`-then-rebuild pattern
+  /// `invalidateDamage()`, and do NOT convert the `removeAll`-then-rebuild pattern
   /// to an incremental update.
   ///
   /// The guarantee covers the map and the webview set, NOT frame freshness. Repaints
