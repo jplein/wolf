@@ -18,16 +18,20 @@
 //! `#[ignore]` resolves that cleanly, and it has precedent in this crate
 //! (`paint_golden.rs::regenerate_png_golden`): an ignored test is *not part of the
 //! default suite*, which is a different thing from being silently skipped. What
-//! makes it honest is that exactly ONE command runs these, and that command always
-//! sets the variable:
+//! makes it honest is that each command that runs these builds the package and
+//! exports the variable first:
 //!
 //! ```sh
 //! ./tools/wolf-package-smoke.sh
 //! ```
 //!
+//! and, on Linux, `./gates.sh`, whose `package` step does so before its
+//! `package-layout` step runs them.
+//!
 //! So the precondition inside [`packaged_out`] still fails LOUD — it panics on an
 //! unset, empty, non-directory or binary-less value — because by the time it runs,
-//! the only caller has already promised to satisfy it.
+//! its runner has already promised to satisfy it, and a failure there means that
+//! promise broke.
 //!
 //! ## The one contract this file exists to keep
 //!
@@ -48,7 +52,7 @@ use cairo::ImageSurface;
 use wolf_gnome::init_lua::{INIT_LUA_ENV, INSTALLED_INIT_LUA_RELATIVE};
 
 // ---------------------------------------------------------------------------
-// The precondition, and the one command that satisfies it.
+// The precondition, and the commands that satisfy it.
 
 /// The environment variable carrying the store path under test. ONE variable, and
 /// the binary is derived from it rather than passed separately, so the two cannot
@@ -60,6 +64,10 @@ const BUILD_COMMAND: &str = "nix build .#wolf-gnome";
 
 /// The command that sets [`OUT_ENV`] and runs every test in this file.
 const SMOKE_COMMAND: &str = "./tools/wolf-package-smoke.sh";
+
+/// The verification gate, whose Linux `package` step also sets [`OUT_ENV`] before its
+/// later steps run the tests in this file.
+const GATE_COMMAND: &str = "./gates.sh";
 
 /// The installed executable, relative to the store root.
 const BIN_RELATIVE: &str = "bin/wolf-gnome";
@@ -74,17 +82,19 @@ fn packaged_out(test: &str) -> PathBuf {
         Ok(v) if !v.trim().is_empty() => v,
         Ok(_) => panic!(
             "{test}: {OUT_ENV} is set but EMPTY. It must be the store path `{BUILD_COMMAND}` \
-             produced, and `{SMOKE_COMMAND}` is what resolves it and exports it. An empty value \
-             usually means the build step's `--print-out-paths` produced nothing, which is a \
-             failed build reported as an empty string."
+             produced, and `{SMOKE_COMMAND}` and the `package` step of `{GATE_COMMAND}` are what \
+             resolve it and export it. An empty value usually means the build step's \
+             `--print-out-paths` produced nothing, which is a failed build reported as an empty \
+             string."
         ),
         Err(e) => panic!(
             "{test}: {OUT_ENV} is not set ({e}). Every test in this file is `#[ignore]`d and reads \
-             the INSTALLED artifact rather than the checkout build, so it is run by exactly one \
-             command: `{SMOKE_COMMAND}`, which runs `{BUILD_COMMAND}` and exports the resulting \
-             store path. Running these with `--ignored` by hand needs that variable exported \
-             first. This is a PANIC and not a skip on purpose: a skip would let the whole file go \
-             green on a machine that never built the package."
+             the INSTALLED artifact rather than the checkout build, so it is run by \
+             `{SMOKE_COMMAND}`, as it is by `{GATE_COMMAND}` on Linux, each of which runs \
+             `{BUILD_COMMAND}` first and exports the resulting store path. Running these with \
+             `--ignored` by hand needs that variable exported first. This is a PANIC and not a \
+             skip on purpose: a skip would let the whole file go green on a machine that never \
+             built the package."
         ),
     };
 

@@ -86,6 +86,24 @@ The step costs about 60 s net on a relinking run, since the same writeback other
 
 `./tools/wolf-package-smoke.sh` stays out of the gate. Its package is input-addressed over everything under `crates/`, so after any source edit it is a cold release compile with no `target/` reuse, on top of the gate's own build. It runs on its own, as [build.md](../build.md#the-nix-package) describes.
 
+## Package gates
+
+The Linux gate ends with `package`, `package-layout` and `package-smokes`. `package` runs `package_build`, which builds `.#wolf-gnome` and exports its store path as `WOLF_PACKAGE_OUT`. `package-layout` runs the `#[ignore]`d tests of `crates/wolf-gnome/tests/packaged_layout.rs` against that path, and `package-smokes` the `packaged::` smokes of `smoke_headless`, which launch its binary under `cage`. `./tools/wolf-package-smoke.sh` runs the same tests on any Linux host.
+
+No other step builds the package, so without these a `flake.nix` change landed unbuilt, and its falsifiers rested on a person's run of the script. The tests stay `#[ignore]`d for a plain `cargo test`, for the reasons the header of `packaged_layout.rs` gives.
+
+- `run` calls `package_build` in the current shell, so its `export` reaches the later steps.
+- `package_build` assigns the variable even when the build fails, so a value an earlier shell exported cannot stand in for the failed build. The packaged tests then panic on a variable `set but EMPTY`, which names a failed build.
+- It passes `--extra-experimental-features` as the outer run's `nix develop` does, because a host whose `nix.conf` lacks flakes reaches the inner run through that flag alone.
+- The test steps pass `--workspace --test <binary>`, keeping `build`'s package selection, so cargo resolves the same features and reuses the test binaries `build` and `test` linked. `-p wolf-gnome` could resolve features differently and recompile.
+- They pass no `--nocapture`, which would interleave test output with libtest's result lines. A failing test's output still lands in its `---- <test> stdout ----` block, which the [failure excerpt](#failure-output) catches.
+- No `sync` follows the build: right after it the worker read 15 MB dirty, and `sync` took 0 s.
+- They run last because they need `build`'s test binaries and nothing after them needs anything of theirs, so a whole gate cut short by `timeout` still reports every earlier step.
+
+After each package step, passed or failed, `print_packaged` copies to stdout the step's `WOLF_PACKAGE_OUT=` line or libtest's `test … ok`, `test … FAILED` and `test result:` lines, prefixed with the step's name. A passing gate's output then names the package and each packaged test that ran. A filter that selects nothing passes with `0 passed`, which the copied `test result:` line shows.
+
+Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef92e1b` with these steps added, the `package` step takes 62–64 s cold, fetching and vendoring every crate before a release compile, and 1–2 s warm. With `build`'s test binaries current, `package-layout` takes under 2 s and `package-smokes` 10–14 s. On that worker every gate builds the package cold, because each command's container discards what it writes to `/nix/store`. On a host with a persistent store a rebuild is warm while nothing the derivation reads has changed, and any edit under `crates/` makes it cold, since the package's source is everything there.
+
 ## macOS gates
 
 `bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` and `rust-version` are too, since a Bazel target would need the agent definitions, or the root manifests, staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `item-ref`, and `code-count` and `registry-range` over Markdown — run only from the `doc-lint` gate's `--root`.

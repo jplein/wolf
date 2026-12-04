@@ -41,7 +41,8 @@
 //! The `#[ignore]`d PACKAGED smokes of the `packaged` module are NOT in that count. They
 //! drive `$out/bin/wolf-gnome` — the artifact `nix build .#wolf-gnome` installs — rather
 //! than `CARGO_BIN_EXE_wolf-gnome`, so they need a store path handed to them in
-//! `WOLF_PACKAGE_OUT` and exactly one command supplies it: `./tools/wolf-package-smoke.sh`.
+//! `WOLF_PACKAGE_OUT`. `./tools/wolf-package-smoke.sh` supplies it, and so does
+//! `./gates.sh` on Linux.
 //! An ignored test is not part of the default suite, which is a different thing from a
 //! silently-skipped one — their precondition still fails loud. They live in this binary
 //! because they launch through [`cage_command`] and hold a [`CAGE_SLOTS`] slot like every

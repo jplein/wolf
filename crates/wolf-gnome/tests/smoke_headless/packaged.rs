@@ -1,5 +1,6 @@
 //! The packaged-artifact smokes, `#[ignore]`d: they drive `$out/bin/wolf-gnome` from
-//! `nix build .#wolf-gnome` and run only through `./tools/wolf-package-smoke.sh`.
+//! `nix build .#wolf-gnome` and run only through a command that builds the package and
+//! exports its path: `./tools/wolf-package-smoke.sh`, or `./gates.sh` on Linux.
 //!
 //! They belong to this binary because they launch through `cage_command` and hold a
 //! `CAGE_SLOTS` slot like every other smoke.
@@ -29,10 +30,15 @@ const PACKAGE_OUT_ENV: &str = "WOLF_PACKAGE_OUT";
 /// The command that produces the artifact.
 const PACKAGE_BUILD_COMMAND: &str = "nix build .#wolf-gnome";
 
-/// The one command that sets [`PACKAGE_OUT_ENV`] and runs every `#[ignore]`d test
-/// that reads it. What makes an ignored test honest is that exactly one command runs
-/// it and that command always establishes its precondition.
+/// The command that builds the package, sets [`PACKAGE_OUT_ENV`] and runs every
+/// `#[ignore]`d test that reads it. On Linux, the package steps of [`PACKAGE_GATE_COMMAND`]
+/// also build the package and set the variable. What makes an ignored test honest is
+/// that every command that runs it establishes its precondition first.
 const PACKAGE_SMOKE_COMMAND: &str = "./tools/wolf-package-smoke.sh";
+
+/// The verification gate, whose Linux package steps set [`PACKAGE_OUT_ENV`] and run
+/// these smokes.
+const PACKAGE_GATE_COMMAND: &str = "./gates.sh";
 
 /// The installed executable, relative to the store root.
 const PACKAGE_BIN_RELATIVE: &str = "bin/wolf-gnome";
@@ -48,15 +54,17 @@ fn packaged_out(smoke: &str) -> PathBuf {
         Ok(v) if !v.trim().is_empty() => v,
         Ok(_) => panic!(
             "{smoke}: {PACKAGE_OUT_ENV} is set but EMPTY. It must be the store path \
-             `{PACKAGE_BUILD_COMMAND}` produced, and `{PACKAGE_SMOKE_COMMAND}` is what resolves it \
-             and exports it. An empty value usually means the build step printed nothing, which is \
-             a failed build reported as an empty string."
+             `{PACKAGE_BUILD_COMMAND}` produced, and `{PACKAGE_SMOKE_COMMAND}` and the `package` \
+             step of `{PACKAGE_GATE_COMMAND}` are what resolve it and export it. An empty value \
+             usually means the build step printed nothing, which is a failed build reported as an \
+             empty string."
         ),
         Err(e) => panic!(
             "{smoke}: {PACKAGE_OUT_ENV} is not set ({e}). This smoke is `#[ignore]`d because it \
-             drives the INSTALLED artifact rather than the checkout build, so it is run by exactly \
-             one command: `{PACKAGE_SMOKE_COMMAND}`, which runs `{PACKAGE_BUILD_COMMAND}` and \
-             exports the resulting store path. A PANIC and not a skip on purpose."
+             drives the INSTALLED artifact rather than the checkout build, so it is run by \
+             `{PACKAGE_SMOKE_COMMAND}`, as it is by `{PACKAGE_GATE_COMMAND}` on Linux, each of \
+             which runs `{PACKAGE_BUILD_COMMAND}` first and exports the resulting store path. A \
+             PANIC and not a skip on purpose."
         ),
     };
 

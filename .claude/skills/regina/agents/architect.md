@@ -151,7 +151,7 @@ A claim the plan cuts from a README as false is swept the same way, through the 
 
 8. **Lint considerations**: clippy `-D warnings` on both platforms, rustfmt, swift-format, the comment limits and their mirrors, the Markdown rules, and `compile_data` for a new `include_str!` asset. A function the plan adds or gives a parameter takes at most seven parameters, `self` included, as many as `clippy::too_many_arguments` allows, or the plan says how it stays under.
 
-Also name every check only a person can run: the GUI on a display, `tools/wolf-package-smoke.sh`.
+Also name every check only a person can run, such as the GUI on a display, or a run of `tools/wolf-package-smoke.sh` on a host whose fonts or graphics differ from the Linux worker's.
 
 ## Planning again
 
