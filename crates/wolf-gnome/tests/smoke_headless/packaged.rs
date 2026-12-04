@@ -137,7 +137,8 @@ const PACKAGED_SMOKE_PNG_NAME: &str = "wolf_gnome_packaged_smoke.png";
 /// Delete `--set-default WOLF_NVIM_BIN` from `gappsWrapperArgs`: the app prints
 /// `failed to start core`, opens no window, and the scenario's poll exits 11. Delete
 /// branch 2 from `init_lua::resolve_init_lua`: Neovim gets a `-u` naming the build
-/// tree, core never attaches, and the capture carries no typed word. Drop
+/// tree, which the store lacks, so `init.lua`'s functions are undefined; the app
+/// prints `failed to start core`, opens no window, and the poll exits 11 again. Drop
 /// `pkgs.gsettings-desktop-schemas` from `buildInputs`: `activate` aborts, again
 /// exit 11.
 ///
@@ -173,9 +174,13 @@ fn packaged_binary_renders_typed_text_under_cage() {
         "{SMOKE}: the cage scenario exited unsuccessfully ({status}) for the PACKAGED binary at \
          {}. Exit 11 means the app died before the scenario could type — and with every devShell \
          export removed, that is the interesting failure rather than a mystery: the wrapper is not \
-         carrying `WOLF_NVIM_BIN` (the app prints `failed to start core` and opens no window), or \
-         `wrapGAppsHook4` is not carrying the GSettings schemas and the icon theme, without which \
-         `adw::Application` aborts on `activate`. Run the same store binary by hand inside \
+         carrying `WOLF_NVIM_BIN` (the app prints `failed to start core` and opens no window), the \
+         binary did not find its captive init.lua beside itself (the same message: Neovim starts \
+         without the `wolf_*` functions; \
+         `packaged_layout.rs::the_packaged_output_carries_the_captive_init_lua_at_the_resolvers_\
+         own_path` checks the installed path independently), or `wrapGAppsHook4` is not carrying \
+         the GSettings schemas and the icon theme, without which `adw::Application` aborts on \
+         `activate`. Run the same store binary by hand inside \
          `env -u WOLF_NVIM_BIN -u XDG_DATA_DIRS -u GSETTINGS_SCHEMA_DIR` to see the message. Any \
          other status is `wtype` or `grim` failing under `set -eu`. Capture expected at {}.",
         bin.display(),
