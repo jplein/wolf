@@ -98,7 +98,7 @@ impl PaneInner {
     /// guard drops before this returns, so no paint holds it.
     ///
     /// It takes whatever grid the pane is bound to without looking at its buffer type, so a
-    /// scripted Neovim terminal's grid, the drawer's included, paints as an editor grid does.
+    /// scripted Neovim terminal's grid paints as an editor grid does.
     pub(super) fn read_pane(&self, core: &WolfCore, pane_id: PaneId) -> PanePaint {
         // One borrow, one statement: paint rect, click rect, strip and grid agree within a frame.
         let (grid_id, status, full_width, is_preview, session) = {

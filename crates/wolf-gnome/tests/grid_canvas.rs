@@ -71,7 +71,7 @@ const HL_FG: Rgb = Rgb { r: 0, g: 0, b: 0 };
 
 /// How far, per channel, a blitted pixel may sit from the same pixel painted by
 /// `wolf_gnome::paint`: the canvas composites onto an `RGB24` surface and `paint` onto an
-/// `ARGB32` one, which pixman may round apart. Unmeasured when written.
+/// `ARGB32` one, which pixman may round apart.
 const BLIT_TOLERANCE: u8 = 2;
 
 /// A pixel's `(r, g, b)`.
