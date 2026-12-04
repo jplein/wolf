@@ -4,7 +4,7 @@ Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
 
 ## Why this script exists
 
-A green `cargo test` says nothing about `$out/bin/wolf-gnome`: the checkout binary and the store binary are different artifacts making different claims. The tests that assert about the store artifact need a built store path, which no ordinary `cargo test` can produce, so they are ignored. An ignored test is honest only when exactly one command runs it and that command always establishes its precondition, and this script is that command.
+A green `cargo test` says nothing about `$out/bin/wolf-gnome`: the checkout binary and the store binary are different artifacts making different claims. The tests that assert about the store artifact need a built store path, which no ordinary `cargo test` can produce, so they are ignored. An ignored test is honest when every command that runs it establishes its precondition first, as this script and the Linux gate's package steps do.
 
 The precondition is `WOLF_PACKAGE_OUT`, the derivation's `$out` root and never the binary inside it. Both suites derive `bin/wolf-gnome` from it themselves, so the path and the binary cannot name different builds. The resolved store path is printed before anything runs, because it is the subject of the evidence: a recorded run that does not name it is a run about an unknown artifact.
 

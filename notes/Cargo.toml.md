@@ -4,7 +4,7 @@ Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
 
 ## Release profile
 
-Only `--release` selects `[profile.release]`: `cargo build`, `cargo test`, `cargo clippy` and every step of the Linux gate use `dev` and `test`. `bench` inherits it, so `cargo test --release` pays its costs too.
+Only `--release` selects `[profile.release]`: `cargo build`, `cargo test`, `cargo clippy` and every cargo step of the Linux gate use `dev` and `test`; its `package` step builds `[profile.release]` inside the Nix build. `bench` inherits it, so `cargo test --release` pays its costs too.
 
 `opt-level = 3` is stated rather than defaulted so the manifest carries the contract, and it reaches rusqlite's bundled SQLite because `cc` reads `OPT_LEVEL`. `lto = "thin"` buys cross-crate inlining along the wolf-gnome to wolf-core paint and snapshot path; unlike fat `lto` it is parallel and bounded, at a cost in link wall clock and peak memory.
 

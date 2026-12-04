@@ -85,7 +85,7 @@ nix develop --command ./target/release/wolf-gnome  # no cargo in the process tre
 
 The profile is optimized, unwinding, and carries the line tables a profiler and a release panic backtrace need to resolve a `file:line`. The per-key reasons, and the list of keys deliberately left unset, are in [the `Cargo.toml` notes](notes/Cargo.toml.md#release-profile), which the comment above `[profile.release]` links — read them before retuning anything.
 
-No step of [the verification gate](#the-verification-gate) builds this profile. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
+No cargo step of [the verification gate](#the-verification-gate) builds this profile into `target/release`. `cargo test`, `cargo clippy --workspace --all-targets` and `cargo build --workspace --all-targets` all select `dev` and `test`, so an optimized build never sweeps into an ordinary run — the Linux counterpart of `WolfRelease`'s `manual` tag. The Linux gate's `package` step builds it only inside the Nix build of [the package](#the-nix-package), which reuses nothing from `target/`, and `package-smokes` launches that binary. `cargo test --release` reuses the `target/release` artifacts, for the reason those notes give.
 
 Two commands are the release evidence:
 
@@ -140,7 +140,7 @@ That update moves Neovim, ripgrep and nvim-treesitter too, so run [the full veri
 
 Listing it in `fonts.packages` as well makes the two editor families available system-wide, because they are installed at the layout fontconfig scans; the application needs no such listing, since it resolves them through its own `FONTCONFIG_FILE`.
 
-Nothing about the artifact is checked inside the build sandbox. `doCheck` is off, because the suite needs a compositor and a graphics device a Nix builder has none of, so one command builds the package and runs every test that reads or launches it:
+Nothing about the artifact is checked inside the build sandbox. `doCheck` is off, because the suite needs a compositor and a graphics device a Nix builder has none of, so the tests that read or launch the artifact run outside it. The Linux verification gate builds the package and runs them as steps of its own ([why](notes/gates.sh.md#package-gates)), and this script runs them alone:
 
 ```sh
 ./tools/wolf-package-smoke.sh
@@ -510,7 +510,7 @@ doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the 
 
 ## The verification gate
 
-`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it; each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
+`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it; on Linux its last steps build [the Nix package](#the-nix-package) and run the packaged tests against it. Each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
 
 ```sh
 ./gates.sh                          # inside the dev shell, or outside it with nix on PATH
@@ -523,7 +523,7 @@ Its `markdown-size` step judges the working tree against `HEAD`, so it sees a do
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 
-Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes. Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
+Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes. After each package step, passed or failed, stdout also carries its store path or libtest result lines, prefixed with the step's name ([why](notes/gates.sh.md#package-gates)). Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
 
 The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a setup error before any gate ran: an argument, an unknown platform, no `nix` outside the dev shell, a `nix develop` that failed or whose shell does not export the `WOLF_DEV_SHELL` marker, or, on macOS, an Xcode whose `xcrun` cannot find `swift-format`. An interrupt ends it with 130, and a `TERM` with 143.
 

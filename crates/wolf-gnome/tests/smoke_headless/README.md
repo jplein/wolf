@@ -112,7 +112,7 @@ Open Folder and New Window smokes, as the module doc describes. The [§7](../../
 
 #### `packaged.rs`
 
-The `#[ignore]`d packaged smokes, which drive the store binary `nix build .#wolf-gnome` installs, scrubbing every devShell export the artifact supplies itself: a clean OCR launch, an A/B against the checkout binary over the two vendored Lua trees, a preview pane, and a terminal pane whose shell gets `TERM=xterm-ghostty` and the package's `TERMINFO`, with `infocmp -x xterm-ghostty` succeeding there. The A/B reads Lighthouse's colours through [`lighthouse.rs`](#lighthousers). They run only through `./tools/wolf-package-smoke.sh`, which selects them with the filter `packaged::`.
+The `#[ignore]`d packaged smokes, which drive the store binary `nix build .#wolf-gnome` installs, scrubbing every devShell export the artifact supplies itself: a clean OCR launch, an A/B against the checkout binary over the two vendored Lua trees, a preview pane, and a terminal pane whose shell gets `TERM=xterm-ghostty` and the package's `TERMINFO`, with `infocmp -x xterm-ghostty` succeeding there. The A/B reads Lighthouse's colours through [`lighthouse.rs`](#lighthousers). The Linux gate's `package-smokes` step and `./tools/wolf-package-smoke.sh` both run them, selecting them with the filter `packaged::`.
 
 #### `panes.rs`
 

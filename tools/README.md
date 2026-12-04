@@ -51,4 +51,4 @@ Purpose: the stdlib-only harness behind `wolf-macos-app-smoke.sh`. It launches a
 
 #### `wolf-package-smoke.sh`
 
-Purpose: the packaged-artifact evidence run: it builds `.#wolf-gnome`, prints the store path it resolved, and drives every `#[ignore]`d test that reads or launches that path. An ignored test is honest only when exactly one command runs it and always establishes its precondition; this is that command. Linux-only, run from anywhere, and never beside another `cargo test`, for the reason [`build.md`](../build.md#building-and-testing) gives.
+Purpose: the packaged-artifact evidence run: it builds `.#wolf-gnome`, prints the store path it resolved, and drives every `#[ignore]`d test that reads or launches that path. The Linux gate's [package steps](../notes/gates.sh.md#package-gates) run the same tests; this script runs them alone, on any Linux host. Linux-only, run from anywhere, and never beside another `cargo test`, for the reason [`build.md`](../build.md#building-and-testing) gives.

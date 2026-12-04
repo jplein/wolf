@@ -26,7 +26,7 @@ On regina's Linux worker each command runs in a fresh rootless Podman container.
 
 Every gate runs even after one fails, so one run reports every failure, and they run fast to slow, so a formatting slip shows within seconds. The format and Markdown checks compile nothing, nor do the other `tools/lint/` scripts that run as steps of their own, the tests among them, but for `rustdoc-links-test`, which documents scratch crates and runs after `clippy`, just before the step it tests, and for macOS's `nvim-probe-test`, which runs last ([why](#macos-gates)).
 
-doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last because they dominate the wall clock.
+doc-lint is a small crate with no dependencies, so its gates come next. `wolf-core-deps` runs just before the first gate that compiles core's dependency graph, `clippy` on Linux and `lint` on macOS, so a forbidden dependency fails in seconds and the graph it fetches is the one that gate reuses. On macOS `lint-rust` follows `lint`, whose library clippy has compiled most of the graph it needs. clippy precedes `rustdoc-links` and the build because it compiles the dependency graph both then reuse, and the tests run last, but for the [package steps](#package-gates), because they dominate the wall clock.
 
 Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The glob is quoted so prettier expands it rather than the shell, whose `**` without `globstar` descends one directory only. Prettier 3.9.10 follows no symlinked directory while it expands that glob: with the ignore file disabled it reports nothing under `.direnv/` or the `bazel-*` links, whose Markdown it flags when named directly, and the check takes about a second on macOS.
 
@@ -84,13 +84,11 @@ After a relink, `commands.rs` and `drawer_last_pane.rs` run together failed 5 of
 
 The step costs about 60 s net on a relinking run, since the same writeback otherwise slows the test step, 343 s against 318 s, and a build that relinks nothing leaves little to flush. A larger `FLUSH_TIMEOUT` would be sized to the backlog rather than to the tests' work. Turning fsync off gains nothing, since fsync is already a no-op on `/tmp`'s overlay.
 
-`./tools/wolf-package-smoke.sh` stays out of the gate. Its package is input-addressed over everything under `crates/`, so after any source edit it is a cold release compile with no `target/` reuse, on top of the gate's own build. It runs on its own, as [build.md](../build.md#the-nix-package) describes.
-
 ## Package gates
 
 The Linux gate ends with `package`, `package-layout` and `package-smokes`. `package` runs `package_build`, which builds `.#wolf-gnome` and exports its store path as `WOLF_PACKAGE_OUT`. `package-layout` runs the `#[ignore]`d tests of `crates/wolf-gnome/tests/packaged_layout.rs` against that path, and `package-smokes` the `packaged::` smokes of `smoke_headless`, which launch its binary under `cage`. `./tools/wolf-package-smoke.sh` runs the same tests on any Linux host.
 
-No other step builds the package, so without these a `flake.nix` change landed unbuilt, and its falsifiers rested on a person's run of the script. The tests stay `#[ignore]`d for a plain `cargo test`, for the reasons the header of `packaged_layout.rs` gives.
+No other step builds the package, so without these a `flake.nix` change would land unbuilt, its falsifiers resting on a person's run of the script. The tests stay `#[ignore]`d for a plain `cargo test`, for the reasons the header of `packaged_layout.rs` gives.
 
 - `run` calls `package_build` in the current shell, so its `export` reaches the later steps.
 - `package_build` assigns the variable even when the build fails, so a value an earlier shell exported cannot stand in for the failed build. The packaged tests then panic on a variable `set but EMPTY`, which names a failed build.
