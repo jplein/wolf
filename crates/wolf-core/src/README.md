@@ -72,7 +72,8 @@ The `nvim-rs` handler: folds each `redraw` notification into `RedrawFold`, which
 
 **Decisions**
 
-- [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake and that only `flush` bumps `seq`.
+- [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake, that every change advances `generation` and that only `flush` bumps `seq`.
+- Each facet handler goes through `SharedSnapshot::publish_changed` and wakes only on a change ([why it is race-free](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - `default_colors_set` stamps every row of every grid, because Neovim leaves the repaint after new default colors to the UI; `hl_attr_define` stamps none, because Neovim redraws the cells of an id it redefines.
 
 **Gotchas**
@@ -97,6 +98,7 @@ The toolkit-agnostic render-state model: `Snapshot` holds only flushed redraw st
 - `WinInfo.hidden` is always `false`, kept only for FFI and Swift stability: a `win_hide` removes the window from `windows` outright.
 - `ToastChunk` carries its `attr_id` across the FFI while `CmdlineChunk` is flattened to plain text, because message color is load-bearing.
 - `write_async` sleeps between tries rather than parking, which would turn new readers away, and a dismissal locks only while a toast is left to dismiss, so input passes a paint.
+- Each write guard advances `generation` as it drops, so `publish_changed` takes none for an unchanged value ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 
 #### `liveness.rs`
 

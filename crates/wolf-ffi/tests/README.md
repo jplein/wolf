@@ -257,7 +257,7 @@ Real-nvim coverage of the per-buffer content-width toggle: `toggle_full_width`, 
 
 #### `grid_frame.rs`
 
-**Covers** — the scalar accessors `grid_size`, `default_fg`, `default_bg`, `cursor_grid` and `grid_viewport` against `read_frame_for_grid` and `read_frame`; the empty answers of an absent grid, and grid 1's all-0 viewport; `grid_frame`'s rows against `read_frame_for_grid`'s cells, cell for cell, over multi-byte, wide and styled cells; typing one character advancing the stamp and its row's version while every row that reads as before keeps its own; and a resize advancing every row. Real nvim; target `//crates/wolf-ffi:grid_frame` (staged nvim runfiles or `WOLF_NVIM_BIN`, `tags = ["no-sandbox"]`).
+**Covers** — the scalar accessors `grid_size`, `default_fg`, `default_bg`, `cursor_grid` and `grid_viewport` against `read_frame_for_grid` and `read_frame`; the empty answers of an absent grid, and grid 1's all-0 viewport; `grid_frame`'s rows against `read_frame_for_grid`'s cells, cell for cell, over multi-byte, wide and styled cells; typing one character advancing the stamp and its row's version while every row that reads as before keeps its own; a resize advancing every row; and `snapshot_generation` advancing with a change and reading 0 once shut down. Real nvim; target `//crates/wolf-ffi:grid_frame` (staged nvim runfiles or `WOLF_NVIM_BIN`, `tags = ["no-sandbox"]`).
 
 **Gotchas** — a comparison reads one state: an accessor between two oracle reads that agree, a handle between two handles of equal stamp. The retry waits on the oracle, never on a match.
 

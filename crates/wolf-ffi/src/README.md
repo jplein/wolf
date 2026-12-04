@@ -40,6 +40,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `read_frame_for_grid(&self, grid: u64) -> FfiFrame` — A pane's grid with every cell resolved and copied, where the painter's `grid_frame` copies none. An absent grid yields a `0x0` frame.
 - `grid_size(&self, grid: u64) -> FfiGridSize`, `default_fg(&self)`, `default_bg(&self) -> FfiColor`, `cursor_grid(&self) -> u64`, `grid_viewport(&self, grid: u64) -> FfiViewport` — Scalars read without packing a grid. `FfiGridSize { cols, rows }` is `0x0` for an absent grid, and the colours are unset until nvim reports them. `FfiViewport { topline, botline, curline, linecount }` is nvim's `win_viewport`, 0-based with `botline` one past the last visible line, and all 0 when no window draws into `grid`, as for grid 1.
 - `grid_frame(&self, grid: u64) -> FfiGridFrame` — The empty frame, stamp 0 and `0x0`, for an absent grid or after shutdown.
+- `snapshot_generation(&self) -> u64` — [`Snapshot.generation`](../../../specs/architecture.md#the-corefront-end-contract), the change counter.
 - `resize(&self, cols: u16, rows: u16)` — The outer UI size.
 - `resize_grid(&self, grid: u64, cols: u16, rows: u16)` — One window grid, in cells. nvim echoes the authoritative size back via `grid_resize`.
 

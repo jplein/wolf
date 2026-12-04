@@ -35,6 +35,7 @@ Its own helpers:
 - `ex_command` types `:{cmd}<CR>` as keystrokes, so the command goes through `init.lua`'s command-line routing: `:q` and `:qa!` are Wolf's quits, and a native quit is a typed `lua vim.cmd('qa!')` ([why](../../../runtime/nvim/README.md#decisions)).
 - `self_sigkill` crashes nvim from its own `:lua` line.
 - `probe_values` evaluates expressions inside the live nvim — the eval channel for a core that exposes no eval RPC.
+- `count_notifications(core)` starts counting, by name, every notification Neovim sends from then on, and `notification_count(core, name, probe)` reads a count. It counts what Neovim sends, not what core applies.
 - `shipped_en_spell_file(core)` returns the live nvim's `$VIMRUNTIME/spell/en.utf-8.spl`.
 - `thread_names()` returns the name of every thread of the process, from `/proc/self/task` on Linux and `proc_pidinfo` on macOS, where an unnamed thread's name is empty.
 - The browser preview's loopback HTTP client. `http_request` sends a `GET` with a chosen `Host` or none, `http_get` with the server's `own_host`, and returns an `HttpResponse`. `loopback_connect` returns `None` only for a refused connection. `port_from_url`, `path_from_url`, `prefix_from_url` and `wait_for_markdown_active` go with it.
@@ -114,7 +115,7 @@ Real Neovim.
 
 Real Neovim and a real loopback TCP socket.
 
-**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`.
+**Covers** — the loopback HTTP server behind `WolfCore::open_in_browser`, and the pin sending the buffer's tick at once.
 
 #### `browser_preview_backoff.rs`
 
@@ -174,7 +175,7 @@ Real Neovim.
 
 Real Neovim.
 
-**Covers** — `Snapshot.current_file`.
+**Covers** — `Snapshot.current_file`, and one `:edit` sending one `wolf_current_file`.
 
 #### `db.rs`
 
@@ -289,7 +290,7 @@ Real Neovim and the real pinned `rg`, `//bazel/rg:rg_tree` staged as `data`, in 
 
 Real Neovim.
 
-**Covers** — `Snapshot.markdown_cursors`.
+**Covers** — `Snapshot.markdown_cursors`, and when `init.lua` sends `wolf_markdown_cursor` and `wolf_markdown_dirty`: only for a previewed buffer, and once when a preview of it opens.
 
 #### `markdown_render.rs`
 
@@ -372,6 +373,12 @@ Headless; real Unix-domain sockets, so `no-sandbox`.
 Headless; real Unix-domain sockets, so `no-sandbox`, in a binary of its own.
 
 **Covers** — the open listener's accept loop under a full descriptor table.
+
+#### `out_of_band_wakes.rs`
+
+Real Neovim.
+
+**Covers** — a `wolf_*` notification that repeats the published value firing no wake and leaving `Snapshot.generation` alone, and one that changes its facet waking once and advancing it once.
 
 #### `palette_rank.rs`
 
@@ -459,7 +466,7 @@ Real Neovim.
 
 Headless.
 
-**Covers** — `RedrawFold`'s publish at `flush`, and the row versions and stamps each kind of grid change sets.
+**Covers** — `RedrawFold`'s publish at `flush`, the row versions and stamps each kind of grid change sets, and the `generation` a publish advances.
 
 #### `redraw_grid.rs`
 

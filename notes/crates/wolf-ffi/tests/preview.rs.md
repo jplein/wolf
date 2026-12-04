@@ -1,6 +1,6 @@
 # `crates/wolf-ffi/tests/preview.rs`
 
-Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
+Last verified at commit `d9ac7d4cb48ef57eb8cb3c8570c22f86f3094eaa`.
 
 ## Scroll-sync join
 
@@ -12,4 +12,4 @@ The contract pinned is the one the front-end consumes. The line is 1-based, matc
 
 The `markdown_cursors` join in `previews()` ends in `unwrap_or_default()`, so a preview whose source buffer has never reported a cursor reads `(0, 0)`. The front-end gates on that, since `CursorPos.isKnown` is `line > 0`, and refuses to scroll. A sentinel of `1` would make every such preview jump to the top of the document instead of staying put.
 
-`preview_file` reaches that state deterministically. It loads the linked file with a background `bufadd`/`bufload` and binds only the preview scratch into the window, so the source never becomes current and never fires the cursor autocmds: `emit_cursor` bails on any buffer that is not `nvim_get_current_buf()`, and the scratch is excluded by the `b:wolf_preview_source` guard. This is why `wolf_preview_file` has no cursor re-emit.
+`preview_file` reaches that state deterministically. It loads the linked file with a background `bufadd`/`bufload` and binds only the preview scratch into the window, so no normal window shows the source, and neither the cursor autocmds nor the preview's opening reads a cursor for it. The scratch is excluded by the `b:wolf_preview_source` guard. This is why `wolf_preview_file` has no cursor re-emit.
