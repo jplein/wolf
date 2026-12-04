@@ -726,11 +726,10 @@ final class PaneContainerView: NSView {
   func syncGridSizes() {
     guard bounds.width > 0, bounds.height > 0 else { return }
 
-    // Grid 1 covers the whole view. Under `ext_messages` it is empty, but keeping it view-sized
-    // preserves its default bg, which fills the editor padding.
+    // Grid 1 is the outer UI and covers the whole view; under `ext_messages` it holds no text.
     let global = gridCells(width: bounds.width, height: bounds.height)
-    let outer = handle.read_frame_for_grid(Self.cmdlineGridId)
-    if Int(outer.cols()) != global.cols || Int(outer.rows()) != global.rows {
+    let outer = handle.grid_size(Self.cmdlineGridId)
+    if Int(outer.cols) != global.cols || Int(outer.rows) != global.rows {
       handle.resize(
         UInt16(truncatingIfNeeded: global.cols),
         UInt16(truncatingIfNeeded: global.rows))
@@ -741,8 +740,8 @@ final class PaneContainerView: NSView {
       // Size from the grid rect, the pane minus its statusbar, so nvim sees the rows actually
       // painted. Full-width panes lift the 90-column cap.
       let geo = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
-      let frame = handle.read_frame_for_grid(grid)
-      if Int(frame.cols()) != geo.cols || Int(frame.rows()) != geo.rows {
+      let size = handle.grid_size(grid)
+      if Int(size.cols) != geo.cols || Int(size.rows) != geo.rows {
         handle.resize_grid(
           grid,
           UInt16(truncatingIfNeeded: geo.cols),
@@ -842,9 +841,8 @@ final class PaneContainerView: NSView {
   /// sits directly above it anchored at the cmdline byte column, and the toast is
   /// pinned bottom-left (above the command line when it is active).
   private func refreshOverlays() {
-    let outer = handle.read_frame_for_grid(Self.cmdlineGridId)
-    let defaultFg = WolfColor.cgColor(outer.default_fg(), fallback: WolfColor.fallbackFg)
-    let defaultBg = WolfColor.cgColor(outer.default_bg(), fallback: WolfColor.fallbackBg)
+    let defaultFg = WolfColor.cgColor(handle.default_fg(), fallback: WolfColor.fallbackFg)
+    let defaultBg = WolfColor.cgColor(handle.default_bg(), fallback: WolfColor.fallbackBg)
 
     let cmdline = handle.cmdline()
     let pum = handle.pum()
@@ -911,15 +909,15 @@ final class PaneContainerView: NSView {
   /// Applies the titlebar background to the window when it changed since the
   /// last wake (cached in `lastTitlebarBackground`, so there is no per-wake
   /// AppKit churn). `TitlebarBackground` picks a set `WolfTitlebar` background,
-  /// else `Normal`'s, read from grid 1 as the grid fill and the statusbar strips
-  /// read it, so a live `:colorscheme` or `:set background` reaches the titlebar.
+  /// else `Normal`'s, read through `default_bg()` as the grid fill and the statusbar
+  /// strips read it, so a live `:colorscheme` or `:set background` reaches the titlebar.
   /// The cursor needs no equivalent here: its themed colors arrive pre-resolved
   /// via `cursor_fill()`/`cursor_glyph()`.
   private func applyTitlebarTheme() {
     guard let win = window as? MainWindow else { return }
     let current = TitlebarBackground(
       titlebar: handle.theme_titlebar_bg(),
-      normal: handle.read_frame_for_grid(Self.cmdlineGridId).default_bg())
+      normal: handle.default_bg())
     if current == lastTitlebarBackground { return }
     lastTitlebarBackground = current
     win.applyTitlebarBackground(current)
@@ -1100,7 +1098,7 @@ final class PaneContainerView: NSView {
       target = paneForWin(active)
     }
     if target == nil {
-      let cursorGrid = handle.read_frame().cursor_grid()
+      let cursorGrid = handle.cursor_grid()
       target = panes.first(where: { $0.value.boundGrid == cursorGrid })?.key
     }
     if let leaf = pendingRestoreZoom, target == leaf {

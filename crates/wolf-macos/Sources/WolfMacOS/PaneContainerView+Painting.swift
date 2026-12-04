@@ -32,11 +32,10 @@ extension PaneContainerView {
     ctx.setShouldAntialias(true)
     ctx.setShouldSmoothFonts(false)
 
-    // Grid 1's live defaults fill the padding, untiled gaps and every statusbar strip, so all match
-    // the text area; the static fallback reads darker under a themed background.
-    let outer = handle.read_frame_for_grid(Self.cmdlineGridId)
-    let editorFg = WolfColor.packed(outer.default_fg(), fallback: WolfColor.fallbackFgRgb)
-    let editorBg = WolfColor.packed(outer.default_bg(), fallback: WolfColor.fallbackBgRgb)
+    // The editor's live defaults fill the padding, untiled gaps and every statusbar strip, so all
+    // match the text area; the static fallback reads darker under a themed background.
+    let editorFg = WolfColor.packed(handle.default_fg(), fallback: WolfColor.fallbackFgRgb)
+    let editorBg = WolfColor.packed(handle.default_bg(), fallback: WolfColor.fallbackBgRgb)
     ctx.setFillColor(WolfColor.cgColor(packed: editorBg))
     ctx.fill(bounds)
 
@@ -78,8 +77,8 @@ extension PaneContainerView {
   /// for an occluded pane) and `pane.read` (the `read_frame_for_grid` FFI call,
   /// deliberately BELOW the `paintsGrid` guard so an occluded pane records none).
   ///
-  /// `editorFg` and `editorBg` are the packed editor defaults `draw` read from grid 1,
-  /// for the statusbar strip.
+  /// `editorFg` and `editorBg` are the packed editor defaults `draw` read through
+  /// `default_fg()` and `default_bg()`, for the statusbar strip.
   private func paintPane(
     grid: UInt64, paneRect: CGRect, active: Bool, paintsGrid: Bool, editorFg: UInt32,
     editorBg: UInt32, ctx: CGContext
@@ -155,7 +154,7 @@ extension PaneContainerView {
   /// (primary line), and its display path (secondary line).
   ///
   /// The fill and the text take `fg` and `bg`, the editor defaults (`Normal`) that
-  /// `draw` reads from grid 1 once per draw: the same value the grid and the padding
+  /// `draw` reads once per draw: the same value the grid and the padding
   /// fill with. The text colours and the filename's weight come from
   /// `WolfKeyMap.StatusbarText`.
   ///
@@ -365,8 +364,8 @@ extension PaneContainerView {
         let offset = frame.scrollbar_offset()
         viewport = (offset, offset + frame.scrollbar_len(), frame.scrollbar_total())
       } else {
-        let frame = handle.read_frame_for_grid(grid)
-        viewport = (frame.topline(), frame.botline(), frame.linecount())
+        let editor = handle.grid_viewport(grid)
+        viewport = (editor.topline, editor.botline, editor.linecount)
       }
       guard
         let bar = ScrollbarGeometry(

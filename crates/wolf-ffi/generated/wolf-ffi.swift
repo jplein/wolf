@@ -271,6 +271,88 @@ extension __swift_bridge__$Option$FfiScrollEvent {
         }
     }
 }
+public struct FfiGridSize {
+    public var cols: UInt16
+    public var rows: UInt16
+
+    public init(cols: UInt16,rows: UInt16) {
+        self.cols = cols
+        self.rows = rows
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiGridSize {
+        { let val = self; return __swift_bridge__$FfiGridSize(cols: val.cols, rows: val.rows); }()
+    }
+}
+extension __swift_bridge__$FfiGridSize {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiGridSize {
+        { let val = self; return FfiGridSize(cols: val.cols, rows: val.rows); }()
+    }
+}
+extension __swift_bridge__$Option$FfiGridSize {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiGridSize> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiGridSize>) -> __swift_bridge__$Option$FfiGridSize {
+        if let v = val {
+            return __swift_bridge__$Option$FfiGridSize(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiGridSize(is_some: false, val: __swift_bridge__$FfiGridSize())
+        }
+    }
+}
+public struct FfiViewport {
+    public var topline: UInt64
+    public var botline: UInt64
+    public var curline: UInt64
+    public var linecount: UInt64
+
+    public init(topline: UInt64,botline: UInt64,curline: UInt64,linecount: UInt64) {
+        self.topline = topline
+        self.botline = botline
+        self.curline = curline
+        self.linecount = linecount
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiViewport {
+        { let val = self; return __swift_bridge__$FfiViewport(topline: val.topline, botline: val.botline, curline: val.curline, linecount: val.linecount); }()
+    }
+}
+extension __swift_bridge__$FfiViewport {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiViewport {
+        { let val = self; return FfiViewport(topline: val.topline, botline: val.botline, curline: val.curline, linecount: val.linecount); }()
+    }
+}
+extension __swift_bridge__$Option$FfiViewport {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiViewport> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiViewport>) -> __swift_bridge__$Option$FfiViewport {
+        if let v = val {
+            return __swift_bridge__$Option$FfiViewport(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiViewport(is_some: false, val: __swift_bridge__$FfiViewport())
+        }
+    }
+}
 
 public class WolfCoreHandle: WolfCoreHandleRefMut {
     var isOwned: Bool = true
@@ -308,6 +390,30 @@ extension WolfCoreHandleRef {
 
     public func read_frame_for_grid(_ grid: UInt64) -> FfiFrame {
         FfiFrame(ptr: __swift_bridge__$WolfCoreHandle$read_frame_for_grid(ptr, grid))
+    }
+
+    public func grid_size(_ grid: UInt64) -> FfiGridSize {
+        __swift_bridge__$WolfCoreHandle$grid_size(ptr, grid).intoSwiftRepr()
+    }
+
+    public func default_fg() -> FfiColor {
+        __swift_bridge__$WolfCoreHandle$default_fg(ptr).intoSwiftRepr()
+    }
+
+    public func default_bg() -> FfiColor {
+        __swift_bridge__$WolfCoreHandle$default_bg(ptr).intoSwiftRepr()
+    }
+
+    public func cursor_grid() -> UInt64 {
+        __swift_bridge__$WolfCoreHandle$cursor_grid(ptr)
+    }
+
+    public func grid_viewport(_ grid: UInt64) -> FfiViewport {
+        __swift_bridge__$WolfCoreHandle$grid_viewport(ptr, grid).intoSwiftRepr()
+    }
+
+    public func grid_frame(_ grid: UInt64) -> FfiGridFrame {
+        FfiGridFrame(ptr: __swift_bridge__$WolfCoreHandle$grid_frame(ptr, grid))
     }
 
     public func send_key(_ ev: FfiKeyEvent) {
@@ -2968,6 +3074,202 @@ extension FfiCell: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiCell$len(vecPtr)
+    }
+}
+
+
+public class FfiGridFrame: FfiGridFrameRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiGridFrame$_free(ptr)
+        }
+    }
+}
+public class FfiGridFrameRefMut: FfiGridFrameRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiGridFrameRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiGridFrameRef {
+    public func stamp() -> UInt64 {
+        __swift_bridge__$FfiGridFrame$stamp(ptr)
+    }
+
+    public func cols() -> UInt16 {
+        __swift_bridge__$FfiGridFrame$cols(ptr)
+    }
+
+    public func rows() -> UInt16 {
+        __swift_bridge__$FfiGridFrame$rows(ptr)
+    }
+
+    public func row_version(_ row: UInt16) -> UInt64 {
+        __swift_bridge__$FfiGridFrame$row_version(ptr, row)
+    }
+
+    public func row(_ row: UInt16) -> FfiGridRow {
+        FfiGridRow(ptr: __swift_bridge__$FfiGridFrame$row(ptr, row))
+    }
+}
+extension FfiGridFrame: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiGridFrame$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiGridFrame$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiGridFrame) {
+        __swift_bridge__$Vec_FfiGridFrame$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiGridFrame$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiGridFrame(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiGridFrameRef> {
+        let pointer = __swift_bridge__$Vec_FfiGridFrame$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiGridFrameRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiGridFrameRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiGridFrame$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiGridFrameRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiGridFrameRef> {
+        UnsafePointer<FfiGridFrameRef>(OpaquePointer(__swift_bridge__$Vec_FfiGridFrame$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiGridFrame$len(vecPtr)
+    }
+}
+
+
+public class FfiGridRow: FfiGridRowRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiGridRow$_free(ptr)
+        }
+    }
+}
+public class FfiGridRowRefMut: FfiGridRowRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiGridRowRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiGridRowRef {
+    public func text() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiGridRow$text(ptr))
+    }
+
+    public func text_ends() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiGridRow$text_ends(ptr))
+    }
+
+    public func fg() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiGridRow$fg(ptr))
+    }
+
+    public func bg() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiGridRow$bg(ptr))
+    }
+
+    public func special() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiGridRow$special(ptr))
+    }
+
+    public func flags() -> RustVec<UInt8> {
+        RustVec(ptr: __swift_bridge__$FfiGridRow$flags(ptr))
+    }
+}
+extension FfiGridRow: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiGridRow$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiGridRow$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiGridRow) {
+        __swift_bridge__$Vec_FfiGridRow$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiGridRow$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiGridRow(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiGridRowRef> {
+        let pointer = __swift_bridge__$Vec_FfiGridRow$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiGridRowRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiGridRowRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiGridRow$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiGridRowRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiGridRowRef> {
+        UnsafePointer<FfiGridRowRef>(OpaquePointer(__swift_bridge__$Vec_FfiGridRow$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiGridRow$len(vecPtr)
     }
 }
 

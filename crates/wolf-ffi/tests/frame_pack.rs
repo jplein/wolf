@@ -9,6 +9,11 @@
 //! the flat `cells()` grid. It is real, non-mock coverage of the resolution/packing
 //! logic that needs no live `WolfCore`.
 //!
+//! It also drives [`FfiGridFrame::from_snapshot`] on the same hand-built snapshots: its rows
+//! agree, cell for cell, with [`FfiFrame::from_snapshot_grid`]'s cells, an unset colour packs as
+//! `0`, and a frame built by hand, which has no row versions, reads `0` for its stamp and a row's
+//! version.
+//!
 //! The `//crates/wolf-ffi:frame_pack` target is self-contained (no `common/`) and
 //! names `//crates/wolf-core:wolf_core` directly so the test can build a
 //! `wolf_core::Snapshot`.
@@ -17,7 +22,7 @@ use wolf_core::{
     Cell, Cursor, CursorShape, DefaultColors, Grid, HighlightTable, HlAttr, ModeInfo, Rgb,
     Snapshot, ThemeGroup,
 };
-use wolf_ffi::FfiFrame;
+use wolf_ffi::{FfiCell, FfiColor, FfiFrame, FfiGridFrame, FfiGridRow};
 
 /// The (window) grid id the hand-built snapshots paint onto. Under
 /// `ext_multigrid` editor window content lives on grids `>= 2`.
@@ -39,6 +44,11 @@ const UNDERLINE: u8 = 1 << 2;
 const UNDERCURL: u8 = 1 << 3;
 /// Strikethrough bit.
 const STRIKETHROUGH: u8 = 1 << 4;
+
+/// Mirrors `src/lib.rs`'s `mod packed_color`: the is-set bit above a packed `0x00RRGGBB`.
+const SET: u32 = 1 << 24;
+/// The `0x00RRGGBB` part of a packed colour.
+const RGB_MASK: u32 = 0x00FF_FFFF;
 
 // Cursor-shape `u8` discriminants, copied verbatim from `src/lib.rs`'s
 // `mod cursor_shape`.
@@ -860,5 +870,155 @@ fn frame_dims_and_cell_count_match_grid() {
         cells[idx].text(),
         "Z",
         "the cell at (row {SPOT_ROW}, col {SPOT_COL}) sits at row-major index {idx}"
+    );
+}
+
+/// A packed colour as `(set, rgb)`.
+fn unpack(packed: u32) -> (bool, u32) {
+    (packed & SET != 0, packed & RGB_MASK)
+}
+
+/// An `FfiColor` as `(set, rgb)`.
+fn color_pair(color: &FfiColor) -> (bool, u32) {
+    (color.set, color.rgb)
+}
+
+/// A `u32` byte offset as an index.
+fn to_index(offset: u32) -> usize {
+    usize::try_from(offset).expect("a byte offset fits in usize")
+}
+
+/// Every way `row`, row 0 of an [`FfiGridFrame`], differs from `cells`, the same row as
+/// [`FfiFrame::from_snapshot_grid`] packs it; empty when they agree cell for cell.
+fn row_mismatches(row: &FfiGridRow, cells: &[FfiCell]) -> Vec<String> {
+    let text = row.text();
+    let ends = row.text_ends();
+    let (fg, bg, special, flags) = (row.fg(), row.bg(), row.special(), row.flags());
+    let lengths = [ends.len(), fg.len(), bg.len(), special.len(), flags.len()];
+    if lengths.iter().any(|&n| n != cells.len()) {
+        return vec![format!(
+            "(text_ends, fg, bg, special, flags) hold {lengths:?} entries, and the row has {} cells",
+            cells.len()
+        )];
+    }
+    let mut out = Vec::new();
+    for (c, cell) in cells.iter().enumerate() {
+        let start = if c == 0 { 0 } else { to_index(ends[c - 1]) };
+        let got_text = text.get(start..to_index(ends[c]));
+        if got_text != Some(cell.text.as_str()) {
+            out.push(format!(
+                "col {c}: text {got_text:?} from the handle (bytes {start}..{} of {text:?}), {:?} \
+                 from from_snapshot_grid",
+                ends[c], cell.text
+            ));
+        }
+        let colours = [
+            ("fg", fg[c], cell.fg()),
+            ("bg", bg[c], cell.bg()),
+            ("special", special[c], cell.special()),
+        ];
+        for (name, packed, want) in colours {
+            if unpack(packed) != color_pair(&want) {
+                out.push(format!(
+                    "col {c}: {name} (set, rgb) {:?} from the handle (packed {packed:#010x}), {:?} \
+                     from from_snapshot_grid",
+                    unpack(packed),
+                    color_pair(&want)
+                ));
+            }
+        }
+        if flags[c] != cell.flags() {
+            out.push(format!(
+                "col {c}: flags {:#07b} from the handle, {:#07b} from from_snapshot_grid",
+                flags[c],
+                cell.flags()
+            ));
+        }
+    }
+    out
+}
+
+#[test]
+fn grid_frame_rows_pack_unset_colours_as_zero() {
+    const FG: u32 = 0x0011_2233;
+    const BG: u32 = 0x0044_5566;
+    const SPECIAL: u32 = 0x0077_8899;
+    const HL: u64 = 1;
+    // The plain cell's column: highlight 0 with no defaults, so every colour of it is unset.
+    const PLAIN_COL: usize = 0;
+
+    // No defaults set, so the plain cell's colours stay unset while the styled cells' are set.
+    let mut highlights = HighlightTable::new();
+    highlights.define(
+        HL,
+        HlAttr {
+            fg: Some(Rgb::from_packed(FG)),
+            bg: Some(Rgb::from_packed(BG)),
+            special: Some(Rgb::from_packed(SPECIAL)),
+            bold: true,
+            ..HlAttr::default()
+        },
+    );
+
+    // A plain cell, a styled one, and a wide character with its empty placeholder.
+    let mut grid = Grid::new(COLS, ROWS);
+    for (col, text, hl_id) in [
+        (PLAIN_COL, "p", 0),
+        (1, "S", HL),
+        (2, "漢", HL),
+        (3, "", HL),
+    ] {
+        grid.set_cell(
+            0,
+            col,
+            Cell {
+                text: text.to_string(),
+                hl_id,
+            },
+        );
+    }
+
+    let snap = snapshot(
+        GRID_ID,
+        grid,
+        highlights,
+        cursor_on(GRID_ID, 1, 0),
+        Vec::new(),
+    );
+    assert!(
+        snap.grids[&GRID_ID].row_versions.is_empty(),
+        "premise: a grid built by hand must have no row versions, or reading row 0's version \
+         never reaches the case of a missing one; it has {:?}",
+        snap.grids[&GRID_ID].row_versions
+    );
+
+    let frame = FfiGridFrame::from_snapshot(&snap, GRID_ID);
+    let row = frame.row(0);
+    let plain = (
+        row.fg()[PLAIN_COL],
+        row.bg()[PLAIN_COL],
+        row.special()[PLAIN_COL],
+    );
+    assert_eq!(
+        plain,
+        (0, 0, 0),
+        "the plain cell's (fg, bg, special) must each pack as exactly 0, the unset colour; a \
+         non-zero one carries the set bit or an rgb for a colour nothing set"
+    );
+
+    let packed = FfiFrame::from_snapshot_grid(&snap, GRID_ID);
+    let cells = packed.cells();
+    let mismatches = row_mismatches(&row, &cells[..COLS]);
+    assert!(
+        mismatches.is_empty(),
+        "row 0 of FfiGridFrame::from_snapshot must agree cell for cell with \
+         FfiFrame::from_snapshot_grid; mismatches: {mismatches:#?}"
+    );
+
+    assert_eq!(
+        (frame.stamp(), frame.row_version(0)),
+        (0, 0),
+        "a frame built by hand must read 0 for its (stamp, row_version(0)), as a frame with no \
+         row versions; left is what it reads"
     );
 }

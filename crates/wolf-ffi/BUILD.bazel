@@ -106,6 +106,8 @@ wolf_nvim_test(
 
 wolf_nvim_test(name = "panes")
 
+wolf_nvim_test(name = "grid_frame")
+
 wolf_nvim_test(name = "pane_status")
 
 # Real nvim. wolf-core is a direct dep so the test can walk COMMAND_SPECS.

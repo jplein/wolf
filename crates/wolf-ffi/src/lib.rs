@@ -19,6 +19,9 @@
 //!   are `WolfCoreHandle` methods named `terminal_*`, plus `open_terminal`,
 //!   `bind_terminal`, `queue_bind_terminal`, `resize_terminal`, `close_terminal` and
 //!   `live_terminals`.
+//! - [`FfiGridFrame`] — an opaque handle on one editor grid's published frame, taken in
+//!   constant time; its rows are read through [`FfiGridFrame::row`], each an [`FfiGridRow`]
+//!   of flat per-cell arrays.
 //! - [`FfiKeyEvent`] — a transparent struct Swift fills from an `NSEvent`; mapped
 //!   here into a [`wolf_core::KeyEvent`] so nvim notation stays the single source
 //!   of truth in core.
@@ -51,7 +54,7 @@ use wolf_core::app_state as app;
 use wolf_core::{
     choose_pane, project_directory, rank_buffers, rank_matches_top_n, rank_palette, AppStateStore,
     Appearance, BufInfo, BufferRow, CloseTabAnswer, Cmdline, Command, CommandMru, CoreConfig,
-    CursorShape, FileSearch, FocusDir, Grid, HighlightTable, InputEvent, Key, KeyEvent,
+    CursorShape, FileSearch, FocusDir, Grid, GridFrame, HighlightTable, InputEvent, Key, KeyEvent,
     LayoutIntent, Liveness, MarkdownCursor, MouseAction, MouseButton, MouseEvent, OpenListener,
     OpenRequest, OpenTarget, OpenWait, PaletteRow, PaletteRowKind, PaletteWindow, PaneChoice,
     PanePlacement, PaneStatus, PreviewInfo, Pum, ResolvedStyle, Rgb, ScrollDirection, ScrollEvent,
@@ -63,7 +66,7 @@ use wolf_core::{
 
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
-pub use ffi::{FfiColor, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent};
+pub use ffi::{FfiColor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport};
 
 /// `FfiKeyEvent.kind` discriminants. These mirror the variant order of
 /// [`wolf_core::Key`] and MUST match the Swift `Kind` enum in `WolfKeyMap` and
@@ -104,7 +107,7 @@ mod kind {
     pub const INSERT: u8 = 15;
 }
 
-/// Cell style flag bits packed into [`FfiCell::flags`].
+/// Cell style flag bits packed into [`FfiCell::flags`] and [`FfiGridRow::flags`].
 mod flag {
     /// Bold text.
     pub const BOLD: u8 = 1 << 0;
@@ -116,6 +119,12 @@ mod flag {
     pub const UNDERCURL: u8 = 1 << 3;
     /// Strikethrough text.
     pub const STRIKETHROUGH: u8 = 1 << 4;
+}
+
+/// The is-set bit of a colour in an [`FfiGridRow`] array, above its packed `0x00RRGGBB`.
+mod packed_color {
+    /// Set on a colour that is set; an unset colour is `0`.
+    pub const SET: u32 = 1 << 24;
 }
 
 /// The cursor-shape discriminants packed into [`FfiFrame`]'s `cursor_shape`,
@@ -588,6 +597,23 @@ mod ffi {
         col: u32,
     }
 
+    // A grid's size in cells, read without packing the grid.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiGridSize {
+        cols: u16,
+        rows: u16,
+    }
+
+    // A window's scroll state as nvim's `win_viewport` reports it: 0-based lines, `botline` one
+    // past the last visible.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiViewport {
+        topline: u64,
+        botline: u64,
+        curline: u64,
+        linecount: u64,
+    }
+
     extern "Rust" {
         // Starts the core against the pinned Neovim (None on error). `init_lua`
         // and `cwd` are filesystem PATHS.
@@ -606,9 +632,20 @@ mod ffi {
         // callback so one process-global callback routes each wake to the right core.
         fn wake_token(&self) -> u64;
         fn read_frame(&self) -> FfiFrame;
-        // One frame per pane, plus grid 1 for the cmdline strip. An absent grid yields a `0x0`
-        // frame (Swift reads `cols() == 0` as "grid gone").
+        // A pane's grid with every cell resolved and copied; an absent grid yields a `0x0` frame.
         fn read_frame_for_grid(&self, grid: u64) -> FfiFrame;
+        // Grid `grid`'s size without packing it; 0x0 for an absent grid or a gone core.
+        fn grid_size(&self, grid: u64) -> FfiGridSize;
+        // The editor's default colours; unset until nvim reports them, and for a gone core.
+        fn default_fg(&self) -> FfiColor;
+        fn default_bg(&self) -> FfiColor;
+        // The grid the cursor is on; 0 for a gone core.
+        fn cursor_grid(&self) -> u64;
+        // The viewport of the window drawing into `grid`; all 0 when none does or the core is gone.
+        fn grid_viewport(&self, grid: u64) -> FfiViewport;
+        // Grid `grid`'s published frame, shared rather than copied; the empty frame (stamp 0, 0x0) for
+        // an absent grid or a gone core.
+        fn grid_frame(&self, grid: u64) -> FfiGridFrame;
         fn send_key(&self, ev: FfiKeyEvent);
         // Forwards via `nvim_input_mouse` on `ev.grid` with grid-local row/col; a no-op on an
         // unrecognized button/action discriminant.
@@ -1363,6 +1400,34 @@ mod ffi {
         fn special(&self) -> FfiColor;
         // Packed style flags (bold/italic/underline/undercurl/strikethrough).
         fn flags(&self) -> u8;
+    }
+
+    extern "Rust" {
+        type FfiGridFrame;
+
+        // The `seq` of the flush at which anything in the grid last changed; 0 for the empty frame.
+        fn stamp(&self) -> u64;
+        fn cols(&self) -> u16;
+        fn rows(&self) -> u16;
+        // The `seq` of the flush at which `row` last changed; 0 out of range.
+        fn row_version(&self, row: u16) -> u64;
+        // Row `row` resolved into flat per-cell arrays; empty out of range.
+        fn row(&self, row: u16) -> FfiGridRow;
+    }
+
+    extern "Rust" {
+        type FfiGridRow;
+
+        // The cells' text joined, left to right; an empty cell adds nothing.
+        fn text(&self) -> String;
+        // Per cell, its end byte offset in `text`; a cell starts where the previous one ends.
+        fn text_ends(&self) -> Vec<u32>;
+        // Per cell, the resolved colours, each packed per `mod packed_color`.
+        fn fg(&self) -> Vec<u32>;
+        fn bg(&self) -> Vec<u32>;
+        fn special(&self) -> Vec<u32>;
+        // Per cell, the `mod flag` bits.
+        fn flags(&self) -> Vec<u8>;
     }
 
     extern "Rust" {
@@ -2953,9 +3018,9 @@ impl WolfCoreHandle {
     /// Reads the per-grid render-state snapshot for `grid` into an owned
     /// [`FfiFrame`].
     ///
-    /// The pane container reads one frame per pane (its bound window grid) plus
-    /// grid 1 for the cmdline strip. An absent grid (e.g. a closed window) yields
-    /// an empty `0x0` frame, which the front-end treats as "grid gone".
+    /// The painter reads one frame per pane it paints; a site that needs only a size, the
+    /// default colours, the cursor's grid or a viewport reads that accessor instead. An absent
+    /// grid (e.g. a closed window) yields an empty `0x0` frame.
     #[must_use]
     pub fn read_frame_for_grid(&self, grid: u64) -> FfiFrame {
         let borrow = self.core.borrow();
@@ -2964,6 +3029,82 @@ impl WolfCoreHandle {
         };
         let snapshot = core.read_snapshot();
         FfiFrame::from_snapshot_grid(&snapshot, grid)
+    }
+
+    /// Grid `grid`'s size in cells, read without packing its cells; `0x0` for an absent grid or
+    /// a shut-down core.
+    #[must_use]
+    pub fn grid_size(&self, grid: u64) -> FfiGridSize {
+        let borrow = self.core.borrow();
+        let size = borrow
+            .as_ref()
+            .and_then(|core| core.read_snapshot().grid(grid).map(|g| (g.cols, g.rows)));
+        let (cols, rows) = size.unwrap_or_default();
+        FfiGridSize {
+            cols: clamp_u16(cols),
+            rows: clamp_u16(rows),
+        }
+    }
+
+    /// The editor's default foreground, which a highlight without one resolves to; unset until
+    /// Neovim reports it, and once the core is shut down.
+    #[must_use]
+    pub fn default_fg(&self) -> FfiColor {
+        let borrow = self.core.borrow();
+        let Some(core) = borrow.as_ref() else {
+            return FfiColor::unset();
+        };
+        FfiColor::from_opt(core.read_snapshot().highlights.defaults.fg)
+    }
+
+    /// The editor's default background, which fills the padding and the statusbar strips; unset
+    /// until Neovim reports it, and once the core is shut down.
+    #[must_use]
+    pub fn default_bg(&self) -> FfiColor {
+        let borrow = self.core.borrow();
+        let Some(core) = borrow.as_ref() else {
+            return FfiColor::unset();
+        };
+        FfiColor::from_opt(core.read_snapshot().highlights.defaults.bg)
+    }
+
+    /// The grid the cursor is on, which a pane compares with its own; 0 once the core is shut
+    /// down.
+    #[must_use]
+    pub fn cursor_grid(&self) -> u64 {
+        let borrow = self.core.borrow();
+        let Some(core) = borrow.as_ref() else {
+            return 0;
+        };
+        core.read_snapshot().cursor.grid
+    }
+
+    /// The viewport of the window drawing into `grid`, for the synthesized scrollbar; all `0`
+    /// when no window does or the core is shut down.
+    #[must_use]
+    pub fn grid_viewport(&self, grid: u64) -> FfiViewport {
+        let borrow = self.core.borrow();
+        let viewport = borrow
+            .as_ref()
+            .and_then(|core| core.read_snapshot().windows.get(&grid).map(|w| w.viewport))
+            .unwrap_or_default();
+        FfiViewport {
+            topline: viewport.topline,
+            botline: viewport.botline,
+            curline: viewport.curline,
+            linecount: viewport.linecount,
+        }
+    }
+
+    /// Grid `grid`'s published frame and the snapshot's highlight table, both shared rather than
+    /// copied; the empty frame for an absent grid or a shut-down core.
+    #[must_use]
+    pub fn grid_frame(&self, grid: u64) -> FfiGridFrame {
+        let borrow = self.core.borrow();
+        let Some(core) = borrow.as_ref() else {
+            return FfiGridFrame::default();
+        };
+        FfiGridFrame::from_snapshot(&core.read_snapshot(), grid)
     }
 
     /// Requests a grid resize.
@@ -4408,6 +4549,133 @@ impl FfiCell {
     #[must_use]
     pub fn flags(&self) -> u8 {
         self.flags
+    }
+}
+
+// --- FfiGridFrame: one editor grid as a flush published it (opaque to Swift) ---
+
+/// One editor grid as a flush published it, as [`WolfCoreHandle::grid_frame`] reads it, with
+/// flat per-row accessors. Shares core's [`GridFrame`] and the [`HighlightTable`] of the snapshot
+/// it was read from, so taking it copies no cell, and a held frame resolves as it did when taken.
+/// Every accessor answers `0` or empty out of range and on the empty frame.
+#[derive(Default)]
+pub struct FfiGridFrame {
+    frame: Option<Arc<GridFrame>>,
+    highlights: HighlightTable,
+}
+
+impl FfiGridFrame {
+    /// Takes grid `grid` and the highlight table out of `snapshot`, sharing both; the empty
+    /// frame for an absent grid. Public so the headless `tests/frame_pack.rs` can drive it.
+    #[must_use]
+    pub fn from_snapshot(snapshot: &wolf_core::Snapshot, grid: u64) -> Self {
+        Self {
+            frame: snapshot.grids.get(&grid).map(Arc::clone),
+            highlights: snapshot.highlights.clone(),
+        }
+    }
+
+    /// The `seq` of the flush at which anything in the grid last changed.
+    #[must_use]
+    pub fn stamp(&self) -> u64 {
+        self.frame.as_ref().map_or(0, |frame| frame.stamp)
+    }
+
+    /// The width in cells.
+    #[must_use]
+    pub fn cols(&self) -> u16 {
+        self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.cols))
+    }
+
+    /// The height in cells.
+    #[must_use]
+    pub fn rows(&self) -> u16 {
+        self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.rows))
+    }
+
+    /// The `seq` of the flush at which row `row` last changed; `0` for a row the frame has no
+    /// version for, as in a frame built by hand.
+    #[must_use]
+    pub fn row_version(&self, row: u16) -> u64 {
+        self.frame
+            .as_ref()
+            .and_then(|frame| frame.row_versions.get(usize::from(row)).copied())
+            .unwrap_or(0)
+    }
+
+    /// Row `row`'s cells, resolved once against the frame's highlight table.
+    #[must_use]
+    pub fn row(&self, row: u16) -> FfiGridRow {
+        let mut out = FfiGridRow::default();
+        let Some(frame) = self.frame.as_deref() else {
+            return out;
+        };
+        for col in 0..frame.cols {
+            let Some(cell) = frame.cell(usize::from(row), col) else {
+                break;
+            };
+            let style = self.highlights.resolve(cell.hl_id);
+            out.text.push_str(&cell.text);
+            out.text_ends.push(clamp_u32(out.text.len()));
+            out.fg.push(pack_color(style.fg));
+            out.bg.push(pack_color(style.bg));
+            out.special.push(pack_color(style.special));
+            out.flags.push(pack_flags(&style));
+        }
+        out
+    }
+}
+
+// --- FfiGridRow: one resolved row of an FfiGridFrame (opaque to Swift) ---
+
+/// One row of an [`FfiGridFrame`] as flat arrays with one entry per column, so a row crosses
+/// the bridge in a fixed number of calls rather than an object per cell.
+#[derive(Default)]
+pub struct FfiGridRow {
+    text: String,
+    text_ends: Vec<u32>,
+    fg: Vec<u32>,
+    bg: Vec<u32>,
+    special: Vec<u32>,
+    flags: Vec<u8>,
+}
+
+impl FfiGridRow {
+    /// The cells' text joined, left to right; an empty cell adds nothing.
+    #[must_use]
+    pub fn text(&self) -> String {
+        self.text.clone()
+    }
+
+    /// Each cell's end byte offset in [`text`](Self::text); a cell starts where the previous
+    /// one ends.
+    #[must_use]
+    pub fn text_ends(&self) -> Vec<u32> {
+        self.text_ends.clone()
+    }
+
+    /// Each cell's resolved foreground, packed per [`packed_color`].
+    #[must_use]
+    pub fn fg(&self) -> Vec<u32> {
+        self.fg.clone()
+    }
+
+    /// Each cell's resolved background, packed per [`packed_color`].
+    #[must_use]
+    pub fn bg(&self) -> Vec<u32> {
+        self.bg.clone()
+    }
+
+    /// Each cell's resolved special (underline) colour, packed per [`packed_color`].
+    #[must_use]
+    pub fn special(&self) -> Vec<u32> {
+        self.special.clone()
+    }
+
+    /// Each cell's [`flag`] bits.
+    #[must_use]
+    pub fn flags(&self) -> Vec<u8> {
+        self.flags.clone()
     }
 }
 
@@ -6365,8 +6633,7 @@ impl FfiFrame {
     /// Builds a frame from a SPECIFIC `grid_id` of a render-state snapshot,
     /// resolving that grid's cells against the highlight table in Rust.
     ///
-    /// An absent grid yields `FfiFrame::empty` (`cols()`/`rows()` 0 — the
-    /// front-end treats that as "grid gone"). `cursor_visible` is per-grid
+    /// An absent grid yields `FfiFrame::empty` (`cols()`/`rows()` 0). `cursor_visible` is per-grid
     /// (`snapshot.cursor.grid == grid_id`), and the cursor reverse-video colors are
     /// computed against the REQUESTED grid's cell under the cursor (irrelevant when
     /// the cursor is not on this grid).
@@ -6497,6 +6764,12 @@ fn pack_flags(style: &ResolvedStyle) -> u8 {
         f |= flag::STRIKETHROUGH;
     }
     f
+}
+
+/// Packs an `Option<Rgb>` into an [`FfiGridRow`] colour: `0x00RRGGBB` with
+/// [`packed_color::SET`], or `0` when unset.
+fn pack_color(c: Option<Rgb>) -> u32 {
+    c.map_or(0, |c| packed_color::SET | FfiColor::from_rgb(c).rgb)
 }
 
 /// Packs a [`CursorShape`] into its `u8` discriminant.

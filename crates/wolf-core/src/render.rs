@@ -140,7 +140,9 @@ pub struct ResolvedStyle {
 pub struct HighlightTable {
     /// Default colors from `default_colors_set`.
     pub defaults: DefaultColors,
-    attrs: HashMap<u64, HlAttr>,
+    /// Behind an `Arc`, so a clone copies no entry: each publish clones the table, and so does a
+    /// reader that keeps it beside a grid frame.
+    attrs: Arc<HashMap<u64, HlAttr>>,
 }
 
 impl HighlightTable {
@@ -152,7 +154,7 @@ impl HighlightTable {
 
     /// Defines (or replaces) the attributes for `hl_id`.
     pub fn define(&mut self, hl_id: u64, attr: HlAttr) {
-        self.attrs.insert(hl_id, attr);
+        Arc::make_mut(&mut self.attrs).insert(hl_id, attr);
     }
 
     /// Sets the default colors (from `default_colors_set`).

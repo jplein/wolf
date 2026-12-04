@@ -9,6 +9,10 @@ typedef struct __swift_bridge__$FfiMouseEvent { uint8_t button; uint8_t action; 
 typedef struct __swift_bridge__$Option$FfiMouseEvent { bool is_some; __swift_bridge__$FfiMouseEvent val; } __swift_bridge__$Option$FfiMouseEvent;
 typedef struct __swift_bridge__$FfiScrollEvent { uint8_t direction; uint64_t grid; uint32_t row; uint32_t col; } __swift_bridge__$FfiScrollEvent;
 typedef struct __swift_bridge__$Option$FfiScrollEvent { bool is_some; __swift_bridge__$FfiScrollEvent val; } __swift_bridge__$Option$FfiScrollEvent;
+typedef struct __swift_bridge__$FfiGridSize { uint16_t cols; uint16_t rows; } __swift_bridge__$FfiGridSize;
+typedef struct __swift_bridge__$Option$FfiGridSize { bool is_some; __swift_bridge__$FfiGridSize val; } __swift_bridge__$Option$FfiGridSize;
+typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline; uint64_t curline; uint64_t linecount; } __swift_bridge__$FfiViewport;
+typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
 typedef struct WolfCoreHandle WolfCoreHandle;
 void __swift_bridge__$WolfCoreHandle$_free(void* self);
 
@@ -273,6 +277,30 @@ void* __swift_bridge__$Vec_FfiCell$get_mut(void* vec_ptr, uintptr_t index);
 uintptr_t __swift_bridge__$Vec_FfiCell$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiCell$as_ptr(void* vec_ptr);
 
+typedef struct FfiGridFrame FfiGridFrame;
+void __swift_bridge__$FfiGridFrame$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiGridFrame$new(void);
+void __swift_bridge__$Vec_FfiGridFrame$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiGridFrame$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiGridFrame$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiGridFrame$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiGridFrame$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiGridFrame$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiGridFrame$as_ptr(void* vec_ptr);
+
+typedef struct FfiGridRow FfiGridRow;
+void __swift_bridge__$FfiGridRow$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiGridRow$new(void);
+void __swift_bridge__$Vec_FfiGridRow$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiGridRow$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiGridRow$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiGridRow$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiGridRow$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiGridRow$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiGridRow$as_ptr(void* vec_ptr);
+
 typedef struct FfiLayoutIntent FfiLayoutIntent;
 void __swift_bridge__$FfiLayoutIntent$_free(void* self);
 
@@ -469,6 +497,12 @@ void* __swift_bridge__$wolf_ffi_start(void* init_lua, void* cwd, uint16_t cols, 
 uint64_t __swift_bridge__$WolfCoreHandle$wake_token(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame_for_grid(void* self, uint64_t grid);
+struct __swift_bridge__$FfiGridSize __swift_bridge__$WolfCoreHandle$grid_size(void* self, uint64_t grid);
+struct __swift_bridge__$FfiColor __swift_bridge__$WolfCoreHandle$default_fg(void* self);
+struct __swift_bridge__$FfiColor __swift_bridge__$WolfCoreHandle$default_bg(void* self);
+uint64_t __swift_bridge__$WolfCoreHandle$cursor_grid(void* self);
+struct __swift_bridge__$FfiViewport __swift_bridge__$WolfCoreHandle$grid_viewport(void* self, uint64_t grid);
+void* __swift_bridge__$WolfCoreHandle$grid_frame(void* self, uint64_t grid);
 void __swift_bridge__$WolfCoreHandle$send_key(void* self, struct __swift_bridge__$FfiKeyEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_mouse(void* self, struct __swift_bridge__$FfiMouseEvent ev);
 void __swift_bridge__$WolfCoreHandle$send_scroll(void* self, struct __swift_bridge__$FfiScrollEvent ev);
@@ -750,6 +784,17 @@ struct __swift_bridge__$FfiColor __swift_bridge__$FfiCell$fg(void* self);
 struct __swift_bridge__$FfiColor __swift_bridge__$FfiCell$bg(void* self);
 struct __swift_bridge__$FfiColor __swift_bridge__$FfiCell$special(void* self);
 uint8_t __swift_bridge__$FfiCell$flags(void* self);
+uint64_t __swift_bridge__$FfiGridFrame$stamp(void* self);
+uint16_t __swift_bridge__$FfiGridFrame$cols(void* self);
+uint16_t __swift_bridge__$FfiGridFrame$rows(void* self);
+uint64_t __swift_bridge__$FfiGridFrame$row_version(void* self, uint16_t row);
+void* __swift_bridge__$FfiGridFrame$row(void* self, uint16_t row);
+void* __swift_bridge__$FfiGridRow$text(void* self);
+void* __swift_bridge__$FfiGridRow$text_ends(void* self);
+void* __swift_bridge__$FfiGridRow$fg(void* self);
+void* __swift_bridge__$FfiGridRow$bg(void* self);
+void* __swift_bridge__$FfiGridRow$special(void* self);
+void* __swift_bridge__$FfiGridRow$flags(void* self);
 uint8_t __swift_bridge__$FfiLayoutIntent$kind(void* self);
 uint8_t __swift_bridge__$FfiLayoutIntent$orientation(void* self);
 uint8_t __swift_bridge__$FfiLayoutIntent$dir(void* self);
