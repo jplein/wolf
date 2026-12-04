@@ -75,7 +75,7 @@ enum FrameMetrics {
     recordedAnything = true
   }
 
-  /// Counts one core wake. No-op when disabled.
+  /// Counts one render-wake pass. No-op when disabled.
   @inline(__always)
   static func noteWake() {
     guard enabled else { return }

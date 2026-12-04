@@ -21,7 +21,7 @@
 //!   `live_terminals`.
 //! - [`FfiGridFrame`] — an opaque handle on one editor grid's published frame, taken in
 //!   constant time; its rows are read through [`FfiGridFrame::row`], each an [`FfiGridRow`]
-//!   of flat per-cell arrays.
+//!   of flat per-cell arrays, and its cursor through [`FfiGridFrame::cursor`].
 //! - [`FfiKeyEvent`] — a transparent struct Swift fills from an `NSEvent`; mapped
 //!   here into a [`wolf_core::KeyEvent`] so nvim notation stays the single source
 //!   of truth in core.
@@ -66,7 +66,9 @@ use wolf_core::{
 
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
 // the opaque types and `wolf_ffi_start` are already crate-root `pub` items.
-pub use ffi::{FfiColor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport};
+pub use ffi::{
+    FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
+};
 
 /// `FfiKeyEvent.kind` discriminants. These mirror the variant order of
 /// [`wolf_core::Key`] and MUST match the Swift `Kind` enum in `WolfKeyMap` and
@@ -612,6 +614,19 @@ mod ffi {
         botline: u64,
         curline: u64,
         linecount: u64,
+    }
+
+    // The cursor as an editor grid frame holds it: all 0 unless `visible`, which only the frame of
+    // the cursor's grid sets. `shape` is per `mod cursor_shape`, the colours per `mod packed_color`.
+    #[swift_bridge(swift_repr = "struct")]
+    struct FfiGridCursor {
+        visible: bool,
+        row: u16,
+        col: u16,
+        shape: u8,
+        cell_percentage: u32,
+        fill: u32,
+        glyph: u32,
     }
 
     extern "Rust" {
@@ -1413,6 +1428,8 @@ mod ffi {
         fn row_version(&self, row: u16) -> u64;
         // Row `row` resolved into flat per-cell arrays; empty out of range.
         fn row(&self, row: u16) -> FfiGridRow;
+        // The cursor, read from the snapshot the frame was taken from.
+        fn cursor(&self) -> FfiGridCursor;
     }
 
     extern "Rust" {
@@ -3016,11 +3033,11 @@ impl WolfCoreHandle {
     }
 
     /// Reads the per-grid render-state snapshot for `grid` into an owned
-    /// [`FfiFrame`].
+    /// [`FfiFrame`], resolving and copying every cell.
     ///
-    /// The painter reads one frame per pane it paints; a site that needs only a size, the
-    /// default colours, the cursor's grid or a viewport reads that accessor instead. An absent
-    /// grid (e.g. a closed window) yields an empty `0x0` frame.
+    /// The painter reads [`grid_frame`](Self::grid_frame), which copies no cell, and a site that
+    /// needs only a size, the default colours, the cursor's grid or a viewport reads that
+    /// accessor. An absent grid (e.g. a closed window) yields an empty `0x0` frame.
     #[must_use]
     pub fn read_frame_for_grid(&self, grid: u64) -> FfiFrame {
         let borrow = self.core.borrow();
@@ -3097,7 +3114,8 @@ impl WolfCoreHandle {
     }
 
     /// Grid `grid`'s published frame and the snapshot's highlight table, both shared rather than
-    /// copied; the empty frame for an absent grid or a shut-down core.
+    /// copied, and the cursor when it is on `grid`; the empty frame for an absent grid or a
+    /// shut-down core.
     #[must_use]
     pub fn grid_frame(&self, grid: u64) -> FfiGridFrame {
         let borrow = self.core.borrow();
@@ -4562,16 +4580,36 @@ impl FfiCell {
 pub struct FfiGridFrame {
     frame: Option<Arc<GridFrame>>,
     highlights: HighlightTable,
+    cursor: Option<GridCursor>,
+}
+
+/// The cursor an [`FfiGridFrame`] holds when it is on the frame's grid, packed as
+/// [`FfiGridCursor`] carries it.
+#[derive(Clone, Copy, Default)]
+struct GridCursor {
+    row: u16,
+    col: u16,
+    shape: u8,
+    cell_percentage: u32,
+    fill: u32,
+    glyph: u32,
 }
 
 impl FfiGridFrame {
-    /// Takes grid `grid` and the highlight table out of `snapshot`, sharing both; the empty
-    /// frame for an absent grid. Public so the headless `tests/frame_pack.rs` can drive it.
+    /// Takes grid `grid` and the highlight table out of `snapshot`, sharing both, and the cursor
+    /// when it is on `grid`; the empty frame for an absent grid. Public so the headless
+    /// `tests/frame_pack.rs` can drive it.
     #[must_use]
     pub fn from_snapshot(snapshot: &wolf_core::Snapshot, grid: u64) -> Self {
+        let frame = snapshot.grids.get(&grid).map(Arc::clone);
+        let cursor = frame
+            .as_deref()
+            .filter(|_| snapshot.cursor.grid == grid)
+            .map(|frame| grid_cursor(snapshot, frame));
         Self {
-            frame: snapshot.grids.get(&grid).map(Arc::clone),
+            frame,
             highlights: snapshot.highlights.clone(),
+            cursor,
         }
     }
 
@@ -4623,6 +4661,22 @@ impl FfiGridFrame {
             out.flags.push(pack_flags(&style));
         }
         out
+    }
+
+    /// The cursor as the snapshot the frame was taken from held it, all `0` and not visible
+    /// unless it was on this frame's grid.
+    #[must_use]
+    pub fn cursor(&self) -> FfiGridCursor {
+        let cursor = self.cursor.unwrap_or_default();
+        FfiGridCursor {
+            visible: self.cursor.is_some(),
+            row: cursor.row,
+            col: cursor.col,
+            shape: cursor.shape,
+            cell_percentage: cursor.cell_percentage,
+            fill: cursor.fill,
+            glyph: cursor.glyph,
+        }
     }
 }
 
@@ -6661,12 +6715,7 @@ impl FfiFrame {
             }
         }
 
-        let (shape, cell_percentage) = snapshot
-            .mode_infos
-            .get(snapshot.cursor.mode_idx)
-            .map_or((CursorShape::default(), None), |m| {
-                (m.shape, m.cell_percentage)
-            });
+        let (shape, cell_percentage) = cursor_mode(snapshot);
 
         let (fill, glyph) = cursor_colors(snapshot, grid);
 
@@ -6770,6 +6819,32 @@ fn pack_flags(style: &ResolvedStyle) -> u8 {
 /// [`packed_color::SET`], or `0` when unset.
 fn pack_color(c: Option<Rgb>) -> u32 {
     c.map_or(0, |c| packed_color::SET | FfiColor::from_rgb(c).rgb)
+}
+
+/// The cursor shape and cell percentage of `snapshot`'s current mode; the default shape and no
+/// percentage for a mode `mode_info_set` has not described.
+fn cursor_mode(snapshot: &wolf_core::Snapshot) -> (CursorShape, Option<u32>) {
+    snapshot
+        .mode_infos
+        .get(snapshot.cursor.mode_idx)
+        .map_or((CursorShape::default(), None), |m| {
+            (m.shape, m.cell_percentage)
+        })
+}
+
+/// The cursor of `snapshot` as a frame of `grid` holds it, in the shape and colours
+/// [`FfiFrame::from_snapshot_grid`] packs.
+fn grid_cursor(snapshot: &wolf_core::Snapshot, grid: &Grid) -> GridCursor {
+    let (shape, cell_percentage) = cursor_mode(snapshot);
+    let (fill, glyph) = cursor_colors(snapshot, grid);
+    GridCursor {
+        row: clamp_u16(snapshot.cursor.row),
+        col: clamp_u16(snapshot.cursor.col),
+        shape: pack_cursor_shape(shape),
+        cell_percentage: cell_percentage.unwrap_or(0),
+        fill: pack_color(Some(fill)),
+        glyph: pack_color(Some(glyph)),
+    }
 }
 
 /// Packs a [`CursorShape`] into its `u8` discriminant.

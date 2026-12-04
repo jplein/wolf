@@ -3,7 +3,7 @@
 import CoreGraphics
 import Foundation
 
-/// Cursor-shape discriminants packed into `FfiFrame.cursor_shape()`, mirroring
+/// Cursor-shape discriminants packed into `FfiGridCursor.shape`, mirroring
 /// `wolf_core::CursorShape`.
 enum CursorShape: UInt8 {
   case block = 0
@@ -13,7 +13,7 @@ enum CursorShape: UInt8 {
 
 /// Pure cursor-rectangle geometry (the macOS analog of wolf-gnome's
 /// `cursor::cursor_rect`). The reverse-video fill/glyph colors are computed in
-/// Rust (`FfiFrame.cursor_fill()` / `FfiFrame.cursor_glyph()`), so only the
+/// Rust (`FfiGridCursor`'s `fill` and `glyph`), so only the
 /// rectangle lives here.
 enum Cursor {
   /// Minimum bar thickness in points, so a tiny `cellPercentage` still renders a

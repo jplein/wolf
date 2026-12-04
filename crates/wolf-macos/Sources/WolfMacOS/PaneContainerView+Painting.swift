@@ -36,19 +36,18 @@ extension PaneContainerView {
     // match the text area; the static fallback reads darker under a themed background.
     let editorFg = WolfColor.packed(handle.default_fg(), fallback: WolfColor.fallbackFgRgb)
     let editorBg = WolfColor.packed(handle.default_bg(), fallback: WolfColor.fallbackBgRgb)
+    // AppKit clips this fill, and every paint below, to the dirty rects; it is also each grid's
+    // background, so a cell on it and a grid's margins need no fill of their own.
     ctx.setFillColor(WolfColor.cgColor(packed: editorBg))
     ctx.fill(bounds)
 
     let rects = paneRects()
     for (id, paneRect) in rects {
-      guard let binding = panes[id], let grid = binding.boundGrid else { continue }
-      // Skip the grid paint and its FFI frame read when a loaded preview web view fully covers the
-      // grid rect. The statusbar is outside `gridRect` and always paints; see `PaneOcclusion`.
-      let occluded = PaneOcclusion.isFullyOccluded(
-        gridRect: geometry(
-          for: gridRect(ofPane: paneRect), fullWidth: fullWidth(forGrid: grid)
-        ).gridRect,
-        by: previewOccluder(forWin: binding.win))
+      // A pane no dirty rect reaches keeps its pixels, so its paint and its reads are skipped.
+      guard needsToDraw(paneRect), let binding = panes[id], let grid = binding.boundGrid else {
+        continue
+      }
+      let occluded = isGridOccluded(paneRect: paneRect, grid: grid, win: binding.win)
       // Explicit begin/end rather than `defer`, so the sample covers exactly the `paintPane` call.
       let paneStart = FrameMetrics.begin()
       // A terminal pane's view paints its content, so the placeholder's grid is never read.
@@ -73,9 +72,9 @@ extension PaneContainerView {
   /// preview web view: the statusbar still paints (it sits OUTSIDE the grid rect
   /// and is never covered), but the grid is skipped entirely.
   ///
-  /// Sub-buckets recorded here: `pane.status` (the statusbar strip, recorded even
-  /// for an occluded pane) and `pane.read` (the `read_frame_for_grid` FFI call,
-  /// deliberately BELOW the `paintsGrid` guard so an occluded pane records none).
+  /// Sub-buckets recorded here: `pane.status` (the statusbar strip, when it needs drawing,
+  /// occluded pane or not) and `pane.read` (the `grid_frame` read, deliberately BELOW the
+  /// `paintsGrid` guard so an occluded or clean grid records none).
   ///
   /// `editorFg` and `editorBg` are the packed editor defaults `draw` read through
   /// `default_fg()` and `default_bg()`, for the statusbar strip.
@@ -86,68 +85,86 @@ extension PaneContainerView {
     ctx.saveGState()
     ctx.clip(to: paneRect)
 
-    let statusbarStart = FrameMetrics.begin()
-    paintStatusbar(
-      into: statusbarRect(ofPane: paneRect), grid: grid, paneRect: paneRect,
-      active: active, fg: editorFg, bg: editorBg, ctx: ctx)
-    FrameMetrics.end(.paneStatusbar, statusbarStart)
+    let strip = statusbarRect(ofPane: paneRect)
+    if needsToDraw(strip) {
+      let statusbarStart = FrameMetrics.begin()
+      paintStatusbar(
+        into: strip, grid: grid, paneRect: paneRect, active: active, fg: editorFg, bg: editorBg,
+        ctx: ctx)
+      FrameMetrics.end(.paneStatusbar, statusbarStart)
+    }
 
-    // Return before `read_frame_for_grid`, whose per-cell clone is much of the saving. Skipping
-    // `drawCursor` too is correct: an occluded pane's cursor is hidden under the web view.
-    guard paintsGrid else {
+    // Return before the frame read when the grid is covered or clean. Skipping the cursor too is
+    // correct: an occluded pane's cursor is hidden under the web view.
+    let gRect = gridRect(ofPane: paneRect)
+    guard paintsGrid, needsToDraw(gRect) else {
       ctx.restoreGState()
       return
     }
 
-    // Below the guard on purpose: an occluded pane records no `pane.read` sample, so
-    // `count(pane.read) == count(draw.pane)` stays a meaningful check.
     let frameReadStart = FrameMetrics.begin()
-    let frame = handle.read_frame_for_grid(grid)
+    let frame = handle.grid_frame(grid)
     FrameMetrics.end(.paneFrameRead, frameReadStart)
 
     paintGrid(
-      frame, into: gridRect(ofPane: paneRect), fullWidth: fullWidth(forGrid: grid), ctx: ctx)
+      frame, into: gRect, fullWidth: fullWidth(forGrid: grid), background: editorBg, ctx: ctx)
 
     ctx.restoreGState()
   }
 
-  /// Paints one window grid into the GRID rect `rect` (the pane minus its top
-  /// statusbar strip).
+  /// Paints the rows of `frame` a dirty rect reaches into the GRID rect `rect` (the pane
+  /// minus its top statusbar strip), and the cursor when its row is among them.
   ///
   /// When the grid is capped narrower than the rect (`maxGridCols`, the ~90-char
   /// default) it is CENTERED via the geometry's paint offset; a `fullWidth` pane
-  /// lifts the cap so the grid fills the rect. The whole grid rect is first filled
-  /// with the grid's default background so the side margins blend with the grid.
-  private func paintGrid(_ frame: FfiFrame, into rect: CGRect, fullWidth: Bool, ctx: CGContext) {
+  /// lifts the cap so the grid fills the rect. `draw` has already filled the rect,
+  /// margins included, with `background`, the grid's default background.
+  private func paintGrid(
+    _ frame: FfiGridFrame, into rect: CGRect, fullWidth: Bool, background: UInt32,
+    ctx: CGContext
+  ) {
     let geo = geometry(for: rect, fullWidth: fullWidth)
+    let originX = rect.minX + CGFloat(geo.paintOffsetX)
+    let originY = rect.minY + CGFloat(geo.paintOffsetY)
+    let width = CGFloat(frame.cols()) * metrics.cellWidth
+    // AppKit unions a wake's dirty rects into one, so rows between two dirty ones test true too.
+    let rows = (0..<Int(frame.rows())).filter { row in
+      needsToDraw(
+        CGRect(
+          x: originX, y: originY + CGFloat(row) * metrics.cellHeight, width: width,
+          height: metrics.cellHeight))
+    }
     ctx.saveGState()
     ctx.clip(to: rect)
-
-    // Fill the whole grid rect (including the side margins around a centered
-    // grid) with the grid's default background, so the margins are seamless.
-    ctx.setFillColor(WolfColor.cgColor(frame.default_bg(), fallback: WolfColor.fallbackBg))
-    ctx.fill(rect)
-
-    // Paint the (possibly centered) grid at its paint offset.
-    ctx.saveGState()
-    ctx.translateBy(
-      x: rect.minX + CGFloat(geo.paintOffsetX),
-      y: rect.minY + CGFloat(geo.paintOffsetY))
-    // Timed at the call site: `defer` order against ARC release of locals is unspecified in Swift,
-    // and this bucket exists to capture the `RustVec<FfiCell>` teardown at that release.
+    ctx.translateBy(x: originX, y: originY)
     let cellsStart = FrameMetrics.begin()
-    paintCells(frame, ctx: ctx)
+    let painted = paintRows(frame, rows: rows, background: background, ctx: ctx)
     FrameMetrics.end(.paneCells, cellsStart)
 
-    if frame.cursor_visible() {
-      // `begin()` must precede the whole statement: the `frame.cells()` argument is a deep clone
-      // evaluated here, which a `defer` inside `drawCursor` would silently miss.
+    // The block cursor's glyph is its row's decoded cell, so the cursor copies no grid.
+    let cursor = frame.cursor()
+    if cursor.visible, let paint = painted[Int(cursor.row)] {
       let cursorStart = FrameMetrics.begin()
-      drawCursor(ctx, frame: frame, cells: frame.cells(), cols: Int(frame.cols()))
+      drawCursor(cursor, text: paint.inkedText(at: Int(cursor.col)), ctx: ctx)
       FrameMetrics.end(.paneCursor, cursorStart)
     }
     ctx.restoreGState()
-    ctx.restoreGState()
+  }
+
+  /// Whether a loaded preview web view fully covers the grid of the pane at `paneRect`, so
+  /// `draw` skips the grid with its frame read; see `PaneOcclusion`.
+  func isGridOccluded(paneRect: CGRect, grid: UInt64, win: Int64) -> Bool {
+    let geo = geometry(for: gridRect(ofPane: paneRect), fullWidth: fullWidth(forGrid: grid))
+    return PaneOcclusion.isFullyOccluded(gridRect: geo.gridRect, by: previewOccluder(forWin: win))
+  }
+
+  /// Where `grid`, painted in the pane at `paneRect`, puts its first cell, in this view's
+  /// coordinates: the grid rect's origin plus the geometry's paint offset.
+  func gridOrigin(ofPane paneRect: CGRect, grid: UInt64) -> CGPoint {
+    let rect = gridRect(ofPane: paneRect)
+    let geo = geometry(for: rect, fullWidth: fullWidth(forGrid: grid))
+    return CGPoint(
+      x: rect.minX + CGFloat(geo.paintOffsetX), y: rect.minY + CGFloat(geo.paintOffsetY))
   }
 
   /// Paints the per-pane statusbar strip: the background, the pane's base filename
@@ -267,56 +284,64 @@ extension PaneContainerView {
     (text as NSString).draw(in: rect, withAttributes: attrs)
   }
 
-  /// Paints all cells of `frame` at grid-local coordinates (the caller has already
-  /// translated/clipped the context to the target rect). Each row fills every cell's
-  /// background before it draws any glyph, so a glyph reaching past its cell (a
-  /// symbols-face icon is about one em wide) is not overpainted by the next cell's fill.
+  /// Paints `rows` of `frame`, ascending, at grid-local coordinates over rows `draw` filled
+  /// with `background`, and returns each painted row's decoding, for the cursor's glyph.
+  /// Each row fills its cells' backgrounds before it draws any glyph, so a glyph reaching
+  /// past its cell (a symbols-face icon is about one em wide) is not overpainted.
   ///
-  /// Records two sub-buckets: `pane.vec` (the `frame.cells()` deep clone alone)
-  /// and `pane.glyphs` (the row loop, both passes). Both are nested INSIDE the
-  /// caller's `pane.cells` bucket and do not account for all of it — the
-  /// difference is the `RustVec<FfiCell>` teardown at ARC release.
-  private func paintCells(_ frame: FfiFrame, ctx: CGContext) {
-    let cols = Int(frame.cols())
-    let rows = Int(frame.rows())
-    let cellsVecStart = FrameMetrics.begin()
-    let cells = frame.cells()
-    FrameMetrics.end(.paneCellsVec, cellsVecStart)
+  /// Records two sub-buckets nested INSIDE the caller's `pane.cells`: `pane.vec`, the rows'
+  /// reads across the bridge and their decoding, and `pane.glyphs`, their fills and glyphs.
+  private func paintRows(
+    _ frame: FfiGridFrame, rows: [Int], background: UInt32, ctx: CGContext
+  ) -> [Int: GridRowPaint] {
     let cellW = metrics.cellWidth
     let cellH = metrics.cellHeight
+    // A read pass and a paint pass, so no timer goes inside a loop body.
+    let readStart = FrameMetrics.begin()
+    var painted: [Int: GridRowPaint] = [:]
+    for row in rows {
+      painted[row] = GridRowPaint(
+        Self.columns(of: frame.row(UInt16(row))), background: background,
+        unsetBackground: WolfColor.fallbackBgRgb)
+    }
+    FrameMetrics.end(.paneCellsVec, readStart)
+
     let glyphPainter = GlyphPainter(metrics: metrics)
-    var glyphs: [(text: String, x: CGFloat, fg: CGColor, style: GlyphStyle)] = []
-
-    // Not a `defer`: one registered here fires at function exit and swallows part of the teardown
-    // that `pane.cells` exists to separate out. No timer goes inside a loop body.
-    let glyphLoopStart = FrameMetrics.begin()
-    for row in 0..<rows {
+    let glyphStart = FrameMetrics.begin()
+    for row in rows {
+      guard let paint = painted[row] else { continue }
       let y = CGFloat(row) * cellH
-      glyphs.removeAll(keepingCapacity: true)
-      for col in 0..<cols {
-        let index = row * cols + col
-        guard index < cells.len() else { continue }
-        let cell = cells[index]
-        let x = CGFloat(col) * cellW
-
-        let bg = WolfColor.cgColor(cell.bg(), fallback: WolfColor.fallbackBg)
-        ctx.setFillColor(bg)
-        ctx.fill(CGRect(x: x, y: y, width: cellW, height: cellH))
-
-        let text = cell.text().toString()
-        if !text.isEmpty {
-          let fg = WolfColor.cgColor(cell.fg(), fallback: WolfColor.fallbackFg)
-          let style = GlyphStyleResolver.resolve(
-            flags: cell.flags(), fg: cell.fg(), special: cell.special())
-          glyphs.append((text, x, fg, style))
+      for fill in paint.fills {
+        ctx.setFillColor(WolfColor.cgColor(packed: fill.rgb))
+        ctx.fill(CGRect(x: CGFloat(fill.col) * cellW, y: y, width: cellW, height: cellH))
+      }
+      for glyph in paint.glyphs {
+        let x = CGFloat(glyph.col) * cellW
+        if let text = glyph.text {
+          let fg = WolfColor.cgColor(glyph.fg, fallback: WolfColor.fallbackFg)
+          glyphPainter.drawGlyph(ctx, text: text, x: x, y: y, fg: fg, style: glyph.style)
+        } else {
+          glyphPainter.drawDecorations(ctx, x: x, y: y, style: glyph.style)
         }
       }
-      for glyph in glyphs {
-        glyphPainter.drawGlyph(
-          ctx, text: glyph.text, x: glyph.x, y: y, fg: glyph.fg, style: glyph.style)
-      }
     }
-    FrameMetrics.end(.paneGlyphLoop, glyphLoopStart)
+    FrameMetrics.end(.paneGlyphLoop, glyphStart)
+    return painted
+  }
+
+  /// Row `row`'s columns, each vector copied once through `as_ptr()` inside
+  /// `withExtendedLifetime`: iterating a `RustVec` crosses the bridge once per element.
+  private static func columns(of row: FfiGridRowRef) -> GridRowPaint.Columns {
+    GridRowPaint.Columns(
+      text: Array(row.text().toString().utf8), ends: copy(row.text_ends()), fg: copy(row.fg()),
+      bg: copy(row.bg()), special: copy(row.special()), flags: copy(row.flags()))
+  }
+
+  /// `vec`'s elements, copied through its buffer before Swift may release it.
+  private static func copy<T>(_ vec: RustVec<T>) -> [T.SelfRef] {
+    withExtendedLifetime(vec) {
+      Array(UnsafeBufferPointer(start: vec.as_ptr(), count: vec.len()))
+    }
   }
 
   /// Strokes a thin separator between adjacent panes (along each pane rect's
@@ -354,7 +379,7 @@ extension PaneContainerView {
     guard alpha > 0 else { return }
 
     for (id, paneRect) in rects {
-      guard let grid = panes[id]?.boundGrid else { continue }
+      guard needsToDraw(paneRect), let grid = panes[id]?.boundGrid else { continue }
       // A preview pane hosts a WKWebView (with its own scrolling), so suppress
       // the synthetic scrollbar over it.
       if previewNamesByGrid[grid] != nil { continue }
@@ -434,40 +459,23 @@ extension PaneContainerView {
     needsDisplay = true
   }
 
-  /// Overlays the mode-aware cursor (reverse-video colors resolved in Rust) at
-  /// grid-local coordinates.
-  private func drawCursor(
-    _ ctx: CGContext, frame: FfiFrame, cells: RustVec<FfiCell>, cols: Int
-  ) {
-    let row = Int(frame.cursor_row())
-    let col = Int(frame.cursor_col())
-    let shape = CursorShape(rawValue: frame.cursor_shape()) ?? .block
+  /// Overlays the mode-aware cursor at grid-local coordinates, its colours resolved in Rust,
+  /// a block redrawing `text`, the glyph of the cell under it, in the cursor's glyph colour.
+  private func drawCursor(_ cursor: FfiGridCursor, text: String?, ctx: CGContext) {
+    let shape = CursorShape(rawValue: cursor.shape) ?? .block
+    let x = CGFloat(cursor.col) * metrics.cellWidth
+    let y = CGFloat(cursor.row) * metrics.cellHeight
     let rect = Cursor.rect(
-      shape: shape,
-      cellX: CGFloat(col) * metrics.cellWidth,
-      cellY: CGFloat(row) * metrics.cellHeight,
-      cellW: metrics.cellWidth,
-      cellH: metrics.cellHeight,
-      cellPercentage: frame.cursor_cell_percentage()
-    )
-
-    let fill = WolfColor.cgColor(frame.cursor_fill(), fallback: WolfColor.fallbackFg)
-    ctx.setFillColor(fill)
+      shape: shape, cellX: x, cellY: y, cellW: metrics.cellWidth, cellH: metrics.cellHeight,
+      cellPercentage: cursor.cell_percentage)
+    let fill = GridRowPaint.color(packed: cursor.fill)
+    ctx.setFillColor(WolfColor.cgColor(fill, fallback: WolfColor.fallbackFg))
     ctx.fill(rect)
 
-    // Redraw the glyph under a block cursor in the readable (glyph) color.
-    let index = row * cols + col
-    if shape == .block, index >= 0, index < cells.len() {
-      let text = cells[index].text().toString()
-      if !text.isEmpty {
-        let glyph = WolfColor.cgColor(frame.cursor_glyph(), fallback: WolfColor.fallbackBg)
-        GlyphPainter(metrics: metrics).drawGlyph(
-          ctx, text: text,
-          x: CGFloat(col) * metrics.cellWidth,
-          y: CGFloat(row) * metrics.cellHeight,
-          fg: glyph,
-          style: GlyphPainter.plainStyle)
-      }
-    }
+    guard shape == .block, let text else { return }
+    let glyph = WolfColor.cgColor(
+      GridRowPaint.color(packed: cursor.glyph), fallback: WolfColor.fallbackBg)
+    GlyphPainter(metrics: metrics).drawGlyph(
+      ctx, text: text, x: x, y: y, fg: glyph, style: GlyphPainter.plainStyle)
   }
 }

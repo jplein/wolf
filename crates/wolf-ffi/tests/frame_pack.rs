@@ -12,7 +12,8 @@
 //! It also drives [`FfiGridFrame::from_snapshot`] on the same hand-built snapshots: its rows
 //! agree, cell for cell, with [`FfiFrame::from_snapshot_grid`]'s cells, an unset colour packs as
 //! `0`, and a frame built by hand, which has no row versions, reads `0` for its stamp and a row's
-//! version.
+//! version. Its cursor agrees, field for field, with `from_snapshot_grid`'s on the cursor's grid,
+//! and is not visible on another grid.
 //!
 //! The `//crates/wolf-ffi:frame_pack` target is self-contained (no `common/`) and
 //! names `//crates/wolf-core:wolf_core` directly so the test can build a
@@ -1020,5 +1021,165 @@ fn grid_frame_rows_pack_unset_colours_as_zero() {
         (0, 0),
         "a frame built by hand must read 0 for its (stamp, row_version(0)), as a frame with no \
          row versions; left is what it reads"
+    );
+}
+
+/// Every way `frame`'s cursor differs from `oracle`'s, the same grid as
+/// [`FfiFrame::from_snapshot_grid`] packs it; empty when they agree.
+fn cursor_mismatches(frame: &FfiGridFrame, oracle: &FfiFrame) -> Vec<String> {
+    let cursor = frame.cursor();
+    let fields = [
+        (
+            "visible",
+            u32::from(cursor.visible),
+            u32::from(oracle.cursor_visible()),
+        ),
+        ("row", u32::from(cursor.row), u32::from(oracle.cursor_row())),
+        ("col", u32::from(cursor.col), u32::from(oracle.cursor_col())),
+        (
+            "shape",
+            u32::from(cursor.shape),
+            u32::from(oracle.cursor_shape()),
+        ),
+        (
+            "cell_percentage",
+            cursor.cell_percentage,
+            oracle.cursor_cell_percentage(),
+        ),
+    ];
+    let mut out: Vec<String> = fields
+        .iter()
+        .filter(|(_, got, want)| got != want)
+        .map(|(name, got, want)| {
+            format!("{name}: {got} from the handle, {want} from from_snapshot_grid")
+        })
+        .collect();
+    let colours = [
+        ("fill", cursor.fill, oracle.cursor_fill()),
+        ("glyph", cursor.glyph, oracle.cursor_glyph()),
+    ];
+    for (name, packed, want) in colours {
+        if unpack(packed) != (true, want.rgb) {
+            out.push(format!(
+                "{name}: (set, rgb) {:?} from the handle (packed {packed:#010x}), (true, \
+                 {:#08x}) from from_snapshot_grid",
+                unpack(packed),
+                want.rgb
+            ));
+        }
+    }
+    out
+}
+
+/// A grid whose cell at `(row, col)` is `text` in highlight `hl_id`.
+fn grid_with_cell(row: usize, col: usize, text: &str, hl_id: u64) -> Grid {
+    let mut grid = Grid::new(COLS, ROWS);
+    grid.set_cell(
+        row,
+        col,
+        Cell {
+            text: text.to_string(),
+            hl_id,
+        },
+    );
+    grid
+}
+
+#[test]
+fn grid_frame_cursor_agrees_with_from_snapshot_grid() {
+    const CELL_FG: u32 = 0x00AA_AAAA;
+    const CELL_BG: u32 = 0x00BB_BBBB;
+    const ATTR_FG: u32 = 0x0001_0203;
+    const ATTR_BG: u32 = 0x000A_0B0C;
+    const THEME_FG: u32 = 0x0011_2233;
+    const THEME_BG: u32 = 0x0044_5566;
+    const PCT: u32 = 25;
+    const CELL_HL: u64 = 1;
+    const CURSOR_HL: u64 = 5;
+    // Row and column differ, so a row read from the column is told apart.
+    const ROW: usize = 1;
+    const COL: usize = 2;
+
+    let mut highlights = HighlightTable::new();
+    for (hl, fg, bg) in [(CELL_HL, CELL_FG, CELL_BG), (CURSOR_HL, ATTR_FG, ATTR_BG)] {
+        highlights.define(
+            hl,
+            HlAttr {
+                fg: Some(Rgb::from_packed(fg)),
+                bg: Some(Rgb::from_packed(bg)),
+                ..HlAttr::default()
+            },
+        );
+    }
+    let build = |modes: Vec<ModeInfo>| {
+        snapshot(
+            GRID_ID,
+            grid_with_cell(ROW, COL, "c", CELL_HL),
+            highlights.clone(),
+            cursor_on(GRID_ID, ROW, COL),
+            modes,
+        )
+    };
+
+    // (a) A block over a styled cell, in its reverse video.
+    let reverse = build(Vec::new());
+    // (b) A vertical bar at 25 % in a mode cursor attribute distinct from the cell.
+    let mode = build(vec![ModeInfo {
+        name: "i".to_string(),
+        shape: CursorShape::Vertical,
+        cell_percentage: Some(PCT),
+        attr_id: Some(CURSOR_HL),
+    }]);
+    // (c) A WolfCursor theme with both channels set.
+    let mut theme = build(Vec::new());
+    theme.theme.cursor = ThemeGroup {
+        fg: Some(Rgb::from_packed(THEME_FG)),
+        bg: Some(Rgb::from_packed(THEME_BG)),
+    };
+
+    for (name, snap) in [
+        ("reverse video", &reverse),
+        ("mode attr", &mode),
+        ("theme", &theme),
+    ] {
+        let oracle = FfiFrame::from_snapshot_grid(snap, GRID_ID);
+        assert!(
+            oracle.cursor_visible() && oracle.cursor_fill().rgb != oracle.cursor_glyph().rgb,
+            "premise ({name}): from_snapshot_grid must show the cursor on its grid with a fill \
+             and a glyph that differ, or a swap of the two goes unseen; visible {}, fill \
+             {:#08x}, glyph {:#08x}",
+            oracle.cursor_visible(),
+            oracle.cursor_fill().rgb,
+            oracle.cursor_glyph().rgb
+        );
+        let mismatches = cursor_mismatches(&FfiGridFrame::from_snapshot(snap, GRID_ID), &oracle);
+        assert!(
+            mismatches.is_empty(),
+            "({name}) FfiGridFrame::cursor must agree with from_snapshot_grid's cursor field for \
+             field; mismatches: {mismatches:#?}"
+        );
+    }
+}
+
+#[test]
+fn grid_frame_cursor_is_not_visible_off_its_grid() {
+    let other = GRID_ID + 1;
+    let mut snap = snapshot(
+        GRID_ID,
+        Grid::new(COLS, ROWS),
+        HighlightTable::new(),
+        cursor_on(other, 1, 2),
+        Vec::new(),
+    );
+    *snap.grid_mut(other) = Grid::new(COLS, ROWS);
+
+    let visible =
+        [GRID_ID, other].map(|grid| FfiGridFrame::from_snapshot(&snap, grid).cursor().visible);
+    assert_eq!(
+        visible,
+        [false, true],
+        "with the cursor on grid {other}, only that grid's frame may show it: (grid {GRID_ID}, \
+         grid {other}) read {visible:?}. Grid {GRID_ID} visible paints a second cursor in \
+         another pane, and grid {other} hidden paints none"
     );
 }

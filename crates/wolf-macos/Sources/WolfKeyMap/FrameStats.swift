@@ -21,32 +21,24 @@ import Foundation
 ///
 /// * `{pane.read, pane.cells, pane.cursor, pane.status}` are MUTUALLY DISJOINT.
 ///   Their sum is bounded above by `draw.pane + draw.prev`, with a small
-///   residual for the background fill, clip/save/restore and geometry work.
-/// * `{pane.vec, pane.glyphs}` partition the INTERIOR of `pane.cells`, WITH A
-///   REMAINDER. That remainder is the `RustVec<FfiCell>` teardown — the ARC
-///   release of `cols*rows` `FfiCell`s after the glyph loop — and is only
-///   obtainable as the derived difference
-///   `T(pane.cells) - T(pane.vec) - T(pane.glyphs)`.
+///   residual for clip/save/restore and geometry work.
+/// * `{pane.vec, pane.glyphs}` partition the INTERIOR of `pane.cells`, with a
+///   small remainder: the dictionary of decoded rows and its release.
 /// * **The six do NOT sum to `draw.pane`. Summing all six DOUBLE-COUNTS**, because
 ///   `pane.vec` and `pane.glyphs` are both nested inside `pane.cells`.
 ///
-/// ASYMMETRY WORTH REMEMBERING: `pane.status` is recorded for OCCLUDED panes
-/// too (the statusbar sits outside the grid rect and always paints), whereas
-/// `pane.read` is not — its timer sits below the `paintsGrid` guard, so an
-/// occluded pane records no `pane.read` sample. So
-/// `count(pane.status) == count(draw.pane) + count(draw.prev)` while
-/// `count(pane.read) == count(draw.pane)`.
+/// Counts differ by design: `pane.status` is recorded when the statusbar strip
+/// needs drawing, occluded pane or not, and `pane.read` only for a grid that is
+/// neither covered by a preview nor clean, so neither count equals `draw.pane`'s.
 ///
-/// Also: `pane.glyphs` is NOT "CoreText time". It is a composite of ALL per-cell
-/// Swift-side work — the `CGColor` alloc, the fill, the per-cell Rust+Swift
-/// `String` bridge, style resolution AND the `CTLine` draw. Read it as
-/// "per-cell Swift-side work".
+/// Also: `pane.glyphs` is NOT "CoreText time". It is the painted rows' background
+/// fills and glyph draws, the `CGColor` allocations and the `CTLine` draws together.
 public enum FrameStatsBucket: Int, CaseIterable {
   /// `WolfWindowController.onRenderWake()` — the whole per-wake controller pass.
   case controllerWake = 0
   /// `PaneContainerView.onRenderWake()` — the container-only portion of a wake.
   case containerWake = 1
-  /// `PaneContainerView.draw(_:)` — a full repaint.
+  /// `PaneContainerView.draw(_:)` — one display pass, over what its dirty rects cover.
   case draw = 2
   /// `PaneContainerView.reloadDirtyPreviews()` — the whole preview refresh pass.
   case previewReload = 3
@@ -59,25 +51,22 @@ public enum FrameStatsBucket: Int, CaseIterable {
   /// One `PaneContainerView.paintPane` call for a PREVIEW pane, i.e. one whose
   /// grid is a Markdown-preview scratch buffer sitting under a `WKWebView`.
   case drawPanePreview = 7
-  /// `handle.read_frame_for_grid(grid)` — the snapshot read lock, the per-cell
-  /// Rust `String` clone in `FfiFrame::from_snapshot_grid`, and the `FfiFrame`
-  /// construction. Recorded only when the pane actually paints its grid.
+  /// `handle.grid_frame(grid)` — the snapshot read lock and two shared clones, of
+  /// the grid's frame and the highlight table. Recorded only when the pane paints a
+  /// grid that needs drawing.
   case paneFrameRead = 8
-  /// The WHOLE `paintCells(_:ctx:)` call, measured at its CALL SITE. Parent of
-  /// `paneCellsVec` and `paneGlyphLoop`, and the only bucket that contains the
-  /// `RustVec<FfiCell>` teardown.
+  /// The WHOLE `paintRows(_:rows:background:ctx:)` call, measured at its CALL SITE.
+  /// Parent of `paneCellsVec` and `paneGlyphLoop`.
   case paneCells = 9
-  /// Just `let cells = frame.cells()` — a second full deep clone of the cell
-  /// vector, in isolation.
+  /// The painted rows' `row(_:)` reads, their copies across the bridge and their
+  /// `GridRowPaint` decoding.
   case paneCellsVec = 10
-  /// Just the cell painting inside `paintCells`: per cell,
-  /// the bg `CGColor` + fill, the text bridge, style resolution and `drawGlyph`.
+  /// The painted rows' background fills and glyph draws inside `paintRows`.
   case paneGlyphLoop = 11
-  /// The `drawCursor(...)` call expression in `paintGrid`, INCLUDING evaluation
-  /// of its `frame.cells()` argument (a third full deep clone).
+  /// The `drawCursor(...)` call in `paintGrid`.
   case paneCursor = 12
-  /// The `paintStatusbar(...)` call in `paintPane`. Recorded for occluded panes
-  /// too, since the statusbar paints regardless.
+  /// The `paintStatusbar(...)` call in `paintPane`, when the strip needs drawing.
+  /// Recorded for occluded panes too, since a preview never covers the strip.
   case paneStatusbar = 13
 
   /// The short, fixed-width-table-friendly name used only at report time.
@@ -199,7 +188,7 @@ public struct FrameStats {
     public let buckets: [BucketSummary]
     /// Keys actually delivered to Neovim during the interval.
     public let keystrokes: Int
-    /// Core wakes observed during the interval.
+    /// Render-wake passes observed during the interval; a pass coalesces a burst of core wakes.
     public let wakes: Int
     /// `wakes / keystrokes`, or `nil` when no keystrokes were recorded.
     ///
@@ -229,7 +218,7 @@ public struct FrameStats {
   private var accumulators: [Accumulator]
   /// Keys delivered to Neovim since the last `reset()`.
   private var keystrokes: Int = 0
-  /// Core wakes observed since the last `reset()`.
+  /// Render-wake passes observed since the last `reset()`; a pass coalesces a burst of core wakes.
   private var wakes: Int = 0
 
   /// Creates an empty accumulator, reserving each bucket's ring up front so the
@@ -256,7 +245,7 @@ public struct FrameStats {
     keystrokes += 1
   }
 
-  /// Counts one core wake. Main thread only.
+  /// Counts one render-wake pass, which coalesces a burst of core wakes. Main thread only.
   public mutating func recordWake() {
     wakes += 1
   }

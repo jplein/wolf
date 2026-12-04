@@ -75,8 +75,8 @@ public enum GlyphStyleResolver {
   private static let undercurl: UInt8 = 1 << 3
   private static let strikethrough: UInt8 = 1 << 4
 
-  /// Maps a cell's `flags` (from `FfiCell.flags()`) plus its `fg` / `special`
-  /// colors into a paint-ready `GlyphStyle`:
+  /// Maps a cell's `flags` (a `mod flag` bitset, as `FfiGridRow.flags()` carries one per
+  /// cell) plus its `fg` / `special` colors into a paint-ready `GlyphStyle`:
   ///   - face = boldItalic if BOTH bold+italic bits, else bold, else italic,
   ///     else regular.
   ///   - underline = `.wave` if the undercurl bit is set, else `.straight` if

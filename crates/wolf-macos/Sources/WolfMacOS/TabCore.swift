@@ -143,7 +143,8 @@ final class TabCore {
     handle.set_ui_focus(gained)
   }
 
-  /// Handles a render wake for this tab.
+  /// Handles one render-wake pass for this tab, which `WakeBridge` runs once per burst of
+  /// this core's wakes.
   ///
   /// Reads the captive nvim's LIVENESS and acts on `LivenessSeam`'s decision: it
   /// shows the overlay on this tab, renders only for an `Alive` core, schedules at

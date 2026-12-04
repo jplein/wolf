@@ -13,6 +13,8 @@ typedef struct __swift_bridge__$FfiGridSize { uint16_t cols; uint16_t rows; } __
 typedef struct __swift_bridge__$Option$FfiGridSize { bool is_some; __swift_bridge__$FfiGridSize val; } __swift_bridge__$Option$FfiGridSize;
 typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline; uint64_t curline; uint64_t linecount; } __swift_bridge__$FfiViewport;
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
+typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
+typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
 typedef struct WolfCoreHandle WolfCoreHandle;
 void __swift_bridge__$WolfCoreHandle$_free(void* self);
 
@@ -789,6 +791,7 @@ uint16_t __swift_bridge__$FfiGridFrame$cols(void* self);
 uint16_t __swift_bridge__$FfiGridFrame$rows(void* self);
 uint64_t __swift_bridge__$FfiGridFrame$row_version(void* self, uint16_t row);
 void* __swift_bridge__$FfiGridFrame$row(void* self, uint16_t row);
+struct __swift_bridge__$FfiGridCursor __swift_bridge__$FfiGridFrame$cursor(void* self);
 void* __swift_bridge__$FfiGridRow$text(void* self);
 void* __swift_bridge__$FfiGridRow$text_ends(void* self);
 void* __swift_bridge__$FfiGridRow$fg(void* self);

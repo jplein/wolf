@@ -79,7 +79,10 @@ struct GlyphPainter {
   ///   - When the trough would fall below the cell's bottom edge (as at a
   ///     100 % `line_height`), the centre line is lifted to keep it inside: the
   ///     row below paints its background after this row and would overpaint it.
-  private func drawDecorations(
+  ///
+  /// A cell inking no glyph, such as an underlined space, strokes its decorations
+  /// through this alone.
+  func drawDecorations(
     _ ctx: CGContext, x: CGFloat, y: CGFloat, style: GlyphStyle
   ) {
     guard style.underline != nil || style.strikethrough else { return }

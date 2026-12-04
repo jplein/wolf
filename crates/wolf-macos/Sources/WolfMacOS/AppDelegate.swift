@@ -936,7 +936,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// Schedules a throttled whole-tree state snapshot (`snapshotCoalescer`): a burst
   /// of triggers collapses into a single tree walk + commit, and the store skips a
-  /// tree identical to the last. Every Alive core wake routes here, as do geometry,
+  /// tree identical to the last. Every Alive render-wake pass routes here, as do geometry,
   /// sidebar, cwd, tab open/close and tear-off/merge changes.
   func scheduleStateSnapshot() {
     snapshotCoalescer.request()

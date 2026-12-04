@@ -353,6 +353,55 @@ extension __swift_bridge__$Option$FfiViewport {
         }
     }
 }
+public struct FfiGridCursor {
+    public var visible: Bool
+    public var row: UInt16
+    public var col: UInt16
+    public var shape: UInt8
+    public var cell_percentage: UInt32
+    public var fill: UInt32
+    public var glyph: UInt32
+
+    public init(visible: Bool,row: UInt16,col: UInt16,shape: UInt8,cell_percentage: UInt32,fill: UInt32,glyph: UInt32) {
+        self.visible = visible
+        self.row = row
+        self.col = col
+        self.shape = shape
+        self.cell_percentage = cell_percentage
+        self.fill = fill
+        self.glyph = glyph
+    }
+
+    @inline(__always)
+    func intoFfiRepr() -> __swift_bridge__$FfiGridCursor {
+        { let val = self; return __swift_bridge__$FfiGridCursor(visible: val.visible, row: val.row, col: val.col, shape: val.shape, cell_percentage: val.cell_percentage, fill: val.fill, glyph: val.glyph); }()
+    }
+}
+extension __swift_bridge__$FfiGridCursor {
+    @inline(__always)
+    func intoSwiftRepr() -> FfiGridCursor {
+        { let val = self; return FfiGridCursor(visible: val.visible, row: val.row, col: val.col, shape: val.shape, cell_percentage: val.cell_percentage, fill: val.fill, glyph: val.glyph); }()
+    }
+}
+extension __swift_bridge__$Option$FfiGridCursor {
+    @inline(__always)
+    func intoSwiftRepr() -> Optional<FfiGridCursor> {
+        if self.is_some {
+            return self.val.intoSwiftRepr()
+        } else {
+            return nil
+        }
+    }
+
+    @inline(__always)
+    static func fromSwiftRepr(_ val: Optional<FfiGridCursor>) -> __swift_bridge__$Option$FfiGridCursor {
+        if let v = val {
+            return __swift_bridge__$Option$FfiGridCursor(is_some: true, val: v.intoFfiRepr())
+        } else {
+            return __swift_bridge__$Option$FfiGridCursor(is_some: false, val: __swift_bridge__$FfiGridCursor())
+        }
+    }
+}
 
 public class WolfCoreHandle: WolfCoreHandleRefMut {
     var isOwned: Bool = true
@@ -3122,6 +3171,10 @@ extension FfiGridFrameRef {
 
     public func row(_ row: UInt16) -> FfiGridRow {
         FfiGridRow(ptr: __swift_bridge__$FfiGridFrame$row(ptr, row))
+    }
+
+    public func cursor() -> FfiGridCursor {
+        __swift_bridge__$FfiGridFrame$cursor(ptr).intoSwiftRepr()
     }
 }
 extension FfiGridFrame: Vectorizable {

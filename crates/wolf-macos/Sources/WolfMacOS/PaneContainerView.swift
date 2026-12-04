@@ -417,6 +417,11 @@ final class PaneContainerView: NSView {
   var scrollerStyle: NSScroller.Style = NSScroller.preferredScrollerStyle
   /// When the most recent scroll happened, driving the `.overlay` fade.
   var lastScrollTime: Date = .distantPast
+  /// What each shown pane's paint read, and the view's key, as the last render wake sampled
+  /// them; `nil` before the first. `invalidateDamage()` compares the next sample with it.
+  var paintedView: GridDamage.View<ViewPaintKey, PanePaintKey>?
+  /// Where the cursor painted, as the last render wake sampled it.
+  var paintedCursor: CursorPaintMark?
   /// The repeating repaint timer that animates the `.overlay` fade; nil when idle.
   var scrollbarFadeTimer: Timer?
 
@@ -797,12 +802,17 @@ final class PaneContainerView: NSView {
 
   /// Orchestrates a render wake (port of `PaneInner::on_render_wake`): ensure a
   /// first pane exists, apply layout intents, collapse closed panes, resolve
-  /// pending grids, refresh the active pane, sync grid sizes, then redraw.
+  /// pending grids, refresh the active pane, sync grid sizes, then invalidate what changed
+  /// (`invalidateDamage()`).
   func onRenderWake() {
     let frameStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.containerWake, frameStart) }
-    // Every path below ends here, the early returns included, so terminal views follow the wake.
-    defer { syncTerminalViews() }
+    // Every path below ends here, the early returns included, so terminal views follow the wake
+    // and the damage is sampled after them.
+    defer {
+      syncTerminalViews()
+      invalidateDamage()
+    }
 
     // One-shot launch restore: once the first pane is bound, realize the saved split tree in nvim
     // and rebind the panes.
@@ -830,7 +840,6 @@ final class PaneContainerView: NSView {
     applyTitlebarTheme()
     syncPreviewWebViews()
     refreshOverlays()
-    needsDisplay = true
   }
 
   /// Refreshes the three bottom overlays from the live snapshot and lays them
@@ -912,7 +921,7 @@ final class PaneContainerView: NSView {
   /// else `Normal`'s, read through `default_bg()` as the grid fill and the statusbar
   /// strips read it, so a live `:colorscheme` or `:set background` reaches the titlebar.
   /// The cursor needs no equivalent here: its themed colors arrive pre-resolved
-  /// via `cursor_fill()`/`cursor_glyph()`.
+  /// as `FfiGridCursor`'s `fill` and `glyph`.
   private func applyTitlebarTheme() {
     guard let win = window as? MainWindow else { return }
     let current = TitlebarBackground(
