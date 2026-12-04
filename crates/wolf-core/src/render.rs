@@ -16,7 +16,7 @@
 //! need and drop it before painting.
 
 use std::collections::HashMap;
-use std::ops::{Deref, Range};
+use std::ops::{Deref, DerefMut, Range};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -748,6 +748,12 @@ impl Toast {
     pub fn is_prompt(&self) -> bool {
         self.messages.last().is_some_and(|m| m.kind == "confirm")
     }
+
+    /// Whether a dismissing input would remove anything: the toast shows or holds a message,
+    /// and it is not a prompt.
+    pub(crate) fn is_dismissable(&self) -> bool {
+        !self.is_prompt() && (self.visible || !self.messages.is_empty())
+    }
 }
 
 /// A confirm() prompt's toast messages stashed across the one-flush window
@@ -1087,9 +1093,9 @@ impl Snapshot {
     /// drops any stashed confirm ([`Snapshot::pending_confirm`]) — a
     /// dismiss/clear supersedes a confirm that was mid-resolve.
     ///
-    /// Called from the input pump on the next dismissing input (Key/Mouse/Scroll),
-    /// gated by `!toast.is_prompt()`, and from `msg_clear`. This is NOT a
-    /// redraw frame, so callers do not bump `seq`.
+    /// Called, through [`SharedSnapshot::clear_dismissable_toast`], on a dismissing input
+    /// (Key/Mouse/Scroll) while a toast that is not a prompt shows, and from `msg_clear`. This
+    /// is NOT a redraw frame, so callers do not bump `seq`.
     pub fn clear_toast(&mut self) {
         self.toast.messages.clear();
         self.toast.visible = false;
@@ -1110,7 +1116,7 @@ impl Snapshot {
     /// drawer toggle and focus, none of which can answer a `confirm()`, so an invalid answer's
     /// re-prompt must still find its stash. It does not bump `seq`.
     pub(crate) fn dismiss_toast(&mut self) -> bool {
-        if self.toast.is_prompt() || (!self.toast.visible && self.toast.messages.is_empty()) {
+        if !self.toast.is_dismissable() {
             return false;
         }
         self.toast.messages.clear();
@@ -1399,6 +1405,10 @@ mod tests {
 /// leaves the reset to the next writer.
 const RESET_LOCK_WAIT: Duration = Duration::from_millis(50);
 
+/// How long [`SharedSnapshot::write_async`] sleeps after finding the lock held before it tries
+/// again. tokio's timer counts whole milliseconds, so a shorter interval would sleep as long.
+const WRITE_RETRY_INTERVAL: Duration = Duration::from_millis(1);
+
 /// No toast dismissal is waiting for the redraw fold.
 const NO_TOAST_DISMISSAL: u8 = 0;
 /// A [`Snapshot::dismiss_toast`] is waiting for the redraw fold.
@@ -1427,6 +1437,38 @@ pub struct SharedSnapshot {
     /// The strongest toast dismissal made in the published snapshot since the redraw fold last
     /// applied one to its working copy, by [`apply_toast_dismissal`](Self::apply_toast_dismissal).
     toast_dismissal: Arc<AtomicU8>,
+    /// Whether the published toast holds anything a dismissal would remove, as the last
+    /// [`SnapshotWriteGuard`] to drop left it. Input reads it without the lock.
+    dismissable_toast: Arc<AtomicBool>,
+}
+
+/// A write guard over a [`SharedSnapshot`]. Dropping it records, under the lock, whether the
+/// toast it leaves holds anything a dismissal would remove.
+#[must_use = "if unused the write lock is released at once"]
+pub struct SnapshotWriteGuard<'a> {
+    guard: RwLockWriteGuard<'a, Snapshot>,
+    dismissable_toast: &'a AtomicBool,
+}
+
+impl Deref for SnapshotWriteGuard<'_> {
+    type Target = Snapshot;
+
+    fn deref(&self) -> &Snapshot {
+        &self.guard
+    }
+}
+
+impl DerefMut for SnapshotWriteGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Snapshot {
+        &mut self.guard
+    }
+}
+
+impl Drop for SnapshotWriteGuard<'_> {
+    fn drop(&mut self) {
+        self.dismissable_toast
+            .store(self.guard.toast.is_dismissable(), Ordering::SeqCst);
+    }
 }
 
 impl SharedSnapshot {
@@ -1440,6 +1482,7 @@ impl SharedSnapshot {
             reset_pending: Arc::new(AtomicBool::new(false)),
             fold_reset: Arc::new(AtomicBool::new(false)),
             toast_dismissal: Arc::new(AtomicU8::new(NO_TOAST_DISMISSAL)),
+            dismissable_toast: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1458,7 +1501,8 @@ impl SharedSnapshot {
     /// working copy is reset at its next batch, by [`catch_up`](Self::catch_up).
     pub(crate) fn reset_for_respawn(&self) {
         self.fold_reset.store(true, Ordering::SeqCst);
-        if let Some(mut guard) = self.inner.try_write_for(RESET_LOCK_WAIT) {
+        if let Some(guard) = self.inner.try_write_for(RESET_LOCK_WAIT) {
+            let mut guard = self.guard(guard);
             self.reset_pending.store(false, Ordering::SeqCst);
             reset_snapshot(&mut guard, self.cols, self.rows);
         } else {
@@ -1477,19 +1521,27 @@ impl SharedSnapshot {
     /// fold, so the next flush cannot bring the toast back.
     ///
     /// The input pump calls it before dismissing input applies, so a `msg_show` that input
-    /// produces repopulates the toast.
+    /// produces repopulates the toast. While the published toast holds nothing a dismissal
+    /// would remove, it returns at once, taking no lock and recording nothing, so such input
+    /// never waits on a reader.
     pub(crate) async fn clear_dismissable_toast(&self) {
-        let mut snap = self.write_async().await;
-        snap.clear_dismissable_toast();
-        // Recorded under the guard: a publish between the clear and this line would show the
-        // stale toast again.
-        self.toast_dismissal
-            .fetch_max(TOAST_CLEARED, Ordering::SeqCst);
+        if self.dismissable_toast_showing() {
+            let mut snap = self.write_async().await;
+            snap.clear_dismissable_toast();
+            // Recorded under the guard: a publish between the clear and this line would show the
+            // stale toast again.
+            self.toast_dismissal
+                .fetch_max(TOAST_CLEARED, Ordering::SeqCst);
+        }
     }
 
     /// Dismisses the published toast as [`Snapshot::dismiss_toast`] does, returning whether it
-    /// hid anything, and records the dismissal for the redraw fold.
+    /// hid anything, and records the dismissal for the redraw fold. While the published toast
+    /// holds nothing to dismiss, it returns `false` at once, taking no lock.
     pub(crate) async fn dismiss_toast(&self) -> bool {
+        if !self.dismissable_toast_showing() {
+            return false;
+        }
         let mut snap = self.write_async().await;
         self.toast_dismissal
             .fetch_max(TOAST_HIDDEN, Ordering::SeqCst);
@@ -1522,6 +1574,20 @@ impl SharedSnapshot {
         }
     }
 
+    /// Whether the published toast holds anything a dismissal would remove, read without the
+    /// lock.
+    pub(crate) fn dismissable_toast_showing(&self) -> bool {
+        self.dismissable_toast.load(Ordering::SeqCst)
+    }
+
+    /// Wraps a write guard over [`inner`](Self::inner) so its drop records the toast it leaves.
+    fn guard<'a>(&'a self, guard: RwLockWriteGuard<'a, Snapshot>) -> SnapshotWriteGuard<'a> {
+        SnapshotWriteGuard {
+            guard,
+            dismissable_toast: &self.dismissable_toast,
+        }
+    }
+
     /// Acquires the read lock. A painter may clone the [`GridFrame`]s it needs and drop the
     /// guard before painting.
     pub fn read(&self) -> RwLockReadGuard<'_, Snapshot> {
@@ -1536,28 +1602,32 @@ impl SharedSnapshot {
 
     /// Acquires the write lock. Per the locking invariant, callers must NOT hold
     /// this across an `.await`.
-    pub fn write(&self) -> RwLockWriteGuard<'_, Snapshot> {
-        let mut guard = self.inner.write();
+    pub fn write(&self) -> SnapshotWriteGuard<'_> {
+        let mut guard = self.guard(self.inner.write());
         self.apply_pending_reset(&mut guard);
         guard
     }
 
-    /// Acquires the write lock from async code WITHOUT blocking the tokio worker
-    /// thread while a reader is held.
+    /// Acquires the write lock from async code without blocking the tokio worker while a reader
+    /// holds it.
     ///
-    /// A naive `self.inner.write()` is a *synchronous* blocking call: if a
-    /// front-end is holding a read guard (e.g. painting, or across a shutdown),
-    /// it would pin the worker thread until the reader drops, which can starve the
-    /// runtime. Instead we retry `try_write`, yielding to the scheduler between
-    /// attempts, so the worker stays free to make other progress. Once acquired,
-    /// the returned guard must still NOT be held across an `.await`.
-    pub async fn write_async(&self) -> RwLockWriteGuard<'_, Snapshot> {
+    /// A front-end holds a read guard across a paint, and may across a shutdown. While the lock
+    /// is held, the task sleeps [`WRITE_RETRY_INTERVAL`] on the runtime's timer and tries again,
+    /// so its worker runs other tasks meanwhile. It never gives up, since a publish, a
+    /// notification's field or a dismissal it dropped would have no later chance to land.
+    ///
+    /// It never parks as a waiting writer: parking_lot then turns away every new reader until the
+    /// writer gets in, so a second read on the thread that holds the guard would wait on a writer
+    /// that waits on it, and the input pump's reads would wait out a paint. Once acquired, the
+    /// guard must still not be held across an `.await`.
+    pub async fn write_async(&self) -> SnapshotWriteGuard<'_> {
         loop {
-            if let Some(mut guard) = self.inner.try_write() {
+            if let Some(guard) = self.inner.try_write() {
+                let mut guard = self.guard(guard);
                 self.apply_pending_reset(&mut guard);
                 return guard;
             }
-            tokio::task::yield_now().await;
+            tokio::time::sleep(WRITE_RETRY_INTERVAL).await;
         }
     }
 

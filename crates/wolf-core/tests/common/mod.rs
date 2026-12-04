@@ -45,8 +45,8 @@ pub use wolf_test_support::{
 ///
 /// `observe` reads into owned values, so no snapshot read guard outlives it: read the snapshot
 /// inside the closure (`|| f(&core.read_snapshot())`). A guard held across a blocking core call
-/// such as `list_buffers()`, or across the drain and sleep, stalls the redraw handler's
-/// `try_write` and parks the input pump on its write lock.
+/// such as `list_buffers()`, or across the drain and sleep, stalls the redraw handler's publish
+/// and, while a toast shows, the input pump's dismissal and every input and turn behind it.
 ///
 /// It drains `waiter` between tries, so a test that asserts a wake afterward with
 /// [`FlushWaiter::wait_for_wake`] cannot use it; `nvim_liveness.rs` keeps a non-draining loop.

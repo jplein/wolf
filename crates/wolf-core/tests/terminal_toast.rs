@@ -1,8 +1,10 @@
 //! Integration tests of the message toast against terminal panes in `wolf-core`: a non-prompt
 //! toast is dismissed by input sent to a terminal session (a key, text, a paste, a mouse press
 //! or a scroll), by the drawer toggle, and by moving focus into a terminal pane, while a
-//! `confirm()` prompt survives all of them. A real, hermetic Neovim shows the toast and real
-//! `/bin/sh` sessions run in ptys beside it.
+//! `confirm()` prompt survives all of them. With no toast showing, a move into a terminal pane
+//! and a query queued behind it pass a snapshot read guard the test holds, as a front-end holds
+//! one across a paint. A real, hermetic Neovim shows the toast and real `/bin/sh` sessions run
+//! in ptys beside it.
 //!
 //! "Dismissed" means `Snapshot.toast` is hidden and holds no message, polled to
 //! [`common::FLUSH_TIMEOUT`] and still so after a settle, so a toast hidden and then shown again
@@ -25,6 +27,9 @@
 //!   such case ends with is released past it and aborts the dialog.
 //! - `/bin/sh` on a tty is interactive and echoes what it is typed, so a case looks for the
 //!   output of an expression (`$((2+3))`) the typed text does not contain.
+//! - Focusing a terminal pane's window leaves Neovim not waiting on the user, so a query queued
+//!   behind the move answers once nothing holds the move back: the guard case's query after
+//!   the guard drops measures it.
 
 mod common;
 
@@ -405,6 +410,72 @@ fn focusing_a_terminal_pane_dismisses_a_toast_and_focusing_an_editor_pane_does_n
         &waiter,
         "focus_win moved focus into the terminal pane. A timeout means a FocusWin into a \
          terminal pane never dismisses the toast",
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// With no toast showing, a `FocusWin` into a terminal pane, and a query queued behind it,
+/// pass a snapshot read guard the test holds.
+///
+/// The query under the guard is bounded by the core's RPC budget and reads `0` past it, so a
+/// `0` there means the move, and the query's turn behind it, waited on the guard.
+#[test]
+fn a_move_into_a_terminal_pane_passes_a_held_read_guard_while_no_toast_shows() {
+    let (core, waiter) = start_core();
+    let editor_win = active_window(&core, &waiter);
+    let id = open_shell(&core, &waiter);
+    let term_win = terminal_windows(&core)
+        .into_iter()
+        .find(|(_, session)| *session == id)
+        .map(|(win, _)| win)
+        .expect(
+            "premise: the session's window must be in the published snapshot's win_buffers \
+             before the guard is taken; open_terminal returns once it is",
+        );
+    assert_ne!(
+        term_win, editor_win,
+        "premise: the split must give the session a window of its own, not the editor's"
+    );
+    core.focus_win(editor_win);
+    poll_until(
+        &waiter,
+        "premise: the editor window to be active before the move into the terminal pane",
+        || core.read_snapshot().active_win,
+        |active| *active == Some(editor_win),
+    );
+    settle_for(&waiter, QUIET_SETTLE);
+    let before = ToastSeen::read(&core);
+    assert!(
+        before.dismissed(),
+        "premise: no toast may show before the move, or this case tests a move against a \
+         showing toast; it reads {before:?}"
+    );
+
+    let guard = core.read_snapshot();
+    core.focus_win(term_win);
+    let under_guard = core.current_tabpage();
+    drop(guard);
+    let after = core.current_tabpage();
+
+    assert_ne!(
+        after, 0,
+        "premise: a query queued after the move, with no guard held, must answer with a \
+         tabpage handle, but it read 0: Neovim waits on the user or no longer answers, so the \
+         0 or handle read under the guard says nothing about the guard"
+    );
+    assert_ne!(
+        under_guard, 0,
+        "a query queued behind a move into a terminal pane under a held read guard read 0, \
+         while the same query with no guard read {after}: the move, or the query's turn behind \
+         it, waited on the guard"
+    );
+    poll_until(
+        &waiter,
+        "positive control: the terminal window to become active once the guard dropped; a \
+         timeout means the move was never applied",
+        || core.read_snapshot().active_win,
+        |active| *active == Some(term_win),
     );
 
     core.shutdown().expect("shutdown should be Ok");

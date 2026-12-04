@@ -2243,8 +2243,9 @@ mod tests {
         (rt, shared, fold)
     }
 
-    /// A clear recorded after a batch's catch-up and before its publish follows the batch's
-    /// events, so it spares the `confirm` prompt they bring, as a clear after the batch does.
+    /// A clear recorded after a batch's catch-up and before its publish, while a toast shows,
+    /// follows the batch's events, so it spares the `confirm` prompt they bring, as a clear after
+    /// the batch does.
     #[test]
     fn a_clear_during_a_batch_spares_a_confirm_prompt_the_batch_brings() {
         let (rt, shared, mut fold) = fold_fixture();
@@ -2254,6 +2255,14 @@ mod tests {
             msg_show_params("confirm", "W12: changed", false, false, 0),
         );
         cmdline_show(&mut fold.working, &cmdline_show_params(CONFIRM_OPTIONS));
+        msg_show(
+            &mut shared.write(),
+            msg_show_params("echo", "shown", false, false, 0),
+        );
+        assert!(
+            shared.dismissable_toast_showing(),
+            "premise: a dismissable toast shows when the clear is made"
+        );
         rt.block_on(shared.clear_dismissable_toast());
         rt.block_on(fold.publish());
 
@@ -2276,8 +2285,9 @@ mod tests {
         );
     }
 
-    /// A clear recorded after a batch's catch-up and before its publish clears a non-prompt
-    /// message the batch brings, so no later flush shows what the clear dismissed.
+    /// A clear recorded after a batch's catch-up and before its publish, while a toast shows,
+    /// clears a non-prompt message the batch brings, so no later flush shows what the clear
+    /// dismissed.
     #[test]
     fn a_clear_during_a_batch_clears_a_message_the_batch_brings() {
         let (rt, shared, mut fold) = fold_fixture();
@@ -2285,6 +2295,14 @@ mod tests {
         msg_show(
             &mut fold.working,
             msg_show_params("echomsg", "stale", false, false, 0),
+        );
+        msg_show(
+            &mut shared.write(),
+            msg_show_params("echo", "shown", false, false, 0),
+        );
+        assert!(
+            shared.dismissable_toast_showing(),
+            "premise: a dismissable toast shows when the clear is made"
         );
         rt.block_on(shared.clear_dismissable_toast());
         rt.block_on(fold.publish());
@@ -2302,11 +2320,19 @@ mod tests {
         );
     }
 
-    /// A clear recorded before a batch precedes the batch's events, so a message the
-    /// dismissing input brings survives it.
+    /// A clear recorded before a batch, while a toast shows, precedes the batch's events, so a
+    /// message the dismissing input brings survives it.
     #[test]
     fn a_clear_before_a_batch_spares_a_message_the_batch_brings() {
         let (rt, shared, mut fold) = fold_fixture();
+        msg_show(
+            &mut shared.write(),
+            msg_show_params("echo", "shown", false, false, 0),
+        );
+        assert!(
+            shared.dismissable_toast_showing(),
+            "premise: a dismissable toast shows when the clear is made"
+        );
         rt.block_on(shared.clear_dismissable_toast());
         let batch = vec![
             Value::Array(vec![

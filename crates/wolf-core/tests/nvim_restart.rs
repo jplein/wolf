@@ -52,7 +52,9 @@ use common::{
     ch, ex_command, key, poll_until, probe_values, self_sigkill, temp_md, type_str, FlushWaiter,
     FLUSH_TIMEOUT, POLL_INTERVAL,
 };
-use wolf_core::{InputEvent, Key, LayoutIntent, Liveness, WinBuffer, WolfCore, AUTO_RESTART_LIMIT};
+use wolf_core::{
+    InputEvent, Key, LayoutIntent, Liveness, Snapshot, WinBuffer, WolfCore, AUTO_RESTART_LIMIT,
+};
 
 /// Distinctive fixture bodies so a wrong buffer cannot fake a pass.
 const DOC_A: &str = "# Alpha fixture\n";
@@ -74,9 +76,13 @@ const TERMINAL_SCHEME: &str = "term://";
 const MIRROR_SETTLE: Duration = Duration::from_secs(2);
 
 /// How long to wait after the sacrificial key so the pump has taken it as a batch of its own
-/// and is blocked on the toast-clear write lock. Far above `INPUT_COALESCE_DELAY` (8 ms), so
-/// the events sent after it cannot join that batch.
+/// and is waiting on the held guard to dismiss the toast. Far above `INPUT_COALESCE_DELAY`
+/// (8 ms), so the events sent after it cannot join that batch.
 const PUMP_STALL_SETTLE: Duration = Duration::from_millis(500);
+
+/// The error the restart-typing case shows in the toast before nvim is killed, so that the
+/// sacrificial key finds a toast to dismiss.
+const STALL_TOAST_MARKER: &str = "stalltoastpapa";
 
 /// How long to let the queued events land on the fresh nvim, and their redraws on the
 /// snapshot, before the command line is read.
@@ -187,18 +193,37 @@ fn is_named_scripted_terminal(b: &WinBuffer) -> bool {
             .is_some_and(|s| s.starts_with(TERMINAL_SCHEME))
 }
 
-/// SIGKILLs the captive nvim 300 ms after the `:lua` command that schedules it has finished.
-///
-/// That command line's `cmdline_hide` lands before nvim dies, which
-/// [`typing_queued_before_restart_never_reaches_the_fresh_nvim`] asserts as its precondition.
-/// [`common::self_sigkill`] promises nothing about the command line: nvim dies inside its own
-/// `:lua` command, and what the snapshot shows then rests on Neovim's flush order, which nothing
-/// pins, and on frames a dying nvim may never deliver.
-fn deferred_sigkill(core: &WolfCore) {
-    ex_command(
-        core,
-        "lua vim.defer_fn(function() (vim.uv or vim.loop).kill(vim.fn.getpid(), 9) end, 300)",
+/// The live captive nvim's pid, read through a file probe at `probe`.
+fn nvim_pid(core: &WolfCore, probe: &Path) -> u32 {
+    let pid_text = probe_values(core, &["getpid()"], probe).remove(0);
+    pid_text.parse().unwrap_or_else(|e| {
+        panic!("nvim's getpid() must read back as a u32 pid, got {pid_text:?}: {e}")
+    })
+}
+
+/// SIGKILLs `pid`, the captive nvim, from the test process rather than through nvim's input.
+fn kill_from_outside(pid: u32) {
+    let status = std::process::Command::new("sh")
+        .args(["-c", &format!("kill -9 {pid}")])
+        .status()
+        .expect("failed to run sh for the kill");
+    assert!(
+        status.success(),
+        "`kill -9 {pid}` must succeed on the live captive nvim, got {status}: a failure means \
+         the pid read through getpid() is not a process this test may signal, or it is gone"
     );
+}
+
+/// Whether the published toast shows `marker` and is not a prompt.
+fn toast_shows(snap: &Snapshot, marker: &str) -> bool {
+    let text: String = snap
+        .toast
+        .lines()
+        .iter()
+        .flatten()
+        .map(|chunk| chunk.text.as_str())
+        .collect();
+    snap.toast.visible && !snap.toast.is_prompt() && text.contains(marker)
 }
 
 /// Canonicalizes `p`, falling back to the raw path when it cannot be resolved
@@ -685,22 +710,22 @@ fn restart_on_live_core_is_a_noop_ok_false() {
 /// die against the dead handle before the swap. Only keys still queued at the swap can reach
 /// the fresh nvim, and the stall puts them there deterministically.
 ///
-/// For a batch holding any toast-dismissing event, the pump takes the snapshot write lock
-/// (the toast clear) before applying it. Holding a [`wolf_core::SnapshotReadGuard`] blocks
-/// that, so the sacrificial `Esc` parks the pump and every event sent after it stays queued
-/// until the guard drops after the restart. Holding the guard across `restart_nvim()` is safe:
-/// the redraw handler takes the lock with a `try_write` / `yield_now` loop while nvim-rs keeps
-/// answering RPCs, and no setup step waits on a redraw. Nothing else may read the snapshot
-/// while the guard is held.
+/// The pump takes the snapshot write lock for a key, mouse or scroll event only while a toast
+/// that is not a prompt shows, to dismiss it before the event applies. So the test puts one up
+/// with `echo_error`, which is not dismissing input, and asserts it still shows once nvim is
+/// dead. Holding a [`wolf_core::SnapshotReadGuard`] then keeps the sacrificial `Esc` waiting on
+/// the guard, and every event sent after it stays queued until the guard drops after the
+/// restart. Holding the guard across `restart_nvim()` is safe: a snapshot writer waits for the
+/// guard asleep on the runtime's timer while nvim-rs keeps answering RPCs, and no setup step
+/// waits on a redraw. Nothing else may read the snapshot while the guard is held.
 ///
-/// ## Why the kill is deferred
+/// ## Why nvim is killed from outside
 ///
-/// [`common::self_sigkill`] kills nvim inside its own `:lua` command, so whether the dead nvim's
-/// command line is still open in the snapshot rests on Neovim's flush order, which nothing pins,
-/// and on frames a dying nvim may never deliver. [`deferred_sigkill`] lets the command finish
-/// first, so its `cmdline_hide` lands, and the test asserts that precondition. The command-line
-/// assertion after the restart then depends only on the queued input, not on the restart
-/// clearing the dead nvim's command line, which
+/// A `:lua` kill is typed, and typed keys would dismiss the toast the stall rests on. The test
+/// therefore SIGKILLs nvim's pid from its own process. The probe that read the pid closed its
+/// command line before the toast showed, since `echo_error` is queued behind it, and the test
+/// asserts that precondition. The command-line assertion after the restart then depends only
+/// on the queued input, not on the restart clearing the dead nvim's command line, which
 /// [`restart_drops_the_dead_nvims_windows_and_command_line`] pins.
 ///
 /// ## What `&columns` pins
@@ -709,16 +734,21 @@ fn restart_on_live_core_is_a_noop_ok_false() {
 /// proves stale state still applies, so the rule drops typing rather than everything queued.
 #[test]
 fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
+    let dir = tempfile::tempdir().expect("failed to create probe tempdir");
+    let probe = dir.path().join("probe.txt");
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
     let _tab = attach_and_first_tabpage(&core, &waiter);
 
-    deferred_sigkill(&core);
+    let pid = nvim_pid(&core, &probe);
+    core.echo_error(STALL_TOAST_MARKER);
     poll_until(
         &waiter,
-        "liveness() to become Dead after the deferred SIGKILL",
-        || core.liveness() == Liveness::Dead,
+        &format!("premise: echo_error to show {STALL_TOAST_MARKER:?} in the toast before the kill"),
+        || toast_shows(&core.read_snapshot(), STALL_TOAST_MARKER),
         |&ok| ok,
     );
+    kill_from_outside(pid);
+    wait_for_dead(&core, &waiter, "the SIGKILL");
     {
         let snap = core.read_snapshot();
         assert!(
@@ -728,9 +758,18 @@ fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
              leftover state; got {:?}",
             snap.cmdline.text()
         );
+        assert!(
+            toast_shows(&snap, STALL_TOAST_MARKER),
+            "precondition: the toast showing {STALL_TOAST_MARKER:?}, not a prompt, must still \
+             show once the old nvim is dead, or the sacrificial key has nothing to dismiss and \
+             may not stall the pump; it is visible: {}, a prompt: {}, with {} message(s)",
+            snap.toast.visible,
+            snap.toast.is_prompt(),
+            snap.toast.messages.len()
+        );
     }
 
-    // Park the pump on the toast-clear write lock: the sacrificial Esc is the batch that blocks.
+    // Stall the pump on the held guard: the sacrificial Esc is the batch that waits to dismiss.
     let stall = core.read_snapshot();
     core.send_input(key(Key::Esc));
     sleep(PUMP_STALL_SETTLE);
@@ -767,8 +806,6 @@ fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
         );
     }
 
-    let dir = tempfile::tempdir().expect("failed to create probe tempdir");
-    let probe = dir.path().join("probe.txt");
     let values = probe_values(&core, &["join(getline(1, '$'), ',')", "&columns"], &probe);
     assert_eq!(
         values[0], "",
@@ -867,10 +904,7 @@ fn restart_drops_the_dead_nvims_windows_and_command_line() {
 
     let dir = tempfile::tempdir().expect("failed to create probe tempdir");
     let probe = dir.path().join("probe.txt");
-    let pid_text = probe_values(&core, &["getpid()"], &probe).remove(0);
-    let pid: u32 = pid_text.parse().unwrap_or_else(|e| {
-        panic!("nvim's getpid() must read back as a u32 pid, got {pid_text:?}: {e}")
-    });
+    let pid = nvim_pid(&core, &probe);
 
     core.send_input(ch(':'));
     type_str(&core, OPEN_CMDLINE_MARKER);
@@ -884,15 +918,7 @@ fn restart_drops_the_dead_nvims_windows_and_command_line() {
         |&ok| ok,
     );
 
-    let status = std::process::Command::new("sh")
-        .args(["-c", &format!("kill -9 {pid}")])
-        .status()
-        .expect("failed to run sh for the kill");
-    assert!(
-        status.success(),
-        "`kill -9 {pid}` must succeed on the live captive nvim, got {status}: a failure means \
-         the pid read through getpid() is not a process this test may signal, or it is gone"
-    );
+    kill_from_outside(pid);
     wait_for_dead(&core, &waiter, "the SIGKILL");
     {
         let snap = core.read_snapshot();

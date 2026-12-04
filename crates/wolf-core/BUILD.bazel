@@ -275,6 +275,8 @@ wolf_nvim_test(name = "cmdline_pum")
 
 wolf_nvim_test(name = "messages")
 
+wolf_nvim_test(name = "held_read_guard")
+
 wolf_nvim_test(name = "layout_intents")
 
 wolf_nvim_test(name = "commands")

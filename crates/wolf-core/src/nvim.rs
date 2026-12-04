@@ -1719,10 +1719,9 @@ impl NvimProcess {
     /// Only a force-kill, as [`kill_in_place`](Self::kill_in_place) does, leaves the swap files
     /// that recover unsaved edits.
     ///
-    /// A front-end may hold a snapshot read guard across this call; that is safe
-    /// because the redraw handler acquires the snapshot write lock cooperatively
-    /// (see [`crate::render::SharedSnapshot::write_async`]) and so never pins a
-    /// worker thread waiting for the reader to drop.
+    /// A front-end may hold a snapshot read guard across this call; that is safe because a
+    /// snapshot writer waits for a reader asleep on the runtime's timer (see
+    /// [`crate::render::SharedSnapshot::write_async`]), so it never pins a worker thread.
     pub async fn shutdown(mut self) -> Result<(), NvimError> {
         // Flag the exit as intentional FIRST, so the supervisor treats the coming
         // stdout EOF as a clean teardown and does NOT report a crash.
