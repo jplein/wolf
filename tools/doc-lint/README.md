@@ -1,6 +1,6 @@
 # tools/doc-lint
 
-`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md) and flags comments that cite planning documents absent from the repo or tell how the code changed. It flags counts of a set of code in comments and `notes/`, and registry ranges in comments and Markdown. It checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, relative links in Markdown, anchored doc paths in strings and plain-text files, and the `<file>.rs::<item>` spans whose item no matching file declares.
+`doc-lint` enforces the comment limits in [CLAUDE.md](../../CLAUDE.md) and flags comments that cite planning documents absent from the repo or tell how the code changed. It flags counts of a set of code in comments and `notes/`, and registry ranges in comments and Markdown. It checks the doc paths written in comments and the `notes/` mirror conventions, and, over a whole checkout, relative links in Markdown, anchored doc paths in strings and plain-text files, the `<file>.rs::<item>` spans whose item no matching file declares, README headings given to one file, and decisions files and READMEs that do not link each other.
 
 It is a std-only Rust binary in a Cargo workspace of its own: its library and lexers are in [`src/`](src/README.md), its tests in [`tests/`](tests/README.md), and the rationale for its decisions in [doc-lint's decisions](../../notes/tools-doc-lint-decisions.md).
 
@@ -38,6 +38,8 @@ A rule runs in both modes unless its entry names one.
 - `md-link`, under `--root`: a relative link, image or reference definition whose target does not exist.
 - `md-anchor`, under `--root`: a link fragment that matches no heading of the target Markdown file.
 - `bazel-coverage`, under `--root`: a `BUILD.bazel` whose `//<dir>:comment_srcs` or `//<dir>:markdown_srcs` is not listed in `tools/lint/BUILD.bazel`.
+- `readme-file-section`, under `--root`: a heading of a `README.md` below the root whose whole title is one code span holding a path, from [README sections and decisions files](#readme-sections-and-decisions-files).
+- `decisions-link`, under `--root`: a decisions file that links no `README.md` linking it back, and a README's link to a decisions file that does not link back, from [README sections and decisions files](#readme-sections-and-decisions-files).
 
 `bazel-coverage` runs only when the root has a `tools/lint/BUILD.bazel`, and the root package's labels are written `//:comment_srcs`. A label counts only when quoted in full.
 
@@ -57,7 +59,7 @@ The patterns are `note to coder`, `note to the coder`, `the coder`, `the coders`
 
 Matching ignores ASCII case, and a match end that is alphanumeric or `_` must not touch another such char. An id's digits or letters are taken greedily before that check, so `plan §4`, `OD2.`, `oq-a` and `method-OQ-1` match while `COD2`, `OD2B`, `OD2_x`, `OQ-1_x`, a bare `OD-`, `lathe coder` and `the architecture` do not. Each line gets at most one finding, even when two comments share it, quoting the leftmost match, the longest at that position, as the source spells it.
 
-Bare `the plan`, `§`, and ids such as `D4` or `O2` are deliberately not patterns, since the code uses them as domain terms.
+Bare `the plan`, `§`, and ids such as `D4` or `O2` are deliberately not patterns.
 
 ### Counts
 
@@ -69,7 +71,7 @@ A count of a set of code, such as its callers or a registry's members, goes fals
 
 Each line gets at most one finding, quoting its leftmost match as the source spells it. Strings are never scanned. Under `--root` the rule also reads every `.md` file under `notes/` but `notes/retrospectives/`, outside fenced code and with inline code blanked, so a count written as code is not one. There is no per-site allowlist.
 
-`first`, `one` without `the`, the nouns `block`, `sibling` and `body`, and digits are deliberately not patterns, since most of their hits are not counts of code.
+`first`, `one` without `the`, the nouns `block`, `sibling` and `body`, and digits are deliberately not patterns.
 
 ### History words
 
@@ -77,7 +79,7 @@ Each line gets at most one finding, quoting its leftmost match as the source spe
 
 `previously` after `the`, `a`, `an` or `no` is no match, because it then describes a runtime state, as in `the previously cached selection`. Strings and Markdown are never scanned: a README's history wording is the Markdown checker's `changelog` rule's.
 
-`now`, `no longer`, `the old`, `pre-existing`, `renamed from` and `base commit` are deliberately not patterns, since most of their comment hits describe a runtime state or name a thing, and there is no per-site allowlist.
+`now`, `no longer`, `the old`, `pre-existing`, `renamed from` and `base commit` are deliberately not patterns, and there is no per-site allowlist.
 
 ### Registry ranges
 
@@ -116,6 +118,14 @@ Markdown links are inline links and images, including `<…>` destinations, and 
 ### Mirrors
 
 `notes/<P>.md` is a mirror whenever `<P>`'s file name has a language, so `notes/src/a.rs.md` mirrors `src/a.rs`. Every `##` heading in a mirror must be the anchor of a reference to the mirror from a comment in `<P>`. Any other `notes/` file is free-form.
+
+### README sections and decisions files
+
+`readme-file-section` enforces the rule in [CLAUDE.md](../../CLAUDE.md#source-directory-readmes) that a README has no section per file. It reads headings of any level outside fenced code, and a title is a path when it is one code span whose trimmed content runs over `[A-Za-z0-9_.@+/-]` and holds a `.` or `/`. So `` `src/api.rs` `` is a path, while `` `wolf.setup(chan)` ``, `` `MAX_LINES` `` and a title with text beside its span are not.
+
+A decisions file is a file at the root of `notes/` named `<name>-decisions.md`, or `<name>-decisions-<n>.md` for a number `<n>`, so a part such as `-decisions-coordinator.md` and a report such as `config-decisions-report.md` are not, and need no README. A README is any walked `README.md`, the root's included. Both sides of `decisions-link` report at line 1, a README once for each decisions file it links.
+
+A link counts when its target, with the fragment dropped and `%XX` decoded, resolves to the other file, as in [References and anchors](#references-and-anchors). A README that cites another directory's decisions file therefore needs a link back from that file. A link to a decisions file that does not exist is `md-link`'s alone.
 
 ## Languages
 

@@ -1,6 +1,6 @@
 # Decisions of `tools/doc-lint/`
 
-Last verified at commit `f2abd601c8e84ff2cf30aa79a5d1338d4bb8ad14`.
+Last verified at commit `e7948d6f0304c3b2531622fc28c5c4d761430532`.
 
 The rationale for the decisions and conventions in [`tools/doc-lint/README.md`](../tools/doc-lint/README.md).
 
@@ -39,6 +39,12 @@ There is no per-site allowlist. For the excluded words it would list most of the
 ## Retrospectives
 
 `notes/retrospectives/` is exempt from `code-count`, `registry-range` and `item-ref`. A retrospective reports one task's commits, a fixed past that no new member makes false, and cites the tree at its own commit, so the gates would otherwise fail it on counts and references that are correct.
+
+## README sections and decisions files
+
+A decisions file's name takes only digits after `-decisions-`, the collision suffix of [CLAUDE.md](../CLAUDE.md#decisions-files-in-the-notes-directory), because a part a decisions file is split into, or a report, has no README of its own.
+
+The README side is checked too, so a README that links a colliding name's decisions file, or another directory's, fails while that file does not name it. A README that cites another directory's decisions file keeps its anchor to the rationale, and the decisions file gains the link back, so every decisions file names each README that relies on it.
 
 ## References outside comments
 

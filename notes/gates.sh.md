@@ -44,7 +44,7 @@ Under regina the step judges the test writer's and the coder's change, which the
 
 With no setting, the `doc-lint` gate runs `--root` with every rule, as the documentation gate does, so a person's `./gates.sh` fails what that gate would. With `WOLF_GATES_DOCS_PENDING=1` it adds `--skip-doc-anchor`, and so does not check whether a linked anchor matches a heading. Any other value adds nothing. A path that does not exist still fails under the variable, as `doc-ref`, whether a comment, a string or a plain-text file holds it.
 
-Regina's `gate-implementation` sets the variable. A README heading is written after that gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, could not otherwise pass it in the change that adds it.
+Regina's `gate-implementation` sets the variable. A README heading is written after that gate, so a comment that links one, as most test files' `See …/README.md#<anchor>` header does, could not otherwise pass it in the change that adds it. Only `doc-anchor` is skipped: the technical writer writes a README's link to a decisions file and its link back in one sitting, so `decisions-link` has nothing pending at that gate.
 
 The choice lives in `tools/lint/doc_lint_scope.sh` so that its test, the `doc-lint-scope-test` step on Linux and a member of `//tools/lint:check` on macOS, reaches it without running the gates. The `doc_lint_scope` array holds `--root` and `$PWD` beside what the script prints, so it is never empty ([why](#dev-shell-entry)). The root is absolute because on macOS `bazel run` starts doc-lint in its runfiles tree.
 
@@ -104,7 +104,7 @@ Measured on regina's Linux worker at commit `4a34c92c36c2f0db9395a84bbf0c54d96ef
 
 ## macOS gates
 
-`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` and `rust-version` are too, since a Bazel target would need the agent definitions, or the root manifests, staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, and its checkout-wide rules — `md-link`, `md-anchor`, `notes-orphan`, `notes-unlinked`, `bazel-coverage`, `item-ref`, and `code-count` and `registry-range` over Markdown — run only from the `doc-lint` gate's `--root`.
+`bazel test //...` runs every target not tagged `manual`: the `//tools/lint` checks, the crate tests, and `:Wolf` through `bundle_layout_test`. Prettier has no Bazel target, so `prettier` and `prettier-claude` are gates of their own. `regina-sections` and `rust-version` are too, since a Bazel target would need the agent definitions, or the root manifests, staged as data. The `:comments` target runs doc-lint per file, which checks no anchor, so what [doc-lint's rules](../tools/doc-lint/README.md#rules) mark as under `--root` runs only from the `doc-lint` gate's `--root`.
 
 `lint` runs `//tools/lint:check` alone, so a lint failure is named as one, and `build` separates a compile failure from a test failure; `test` reuses both. `WolfRelease` and `InstallWolf` stay out: both are `manual`, and the first rebuilds the whole graph at `-c opt`.
 
