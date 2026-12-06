@@ -352,13 +352,13 @@ Purpose: the `:dev_shell_test` body, also the Linux gate step `dev-shell-test`. 
 
 #### `regina_run_clean_test.sh`
 
-Purpose: the `:regina_run_clean_test` body, also the Linux gate step `regina-run-clean-test`. It runs [`regina-run.sh clean`](../../.claude/skills/regina/README.md#regina-runsh) against throwaway repositories under a scratch `HOME`, with Bazel stubbed through `PATH`, a process holding a `regina.lock` and fake run wrappers.
+Purpose: the `:regina_run_clean_test` body, also the Linux gate step `regina-run-clean-test`. It runs [`regina-run.sh clean`](../../.claude/skills/regina/README.md#runs) against throwaway repositories under a scratch `HOME`, with Bazel stubbed through `PATH`, a process holding a `regina.lock` and fake run wrappers.
 
 **Gotchas** — no case reaches a failing `git status` or `git worktree remove`, or a lock that cannot be probed: nothing stubs git, and macOS cannot hide `python3`.
 
 #### `prettier_claude.sh`
 
-Purpose: `prettier --check` over `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` Markdown, run from the checkout root it finds from its own path. The `prettier-claude` gate step runs it, and so do the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#reginaconftemplate). `.prettierignore` holds `.claude/` for `/orchestrate`'s scratch, and with the default ignore files prettier 3.9.10 drops every match of its globs and still exits 0. So the script passes `--ignore-path .gitignore`, which keeps a gitignored file out, as `markdown_all.sh` does.
+Purpose: `prettier --check` over `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` Markdown, run from the checkout root it finds from its own path. The `prettier-claude` gate step runs it, and so do the documentation gates of [`regina.conf.template`](../../.claude/skills/regina/README.md#runs). `.prettierignore` holds `.claude/` for `/orchestrate`'s scratch, and with the default ignore files prettier 3.9.10 drops every match of its globs and still exits 0. So the script passes `--ignore-path .gitignore`, which keeps a gitignored file out, as `markdown_all.sh` does.
 
 #### `prettier_claude_test.sh`
 

@@ -1,67 +1,37 @@
 # The regina harness
 
-This directory runs wolf's tasks through regina, checked out at `~/dev/jplein/regina`, with this Mac as the primary worker and `mugatu` as a Linux secondary. [`SKILL.md`](SKILL.md) is the procedure; [build.md](../../../build.md#under-regina) has what `gates.sh` needs from a regina environment.
+This directory runs wolf's tasks through regina, checked out at `~/dev/jplein/regina`, with this Mac as the primary worker and `mugatu` as a Linux secondary. It owns the `regina` skill, whose procedure is [`SKILL.md`](SKILL.md), the regina alternative to `/orchestrate`; `regina-run.sh`, which starts, finishes and cleans up a run; and the tool a run reads at its start: the configuration template, the flow and the agent definitions. It owns neither regina itself nor the `/orchestrate` team in `.claude/agents/` and `.claude/commands/`.
+
+[build.md](../../../build.md#under-regina) has what `gates.sh` needs from a regina environment. The reasons behind the decisions below are in [`notes/.claude-skills-regina-decisions.md`](../../../notes/.claude-skills-regina-decisions.md).
 
 The Markdown here and under `.claude/agents/` and `.claude/commands/` gates on both workers: prettier, the markdown checker, and doc-lint's `md-link` and `md-anchor`. Prettier reaches it through `tools/lint/prettier_claude.sh`, which `gates.sh`'s `prettier-claude` step and both documentation gates run, since `.prettierignore` keeps `.claude/` out of the tree-wide step. Format a file here with `prettier --ignore-path /dev/null --write <file>`.
 
-doc-lint's comment rules check `regina-run.sh` as shell, `flow.yaml` as YAML and `regina.conf.template` as an [rc file](../../../tools/doc-lint/README.md#languages), matched by its full name, since regina's config parser takes only a full-line `#` as a comment. `workflow-ref` reads those comments too, so one names an agent by its id, never `test-writer`, or names its work. No gate runs `regina flow validate`: the dev shell has no `regina`, and the flake cannot fetch one, since regina's source is only a checkout on each machine, which no worker can read. Nothing checks the rest of `.claude/`.
+doc-lint's comment rules check `regina-run.sh` as shell, `flow.yaml` as YAML and `regina.conf.template` as an [rc file](../../../tools/doc-lint/README.md#languages), matched by its full name: regina's config parser takes only a full-line `#` as a comment. `workflow-ref` reads those comments too, so one names an agent by its id, never `test-writer`, or names its work. No gate runs `regina flow validate` ([why](../../../notes/.claude-skills-regina-decisions.md#no-flow-validation)). Nothing checks the rest of `.claude/`.
 
-#### `SKILL.md`
+## Runs
 
-Purpose: the `regina` skill, the procedure an interactive session follows to carry a request from task files to an integration branch. It is the regina alternative to `/orchestrate`.
+`regina-run.sh` takes `start BRANCH`, `finish BRANCH LABEL` and `clean [BRANCH...]`, as [`SKILL.md`](SKILL.md#workflow) steps 3, 8 and 9 use them; `clean` with no branch sweeps `.worktrees/`. It exits 1 on a refusal, a `failed` line or an unremoved named branch, never for a sweep's skips. `start` writes the run's `regina.conf` from `regina.conf.template`.
 
-#### `regina-run.sh`
-
-Purpose: starts and finishes a run with a tool fixed at its start, and removes merged branches' worktrees.
-
-**Public API** — `start BRANCH`, `finish BRANCH LABEL` and `clean [BRANCH...]`, as [`SKILL.md`](SKILL.md#workflow) steps 3, 8 and 9 use them; `clean` with no branch sweeps `.worktrees/`. It exits 1 on a refusal, a `failed` line or an unremoved named branch, never for a sweep's skips.
-
-**Decisions**
-
-- The state root, `~/.local/state/wolf-regina/KEY`, is outside the run directory: Bazel's `TEST_TMPDIR` nests under it, and `short_tempdir` (`crates/wolf-core/tests/common/mod.rs`) refuses one over `SHORT_TEMP_ROOT_MAX`. So `start` refuses a canonical root over `state_max` bytes.
-- `clean` compares physical paths, so a symlink under `.worktrees` cannot lead it outside.
-- Merged means an ancestor of local `main`, which a just-started branch is.
-- Untracked files count as changes; ignored ones such as `bazel-*` do not, or no built worktree would qualify.
-- Only a held `<state>/regina.lock` marks a live run, as the file outlives every command.
-- A worktree with a missing directory is skipped and stays registered: `git worktree prune` would also drop records `clean` never chose.
-- The run directory and state root stay for a later `start`; remove the state root after `chmod -R u+w`, as its Bazel output roots are read-only.
-
-#### `regina.conf.template`
-
-Purpose: the configuration `start` writes into the run directory.
-
-**Decisions**
-
-- `profile = host`: Podman refuses `seatbelt-default`, and under `light` 3 to 6 cage smokes die of `SIGBUS` on Podman's 64 MB `/dev/shm`, which `host` lifts from regina 7b72b1e, and starve on 2 CPUs and 4 GiB.
-- `timeout = 3600` covers session, push and image provisioning besides the gate, measured at about 2 minutes for the first image build and 3m51s for a cold Linux gate.
-- `ssh` gives the session and the push `ConnectTimeout=30`, ample for a local banner's second, and `ServerAliveInterval=30` with `ServerAliveCountMax=4`. A host sending no banner hung requests 20 minutes; against a silent listener ssh failed in 30.00 s, and without `ConnectTimeout` waited past 120 s. `sshd` answers ServerAlive whatever the gate prints, so a lost host fails in 2 minutes, a silent gate never; four misses ride out a blip.
-- Two documentation gates: macOS, with no Cargo and a Linux-only `markdown_all.sh`, runs Bazel on the task's warm output root. Linux's gawk checks every Markdown file git knows of, more than Bazel's filegroups and the macOS awk see, and no implementation gate follows a documentation-only round.
+- `regina-run.sh` keeps the state root, `~/.local/state/wolf-regina/KEY`, outside the run directory, and `start` refuses a canonical root over `state_max` bytes ([why](../../../notes/.claude-skills-regina-decisions.md#state-root)).
+- `clean` compares physical paths, and merged means an ancestor of local `main`. Untracked files count as changes and ignored ones such as `bazel-*` do not. Only a held `<state>/regina.lock` marks a live run, and a worktree with a missing directory is skipped and stays registered ([why](../../../notes/.claude-skills-regina-decisions.md#clean)).
+- `clean` keeps the run directory and the state root. Remove the state root by hand after `chmod -R u+w`, as its Bazel output roots are read-only.
+- In `regina.conf.template`, the Linux worker runs `profile = host` ([why](../../../notes/.claude-skills-regina-decisions.md#profile)), and its `timeout = 3600` covers session, push and image provisioning besides the gate ([why](../../../notes/.claude-skills-regina-decisions.md#timeout)). Its `ssh` gives the session and the push `ConnectTimeout` and `ServerAlive` keepalives, which fail a host that never answers without cutting a silent gate ([why](../../../notes/.claude-skills-regina-decisions.md#ssh)).
+- Each worker has a documentation gate of its own: macOS runs Bazel's `//tools/lint:markdown` and doc-lint, Linux `markdown_all.sh` and doc-lint through Cargo ([why](../../../notes/.claude-skills-regina-decisions.md#two-documentation-gates)).
 - `gate-implementation` sets `WOLF_GATES_DOCS_PENDING=1`, leaving `doc-anchor` to the documentation gates ([why](../../../notes/gates.sh.md#doc-anchor)); the Linux worker inherits it.
-- The comments never spell a placeholder, which `start`'s `sed` would replace.
+- The template's comments never spell a placeholder, which `start`'s `sed` would replace.
 
-#### `flow.yaml`
+## Agents
 
-Purpose: regina's five-agent flow less its `final` gate, plus a retrospective agent whose reports go to `notes/retrospectives/`, a documentation-only route and a notes pass.
+`flow.yaml` is regina's five-agent flow less its `final` gate, plus a retrospective agent whose reports go to `notes/retrospectives/`, a documentation-only route and a notes pass. `agents/` holds the definitions it names.
 
-**Decisions**
-
-- Sets use gitignore semantics, where a directory a set matches takes every file under it, whatever a later `!` says. So a test directory with a README below its top is named by file, as `/crates/*/tests/**/*.rs` and `/crates/wolf-macos/Tests/**/*.swift`, which keeps every README under it in `docs`; a fixture under `crates/*/tests/` outside `testdata/` is the coder's.
-- `wiring` is the test writer's and the coder's: wiring a test is part of writing it, and the coder needs `BUILD.bazel` for `compile_data` and deps.
-- `specs/` cannot be a set, since a set cannot read the task body: the definitions allow a spec edit only when the task names the spec.
-- `documentation-only` runs `./gates.sh` before the technical writer, so a plan of documentation alone reaches review with both gates passed and no coder.
-- An approval with notes runs the `-notes` states from the first owner of a note, then the retrospective with no second review, so a note is fixed before the task lands. A `changes-covered` check before each of the pass's gates skips it when no file is dirty and every committed path is judged, as when its owners had no note.
-
-#### `agents/`
-
-Purpose: the six agent definitions the flow names.
-
-**Decisions**
-
-- They are not under `.claude/agents/`, where Claude Code would load them as this session's subagents and clash by name with the `/orchestrate` team.
+- `flow.yaml` names a test directory with a README below its top by file pattern, as `/crates/*/tests/**/*.rs` and `/crates/wolf-macos/Tests/**/*.swift`, which keeps every README under it in `docs`. A fixture under `crates/*/tests/` outside `testdata/` is the coder's ([why](../../../notes/.claude-skills-regina-decisions.md#write-sets)).
+- The `wiring` set is the test writer's and the coder's, and `specs/` is no set: the definitions allow a spec edit only when the task names the spec ([why](../../../notes/.claude-skills-regina-decisions.md#write-sets)).
+- `documentation-only` runs `./gates.sh` on the tree before the technical writer, with no coder ([why](../../../notes/.claude-skills-regina-decisions.md#documentation-only)).
+- An approval with notes runs the `-notes` states from the first owner of a note, then the retrospective, with no second review. A `changes-covered` check before each of the pass's gates skips it when no file is dirty and every committed path is judged ([why](../../../notes/.claude-skills-regina-decisions.md#the-notes-pass)).
+- The definitions are in `agents/`, not `.claude/agents/` ([why](../../../notes/.claude-skills-regina-decisions.md#agent-definitions)).
 - Regina's protocol, copied verbatim at regina a9ceabc from `res/definitions/<agent>.md` or, for the retrospective, `.claude/agents/retrospective.md`, is the opening paragraph, `## What Regina tells you`, `## Why you were invoked`, `## Results`, `## The plan`, `## The gates` and the first `## Rules` bullets, but for the sentences wolf changed, most on its flow's states. The rest is wolf's own. Re-copy the protocol at each regina upgrade, keeping wolf's sentences; the copy must pass this directory's gates.
-- A shared rule is copied into each definition, never linked: both harnesses send a definition verbatim as the system prompt, so a linked rule reaches only an agent that reads it. The table below is the exception, which `## The project` tells every agent to read.
-- [`regina_sections_check.sh`](../../../tools/lint/README.md#regina_sections_checksh) fails the gate when two copies of a section it lists differ.
-- The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here, since write sets go by path, and the test writer's under `/orchestrate`.
+- A shared rule is copied into each definition, never linked ([why](../../../notes/.claude-skills-regina-decisions.md#agent-definitions)). The table below is the exception, which `## The project` tells every agent to read. [`regina_sections_check.sh`](../../../tools/lint/README.md#regina_sections_checksh) fails the gate when two copies of a section it lists differ.
+- The `/orchestrate` team in `.claude/agents/` states some of the same rules on tests, kept in line by hand in the same task. A `#[cfg(test)]` block is the coder's here and the test writer's under `/orchestrate` ([why](../../../notes/.claude-skills-regina-decisions.md#agent-definitions)).
 
 ## Who writes which document
 
