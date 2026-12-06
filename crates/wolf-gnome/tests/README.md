@@ -24,7 +24,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- `about::about_text()` carrying each linked library's licence phrase, re-typed locally, and `wolf_core::LIBRARY_LICENSE_NOTICES` verbatim. The font phrases are pinned by [`about.rs`](../src/README.md#aboutrs)'s own tests.
+- `about::about_text()` carrying each linked library's licence phrase, re-typed locally, and `wolf_core::LIBRARY_LICENSE_NOTICES` verbatim. The font phrases are pinned by [`about.rs`](../src/about.rs)'s own tests.
 
 **Gotchas**
 
@@ -524,7 +524,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Covers**
 
-- [`wake_pass.rs`](../src/README.md#wake_passrs): each way to each pass, and the sessions a background tab or a zoom hides. Its `wake_pass` cases are those of [`WakePassTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/WakePassTests.swift).
+- [`wake_pass.rs`](../src/wake_pass.rs): each way to each pass, and the sessions a background tab or a zoom hides. Its `wake_pass` cases are those of [`WakePassTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/WakePassTests.swift).
 
 **Gotchas**
 
@@ -547,7 +547,7 @@ Behavior this front-end has that is deliberately not smoked, with what covers it
 
 - **The primary menu popover.** The keystroke injector cannot click a header-bar menu button, and keyboard-navigating to it is too fragile to be worth the flake. The action namespace's own tests cover every item referencing a declared, implemented, non-reserved action and every label matching the command registry. Ten of the menu's items have their action activated end to end by the accelerator smokes, and the smokes that type `:WolfCloseWindow` perform Close Window's action through the command drain rather than through the menu's own action. The two-window smoke reaches New Window's action through the palette and Quit's through Ctrl+Shift+Q, so the two `app.`-scoped rows are exercised by a route of their own. No smoke reaches `win.close-tab`, though the palette runs its `UiAction`.
 - **The About dialog.** Its widget layer is covered by nothing, and cannot be: the row is reachable only from the primary menu popover, itself a gap above. What covers it instead is where the weight is — the dialog's text is asserted from the compiled artifact, against every bundled font's licence phrase and, in [`about_notices.rs`](#about_noticesrs), the seven libraries', all re-typed locally rather than imported, so the assertion is about what ships; the row's status is pinned by `actions.rs`, and its `UiAction` by `command_action.rs`.
-- **The header-bar buttons' click path**: no pointer smoke clicks Back or Forward. A header-bar button offers no probe click for Neovim to report back, so the honest alternatives are a theme-owned inset pinned as a second measured constant with nothing to cross-check it, or distorting the buttons to buy hit margin. What covers them instead: the two chord smokes drive the same `gio` actions end to end, and [`nav_ui.rs`](../src/README.md#nav_uirs)'s tables cover the sensitivity and per-pane rules.
+- **The header-bar buttons' click path**: no pointer smoke clicks Back or Forward. A header-bar button offers no probe click for Neovim to report back, so the honest alternatives are a theme-owned inset pinned as a second measured constant with nothing to cross-check it, or distorting the buttons to buy hit margin. What covers them instead: the two chord smokes drive the same `gio` actions end to end, and [`nav_ui.rs`](../src/nav_ui.rs)'s tables cover the sensitivity and per-pane rules.
 
   [`smoke_headless/sidebar_toggles.rs`](smoke_headless/README.md#sidebar_togglesrs) does click the sidebar's toggle group from such an inset, because the group's state shows in its own pixels and its effect in the sidebar band, so a wrong target fails instead of passing.
 

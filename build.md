@@ -448,7 +448,7 @@ bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \
 
 ### Linux
 
-The bucket set is [`wolf-gnome/src/README.md`](crates/wolf-gnome/src/README.md#frame_statsrs)'s; the cadence, the `wakes/key` caveat and the measured reading are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.
+The bucket set is [`frame_stats.rs`](crates/wolf-gnome/src/frame_stats.rs)'s; the cadence, the `wakes/key` caveat and the measured reading are [Frame-time instrumentation](notes/wolf-gnome/frame-time-instrumentation.md)'s.
 
 **Measure the release binary, and leave it where cargo put it.** A `dev` build's numbers mean nothing, and a checkout binary reaches its captive `init.lua` through the `CARGO_MANIFEST_DIR` branch, so a copy moved elsewhere — with no installed `share/wolf/nvim/` beside it and no `WOLF_INIT_LUA` naming one — is launched against a path to nothing.
 

@@ -108,7 +108,7 @@ Two divergences from macOS are deliberate. The popup accepts no input at all, ma
 | Project search UI (ripgrep-backed)          | `feat/search-ui` / `linux-feat/project-search`                               | [x]   | [x]   |
 | Native file dialogs (open / save / save-as) | `linux-feat/save-dialogs`                                                    | [x]   | [x]   |
 
-On both platforms project search is a sidebar panel switched with the file tree, and its chord reveals a hidden sidebar. Where the GTK panel differs from the macOS one, the [`search_panel.rs`](../crates/wolf-gnome/src/sidebar/README.md#search_panelrs) entry says how.
+On both platforms project search is a sidebar panel switched with the file tree, and its chord reveals a hidden sidebar. Where the GTK panel differs from the macOS one, [`search_panel.rs`](../crates/wolf-gnome/src/sidebar/search_panel.rs)'s module doc says how.
 
 Both front-ends surface the per-pane navigation history as two toolbar buttons and as menu items — `⌘[` / `⌘]` on macOS, `Alt+Left` / `Alt+Right` on Linux. The one difference left is the jump list: the macOS History menu also lists the active pane's recently visited files, where the GTK menu carries Back and Forward alone, for the reason recorded in [Present limitations](wolf-gnome/present-limitations.md).
 

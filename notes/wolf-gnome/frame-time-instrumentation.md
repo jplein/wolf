@@ -4,7 +4,7 @@ Last verified at commit `6298d01fb761da1bfdd64a0a25671a40b9d4e525`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
-`WOLF_FRAME_STATS` arms an off-by-default measurement of the keystroke-to-pixel path, split the way everything here is split: a pure seam and a process-global glue module, both described in [`src/README.md`](../../crates/wolf-gnome/src/README.md#frame_statsrs). [`build.md`](../../build.md) owns how to run one.
+`WOLF_FRAME_STATS` arms an off-by-default measurement of the keystroke-to-pixel path, split the way everything here is split: a pure seam and a process-global glue module, each described in its module doc, [`frame_stats.rs`](../../crates/wolf-gnome/src/frame_stats.rs)'s and [`frame_metrics.rs`](../../crates/wolf-gnome/src/frame_metrics.rs)'s. [`build.md`](../../build.md) owns how to run one.
 
 **The bucket set is derived from the GTK draw path rather than transliterated from macOS, and it has two top-level families rather than one tree.** `queue_draw` only marks a widget dirty; GTK invokes the draw funcs from the frame clock after the wake handler has returned, so the `draw.*` buckets sit beside `wake` and not inside it. Summing the two families double-counts nothing; summing a parent with its own children counts those children twice.
 
@@ -24,7 +24,7 @@ Two consequences, stated rather than hidden. A report covering the final interva
 
 Measured on an `AMD Ryzen AI MAX+ 395` under NixOS: release profile, headless `cage` at 1280x720, iA Writer Mono S at 10 pt over a 2068-line prose buffer, about 1230 keystrokes a run at a two-second report interval. Scenario A is one pane on a 90x34 grid with no preview; scenario B is two panes on 59x34 with a live Markdown preview. Two runs each, and the run-to-run spread is 0.6 % (A) and 2.2 % (B), so nothing under about 2 % is a signal.
 
-**`draw.grid` was indicted, and the repair is [`render.rs`](../../crates/wolf-gnome/src/README.md#renderrs)'s one layout per paint.** `draw.pane`'s p95 median sat at 11.51 ms (A) and 12.16 ms (B) against an 8 ms frame-budget threshold, with 99.2 % of that parent inside `draw.grid`.
+**`draw.grid` was indicted, and the repair is [`render.rs`](../../crates/wolf-gnome/src/render.rs)'s one layout per paint.** `draw.pane`'s p95 median sat at 11.51 ms (A) and 12.16 ms (B) against an 8 ms frame-budget threshold, with 99.2 % of that parent inside `draw.grid`.
 
 Over the identical recipe with the two binaries alternated in one session, `draw.grid`'s count × mean fell from 496.8 to 412.6 ms/s in A (−17.0 %) and from 176.6 to 147.2 in B (−16.7 %), and `draw.pane`'s p95 median by 19.7 % and 15.4 %.
 

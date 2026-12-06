@@ -46,7 +46,9 @@ Every seam is a free function or a plain value type. Each module's `//!` doc nam
 
 The consequence is this crate's testing posture. Widget construction cannot be unit-tested at all, and is covered only by [the headless smokes](crates-wolf-gnome-tests-smoke_headless-decisions.md#the-headless-smoke-test). When you add behavior, put the decision in a seam and test it there: a rule left inside a widget closure is a rule the fast suite cannot execute, and on this platform that has repeatedly meant a rule nothing verified.
 
-Several seams are deliberate ports of a macOS counterpart in [`WolfKeyMap`](../crates/wolf-macos/Sources/WolfKeyMap/README.md), so the two front-ends can be compared as values rather than as prose. Where one diverges, the divergence is stated in that file's entry and pinned by a test. Only such a divergence names the macOS front-end in this crate's sources, and its comment links the counterpart; [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) enforces that against a closed allowlist.
+Several seams are deliberate ports of a macOS counterpart in [`WolfKeyMap`](../crates/wolf-macos/Sources/WolfKeyMap/README.md), so the two front-ends can be compared as values rather than as prose. Where one diverges, a test pins the divergence, and [`src/README.md`'s ports](../crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams), a subdirectory's README or a doc comment states it.
+
+Only such a divergence names the macOS front-end in this crate's sources, and its comment links the counterpart; [the wording check](../tools/lint/README.md#what-wolf_gnome_wording-checks) enforces that against a closed allowlist.
 
 ## Present limitations
 
