@@ -147,7 +147,7 @@ Keep native what is native: key tables and input methods, glyph attributes, wind
 
 ### D2. One list view, written three times on each platform
 
-Partly done: macOS by pre-session task 2.
+Done: pre-session tasks 2 and 3.
 
 **Medium. Reported, with diffs.**
 

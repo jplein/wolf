@@ -35,7 +35,7 @@ A new file goes in the target's `srcs`, by [the suites' rule](../README.md#addin
 Each of these files shares its cases with a wolf-gnome test, in one vocabulary of ids, bounds and helper names, so the two stay diffable, and a case added to one belongs in the other where the other can hold it. They are copies, never one file both suites read ([why](../../../../notes/crates-wolf-macos-Tests-WolfKeyMapTests-decisions.md#cases-kept-in-step-with-wolf-gnome)).
 
 - `PaneTreeTests.swift`, with the tests of [`layout.rs`](../../../wolf-gnome/src/layout.rs).
-- `PickerSeamTests.swift`'s `nextSelection` and `restoredIndex` tables, with the tests of [`picker.rs`](../../../wolf-gnome/src/overlays/picker.rs).
+- `PickerSeamTests.swift`'s `nextSelection` and `restoredIndex` tables, with the tests of [`overlay_list.rs`](../../../wolf-gnome/src/overlays/overlay_list.rs).
 - `StatusbarTextTests.swift`, with `statusbar_text_table` in [`statusbar_layout.rs`](../../../wolf-gnome/src/statusbar_layout.rs).
 - `OtherPaneSeamTests.swift`, with [`other_pane_seam.rs`](../../../wolf-gnome/tests/other_pane_seam.rs).
 - `PaneZoomTests.swift`, with [`pane_zoom.rs`](../../../wolf-gnome/tests/pane_zoom.rs).

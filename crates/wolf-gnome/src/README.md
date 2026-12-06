@@ -6,7 +6,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 ## Layout
 
-- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker and the look they share.
+- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
 - [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.

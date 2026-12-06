@@ -1,10 +1,10 @@
 # `crates/wolf-gnome/tests/smoke_headless/preview_render.rs`
 
-Last verified at commit `cc60afb1257ee0c5474105e363d0d452ba050afb`.
+Last verified at commit `4a59bc529caf4dafa1ef281e7305aa807ebf54a7`.
 
 ## Picker over preview geometry
 
-`picker.rs`'s `PICKER_BOX_MARGIN`, `PICKER_BOX_WIDTH` and `PICKER_BOX_HEIGHT` are private, and an integration test is an external crate. Making them `pub` for this file would be circular: a box that moved together with its constants would keep every assertion green. So the box is located from the pixels on both axes, its surface colour is read from the capture, and nothing in `src/` changes for this smoke.
+`overlay_list.rs`'s `PANEL_MARGIN`, `PANEL_WIDTH` and `PANEL_HEIGHT` are private, and an integration test is an external crate. Making them `pub` for this file would be circular: a box that moved together with its constants would keep every assertion green. So the box is located from the pixels on both axes, its surface colour is read from the capture, and nothing in `src/` changes for this smoke.
 
 `pickover_fill_reference_band` is four absolute pixel literals inside a region whose extent this file may not import. The smoke asserts the two properties they exist for, uniform with the picker open and absent with it closed, so a band that leaves the box fails loudly instead of reading another widget's colour.
 
