@@ -1,6 +1,6 @@
 # wolf-macos/Tests/WolfMacOSTests
 
-XCTest coverage of what [`WolfMacOS`](../../Sources/WolfMacOS/README.md) views draw and do, in windows that are never shown. A test builds a production view or window, over a real core and the staged Neovim when it needs one, then renders it offscreen and samples its pixels, or drives it and reads the state it leaves in the view, core or Neovim. AppKit's responder, menu, toolbar and mouse paths are called directly, since AppKit routes no event offscreen.
+XCTest coverage of what [`WolfMacOS`](../../Sources/WolfMacOS/README.md) views draw and do, in windows that are never shown. Most tests build a production view or window, over a real core and the staged Neovim when it needs one, then render it offscreen and sample its pixels, or drive it and read the state it leaves. Others read the menu `AppMenu.install(target:)` builds, drive a `TabCore` under a recording `TabCoreView`, record a window's calls, or decode search rows with no view. AppKit's responder, menu, toolbar and mouse paths are called directly, since AppKit routes no event offscreen.
 
 ```sh
 bazel test //crates/wolf-macos:WolfMacOSTests
@@ -31,7 +31,7 @@ Offscreen differs from a shown window where the tests have met it:
 - **No page loads in a `WKWebView`.** One can be hosted and its responder methods called, but inside the worker's Seatbelt profile WebKit cannot issue the sandbox extensions its WebContent process needs, so no page loads and no script runs.
 - **No write in the per-user temporary directory.** `FileManager.default.temporaryDirectory` resolves to `/var/folders/…/T` on the worker, and its Seatbelt profile denies the test a write there.
 
-`OffscreenRenderer`'s captures are taken in Aqua at the host's backing scale, and the accent resolves through the window's appearance. Only the worker's path, at backing scale 1 with a blue accent, gates; a desktop Mac with Retina, dark mode or another accent is untested.
+An `OffscreenRenderer`'s own window is pinned to Aqua, while a capture of a view in a production `MainWindow` follows the appearance that window inherits. Captures are taken at the host's backing scale, and the accent resolves through the window's appearance. Only the worker's path, at backing scale 1 with a blue accent, gates; a desktop Mac with Retina, dark mode or another accent is untested.
 
 ## Fixtures
 
@@ -50,7 +50,7 @@ A new file goes in the target's `srcs`, by [the suites' rule](../README.md#addin
 - A test's own files go in a `LiveCore.scratchDirectory()`, under `TEST_TMPDIR`, never in `FileManager.default.temporaryDirectory`; [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) enforces it.
 - A test that starts a core shuts it down at its end, as `defer { fixture.shutdown() }`.
 - A staged tree or tool is `data` on the target, with the `WOLF_TEST_*` variable naming it in its `env`. A test reads it through `LiveCore.runfile(_:)`, and fails, naming the variable, when it does not resolve; it never skips.
-- A failure message that starts `premise:` says a setup step did not happen, never that the behaviour under test is wrong.
+- A failure message that starts `premise:` says something the test rests on did not hold, such as a setup step, the environment, or the comparison's power to tell the outcomes apart, never that the behaviour under test is wrong.
 - A test never waits on a page. It compares colours in sRGB, through `colorDistance(_:_:)`, and the accent as `controlAccentColor` resolved at run time, never a literal.
 - A state that must hold, such as a restored focus or zoom, or a move that must change nothing, is sampled at every wake of a settle, not once ([why](ExtrasRestoreTests.swift)).
 - A test that sets process-wide state, such as an environment variable or `NSApp.appearance`, puts it back before it ends. It sets an environment variable after `LiveCore` has prepared the environment, and while no core runs ([why](LiveCore.swift)).
