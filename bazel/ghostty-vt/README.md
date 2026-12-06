@@ -4,7 +4,7 @@ libghostty-vt **1.0.0**, built on macOS from its sha256-pinned release tarballs 
 
 ## Targets
 
-- **`//bazel/ghostty-vt:libghostty_vt`** — a `ghostty_vt_archive` (`defs.bzl`) whose one output is `libghostty-vt.a`. It is visible to `//tools/lint` as well, whose fix launchers stage it for Cargo ([why](../../tools/lint/README.md#clippy_fixbzl)).
+- **`//bazel/ghostty-vt:libghostty_vt`** — a `ghostty_vt_archive` (`defs.bzl`) whose one output is `libghostty-vt.a`. It is visible to `//tools/lint` as well, whose fix launchers stage it for Cargo ([why](../../tools/lint/clippy_fix.bzl)).
 - **`//bazel/ghostty-vt:ghostty_vt`** — a `cc_import` over that archive, visible to `//crates/wolf-vt` only.
 - **`//bazel/ghostty-vt:ghostty_terminfo`** — a `ghostty_terminfo` (`defs.bzl`) whose one output is a TreeArtifact holding `terminfo/78/xterm-ghostty` and `terminfo/67/ghostty`. `//crates/wolf-macos:Wolf` bundles it at `Contents/Resources/terminfo/`, and the `terminal_terminfo` tests of `//crates/wolf-core` and `//crates/wolf-ffi` stage it as `WOLF_TEST_TERMINFO_DIR`; those three packages are its visibility.
 

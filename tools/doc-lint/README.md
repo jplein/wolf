@@ -156,7 +156,7 @@ On macOS, `bazel test //tools/doc-lint/...` runs the tests, and `//tools/lint:co
 ## Decisions
 
 - Rust rather than awk, because finding comments takes per-language string lexing: raw strings, Swift interpolation, Nix `''` strings, Lua long brackets, and shell's `$#`, `${x#y}` and heredocs. The same lexer powers `same-code`.
-- A workspace of its own with no dependencies, so the root `Cargo.lock` and the `crate_universe` repin, which only macOS can run, are untouched, and Bazel builds it with plain `rust_library`. Its `Cargo.toml` sets `rust-version` to the pinned Rust version, which [`rust_version_check.sh`](../lint/README.md#rust_version_checksh) holds equal to the root workspace's.
+- A workspace of its own with no dependencies, so the root `Cargo.lock` and the `crate_universe` repin, which only macOS can run, are untouched, and Bazel builds it with plain `rust_library`. Its `Cargo.toml` sets `rust-version` to the pinned Rust version, which [`rust_version_check.sh`](../lint/rust_version_check.sh) holds equal to the root workspace's.
 - Width is measured from the marker, the marker included, so indentation never pushes a comment over the limit.
 - `item-ref` runs under `--root` only, because a basename resolves against the walk's file list, which `--files` does not have.
 - Markdown links are checked under `--root` only, because a Bazel test's runfiles hold only declared inputs, never every link target. For the same reason `//tools/lint:comments` stages every package's Markdown as data, since `--files` resolves references against the cwd, which under Bazel is the runfiles root.

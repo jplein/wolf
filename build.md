@@ -292,7 +292,7 @@ The Linux dev shell exports the pinned binary as `WOLF_NVIM_BIN` ([Activating th
 nvim=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ //bazel/nvim:nvim_tree && echo "$(bazel info execution_root)/$(bazel cquery --output=files //bazel/nvim:nvim_tree)/nvim/bin/nvim"')
 ```
 
-[`tools/nvim-probe.sh`](tools/README.md#nvim-probesh) asks that Neovim a question on either platform. It starts it headless and clean in a scratch directory, runs the steps it is given in order, and prints one line per read. This prints `42`, `"i"` and `["hello"]`, one to a line:
+[`tools/nvim-probe.sh`](tools/README.md#the-neovim-probe) asks that Neovim a question on either platform. It starts it headless and clean in a scratch directory, runs the steps it is given in order, and prints one line per read. This prints `42`, `"i"` and `["hello"]`, one to a line:
 
 ```sh
 nix develop --command tools/nvim-probe.sh --keys ':let g:x = 6 * 7<CR>ihello' --eval g:x --mode --lines
@@ -363,9 +363,9 @@ What each target covers belongs with the code it tests:
 nix develop --command ./tools/wolf-macos-app-smoke.sh  # outside it
 ```
 
-It builds `//crates/wolf-macos:Wolf` and launches the real bundle twice, checking the drained Ex-command route and a zoom across quit and relaunch; [`tools/README.md`](tools/README.md) has what it covers. Run it after changing that route, Zoom Pane, state persistence or the launch restore.
+It builds `//crates/wolf-macos:Wolf` and launches the real bundle twice, checking the drained Ex-command route and a zoom across quit and relaunch; the module docstring of [`tools/wolf-macos-app-smoke.py`](tools/wolf-macos-app-smoke.py) has what it covers. Run it after changing that route, Zoom Pane, state persistence or the launch restore.
 
-It is not a Bazel target and no gate runs it, because `bazel test //...` and a gate must never take over the desktop. It refuses with exit 2 outside this user's unlocked GUI session, and [`tools/README.md`](tools/README.md) lists every refusal. Running it inside tmux is fine.
+It is not a Bazel target and no gate runs it, because `bazel test //...` and a gate must never take over the desktop. It refuses with exit 2 outside this user's unlocked GUI session, and [its notes](notes/tools/wolf-macos-app-smoke.sh.md#why-these-refusals) list every refusal. Running it inside tmux is fine.
 
 **It takes over the desktop for a few minutes.** It needs an unlocked screen, opens Wolf windows and drives them, so type nothing into them until it exits.
 
@@ -491,7 +491,7 @@ cargo fmt                        # rewrite in place
 
 These cover `wolf-gnome` too, which the Bazel targets deliberately skip. swift-format has no Cargo equivalent and needs a macOS host.
 
-On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's rustfmt, with paths relative to the repository root. Linux's `fmt` gate stays the judge, since it runs a different rustfmt; [`tools/lint/README.md`](tools/lint/README.md#rustfmt_filessh) says how far the two agree.
+On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's rustfmt, with paths relative to the repository root. Linux's `fmt` gate stays the judge, since it runs a different rustfmt; [`tools/lint/README.md`](tools/lint/README.md#toolchains-and-binaries) says how far the two agree.
 
 ```sh
 bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…
