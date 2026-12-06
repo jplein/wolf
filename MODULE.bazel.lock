@@ -345,7 +345,7 @@
     },
     "//bazel/nerd-fonts-symbols:extensions.bzl%nerd_fonts_symbols": {
       "general": {
-        "bzlTransitiveDigest": "w43lKaX0x9oEtASH/QdO+vJnJXtuT6YGmxCfEuW2EV0=",
+        "bzlTransitiveDigest": "sdIplBwHmqhx4r7xySLL073OciuZZr1yI3dnZR/zjQA=",
         "usagesDigest": "sw78uhr/7J1S6p5P/8cvHeRS6mjYBRlUc2SXCNjUVIw=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},
@@ -533,7 +533,7 @@
     },
     "//bazel/treesitter-parsers:extensions.bzl%treesitter_parsers": {
       "general": {
-        "bzlTransitiveDigest": "lSAnKGmLLGoRNz2pAcnMUX0Wg9Morubmj64WdpQLlW0=",
+        "bzlTransitiveDigest": "8bZ2U93BKeR30b4lhN9Qvhq7UUdKRllOwms6mjinLE8=",
         "usagesDigest": "1UBYAl5lh4lyV/Ut+PfTuJvPKcXt+aCMphnM6Dxvomw=",
         "recordedFileInputs": {},
         "recordedDirentsInputs": {},

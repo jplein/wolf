@@ -148,7 +148,7 @@ for lang in swift kotlin java; do
   if [ -f "$so" ] && [ -s "$so" ]; then
     echo "NOTE: optional bundled parser $so is present and non-empty"
   else
-    echo "NOTE: optional bundled parser parsers/parser/$lang.so is MISSING or empty (drop+LOG policy — acceptable; see bazel/treesitter-parsers/README.md status table)"
+    echo "NOTE: optional bundled parser parsers/parser/$lang.so is MISSING or empty (drop+LOG policy — acceptable; see bazel/treesitter-parsers/README.md#dropping-a-grammar)"
   fi
 done
 

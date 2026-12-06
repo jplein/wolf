@@ -38,7 +38,7 @@ TWO cc_binaries.
 
 A grammar that cannot compile hermetically is removed from this extension, from
 `use_repo(...)` in MODULE.bazel, from the main BUILD's assembly, and RECORDED in
-`bazel/treesitter-parsers/README.md`'s status table. One grammar never blocks the
+`bazel/treesitter-parsers/README.md#dropping-a-grammar`. One grammar never blocks the
 rest; the tree/bundle tests HARD-assert only the low-risk core (go, rust,
 typescript, tsx, json).
 

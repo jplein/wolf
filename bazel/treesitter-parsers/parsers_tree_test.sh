@@ -71,7 +71,7 @@ for lang in swift kotlin java; do
     echo "NOTE: optional parser $so is present and non-empty"
     note_macho "$so"
   else
-    echo "NOTE: optional parser parser/$lang.so is MISSING or empty (drop+LOG policy — acceptable; see bazel/treesitter-parsers/README.md status table)"
+    echo "NOTE: optional parser parser/$lang.so is MISSING or empty (drop+LOG policy — acceptable; see bazel/treesitter-parsers/README.md#dropping-a-grammar)"
   fi
 done
 

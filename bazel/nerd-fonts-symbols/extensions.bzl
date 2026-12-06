@@ -4,8 +4,8 @@ A single `http_archive` repo (`nerd_fonts_symbols`) fetches the sha256-pinned
 `NerdFontsSymbolsOnly.tar.xz` release asset of `ryanoasis/nerd-fonts`, a flat
 archive with no top directory, and overlays a BUILD file that assembles the Mono
 face plus the release's two notices into a `fonts/` TreeArtifact via
-`@aspect_bazel_lib//lib:copy_to_directory`. The pin, why the Mono face, and how to
-bump it are in this package's README.md.
+`@aspect_bazel_lib//lib:copy_to_directory`. The pin and how to bump it are in this
+package's README.md, and why the Mono face in notes/bazel-nerd-fonts-symbols-decisions.md.
 """
 
 load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
