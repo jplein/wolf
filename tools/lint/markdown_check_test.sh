@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs markdown_check.sh over testdata/markdown: exit status, rule finding counts, --entry-words.
-# The fixtures and what each covers are listed in tools/lint/README.md.
+# Runs markdown_check.sh over testdata/markdown (exit status, rule finding counts), then over
+# scratch files of exact sizes (the size warnings). tools/lint/README.md lists the fixtures.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -101,79 +101,68 @@ if ! grep -qxF "${allcaps_want}" <<<"${allcaps_out}"; then
     "allcaps message does not suggest backticks; output:" $'\n'"${allcaps_out}"
 fi
 
-# ---- --entry-words ----------------------------------------------------------
-
-entries="./other/entries.md"
-if [[ ! -f "${data}/${entries}" ]]; then
-  echo "FAIL: ${data}/${entries} not found (under Bazel, glob testdata/** into data)" >&2
-  exit 1
-fi
-
-# entries.md's #### entries as LINE:WORDS:HEADING, counted by hand: the sum of awk's NF over each
-# entry's lines after its heading, fence lines and fenced lines excluded. Gamma alone is largest.
-ENTRIES=(
-  "5:11:\`alpha.rs\`"
-  "11:13:Beta entry"
-  "15:30:Gamma with a fence"
-  "26:5:Delta, with %s and %d in it"
-  "34:8:Epsilon"
-)
-largest_line=15
-largest=30
-largest_heading="Gamma with a fence"
+# ---- big-readme -------------------------------------------------------------
 
 scratch="$(mktemp -d "${TEST_TMPDIR:-${TMPDIR:-/tmp}}/markdown_check_test.XXXXXX")"
 trap 'rm -rf "${scratch}"' EXIT
+tree="${scratch}/tree"
 out="${scratch}/stdout"
 err="${scratch}/stderr"
-want="${scratch}/want"
 label=""
 before=0
 status=0
 
-# want_words BUDGET: writes to ${want} the whole stdout --entry-words owes for entries.md.
-want_words() {
-  local budget="$1" e line rest words heading
-  : >"${want}"
-  for e in "${ENTRIES[@]}"; do
-    line="${e%%:*}"
-    rest="${e#*:}"
-    words="${rest%%:*}"
-    heading="${rest#*:}"
-    printf '%s:%s: %s/%s words: %s\n' "${entries}" "${line}" "${words}" "${budget}" "${heading}" \
-      >>"${want}"
-  done
+# gen FILE BYTES: writes exactly BYTES bytes as lowercase x lines of at most 80 bytes, which no
+# rule finds anything in.
+gen() {
+  mkdir -p "$(dirname "$1")"
+  awk -v n="$2" 'BEGIN { for (i = 1; i < n; i++) printf (i % 80 ? "x" : "\n"); printf "\n" }' >"$1"
 }
 
-# run_checker BUDGET [ARG...]: runs the checker from the fixture root into ${out} and ${err}, with
-# WOLF_MD_MAX_ENTRY_WORDS set to BUDGET, or unset when BUDGET is empty.
-run_checker() {
-  local budget="$1"
-  shift
-  label="markdown_check.sh $*${budget:+ (WOLF_MD_MAX_ENTRY_WORDS=${budget})}"
+# PATH:BYTES. The root README.md and the guide are over the README limit and under big-file's;
+# sub/at/README.md is exactly at the README limit.
+SIZES=("README.md:20000" "sub/README.md:15001" "sub/at/README.md:15000" "sub/guide.md:20000")
+for s in "${SIZES[@]}"; do
+  gen "${tree}/${s%%:*}" "${s#*:}"
+  got=$(($(wc -c <"${tree}/${s%%:*}")))
+  if [[ "${got}" -ne "${s#*:}" ]]; then
+    echo "FAIL: gen wrote ${got} bytes to ${s%%:*}, want ${s#*:}: this host's awk does not" \
+      "print the generator's bytes, so the size cases below would test the wrong sizes" >&2
+    exit 1
+  fi
+done
+
+# run_size LIMIT FILE: runs the checker on FILE from the tree's root into ${out} and ${err}, with
+# WOLF_MD_MAX_README_BYTES at LIMIT, or unset when LIMIT is empty, and WOLF_MD_MAX_BYTES unset.
+run_size() {
+  local limit="$1" file="$2"
+  label="markdown_check.sh ${file}${limit:+ (WOLF_MD_MAX_README_BYTES=${limit})}"
   cases=$((cases + 1))
   before="${failures}"
   status=0
   (
-    cd "${data}"
-    unset WOLF_MD_MAX_ENTRY_WORDS
-    if [[ -n "${budget}" ]]; then export WOLF_MD_MAX_ENTRY_WORDS="${budget}"; fi
-    exec bash "${checker}" ${1+"$@"}
+    cd "${tree}"
+    unset WOLF_MD_MAX_README_BYTES WOLF_MD_MAX_BYTES
+    if [[ -n "${limit}" ]]; then export WOLF_MD_MAX_README_BYTES="${limit}"; fi
+    exec bash "${checker}" "${file}"
   ) </dev/null >"${out}" 2>"${err}" || status=$?
 }
 
-expect_status() {
-  if [[ "${status}" -ne "$1" ]]; then
-    fail "${label}: exit status ${status}, want $1 ($2)"
+# expect_exit0: every tree file is free of findings and the size limits only warn.
+expect_exit0() {
+  if [[ "${status}" -ne 0 ]]; then
+    fail "${label}: exit status ${status}, want 0. 1 means a size warning set the exit status" \
+      "or a rule fired on the generated x lines; any other that the checker did not run through"
   fi
 }
 
-expect_words_stdout() {
-  if ! cmp -s "${want}" "${out}"; then
-    fail "${label}: stdout is not exactly one count line per entry. A missing line means only" \
-      "over-budget entries print; an extra one a header, a rule's finding or a summary; a" \
-      "different count that fenced lines were counted; a different file or line that the entry" \
-      "was blamed where it closed rather than where it began"
+# expect_readme WANT WHY: the stdout lines holding [big-readme] are exactly WANT, or none if empty.
+expect_readme() {
+  local want="$1" got
+  shift
+  got="$(grep -F '[big-readme]' "${out}" || true)"
+  if [[ "${got}" != "${want}" ]]; then
+    fail "${label}: the [big-readme] lines are '${got}', want '${want}': $*"
   fi
 }
 
@@ -184,68 +173,59 @@ done_case() {
     cat "${out}" >&2
     echo "-- stderr:" >&2
     cat "${err}" >&2
-    if [[ -s "${want}" ]]; then
-      echo "-- expected stdout:" >&2
-      cat "${want}" >&2
-    fi
     echo "----" >&2
   fi
-  : >"${want}"
 }
 
-# W1. One line per entry with the default budget, and nothing else: no header, no [changelog]
-# for line 13's "now", no line for the fenced "#### ", and no "No findings.".
-run_checker "" --entry-words "${entries}"
-expect_status 0 "a report mode never fails; 1 means a rule ran or an entry failed its budget"
-want_words 250
-expect_words_stdout
+# M1a, M1b. A README one byte over the default limit warns, and the exit status stays 0.
+run_size "" ./sub/README.md
+expect_exit0
+want_line="./sub/README.md: warning: [big-readme] 15001 bytes exceeds the 15000-byte ceiling"
+expect_readme "${want_line}" \
+  "none means a 15001-byte README passes the default limit; another line that the path, the" \
+  "size or the ceiling is misreported"
 done_case
 
-# W2. The count is the one entry-budget applies: one word under the largest fires on it alone...
-run_checker "$((largest - 1))" "${entries}"
-expect_status 1 "the [changelog] on line 13 and the [entry-budget] on the largest entry"
-want_line="${entries}:${largest_line}: [entry-budget] entry ${largest_heading} is ${largest} words"
-want_line="${want_line} (budget $((largest - 1)))"
-got="$(grep -F ': [entry-budget] ' "${out}" || true)"
-if [[ "${got}" != "${want_line}" ]]; then
-  fail "${label}: the [entry-budget] findings are not exactly '${want_line}': none means the" \
-    "default mode counts fewer words than --entry-words, another count or entry that the two" \
-    "modes disagree"
+# M2. A README exactly at the limit is within it.
+run_size "" ./sub/at/README.md
+expect_exit0
+expect_readme "" "a line means a 15000-byte README warns at a 15000-byte limit"
+done_case
+
+# M3, M4. The root README.md is exempt, under both spellings the gates may pass.
+run_size "" README.md
+expect_exit0
+expect_readme "" "a line means the root README, passed as README.md, is held to the README limit"
+done_case
+
+run_size "" ./README.md
+expect_exit0
+expect_readme "" "a line means the root README, passed as ./README.md, is held to the README limit"
+done_case
+
+# M5. Another Markdown file between the README limit and big-file's gets no warning.
+run_size "" ./sub/guide.md
+expect_exit0
+got="$(grep -F ': warning: [' "${out}" || true)"
+if [[ -n "${got}" ]]; then
+  fail "${label}: warning line(s) '${got}' for a 20000-byte guide.md, want none. A [big-readme]" \
+    "means a file not named README.md is held to the README limit; a [big-file] that big-file's" \
+    "limit is under 20000 bytes"
 fi
 done_case
 
-# ...and the largest itself as the budget fires on nothing.
-run_checker "${largest}" "${entries}"
-expect_status 1 "the [changelog] on line 13, which shows the file was checked"
-if ! grep -qF "${entries}:13: [changelog] " "${out}"; then
-  fail "${label}: no [changelog] at line 13, so the checker never reached the file"
-fi
-if grep -qF ': [entry-budget] ' "${out}"; then
-  fail "${label}: an [entry-budget] finding at a budget equal to the largest count, so the" \
-    "default mode counts more words than --entry-words"
-fi
+# M6a, M6b. WOLF_MD_MAX_README_BYTES moves the limit both ways.
+run_size 14999 ./sub/at/README.md
+expect_exit0
+want_line="./sub/at/README.md: warning: [big-readme] 15000 bytes exceeds the 14999-byte ceiling"
+expect_readme "${want_line}" \
+  "none means the variable does not lower the limit; another line that the path, the size or" \
+  "the ceiling is misreported"
 done_case
 
-# An over-budget entry is reported, not failed.
-run_checker "$((largest - 1))" --entry-words "${entries}"
-expect_status 0 "an entry over budget fails only the default mode"
-want_words "$((largest - 1))"
-expect_words_stdout
-done_case
-
-# W3. The last entry is closed by the next file's first line, and is still blamed on its own.
-run_checker "" --entry-words "${entries}" ./other/no-sha.md
-expect_status 0 "a report mode never fails"
-want_words 250
-expect_words_stdout
-done_case
-
-# W4. The option alone names no file, which the checker refuses rather than reading stdin.
-run_checker "" --entry-words
-expect_status 1 "0 means the checker read the empty stdin as a file"
-if ! grep -q '^ERROR:' "${out}" "${err}"; then
-  fail "${label}: no ERROR: line saying no files were passed"
-fi
+run_size 15001 ./sub/README.md
+expect_exit0
+expect_readme "" "a line means the variable does not raise the limit from 15000 to 15001"
 done_case
 
 if [[ "${failures}" -gt 0 ]]; then

@@ -8,8 +8,8 @@ use crate::{check_files, check_root, language_for, strip_comments, Finding, Rule
 
 const USAGE: &str = "usage:
   doc-lint --root <dir>            every rule over the tree under <dir>
-  doc-lint --root <dir> [--skip-doc-anchor] [--skip-readme-entry]
-                                   the same, less the rules named
+  doc-lint --root <dir> --skip-doc-anchor
+                                   the same, less doc-anchor
   doc-lint --files <path>...       comment rules and doc paths, relative to the cwd
   doc-lint strip <file>            the file with every comment removed
   doc-lint same-code <old> <new>   exit 0 when the two differ only in comments";
@@ -43,7 +43,6 @@ fn skipped_rules(flags: &[&str]) -> Option<Vec<Rule>> {
     for flag in flags {
         let rule = match *flag {
             "--skip-doc-anchor" => Rule::DocAnchor,
-            "--skip-readme-entry" => Rule::ReadmeEntry,
             _ => return None,
         };
         if skipped.contains(&rule) {

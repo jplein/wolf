@@ -149,7 +149,7 @@ core_deps_bazel() {
     | ./tools/lint/wolf_core_deps_check.sh
 }
 
-# Every doc-lint rule, or all but anchors and README entries under WOLF_GATES_DOCS_PENDING=1.
+# Every doc-lint rule, or all but doc-anchor under WOLF_GATES_DOCS_PENDING=1.
 # See notes/gates.sh.md#doc-anchor
 doc_lint_scope=(--root "$PWD" $(./tools/lint/doc_lint_scope.sh))
 

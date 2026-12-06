@@ -1,12 +1,11 @@
 //! doc-lint: comment limits, workflow references, code counts, history words, registry ranges,
-//! doc-path and item references, `notes/` mirrors, Markdown links and README entries.
+//! doc-path and item references, `notes/` mirrors and Markdown links.
 //!
 //! The rules, their wording and the CLI are described in `tools/doc-lint/README.md`.
 
 mod cli;
 mod count;
 mod coverage;
-mod entries;
 mod history;
 mod items;
 mod lexer;
@@ -52,7 +51,6 @@ pub enum Rule {
     MdLink,
     MdAnchor,
     BazelCoverage,
-    ReadmeEntry,
 }
 
 impl Rule {
@@ -73,7 +71,6 @@ impl Rule {
             Rule::MdLink => "md-link",
             Rule::MdAnchor => "md-anchor",
             Rule::BazelCoverage => "bazel-coverage",
-            Rule::ReadmeEntry => "readme-entry",
         }
     }
 }
@@ -282,7 +279,6 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
         }
     }
     findings.extend(coverage::coverage_findings(root, &files));
-    findings.extend(entries::entry_findings(root, &files));
     sort_findings(&mut findings);
     findings
 }

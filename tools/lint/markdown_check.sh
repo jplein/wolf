@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Checks Markdown files, passed as "$@", against the documentation rules in CLAUDE.md, or with
-# --entry-words prints each entry's word count. tools/lint/README.md#what-markdown-checks
+# Checks Markdown files, passed as "$@", against the documentation rules in CLAUDE.md.
+# See tools/lint/README.md#what-markdown-checks
 set -euo pipefail
 
 MAX_LINE="${WOLF_MD_MAX_LINE:-800}"
 MAX_BYTES="${WOLF_MD_MAX_BYTES:-50000}"
-MAX_ENTRY_WORDS="${WOLF_MD_MAX_ENTRY_WORDS:-250}"
+MAX_README_BYTES="${WOLF_MD_MAX_README_BYTES:-15000}"
 
 # Acronyms, proper nouns, file names and placeholders such as $ARGUMENTS; any other all-caps word
 # without a digit is emphasis. Keep sorted.
@@ -17,12 +17,6 @@ if [[ "${1:-}" == "--max-bytes" ]]; then
   exit 0
 fi
 
-WORDS_ONLY=0
-if [[ "${1:-}" == "--entry-words" ]]; then
-  WORDS_ONLY=1
-  shift
-fi
-
 if [[ "$#" -eq 0 ]]; then
   echo "ERROR: no Markdown files were passed to the checker." >&2
   exit 1
@@ -30,24 +24,29 @@ fi
 
 status=0
 
-if [[ "${WORDS_ONLY}" -eq 0 ]]; then
-  echo "Checking $# Markdown file(s)..."
-  echo "  max line: ${MAX_LINE} chars | max entry: ${MAX_ENTRY_WORDS} words | size warning: ${MAX_BYTES} bytes"
-  echo
+echo "Checking $# Markdown file(s)..."
+echo "  max line: ${MAX_LINE} chars | size warning: ${MAX_BYTES} bytes | README size warning: ${MAX_README_BYTES} bytes"
+echo
 
-  # The size ceiling only warns: a directory with many source files legitimately needs a long README.
-  for f in "$@"; do
-    bytes=$(wc -c <"${f}")
-    if [[ "${bytes}" -gt "${MAX_BYTES}" ]]; then
-      echo "${f}: warning: [big-file] ${bytes} bytes exceeds the ${MAX_BYTES}-byte ceiling"
-    fi
-  done
-fi
+# Both size limits only warn; markdown_size_check.sh fails growth over big-file's alone.
+for f in "$@"; do
+  bytes=$(($(wc -c <"${f}")))
+  if [[ "${bytes}" -gt "${MAX_BYTES}" ]]; then
+    echo "${f}: warning: [big-file] ${bytes} bytes exceeds the ${MAX_BYTES}-byte ceiling"
+  fi
+  # CLAUDE.md's source-directory README limit: the root README.md, passed from the root, is exempt.
+  case "${f}" in
+    ./README.md) ;;
+    */README.md)
+      if [[ "${bytes}" -gt "${MAX_README_BYTES}" ]]; then
+        echo "${f}: warning: [big-readme] ${bytes} bytes exceeds the ${MAX_README_BYTES}-byte ceiling"
+      fi
+      ;;
+  esac
+done
 
 awk \
-  -v words_only="${WORDS_ONLY}" \
   -v max_line="${MAX_LINE}" \
-  -v max_entry_words="${MAX_ENTRY_WORDS}" \
   -v acronyms="${ACRONYMS}" \
   '
 BEGIN {
@@ -58,22 +57,8 @@ BEGIN {
 }
 
 function report(file, line, rule, msg) {
-  if (words_only) return
   printf "%s:%d: [%s] %s\n", file, line, rule, msg
   findings++
-}
-
-# Close the open #### entry: print its count in words mode, else report it if it blew the budget.
-function close_entry() {
-  # Blame entry_file, not FILENAME: the FNR == 1 caller runs after awk has
-  # advanced to the next file.
-  if (entry != "" && words_only)
-    printf "%s:%d: %d/%d words: %s\n", entry_file, entry_line, entry_words, max_entry_words, entry
-  else if (entry != "" && entry_words > max_entry_words)
-    report(entry_file, entry_line, "entry-budget", \
-           "entry " entry " is " entry_words " words (budget " max_entry_words ")")
-  entry = ""
-  entry_words = 0
 }
 
 # Report a notes/ file that ended before its verification line, against its own name.
@@ -93,7 +78,6 @@ function is_header(line,   sha) {
 }
 
 FNR == 1 {
-  close_entry()
   close_note()
   fence = 0
   in_notes = (FILENAME ~ /(^|\/)notes\//)
@@ -123,20 +107,6 @@ fence { next }
   gsub(/<!--.*-->/, " ", prose)
   gsub(/https?:\/\/[^ )]*/, " ", prose)
 }
-
-# ---- entry word budget -----------------------------------------------------
-/^####[ \t]/ {
-  close_entry()
-  entry = $0
-  sub(/^####[ \t]+/, "", entry)
-  entry_line = FNR
-  entry_file = FILENAME
-}
-
-# Any heading at level 4 or shallower ends the previous entry.
-/^#{1,3}[ \t]/ { close_entry() }
-
-entry != "" && $0 !~ /^####[ \t]/ { entry_words += NF }
 
 # ---- line length -----------------------------------------------------------
 # Table rows are exempt: a wide table is legitimate and prettier aligns it.
@@ -177,9 +147,7 @@ length($0) > max_line && $0 !~ /^[ \t]*\|/ {
 }
 
 END {
-  close_entry()
   close_note()
-  if (words_only) exit 0
   if (findings > 0) {
     printf "\n%d finding(s).\n", findings
     exit 1

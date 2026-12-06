@@ -79,7 +79,7 @@ Format each file you touched with `nix develop --command prettier --write <file>
 
 ## Your report
 
-Write `technical-writer-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. It holds the byte delta of every file you touched, and every place a document disagreed with the code, with which way you corrected it. It also lists every planned item and every existing fact you cut to fit an entry's word budget.
+Write `technical-writer-<N>.md` in the reports directory the mechanics name, and name it as `report` in your output document. It holds the byte delta of every file you touched, and every place a document disagreed with the code, with which way you corrected it.
 
 ## The notes pass
 

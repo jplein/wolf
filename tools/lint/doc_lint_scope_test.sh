@@ -90,11 +90,12 @@ finish
 start "WOLF_GATES_DOCS_PENDING=1"
 run 1
 expect_clean_exit
-printf '%s\n' --skip-doc-anchor --skip-readme-entry >"${want}"
+printf '%s\n' --skip-doc-anchor >"${want}"
 if ! cmp -s "${want}" "${out}"; then
-  fail "stdout is not exactly --skip-doc-anchor then --skip-readme-entry, one per line. Nothing" \
-    "means 1 does not restore the skips, so regina's implementation gate fails on headings the" \
-    "technical writer has yet to write; one flag alone means only that rule is skipped"
+  fail "stdout is not exactly the one line --skip-doc-anchor. Nothing means 1 does not restore" \
+    "the skip, so regina's implementation gate fails on headings the technical writer has yet" \
+    "to write; anything more is an argument that doc-lint's --root refuses as a usage error," \
+    "which fails the gate's doc-lint step"
 fi
 finish
 
