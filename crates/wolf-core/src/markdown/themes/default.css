@@ -1,5 +1,5 @@
 /* PreviewTheme::Default: colors only, over base.css. `hr` is painted by `border-top-color`, never
- * `background-color`. See crates/wolf-core/src/markdown/README.md#themesdefaultcss */
+ * `background-color`. See specs/markdown-stylesheet.md#border-compensation */
 
 body.wolf-markdown {
   color: #d4d4d4;

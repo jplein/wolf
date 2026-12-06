@@ -34,3 +34,5 @@ Injection is suppressed inside four regions: code blocks, HTML blocks, tables an
 A raw span between `<tbody>` and `<tr>` is foster-parented out of the table by the HTML parser. An `alt` attribute is built by pulldown-cmark's `raw_text`, which drops an `Event::Html` outright — which is also why a marker is emitted as `Event::Html` and never as `Event::InlineHtml`, so a leak loses one anchor instead of corrupting the attribute.
 
 What the markers cost the stylesheet is in [`src/markdown/README.md`](../../crates/wolf-core/src/markdown/README.md); the granularity that remains out of reach is in [`architecture.md`](../../specs/architecture.md).
+
+## Notices in the head

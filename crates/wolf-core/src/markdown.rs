@@ -596,7 +596,7 @@ pub fn render_html_with_highlights(
         WidthMode::Full => "",
     };
 
-    // Notices go in the head, never the body: see crates/wolf-core/src/markdown/README.md#decisions.
+    // Notices go in the head, never the body: see notes/wolf-core/preview.md#notices-in-the-head
     // The leading `\n` stops a notice starting with `>` or `->` from closing the `<!--` at once.
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\">\

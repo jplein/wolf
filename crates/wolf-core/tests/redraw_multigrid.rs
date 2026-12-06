@@ -390,8 +390,8 @@ fn resize_grid_changes_only_that_grid() {
     // Per-grid resize through the ordered input pump (no race with redraw).
     core.resize_grid(target, RESIZE_GRID_COLS, RESIZE_GRID_ROWS);
 
-    // Polls for the exact dims, 50x15 inside the 80x24 outer grid. If nvim clamps them, see
-    // crates/wolf-core/tests/README.md#redraw_multigridrs
+    // Polls for the exact dims, 50x15 inside the 80x24 outer grid. If nvim clamps them, relax it
+    // to assert that the target grid changed: the claim that matters is that only it changed.
     poll_until(
         &waiter,
         "the target window grid to reach the requested dimensions",

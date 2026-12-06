@@ -1,5 +1,5 @@
 /* MathML styling adapted from pulldown-latex's styles.css (MIT, carloskiki/pulldown-latex).
- * Never write the math element's open tag. See crates/wolf-core/src/markdown/README.md#mathcss */
+ * Never write the math element's open tag. See specs/markdown-stylesheet.md#no-markup */
 
 math {
   font-family: "Latin Modern Math";

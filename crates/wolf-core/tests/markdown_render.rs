@@ -589,9 +589,9 @@ const HEADING_MARGINS: &[(&str, i32, i32)] = &[
 ///   `pre code` (`padding: 0`) is asserted directly by
 ///   [`pre_sits_on_the_baseline_grid`] for its `font-size: inherit` instead.
 /// - **`img`** — `height: auto` is the accepted intrinsic-height drift (the
-///   accepted residuals in crates/wolf-core/src/markdown/README.md#decisions). It is unparseable as px by
-///   construction, and there is no CSS-only way to snap it. Sweeping it would
-///   fail permanently for a drift the design accepts.
+///   accepted residuals in notes/crates-wolf-core-src-markdown-decisions.md#accepted-residuals).
+///   It is unparseable as px by construction, and there is no CSS-only way to snap
+///   it. Sweeping it would fail permanently for a drift the design accepts.
 /// - **`a` / `a:hover`** — `text-decoration` only. No vertical dimension.
 /// - **`.wolf-src`** — deliberately ZERO height. Its `line-height: 0` and
 ///   `font-size: 0` are load-bearing (the body's LENGTH line-height would
@@ -1286,8 +1286,8 @@ fn pre_sits_on_the_baseline_grid() {
 fn inline_code_declares_zero_leading_so_it_cannot_grow_a_line_box() {
     let css = rendered_stylesheet();
 
-    // The full selector, never a bare `code`: see crates/wolf-core/tests/README.md#markdown_renderrs
-    // Its only merge partners are the themes' `body.wolf-markdown code` rules, colour only.
+    // The full selector, never a bare `code`, which also matches `pre code`: a declaration moved
+    // there alone would pass. Its only merge partners are the themes' rules for it, colour only.
     let decls = rule_decls(&css, "body.wolf-markdown code");
 
     assert_eq!(

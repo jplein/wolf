@@ -409,8 +409,7 @@ fn restart_respawns_and_reopens_open_files() {
     if let Some(a) = active {
         reopen.push(a);
     }
-    // Three: the two fixtures plus the never-saved `Untitled.md`, which must stay in the Tier-1 set;
-    // see crates/wolf-core/tests/README.md#nvim_restartrs
+    // Three: the two fixtures plus the never-saved `Untitled.md`, which must stay in the Tier-1 set.
     assert_eq!(
         reopen.len(),
         3,

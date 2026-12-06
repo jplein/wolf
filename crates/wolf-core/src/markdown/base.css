@@ -1,8 +1,8 @@
 /* No angle-bracket tags, even here. See specs/markdown-stylesheet.md#no-markup
  * The 24px baseline grid: see specs/markdown-stylesheet.md#baseline-grid */
 
-/* Zero-size anchors for the cursor-follow scroll: `visibility: hidden`, never `display: none`,
- * which reports an all-zero rect. See crates/wolf-core/src/markdown/README.md#basecss */
+/* Cursor-follow anchors, zero-size: `visibility: hidden`, never `display: none`, which reports an
+ * all-zero rect. See notes/crates-wolf-core-src-markdown-decisions.md#the-marker-rule */
 .wolf-src {
   display: inline;
   width: 0;

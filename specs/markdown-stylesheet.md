@@ -1,6 +1,6 @@
 # Markdown preview stylesheet
 
-This spec owns the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the baseline grid, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in the [markdown README's decisions](../crates/wolf-core/src/markdown/README.md#decisions).
+This spec owns the vertical arithmetic of the preview stylesheet, [`base.css`](../crates/wolf-core/src/markdown/base.css): the baseline grid, how borders are compensated, the leading of inline code, and the first- and last-block edge rules. A difference between this file and `base.css` is a bug in one of the two. The file-level decisions, including why the values are literal px and which residuals are accepted, are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## No markup
 
@@ -61,4 +61,4 @@ The displacement is positional only: no stylesheet sets a background on `html`, 
 - First: `> *:not(.wolf-src):not(*:not(.wolf-src) ~ *)`, an element that is not an anchor and has no non-anchor sibling before it.
 - Last: `> *:not(.wolf-src):not(:has(~ *:not(.wolf-src)))`, an element that is not an anchor and has no non-anchor sibling after it.
 
-The naive `> *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing. Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in the [markdown README's decisions](../crates/wolf-core/src/markdown/README.md#decisions).
+The naive `> *:last-child` also ships, ahead of the general rule, as a partial fallback that is cheap, Selectors 3, and right for a source that does not end in a newline. The general rule covers every case; neither is worth removing. Why each lives in its own rule, why the run is unbounded, and why mid-block anchors cannot match are in [the decisions of `src/markdown/`](../notes/crates-wolf-core-src-markdown-decisions.md#the-edge-selectors).

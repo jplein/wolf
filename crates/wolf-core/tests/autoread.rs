@@ -174,7 +174,7 @@ fn external_change_reloads_unmodified_buffer() {
     refocus_ui(&core);
 
     // Poll for the reload, which may span flushes, and never hold a snapshot read guard across
-    // drain() or sleep(): see crates/wolf-core/tests/README.md#autoreadrs
+    // drain() or sleep(): see crates/wolf-core/tests/README.md#the-shared-harness--commonmodrs
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     loop {
         // Guard drops at the end of this statement (owned String).
