@@ -1,5 +1,45 @@
 # wolf-core decisions
 
-Last verified at commit `90dd5ed6a94bb59674066a1eede50c067f1cb8e1`.
+Last verified at commit `0caa4b8d7b34477e98b1f3ee12625ebd3b1d0418`.
+
+The rationale behind the decisions of [`crates/wolf-core/README.md`](../crates/wolf-core/README.md). The decisions of the crate's modules are explained in [the `src/` decisions](crates-wolf-core-src-decisions.md).
 
 ## The one hard rule
+
+> `wolf-core` must compile with no GUI toolkit in its dependency tree.
+
+This is what lets one core serve both front-ends, and it is checked, not assumed. The `wolf-core-deps` gate of [`gates.sh`](../gates.sh) lists core's dependency graph on each platform, and fails on any entry that matches a pattern in [`tools/lint/wolf_core_forbidden_deps.txt`](../tools/lint/wolf_core_forbidden_deps.txt). How and why each platform lists the graph is in the gates notes, for [Linux](gates.sh.md#linux-gates) and [macOS](gates.sh.md#macos-gates).
+
+The gate lists the graph of [`wolf-test-support`](../crates/wolf-test-support/README.md) too, though core does not depend on it. Every real-Neovim test of wolf-core and wolf-ffi, a `wolf_nvim_test`, links it, as does any other Bazel test that lists it in its `deps`, so a GUI crate in its graph would enter the Bazel graph, which the GTK stack is kept out of.
+
+The gate does not repin. After any dependency or feature change, repin `crate_universe`, because a feature change moves the Bazel lockfile even when no crate node is added.
+
+`wolf-gnome` is given no Bazel target at all, which is how the GTK stack stays out of the Bazel graph.
+
+Every dependency here was chosen partly because it is GUI-free:
+
+| Need | Dependency | Note |
+| --- | --- | --- |
+| State database | `rusqlite` (`bundled`) | Vendors SQLite via `cc`, so no system SQLite to provision. Probe SQLite's behaviour through this vendored build, never the host's `sqlite3` or Python's: those are other builds, and macOS's own keeps a failed connection's `-wal` and `-shm` where the vendored one deletes them ([`tests/db.rs`](../crates/wolf-core/tests/README.md#dbrs)) |
+| File traversal | `ignore` | ripgrep's pure-Rust walker |
+| File watching | `notify` (`=8.2.0`) | FSEvents through `fsevent-sys` on macOS, inotify on Linux. Pinned exactly because 8.2.1 swaps in `objc2-core-*` bindings, which the `wolf-core-deps` gate rejects. |
+| Config | `serde` (`derive`), `serde_yaml`, `dirs` |  |
+| State | `serde_json` |  |
+| Markdown preview | `pulldown-cmark`, `pulldown-cmark-escape` |  |
+| Math preview | `pulldown-latex` | Adds only `bumpalo` |
+| Terminal emulation | `wolf-vt` | The workspace binding over libghostty-vt, linked statically; [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) owns the pin |
+| Ptys and processes | `libc` | `openpty`, `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, `TIOCGWINSZ`, signals, `getpwuid_r` and `proc_pidinfo`, hand-rolled in place of a pty crate |
+| Random tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
+| The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
+| Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
+| Browser preview | none | Hand-rolled HTTP/1.1 on the existing tokio runtime, `net` and `time` features |
+
+The last two are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
+
+## Re-exports at the crate root
+
+`lib.rs` re-exports every public item at the crate root, so a consumer writes `wolf_core::Snapshot` and never needs to know which module owns a type. `app_state` is the exception, reached as `wolf_core::app_state::…`, because its `Cursor`, a saved pane's cursor, would collide with the root's `render::Cursor`.
+
+## The wolf command lives in this crate
+
+The `wolf` command is `src/bin/wolf.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, `open_channel.rs`, so the two sides cannot drift, and the command links no GUI toolkit because core has none.

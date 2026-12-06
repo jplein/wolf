@@ -20,7 +20,7 @@ Read [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md) first. It h
 - `WolfCoreHandle` — Opaque and main-thread-only: `WolfCore` is not `Send`.
 - `wake_token(&self) -> u64` — Routing identity for this core's wakes. Tokens start at 1, leaving 0 free as the front-end's "no core" sentinel.
 - `shutdown(&self)` — Takes the core out of the handle and shuts it down through `WolfCore::shutdown`; every method afterwards returns its empty-backed value. Neovim quits with `qa!`, which discards every unsaved buffer and deletes its swap file.
-- `kill(&self)` — `shutdown` through [`WolfCore::kill`](../../wolf-core/src/README.md#apirs), which force-kills Neovim, so the swap files of its unsaved buffers survive: for a close the tab's Neovim did not check.
+- `kill(&self)` — `shutdown` through [`WolfCore::kill`](../../wolf-core/src/api.rs), which force-kills Neovim, so the swap files of its unsaved buffers survive: for a close the tab's Neovim did not check.
 - `set_ui_focus(&self, gained: bool)` — `nvim_ui_set_focus`, reporting whether the tab this core serves has focus. nvim fires `FocusGained` on every `true`, which runs the autoread `:checktime`, so the front-end sends each edge once.
 
 The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live in `generated/wolf_ffi_wake.h` rather than in `mod ffi`; see [`wolf-ffi-decisions.md`](../../../notes/wolf-ffi-decisions.md).
@@ -95,7 +95,7 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `focus_win(&self, win: i64)` — Click-to-focus and resolved focus-direction moves.
 - `close_pane(&self)` — Close Pane: closes the split rather than the buffer, through `init.lua`'s [`wolf_close_pane`](../../../specs/init-lua-contract.md#wolf_close_pane). On the tab's last pane, the terminal drawer not counting, it closes the tab as `:q` does there.
 - `split_horizontal(&self)`, `split_vertical(&self)` — Stacked (`:split`) and side-by-side (`:vsplit`) splits of Neovim's current window, through `WolfCore::split_pane`.
-- `open_split_left(&self, path: String) -> i64` — [`WolfCore::open_split_left`](../../wolf-core/src/README.md#apirs), the whole-tab split with `path` on the left. No split intent follows, so the caller binds the window it returns. Blocks briefly; 0 on failure or after shutdown.
+- `open_split_left(&self, path: String) -> i64` — [`WolfCore::open_split_left`](../../wolf-core/src/api.rs), the whole-tab split with `path` on the left. No split intent follows, so the caller binds the window it returns. Blocks briefly; 0 on failure or after shutdown.
 - `rebuild_tab(&self, tab: &FfiAppTab) -> Vec<i64>` — Realizes a saved tab's root in the current tabpage's lone window, returning the window handles in leaf order; empty when the tab has no root or the core is gone. It checks no file, so pass it `FfiAppTab::restored`'s output. When it returns, `win_buffer` and `previews` already report every returned window. A terminal pane's window already shows its new session, and Neovim's current window and `active_win` are already the zoomed pane's, else the focused pane's, when the tab names one.
 - `pane_status_for_grid(&self, grid: u64) -> FfiPaneStatus` — The statusbar strings for the window drawing into `grid`.
 - `win_buffer(&self, win: i64) -> FfiWinBuffer` — What window `win` shows, read from core's `win_buffers` by handle. The front-end reads persisted leaf paths through it.
@@ -105,13 +105,13 @@ The `extern "C"` wake registrations, `wolf_ffi_set_wake` and its siblings, live 
 - `full_width_for_win(&self, win: i64) -> bool` — The per-window flag the front-end threads into a pane's geometry.
 - `FfiLayoutIntent::kind/orientation/dir/from/win` — A tagged flattening of `wolf_core::LayoutIntent`. Fields a given kind does not use read as 0.
 - `FfiWinInfo::grid/win/hidden` — `grid` is `>= 2` for editor windows.
-- `FfiPaneStatus::filename/display_path/abs_path` — core's `PaneStatus`, whose rules are [`pane_status.rs`](../../wolf-core/src/README.md#pane_statusrs)'s. `abs_path` is never relativized.
+- `FfiPaneStatus::filename/display_path/abs_path` — core's `PaneStatus`, whose rules are [`pane_status.rs`](../../wolf-core/src/pane_status.rs)'s. `abs_path` is never relativized.
 - `FfiWinBuffer::reported/abs_path/terminal` — `reported` is whether `win_buffers` has the window; it is false for an unknown window or a shut-down core. `abs_path` is the canonical path `FfiPaneStatus::abs_path` gives a current-tabpage window, `""` when unnamed or unreported. `terminal` is the session the window shows, and a non-zero value is what makes its pane a terminal pane.
 - `FfiWindowCursor::found/line/col/top_line` — `found` is false for `win <= 0`, an unknown window, an RPC error or timeout, or a shut-down core, and every other field then reads 0. `line` and `top_line` are 1-based, and `col` is a 0-based byte column.
 
 ### Terminal sessions
 
-[Terminal panes](../../../specs/terminal-panes.md) owns the contract and core's [`terminal.rs`](../../wolf-core/src/README.md#terminalrs) the behaviour; these are thin maps onto `WolfCore`'s session methods. A session id is a `u64`, and `0` means none.
+[Terminal panes](../../../specs/terminal-panes.md) owns the contract and core's [`terminal.rs`](../../wolf-core/src/README.md#sessions) the behaviour; these are thin maps onto `WolfCore`'s session methods. A session id is a `u64`, and `0` means none.
 
 - `open_terminal(&self, win: i64, target: u8, command: String) -> u64` — `target` per `mod terminal_target`, and a `win` of 0 is Neovim's current window. `""` runs the user's shell and anything else runs as `/bin/sh -c <command>`, so the session's `shell` reads `sh`. The command is one string because only tests pass one and swift-bridge is not known to accept a `Vec<String>` parameter. Blocks briefly; 0 on failure, for an unknown `target` or after shutdown.
 - `bind_terminal(&self, id: u64, win: i64, target: u8) -> bool` — Shows a running session as `open_terminal` places a new one; false for an unknown id or `target`.
@@ -166,13 +166,13 @@ Core's tabpage API, for a front-end whose tabs are tabpages of one Neovim. A mac
 - `cwd(&self) -> String` — nvim's live canonicalized cwd, tracking `:cd` and `DirChanged`.
 - `current_file(&self) -> String` — `""` for an unnamed buffer.
 - `new_buffer(&self)` — An empty markdown-typed buffer named the next free `Untitled N.md`, not written to disk.
-- `recent_dirs(&self) -> Vec<String>` — [`WolfCore::recent_dirs`](../../wolf-core/src/README.md#apirs) as strings, empty once the core is gone. Drives File > Open Recent.
-- `record_recent_dir(&self, path: String)` — [`WolfCore::record_recent_dir`](../../wolf-core/src/README.md#apirs), Open Folder's record of the folder it opened, on the core of the tab that lands there. A no-op once the core is gone.
+- `recent_dirs(&self) -> Vec<String>` — [`WolfCore::recent_dirs`](../../wolf-core/src/api.rs) as strings, empty once the core is gone. Drives File > Open Recent.
+- `record_recent_dir(&self, path: String)` — [`WolfCore::record_recent_dir`](../../wolf-core/src/api.rs), Open Folder's record of the folder it opened, on the core of the tab that lands there. A no-op once the core is gone.
 - `wolf_ffi_ancestors_to_reveal(rel_path: String) -> Vec<String>` — The ancestor directories the sidebar expands before revealing a file.
 
 ### The open channel
 
-The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-open.md#2-the-channel), over core's [`OpenListener`](../../wolf-core/src/README.md#open_channelrs). The listener is process-wide, not per core ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
+The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-open.md#2-the-channel), over core's [`OpenListener`](../../wolf-core/src/open_channel.rs). The listener is process-wide, not per core ([why](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 - `wolf_ffi_open_listen(state_dir: String) -> String` — Binds the listener in `state_dir`, `""` meaning core's, first dropping one already bound. `""` on success, else the error's message.
 - `wolf_ffi_open_stop()` — Drops the listener, which removes its socket.
@@ -180,15 +180,15 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `wolf_ffi_open_item(path: String) -> FfiOpenItem` — `path` resolved as a request with no tab ID, which is Finder's route ([§7](../../../specs/cli-and-file-open.md#7-finder-and-gnome-files)). `""` is an activate.
 - `FfiOpenItem::kind/path/tab_id` — `kind` per `mod open_kind`, `tab_id` lowercase; a string is `""` when absent.
 - `FfiOpenItem::waits() -> bool` — Whether the item still holds a wait.
-- `WolfCoreHandle::wait_on(&self, item: &FfiOpenItem)` — Takes the item's wait and hands it to [`WolfCore::wait_on`](../../wolf-core/src/README.md#apirs) for the item's file, queued behind its placement. A no-op for an item with no wait; a target that is not a file, or a core shut down, ends the wait with `1`.
+- `WolfCoreHandle::wait_on(&self, item: &FfiOpenItem)` — Takes the item's wait and hands it to [`WolfCore::wait_on`](../../wolf-core/src/api.rs) for the item's file, queued behind its placement. A no-op for an item with no wait; a target that is not a file, or a core shut down, ends the wait with `1`.
 
 **Take drained items with `pop()`, never by iterating the vec.** Iterating a `RustVec` only borrows its items, and dropping the vec drops every item still in it, which ends each wait with `1` before the file is placed.
 
 ### Commands and the command palette
 
 - `drain_commands(&self) -> Vec<FfiCommand>` — User-triggered `:Wolf…` Ex-commands and `require('wolf')` Lua calls, in arrival order.
-- `request_close_tab(&self) -> u8` — `mod close_tab_answer`: Close Tab's check in the tab's Neovim, through [`WolfCore::request_close_tab`](../../wolf-core/src/README.md#apirs). It blocks up to the RPC timeout, so a front-end asks only an `ALIVE` core, but answers `WAITING` at once, unasked, while Neovim waits on the user, and the front-end keeps and raises the tab. `CLOSING` means the tab closes on its drained `close_tab`, and `NO_ANSWER`, which a shut-down core also gives, means the caller closes the tab unchecked.
-- `request_unsaved(&self) -> u8` — `mod unsaved_answer`: Close Window's and Quit's silent ask of the tab's Neovim, through [`WolfCore::request_unsaved`](../../wolf-core/src/README.md#apirs). It blocks, and answers `WAITING`, as `request_close_tab` does. `NO_ANSWER`, which a shut-down core also gives, counts as clean.
+- `request_close_tab(&self) -> u8` — `mod close_tab_answer`: Close Tab's check in the tab's Neovim, through [`WolfCore::request_close_tab`](../../wolf-core/src/api.rs). It blocks up to the RPC timeout, so a front-end asks only an `ALIVE` core, but answers `WAITING` at once, unasked, while Neovim waits on the user, and the front-end keeps and raises the tab. `CLOSING` means the tab closes on its drained `close_tab`, and `NO_ANSWER`, which a shut-down core also gives, means the caller closes the tab unchecked.
+- `request_unsaved(&self) -> u8` — `mod unsaved_answer`: Close Window's and Quit's silent ask of the tab's Neovim, through [`WolfCore::request_unsaved`](../../wolf-core/src/api.rs). It blocks, and answers `WAITING`, as `request_close_tab` does. `NO_ANSWER`, which a shut-down core also gives, counts as clean.
 - `show_unsaved(&self) -> bool` — Echoes E37 or E162 in the tab a refused Close Window or Quit shows, once it is selected: `true` when it echoed, and `false` when nothing is unsaved, at once while Neovim waits on the user, on an error or for a shut-down core.
 - `FfiCommand::kind() -> u8` — `mod command_kind`. The packing match is exhaustive, so a new `wolf_core::Command` variant is a compile error here.
 - `wolf_ffi_command_count() -> u8` — `wolf_core::COMMAND_SPECS.len()`, one past the highest `command_kind`.
@@ -218,7 +218,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 - `start_search(&self, query: String, use_regex: bool, case_sensitive: bool, all_files: bool) -> FfiSearch` — A ripgrep-backed session fed by the search wake. The three booleans are the panel's toggle buttons. An unset `WOLF_RG_BIN` degrades to no results rather than an error.
 - `ignorecase(&self) -> bool` — Read once to seed the panel's case-sensitivity toggle as its inverse. Blocks briefly.
 - `FfiSearch::version(&self) -> u64` — Same zero-means-absent convention as `FfiFileSearch::version`.
-- `FfiSearch::projection(&self, budget: u32) -> FfiSearchProjection` — Core's [`SearchSession::projection`](../../wolf-core/src/README.md#searchrs) at `budget` characters, flattened; empty when no session backs the handle.
+- `FfiSearch::projection(&self, budget: u32) -> FfiSearchProjection` — Core's [`SearchSession::projection`](../../wolf-core/src/search.rs) at `budget` characters, flattened; empty when no session backs the handle.
 - `FfiSearchProjection` — Rows run in display order, a file row and then its line rows.
 - `FfiSearchProjection::text/text_ends` — Every string the rows draw packed into one: each file's label, then its absolute path, then the display text of each of its line rows. `text_ends` holds each string's end byte offset.
 - `FfiSearchProjection::file_line_counts` — The line rows under each file row. `line_numbers`, `line_columns`, `truncated_left`, `truncated_right` and `range_counts` hold one entry per line row. `line_numbers` are 1-based, and `line_columns` are byte offsets into the file's line, not the display text, because they feed `open_at`.
@@ -290,7 +290,7 @@ The app's side of the [`wolf` command's channel](../../../specs/cli-and-file-ope
 
 ### Application state
 
-The builder, submit and readers over core's [`AppStateStore`](../../wolf-core/src/README.md#app_state_storers). The write side pushes a fresh window state through free functions, since a recursive tree cannot cross a scalar bridge as one value. Every window shares the process-wide `SHARED_APP_STATE`, opened lazily over the state directory, because the store's unchanged-tree check is per handle; with no state directory, a commit writes nothing and the reads are empty. `shutdown` does not flush it: the final write is a front-end step taken before any Neovim exits.
+The builder, submit and readers over core's [`AppStateStore`](../../wolf-core/src/app_state_store.rs). The write side pushes a fresh window state through free functions, since a recursive tree cannot cross a scalar bridge as one value. Every window shares the process-wide `SHARED_APP_STATE`, opened lazily over the state directory, because the store's unchanged-tree check is per handle; with no state directory, a commit writes nothing and the reads are empty. `shutdown` does not flush it: the final write is a front-end step taken before any Neovim exits.
 
 - `wolf_ffi_app_state_begin()` — Clears the window state, its recency and the node stack.
 - `wolf_ffi_app_state_add_window(has_position, x, y, width, height, active_tab)` — Frontmost first. `x` and `y` are stored as unset when `has_position` is false.
@@ -300,14 +300,14 @@ The builder, submit and readers over core's [`AppStateStore`](../../wolf-core/sr
 - `wolf_ffi_app_state_push_pane(kind, path, weight)`, `wolf_ffi_app_state_push_layout(orientation, child_count, weight)`, `wolf_ffi_app_state_commit_root()` — A post-order token replay that assembles the last tab's root: a layout pops its `child_count` nodes, and `commit_root` attaches the one remaining node, a no-op unless exactly one remains. An unknown `kind` pushes an empty edit pane, so a later layout's count still matches.
 - `wolf_ffi_app_state_pane_cursor(line, col, top_line)`, `wolf_ffi_app_state_pane_scroll(scroll)` — Apply to the pane just pushed when it is an edit or a preview pane respectively.
 - `wolf_ffi_app_state_push_recency(tab)` — Appends to the last window's recency, most recently selected first. It picks a directory's project state and is never stored.
-- `wolf_ffi_app_state_commit()` — Submits the state with its recency, by [`submit`](../../wolf-core/src/README.md#app_state_storers)'s rule. `wolf_ffi_app_state_flush() -> bool` blocks until the pending write was attempted, and is true when it was in time, within an internal timeout, or no store exists.
+- `wolf_ffi_app_state_commit()` — Submits the state with its recency, by [`submit`](../../wolf-core/src/app_state_store.rs)'s rule. `wolf_ffi_app_state_flush() -> bool` blocks until the pending write was attempted, and is true when it was in time, within an internal timeout, or no store exists.
 - `wolf_ffi_app_state_window_state() -> FfiAppState` — The launch read. Empty with no store, nothing saved, or a table from a newer build.
 - `wolf_ffi_app_state_project_state(directory) -> FfiProjectState` — The Open Folder read, which marks the row used. `found` is false when there is none, and `tab().directory()` is the directory asked for.
 - `wolf_ffi_app_state_project_tab(directory) -> FfiProjectTab` — The tab Open Folder focuses, by `app_state::project_tab` over the scratch as the builder fed it, without a commit. It clears nothing and never opens the store, so a seam test can ask it outside the store's lifetime. `FfiProjectTab::found()` is false when no tab is open on `directory`; `window()`, frontmost first, and `tab()`, in tab-bar order, then read 0.
 - `wolf_ffi_app_state_choose_pane(file) -> FfiPaneChoice` — [§5.2](../../../specs/cli-and-file-open.md#52-choosing-the-pane)'s choice for `file` in the scratch's last window's last tab, by `file_open::choose_pane`; with no tab, a split. `FfiPaneChoice::placement` is per `mod pane_placement`, and `pane` is depth-first, 0 for a split.
 - `wolf_ffi_app_state_project_directory(file) -> String` — By `file_open::project_directory`, every scratch tab's non-empty directory counting as open.
 - `FfiAppState::windows`, `FfiAppWindow`, `FfiAppTab`, `FfiAppNode` — Accessors over core's model. A field that was not saved or does not apply reads 0, `""`, `false`, `UNSET` or `NONE`, with a `has_…` accessor wherever 0 is also a real value. A missing root and an out-of-range `child` read as an empty edit pane. `FfiAppWindow::minimized` is the saved flag.
-- `FfiAppTab::restored() -> FfiAppTab` — The tab as [`app_state::restored_tab`](../../wolf-core/src/README.md#app_staters) restores it, with the same directory: a missing file becomes an empty pane in place, and a zoom on it is dropped. The front-end reads its saved tab as is and rebuilds this one.
+- `FfiAppTab::restored() -> FfiAppTab` — The tab as [`app_state::restored_tab`](../../wolf-core/src/app_state.rs) restores it, with the same directory: a missing file becomes an empty pane in place, and a zoom on it is dropped. The front-end reads its saved tab as is and rebuilds this one.
 
 ## Discriminant tables
 

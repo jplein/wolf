@@ -373,7 +373,7 @@ Purpose: the glue for the action namespace: `gio` actions, the primary menu, the
 - One settle point, over [`workspace.rs`](#workspacers)'s `reroot_decision`, moves the sidebar's root for a typed `:cd`, a switch and a filled tab alike.
 - The search chord and a [toggle click](sidebar/README.md#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
 - A tab moved into a window it is alone in gives the search panel its recorded fields, as a launch does, from an idle, since libadwaita selects it only after `page-attached`.
-- Save As pins the restart generation with its buffer, so a restart under its dialog refuses the save ([why](../../wolf-core/src/README.md#pumprs)).
+- Save As pins the restart generation with its buffer, so a restart under its dialog refuses the save ([why](../../wolf-core/src/README.md#liveness-and-restart)).
 - Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)). A drained `close_tab` closes the tab that queued it ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)).
 - The empty state's `background` class makes it opaque and colours it until [`EmptyStateStyle`](#titlebar_backgroundrs) applies `Normal`.
 

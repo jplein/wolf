@@ -1,6 +1,8 @@
-# wolf-core decisions: preview
+# wolf-core/src decisions: preview
 
 Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+
+A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
 ## Browser preview security
 

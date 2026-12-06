@@ -1,12 +1,13 @@
-# wolf-core decisions: opening files
+# wolf-core/src decisions: opening files
 
 Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+
+A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
 ## Opening files from outside Wolf
 
 [The `wolf` command and opening files](../../specs/cli-and-file-open.md) owns the contract. These are the decisions behind core's half of it.
 
-- The `wolf` command is `src/bin/wolf.rs` in this crate, not a crate of its own. The client and the listener share one protocol module, so the two sides cannot drift, and the command links no GUI toolkit because core has none.
 - One `OpenListener` serves an app process, on std threads rather than a core's tokio runtime, because every core belongs to a tab that can close.
 - Each connection is served on a thread of its own, with the read timeout `OPEN_REQUEST_TIMEOUT` and the line cap `OPEN_REQUEST_MAX`, so a client that stalls or floods holds up no other and holds no thread for long.
 - A plain request is queued and the wake fired before `Taken` is sent, so a command that exited `0` has its request in the queue. A wait is answered `Taken` first and queued after, because once queued it can end at any moment, and its end must never reach the command ahead of `Taken`.

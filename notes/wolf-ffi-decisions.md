@@ -6,7 +6,7 @@ The durable constraints behind the Rust-to-Swift bridge. Read this before changi
 
 ## Containment
 
-swift-bridge is confined to this crate's dependency graph and never enters [`wolf-core`](../crates/wolf-core/README.md)'s tree. That is what keeps core's one hard rule enforceable; see [wolf-core-decisions.md](wolf-core-decisions.md).
+swift-bridge is confined to this crate's dependency graph and never enters [`wolf-core`](../crates/wolf-core/README.md)'s tree. That is what keeps core's one hard rule enforceable; see [wolf-core's decisions](crates-wolf-core-decisions.md#the-one-hard-rule).
 
 ## The wake is a registered C function pointer, not `extern "Swift"`
 

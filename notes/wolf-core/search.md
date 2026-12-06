@@ -1,6 +1,8 @@
-# wolf-core decisions: search
+# wolf-core/src decisions: search
 
 Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+
+A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
 ## The content-search ceiling
 
@@ -24,7 +26,7 @@ A watcher remove or rename forces a rescan, since it may take a listed file away
 
 The nvim triggers are two classes. Path-carrying buffer events (`BufWritePost` conditional, `BufFilePost`/`BufDelete` force) cover changes nvim makes itself; path-less refocus-edge force events (`ShellCmdPost`/`FocusGained`) catch mutations that fire no buffer event — a `:!git mv`, an external terminal or Finder while the app is unfocused. Core adds a path-less force of its own, a terminal pane losing focus (`terminal_focus(id, false)`), which covers a command run in a terminal pane, the drawer's included: every exit from one passes a focus loss.
 
-The refocus-edge triggers stay beside the watcher because the edges are human-paced and the debounce plus the equality skip bound each to at most one no-op walk, and because they are the only path when the watcher cannot run (see [the limitations](../wolf-core-decisions.md#present-limitations)).
+The refocus-edge triggers stay beside the watcher because the edges are human-paced and the debounce plus the equality skip bound each to at most one no-op walk, and because they are the only path when the watcher cannot run (see [the limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
 
 A rescan is walk-then-swap, never streaming: a delete can only be expressed by wholesale replacement, so the re-walk collects into a local vec and replaces the session's list under one short write lock, bumping `version`. A result equal to the current listing skips both the swap and the version bump, so a no-op event — a `:bdelete` of a still-existing file — causes no UI churn.
 

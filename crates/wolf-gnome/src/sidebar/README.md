@@ -10,7 +10,7 @@ Purpose: [`sidebar.rs`](#sidebarrs)'s Search page, a field and three toggles ove
 
 **Decisions**
 
-- The rows and the status line come from core's [`SearchSession::projection`](../../../wolf-core/src/README.md#searchrs), so the panel neither projects nor caps the matches itself.
+- The rows and the status line come from core's [`SearchSession::projection`](../../../wolf-core/src/search.rs), so the panel neither projects nor caps the matches itself.
 - The wake drain only arms [`refresh_coalescer.rs`](../README.md#refresh_coalescerrs)'s trailing refresh. A drain that rebuilds on every wake never yields while `rg` outruns it, so the window cannot paint and Escape is never delivered.
 - Regex on and `All` off (Markdown-only) match the counterpart; case starts off, since `ignorecase()` blocks.
 - The list's `navigation-sidebar` class keeps the selection tint neutral, for OCR of the preselected row.

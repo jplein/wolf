@@ -184,7 +184,7 @@ Headless; real SQLite files in tempdirs.
 **Covers**
 
 - The cache half of [the storage rules](../../../specs/application-state.md#1-storage).
-- [Private state](../../../notes/wolf-core-decisions.md#private-state) for what a store creates or opens.
+- [Private state](../../../notes/crates-wolf-core-src-decisions.md#private-state) for what a store creates or opens.
 
 **Gotchas** — The not-a-database fixture writes a garbage `-shm` and no `-wal`. A garbage `-wal` makes SQLite delete both sidecars itself when the failing connection closes, which hides whether the heal deleted them; the `-shm` is checked by inode against a hard-linked witness.
 
@@ -414,13 +414,13 @@ Real Neovim.
 
 Real Neovim, in a binary of its own.
 
-**Covers** — [private state](../../../notes/wolf-core-decisions.md#private-state) at a core start.
+**Covers** — [private state](../../../notes/crates-wolf-core-src-decisions.md#private-state) at a core start.
 
 #### `prompt_input.rs`
 
 Real Neovim.
 
-**Covers** — the key answering a Neovim prompt reaching Neovim while the [pump](../src/README.md#pumprs)'s call that raised it is unanswered.
+**Covers** — the key answering a Neovim prompt reaching Neovim while the [pump](../src/pump.rs)'s call that raised it is unanswered.
 
 #### `query_order.rs`
 

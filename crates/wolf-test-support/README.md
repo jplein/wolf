@@ -11,7 +11,7 @@ Each consumer's `tests/common/mod.rs` re-exports what its tests use and keeps th
 
 It is never a normal dependency of a shipped crate. Bazel enforces that through `testonly`; Cargo enforces nothing, so it is a rule to keep.
 
-The `wolf-core-deps` gate lists its dependency graph beside wolf-core's, for the reason [the one hard rule](../../notes/wolf-core-decisions.md#the-one-hard-rule) gives. It depends on wolf-core and `std` alone.
+The `wolf-core-deps` gate lists its dependency graph beside wolf-core's, for the reason [the one hard rule](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule) gives. It depends on wolf-core and `std` alone.
 
 **Gotchas**
 

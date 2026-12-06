@@ -405,7 +405,7 @@ WOLF_LOG=wolf_core=debug bazel run //crates/wolf-macos:Wolf                  # m
 WOLF_LOG=wolf_core=debug nix develop --command cargo run -p wolf-gnome    # Linux
 ```
 
-The default `warn` level surfaces the RPC-timeout warning naming the wedged call, and every error Neovim answers an input event's request with. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers. See [`crates/wolf-core/src/README.md`](crates/wolf-core/src/README.md) for what the subscriber carries.
+The default `warn` level surfaces the RPC-timeout warning naming the wedged call, and every error Neovim answers an input event's request with. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers.
 
 ## Frame-time instrumentation
 
@@ -536,6 +536,6 @@ On the Linux secondary `gates.sh` runs under rootless Podman with no device node
 
 ## The dependency boundary
 
-`wolf-core` must compile with no GUI toolkit in its dependency tree; how that is checked, and why, is in [the wolf-core decisions](notes/wolf-core-decisions.md#the-one-hard-rule). After any dependency or feature change, repin `crate_universe` as described above.
+`wolf-core` must compile with no GUI toolkit in its dependency tree; how that is checked, and why, is in [wolf-core's decisions](notes/crates-wolf-core-decisions.md#the-one-hard-rule). After any dependency or feature change, repin `crate_universe` as described above.
 
 `wolf-gnome` is deliberately given no Bazel target, which is what keeps the GTK stack out of the Bazel graph; see [`wolf-gnome-decisions.md`](notes/wolf-gnome-decisions.md).

@@ -6,7 +6,7 @@
 nvim --embed --clean -u <init.lua> -i NONE
 ```
 
-with `NVIM_APPNAME=wolf`, the `XDG_*` dirs pinned under a private temp dir, `WOLF_SWAP_DIR`, `WOLF_SPELL_DIR` and `WOLF_BACKUP_DIR` always exported, and `WOLF_RUNTIME_USER_DIR` / `WOLF_PARSERS_USER_DIR` exported when the platform state dir resolves (see [`state.rs`](../../crates/wolf-core/src/README.md#staters) for the resolvers).
+with `NVIM_APPNAME=wolf`, the `XDG_*` dirs pinned under a private temp dir, `WOLF_SWAP_DIR`, `WOLF_SPELL_DIR` and `WOLF_BACKUP_DIR` always exported, and `WOLF_RUNTIME_USER_DIR` / `WOLF_PARSERS_USER_DIR` exported when the platform state dir resolves (see [`state.rs`](../../crates/wolf-core/src/state.rs) for the resolvers).
 
 Which copy is loaded depends on the tree. The macOS app resolves a `WOLF_INIT_LUA` override first, then the bundled `Contents/Resources/init.lua`, then the in-repo `runtime/nvim/init.lua` (see [`TabCore.swift`](../../crates/wolf-macos/Sources/WolfMacOS/TabCore.swift)'s `initLuaPath`).
 
@@ -58,7 +58,7 @@ With no `curl` on `PATH` for the download, the handler toasts a warning instead 
 
 **`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads, and a broken user file costs a `:messages` warning rather than the editor. Two kinds of Wolf setting come later and win. The keys, abbreviations and commands the `wolf_setup_*` steps install once core has attached, such as the `<C-w>` window chords, replace a user mapping of the same key, and the options `init.lua`'s autocommands set per buffer, such as `'spell'`, override a user's global value.
 
-A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)). Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/README.md#staters) describes.
+A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)). Core seeds it once into an empty directory and never rewrites it, as [`state.rs`](../../crates/wolf-core/src/state.rs) describes.
 
 **A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
 

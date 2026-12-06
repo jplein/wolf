@@ -1,6 +1,6 @@
 # wolf-core/src/terminal
 
-The submodules of [`terminal.rs`](../README.md#terminalrs), which holds the public types and the registry. [Terminal panes](../../../../specs/terminal-panes.md) is authoritative for what a session does, and the threading and ownership decisions are in [wolf-core/terminal-sessions.md](../../../../notes/wolf-core/terminal-sessions.md#terminal-sessions).
+The submodules of [`terminal.rs`](../terminal.rs), which holds the public types and the registry. [Terminal panes](../../../../specs/terminal-panes.md) is authoritative for what a session does, and the threading and ownership decisions are in [wolf-core/terminal-sessions.md](../../../../notes/wolf-core/terminal-sessions.md#terminal-sessions).
 
 ## Files
 

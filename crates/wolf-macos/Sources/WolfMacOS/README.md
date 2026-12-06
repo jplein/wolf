@@ -460,7 +460,7 @@ Purpose: One tab's captive Neovim, wake token and crash restart, serving its vie
 
 **Gotchas**
 
-- The respawn reopens files as queued input, which [a blocking call](../../../wolf-core/src/README.md#apirs) such as `open_terminal` overtakes; so terminals restore through `queue_bind_terminal`.
+- The respawn reopens files as queued input, which [a blocking call](../../../wolf-core/src/README.md#input-and-blocking-queries) such as `open_terminal` overtakes; so terminals restore through `queue_bind_terminal`.
 
 #### `TabGroupObserver.swift`
 

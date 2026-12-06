@@ -1,10 +1,12 @@
-# wolf-core decisions: threading
+# wolf-core/src decisions: threading
 
 Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
 
+A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
+
 ## Liveness and restart
 
-Core keeps a lock-free `Arc<AtomicU8>` liveness cell (`Alive` / `NotResponding` / `Dead`) alongside a clone of the redraw wake, mutated only through [`liveness`](../../crates/wolf-core/src/README.md)'s transition helpers so each real change fires the wake exactly once.
+Core keeps a lock-free `Arc<AtomicU8>` liveness cell (`Alive` / `NotResponding` / `Dead`) alongside a clone of the redraw wake, mutated only through [`liveness`](../../crates/wolf-core/src/liveness.rs)'s transition helpers so each real change fires the wake exactly once.
 
 A supervisor task owns the io-loop join handle and marks the process `Dead` on stdout EOF, whether clean or a crash — unless the per-process `shutting_down` flag is set, so an intentional shutdown does not report a spurious crash.
 
@@ -12,7 +14,7 @@ A supervisor task owns the io-loop join handle and marks the process `Dead` on s
 
 Core sets the disposition rather than each host, because core is what writes the pipe, and the app and the test host would each need the call. `std::process::Command` restores the default in every child it spawns, so Neovim, `rg` and the terminal sessions' shells keep the usual `SIGPIPE`.
 
-Stall detection has two sites, the blocking queries and the input pump, and both judge one call at a time. A call, or a query's wait for its turn, that outlasts the RPC budget escalates `Alive → NotResponding`, and an answer clears it, as does a query's probe or turn reporting a wait, both by `compare_exchange`, so neither can downgrade `Dead`. The pump keeps awaiting a stalled call rather than dropping it ([why](../../crates/wolf-core/src/README.md#pumprs)). It marks and clears only while its batch's handle is still current, so a call sent to a replaced Neovim cannot report on the fresh one.
+Stall detection has two sites, the blocking queries and the input pump, and both judge one call at a time. A call, or a query's wait for its turn, that outlasts the RPC budget escalates `Alive → NotResponding`, and an answer clears it, as does a query's probe or turn reporting a wait, both by `compare_exchange`, so neither can downgrade `Dead`. The pump keeps awaiting a stalled call rather than dropping it ([why](../../crates/wolf-core/src/pump.rs)). It marks and clears only while its batch's handle is still current, so a call sent to a replaced Neovim cannot report on the fresh one.
 
 The pump's budget re-arms each time it elapses, and when a Neovim prompt is showing then, the pump clears rather than marks, because the user is late, not Neovim, and the overlay would cover the prompt. A probe answer that reads as waiting on the user clears it too. Any other answer clears nothing: a call that runs Neovim's event loop past the budget is a stall, and clearing it on each retry would flap the overlay.
 
@@ -24,7 +26,7 @@ A failed step or the end of the limit kills the process with `kill_in_place` bef
 
 `spawn` also sets `kill_on_drop`, for a drop that never reaches that kill, such as a `WolfCore` dropped without `shutdown`. Without it the dropped Neovim lives on, because nvim-rs's io loop holds a clone of the RPC writer, which keeps the child's stdin open.
 
-Core decides whether a dead Neovim restarts automatically, and a front-end asks `may_auto_restart` and keeps no count, so both platforms obey one [limit](../../crates/wolf-core/src/README.md#restart_budgetrs). It stops a Neovim that dies on what it reopens from restarting forever. The user's `restart_nvim` never asks, so it stops a loop and never a user.
+Core decides whether a dead Neovim restarts automatically, and a front-end asks `may_auto_restart` and keeps no count, so both platforms obey one [limit](../../crates/wolf-core/src/restart_budget.rs). It stops a Neovim that dies on what it reopens from restarting forever. The user's `restart_nvim` never asks, so it stops a loop and never a user.
 
 Every `restart_nvim` past its `Ok(false)` no-ops counts, the user's and a failed respawn included, and counts before the respawn. A failed respawn re-marks `Dead` and wakes, so counting only successes would retry a respawn that keeps failing forever.
 
@@ -53,7 +55,7 @@ The front-end reads liveness on each wake to drive its crash and stall overlay.
 - nvim-rs runs those two loops under one `try_join`, so when the io loop fails at a dying Neovim's stdout EOF, the handler loop is dropped with every notification still queued. The last redraw batches and emits before a death may never land, and nothing may rely on them. The restart's reset covers everything they feed but the commands queue, so a `wolf_command` sent in Neovim's last moment can be lost.
 - Input is delivered through an ordered FIFO channel to a single consumer task, which fuses a run of consecutive `Key` events into one `nvim_input` call. This keeps keystrokes in order and makes a burst produce a single redraw flush.
 - A pump call can wait on the user. Neovim answers a request only when its handler returns, and a prompt raised inside one holds it open: `:write` over a file changed on disk asks y/n, and `nvim_ui_set_focus` runs the `FocusGained` file check, whose W12 asks about a buffer changed on both sides. A request also waits in Neovim's queue behind a half-typed chord such as `<C-w>`. A pump that only awaited the call would hold back the key that answers it, a deadlock.
-- So while a call is unanswered the pump keeps receiving, holds what arrives, and probes `nvim_get_mode`. An answer that reads as waiting, by `block_on_rpc`'s rule below, releases the oldest held key, mouse or scroll event through Neovim's fast input calls ([`pump.rs`](../../crates/wolf-core/src/README.md#pumprs)).
+- So while a call is unanswered the pump keeps receiving, holds what arrives, and probes `nvim_get_mode`. An answer that reads as waiting, by `block_on_rpc`'s rule below, releases the oldest held key, mouse or scroll event through Neovim's fast input calls ([`pump.rs`](../../crates/wolf-core/src/pump.rs)).
 - An answer alone does not mean waiting. A call that runs the event loop, such as `:sleep` or `vim.wait`, answers the probe at once with `blocking: false` and mode `n`, and a key released then lands ahead of every state event held behind the call, since Neovim runs typeahead before queued requests. So such an answer releases nothing, and the pump asks again after `PROBE_RETRY_DELAY`, since the call may still raise a prompt, as `:write` does after its `BufWritePre`. Measured on Neovim 0.12.6.
 - W12 inside the focus call is intermittent: Neovim throttles its focus check to once per 2 s and defers a throttled one, like `WolfAutoRead`'s autocmd `:checktime`, to its main loop, where keys always flowed.
 - `block_on_rpc` asks the same probe before its call and sends nothing while Neovim waits on the user, answering `NvimError::WaitingOnUser`. That is `blocking`, after `<C-w>`, a count or `"`, where a request waits for the next key, or a prompt mode, one beginning with `r`, at `:write`'s overwrite question, W12 or `confirm()`, where Neovim answers a request but runs it inside the prompt. An operator such as `d` is neither: Neovim reports `no` and answers requests. Measured on Neovim 0.12.6 over a channel attached as core attaches.

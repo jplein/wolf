@@ -1,6 +1,8 @@
-# wolf-core decisions: terminal sessions
+# wolf-core/src decisions: terminal sessions
 
 Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+
+A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
 ## Terminal sessions
 

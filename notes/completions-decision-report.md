@@ -8,7 +8,7 @@ Last verified at commit `acbe13e31ac3c7ae15b0ea88259a079df1221c8f`.
 >
 > The menu is Tab-triggered (Neovim's own completion), not type-ahead on every keystroke — the type-ahead UX in this report's mockup was not implemented. This report is retained for its background analysis of Mechanisms A/B; the **Decision** and **Design** sections below are superseded by Option C.
 >
-> This work also added **`ext_messages`** for the message toast (Feature 2 — `msg_show` / `msg_clear` / `msg_history_show` folded into `Snapshot.toast`), which this report did not cover. See `specs/architecture.md` decision 7 and `crates/wolf-core/src/README.md` for the as-built design.
+> This work also added **`ext_messages`** for the message toast (Feature 2 — `msg_show` / `msg_clear` / `msg_history_show` folded into `Snapshot.toast`), which this report did not cover. See `specs/architecture.md` decision 7 and `crates/wolf-core/src/render.rs` for the as-built design.
 
 ## Goal
 

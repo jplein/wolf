@@ -144,7 +144,7 @@ Each blocking call is bounded by the 5 s timeout, so the worst case multiplies: 
 
 ### P6. Content search has no ceiling at any layer
 
-Done: review-2 task 2 and review-2 task 3. Neither panel shows `truncated`, a limitation recorded in [`wolf-core-decisions.md`](../wolf-core-decisions.md#present-limitations).
+Done: review-2 task 2 and review-2 task 3. Neither panel shows `truncated`, a limitation recorded in [`wolf-core-decisions.md`](../crates-wolf-core-src-decisions.md#present-limitations).
 
 **Medium to high. Verified on macOS; reported for core and GNOME.**
 

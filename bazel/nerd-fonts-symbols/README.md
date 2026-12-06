@@ -33,7 +33,7 @@ The overlay leaves out the proportional face and the upstream `10-nerd-font-symb
 
 The release ships two notices: `LICENSE`, the project's MIT licence, and `README.md`, whose "Icon sets" table names each bundled glyph set's upstream, version and licence — CC BY 4.0, Apache 2.0, OFL 1.1, MIT, and one set marked unlicensed. Both packages ship both files whole: `Contents/Resources/fonts/nerd-fonts-symbols-LICENSE` and `nerd-fonts-symbols-README.md` in the bundle, and the same two names under `share/licenses/` in the Nix package.
 
-The text the About surfaces show is `crates/wolf-core/src/licenses/nerd-fonts-symbols-LICENSE.txt`, which [`licenses.rs`](../../crates/wolf-core/src/README.md#licensesrs) compiles in.
+The text the About surfaces show is `crates/wolf-core/src/licenses/nerd-fonts-symbols-LICENSE.txt`, which [`licenses.rs`](../../crates/wolf-core/src/licenses.rs) compiles in.
 
 ## Targets
 

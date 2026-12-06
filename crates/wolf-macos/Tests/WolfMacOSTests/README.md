@@ -150,7 +150,7 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 **Covers** — `TabCore.wolfTabId` over real cores started through `TabCore.start`: two tabs get distinct, lowercase version-4 IDs, and a session each starts prints its own tab's `WOLF_TAB_ID`. After a SIGKILL and the automatic restart, the ID is unchanged and a new session prints it.
 
-**Gotchas** — the restart reopens the tab's files as queued input, which [a blocking `open_terminal`](../../../wolf-core/src/README.md#apirs) would overtake, its session then replaced. So the restart test opens a file of its own, queued behind the restore, and starts its session only once that file shows. No wake callback is installed, so the restart test drives `onWake()` itself, as [`TabCoreTests.swift`](#tabcoretestsswift) does.
+**Gotchas** — the restart reopens the tab's files as queued input, which [a blocking `open_terminal`](../../../wolf-core/src/README.md#input-and-blocking-queries) would overtake, its session then replaced. So the restart test opens a file of its own, queued behind the restore, and starts its session only once that file shows. No wake callback is installed, so the restart test drives `onWake()` itself, as [`TabCoreTests.swift`](#tabcoretestsswift) does.
 
 #### `TerminalClosePaneTests.swift`
 
