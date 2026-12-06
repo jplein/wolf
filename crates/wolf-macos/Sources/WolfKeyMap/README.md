@@ -54,7 +54,7 @@ Purpose: Pure line-height and baseline math for the grid cell, split out of `Cel
 
 #### `CloseTabSeam.swift`
 
-Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, as [`TabCloseGate`](../WolfMacOS/README.md#tabclosegateswift) decides it. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
+Purpose: Whether a tab's window closes at once or stays open while its Neovim is asked, as [`TabCloseGate`](../WolfMacOS/TabCloseGate.swift) decides it. The same rule as wolf-gnome's [`tabs_ui::close_page_now`](../../../wolf-gnome/src/README.md#tabs_uirs).
 
 **Public API**
 
@@ -321,7 +321,7 @@ Purpose: Pure key translation for the macOS front end — the fields an `NSView.
 
 #### `LivenessSeam.swift`
 
-Purpose: The crash/stall recovery rulebook: what a wake does by liveness and core's answer on an automatic restart, and the tab restore after a restart. A port of wolf-gnome's [`liveness_ui.rs`](../../../wolf-gnome/src/README.md#liveness_uirs); [`TabCore`](../WolfMacOS/README.md#tabcoreswift) acts on it.
+Purpose: The crash/stall recovery rulebook: what a wake does by liveness and core's answer on an automatic restart, and the tab restore after a restart. A port of wolf-gnome's [`liveness_ui.rs`](../../../wolf-gnome/src/README.md#liveness_uirs); [`TabCore`](../WolfMacOS/TabCore.swift) acts on it.
 
 **Public API**
 
@@ -583,7 +583,7 @@ Purpose: Where a Markdown preview's web view sits in its pane, and the inline st
 
 #### `RefusalSeam.swift`
 
-Purpose: When a refused or failed user action shows in the message toast, and the texts it shows, for [`PaneContainerView.refuse(_:)`](../WolfMacOS/README.md#panecontainerviewswift), under [§7](../../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes). Foundation only.
+Purpose: When a refused or failed user action shows in the message toast, and the texts it shows, for [`PaneContainerView.refuse(_:)`](../WolfMacOS/PaneContainerView.swift), under [§7](../../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes). Foundation only.
 
 **Public API**
 
@@ -710,7 +710,7 @@ Purpose: The window titlebar's background: a set `WolfTitlebar` background, else
 
 #### `WindowCloseSeam.swift`
 
-Purpose: Close Window's and Quit's decisions over each tab's unsaved answer, and `CloseScopeSeam`, which tells a tab group's own close from one tab's. [`AppDelegate`](../WolfMacOS/README.md#appdelegateswift) carries them out. The same rule as wolf-gnome's [`tabs_ui::window_close` and `quit`](../../../wolf-gnome/src/README.md#tabs_uirs), with no confirmed input, since a confirmed macOS tab closes in `windowShouldClose` and never reaches the ask.
+Purpose: Close Window's and Quit's decisions over each tab's unsaved answer, and `CloseScopeSeam`, which tells a tab group's own close from one tab's. [`AppDelegate`](../WolfMacOS/AppDelegate.swift) carries them out. The same rule as wolf-gnome's [`tabs_ui::window_close` and `quit`](../../../wolf-gnome/src/README.md#tabs_uirs), with no confirmed input, since a confirmed macOS tab closes in `windowShouldClose` and never reaches the ask.
 
 **Public API**
 

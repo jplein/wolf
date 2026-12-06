@@ -8,7 +8,7 @@ Four of these port a seam in [`WolfKeyMap`](../../../wolf-macos/Sources/WolfKeyM
 
 #### `canvas.rs`
 
-Purpose: `TerminalCanvas`, one terminal pane's backing surface: its session's painted cells, repainted row by row as the frame's damage asks, and blitted with the cursor over it on every draw. Display-free Cairo and Pango, like [`render.rs`](../README.md#renderrs); the counterpart of macOS's [`TerminalPaneView`](../../../wolf-macos/Sources/WolfMacOS/Terminal/README.md#terminalpaneviewswift).
+Purpose: `TerminalCanvas`, one terminal pane's backing surface: its session's painted cells, repainted row by row as the frame's damage asks, and blitted with the cursor over it on every draw. Display-free Cairo and Pango, like [`render.rs`](../README.md#renderrs); the counterpart of macOS's [`TerminalPaneView`](../../../wolf-macos/Sources/WolfMacOS/Terminal/TerminalPaneView.swift).
 
 **Public API**
 

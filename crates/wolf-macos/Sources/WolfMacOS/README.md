@@ -2,557 +2,77 @@
 
 The AppKit application: windows, views, menus, and the coordinator that owns the tabs, each with its own captive Neovim. It holds only what genuinely needs a window; the decisions it acts on live in the pure [`WolfKeyMap/`](../WolfKeyMap/README.md) seam.
 
-What a view here draws is testable offscreen through [`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md); event handling, focus and menus have no automated coverage. See [the tests' decisions](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture) for that posture and [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md) for the per-tab Neovim, threading, and persistence models these files implement.
+[`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md) renders this module's views offscreen and calls some of their responder, menu and mouse paths directly; AppKit's own event delivery, key-window routing and menu validation have no automated coverage ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)). The rationale for the decisions below is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md) and its part, [the coordinator's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md).
 
-## Subdirectories
+## Layout
 
-Each compiles into this module and has its own README with the entries for its files.
+The subdirectories are folders of this module, not modules of their own, and this README covers them. Each type's doc comment carries its contract.
 
-- [`Terminal/`](Terminal/README.md) — the terminal pane view and the glyph painter.
-- [`Preview/`](Preview/README.md) — a Markdown preview web view's delegate and script-message handlers.
-- [`Sidebar/`](Sidebar/README.md) — the sidebar's file tree and content-search panels, the view that shows one at a time, and their wake bridges.
-- [`Pickers/`](Pickers/README.md) — the floating file picker, buffer picker and command palette, and the panel, chrome and rows they share.
+- `AppDelegate` is the coordinator: launch and restore, the live tabs, the window state, tab focus, the menus' actions, Open Folder and the files opened from outside Wolf.
+- `WolfWindowController` is a tab's UI stack in its own `NSWindow`, and `TabCore` its captive Neovim.
+- `PaneContainerView` is the editor area, and each `PaneContainerView+*.swift` extension a concern of it.
+- `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md), which says how a command reaches the dispatcher and how a menu item carries its `command_kind`.
+- `Pickers/` holds the file picker, the buffer picker and the command palette, the panel, chrome and rows they share, and the file picker's wake bridge.
+- `Sidebar/` holds the file tree, the content search, the view that shows one of them, and their wake bridges.
+- `Preview/` holds a preview web view's navigation delegate and script-message handlers.
+- `Terminal/` holds the terminal pane view and the glyph painter it shares with the editor grid.
 
-## Files
+## Tabs and threads
 
-#### `AppDelegate.swift`
+- Each tab is its own `NSWindow`, whose `WolfWindowController` owns a `TabCore`: its captive Neovim, wake token and crash restart, shut down in the tab's teardown ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
+- Everything here but a wake callback runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
+- Each `*WakeBridge` registers a process-global `extern "C"` callback at launch, whose closure captures no state, so that it converts to a `@convention(c)` function pointer. The callback runs on whichever thread fired the wake, the main thread inside a core call included, and defers what it triggers to the main queue ([why](../../../wolf-ffi/src/README.md#wakes)).
+- A per-core wake resolves its token through `WindowRegistry`, and one whose tab has closed finds no `TabCore` and does nothing. The render wake goes through `WakeBridge`'s `WakeCoalescer`, so a burst of a core's wakes runs its pass once ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
+- Tab focus and the stacking order follow the main window, not the key one ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 
-Purpose: The application coordinator: launch, the live `WolfWindowController`s and their restore, persistence, tab focus and menus.
+## Closing tabs and windows
 
-**Public API**
+- Close Tab dispatches `performClose(_:)`, so the tab's `windowShouldClose(_:)` decides through `TabCloseGate` whether its Neovim is asked, and a drained `close_tab` arrives confirmed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)).
+- Close Window and Quit ask every tab they would close, and Close Window then closes the tab group with `close()`, which calls no `windowShouldClose(_:)` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
+- A tab that closes without its Neovim's check is killed at teardown rather than quit with `qa!`, so its swap files survive.
 
-- `makeNewWindow(originatingCwd:)` — an empty-state tab in a window [sized and cascaded](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows) from the active one.
-- `makeNewTab(from:)` — New Window's tab in `key`'s group, carrying its sidebar visibility ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
-- `refreshTabFocus()` — sends each [`TabFocusSeam`](../WolfKeyMap/README.md#tabfocusseamswift) edge to its core and focuses the main window's tab, capturing the one left ([capture](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
-- `scheduleStateSnapshot()` / `snapshotNow()` — throttled and immediate whole-tree commits ([write model](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write)).
-- `closeWindow(_:)` and `applicationShouldTerminate(_:)` — Close Window's and Quit's checks of every tab ([how](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
-- `closeCommit(for:)` — a closing view's commit through [`SessionSeam.CloseBurst`](../WolfKeyMap/Persistence/README.md#sessionseamswift), after capturing its group.
-- `otherWindows(excluding:)`, `raiseWindow(tabId:)` — Switch to Window.
-- `openFolder(_:from:)` — [Open Folder](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder), answering the landed view.
-- `handleOpenRequests()` — the queued socket and Finder requests, once launched ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
-- `appAppearance(for:)` — `nil` under `auto`.
+## The editor area
 
-**Decisions**
+- `PaneContainerView` is a flat view that paints every pane itself, never a tree of nested split views ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views)).
+- Every instance stored property of `PaneContainerView` is declared in `PaneContainerView.swift`: one another file reads is internal, or `private(set)` when only `PaneContainerView.swift` writes it. A static constant read only within an extension is declared in it.
+- A per-window map survives a crash-restart unless `resetAfterRestart()` clears it, by name or, for a preview's, through `removePreviewWebView`, so a new map is cleared in one of them.
+- A new input to `draw` joins `PanePaintKey` or `ViewPaintKey` in `PaneContainerView+Damage.swift`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
+- A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- Zoom Pane is the view's geometry alone, and Neovim is never told. A terminal view or a preview web view the zoom hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
+- A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, which logs it and, while the tab's Neovim is alive, shows it in the toast. A programming error or a developer diagnostic keeps `NSLog` alone.
 
-- Tab focus and stacking order follow main ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)). Its loss rides `applicationDidResignActive(_:)`, where `NSApp.isActive` reads `false`.
-- A directory request raises its landed view: a fill does not activate the app.
+## Terminal panes
 
-#### `AppMenu.swift`
+- A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- A terminal pane's keys go through the input method, and an editor pane's never do ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)).
+- The terminal drawer is a pane outside `tree`: it is no leaf, no neighbour and no split ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 
-Purpose: Builds and installs `NSApp.mainMenu`. Each Wolf command item carries the FFI `command_kind` discriminant in its `NSMenuItem.tag` and fires `AppDelegate.handleCommandMenuItem(_:)`, which funnels it through `CommandDispatcher`.
+## Previews
 
-**Public API**
+- A preview's web view follows [Preview trust](../../../../specs/preview-trust.md), through `PaneContainerView.previewWorld` and `loadPreviewDocument`.
+- `WolfKeyMap`'s `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
+- A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
+- A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 
-- `install(target:) -> InstalledMenus` — returns the three dynamic submenus so the coordinator can rebuild them.
-- `rebuildWindowMenu(_:controllers:target:)`, `rebuildOpenRecentMenu(_:recentDirs:target:)`, `rebuildHistoryMenu(_:rows:target:)` — full rebuilds; each re-seeds its disabled placeholder when its list is empty.
+## Overlays and chrome
 
-**Decisions**
+- A picker is hosted in `PickerPanel`, a child window of its main window, never as a `PaneContainerView` subview, so it draws above a preview's web view ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#pickers-are-child-windows)).
+- A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
+- No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
+- Only `MainWindow` sets the toolbar's sidebar control selection, which it derives through `SidebarToolbarSeam`; no path that changes the sidebar sets it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
 
-- The menu description is hardcoded here rather than read from the core registry over FFI; only the `command_kind` discriminant crosses the bridge, so a title change belongs here and in `wolf_core::COMMAND_SPECS`.
+## Fonts and colours
 
-**Gotchas**
+- Every grid face, in the editor grid and the terminal panes, falls back to the bundled symbols face, which `FontRegistration` registers for the process at launch and `CellMetrics` puts in each face's cascade list ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)).
+- Colours arrive resolved in Rust ([wolf-ffi](../../../wolf-ffi/src/README.md#crossing-the-boundary)), and `Color.swift` builds them in sRGB, as the titlebar's colour is built ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 
-- About Wolf targets the coordinator's `showAboutPanel(_:)` rather than going nil-targeted to `NSApplication`, whose stock action shows no credits.
-- The front-end-only items (History, Project, Search, Install and Uninstall `wolf` Command) target the coordinator directly instead of carrying a tag, so `CommandKind.toggleSidebar`, `.sidebarShowProject` and `.searchInProject` never reach `CommandDispatcher` from a menu item. They still reach it from the nvim-drained path and from the command palette, whose static rows dispatch through it.
+## The window state
 
-#### `CellMetrics.swift`
+- `StatePersistence` writes no state itself: it asks for the coordinator's coalesced snapshot, which `AppDelegate` gathers from every live tab and submits whole ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write)).
+- A cursor or a scroll position is captured into `PaneContainerView.paneViews` at [§4](../../../../specs/application-state.md#cursor-and-scroll-capture)'s moments, never read at write time ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
 
-Purpose: The monospace cell geometry (advance width, cell height, baseline) plus the four cached CoreText faces used to paint the grid, measured from the resolved user config. Each face falls back to [`FontRegistration.symbolsFamily`](#fontregistrationswift) for a glyph it lacks ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)).
+## Opening folders and files
 
-**Public API**
-
-- `measured(config:)` / `measured(config:pointSize:)` — the default size, and an explicit size for the per-window font-size steps. Both forward to `measured(family:pointSize:lineHeightPercent:symbolsFamily:)`.
-- `defaultPointSize(config:)` — `WOLF_FONT_PT` when set to a positive number, else `config.font_size`. Also what a window's font-size reset targets, so both read one resolution.
-
-**Decisions**
-
-- The cell width, height and baseline come from the regular face before its cascade, so every face paints into the same fixed-cell slot and a fallback glyph never moves a row.
-- Each finished face is cascaded separately: nothing documents whether `CTFontCreateCopyWithSymbolicTraits` keeps the attribute.
-
-#### `CmdlineView.swift`
-
-Purpose: The native command-line overlay (`ext_cmdline`). It paints one row — `prompt + firstc + text` with a caret at `pos` — pinned to the bottom of the editor area, shown only while a command line is active rather than reserving a permanent band. The `prompt` is painted inline for `confirm()` and `input()`-style prompts and is empty for a plain `:` or `/` line.
-
-**Public API**
-
-- `update(_:defaultFg:defaultBg:) -> Bool` — projects an `FfiCmdline` in and returns whether the command line is active, so the container can lay the overlay out or hide it.
-- `overlayFont(metrics:)` — a free function, not a member: an `NSFont` matching the grid's `CellMetrics`, shared with the completion-popup and toast overlays.
-
-**Decisions**
-
-- `pos` is a byte offset, so the caret x is measured from `CmdlineSeam.caretPrefix` rather than from a Swift character or UTF-16 index.
-
-#### `Color.swift`
-
-Purpose: Converts the bridge's packed `FfiColor` (`0x00RRGGBB` plus a `set` flag) into a `CGColor`, applying the white and black fallbacks when unset.
-
-**Decisions**
-
-- Colors are built in an explicit sRGB color space. The convenience `CGColor(red:green:blue:alpha:)` initializer builds `kCGColorSpaceGenericRGB` instead, whose different gamma renders the same packed value visibly lighter, so the grid background would not match the sRGB titlebar.
-
-#### `CommandDispatcher.swift`
-
-Purpose: Maps a decoded `CommandKind` to its native AppKit action. Both the menu path (`AppDelegate.handleCommandMenuItem`) and the nvim-drained path (`WolfWindowController`) route here, so a command has one implementation regardless of how it was invoked.
-
-**Public API**
-
-- `dispatch(_:window:coordinator:originatingCwd:controller:)` — `window` and `controller` are the command's target: the key window for the menu path, the originating controller for the nvim-drained path, so a command issued from window A acts on window A. `originatingCwd` is consumed by `.newWindow` alone; `nil` for either target means the command quietly does nothing.
-
-**Decisions**
-
-- The switch carries no `default` case, so adding a `CommandKind` variant fails to compile until it is handled here.
-- `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`TabCloseGate`](#tabclosegateswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed, so `windowShouldClose` lets it through unasked ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
-- `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
-
-#### `CompletionPopupView.swift`
-
-Purpose: The `ext_popupmenu` completion overlay — an `NSView` that lists the completion items vertically and highlights the selected one. A projection of the core's `Snapshot.pum`, read across the FFI as an `FfiPum`.
-
-**Public API**
-
-- `update(_:) -> Bool` — projects the popup state and returns whether it is visible; the container lays the overlay out only when it is.
-- `leadingTextInset` — the inset from the popup's left edge to where row text is drawn. `PaneContainerView` subtracts it from the cmdline byte anchor so the item text column lines up with the completed word in the command line rather than with the popup border.
-
-**Decisions**
-
-- A list longer than `maxVisibleRows` scrolls to keep the selection visible instead of growing or gaining a scrollbar.
-- Each row shows the item's `word` with `kind` as a trailing hint; `menu` and `info` are ignored.
-
-**Gotchas**
-
-- The view does not place itself. `PaneContainerView` positions it directly above `CmdlineView`, anchored at the cmdline byte column.
-
-#### `Cursor.swift`
-
-Purpose: Pure cursor-rectangle geometry. `CursorShape` mirrors `wolf_core::CursorShape` as packed into `FfiGridCursor.shape`.
-
-**Public API**
-
-- `rect(shape:cellX:cellY:cellW:cellH:cellPercentage:)` — a `cellPercentage` of 0 means Neovim specified none, and `defaultCellFraction` applies.
-
-**Decisions**
-
-- Only geometry lives here. The reverse-video fill and glyph colors are resolved in Rust (`FfiGridCursor`'s `fill` and `glyph`); do not recompute them in Swift.
-
-#### `EditorSplitViewController.swift`
-
-Purpose: The window's `contentViewController` — an `NSSplitViewController` with a leading `.sidebar` item wrapping the `SidebarContainerView` and a trailing content item wrapping the `PaneContainerView`. `HostViewController`, in the same file, hosts each pre-built view inside the split.
-
-**Public API**
-
-- `sidebarItem` — the leading split item, exposed so state restore can set, and state persistence can observe, `isCollapsed`.
-- `pinDivider()` — pins the sidebar to `MainWindow.treePaneWidth`; `MainWindow` calls it after setting the content size.
-- `HostViewController(hostedView:pinTopToSafeArea:)` — `false` adopts the hosted view as the controller's own `view`; `true` wraps it in a container.
-
-**Decisions**
-
-- The sidebar item is built with `NSSplitViewItem(sidebarWithViewController:)`, which supplies vibrancy, full height under the transparent titlebar, collapsibility, and a holding priority above the content item's. Leaving that priority alone is what makes window resizing absorb into the editor pane; lowering it inverts the behavior.
-- Content-mode hosting pins the hosted view's top to the container's `safeAreaLayoutGuide.topAnchor`, so the transparent titlebar never covers the editor grid. Sidebar-mode hosting deliberately skips this — its `NSScrollView` insets its own content under the titlebar, and a container would break the `.sidebar` material filling the pane.
-
-#### `EmptyStateView.swift`
-
-Purpose: The "no folder open" overlay — a full-bleed subview of `PaneContainerView` holding one centered "Open folder…" button. `WolfWindowController` toggles it with `isHidden` and hides it on a typed `:cd`; Open Folder replaces the whole tab instead.
-
-**Public API**
-
-- `onOpenFolder: (() -> Void)?` — invoked by the button; the controller wires it to the same Open Folder dialog as the menu command.
-
-**Decisions**
-
-- The view never becomes first responder, so keystrokes typed at launch reach the editor grid instead of the button.
-- The layer background is re-resolved inside `performAsCurrentDrawingAppearance` on every effective-appearance change. Layer `CGColor`s do not adapt to a dark/light switch, and a bare `NSColor.windowBackgroundColor.cgColor` resolves against whatever appearance is globally current, which is often the stale one mid-change. The centered `NSButton` needs no such handling; AppKit re-resolves its dynamic colors itself.
-
-**Gotchas**
-
-- It constrains itself to its superview in `viewDidMoveToSuperview`, so it must be added as a subview of the view it is meant to fill.
-
-#### `FontRegistration.swift`
-
-Purpose: Registers the TTFs bundled at `Contents/Resources/fonts/` with CoreText so the vendored families resolve — "iA Writer Mono S" (the default grid font), "JetBrains Mono", and "Symbols Nerd Font Mono", the Private Use Area icon face, which is never a configured family and which [`CellMetrics`](#cellmetricsswift) cascades behind every grid face. `AppDelegate` calls `registerBundledFonts()` at launch, before the config is loaded and metrics are measured.
-
-**Public API**
-
-- `symbolsFamily` — the icon face's family name.
-- `registerFonts(in:)` — registers the TTFs directly under any directory, as `registerBundledFonts()` does the bundle's. The test binary registers its staged font trees through it.
-
-**Decisions**
-
-- Registration is process-scoped, not a system-wide font install.
-- Failures log and continue. A missing `fonts/` directory (the developer and `swift run` paths, which have no bundle) and an already-registered face are both expected, and neither may be fatal.
-
-#### `FrameMetrics.swift`
-
-Purpose: Process-global glue around the pure `WolfKeyMap.FrameStats` seam: the once-only `enabled` evaluation, the clock reads, the report `Timer`, and the writes to stderr and `WOLF_FRAME_STATS_FILE`. Development instrumentation, off unless `WOLF_FRAME_STATS` is set, main thread only.
-
-**Public API**
-
-- `begin() -> UInt64` / `end(_:_:)` — bracket an instrumented region, ideally through `defer` so early returns are still measured. `begin()` returns 0 when disabled, and the elapsed subtraction saturates.
-- `start()` / `emit()` — `AppDelegate` arms the reporter at launch and calls `emit()` at termination to flush the final partial interval.
-
-**Decisions**
-
-- `enabled` is a `static let`, evaluated once via `swift_once`; `start()` touches it at launch so that one `ProcessInfo` read cannot land inside a measured frame.
-- `emit()` checks `recordedAnything` before summarizing, because `summarize()` allocates and sorts — an idle app must not pay that once per interval to discover it has nothing to say.
-- Writes use the throwing `write(contentsOf:)` and discard the error. The non-throwing `write(_:)` raises an uncatchable `NSException` on `EPIPE`, which would kill the app as soon as its output were piped into a short-lived reader such as `head`.
-
-**Gotchas**
-
-- Measure an optimized release build, from a terminal: debug numbers compare only with another debug run, and a double-clicked bundle inherits launchd's stderr. Recipe in `build.md`.
-
-#### `KeyComposer.swift`
-
-Purpose: The macOS dead-key and Option-character composition glue for option-as-option mode — a wrapper over Carbon's `UCKeyTranslate` that threads a persisted dead-key state across keystrokes, so Option-u then u composes to "ü" while a plain key with nothing pending composes to itself.
-
-**Public API**
-
-- `compose(keyCode:shift:option:capsLock:) -> String` — returns "" while a dead key is still pending, which the caller treats as "consume the event, send nothing". `capsLock` maps to Carbon's `alphaLock` bit so letters uppercase with Caps Lock on.
-- `reset()` — clears pending state. `PaneContainerView` calls it on focus loss so a later keystroke cannot commit a stale accent.
-
-**Decisions**
-
-- `keyTranslateOptions` is 0 rather than the no-dead-keys bit: that bit would stop dead keys being processed at all, which is the entire feature.
-- Every failure path (no layout data, a null `CFDataGetBytePtr` from empty `CFData`, a non-`noErr` status) returns "" rather than trapping.
-
-**Gotchas**
-
-- Whether a key routes here, and how a composed string becomes `FfiKeyEvent`s, is decided by the headlessly tested `WolfKeyMap.KeyComposition`. This file reads the live TSM keyboard layout and cannot be unit-tested; its contract is covered end to end by the `wolf-ffi` `unicode_key` real-nvim test.
-
-#### `MainWindow.swift`
-
-Purpose: The single editor window: an `EditorSplitViewController` under a transparent full-size-content titlebar and a unified `NSToolbar`, whose delegate it is.
-
-**Public API**
-
-- `protocol HistoryNavigating` — Back and Forward, delegated to `WolfWindowController` ([why](#wolfwindowcontrollerswift)).
-- `init(sidebar:paneContainer:metrics:cols:rows:)` — sizes the content so the editor pane keeps exactly `cols` × `rows` cells below the chrome.
-- `showSidebar(panel:)`, `toggleSidebar()` and `sidebarPanel`, which `WolfWindowController` forwards to.
-- `savedSidebar`, `restoreSidebar(_:)` — the window state's sidebar mode, query and toggles.
-- `applyTitlebarBackground(_:)` — idempotent; `.system` restores the pristine `backgroundColor` the first `.colour` captured.
-
-**Decisions**
-
-- Item order lives in the pure `HistorySeam.itemIdentifiers` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)). The sidebar control's item is navigational, placing it beside Back and Forward, not after the title.
-- No caller sets the control's selection: `SidebarToolbarSeam` derives it on the `isCollapsed` KVO and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`, after the mode switch the KVO fires too early to see.
-
-#### `NvimRestartedBannerView.swift`
-
-Purpose: A small transient banner reading "Neovim was restarted", pinned top-center of the `PaneContainerView` over a working editor. `flash()` reveals it and schedules its own auto-dismiss.
-
-**Decisions**
-
-- `hitTest(_:)` returns `nil` for every point. The banner has no interactive controls, so a click landing in its rect during the seconds it is visible belongs to the editor pane beneath it.
-- `flash()` carries a monotonic generation token so a newer flash supersedes an older pending hide, coalescing rapid restarts into one banner rather than a premature or double hide.
-- Layer chrome colors are re-resolved on each appearance change, as in [`EmptyStateView.swift`](#emptystateviewswift).
-
-**Gotchas**
-
-- Independent of liveness, unlike `NvimStatusOverlayView`: it is flashed from the restart success path rather than from a wake, so the Alive branch that calls `hideNvimOverlay()` never clears it. A later `showNvimOverlay` re-adds the full-bleed overlay above this banner on purpose.
-
-#### `NvimStatusOverlayView.swift`
-
-Purpose: The crash/stall overlay — a full-bleed opaque cover over a broken editor with a status label and a "Restart Neovim" button, added as a `PaneContainerView` subview and driven by its tab core's liveness reads.
-
-**Public API**
-
-- `enum NvimStatusMode` — `dead(retrying:)` / `notResponding`, mirroring the two non-`Alive` `wolf_core::Liveness` states. `retrying` picks between "restarting…" and "automatic restart failed", so the message never promises a restart core will not make.
-- `show(mode:)` / `hide()` — toggle visibility and set the message for the mode.
-- `onRestart` — the button action; the controller wires it to `tabCore.restartNeovim()`.
-
-**Decisions**
-
-- The restart button is present in every mode: a fallback while a `dead` core auto-restarts, and otherwise the primary action, which waits on the user.
-- The opaque layer background is re-resolved on each appearance change, as in [`EmptyStateView.swift`](#emptystateviewswift).
-- Deliberately never first responder, so keystrokes still reach the editor grid.
-
-#### `OpenWakeBridge.swift`
-
-Purpose: Registers the open channel's wake at launch, so each request the listener takes reaches `AppDelegate.handleOpenRequests()` on the main thread.
-
-**Public API**
-
-- `install()` — call once per process, at launch.
-
-**Decisions**
-
-- The thunk resolves the app delegate, not a `WindowRegistry` token: the listener is process-wide, so its token is always `0`.
-
-#### `PaneContainerView.swift`
-
-Purpose: The editor area: one flipped first-responder `NSView` painting every pane, owning `PaneTree`, hosting preview and terminal views. This file holds the type, every instance stored property, the pane geometry, the render wake with its layout intents, and grid sizing; each other concern is a `PaneContainerView+*.swift` extension below.
-
-**Public API**
-
-- `activeWin` — the active pane's window, `0` before one binds.
-- `otherPaneTarget(prefer:)` — `0` splits, and its callers refuse a `nil`.
-- `refuse(_:)` — says why a user action did not happen: it logs the message through `NSLog` and, while the tab's Neovim is alive (`RefusalSeam.showsInToast`), echoes it into the toast. A site that refuses or fails a user action calls it; a programming error or a developer diagnostic keeps `NSLog` alone.
-- `closeActivePane()`, `splitActivePane(_:)` — Close Pane's action and the splits' ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
-
-**Decisions**
-
-- Every instance stored property is declared here, because an extension cannot add one. One that another file reads is internal, or `private(set)` when only this file writes it. A static constant that only one extension reads is declared in that extension.
-
-#### `PaneContainerView+Damage.swift`
-
-Purpose: What a render wake repaints of the container. It samples what each shown pane's paint reads and the cursor, and invalidates what [`GridDamage`](../WolfKeyMap/Render/README.md#griddamageswift) finds changed since the previous wake's sample.
-
-**Public API**
-
-- `invalidateDamage()` — the last step of every path through `onRenderWake()` and `onTerminalWake()`, after `syncTerminalViews()`.
-
-**Decisions**
-
-- `PanePaintKey` holds everything a pane's paint reads besides its rows and the cursor, and `ViewPaintKey` what every pane's paint reads. An input to `draw` that joins neither goes stale on screen, so a new one joins one of them.
-- An unmoved stamp on the same grid keeps the previous sample's row versions, unread.
-- A cursor mark invalidates its cell and the next, which a block cursor's glyph can reach.
-
-**Gotchas**
-
-- An offscreen capture draws the whole view whatever was invalidated, so [`EditorPaneRepaintTests`](../../Tests/WolfMacOSTests/README.md#editorpanerepainttestsswift) reads invalidation through the layer's `needsDisplay()`.
-
-#### `PaneContainerView+Drawer.swift`
-
-Purpose: The terminal drawer: its split of the pane area, the hit test on its top edge, and its opening.
-
-**Public API**
-
-- `toggleTerminal()` — Toggle Terminal, unzooming first unless the drawer is the zoomed pane ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
-
-**Decisions**
-
-- The drawer is a pane outside `tree`, excluded from leaves, neighbours, splits ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
-
-#### `PaneContainerView+FileOpen.swift`
-
-Purpose: Places a file opened from outside Wolf or picked in the sidebar, the picker or the Open dialog.
-
-**Public API**
-
-- `openFile(_:wait:at:)` — places a file by [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane), waiting while a restore is pending ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
-- `openPickedFile(_:at:)` — a picked file's route ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
-
-#### `PaneContainerView+Input.swift`
-
-Purpose: Every `NSResponder` event handler — keys, mouse, scroll — and the text-input client, whatever pane kind they route to.
-
-**Decisions**
-
-- Scroll follows `scrollingDeltaY`'s natural-scroll-aware sign; `isDirectionInvertedFromDevice` double-corrects.
-- A terminal pane's keys go through the input method, its input going to its session, and an editor pane's do not. Text inserted with no keystroke is typed into Neovim when no terminal is active ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)). `doCommand(by:)` [passes the rest on](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview).
-
-#### `PaneContainerView+Painting.swift`
-
-Purpose: `draw(_:)` and what it paints: the statusbar strips, grid cells, cursor, dividers, and the synthetic scrollbars with their overlay fade.
-
-**Decisions**
-
-- Editor panes paint from `grid_frame`'s rows ([`FfiGridFrame`](../../../wolf-ffi/src/README.md#render-and-frame)), each array copied once through `as_ptr()` inside `withExtendedLifetime`, because iterating a `RustVec` crosses the bridge once per element.
-- `draw` skips each pane, statusbar strip, grid and row that `needsToDraw(_:)` rejects. Its bounds fill is every grid's background, so a grid's margins and its cells on the default background need no fill of their own.
-- The block cursor's glyph is its painted row's decoded cell, so the cursor copies no grid. The cursor draws only when its row repaints; otherwise its row keeps its pixels.
-
-#### `PaneContainerView+Persistence.swift`
-
-Purpose: What the window state saves of the panes, and the launch rebuild of a saved layout.
-
-**Public API**
-
-- `paneLayout`, `leafContents()` — with `restoreFailed`, `paneViews`, `activePaneId` and [`+Drawer`](#panecontainerviewdrawerswift)'s `drawerPane` and `drawerShare`, `SessionSeam`'s inputs, terminals included; `captureViewports()` fills `paneViews` ([capture](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
-- `requestLayoutRebuild(_:tab:focused:drawer:)` — the launch restore at the first pane's bind ([order](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
-
-#### `PaneContainerView+Preview.swift`
-
-Purpose: The Markdown previews: the preview commands, the hosted web views, their loads, scroll and selection reports, and link handling.
-
-**Public API**
-
-- `activePreviewSourcePath` — `nil` in edit mode.
-
-**Decisions**
-
-- A preview's web view spans its pane below the strip, and its page carries the cap ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
-- Grids are skipped only under an opaque, loaded preview web view; the flag survives reloads: WebKit shows the outgoing document.
-- Page script is off (`allowsContentJavaScript = false`), and every app user script, script-message handler and evaluation runs in `previewWorld`, `PreviewSeam.contentWorldName`'s world. A call that names no world runs in the page world, where none of the app's scripts are ([Preview trust](../../../../specs/preview-trust.md#2-page-script-is-off)).
-- Every load goes through `loadPreviewDocument`, which records it for `admitPreviewNavigation`. The navigation delegate cancels a bare `loadHTMLString`, which leaves the pane on its last document.
-- A clicked local file core declines to preview never opens with its default application, since a cloned `.command` file or app bundle would run ([Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link)). `openDeclinedFile(_:inPane:)` calls `focus_win` before `open`, so a text file converts the clicked pane to an editor rather than opening in the active source pane, and it reveals anything else in Finder.
-- Teardown removes the handlers with `removeAllScriptMessageHandlers()`, never per name ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view)).
-
-#### `PaneContainerView+Restart.swift`
-
-Purpose: The crash-restart: the liveness overlay and banner, the per-window reset, and the terminal restore.
-
-**Public API**
-
-- `resetAfterRestart()` — drops every pane and hosted view after a crash-restart, whose Neovim reuses window handles.
-- `capturedTerminals()`, `requestTerminalRestore(_:)` — a restart's capture and restore.
-
-**Gotchas**
-
-- Every per-window map is declared in `PaneContainerView.swift` but cleared by name in `resetAfterRestart()` and, for a preview's, in `removePreviewWebView` (`+Preview`). A new map must join both lists, or it survives a restart.
-
-#### `PaneContainerView+Terminal.swift`
-
-Purpose: The terminal panes: their hosted views, their sessions' sizes, and focus reports.
-
-**Public API**
-
-- `activeTerminal`, `activeTerminalSelection` — `nil` off a terminal pane.
-- `syncTerminalFocus()` — the active pane's session holds terminal focus while the window is key, synced on its [key changes](#wolfwindowcontrollerswift).
-- `syncTerminalViews()` — also marks every live session shown or not, by [`WakePass`](../WolfKeyMap/Render/README.md#wakepassswift). Idempotent, so a wake, a zoom and a tab switch all run it.
-- `isBackgroundTab` — whether the window is a tab its group does not show; a window with no tab group, or none selected, counts as shown.
-- `onTerminalWake()` — the terminal pass: the terminal views take their frames, then `invalidateDamage()`, which repaints no unchanged editor pane.
-
-#### `PaneContainerView+Zoom.swift`
-
-Purpose: Zoom Pane: one pane shown alone over the whole pane area.
-
-**Public API**
-
-- `toggleZoom()`, `isZoomed`, `zoomedPaneId`, `visiblePaneFrames` — Zoom Pane, the saved zoom, frames by window ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
-
-**Decisions**
-
-- A zoom runs `syncTerminalViews()`, because no core wake follows it to show or hide the sessions it covers.
-
-#### `StatePersistence.swift`
-
-Purpose: Watches one window's geometry, sidebar collapse state, and tab-group membership/selection, calling an injected `onChange` on every change. The owning `WolfWindowController` wires that closure to the coordinator's coalesced whole-tree snapshot, so the window state tracks the live UI.
-
-**Public API**
-
-- `init(window:sidebarItem:onChange:)` — every UI reference is weak; the controller owns those lifetimes.
-- `install()` — arms the observers. They are torn down in `deinit`, so the object must be kept alive for as long as the window.
-- `normalFrame` — the window's last frame while neither zoomed nor full screen, recorded at install and before each geometry `onChange`, which the window state saves as the window's frame. Exiting full screen is a geometry change, so the frame it returns to is recorded.
-
-**Decisions**
-
-- Trigger-only glue, the normal frame aside: no file IO, no per-field state writes. Persistence is a whole-tree snapshot the coordinator walks, so writing anything here would duplicate that walk rather than extend it.
-- The `didResize` observer bails while `inLiveResize`. A live drag emits it once per frame, and `didEndLiveResize` already catches the final size; the `didResize` registration exists only for discrete resizes such as zoom and a programmatic `setFrame`.
-
-#### `TabCloseGate.swift`
-
-Purpose: One tab's close decisions, which `WolfWindowController`'s `windowShouldClose(_:)`, `closeTabChecked()` and command drain hand over: Close Tab's check through [`CloseTabSeam`](../WolfKeyMap/README.md#closetabseamswift), a drained `close_tab`'s confirmation, and the unchecked mark the controller's `teardown()` reads. It stands apart from the controller, which cannot be built offscreen, so [a test](../../Tests/WolfMacOSTests/README.md#tabclosegatetestsswift) drives it over a never-shown window.
-
-**Public API**
-
-- `closeDrained(_:)` — runs a drained `close_tab`'s dispatch confirmed for that one close, whether or not the window closes ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)), and clears `closeUnchecked`.
-- `shouldClose(_:coordinator:liveness:ask:)` — `windowShouldClose(_:)`'s answer. `ask` runs only for an unconfirmed close of a live one-tab window.
-- `closeUnchecked` — set by a close its Neovim did not check, here or by the controller's `unsavedAnswer()`.
-
-**Decisions**
-
-- `shouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
-
-#### `TabCore.swift`
-
-Purpose: One tab's captive Neovim, wake token and crash restart, serving its view through `TabCoreView`. Main-thread-only.
-
-**Public API**
-
-- `start(launchCwd:coordinator:)` — the sole caller of `wolf_ffi_start`, registering the core in `WindowRegistry`. Defaults `WOLF_NVIM_BIN`, `WOLF_RG_BIN` and `WOLF_TERMINFO_DIR` to the bundle's only when unset, so an export wins, and names each one it sets in `WOLF_LAUNCH_ENV`, so terminal panes leave it out ([Terminal sessions](../../../../specs/terminal-panes.md#terminal-sessions)).
-- `wolfTabId` — the tab's [`WOLF_TAB_ID`](../../../../specs/cli-and-file-open.md#3-tab-ids), set in `start` before any session and kept by a crash restart.
-- `view` — the tab it serves, weak; a live test stands a recording `TabCoreView` in.
-- `onWake()` and its siblings — the wake bridges' targets.
-- `setUiFocus(gained:)`, `restartNeovim()`, `shutdown()`.
-- `kill()` — `shutdown()` for a tab that closed without its Neovim's check: it force-kills Neovim, so the swap files survive.
-
-**Decisions**
-
-- `onWake` asks core whether to restart a dead Neovim by itself, through `may_auto_restart`, and `restartNeovim()`, the button's entry, asks nothing, so core's [restart limit](../../../../notes/wolf-core/threading.md#liveness-and-restart) stops a loop and never the user.
-
-**Gotchas**
-
-- The respawn reopens files as queued input, which [a blocking call](../../../wolf-core/src/README.md#input-and-blocking-queries) such as `open_terminal` overtakes; so terminals restore through `queue_bind_terminal`.
-
-#### `TabGroupObserver.swift`
-
-Purpose: Best-effort KVO on one window's native tab group — its `windows` and `selectedWindow` — so a tear-off, drag-merge, reorder, or tab switch fires `onChange`. Owned by `StatePersistence`, and by `WolfWindowController` for its sessions' shown flags; the native tab bar mutates the group with no call site of ours, so nothing else would notice.
-
-**Public API**
-
-- `install()` — attach and arm.
-- `invalidate()` — drop every observation; the owner calls this from its `deinit`.
-
-**Decisions**
-
-- The observations are re-attached on `didBecomeKey`, because a window's `tabGroup` can change identity: a torn-off window lands in a fresh group, and KVO registered against the group it left never fires again. That notification also re-emits `onChange`, since the membership change itself has no other dependable signal.
-
-**Gotchas**
-
-- Deliberately best-effort. The consumer is expected to coalesce, both to absorb the resulting KVO burst and to backstop the transitions KVO misses.
-
-#### `ToastView.swift`
-
-Purpose: The `ext_messages` message toast — an overlay view that `PaneContainerView` pins bottom-left of the editor area and paints the current message's styled chunks into. Content taller than `maxVisibleLines` scrolls in place.
-
-**Public API**
-
-- `update(_:defaultBg:) -> Bool` — projects the latest `FfiToast` and returns whether the toast is visible, having already applied that to `isHidden`.
-- `scrollBy(deltaY:)` — positive `deltaY` reveals later lines; clamped to the scrollable range.
-- `preferredHeight` / `preferredWidth` / `lineCount` / `lineHeight` — sizing inputs for the container. `preferredHeight` is capped at `maxVisibleLines`; `lineCount` is not.
-- `applyMetrics(_:)` — re-measure after a per-window font-size change.
-
-**Decisions**
-
-- Chunk foreground colors arrive already resolved in Rust against the highlight table. Message color is load-bearing, so do not re-resolve or override it here.
-- `acceptsFirstResponder` is false: the container decides whether a wheel gesture reaches `scrollBy`. Scrolling while hovering the toast is the single gesture that must not reach Neovim or a terminal session, because any input dismisses the toast core-side — making this view a responder-chain scroll target would defeat that.
-- The scroll offset resets only when the line count changes, so a repeat wake carrying the same message keeps the user's position.
-
-#### `WakeBridge.swift`
-
-Purpose: Registers the editor render wake with the Rust core at launch, driving a repaint of the right window. The thunk shape of [`TreeWakeBridge`](Sidebar/README.md#treewakebridgeswift), with a coalescer before the hop to the main thread.
-
-**Public API**
-
-- `install()` — call once per process, at launch.
-
-**Decisions**
-
-- Hands each wake to a [`WakeCoalescer`](../WolfKeyMap/Render/README.md#wakecoalescerswift), so a burst runs one main-queue `TabCore.onWake()` pass per core ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)), with no time-based throttle, since this wake is the frame.
-- The closure names `WakeBridge.coalescer` qualified: an unqualified static reference could capture the metatype, which a `@convention(c)` function pointer cannot hold.
-
-#### `WindowRegistry.swift`
-
-Purpose: The process-global map from a core's wake token to the `TabCore` that owns it. The per-core wake bridges' thunks carry only a plain `u64` across the thread hop, and resolve it here.
-
-**Public API**
-
-- `register(_:token:)` / `unregister(token:)` / `tabCore(for:)` — all main-thread only.
-
-**Decisions**
-
-- Unsynchronized on purpose. Every access is already on the main thread: registration at `TabCore.start`, lookup inside the dispatched-to-main wake, removal at `TabCore.shutdown` or `TabCore.kill`. Adding a lock would imply it is safe to call off the main thread, where the wake can fire, which it is not.
-
-**Gotchas**
-
-- `tabCore(for:)` returns `nil` for a wake that arrives after its tab closed; every caller treats that as a no-op rather than an error.
-
-#### `WolfApplication.swift`
-
-Purpose: The app's entry point, called by [`WolfMain`](../../README.md#decisions): `WolfApplication.run()` builds the shared `NSApplication`, installs `AppDelegate`, sets the regular activation policy, and runs until the app terminates.
-
-**Decisions**
-
-- The delegate is a local kept alive by `withExtendedLifetime` across `run()`. `NSApplication.delegate` is weak, so without it an optimized build may release the delegate as soon as it is assigned.
-
-#### `WolfWindowController.swift`
-
-Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcoreswift) as its `TabCoreView`.
-
-**Public API**
-
-- `build()` — shows the stack at its `WindowPlacement` ([`.cascaded`](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows)) and becomes its core's view.
-- `hasFolder` — false in the empty state, whose sidebar never scans `home`.
-- `persistedCwd` — the live cwd, else the launch directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)); `""` in the empty state.
-- `openFile(_:wait:)` — places an outside file and raises the tab ([empty tab](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
-- `persistedTab()` — this view's [`SessionSeam`](../WolfKeyMap/Persistence/README.md#sessionseamswift) contribution, seeded from the restored tab.
-- `normalFrame` — [`StatePersistence`](#statepersistenceswift)'s.
-- `canCopy` — Copy's gate; a terminal pane copies through its session.
-- `drainAndDispatchCommands()` — apart from `onRenderWake()`, so the core drains in every state ([why](../WolfKeyMap/README.md#livenessseamswift)).
-- `captureViewports()` — a no-op once torn down.
-- `refuse(_:)` — [`PaneContainerView.refuse(_:)`](#panecontainerviewswift), a no-op once the container is gone.
-
-**Decisions**
-
-- A tab that closes without its Neovim's check, marked in [`TabCloseGate`](#tabclosegateswift) on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)).
-- Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
-- `onRenderWake()` picks its pass by [`WakePass.decide`](../WolfKeyMap/Render/README.md#wakepassswift). The gate is here rather than in `PaneContainerView.onRenderWake()`, which the file-open, preview and full-width paths call directly as the full pass.
-- A second [`TabGroupObserver`](#tabgroupobserverswift) re-syncs the terminal views on a tab switch, which fires no core wake.
+- Every Open Folder reaches `AppDelegate.openFolder(_:from:)`, and a fill replaces the empty tab with a new tab on the folder rather than changing its directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
+- A request from outside Wolf, by the `wolf` command or Finder, waits in `AppDelegate`'s queue until the launch restore is in place ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)). A directory request raises the view its Open Folder lands on, since a fill does not activate the app.
+- A new window takes its size from the stacking order's first window, never the key window, and cascades from it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows)).

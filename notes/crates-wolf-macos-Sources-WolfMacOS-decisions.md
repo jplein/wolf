@@ -96,11 +96,17 @@ So `PaneContainerView`, the web view's next responder, and any responder placed 
 
 Arrow keys and space scroll the page through WebCore's own key handlers and never reach the chain, so the preview keeps them whatever the chain does. ⌘C is not among them: Edit > Copy is a menu item, and over a clicked preview ⌘C reaches it only through the same resend, so Copy depends on this rule as Close Pane and Command Palette… do.
 
+## Pickers are child windows
+
+A picker is hosted in `PickerPanel`, a borderless child window of its main window, rather than as a `PaneContainerView` subview. That is what puts it above a Markdown preview's `WKWebView`, which otherwise draws over sibling views regardless of subview order, since the window server always composites a child window in front of its parent's content.
+
 ## Terminal panes
 
 [Terminal panes](../specs/terminal-panes.md) owns the contract. These are the macOS choices behind it that reach past one site in `PaneContainerView` and the seams it calls.
 
-A terminal pane's content is painted by its own [`TerminalPaneView`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/README.md#terminalpaneviewswift) subview, for the reason that entry gives, while the container still paints its statusbar and scrollbar and never reads its placeholder grid. Any drawing subview of `PaneContainerView` must clip to its bounds or fill only its bounds: under the SDK's default `clipsToBounds == false` a dirty-rect fill reaches past the view and covers the panes the container painted, so an unclipped terminal pane blanks every Neovim pane beside it.
+A terminal pane's content is painted by its own [`TerminalPaneView`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/TerminalPaneView.swift) subview, so a terminal publish, which shares the render wake, repaints only the rows its session frame's versions name, through `TerminalDamage`: the container damages by Neovim's grid frames, which a publish leaves unchanged. The container still paints the pane's statusbar and scrollbar and never reads its placeholder grid.
+
+Any drawing subview of `PaneContainerView` must clip to its bounds or fill only its bounds: under the SDK's default `clipsToBounds == false` a dirty-rect fill reaches past the view and covers the panes the container painted, so an unclipped terminal pane blanks every Neovim pane beside it.
 
 A terminal pane's keys reach the input method by `TerminalInputSeam`'s rules, and an editor pane's do not ([Text input](#text-input)). A terminal's size takes `fullWidth(forWin:)` rather than `fullWidth(forGrid:)`, because the pane's grid may still be pending. `syncTerminalSizes` resends a session's size while its frame shows another, by [Sizing a session](../specs/terminal-panes.md#sizing-a-session), so a program's `DECCOLM` grid lasts only until the next render wake.
 
@@ -126,11 +132,13 @@ The view trusts Neovim's current window: leaving the zoomed pane by a path the v
 
 ## Nerd Font icons
 
-Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled Symbols Nerd Font Mono for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/README.md#cellmetricsswift).
+Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled Symbols Nerd Font Mono for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/CellMetrics.swift).
+
+`CellMetrics` measures the cell from the regular face before its cascade, so every face paints into the same fixed-cell slot and a fallback glyph never moves a row. It cascades each face after deriving the variant, since nothing documents whether `CTFontCreateCopyWithSymbolicTraits` keeps the cascade attribute.
 
 The symbols face sits behind the configured face, not ahead of it, so a family that carries its own icons keeps them: a patched Nerd Font the user configured, or JetBrains Mono's Powerline glyphs. It sits ahead of CoreText's system list because the system fallback does not reach the registered face for these code points, which `SymbolsFallbackTests` checks as a premise. The system list follows it, so emoji and other scripts still fall back to the system's faces.
 
-The Mono face is the one cascaded because it is drawn unscaled, and every Mono glyph advances one em, where the proportional face's advances vary and run wider ([measurements](../bazel/nerd-fonts-symbols/README.md#why-the-mono-face)). One em is still wider than a text cell, which is why both painters fill a row's backgrounds before its glyphs ([`GlyphPainter`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/README.md#glyphpainterswift)).
+The Mono face is the one cascaded because it is drawn unscaled, and every Mono glyph advances one em, where the proportional face's advances vary and run wider ([measurements](../bazel/nerd-fonts-symbols/README.md#why-the-mono-face)). One em is still wider than a text cell, which is why both painters fill a row's backgrounds before its glyphs ([`GlyphPainter`](../crates/wolf-macos/Sources/WolfMacOS/Terminal/GlyphPainter.swift)).
 
 ## Present limitations
 

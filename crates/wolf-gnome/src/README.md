@@ -132,7 +132,7 @@ Purpose: the terminal drawer's pure rulebook: its share of the pane area (`Drawe
 **Decisions**
 
 - `focus_target` is the whole editor-to-drawer bridge: Neovim emits a focus move as an intent and declines to act on it, so without an answer here a user cannot leave the drawer.
-- `focus_target` takes the raw pane-area size, not the editor height the [macOS front-end passes](../../wolf-macos/Sources/WolfMacOS/README.md#panecontainerviewswift), since `PaneTree::pane_rects` feeds only ordering and both consumers are scale-invariant.
+- `focus_target` takes the raw pane-area size, not the editor height the [macOS front-end passes](../../wolf-macos/Sources/WolfKeyMap/DrawerFocusSeam.swift), since `PaneTree::pane_rects` feeds only ordering and both consumers are scale-invariant.
 
 #### `editor_inset.rs`
 

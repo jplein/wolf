@@ -356,7 +356,7 @@ A `wolf --wait` popped into `Request(owning:)` exits `0` at `:q` in its pane.
 
 #### `TabCloseGateTests.swift`
 
-**Covers** — [`TabCloseGate`](../../Sources/WolfMacOS/README.md#tabclosegateswift) over a never-shown window whose delegate hands it `windowShouldClose(_:)`, for a live tab whose Neovim refuses, every close a dispatched `.closeTab`. A drained `close_tab` closes unasked and clears the unchecked mark. One that AppKit declines leaves the next Close Tab asking once, and the window open.
+**Covers** — [`TabCloseGate`](../../Sources/WolfMacOS/TabCloseGate.swift) over a never-shown window whose delegate hands it `windowShouldClose(_:)`, for a live tab whose Neovim refuses, every close a dispatched `.closeTab`. A drained `close_tab` closes unasked and clears the unchecked mark. One that AppKit declines leaves the next Close Tab asking once, and the window open.
 
 **Decisions**
 
@@ -494,7 +494,7 @@ Purpose: Checks that a sidebar row draws for its present state only, over the pr
 
 #### `SymbolsFallbackTests.swift`
 
-Purpose: Checks the symbols cascade [`CellMetrics`](../../Sources/WolfMacOS/README.md#cellmetricsswift) gives every grid face. A test draws one cell through the real `GlyphPainter` into a gray bitmap three cells square, and compares it with the cell a reference painter draws over the same geometry: one whose faces are the symbols face itself, or the plain configured faces with only the system cascade behind them.
+Purpose: Checks the symbols cascade [`CellMetrics`](../../Sources/WolfMacOS/CellMetrics.swift) gives every grid face. A test draws one cell through the real `GlyphPainter` into a gray bitmap three cells square, and compares it with the cell a reference painter draws over the same geometry: one whose faces are the symbols face itself, or the plain configured faces with only the system cascade behind them.
 
 **Covers**
 
@@ -512,7 +512,7 @@ Purpose: Checks the symbols cascade [`CellMetrics`](../../Sources/WolfMacOS/READ
 
 #### `SearchRowsTests.swift`
 
-Purpose: Checks that one version of a live content search decodes through [`SearchRows`](../../Sources/WolfMacOS/Sidebar/README.md#searchrowsswift) in a fixed number of bridge calls, over a real core and the pinned `rg` and five fixture files holding more matches than `SEARCH_MAX_ROWS`.
+Purpose: Checks that one version of a live content search decodes through [`SearchRows`](../../Sources/WolfMacOS/Sidebar/SearchRows.swift) in a fixed number of bridge calls, over a real core and the pinned `rg` and five fixture files holding more matches than `SEARCH_MAX_ROWS`.
 
 **Covers**
 
