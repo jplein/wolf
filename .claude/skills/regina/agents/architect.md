@@ -71,7 +71,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 ## Before you plan
 
-Read `CLAUDE.md`, `build.md`, the specs the task touches, and the `README.md` and `notes/<crate>-decisions.md` of every crate the change touches: a decisions note holds constraints the code alone does not show. Read `specs/architecture.md` when the change crosses a crate boundary. On `reason: non-zero`, read the log of every worker whose gate failed: `gates.sh` prints each failed gate's excerpt to stdout, so the log names the failure without the worker's files.
+Read `CLAUDE.md`, `build.md`, the specs the task touches, and the `README.md` of every source directory the change touches with the decisions file it links: they hold constraints the code alone does not show. Read `specs/architecture.md` when the change crosses a crate boundary. On `reason: non-zero`, read the log of every worker whose gate failed: `gates.sh` prints each failed gate's excerpt to stdout, so the log names the failure without the worker's files.
 
 The probes below are the only builds you make, and none of them writes in the workspace. A planned test or rule that rests on a probe cites it, the command and what it printed, as for which buftypes Neovim reports as modified or what Vim names an unnamed buffer.
 

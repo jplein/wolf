@@ -1,5 +1,5 @@
-# A regina run of wolf, for the regina skill. regina-run.sh replaces the four placeholders, each
-# a name between two at signs: SOURCE, BASE, ORIGIN and STATE. README.md beside it has the reasons.
+# A regina run of wolf, for the regina skill. regina-run.sh replaces each placeholder, a name
+# between two at signs: SOURCE, BASE, ORIGIN and STATE. README.md beside it has the decisions.
 
 [queue]
 # Short and canonical, because Bazel's TEST_TMPDIR in a macOS worker nests under it; the run
@@ -29,15 +29,16 @@ gate-documentation = s=0; prettier --check "**/*.md" || s=1; ./tools/lint/pretti
 [worker wolf linux]
 host = mugatu
 # Fails a host that takes the connection but never answers, without cutting a silent gate.
-# README.md has the reasons and the measurement.
+# See notes/.claude-skills-regina-decisions.md#ssh
 ssh = ssh -o ConnectTimeout=30 -o ServerAliveInterval=30 -o ServerAliveCountMax=4
 # A state root of its own, so a regina run on mugatu never holds the lock these sessions need.
 start = /home/jplein/dev/jplein/regina/result/bin/regina serve --state /home/jplein/.local/state/regina-wolf
 workflow = nix
-# Podman refuses the tasks' seatbelt-default; light's 64 MB /dev/shm crashes cage smokes, and its
-# 2 CPUs and 4 GiB starve them. README.md has the measurements.
+# Podman refuses seatbelt-default, and light's /dev/shm, CPUs and memory fail the cage smokes.
+# See notes/.claude-skills-regina-decisions.md#profile
 profile = host
-# A cold image build after a flake change plus a cold gate; README.md has the measurements.
+# A cold image build after a flake change plus a cold gate.
+# See notes/.claude-skills-regina-decisions.md#timeout
 timeout = 3600
 # The same checks without Bazel: every Markdown file git knows of, and doc-lint through Cargo.
 gate-documentation = s=0; prettier --check "**/*.md" || s=1; ./tools/lint/prettier_claude.sh || s=1; ./tools/lint/markdown_all.sh || s=1; cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . || s=1; exit $s

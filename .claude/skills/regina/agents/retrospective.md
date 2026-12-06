@@ -68,7 +68,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 ## What you read
 
-Read the `## Documentation` and `## specs/ and notes/` sections of `CLAUDE.md`, and `build.md`, before you write. The report is a note, and is held to them.
+Read the `## Documentation` section of `CLAUDE.md`, and `build.md`, before you write. The report is a note, and is held to them.
 
 The task's evidence is in two places. The first is the `.regina` directory of the worker's home, where the mechanics name the task instructions and your output document. The home is never cleaned, so it holds every attempt at this task, the earlier ones under the lower numbers. A task that was retried says so there.
 

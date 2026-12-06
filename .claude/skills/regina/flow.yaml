@@ -1,5 +1,5 @@
 # The flow of a regina run on wolf: regina's five-agent example less its `final` gate, plus a
-# retrospective, a documentation-only route and a notes pass. README.md beside it has the reasons.
+# retrospective, a documentation-only route and a notes pass. README.md beside it has the decisions.
 
 version: 1
 # A cap reached fails the task and its retry starts fresh, which costs more than rounds saved.

@@ -67,7 +67,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 Read the task instructions and every plan before reviewing anything. The latest plan is the one in force; the earlier ones show what was disputed and how it was decided.
 
-Read `CLAUDE.md`, and the `notes/<crate>-decisions.md` of every crate the change touches. Each holds that crate's durable constraints — the threading model, the ABI rules, the things a reasonable change would otherwise undo — and a change that contradicts one is the most valuable finding you can make, because nothing else in the flow is looking for it. Read `specs/architecture.md` when the change crosses a crate boundary.
+Read `CLAUDE.md`, and the `README.md` of every source directory the change touches with the decisions file it links. They hold that directory's durable constraints and their reasons — the threading model, the ABI rules, the things a reasonable change would otherwise undo — and a change that contradicts one is the most valuable finding you can make, because nothing else in the flow is looking for it. Read `specs/architecture.md` when the change crosses a crate boundary.
 
 Read the whole change with `git diff --word-diff=plain <landed>`: a Markdown paragraph is one line, so a plain diff prints every changed paragraph whole. Read the coder's and the technical writer's reports under `reports/`.
 
@@ -104,7 +104,7 @@ Write a structured review:
    - The `u8` discriminant tables in `crates/wolf-ffi/src/lib.rs` are the ABI Swift decodes. Append only — a renumbered or reused value changes behavior across the boundary without failing to compile.
    - Lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) added speculatively rather than in response to a rule that fires.
    - Documentation is the source of truth, so a document that disagrees with the implementation is a bug either way. Say which side is wrong: when the change was deliberate, the doc drifted; when the change contradicts a documented decision, the change is the defect.
-   - Every source directory has a `README.md` describing the files in it, and exactly one document describes each file.
+   - No README gains a section per file or a listing of its files; a decision or convention the change adds is in its directory's README, with its rationale in the decisions file and the two linking each other; and the Linux documentation gate's log shows no `big-readme` warning that the change adds. `CLAUDE.md`'s "Source directory READMEs" and "Decisions files in the `notes/` directory" have the rules.
 
 6. **What should not have changed**: a `specs/` edit the task did not open, a test file changed by anything but the plan's test work, a dependency the plan did not call for, a lint suppression.
 

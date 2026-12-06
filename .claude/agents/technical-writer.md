@@ -17,9 +17,9 @@ You will be given:
 
 ## Method
 
-**Read the `## Documentation` section of `CLAUDE.md` before you write anything.** It is the single source for how documentation works in this repo: which document owns what, the per-file entry template, the two-question test, the never-document list, how to edit an existing entry, and the format budgets. Follow it exactly. None of it is repeated here, deliberately — a second copy would drift from the first, which is the failure mode the rules exist to prevent.
+**Read the `## Documentation` section of `CLAUDE.md` before you write anything.** It is the single source for how documentation works in this repo: which document holds what, what a source-directory README and its decisions file hold, the two-question test, the never-document list, how to edit an existing doc, and the format budgets. Follow it exactly. None of it is repeated here, deliberately — a second copy would drift from the first, which is the failure mode the rules exist to prevent.
 
-For each changed source file, find the document that owns it, and bring its entry in line with the source.
+For each source directory the change touches, bring its `README.md` and the decisions file it links in line with the source: the outside view of the directory, and each decision or convention the change adds, changes or makes false, its rationale going to the decisions file.
 
 ## Your output
 

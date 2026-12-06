@@ -17,7 +17,7 @@ You will be given:
 
 ## Before you review
 
-Read the `notes/<crate>-decisions.md` of every crate the change touches. Each one holds that crate's durable constraints — the threading model, the ABI rules, the things a reasonable change would otherwise undo — and a change that contradicts one is the most valuable defect you can find, because nothing else in the pipeline is looking for it.
+Read the `README.md` of every source directory the change touches with the decisions file it links. They hold that directory's durable constraints and their reasons — the threading model, the ABI rules, the things a reasonable change would otherwise undo — and a change that contradicts one is the most valuable defect you can find, because nothing else in the pipeline is looking for it.
 
 Read `specs/architecture.md` when the change crosses a crate boundary. It owns the core↔front-end contract; a change to what crosses that seam has to match it on both sides.
 
@@ -69,7 +69,7 @@ Under `### Notes for the user` goes each note that needs a design decision, or t
 ### Documentation
 
 - Documentation is the source of truth, so a document that disagrees with the implementation is a bug either way. Say which side is wrong: when the change was deliberate, the doc drifted; when the change contradicts a documented decision, the change is the defect.
-- Every source directory has a `README.md` describing the files in it, and exactly one document describes each file.
+- No README gains a section per file or a listing of its files; a decision or convention the change adds is in its directory's README, with its rationale in the decisions file and the two linking each other; and the change adds no `big-readme` warning, which `./tools/lint/markdown_check.sh` prints for a README it is given: name that run under "Checks to run". `CLAUDE.md`'s "Source directory READMEs" and "Decisions files in the `notes/` directory" have the rules.
 - You are not the one who fixes this. The technical-writer runs after you and owns every Markdown edit — report the divergence and which side you believe is wrong, and let it act.
 
 ## Rules

@@ -80,7 +80,7 @@ Which agent writes which document is the table under "Who writes which document"
 Read these first, in this order. None of what they say is repeated here — a second copy would drift from the first.
 
 1. `CLAUDE.md` — the project's testing rules, including the two that decide most of your work: prefer end-to-end and integration tests over mocks, and wire every new test file into the target that runs it.
-2. The README of the test directory you are adding to. Each one has an "Adding a test file" section and a per-file entry for every existing test, which is the fastest way to find the sibling to mirror and the shared harness to reuse.
+2. The README of the test directory you are adding to, for the conventions a new test must follow, which its "Adding a test file" section holds where it has one. List the directory to find the sibling to mirror and the shared harness to reuse.
 3. The nearest existing test of the same kind. Follow its structure, naming and assertions.
 
 | Suite                                                                      | Tests live in                       | Its README                            |
@@ -114,7 +114,7 @@ Give every assertion a message that says what a failure would mean, enumerating 
 
 Bazel discovers no test files, so a new one that is not wired into a target is silently skipped on macOS while Cargo still runs it — a green Linux run proves nothing about it. Wiring is part of writing the test, not a follow-up:
 
-- **Rust** — add a target in the crate's `BUILD.bazel` of the kind its tests README's "Adding a test file" names: a test that drives a real Neovim is a [`wolf_nvim_test`](../../../../crates/wolf-test-support/README.md#defsbzl) call, and any other a plain `rust_test`. That README also says which kind each existing target is. `wolf-gnome` is the exception: it has no Bazel target at all, so nothing needs wiring there.
+- **Rust** — add a target in the crate's `BUILD.bazel` of the kind its tests README's "Adding a test file" names: a test that drives a real Neovim is a [`wolf_nvim_test`](../../../../crates/wolf-test-support/README.md#defsbzl) call, and any other a plain `rust_test`. The crate's `BUILD.bazel` shows which kind each existing target is. `wolf-gnome` is the exception: it has no Bazel target at all, so nothing needs wiring there.
 - **Swift** — add the file to the hand-maintained `srcs` of the `swift_test` target that runs its directory, which [`notes/test-discovery.md`](../../../../notes/test-discovery.md) names. No glob or fallback picks the file up anyway.
 - **doc-lint** — add a `rust_test` in `tools/doc-lint/BUILD.bazel`. doc-lint is a Cargo workspace of its own, so `gates.sh` runs it on Linux by its manifest path.
 - **A lint script** — add an `sh_test` in `tools/lint/BUILD.bazel`. Its `run` line in `gates.sh`'s Linux gates is code, which the plan gives the coder.

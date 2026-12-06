@@ -8,7 +8,7 @@ project=wolf
 # the host profile's /dev/shm lift wolf's gate needs.
 regina_floor=a9ceabcd6dc4a6b1c7a036660334703cb481e0d2
 # Bazel's TEST_TMPDIR nests under the state root, and short_tempdir refuses one past
-# SHORT_TEMP_ROOT_MAX (crates/wolf-core/tests/common/mod.rs); README.md has the reason.
+# SHORT_TEMP_ROOT_MAX (crates/wolf-core/tests/common/mod.rs).
 state_max=60
 
 usage() {
@@ -286,7 +286,7 @@ fail_one() {
 }
 
 # Removes the worktree at $3 (physical $4) of branch $1 with flags $2 if every check passes.
-# Sets outcome to removed, skipped or failed; README.md has the reasons for the less obvious checks.
+# Sets outcome to removed, skipped or failed. See notes/.claude-skills-regina-decisions.md#clean
 clean_one() {
     b=$1 flags=$2 path=$3 p=$4
     outcome=skipped
