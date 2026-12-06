@@ -1,5 +1,6 @@
 //! doc-lint: comment limits, workflow references, code counts, history words, registry ranges,
-//! doc-path and item references, `notes/` mirrors and Markdown links.
+//! doc-path and item references, `notes/` mirrors, Markdown links, README file sections and
+//! decisions links.
 //!
 //! The rules and the CLI are described in `tools/doc-lint/README.md`.
 
@@ -12,6 +13,7 @@ mod lexer;
 mod markdown;
 mod notes;
 mod range;
+mod readmes;
 mod refs;
 mod rules;
 mod strip;
@@ -51,6 +53,8 @@ pub enum Rule {
     MdLink,
     MdAnchor,
     BazelCoverage,
+    ReadmeFileSection,
+    DecisionsLink,
 }
 
 impl Rule {
@@ -71,6 +75,8 @@ impl Rule {
             Rule::MdLink => "md-link",
             Rule::MdAnchor => "md-anchor",
             Rule::BazelCoverage => "bazel-coverage",
+            Rule::ReadmeFileSection => "readme-file-section",
+            Rule::DecisionsLink => "decisions-link",
         }
     }
 }
@@ -273,12 +279,14 @@ pub fn check_root(root: &Path, cfg: &WalkConfig) -> Vec<Finding> {
             findings.extend(count::markdown_findings(rel, &text));
             findings.extend(range::markdown_findings(rel, &text));
             findings.extend(items::markdown_findings(rel, &text, &mut index, cfg));
+            findings.extend(readmes::section_findings(rel, &text));
         } else if !text.contains('\0') {
             let found = refs::text_refs(&text);
             findings.extend(refs::ref_findings(root, rel, &found, cfg, &mut cache, true));
         }
     }
     findings.extend(coverage::coverage_findings(root, &files));
+    findings.extend(readmes::decisions_findings(root, &files));
     sort_findings(&mut findings);
     findings
 }

@@ -250,7 +250,7 @@ fn destination(s: &str) -> Option<String> {
 }
 
 /// Whether `target` starts with a URI scheme such as `https:` or `mailto:`.
-fn has_scheme(target: &str) -> bool {
+pub(crate) fn has_scheme(target: &str) -> bool {
     match target.find(':') {
         Some(colon) if colon > 0 => {
             let scheme = &target[..colon];
@@ -263,7 +263,7 @@ fn has_scheme(target: &str) -> bool {
     }
 }
 
-fn percent_decode(s: &str) -> String {
+pub(crate) fn percent_decode(s: &str) -> String {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;

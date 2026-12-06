@@ -2,7 +2,7 @@
 
 Last verified at commit `81292dd42c91866f7616e4e19cdab1ed7a8456a9`.
 
-The rationale behind the conventions of [`crates/wolf-core/tests/README.md`](../crates/wolf-core/tests/README.md).
+The rationale behind the conventions of [`crates/wolf-core/tests/README.md`](../crates/wolf-core/tests/README.md), and of those [`crates/wolf-ffi/tests/README.md`](../crates/wolf-ffi/tests/README.md) shares with it.
 
 ## Widening a bound that flakes
 

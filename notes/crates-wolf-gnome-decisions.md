@@ -44,7 +44,7 @@ The crate is both a library and a binary, and the split is the most important st
 
 Every seam is a free function or a plain value type. Each module's `//!` doc names its own pure seams, so the inventory sits beside the code and no cut to [`src/README.md`](../crates/wolf-gnome/src/README.md) can remove it.
 
-The consequence is this crate's testing posture. Widget construction cannot be unit-tested at all, and is covered only by [the headless smokes](crates-wolf-gnome-tests-smoke_headless-decisions.md#the-headless-smoke-test). When you add behavior, put the decision in a seam and test it there: a rule left inside a widget closure is a rule the fast suite cannot execute, and on this platform that has repeatedly meant a rule nothing verified.
+The consequence is [this crate's testing posture](../crates/wolf-gnome/tests/README.md). Widget construction cannot be unit-tested at all, and is covered only by [the headless smokes](crates-wolf-gnome-tests-smoke_headless-decisions.md#the-headless-smoke-test). When you add behavior, put the decision in a seam and test it there: a rule left inside a widget closure is a rule the fast suite cannot execute, and on this platform that has repeatedly meant a rule nothing verified.
 
 Several seams are deliberate ports of a macOS counterpart in [`WolfKeyMap`](../crates/wolf-macos/Sources/WolfKeyMap/README.md), so the two front-ends can be compared as values rather than as prose. Where one diverges, a test pins the divergence, and [`src/README.md`'s ports](../crates/wolf-gnome/src/README.md#ports-of-wolfkeymap-seams), a subdirectory's README or a doc comment states it.
 

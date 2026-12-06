@@ -362,6 +362,14 @@ const RANGE_ZERO_THIRTY: &str =
 /// `notes/retrospectives/`. A link into a Swift file's mirror gets doc-anchor, since the path ends
 /// at the last `.md`, and the Swift file linking its own mirror reports nothing.
 ///
+/// readme-file-section fails a README heading of any level whose whole title is one code span
+/// holding a path, but never one naming a function or a constant, a title with other words, a
+/// heading in a fence, the fixture's root README or a README under a skipped prefix.
+/// decisions-link fails a decisions file whose README does not link it back, and a README linking
+/// a decisions file that does not link back, a link's fragment aside; a name with the collision
+/// suffix `-decisions-2.md` is a decisions file, while a report named `-decisions-report.md` or a
+/// file below the root of `notes/` is not.
+///
 /// The fixture is copied to a scratch dir first, since Bazel's runfiles are symlinks and the
 /// walk never follows them. The space-named dir, `node_modules/`, `.workspace/`, the generated
 /// dir, the `.claude/` tree and the symlinks are created at run time. Bazel runfiles have
@@ -460,6 +468,11 @@ fn repo_mode_reports_exactly_the_planted_findings() {
         ("src/items.rs", 33, "item-ref"),
         ("docs/items.md", 5, "item-ref"),
         ("docs/ranges.md", 3, "registry-range"),
+        ("four/README.md", 3, "readme-file-section"),
+        ("three/README.md", 3, "readme-file-section"),
+        ("notes/oneway-decisions.md", 1, "decisions-link"),
+        ("cites/README.md", 1, "decisions-link"),
+        ("notes/paired-decisions-2.md", 1, "decisions-link"),
     ]
     .iter()
     .map(|(p, l, r)| (p.to_string(), *l, r.to_string()))
@@ -497,7 +510,17 @@ fn repo_mode_reports_exactly_the_planted_findings() {
          docs/ranges.md:5 that a quoted range is reported, and any finding in \
          notes/retrospectives/refs.md that the retrospectives prefix is not exempt. A doc-ref at \
          src/a.rs:32 or crates/x/Present.swift:2, in place of the src/a.rs:32 doc-anchor, means \
-         a path is cut at its first .swift rather than its last .md. Findings:\n{}",
+         a path is cut at its first .swift rather than its last .md. A missing four/README.md:3 \
+         or three/README.md:3 means that heading level is not read as a file section; any \
+         finding on names/README.md means a function (:3), a constant (:5), a title with other \
+         words (:7) or a fenced heading (:10) is read as a path; one at README.md:3 means the \
+         root README is not exempt, and one under tools/lint/testdata that the prefix is walked. \
+         A missing notes/oneway-decisions.md:1 or cites/README.md:1 means that side of the link \
+         is not checked; a finding on notes/paired-decisions.md or paired/README.md means a \
+         fragment is not dropped or the back-link is not read. A missing \
+         notes/paired-decisions-2.md:1 means the collision suffix is not matched, and a finding \
+         on notes/config-decisions-report.md or notes/deep/nested-decisions.md that the \
+         decisions name pattern is too broad. Findings:\n{}",
         render(&findings)
     );
 
@@ -560,6 +583,22 @@ fn repo_mode_reports_exactly_the_planted_findings() {
             "\"items.rs::lost\": no items.rs in the tree declares lost",
         ),
         ("docs/ranges.md", 3, RANGE_ZERO_THIRTY),
+        (
+            "four/README.md",
+            3,
+            "heading \"`nvim.rs`\" is a section for nvim.rs; a README has no section per file",
+        ),
+        (
+            "notes/oneway-decisions.md",
+            1,
+            "notes/oneway-decisions.md links no README.md that links back to it",
+        ),
+        (
+            "cites/README.md",
+            1,
+            "cites/README.md links the decisions file notes/paired-decisions.md, which does not \
+             link back",
+        ),
     ];
     for (path, line, message) in messages {
         let finding = findings

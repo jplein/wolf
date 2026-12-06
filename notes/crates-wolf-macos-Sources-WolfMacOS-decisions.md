@@ -40,11 +40,11 @@ The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome'
 
 ## What a render wake repaints
 
-A render wake invalidates only what changed since the previous wake's sample, as [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
+A render wake invalidates only what changed since the previous wake's sample, as [WolfKeyMap's](../crates/wolf-macos/Sources/WolfKeyMap/README.md) [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
 
 Otherwise a pane repaints the rows whose version changed, compared by inequality ([why](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift)), and none when its stamp did not move. The cursor's old and new cells repaint on their own, because a cursor move stamps no grid.
 
-AppKit unions a layer-backed view's invalidations into one rect per display, so a cursor jump repaints the rows between too. `draw` tests each pane, statusbar strip and row with `needsToDraw(_:)`, and paints over its bounds fill, which is every grid's background.
+AppKit unions a layer-backed view's invalidations into one rect per display, so a cursor jump repaints the rows between too. `draw` tests each pane, statusbar strip and row with `needsToDraw(_:)`, and paints over its bounds fill, which is every grid's background. Which rects a wake repaints is [a person's check](../crates/wolf-macos/Tests/README.md#unproven-on-screen).
 
 ## The titlebar
 
@@ -132,7 +132,7 @@ The view trusts Neovim's current window: leaving the zoomed pane by a path the v
 
 ## Nerd Font icons
 
-Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled Symbols Nerd Font Mono for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/CellMetrics.swift).
+Every grid face, in the Neovim grid and the terminal panes alike, falls back to the bundled [Symbols Nerd Font Mono](../bazel/nerd-fonts-symbols/README.md) for a glyph it lacks, so the Private Use Area icons that prompts, `ls` replacements and Neovim plugins print render under any configured family, as in Ghostty. The cascade list is built in [`CellMetrics`](../crates/wolf-macos/Sources/WolfMacOS/CellMetrics.swift).
 
 `CellMetrics` measures the cell from the regular face before its cascade, so every face paints into the same fixed-cell slot and a fallback glyph never moves a row. It cascades each face after deriving the variant, since nothing documents whether `CTFontCreateCopyWithSymbolicTraits` keeps the cascade attribute.
 

@@ -32,7 +32,7 @@ Recording a frame-time sample never changes what is painted, and with `WOLF_FRAM
 
 ## Tab focus follows the main window
 
-A tab is focused while the app is active and the tab's window is main, by [`TabFocusSeam`](../crates/wolf-macos/Sources/WolfKeyMap/TabFocusSeam.swift). Main rather than key, because a picker panel takes key and cannot become main: key-based focus would report a loss and a gain around every picker use, and each gain also rescans the file tree.
+A [WolfMacOS](../crates/wolf-macos/Sources/WolfMacOS/README.md) tab is focused while the app is active and the tab's window is main, by [`TabFocusSeam`](../crates/wolf-macos/Sources/WolfKeyMap/TabFocusSeam.swift). Main rather than key, because a picker panel takes key and cannot become main: key-based focus would report a loss and a gain around every picker use, and each gain also rescans the file tree.
 
 ## Commands drain in every liveness state
 
