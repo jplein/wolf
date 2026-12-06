@@ -32,7 +32,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - `statusbar_layout.rs` and [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) share their constants, their blend and its half-away-from-zero rounding, and `statusbar_text_table`.
 - `titlebar_background.rs` is the counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
 - `stacking.rs` diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift) on purpose. Windows rank, not tabs; a torn-off tab's new window ranks once it gains focus, an emptied window leaves the order, and only Wolf's own Minimize marks a window, which any focus unmarks ([why](../../../notes/crates-wolf-gnome-src-decisions.md#application-state)).
-- `drawer.rs`, `editor_inset.rs`, `layout.rs`, `refresh_coalescer.rs` and `scrollbar.rs` each state the divergence in a doc comment that links the counterpart.
+- `drawer.rs` ([`DrawerFocusSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/DrawerFocusSeam.swift)), `editor_inset.rs` ([`PaneGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift)), `layout.rs` ([`PaneTree.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneTree.swift)), `refresh_coalescer.rs` ([`PickerRefreshCoalescer.swift`](../../wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift)) and `scrollbar.rs` ([`ScrollbarGeometry.swift`](../../wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift)) each state the divergence in a doc comment that links the counterpart.
 
 ## Windows and tabs
 
