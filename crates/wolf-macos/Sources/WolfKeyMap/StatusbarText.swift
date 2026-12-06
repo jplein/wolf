@@ -15,7 +15,7 @@ import Foundation
 /// compositing would give and is drawn opaque.
 ///
 /// This mirrors wolf-gnome's `statusbar_text`
-/// (`crates/wolf-gnome/src/README.md#statusbar_layoutrs`) constant for constant, and
+/// (`crates/wolf-gnome/src/statusbar_layout.rs`) constant for constant, and
 /// in its blend and rounding, so the two front-ends paint one theme's strip text
 /// alike. Change both together.
 public struct StatusbarText: Equatable {

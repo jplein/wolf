@@ -914,7 +914,7 @@ mod tests {
     }
 
     // --- n-ary flat split: a same-orientation split flattens into an equalized row, a perpendicular
-    // one nests. See crates/wolf-gnome/src/README.md#layoutrs
+    // one nests.
 
     #[test]
     fn vsplit_flattens_into_row() {

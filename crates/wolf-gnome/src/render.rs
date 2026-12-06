@@ -482,7 +482,7 @@ pub fn draw_cells(
 ///
 /// `pub(crate)` for the same reason [`draw_glyph`] is: a caller that reimplemented
 /// the Pango layout would let the strip's text drift away from the grid paint (see
-/// this module's Gotchas in `crates/wolf-gnome/src/README.md`).
+/// `crates/wolf-gnome/src/README.md#conventions`).
 pub(crate) fn draw_text_line(
     cr: &cairo::Context,
     font: &pango::FontDescription,

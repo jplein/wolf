@@ -88,7 +88,7 @@ const FIRST_JUMP_LINE: u64 = 3;
 
 /// The 1-based buffer line the SECOND `open_at` in section 14 targets — a
 /// DIFFERENT line of the SAME file, which is the case the
-/// `crates/wolf-gnome/src/sidebar/README.md#search_panelrs` entry records as recording no
+/// `crates/wolf-gnome/src/sidebar/README.md#the-search-panel` records as recording no
 /// history entry.
 const SECOND_JUMP_LINE: u64 = 9;
 
@@ -2052,9 +2052,9 @@ fn open_records_a_navigation_entry() {
 /// No production line can be removed to make a same-file jump record: doing so
 /// needs `NavTarget` to carry a position, which is a `wolf-core` public-API change
 /// shared with `wolf-ffi` and the macOS front-end. What this half is for is to pin
-/// the same-file claim of `crates/wolf-gnome/src/sidebar/README.md#search_panelrs`
+/// the same-file claim of `crates/wolf-gnome/src/sidebar/README.md#the-search-panel`
 /// executably, and to go RED the day `NavTarget` does gain a position — at which point that
-/// entry is the thing to fix.
+/// claim is the thing to fix.
 ///
 /// ## The premises, measured rather than assumed
 ///
@@ -2161,9 +2161,9 @@ fn open_at_records_an_entry_for_another_file_but_not_for_another_line_of_the_sam
         rows_after, rows_mid,
         "a jump to another LINE of the SAME file must record NO history entry: `NavTarget::Edit` \
          carries no line number, so the derived target is identical and the fold has nothing new \
-         to push. If this fails because `NavTarget` gained a position, the `search_panel.rs` \
-         entry of `crates/wolf-gnome/src/sidebar/README.md` is what must change — not this \
-         assertion."
+         to push. If this fails because `NavTarget` gained a position, the search panel's \
+         history rule in `crates/wolf-gnome/src/sidebar/README.md` is what must change — not \
+         this assertion."
     );
     assert_eq!(
         core.history_can_back(win),

@@ -1281,7 +1281,7 @@ mod tests {
     }
 
     // A positive GDK dy is GDK_SCROLL_DOWN, so Down; `wolf-ffi/tests/mouse_scroll.rs` pins
-    // Down as raising topline against real Neovim. See crates/wolf-gnome/src/README.md#mousers
+    // Down as raising topline against real Neovim.
     #[test]
     fn scroll_direction_is_inverted_from_macos() {
         assert_eq!(
