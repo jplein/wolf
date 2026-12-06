@@ -70,7 +70,7 @@ The commands, the output's layout, how a NixOS configuration consumes the flake,
 
 `cargo test -p wolf-gnome` runs the whole suite, including the end-to-end smokes that drive the real window under a headless compositor — which is why it is slow. The authoritative full check is `./gates.sh`, described under [the verification gate](../../build.md#the-verification-gate).
 
-What each target covers and what is deliberately not smoked are in [`tests/README.md`](tests/README.md), what the smokes prove is in [`tests/smoke_headless/README.md`](tests/smoke_headless/README.md), and what no test proves is in [What is still unproven](../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md).
+What each target covers and what is deliberately not smoked are in [`tests/README.md`](tests/README.md), how the smokes run and the conventions they follow are in [`tests/smoke_headless/README.md`](tests/smoke_headless/README.md), and what no test proves is in [What is still unproven](../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md).
 
 ## Pinned fonts
 

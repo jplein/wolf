@@ -1,16 +1,16 @@
 # wolf-gnome/tests/smoke_headless decisions
 
-Last verified at commit `24af6404466d9cc099af52ccec8d7c89155bc6f5`.
+Last verified at commit `5a48bf0fb1d8dc0929ef7c83bba8d739ce51009a`.
 
-The rationale behind the decisions of [`crates/wolf-gnome/tests/smoke_headless/README.md`](../crates/wolf-gnome/tests/smoke_headless/README.md). Why the app writes the readiness file the smokes wait on is in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md#the-readiness-file).
+The rationale behind the decisions of [`crates/wolf-gnome/tests/smoke_headless/README.md`](../crates/wolf-gnome/tests/smoke_headless/README.md), under the heading of each of its groups. Why the app writes the readiness file the smokes wait on is in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md#the-readiness-file).
 
 ## The headless smoke test
 
-The GTK glue is covered by end-to-end smokes that launch the real binary under `cage`, the headless wlroots compositor, drive it with `wtype` and [`wolf-pointer-inject`](../tools/wolf-pointer-inject/README.md), screenshot the live window with `grim`, read it back with `tesseract`, and resize it by resizing the headless output with `wlr-randr`. They prove the stack actually draws a window a human could see. They are not opt-in: they run in the ordinary `cargo test` suite, which is most of why it is slow. See [`tests/smoke_headless/README.md`](../crates/wolf-gnome/tests/smoke_headless/README.md) for the full list.
+The GTK glue is covered by end-to-end smokes that launch the real binary under `cage`, the headless wlroots compositor, drive it with `wtype` and [`wolf-pointer-inject`](../tools/wolf-pointer-inject/README.md), screenshot the live window with `grim`, read it back with `tesseract`, and resize it by resizing the headless output with `wlr-randr`. They prove the stack actually draws a window a human could see. They are not opt-in: they run in the ordinary `cargo test` suite, which is most of why it is slow.
 
 A missing precondition fails loud rather than skipping quietly, because absence means the smoke toolchain was not provisioned; the environment they need is [`build.md`](../build.md)'s.
 
-Three further smokes at the end of the same file drive the installed store artifact through the same helper, scrubbing from the child every devShell export that artifact must supply for itself. They are `#[ignore]`d because their precondition is a built package, and they live in that file rather than one of their own because `cage` may be spawned in one place only, and the guard that enforces it reads only that file.
+The `#[ignore]`d smokes of `packaged.rs` drive the installed store artifact through the same helper, scrubbing from the child every devShell export that artifact must supply for itself. They are ignored because their precondition is a built package, and they live in this binary because they launch through `cage_command` and hold a `CAGE_SLOTS` slot like every other smoke.
 
 The following details are load-bearing. Every scenario runs under `dbus-run-session`, so each cage has exactly one session bus, private to it and gone when it exits. That is what stops a launch reaching the developer's own bus and handing off to their running `wolf-gnome`, which would make the smoke test the wrong process.
 
@@ -21,3 +21,61 @@ With no portal GTK also leaves its font and xft settings unset, which leaves hos
 Every cage also gets a private mode-0700 `XDG_RUNTIME_DIR`, which separates its Wayland socket, WebKit's proxy sockets and its runtime files from every other cage's. It is defence in depth for the hand-off as well: the developer's own runtime directory holds their session `bus`, which GLib falls back to wherever no address is set.
 
 Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [`build.md`](../build.md#building-and-testing) owns the count. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+
+## Launching
+
+Why each cage is isolated is under [The headless smoke test](#the-headless-smoke-test).
+
+There is no fixed launch budget before `wait_ready`, because launch latency grows with load, and no delivery margin after it, because a key lost past readiness is a missing readiness condition that a margin would hide. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
+
+Whenever the app reaches a session bus, GTK takes the desktop-portal route for a `gtk::FileDialog`, and `cage` implements no `zxdg_exporter_v2` to export a window handle through, so the request goes to whichever portal that bus offers. Each cage's bus activates no portal, and `GDK_DEBUG=no-portals` keeps GTK's in-process chooser, the one the smokes were measured against, without resting on that: should the isolation regress, it is what stops a modal file dialog opening on the developer's own desktop and hanging the smoke. The fallback was measured to present under `cage` and to answer its callback, and the export is per-smoke scenario environment, never production behaviour.
+
+A command MRU carrying `preview_in_browser` would put Preview in Browser first for a query that reaches `Preview`, so Enter would hand the document to a browser. The preview smokes are safe only because each run gets a fresh `WOLF_STATE_DIR` and none of them activates that command; `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first` says why and asserts the inversion.
+
+`prvan` and `ednap` each match exactly one title in the registry, so they rest on uniqueness rather than on a ranking. Plain Preview binds into the active pane, and from a one-pane window would leave no editor half for a control band to sample, which is why a smoke needing the preview beside its source types `prvan`.
+
+A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
+
+## Fixtures and OCR
+
+A fixture carrying the asserted word satisfies the assertion whether or not the feature did anything: a permanent silent pass, not a flake. Fixture names and asserted terms are therefore deliberately unlike, and a heading lives only in a file's content. The rule has mechanical guards because the fixture and the assertion it can disarm sit in different files.
+
+Each guard's tables are built from the assertion constants rather than retyped, so they cannot drift, and every term is checked lowercase because the OCR output is lowercased before comparison. `restore_fixture_names_cannot_satisfy_their_own_assertions` reaches past names to the fixture bodies an assertion's line, column or rendered text is derived from, and to the crossed pairs behind every exemption, in which neither member may carry the other's term.
+
+The preview-link smoke's source and target live in a subdirectory because the captive Neovim resolves a relative path against its working directory. With both at the project root, a missing base URI resolves the raw href to the same file the correct base does, and the smoke stays green with the feature reverted, so moving either fixture back to the root silently disarms it.
+
+A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
+
+A colour smoke's control band is what rules out a coincidence: without it, the editor's own background matching the theme's would satisfy the assertion.
+
+## Evidence
+
+A red-run demonstration is a deliverable, not a formality, because a check can be aimed at the right property and still look somewhere the defect cannot appear. A press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all. A wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop, and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
+
+An edit aimed at one leg can go red at an earlier one, since a scenario exits at its first failed readback and the Rust side stops at its first failing assertion. So a leg table records nothing a run decides, and exact readings stay out of it for the same reason.
+
+A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
+
+## Pixels and the pointer
+
+A green run establishes band membership, not equality: the band around the derived origin is wider than a cell, so it cannot tell a stale `PANE_ORIGIN_X_EXPECTED` or `PANE_ORIGIN_Y_EXPECTED` from a current one, and only the derivation by hand can.
+
+A probe click reports a Neovim cell, so what it establishes is the text grid's corner, while the crash overlay's corner, the pane area's, is measured its own way and carries its own provenance. The per-pane chrome is the gap between them, and a click derived from the wrong one lands a whole statusbar strip and padding low, outside the button it was aimed at. Re-deriving the geometry after the run does not catch that: the re-derivation moves with the same anchor, so both sides stay self-consistent while the click misses.
+
+A modelled press on a divider lands because GTK's grab area reaches several pixels either side of the one-pixel separator Adwaita draws. The `pointer.rs` divider smokes' model starts from `PANE_ORIGIN_X_EXPECTED`, the text grid's corner, and cannot see each handle's width along a chain of dividers, as the comment above `BISECT_SEED_MARGIN_PX` says, so the positions it derives are seeds only. A click that lands on the handle changes no window, so without the reset to the low bound before each probe the outcome reads as whichever pane the previous probe focused, and the search converges on the wrong side.
+
+The header bar's toggle group and the search panel's toggles are clicked at targets built from libadwaita's metrics rather than from a probe, which is safe only because a click that misses changes no state, so the capture that should show the change does not and the smoke fails.
+
+## Neovim readbacks
+
+Resizing a grid changes the window's grid width, which `winwidth()` reports, and leaves its layout width, which `nvim_win_get_width()` reports, untouched, so a readback built on the latter is blind to a divider drag and drifts on its own across a relaunch. `init.lua`'s `do_split` keeps Neovim's default split sides, which is why a split's new window comes first in `winnr` order.
+
+## Diagnosing a smoke
+
+Each cage has its own runtime directory, Wayland socket and session bus. What the cages share on purpose is the shader cache in `XDG_CACHE_HOME`, the fontconfig cache and the X11 display numbers, so a failure seen only when they run together is most likely load stretching a settle.
+
+## Pointer injection
+
+Neovim's mouse API transports only the button code through the typeahead, while the position rides on globals the handler overwrites, so in-gesture commands landing a fraction of a millisecond apart all resolve at the last position. That is why they are paced, and why a flaking drag smoke wants a longer interval rather than a looser assertion.
+
+Each write through a fresh descriptor would close the FIFO and hand the helper a spurious end of file, which is why the scenario holds the write end open for its whole run. Its cleanup kills the helper before the app so that shutdown never races an event.

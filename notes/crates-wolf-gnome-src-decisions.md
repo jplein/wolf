@@ -119,7 +119,7 @@ A Markdown preview follows the configured appearance through a chain whose links
 
 **libadwaita propagates that property only while the running GTK is older than 4.23.1.** The flake pins GTK 4.22, so the chain is live. Raising GTK past that version removes it, and the preview stops following the configured appearance with nothing in this repository changed.
 
-**The write is silent.** libadwaita carries a warning string for exactly this property and suppresses its own warning while it performs the write; zero occurrences reached stderr across six `cage` runs. Nothing logs it, so `preview_document_follows_the_configured_appearance_under_cage` in [`preview.rs`](../crates/wolf-gnome/tests/smoke_headless/README.md#previewrs) is the only tripwire.
+**The write is silent.** libadwaita carries a warning string for exactly this property and suppresses its own warning while it performs the write; zero occurrences reached stderr across six `cage` runs. Nothing logs it, so `preview_document_follows_the_configured_appearance_under_cage` in [`preview.rs`](../crates/wolf-gnome/tests/smoke_headless/preview.rs) is the only tripwire.
 
 **Do not move the theme's `color-scheme` declaration to `:root`.** Measured and falsified: the declaration sits on `body.wolf-markdown`, `getComputedStyle(documentElement).colorScheme` computes `normal`, and dark takes anyway; injecting it on the root changed nothing in either direction.
 
