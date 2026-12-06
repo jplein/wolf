@@ -41,7 +41,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 ## The shared harness — `common/mod.rs`
 
-`common/mod.rs` re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) owns their rules, and defines nothing of its own.
+`common/mod.rs` re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests share from [`wolf-test-support`](../../wolf-test-support/README.md), whose [`src/README.md`](../../wolf-test-support/src/README.md) points to their rules, and defines nothing of its own.
 
 A file with `mod common;` never defines a name the module re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
