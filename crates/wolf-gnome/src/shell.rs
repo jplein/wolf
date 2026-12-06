@@ -1974,7 +1974,7 @@ impl AppShell {
     ///
     /// Exhaustive with no `_` arm, so a new [`PaletteAction`] variant is a compile
     /// error here. The `Unsupported` arm is unreachable while
-    /// `palette::PaletteInner::activate_selection`'s own refusal stands, and is
+    /// `palette::activate_row`'s own refusal stands, and is
     /// printed rather than dropped for the same reason [`AppShell::perform`]'s
     /// `Deferred | NoGnomeEquivalent` arm is.
     fn on_palette_activation(&self, action: PaletteAction) {

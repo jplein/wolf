@@ -41,37 +41,24 @@
 //! hidden→visible transition closes it as it raises the stall overlay.
 //!
 //! Its pure, display-free seams are [`open_decision`], [`initial_selection`],
-//! [`switch_target`] and [`row_label`], unit-tested below. Selection movement and
-//! activation reuse [`crate::picker`]'s [`next_selection`], [`restored_index`] and
-//! [`activation_index`]; [`initial_selection`] deliberately does NOT come from
-//! there, because it is the one selection rule the three overlays do not share.
+//! [`switch_target`] and [`row_label`], unit-tested below. The widget is a
+//! [`crate::overlay_list::OverlayList`], which owns the keys, the selection and the
+//! scrolling; [`initial_selection`] is the opening selection this overlay gives it,
+//! because it is the one selection rule the file picker and the command palette do
+//! not share.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use adw::prelude::*;
-use gtk::glib;
-
 use wolf_core::{rank_buffers, BufInfo, BufferRow, Liveness, WolfCore};
 
-use crate::picker::{activation_index, next_selection, query_changed, restored_index, FocusTarget};
+use crate::overlay_list::{Activation, FocusTarget, ListHeight, ListParts, OverlayList};
 use crate::refusal;
 use crate::tab_view::{with_core, CoreSource};
 
 /// The maximum number of ranked rows shown in the buffer list.
 const BUFFER_MAX_ROWS: usize = 200;
-
-/// Top margin (px) of the floating buffer-picker box within the overlay.
-const BUFFER_BOX_MARGIN: i32 = 24;
-
-/// Width (px) of the floating buffer-picker box.
-const BUFFER_BOX_WIDTH: i32 = 600;
-
-/// Maximum height (px) of the buffer picker's scrolled result list. The list
-/// propagates its natural height below this, so the handful of rows a real buffer
-/// list usually holds is not drawn as a tall empty panel.
-const BUFFER_LIST_MAX_HEIGHT: i32 = 400;
 
 /// The marker appended to a MODIFIED buffer's row label by [`row_label`].
 const MODIFIED_SUFFIX: &str = " •";
@@ -126,7 +113,7 @@ pub fn open_decision(liveness: Option<Liveness>) -> OpenDecision {
 /// Which row the FIRST refresh after an open preselects: `min(1, n_rows - 1)`, and
 /// `None` for an empty list.
 ///
-/// **This is the one selection rule the three overlays do NOT share.** The file
+/// **This is the one selection rule the overlays do NOT share.** The file
 /// picker and the command palette preselect row 0, because their top row is their
 /// best match. Here row 0 is the buffer the user is ALREADY in — `rank_buffers`
 /// sorts by `lastused` DESC — so preselecting it would make a bare `Enter` on the
@@ -134,7 +121,7 @@ pub fn open_decision(liveness: Option<Liveness>) -> OpenDecision {
 /// buffer, which is what makes Ctrl+Shift+E ⏎ a telescope-style "switch back".
 ///
 /// Only the first open uses this; every LATER refresh falls through to
-/// [`restored_index`].
+/// [`restored_index`](crate::overlay_list::restored_index).
 #[must_use]
 pub(crate) fn initial_selection(n_rows: usize) -> Option<usize> {
     if n_rows == 0 {
@@ -144,11 +131,12 @@ pub(crate) fn initial_selection(n_rows: usize) -> Option<usize> {
     }
 }
 
-/// What `Enter` does, as one total function: the `(win, bufnr)` pair to switch, or
-/// `None` for "do nothing at all".
+/// What `Enter` does on `row`, as one total function: the `(win, bufnr)` pair to
+/// switch, or `None` for "do nothing at all".
 ///
-/// The row is resolved through [`activation_index`], so zero rows is a true no-op
-/// and an absent / negative / out-of-range selection is the top row.
+/// `row` is the one the list resolved through
+/// [`activation_index`](crate::overlay_list::activation_index), so zero rows never
+/// reach this and an absent / negative / out-of-range selection is the top row.
 ///
 /// **An `active_win` of `Some(0)` is refused as firmly as `None` is.** That is
 /// `wolf-ffi`'s rule (`WolfCoreHandle::switch_buffer` resolves
@@ -157,14 +145,8 @@ pub(crate) fn initial_selection(n_rows: usize) -> Option<usize> {
 /// window Neovim happens to consider current, replacing a buffer in a pane the user
 /// never selected.
 #[must_use]
-pub fn switch_target(
-    rows: &[BufferRow],
-    selected: Option<i32>,
-    active_win: Option<i64>,
-) -> Option<(i64, i64)> {
+pub fn switch_target(row: &BufferRow, active_win: Option<i64>) -> Option<(i64, i64)> {
     let win = active_win.filter(|win| *win != 0)?;
-    let index = activation_index(selected, rows.len())?;
-    let row = rows.get(index)?;
     Some((win, row.bufnr))
 }
 
@@ -183,51 +165,45 @@ pub(crate) fn row_label(row: &BufferRow) -> String {
     }
 }
 
-/// The buffer picker's shared, interior-mutable state. All access happens on the
-/// single GTK main thread, so `Cell`/`RefCell` (not a `Mutex`) is sufficient.
-struct BufferPickerInner {
-    /// Whether the picker is currently open (its widgets visible and focused).
-    open: Cell<bool>,
-    /// The listed buffers, snapshotted ONCE at [`BufferPickerInner::open`]. See the
-    /// module docs: re-taking this means re-issuing a blocking RPC.
-    buffers: RefCell<Vec<BufInfo>>,
+/// The buffer picker's snapshot, taken ONCE at [`BufferPickerInner::open`] and ranked
+/// by every refresh of that open.
+///
+/// It is deliberately NOT cleared when the list closes: the next `open` overwrites
+/// both fields before anything reads them. Clearing them "for tidiness" would only
+/// add a window in which a stale, empty vector is what a reader finds.
+#[derive(Default)]
+struct Snapshot {
+    /// The listed buffers. See the module docs: re-taking this means re-issuing a
+    /// blocking RPC.
+    buffers: Vec<BufInfo>,
     /// The captive nvim's working directory as of the same snapshot, which is what
     /// [`rank_buffers`] projects each absolute buffer name against.
-    cwd: RefCell<Option<PathBuf>>,
-    /// The rows currently materialized into the `ListBox`, parallel to it.
-    rows: RefCell<Vec<BufferRow>>,
-    /// The overlay child holding the search entry + results list.
-    buffer_box: gtk::Box,
-    /// The search entry whose text filters/ranks the rows.
-    entry: gtk::SearchEntry,
-    /// The results list, rebuilt on each refresh.
-    list: gtk::ListBox,
-    /// Where focus returns when the picker closes: the SELECTED tab's cmdline
-    /// strip, resolved at close time. See [`crate::picker::FocusTarget`].
-    area: FocusTarget,
+    cwd: Option<PathBuf>,
+}
+
+/// The buffer picker's shared state. All access happens on the single GTK main
+/// thread, so `RefCell` (not a `Mutex`) is sufficient.
+struct BufferPickerInner {
+    /// The list the picker draws its rows in.
+    list: OverlayList<BufferRow>,
+    /// The snapshot the list's row source ranks.
+    snapshot: Rc<RefCell<Snapshot>>,
     /// Resolves the SELECTED tab's core, whose buffers the picker lists and
     /// switches. The picker closes on every tab switch, so one open never spans two.
     core: CoreSource,
-    /// The query string used by the previous [`BufferPickerInner::refresh`]. It
-    /// decides whether the next refresh resets the selection to the top (query
-    /// changed) or preserves it. `None` forces a reset and is set on `open`.
-    last_query: RefCell<Option<String>>,
-    /// Whether the next refresh is the FIRST one after an open, and so takes
-    /// [`initial_selection`] rather than [`restored_index`].
-    initial_open: Cell<bool>,
 }
 
 impl BufferPickerInner {
     /// Opens the picker: decides whether it may open at all, snapshots the listed
-    /// buffers and the cwd, then shows + focuses the entry and refreshes. No-op if
-    /// already open.
+    /// buffers and the cwd, then opens the list, whose first refresh selects
+    /// [`initial_selection`]'s row. No-op if already open.
     ///
     /// **Nothing is shown until the blocking call has returned, and a refusal
     /// touches no widget at all**, so a refused chord never flashes an overlay. The
     /// liveness read and the snapshot each take their own short core borrow, per
     /// this crate's borrow discipline.
     fn open(&self) {
-        if self.open.get() {
+        if self.list.is_open() {
             return;
         }
         let liveness = with_core(&self.core, WolfCore::liveness);
@@ -248,156 +224,35 @@ impl BufferPickerInner {
         let Some((buffers, cwd)) = snapshot else {
             return;
         };
-        *self.buffers.borrow_mut() = buffers;
-        *self.cwd.borrow_mut() = cwd;
+        *self.snapshot.borrow_mut() = Snapshot { buffers, cwd };
 
-        self.open.set(true);
-        self.buffer_box.set_visible(true);
-        self.entry.set_text("");
-        self.entry.grab_focus();
-        // Force the first refresh to take `initial_selection`, regardless of any
-        // stale selection/query left over from a previous session.
-        *self.last_query.borrow_mut() = None;
-        self.initial_open.set(true);
-        self.refresh();
+        self.list.open();
     }
+}
 
-    /// Closes the picker: hides the widgets and grabs focus back onto `area`. No-op
-    /// if already closed.
-    ///
-    /// `area` is the persistent cmdline strip, never a pane drawing area, so every
-    /// overlay in this crate leaves focus on the same widget
-    /// (`notes/wolf-gnome/window-structure.md`).
-    ///
-    /// The buffer snapshot is deliberately NOT cleared here: the next `open`
-    /// overwrites both fields before anything reads them. Clearing them "for
-    /// tidiness" would only add a window in which a stale, empty vector is what a
-    /// reader finds.
-    fn close(&self) {
-        if !self.open.get() {
-            return;
-        }
-        self.open.set(false);
-        self.buffer_box.set_visible(false);
-        if let Some(area) = (self.area)() {
-            area.grab_focus();
-        }
-    }
-
-    /// Rebuilds the results list for the current query from the snapshot taken at
-    /// open. No-op when closed. Issues no RPC — see the module docs.
-    ///
-    /// Selection handling: the FIRST refresh after an open takes
-    /// [`initial_selection`] (row 1, the most-recently-used other buffer); every
-    /// later one matches the other overlays — a changed query resets to the top row
-    /// so the best match is preselected, an unchanged query preserves the user's
-    /// index, clamped.
-    fn refresh(&self) {
-        if !self.open.get() {
-            return;
-        }
-        let query = self.entry.text().to_string();
-
-        // Decide reset-vs-preserve, then record this query for the next refresh.
-        // Bound to a local so the read borrow is gone before the write below.
-        let reset_to_top = query_changed(self.last_query.borrow().as_deref(), query.as_str());
-        *self.last_query.borrow_mut() = Some(query.clone());
-
-        // Capture the currently-selected index BEFORE the rebuild.
-        let prev_selected = self.list.selected_row().map(|row| row.index());
-
-        // Clear the previous rows.
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
-
-        // The snapshot borrows are held for the ranking call and nothing else.
-        let ranked = {
-            let buffers = self.buffers.borrow();
-            let cwd = self.cwd.borrow();
-            rank_buffers(buffers.as_slice(), cwd.as_deref(), &query, BUFFER_MAX_ROWS)
-        };
-
-        for row in &ranked {
-            let label = gtk::Label::builder()
-                .label(row_label(row))
-                .halign(gtk::Align::Start)
-                .build();
-            let list_row = gtk::ListBoxRow::new();
-            list_row.set_child(Some(&label));
-            self.list.append(&list_row);
-        }
-        let new_len = ranked.len();
-        *self.rows.borrow_mut() = ranked;
-
-        let chosen = if self.initial_open.get() {
-            self.initial_open.set(false);
-            initial_selection(new_len)
-        } else {
-            let prev_index = prev_selected.and_then(|index| usize::try_from(index).ok());
-            restored_index(reset_to_top, prev_index, new_len)
-        };
-        if let Some(index) = chosen {
-            if let Some(row) = self.list.row_at_index(i32::try_from(index).unwrap_or(0)) {
-                self.list.select_row(Some(&row));
-            }
-        }
-    }
-
-    /// Moves the LIST selection by `delta` rows (clamped, no wrap), leaving keyboard
-    /// focus on the search entry so typing continues to work. Bound to Up (`-1`) /
-    /// Down (`+1`). No-op when there are no rows.
-    fn move_selection(&self, delta: i32) {
-        let n_rows = i32::try_from(self.rows.borrow().len()).unwrap_or(0);
-        let current = self.list.selected_row().map_or(0, |row| row.index());
-        if let Some(next) = next_selection(current, delta, n_rows) {
-            if let Some(row) = self.list.row_at_index(i32::try_from(next).unwrap_or(0)) {
-                self.list.select_row(Some(&row));
-            }
-        }
-    }
-
-    /// Enter's activation: re-ranks first when the entry's query differs from the last
-    /// ranking's, since GTK delays `search-changed` and an Enter inside that delay would
-    /// otherwise act on the previous query's rows.
-    fn activate_current_query(&self) {
-        let query = self.entry.text();
-        if query_changed(self.last_query.borrow().as_deref(), query.as_str()) {
-            self.refresh();
-        }
-        self.activate_selection();
-    }
-
-    /// Switches the ACTIVE Neovim window to the selected row's buffer, then closes.
-    /// When [`switch_target`] refuses it is a true no-op — nothing is sent and the
-    /// picker stays open, matching [`crate::picker`]'s zero-row rule.
-    ///
-    /// SEND then CLOSE, like the file picker. The palette inverts that order because
-    /// a dispatched `CloseWindow` destroys the widget synchronously; nothing here
-    /// can, since [`WolfCore::switch_buffer`](wolf_core::WolfCore::switch_buffer) is
-    /// fire-and-forget.
-    ///
-    /// `active_win` is bound in a statement of its own so the `SnapshotReadGuard` is
-    /// dropped before anything else touches the core (the `shell::capture_open_files`
-    /// precedent: a re-entrant read can deadlock behind a queued writer).
-    fn activate_selection(&self) {
-        let selected = self.list.selected_row().map(|row| row.index());
-        let Some(active_win) = with_core(&self.core, |core| {
-            let snapshot = core.read_snapshot();
-            snapshot.active_win
-        }) else {
-            return;
-        };
-        let target = {
-            let rows = self.rows.borrow();
-            switch_target(rows.as_slice(), selected, active_win)
-        };
-        let Some((win, bufnr)) = target else {
-            return;
-        };
-        with_core(&self.core, |core| core.switch_buffer(win, bufnr));
-        self.close();
-    }
+/// Switches the ACTIVE Neovim window to `row`'s buffer and has the list close. When
+/// [`switch_target`] refuses, nothing is sent and the picker stays open.
+///
+/// SEND then CLOSE, like the file picker. The palette inverts that order because
+/// a dispatched `CloseWindow` destroys the widget synchronously; nothing here
+/// can, since [`WolfCore::switch_buffer`](wolf_core::WolfCore::switch_buffer) is
+/// fire-and-forget.
+///
+/// `active_win` is bound in a statement of its own so the `SnapshotReadGuard` is
+/// dropped before anything else touches the core (the `shell::capture_open_files`
+/// precedent: a re-entrant read can deadlock behind a queued writer).
+fn switch_to_row(core: &CoreSource, row: &BufferRow) -> Activation {
+    let Some(active_win) = with_core(core, |core| {
+        let snapshot = core.read_snapshot();
+        snapshot.active_win
+    }) else {
+        return Activation::Stay;
+    };
+    let Some((win, bufnr)) = switch_target(row, active_win) else {
+        return Activation::Stay;
+    };
+    with_core(core, |core| core.switch_buffer(win, bufnr));
+    Activation::Close
 }
 
 /// A handle to the built buffer picker, used by the shell to drive it (the
@@ -420,14 +275,14 @@ impl BufferPickerHandle {
 
     /// Closes the picker (idempotent), returning focus to the editor.
     pub fn close(&self) {
-        self.inner.close();
+        self.inner.list.close();
     }
 
     /// Whether the picker is currently open. The app uses this to decide whether to
     /// forward keys to the core (it must not while the picker has focus).
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.inner.open.get()
+        self.inner.list.is_open()
     }
 }
 
@@ -438,109 +293,48 @@ impl BufferPickerHandle {
 ///
 /// `area` resolves the focus-return widget at CLOSE time — the SELECTED tab's
 /// cmdline strip, never a pane drawing area (`notes/wolf-gnome/window-structure.md`).
-/// See [`crate::picker::FocusTarget`] for why it is a closure.
+/// See [`FocusTarget`] for why it is a closure.
 #[must_use]
 pub fn build(overlay: &gtk::Overlay, area: FocusTarget, core: CoreSource) -> BufferPickerHandle {
-    let entry = gtk::SearchEntry::new();
-    entry.set_hexpand(true);
+    let snapshot = Rc::new(RefCell::new(Snapshot::default()));
 
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::Single);
+    let source = {
+        let snapshot = Rc::clone(&snapshot);
+        Box::new(move |query: &str| {
+            // The snapshot borrow is held for the ranking call and nothing else. Issues no RPC.
+            let snapshot = snapshot.borrow();
+            rank_buffers(
+                &snapshot.buffers,
+                snapshot.cwd.as_deref(),
+                query,
+                BUFFER_MAX_ROWS,
+            )
+        })
+    };
+    let activate = {
+        let core = core.clone();
+        Box::new(move |row: BufferRow| switch_to_row(&core, &row))
+    };
+    let list = OverlayList::build(
+        overlay,
+        ListParts {
+            area,
+            height: ListHeight::Natural,
+            open_selection: initial_selection,
+            source,
+            label: row_label,
+            activate,
+            on_close: None,
+        },
+    );
 
-    let scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .max_content_height(BUFFER_LIST_MAX_HEIGHT)
-        .child(&list)
-        .build();
-
-    let buffer_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    crate::overlay_style::apply(&buffer_box);
-    buffer_box.set_halign(gtk::Align::Center);
-    buffer_box.set_valign(gtk::Align::Start);
-    buffer_box.set_margin_top(BUFFER_BOX_MARGIN);
-    buffer_box.set_width_request(BUFFER_BOX_WIDTH);
-    buffer_box.append(&entry);
-    buffer_box.append(&scroller);
-    buffer_box.set_visible(false);
-
-    overlay.add_overlay(&buffer_box);
-
-    let inner = Rc::new(BufferPickerInner {
-        open: Cell::new(false),
-        buffers: RefCell::new(Vec::new()),
-        cwd: RefCell::new(None),
-        rows: RefCell::new(Vec::new()),
-        buffer_box,
-        entry: entry.clone(),
-        list: list.clone(),
-        area,
-        core,
-        last_query: RefCell::new(None),
-        initial_open: Cell::new(false),
-    });
-
-    // Re-rank on every query change. A Weak avoids a reference cycle (the closures
-    // are owned by widgets `inner` owns).
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        entry.connect_search_changed(move |_entry| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.refresh();
-            }
-        });
+    BufferPickerHandle {
+        inner: Rc::new(BufferPickerInner {
+            list,
+            snapshot,
+            core,
+        }),
     }
-
-    // Enter in the search entry activates the current selection.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        entry.connect_activate(move |_entry| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_current_query();
-            }
-        });
-    }
-
-    // Clicking / activating a row switches to it.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        list.connect_row_activated(move |_list, _row| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_selection();
-            }
-        });
-    }
-
-    // Capture phase so the SearchEntry does not swallow these: Esc closes; Up/Down move the list
-    // selection, not the caret, and are consumed; every other key proceeds to the entry.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        let key = gtk::EventControllerKey::new();
-        key.set_propagation_phase(gtk::PropagationPhase::Capture);
-        key.connect_key_pressed(move |_controller, keyval, _keycode, _state| {
-            let Some(inner) = inner_weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            match keyval {
-                gdk::Key::Escape => {
-                    inner.close();
-                    glib::Propagation::Stop
-                }
-                gdk::Key::Down => {
-                    inner.move_selection(1);
-                    glib::Propagation::Stop
-                }
-                gdk::Key::Up => {
-                    inner.move_selection(-1);
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
-            }
-        });
-        inner.buffer_box.add_controller(key);
-    }
-
-    BufferPickerHandle { inner }
 }
 
 #[cfg(test)]
@@ -839,250 +633,65 @@ mod tests {
 
     // === switch_target ===
 
-    /// The `bufnr`s of the fixture rows [`SWITCH_CASES`] ranks over.
+    /// The `bufnr` of the row [`switch_target_table`] switches to.
     ///
-    /// Deliberately NON-CONTIGUOUS, and no entry equals its own row index: a
-    /// `switch_target` that returned the row INDEX rather than the row's `bufnr`
-    /// would otherwise satisfy the in-range row of the table.
-    const FIXTURE_BUFNRS: [i64; 3] = [7, 12, 30];
+    /// Equal neither to [`FIXTURE_WIN`] nor to `0`, so a result that swapped the
+    /// tuple's two halves, or passed the window through as the buffer, fails the
+    /// table instead of passing it.
+    const FIXTURE_BUFNR: i64 = 7;
 
-    /// The `active_win` handle every non-degenerate row passes in.
-    ///
-    /// Not `0` (which `switch_target` must refuse) and not equal to any
-    /// [`FIXTURE_BUFNRS`] entry, so a result that swapped the tuple's two halves
-    /// fails the table instead of passing it.
+    /// The `active_win` handle the switching row passes in. Not `0`, which
+    /// `switch_target` must refuse.
     const FIXTURE_WIN: i64 = 1000;
 
-    /// Builds `n` fixture rows carrying the first `n` [`FIXTURE_BUFNRS`].
-    ///
-    /// The displays are `fixture0.md`, `fixture1.md`, … — never anything a query
-    /// in this module ranks against, since `switch_target` does no ranking of its
-    /// own and must not be given a reason to look as though it does.
-    fn fixture_rows(n: usize) -> Vec<BufferRow> {
-        assert!(
-            n <= FIXTURE_BUFNRS.len(),
-            "a switch_target case asked for {n} fixture rows, but FIXTURE_BUFNRS names only {}. \
-             Add another distinct bufnr rather than reusing one: two rows sharing a bufnr would \
-             make `switch_target_only_returns_a_listed_buffer` unable to tell them apart, so a \
-             function returning the WRONG row would still satisfy it.",
-            FIXTURE_BUFNRS.len()
-        );
-        FIXTURE_BUFNRS
-            .iter()
-            .take(n)
-            .enumerate()
-            .map(|(index, bufnr)| BufferRow {
-                bufnr: *bufnr,
-                display: format!("fixture{index}.md"),
-                modified: false,
-            })
-            .collect()
-    }
-
-    /// One `switch_target` table row. `n_rows` is materialized through
-    /// [`fixture_rows`] so the table can stay a `const` item that several tests walk
-    /// (the `liveness_ui::tests::REOPEN_CASES` shape).
+    /// One `switch_target` table row.
     struct SwitchCase {
         desc: &'static str,
-        n_rows: usize,
-        selected: Option<i32>,
         active_win: Option<i64>,
         expected: Option<(i64, i64)>,
     }
 
-    /// What `Enter` does, as data. Walked by [`switch_target_table`] for the exact
-    /// answers and by [`switch_target_only_returns_a_listed_buffer`] for the one
-    /// property that must hold across all of them.
-    const SWITCH_CASES: &[SwitchCase] = &[
-        // --- Zero rows: a TRUE no-op, whatever the ListBox claims -----------
-        SwitchCase {
-            desc: "zero rows, nothing selected => no switch at all",
-            n_rows: 0,
-            selected: None,
-            active_win: Some(FIXTURE_WIN),
-            expected: None,
-        },
-        SwitchCase {
-            desc: "zero rows, but a stale selection index => still no switch",
-            n_rows: 0,
-            selected: Some(0),
-            active_win: Some(FIXTURE_WIN),
-            expected: None,
-        },
-        // --- Rows present: the activation index rule ------------------------
-        SwitchCase {
-            desc: "rows but no selection => the TOP row (type a query, press Enter)",
-            n_rows: 3,
-            selected: None,
-            active_win: Some(FIXTURE_WIN),
-            expected: Some((FIXTURE_WIN, FIXTURE_BUFNRS[0])),
-        },
-        SwitchCase {
-            desc: "GTK's -1 'row not in a list' index => the TOP row",
-            n_rows: 3,
-            selected: Some(-1),
-            active_win: Some(FIXTURE_WIN),
-            expected: Some((FIXTURE_WIN, FIXTURE_BUFNRS[0])),
-        },
-        SwitchCase {
-            desc: "a selection in range => THAT row's buffer, not the top one",
-            n_rows: 3,
-            selected: Some(2),
-            active_win: Some(FIXTURE_WIN),
-            expected: Some((FIXTURE_WIN, FIXTURE_BUFNRS[2])),
-        },
-        SwitchCase {
-            desc: "a selection past the end => the TOP row, never out of bounds",
-            n_rows: 3,
-            selected: Some(9),
-            active_win: Some(FIXTURE_WIN),
-            expected: Some((FIXTURE_WIN, FIXTURE_BUFNRS[0])),
-        },
-        // --- The active window, which is wolf-ffi's rule --------------------
-        SwitchCase {
-            desc: "no active window in the snapshot => nothing to switch",
-            n_rows: 3,
-            selected: Some(1),
-            active_win: None,
-            expected: None,
-        },
-        SwitchCase {
-            desc: "an active window of 0 => refused, exactly as wolf-ffi refuses it",
-            n_rows: 3,
-            selected: Some(1),
-            active_win: Some(0),
-            expected: None,
-        },
-    ];
-
-    /// Pins what `Enter` resolves to for every shape the widget layer can hand in.
+    /// Pins what `Enter` does on the row the list resolved, for every active window the
+    /// snapshot can hand in.
     #[test]
     fn switch_target_table() {
-        for case in SWITCH_CASES {
-            let rows = fixture_rows(case.n_rows);
-            let got = switch_target(&rows, case.selected, case.active_win);
+        let row = BufferRow {
+            bufnr: FIXTURE_BUFNR,
+            display: "fixture0.md".to_string(),
+            modified: false,
+        };
+        let cases = [
+            SwitchCase {
+                desc: "an active window => the row's buffer, into that window",
+                active_win: Some(FIXTURE_WIN),
+                expected: Some((FIXTURE_WIN, FIXTURE_BUFNR)),
+            },
+            SwitchCase {
+                desc: "no active window in the snapshot => nothing to switch",
+                active_win: None,
+                expected: None,
+            },
+            SwitchCase {
+                desc: "an active window of 0 => refused, exactly as wolf-ffi refuses it",
+                active_win: Some(0),
+                expected: None,
+            },
+        ];
+
+        for case in &cases {
+            let got = switch_target(&row, case.active_win);
             assert_eq!(
                 got, case.expected,
-                "case: {} — switch_target(<{} row(s)>, selected = {:?}, active_win = {:?}) \
-                 returned {got:?}, expected {:?}. With ZERO rows a Some here sends an \
-                 InputEvent::SwitchBuffer for a buffer that is not on the list. With an \
-                 active_win of None or 0 a Some here is worse: wolf-ffi resolves \
-                 `active_win.unwrap_or(0)` and no-ops on 0 precisely because a window handle of \
-                 0 would bind the switch into whichever window Neovim happens to consider \
-                 current, so the user's buffer would be replaced in a pane they never selected.",
-                case.desc, case.n_rows, case.selected, case.active_win, case.expected
+                "case: {} — switch_target(<row bufnr {FIXTURE_BUFNR}>, active_win = {:?}) \
+                 returned {got:?}, expected {:?}. With an active_win of None or 0 a Some here \
+                 is a hazard: wolf-ffi resolves `active_win.unwrap_or(0)` and no-ops on 0 \
+                 precisely because a window handle of 0 would bind the switch into whichever \
+                 window Neovim happens to consider current, so the user's buffer would be \
+                 replaced in a pane they never selected. With a usable active_win a None here \
+                 makes Enter switch nothing.",
+                case.desc, case.active_win, case.expected
             );
         }
-    }
-
-    /// The properties that must hold across every row of [`SWITCH_CASES`]: a switch
-    /// is only ever issued into the window that was passed in, for a buffer that is
-    /// actually IN the ranked list, and for exactly the row the selection resolves
-    /// to through [`activation_index`].
-    ///
-    /// The resolved-row equality is the load-bearing assertion, because membership
-    /// is measurably too weak on its own: a `switch_target` returning
-    /// `rows.first()`'s bufnr for every input satisfies membership on every row of
-    /// the table — the top row is a listed buffer like any other — while activating
-    /// the wrong buffer for every selection below the top. Equality against
-    /// `rows[activation_index(selected, rows.len())]` is what refuses that, and the
-    /// `nonzero_resolved` guard is what stops the equality holding vacuously over a
-    /// table whose switching rows all resolve to row 0.
-    ///
-    /// Stated over the whole domain rather than per row so a failure names the rule
-    /// instead of an index. It shares its inputs with [`switch_target_table`] but
-    /// not its oracle: the table's expectations are hand-written data, while these
-    /// are derived from the resolution rule [`switch_target`] documents itself as
-    /// using, so a table row whose `expected` is written wrong is red here.
-    #[test]
-    fn switch_target_only_returns_a_listed_buffer() {
-        let mut switches = 0_usize;
-        let mut nonzero_resolved = 0_usize;
-
-        for case in SWITCH_CASES {
-            let rows = fixture_rows(case.n_rows);
-            let Some((win, bufnr)) = switch_target(&rows, case.selected, case.active_win) else {
-                continue;
-            };
-            switches += 1;
-
-            assert_eq!(
-                Some(win),
-                case.active_win,
-                "case: {} — switch_target returned window {win}, which is not the active_win \
-                 {:?} it was given. The window is passed through, never derived: a different \
-                 handle here means the switch lands in some other pane.",
-                case.desc,
-                case.active_win
-            );
-            assert_ne!(
-                win, 0,
-                "case: {} — switch_target returned window 0. wolf-ffi's `switch_buffer` no-ops \
-                 on 0, so this would be a silent do-nothing at best; if that guard were ever \
-                 relaxed, an InputEvent::SwitchBuffer with win = 0 binds into whichever window \
-                 Neovim considers current.",
-                case.desc
-            );
-            assert!(
-                rows.iter().any(|row| row.bufnr == bufnr),
-                "case: {} — switch_target returned bufnr {bufnr}, which is NOT one of the {} \
-                 row(s) on offer ({:?}). The activation must resolve to a buffer the user could \
-                 see and select; anything else switches the pane to a buffer that was never in \
-                 the list.",
-                case.desc,
-                rows.len(),
-                rows.iter().map(|row| row.bufnr).collect::<Vec<_>>()
-            );
-
-            let resolved = activation_index(case.selected, rows.len()).unwrap_or_else(|| {
-                panic!(
-                    "case: {} — switch_target returned a switch to bufnr {bufnr}, but \
-                     activation_index({:?}, {}) resolves to NO row at all. Enter must be a true \
-                     no-op whenever there is no row to activate, so a switch here targets a \
-                     buffer the picker never put on screen.",
-                    case.desc,
-                    case.selected,
-                    rows.len()
-                )
-            });
-            if resolved != 0 {
-                nonzero_resolved += 1;
-            }
-            assert_eq!(
-                bufnr,
-                rows[resolved].bufnr,
-                "case: {} — switch_target returned bufnr {bufnr}, but the selection {:?} resolves \
-                 through activation_index to row {resolved} ({:?}), whose bufnr is {}. Enter \
-                 therefore activates the WRONG row: the row the user sees highlighted is not the \
-                 buffer loaded into the pane. Membership in {:?} does NOT catch this — returning \
-                 the top row's bufnr for every input satisfies the membership assertion above \
-                 while getting every non-top selection wrong — so this must stay an equality \
-                 against the RESOLVED row.",
-                case.desc,
-                case.selected,
-                rows[resolved].display,
-                rows[resolved].bufnr,
-                rows.iter().map(|row| row.bufnr).collect::<Vec<_>>()
-            );
-        }
-
-        assert!(
-            switches > 0,
-            "NOT ONE row of SWITCH_CASES produced a switch, so every assertion in this test ran \
-             zero times and it proves nothing. Either `switch_target` now refuses every input — \
-             in which case Enter can never switch a buffer and `switch_target_table` is red too — \
-             or the table lost all of its non-degenerate rows."
-        );
-        assert!(
-            nonzero_resolved > 0,
-            "every SWITCH_CASES row that produced a switch resolved to row 0, so the \
-             resolved-row equality never had to tell the selected row apart from the top one and \
-             a `switch_target` returning `rows.first()`'s bufnr unconditionally passes this whole \
-             test. At least one row must pair an IN-RANGE, NON-ZERO `selected` with a usable \
-             active_win: `selected: Some(2)` over three rows is the row carrying that. Either \
-             that row left the table, or `switch_target` has stopped switching for anything but \
-             the top row — which is the regression itself, and `switch_target_table` is red too."
-        );
     }
 
     // === row_label ===
@@ -1137,7 +746,7 @@ mod tests {
 
         for case in &cases {
             let row = BufferRow {
-                bufnr: FIXTURE_BUFNRS[0],
+                bufnr: FIXTURE_BUFNR,
                 display: case.display.to_string(),
                 modified: case.modified,
             };

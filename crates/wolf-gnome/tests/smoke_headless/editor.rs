@@ -2,6 +2,11 @@
 //! command palette, navigation history, the command line and its messages, the clipboard
 //! and the save chord and dialog.
 
+use super::config::APPEARANCE_FORCED_DARK;
+use super::preview_render::{
+    pickover_fill_reference_band, rgb_within, PICKOVER_MIN_SELECTED_ROW_H_PX,
+    PICKOVER_ROW_CLASSIFY_MIN_PX, PICKOVER_ROW_HIGHLIGHT, PICKOVER_ROW_HIGHLIGHT_TOLERANCE,
+};
 use super::*;
 
 /// The lowercase word we type in insert mode (in the window smoke scenario).
@@ -1695,9 +1700,10 @@ fn command_palette_chord_runs_the_selected_command_under_cage() {
          marker; (b) the activation ran a row other than New — a Close or Quit row would leave no \
          editor to draw the marker, and assertion 5 below names the row that actually ran; (c) \
          the marker rendered but OCR misread it — check the retained PNG before touching \
-         anything. NOT a cause: `PaletteInner::close` failing to return focus, which was measured \
-         green across three runs; the mechanism behind that is unestablished, so do not \
-         generalize it. PNG kept at {} for inspection. OCR output was:\n{ocr_text}",
+         anything. Unlikely, not excluded: `OverlayList::close` failing to return focus. Three \
+         runs measured that return green on the palette's own close, before the overlays shared \
+         one, and the mechanism behind it is unestablished, so do not generalize it. PNG kept \
+         at {} for inspection. OCR output was:\n{ocr_text}",
         out_png.display()
     );
 
@@ -4219,6 +4225,281 @@ fn enter_inside_the_search_delay_activates_the_new_querys_top_row_under_cage() {
         "{SMOKE}: Enter typed within the search delay must act on the query as typed, so each \
          overlay re-ranks first when its query changed since the last ranking:\n{}",
         stale.join("\n")
+    );
+}
+
+// --- The picker keeps its selected row in view -----------------------------------------------
+
+/// How many fixtures the scroll smoke writes, `ovsc01.md` upward: more rows than the picker's
+/// box shows at once.
+const OVSC_FILES: usize = 30;
+
+/// The scroll smoke's first query, which matches every fixture.
+const OVSC_QUERY: &str = "ovsc";
+
+/// Typed after [`OVSC_QUERY`]: the query changes and still matches every fixture, so the list
+/// is rebuilt at the same length with its selection reset to the top.
+const OVSC_SUFFIX: &str = "m";
+
+/// How many times the scroll smoke presses Down: past the rows the box shows, and below
+/// [`OVSC_FILES`], so the selection never clamps at the last row.
+const OVSC_DOWNS: usize = 20;
+
+/// The scroll smoke's captures, under the runtime dir: after the query, after the Downs and
+/// after the suffix.
+const OVSC_TOP_PNG_NAME: &str = "wolf_gnome_ovsc_top.png";
+const OVSC_MOVED_PNG_NAME: &str = "wolf_gnome_ovsc_moved.png";
+const OVSC_RESET_PNG_NAME: &str = "wolf_gnome_ovsc_reset.png";
+
+/// What each of [`OVSC_EXITS`]'s codes means, for the failure message.
+const OVSC_CODES: &str = "Exit 11: the app died before it was ready for input. Exit 40: it \
+     never became ready.\n\
+     Exit 66: the app was gone before capture A, after the chord and the query.\n\
+     Exit 67: the app was gone before capture B, after the Downs: suspect a panic while the \
+     selection moved.\n\
+     Exit 68: the app was gone before capture C, after the suffix: suspect a panic in the \
+     rebuild.";
+
+/// The scroll scenario, run inside `cage`: open the file picker, type [`OVSC_QUERY`], capture;
+/// press Down [`OVSC_DOWNS`] times, capture; type [`OVSC_SUFFIX`], wait past GTK's search delay,
+/// capture; then close the picker and quit.
+///
+/// Each capture is guarded by a liveness check, since `cage` outlives a dead app and `grim`
+/// would capture the empty output.
+const OVSC_SCENARIO: &str = r#"
+set -eu
+
+# SETTLE is the settle between steps; see SCENARIO. It outlasts GTK's search delay.
+WAIT_INTERVAL=0.2
+SETTLE=1.0
+
+cleanup() {
+    set +e
+    if [ -n "${app_pid:-}" ]; then
+        kill "$app_pid" 2>/dev/null
+        wait "$app_pid" 2>/dev/null
+    fi
+}
+trap cleanup EXIT INT TERM HUP
+
+"$WOLF_BIN" &
+app_pid=$!
+wait_ready "$app_pid" 11 "wolf-gnome overlay scroll smoke"
+
+# --- Capture A: the query typed, the top row selected --------------------------
+wtype -M ctrl -M shift -k o -m shift -m ctrl
+sleep "$SETTLE"
+wtype -- "$OVSC_QUERY"
+sleep "$SETTLE"
+kill -0 "$app_pid" 2>/dev/null || exit 66
+grim "$OUT_PNG_TOP"
+
+# --- Capture B: the selection moved past the rows the box shows ----------------
+n=0
+while [ "$n" -lt "$OVSC_DOWNS" ]; do
+    wtype -k Down
+    n=$((n + 1))
+done
+sleep "$SETTLE"
+kill -0 "$app_pid" 2>/dev/null || exit 67
+grim "$OUT_PNG_MOVED"
+
+# --- Capture C: the query changed, the selection reset to the top --------------
+wtype -- "$OVSC_SUFFIX"
+sleep "$SETTLE"
+kill -0 "$app_pid" 2>/dev/null || exit 68
+grim "$OUT_PNG_RESET"
+
+wtype -k Escape
+sleep "$SETTLE"
+quit_app "wolf-gnome overlay scroll smoke"
+exit 0
+"#;
+
+/// The runs of selected-row pixel rows in `capture`, top to bottom, as `(top, height)`.
+///
+/// A row of the capture is the selection's when at least `PICKOVER_ROW_CLASSIFY_MIN_PX` of
+/// `pickover_fill_reference_band`'s columns are within `PICKOVER_ROW_HIGHLIGHT_TOLERANCE` of
+/// `PICKOVER_ROW_HIGHLIGHT`; a run is a maximal stretch of such rows, of any height. Those
+/// values were measured on the file picker's selected row by
+/// `preview_render::file_picker_covers_the_live_preview_under_cage`, over a box at the same
+/// place, and the band's columns lie inside the box.
+fn selected_row_runs(capture: &Capture) -> Vec<(usize, usize)> {
+    let band = pickover_fill_reference_band();
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    let mut open: Option<usize> = None;
+    for y in 0..capture.height {
+        let highlight_px = (band.x0..band.x1)
+            .filter(|&x| {
+                rgb_within(
+                    capture.pixel(x, y),
+                    PICKOVER_ROW_HIGHLIGHT,
+                    PICKOVER_ROW_HIGHLIGHT_TOLERANCE,
+                )
+            })
+            .count();
+        match (highlight_px >= PICKOVER_ROW_CLASSIFY_MIN_PX, open) {
+            (true, None) => open = Some(y),
+            (false, Some(top)) => {
+                runs.push((top, y - top));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    if let Some(top) = open {
+        runs.push((top, capture.height - top));
+    }
+    runs
+}
+
+/// The tops of the runs in `runs` at least `PICKOVER_MIN_SELECTED_ROW_H_PX` tall: where a
+/// whole selected row is drawn.
+fn whole_row_tops(runs: &[(usize, usize)]) -> Vec<usize> {
+    runs.iter()
+        .filter(|&&(_, height)| height >= PICKOVER_MIN_SELECTED_ROW_H_PX)
+        .map(|&(top, _)| top)
+        .collect()
+}
+
+/// **The file picker keeps its selected row in view: moved past the last row the box shows,
+/// and reset to the top when the query changes.**
+///
+/// [`OVSC_FILES`] fixtures all match both queries, more rows than the box shows. Capture A has
+/// the top row selected; capture B follows [`OVSC_DOWNS`] Downs, which select a row below the
+/// box's last visible one; capture C follows a typed suffix, which rebuilds the list at the same length
+/// with the top row selected. Each capture is scanned for the selection's highlight over the
+/// pickover smoke's band columns, every row of the output, and a selected row is a run at
+/// least as tall as that smoke's selected-row floor. A pointer is never injected, so no row
+/// is hovered.
+///
+/// The highlight colour and the row metrics rest on the pickover measurement, on a box at the
+/// same place. OL3 rests on the Downs leaving the selected row out of view when nothing
+/// scrolls it, and OL4 on GTK keeping the scroll value when the list is rebuilt at the same
+/// length: a list that scrolls neither way draws no selected row in capture B or C.
+///
+/// ## Assertions
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | both queries match every fixture; the scenario's exit; capture A holds exactly one selected row | precondition |
+/// | OL3 | capture B holds exactly one selected row, and its top is below capture A's | discriminator: the moved selection is drawn |
+/// | OL4 | capture C holds exactly one selected row, and its top is capture A's | discriminator: a reset selection is drawn at the top |
+///
+/// A `readings:` line prints each capture's runs before any assertion on them.
+#[test]
+fn the_picker_keeps_its_selected_row_in_view_under_cage() {
+    const SMOKE: &str = "the_picker_keeps_its_selected_row_in_view_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let bin = env!("CARGO_BIN_EXE_wolf-gnome");
+    let cwd = make_temp_cwd();
+    let names: Vec<String> = (1..=OVSC_FILES).map(|i| format!("ovsc{i:02}.md")).collect();
+    for name in &names {
+        let path = cwd.join(name);
+        std::fs::write(&path, format!("# {}\n", name.to_uppercase()))
+            .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", path.display()));
+    }
+
+    let entries: Vec<wolf_core::FileEntry> = names
+        .iter()
+        .map(|name| wolf_core::FileEntry {
+            path: cwd.join(name),
+            display: name.clone(),
+            mru_rank: None,
+        })
+        .collect();
+    let full_query = format!("{OVSC_QUERY}{OVSC_SUFFIX}");
+    let matched = (
+        wolf_core::rank_matches(OVSC_QUERY, &entries).len(),
+        wolf_core::rank_matches(&full_query, &entries).len(),
+    );
+    assert!(
+        matched == (OVSC_FILES, OVSC_FILES) && OVSC_DOWNS < OVSC_FILES,
+        "{SMOKE}: premise: {OVSC_QUERY:?} and {full_query:?} must each match all {OVSC_FILES} \
+         fixtures, and {OVSC_DOWNS} Downs must stay below {OVSC_FILES}; they match {matched:?}. \
+         Fewer matches for the full query make its rebuild shorter, which clamps the selection \
+         rather than resetting it; Downs at or past the last row clamp the selection there"
+    );
+
+    let config = smoke_config_dir_at(&cwd, "-ovsc", SMOKE_FONT_PT, APPEARANCE_FORCED_DARK, None);
+    let top_png = runtime_dir.join(OVSC_TOP_PNG_NAME);
+    let moved_png = runtime_dir.join(OVSC_MOVED_PNG_NAME);
+    let reset_png = runtime_dir.join(OVSC_RESET_PNG_NAME);
+    for path in [&top_png, &moved_png, &reset_png] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let status = cage_command(OVSC_SCENARIO, &cwd, &runtime_dir)
+        .env("WOLF_BIN", bin)
+        // After `cage_command`, winning over the shared config: the highlight is measured dark.
+        .env("WOLF_CONFIG_DIR", &config)
+        .env("OVSC_QUERY", OVSC_QUERY)
+        .env("OVSC_SUFFIX", OVSC_SUFFIX)
+        .env("OVSC_DOWNS", OVSC_DOWNS.to_string())
+        .env("OUT_PNG_TOP", &top_png)
+        .env("OUT_PNG_MOVED", &moved_png)
+        .env("OUT_PNG_RESET", &reset_png)
+        .status()
+        .expect("failed to spawn `cage` for the headless overlay scroll scenario");
+    assert!(
+        status.success(),
+        "{SMOKE}: the cage overlay scroll scenario exited unsuccessfully ({status}). The cage log \
+         in the runtime dir carries the scenario's own lines.\n{OVSC_CODES}\n{QUIT_APP_EXITS}"
+    );
+
+    for path in [&top_png, &moved_png, &reset_png] {
+        assert_png_present(SMOKE, path);
+    }
+    let top = decode_capture(&top_png, SMOKE, "capture A (the query typed)");
+    let moved = decode_capture(&moved_png, SMOKE, "capture B (after the Downs)");
+    let reset = decode_capture(&reset_png, SMOKE, "capture C (after the suffix)");
+    let (top_runs, moved_runs, reset_runs) = (
+        selected_row_runs(&top),
+        selected_row_runs(&moved),
+        selected_row_runs(&reset),
+    );
+    eprintln!(
+        "{SMOKE} readings: selected-row runs as (top, height): A {top_runs:?}; B {moved_runs:?}; \
+         C {reset_runs:?}"
+    );
+    let kept = format!(
+        "Captures kept at {}, {} and {}.",
+        top_png.display(),
+        moved_png.display(),
+        reset_png.display()
+    );
+
+    let top_tops = whole_row_tops(&top_runs);
+    let &[top_row] = top_tops.as_slice() else {
+        panic!(
+            "{SMOKE}: precondition: capture A must hold exactly one selected row, the top row, \
+             at least PICKOVER_MIN_SELECTED_ROW_H_PX = {PICKOVER_MIN_SELECTED_ROW_H_PX} rows tall; \
+             it holds runs {top_runs:?} as (top, height). No run means the picker did not open, \
+             no row was selected, or the highlight colour differs from PICKOVER_ROW_HIGHLIGHT = \
+             {PICKOVER_ROW_HIGHLIGHT:?}; a run shorter than the floor is a row partly drawn; \
+             more than one means something else under the band reads as the highlight. {kept}"
+        );
+    };
+
+    let moved_tops = whole_row_tops(&moved_runs);
+    assert!(
+        matches!(moved_tops.as_slice(), &[row] if row > top_row),
+        "{SMOKE}: OL3: after {OVSC_DOWNS} Downs, capture B must hold exactly one selected row, \
+         below capture A's at row {top_row}; it holds whole rows at {moved_tops:?}, of runs \
+         {moved_runs:?} as (top, height). None means the selection moved out of the box's view \
+         and was not scrolled back into it, or did not stay whole in view; a row at {top_row} \
+         means the Downs did not move the selection. {kept}"
+    );
+
+    let reset_tops = whole_row_tops(&reset_runs);
+    assert!(
+        reset_tops == [top_row],
+        "{SMOKE}: OL4: after the query became {full_query:?}, capture C must hold exactly one \
+         selected row, at capture A's row {top_row}; it holds whole rows at {reset_tops:?}, of \
+         runs {reset_runs:?} as (top, height). None means the selection was reset to the top \
+         row while the view stayed scrolled to where capture B left it; a row at capture B's \
+         {moved_tops:?} means the selection was kept rather than reset. {kept}"
     );
 }
 

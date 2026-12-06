@@ -166,7 +166,7 @@ const EDIT_QUERY: &str = "ednap";
 /// reached the rows they name.
 ///
 /// A PRECONDITION rather than a discriminator, and the ordering is why:
-/// `PaletteInner::activate_selection` records BEFORE it dispatches, so a hit here says
+/// `palette::activate_row` records BEFORE it dispatches, so a hit here says
 /// the right row was activated and says nothing about what `shell::perform` then did
 /// with it. `command_palette_chord_runs_the_selected_command_under_cage` is where
 /// the `record` call itself is discriminated.
@@ -1306,8 +1306,8 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
     assert_png_present(SMOKE, &out_png_before);
     assert_png_present(SMOKE, &out_png);
 
-    // Assertion 3 (precondition): both palette rows were activated. `activate_selection` records the
-    // key before dispatch, and every assertion below rests on it.
+    // Assertion 3 (precondition): both palette rows were activated. `palette::activate_row` records
+    // the key before dispatch, and every assertion below rests on it.
     let recent = CommandMru::open(&smoke_state).recent();
     for key in PREVIEW_MRU_KEYS {
         assert!(

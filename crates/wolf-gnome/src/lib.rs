@@ -27,6 +27,8 @@
 //!   editor panes.
 //! - [`ui_action_for`]: the total [`wolf_core::Command`] → [`UiAction`] mapping
 //!   ([`command_action`]).
+//! - [`mod@overlay_list`]: an overlay list's selection, activation and scroll rules.
+//! - [`mod@picker`]: the file picker's rows, through the bounded ranker.
 //! - [`mod@palette`]: the command palette's rows, its Open Recent candidates and their actions.
 //! - [`mod@buffer_picker`]: the buffer picker's open guard, preselection and switch target.
 //! - [`mod@search_panel`]: the search panel's guard, rows, Enter rule, open route and status line.
@@ -144,6 +146,8 @@ pub mod nav_ui;
 pub mod open_folder;
 pub mod open_request;
 pub mod other_pane_seam;
+#[path = "overlays/overlay_list.rs"]
+pub mod overlay_list;
 #[path = "overlays/overlay_style.rs"]
 mod overlay_style;
 #[path = "overlays/palette.rs"]

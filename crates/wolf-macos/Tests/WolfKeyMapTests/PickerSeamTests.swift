@@ -6,7 +6,7 @@ import XCTest
 
 /// Row count reused across the navigation/restore tables (named to avoid a
 /// magic number, mirroring `let n: i32 = 5` / `const LEN: usize = 5` in
-/// picker.rs).
+/// overlay_list.rs).
 private let kNRows = 5
 
 final class PickerSeamTests: XCTestCase {

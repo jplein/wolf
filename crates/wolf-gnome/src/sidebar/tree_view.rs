@@ -102,7 +102,7 @@ use gtk::{gio, glib};
 use wolf_core::tree::TreeIndexCache;
 use wolf_core::{FileEntry, FileSearch, InputEvent, WakeFn, WolfCore};
 
-use crate::picker::FocusTarget;
+use crate::overlay_list::FocusTarget;
 use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
 use crate::tree::{self, TreeNode};
@@ -260,7 +260,7 @@ struct TreeInner {
     /// The next render wake restarts it.
     search_owed: Cell<bool>,
     /// Where focus returns after a single-click open: the SELECTED tab's cmdline
-    /// strip, resolved at call time. See [`crate::picker::FocusTarget`].
+    /// strip, resolved at call time. See [`crate::overlay_list::FocusTarget`].
     area: FocusTarget,
     /// The wake closure handed to `start_file_search`; firing it queues a refresh.
     wake: WakeFn,
@@ -898,7 +898,7 @@ fn build_factory(
 /// `area` resolves the focus-return widget at CALL time — the SELECTED tab's
 /// cmdline strip. The sidebar is per WINDOW while the strip is per TAB, so the two
 /// cannot be bound to each other once and for all; see
-/// [`crate::picker::FocusTarget`].
+/// [`crate::overlay_list::FocusTarget`].
 #[must_use]
 pub fn build(
     core: CoreSource,

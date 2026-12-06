@@ -54,8 +54,8 @@
 //! abbreviation is deliberately NOT applied here: `rank_matches` is a subsequence
 //! matcher over `display`, so a `~/…` label over a `/home/…` ranked string returns
 //! nothing for a character the user can plainly see. The width is paid in the
-//! widget layer instead, with `xalign` plus a Pango ellipsis, exactly as
-//! [`crate::search_panel`] pays it.
+//! widget layer instead: the list draws the label with `xalign` plus a Pango
+//! ellipsis, exactly as [`crate::search_panel`] pays it.
 //!
 //! Opening costs two synchronous SQLite reads (the command MRU and the recent
 //! directories), one `live_cwd` lock read, one `stat` per recorded directory
@@ -67,46 +67,31 @@
 //! in particular reads each window's already-cached persisted entry, so no other
 //! window's cores are touched.
 //!
-//! Almost all of this module is GTK widget wiring, which cannot be unit-tested
-//! headlessly. Its pure, display-free seams are [`open_recent_candidates`],
-//! [`palette_rows`] and [`palette_action_for`], unit-tested below; selection
-//! movement and activation reuse [`crate::picker`]'s [`next_selection`],
-//! [`restored_index`] and [`activation_index`], so every overlay in this crate
-//! navigates identically.
+//! The widget is a [`crate::overlay_list::OverlayList`], which draws each row's
+//! label, ellipsized, and owns the keys, the selection and the scrolling, so every
+//! overlay in this crate navigates identically. This module's pure, display-free
+//! seams are [`open_recent_candidates`], [`palette_rows`] and
+//! [`palette_action_for`], unit-tested below.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-
-use adw::prelude::*;
-use gtk::glib;
 
 use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, WolfCore};
 
 use crate::command_action::{ui_action_for, UiAction};
-use crate::picker::{activation_index, next_selection, query_changed, restored_index, FocusTarget};
+use crate::overlay_list::{top_row, Activation, FocusTarget, ListHeight, ListParts, OverlayList};
 use crate::tab_view::{with_core, CoreSource};
 
 /// The maximum number of ranked rows shown in the palette list. Applied AFTER the
 /// classification filter — see [`palette_rows`].
 const PALETTE_MAX_ROWS: usize = 200;
 
-/// Top margin (px) of the floating palette box within the overlay.
-const PALETTE_BOX_MARGIN: i32 = 24;
-
-/// Width (px) of the floating palette box.
-const PALETTE_BOX_WIDTH: i32 = 600;
-
-/// Maximum height (px) of the palette's scrolled result list. The list propagates
-/// its natural height below this, so a one-row result is not a tall empty panel.
-const PALETTE_LIST_MAX_HEIGHT: i32 = 400;
-
 /// The activation handler [`PaletteHandle::connect_activate`] stores.
 ///
 /// A named alias rather than an inline `RefCell<Option<Rc<dyn Fn(PaletteAction)>>>`:
 /// the inline spelling trips `clippy::type_complexity`, and the `Rc` is what lets
-/// [`PaletteInner::activate_selection`] clone the handler OUT of the `RefCell`
-/// before calling it.
+/// [`activate_row`] clone the handler OUT of the `RefCell` before calling it.
 type ActivateHandler = Rc<dyn Fn(PaletteAction)>;
 
 /// Where a palette's window rows come from: the coordinator's live registry, minus
@@ -279,67 +264,58 @@ pub fn palette_rows(
         .collect()
 }
 
-/// The palette's shared, interior-mutable state. All access happens on the single
-/// GTK main thread, so `Cell`/`RefCell` (not a `Mutex`) is sufficient.
-struct PaletteInner {
-    /// Whether the palette is currently open (its widgets visible and focused).
-    open: Cell<bool>,
-    /// The rows currently materialized into the `ListBox`, parallel to it.
-    rows: RefCell<Vec<PaletteRow>>,
-    /// The command-MRU keys, snapshotted ONCE at [`PaletteInner::open`]. Only an
-    /// activation writes that store and an activation closes the palette, so the
-    /// value cannot change while the palette is up; re-reading it per keystroke
-    /// would put a SQLite query on the typing path for nothing.
-    mru_recent: RefCell<Vec<String>>,
-    /// The recent directories offered as Open Recent rows, snapshotted ONCE at
-    /// [`PaletteInner::open`] through [`open_recent_candidates`], for the same
-    /// reason [`Self::mru_recent`] is. The folder MRU is a GLOBAL store: a
-    /// second Wolf process can write it while the palette is up, and the list keeps
-    /// showing the snapshot it opened with until the next open.
-    recent_dirs: RefCell<Vec<PathBuf>>,
-    /// The OTHER live windows offered as Switch to Window rows, snapshotted ONCE at
-    /// [`PaletteInner::open`] from [`Self::window_source`]. Taken at open for the
-    /// same reason the two above are: a window opened or closed while this palette
-    /// is up is not worth a registry walk per keystroke, and the raise is
-    /// best-effort anyway — a row for a window that has since closed raises
+/// The palette's snapshots, taken ONCE at [`PaletteInner::open`] and ranked by every
+/// refresh of that open.
+#[derive(Default)]
+struct Snapshot {
+    /// The command-MRU keys. Only an activation writes that store and an activation
+    /// closes the palette, so the value cannot change while the palette is up;
+    /// re-reading it per keystroke would put a SQLite query on the typing path for
     /// nothing.
-    windows: RefCell<Vec<PaletteWindow>>,
-    /// Where [`Self::windows`] comes from: the coordinator's registry minus this
+    mru_recent: Vec<String>,
+    /// The recent directories offered as Open Recent rows, through
+    /// [`open_recent_candidates`], for the same reason [`Self::mru_recent`] is. The
+    /// folder MRU is a GLOBAL store: a second Wolf process can write it while the
+    /// palette is up, and the list keeps showing the snapshot it opened with until the
+    /// next open.
+    recent_dirs: Vec<PathBuf>,
+    /// The OTHER live windows offered as Switch to Window rows, from
+    /// [`PaletteInner::window_source`]. Taken at open for the same reason the two
+    /// above are: a window opened or closed while this palette is up is not worth a
+    /// registry walk per keystroke, and the raise is best-effort anyway — a row for a
+    /// window that has since closed raises nothing.
+    windows: Vec<PaletteWindow>,
+}
+
+/// The palette's shared state. All access happens on the single GTK main thread, so
+/// `RefCell` (not a `Mutex`) is sufficient.
+struct PaletteInner {
+    /// The list the palette draws its rows in.
+    list: OverlayList<PaletteRow>,
+    /// The snapshots the list's row source ranks.
+    snapshot: Rc<RefCell<Snapshot>>,
+    /// Where [`Snapshot::windows`] comes from: the coordinator's registry minus this
     /// window.
     window_source: WindowSource,
-    /// The overlay child holding the search entry + results list.
-    palette_box: gtk::Box,
-    /// The search entry whose text filters/ranks the rows.
-    entry: gtk::SearchEntry,
-    /// The results list, rebuilt on each refresh.
-    list: gtk::ListBox,
-    /// Where focus returns when the palette closes: the SELECTED tab's cmdline
-    /// strip, resolved at close time. See [`crate::picker::FocusTarget`].
-    area: FocusTarget,
     /// Resolves the SELECTED tab's core, read for the command MRU and the recent
     /// directories.
     core: CoreSource,
-    /// The query string used by the previous [`PaletteInner::refresh`]. It decides
-    /// whether the next refresh resets the selection to the top (query changed, or
-    /// first refresh after open) or preserves it. `None` forces a reset and is set
-    /// on `open`.
-    last_query: RefCell<Option<String>>,
     /// The shell's activation handler, installed by
-    /// [`PaletteHandle::connect_activate`].
-    on_activate: RefCell<Option<ActivateHandler>>,
+    /// [`PaletteHandle::connect_activate`] and run by [`activate_row`].
+    on_activate: Rc<RefCell<Option<ActivateHandler>>>,
 }
 
 impl PaletteInner {
     /// Opens the palette: snapshots the command MRU, the recent directories and the
-    /// other live windows, shows + focuses the entry, and does an initial refresh so
-    /// the MRU-first list appears immediately. No-op if already open.
+    /// other live windows, then opens the list, whose first refresh shows the
+    /// MRU-first list immediately. No-op if already open.
     ///
     /// Unlike [`crate::picker`]'s `open` this does NOT early-return when the core is
     /// gone: the registry rows are a function of `COMMAND_SPECS`, not of the core.
     /// With no core there is no MRU ordering and no folder row, and the palette
     /// still opens on the registry.
     fn open(&self) {
-        if self.open.get() {
+        if self.list.is_open() {
             return;
         }
         // One short core borrow for both snapshots. `recent_dirs` (a SQLite SELECT plus a stat per row)
@@ -353,192 +329,53 @@ impl PaletteInner {
         })
         .unwrap_or((None, Vec::new(), None));
         let recent = mru.map(|mru| mru.recent()).unwrap_or_default();
-        *self.mru_recent.borrow_mut() = recent;
-        *self.recent_dirs.borrow_mut() =
+        self.snapshot.borrow_mut().mru_recent = recent;
+        self.snapshot.borrow_mut().recent_dirs =
             open_recent_candidates(&recorded, live.as_deref(), Path::is_dir);
         // The window snapshot: a walk of cached window entries, taken with no borrow of this cell live,
         // because it re-enters the coordinator.
         let windows = (self.window_source)();
-        *self.windows.borrow_mut() = windows;
+        self.snapshot.borrow_mut().windows = windows;
 
-        self.open.set(true);
-        self.palette_box.set_visible(true);
-        self.entry.set_text("");
-        self.entry.grab_focus();
-        // Force the first refresh to select the top row, regardless of any stale
-        // selection/query left over from a previous session.
-        *self.last_query.borrow_mut() = None;
-        self.refresh();
+        self.list.open();
+    }
+}
+
+/// Activates one palette row: RECORDS its MRU key, then has the list CLOSE and hand
+/// the row's [`PaletteAction`] to the shell's handler. A row this front-end cannot
+/// perform is refused before the record and leaves the palette open.
+///
+/// **That order is load-bearing.** A dispatched `CloseWindow` / `QuitApplication`, or a
+/// `CloseTab` on the window's last tab, synchronously runs `window::wire_close`'s
+/// handler, which may take every core out and tear the window down, so nothing may touch
+/// palette widgets afterwards: [`Activation::CloseThen`] closes the list first and runs
+/// the dispatch last. The handler `Rc` is cloned OUT of its `RefCell` for the same
+/// reason: no borrow may be live across a call that can re-enter this widget.
+fn activate_row(
+    core: &CoreSource,
+    handler: &RefCell<Option<ActivateHandler>>,
+    row: &PaletteRow,
+) -> Activation {
+    let action = palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref());
+    let mru_key = &row.mru_key;
+
+    // Unreachable while `palette_rows`' filter stands, but never silent — and
+    // refused BEFORE the record, so an unperformable row leaves no MRU trace.
+    if let PaletteAction::Unsupported(reason) = action {
+        eprintln!("wolf-gnome: palette row {mru_key:?} not activated: {reason}");
+        return Activation::Stay;
     }
 
-    /// Closes the palette: hides the widgets and returns focus to the editor. No-op
-    /// if already closed.
-    ///
-    /// The `grab_focus` parks focus back on the persistent cmdline strip, exactly as
-    /// [`crate::picker`]'s `close` does, so every overlay in this crate leaves focus
-    /// in the same place — see [notes/wolf-gnome/window-structure.md](../../../notes/wolf-gnome/window-structure.md),
-    /// for why focus never rests on an ephemeral widget.
-    ///
-    /// Deleting this call left the command-palette smoke green across three runs.
-    /// That is the measurement; the mechanism behind it was not established, and no
-    /// explanation for it should be written here without one. It licenses nothing
-    /// elsewhere: the focus returns in [`crate::picker`]'s `close`, and in
-    /// `pane_view`'s `rebuild_pane_area` and `on_pane_clicked`, are proven
-    /// load-bearing by a smoke that reddens when they are removed.
-    fn close(&self) {
-        if !self.open.get() {
-            return;
-        }
-        self.open.set(false);
-        self.palette_box.set_visible(false);
-        if let Some(area) = (self.area)() {
-            area.grab_focus();
-        }
+    // Short core borrow in its own statement; the SQLite write happens with no borrow live.
+    let mru = with_core(core, WolfCore::command_mru);
+    if let Some(mru) = mru {
+        mru.record(mru_key);
     }
 
-    /// Rebuilds the results list for the current query from the two snapshots taken
-    /// at open. No-op when closed.
-    ///
-    /// Selection handling matches the picker's: a changed query (or the first
-    /// refresh after `open`) resets to the top row so the best match is
-    /// pre-selected; an unchanged query preserves the user's index, clamped.
-    fn refresh(&self) {
-        if !self.open.get() {
-            return;
-        }
-        let query = self.entry.text().to_string();
-
-        // Decide reset-vs-preserve, then record this query for the next refresh.
-        // Bound to a local so the read borrow is gone before the write below.
-        let reset_to_top = query_changed(self.last_query.borrow().as_deref(), query.as_str());
-        *self.last_query.borrow_mut() = Some(query.clone());
-
-        // Capture the currently-selected index BEFORE the rebuild.
-        let prev_selected = self.list.selected_row().map(|row| row.index());
-
-        // Clear the previous rows.
-        while let Some(child) = self.list.first_child() {
-            self.list.remove(&child);
-        }
-
-        // All three snapshot borrows are held for the ranking call and nothing else.
-        let ranked = {
-            let dirs = self.recent_dirs.borrow();
-            let windows = self.windows.borrow();
-            let recent = self.mru_recent.borrow();
-            palette_rows(
-                dirs.as_slice(),
-                windows.as_slice(),
-                recent.as_slice(),
-                &query,
-                PALETTE_MAX_ROWS,
-            )
-        };
-
-        for row in &ranked {
-            // A full path can be wider than the box: let Pango ellipsize the tail rather than rewrite the
-            // string, which would come apart from the one `rank_matches` ranked (as in `search_panel`).
-            let label = gtk::Label::builder()
-                .label(&row.display)
-                .halign(gtk::Align::Start)
-                .xalign(0.0)
-                .ellipsize(pango::EllipsizeMode::End)
-                .build();
-            let list_row = gtk::ListBoxRow::new();
-            list_row.set_child(Some(&label));
-            self.list.append(&list_row);
-        }
-        let new_len = ranked.len();
-        *self.rows.borrow_mut() = ranked;
-
-        let prev_index = prev_selected.and_then(|index| usize::try_from(index).ok());
-        if let Some(index) = restored_index(reset_to_top, prev_index, new_len) {
-            if let Some(row) = self.list.row_at_index(i32::try_from(index).unwrap_or(0)) {
-                self.list.select_row(Some(&row));
-            }
-        }
-    }
-
-    /// Moves the LIST selection by `delta` rows (clamped, no wrap), leaving keyboard
-    /// focus on the search entry so typing continues to work. Bound to Up (`-1`) /
-    /// Down (`+1`). No-op when there are no rows.
-    fn move_selection(&self, delta: i32) {
-        let n_rows = i32::try_from(self.rows.borrow().len()).unwrap_or(0);
-        let current = self.list.selected_row().map_or(0, |row| row.index());
-        if let Some(next) = next_selection(current, delta, n_rows) {
-            if let Some(row) = self.list.row_at_index(i32::try_from(next).unwrap_or(0)) {
-                self.list.select_row(Some(&row));
-            }
-        }
-    }
-
-    /// Enter's activation: re-ranks first when the entry's query differs from the last
-    /// ranking's, since GTK delays `search-changed` and an Enter inside that delay would
-    /// otherwise act on the previous query's rows.
-    fn activate_current_query(&self) {
-        let query = self.entry.text();
-        if query_changed(self.last_query.borrow().as_deref(), query.as_str()) {
-            self.refresh();
-        }
-        self.activate_selection();
-    }
-
-    /// Activates the selected row (or the top row when nothing is selected):
-    /// RECORDS its MRU key, CLOSES the palette, then hands the row's
-    /// [`PaletteAction`] to the shell's handler. With ZERO rows it is a true no-op.
-    ///
-    /// **That order is load-bearing.** A dispatched `CloseWindow` / `QuitApplication`, or a
-    /// `CloseTab` on the window's last tab, synchronously runs `window::wire_close`'s
-    /// handler, which may take every core out and tear the window down, so nothing may touch
-    /// palette widgets afterwards. The
-    /// handler `Rc` is cloned OUT of its `RefCell` for the same reason: no borrow may
-    /// be live across a call that can re-enter this widget.
-    fn activate_selection(&self) {
-        let selected = self.list.selected_row().map(|row| row.index());
-        // Everything needed is copied out under a short borrow, which is dropped
-        // before the record / close / dispatch sequence below runs.
-        let chosen = {
-            let rows = self.rows.borrow();
-            activation_index(selected, rows.len())
-                .and_then(|index| rows.get(index))
-                .map(|row| {
-                    (
-                        row.mru_key.clone(),
-                        palette_action_for(
-                            row.kind,
-                            row.command,
-                            row.window_index,
-                            row.path.as_deref(),
-                        ),
-                    )
-                })
-        };
-        let Some((mru_key, action)) = chosen else {
-            return;
-        };
-
-        // Unreachable while `palette_rows`' filter stands, but never silent — and
-        // refused BEFORE the record, so an unperformable row leaves no MRU trace.
-        if let PaletteAction::Unsupported(reason) = action {
-            eprintln!("wolf-gnome: palette row {mru_key:?} not activated: {reason}");
-            return;
-        }
-
-        // (1) RECORD. Short core borrow in its own statement; the SQLite write
-        // happens with no borrow live.
-        let mru = with_core(&self.core, WolfCore::command_mru);
-        if let Some(mru) = mru {
-            mru.record(&mru_key);
-        }
-
-        // (2) CLOSE, while this widget is still guaranteed to exist.
-        self.close();
-
-        // (3) DISPATCH, with the handler cloned out and no borrow held.
-        let handler = self.on_activate.borrow().clone();
-        if let Some(handler) = handler {
-            handler(action);
-        }
+    let handler = handler.borrow().clone();
+    match handler {
+        Some(handler) => Activation::CloseThen(Box::new(move || handler(action))),
+        None => Activation::Close,
     }
 }
 
@@ -559,14 +396,14 @@ impl PaletteHandle {
 
     /// Closes the palette (idempotent), returning focus to the editor.
     pub fn close(&self) {
-        self.inner.close();
+        self.inner.list.close();
     }
 
     /// Whether the palette is currently open. The app uses this to decide whether to
     /// forward keys to the core (it must not while the palette has focus).
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.inner.open.get()
+        self.inner.list.is_open()
     }
 
     /// Installs the handler run when a row is activated, replacing any previous one.
@@ -585,7 +422,7 @@ impl PaletteHandle {
 ///
 /// `area` resolves the focus-return widget at CLOSE time — the SELECTED tab's
 /// cmdline strip, never a pane drawing area (`notes/wolf-gnome/window-structure.md`).
-/// See [`crate::picker::FocusTarget`] for why it is a closure.
+/// See [`FocusTarget`] for why it is a closure.
 ///
 /// `windows` is asked for the OTHER live windows on each open. It is a closure
 /// rather than a value because this palette outlives any particular set of
@@ -599,108 +436,50 @@ pub fn build(
     core: CoreSource,
     windows: WindowSource,
 ) -> PaletteHandle {
-    let entry = gtk::SearchEntry::new();
-    entry.set_hexpand(true);
+    let snapshot = Rc::new(RefCell::new(Snapshot::default()));
+    let on_activate: Rc<RefCell<Option<ActivateHandler>>> = Rc::new(RefCell::new(None));
 
-    let list = gtk::ListBox::new();
-    list.set_selection_mode(gtk::SelectionMode::Single);
+    let source = {
+        let snapshot = Rc::clone(&snapshot);
+        Box::new(move |query: &str| {
+            // The snapshot borrow is held for the ranking call and nothing else.
+            let snapshot = snapshot.borrow();
+            palette_rows(
+                &snapshot.recent_dirs,
+                &snapshot.windows,
+                &snapshot.mru_recent,
+                query,
+                PALETTE_MAX_ROWS,
+            )
+        })
+    };
+    let activate = {
+        let core = core.clone();
+        let on_activate = Rc::clone(&on_activate);
+        Box::new(move |row: PaletteRow| activate_row(&core, &on_activate, &row))
+    };
+    let list = OverlayList::build(
+        overlay,
+        ListParts {
+            area,
+            height: ListHeight::Natural,
+            open_selection: top_row,
+            source,
+            label: |row: &PaletteRow| row.display.clone(),
+            activate,
+            on_close: None,
+        },
+    );
 
-    let scroller = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .max_content_height(PALETTE_LIST_MAX_HEIGHT)
-        .child(&list)
-        .build();
-
-    let palette_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    crate::overlay_style::apply(&palette_box);
-    palette_box.set_halign(gtk::Align::Center);
-    palette_box.set_valign(gtk::Align::Start);
-    palette_box.set_margin_top(PALETTE_BOX_MARGIN);
-    palette_box.set_width_request(PALETTE_BOX_WIDTH);
-    palette_box.append(&entry);
-    palette_box.append(&scroller);
-    palette_box.set_visible(false);
-
-    overlay.add_overlay(&palette_box);
-
-    let inner = Rc::new(PaletteInner {
-        open: Cell::new(false),
-        rows: RefCell::new(Vec::new()),
-        mru_recent: RefCell::new(Vec::new()),
-        recent_dirs: RefCell::new(Vec::new()),
-        windows: RefCell::new(Vec::new()),
-        window_source: windows,
-        palette_box,
-        entry: entry.clone(),
-        list: list.clone(),
-        area,
-        core,
-        last_query: RefCell::new(None),
-        on_activate: RefCell::new(None),
-    });
-
-    // Re-rank on every query change. A Weak avoids a reference cycle (the widgets
-    // outlive nothing here, but the closures are owned by widgets `inner` owns).
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        entry.connect_search_changed(move |_entry| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.refresh();
-            }
-        });
+    PaletteHandle {
+        inner: Rc::new(PaletteInner {
+            list,
+            snapshot,
+            window_source: windows,
+            core,
+            on_activate,
+        }),
     }
-
-    // Enter in the search entry activates the current selection.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        entry.connect_activate(move |_entry| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_current_query();
-            }
-        });
-    }
-
-    // Clicking / activating a row runs it.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        list.connect_row_activated(move |_list, _row| {
-            if let Some(inner) = inner_weak.upgrade() {
-                inner.activate_selection();
-            }
-        });
-    }
-
-    // Capture phase, so the SearchEntry does not swallow these: Esc closes, Up/Down move the list
-    // selection and are consumed so the caret stays; every other key proceeds to the entry.
-    {
-        let inner_weak = Rc::downgrade(&inner);
-        let key = gtk::EventControllerKey::new();
-        key.set_propagation_phase(gtk::PropagationPhase::Capture);
-        key.connect_key_pressed(move |_controller, keyval, _keycode, _state| {
-            let Some(inner) = inner_weak.upgrade() else {
-                return glib::Propagation::Proceed;
-            };
-            match keyval {
-                gdk::Key::Escape => {
-                    inner.close();
-                    glib::Propagation::Stop
-                }
-                gdk::Key::Down => {
-                    inner.move_selection(1);
-                    glib::Propagation::Stop
-                }
-                gdk::Key::Up => {
-                    inner.move_selection(-1);
-                    glib::Propagation::Stop
-                }
-                _ => glib::Propagation::Proceed,
-            }
-        });
-        inner.palette_box.add_controller(key);
-    }
-
-    PaletteHandle { inner }
 }
 
 #[cfg(test)]
@@ -2367,7 +2146,7 @@ mod tests {
             palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
             PaletteAction::OpenRecentFolder(dir.clone()),
             "the surviving Open Recent row {:?} does not classify to \
-             OpenRecentFolder({dir:?}). `PaletteInner::activate_selection` performs whatever this \
+             OpenRecentFolder({dir:?}). `activate_row` performs whatever this \
              returns, so anything else means pressing Enter on the row prints a refusal (or \
              dispatches something unrelated) rather than opening the folder.",
             row.display
@@ -2487,7 +2266,7 @@ mod tests {
             palette_action_for(row.kind, row.command, row.window_index, row.path.as_deref()),
             PaletteAction::SwitchWindow(BETA_INDEX),
             "the surviving Switch to Window row {:?} does not classify to \
-             SwitchWindow({BETA_INDEX}). `PaletteInner::activate_selection` performs whatever \
+             SwitchWindow({BETA_INDEX}). `activate_row` performs whatever \
              this returns, so anything else means pressing Enter on the row prints a refusal \
              rather than asking the coordinator to raise that window.",
             row.display

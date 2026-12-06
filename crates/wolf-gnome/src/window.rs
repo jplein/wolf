@@ -670,7 +670,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
     let crash = crash_overlay::build();
 
     // Focus returns to the selected tab's strip, resolved at close time: a captured per-tab strip is
-    // unmapped after a switch and kills key dispatch. See `picker::FocusTarget`.
+    // unmapped after a switch and kills key dispatch. See `overlay_list::FocusTarget`.
     let focus_target = tabs.focus_target();
 
     // Files the picker, the tree and the search panel open go past an active drawer.

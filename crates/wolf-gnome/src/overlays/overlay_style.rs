@@ -8,11 +8,8 @@
 //! light/dark scheme [`crate::appearance`] resolves without this file knowing
 //! which one is in effect.
 //!
-//! **This shares a stylesheet, not a widget.** [`crate::picker`]'s module docs
-//! record why no common overlay TYPE is extracted; that judgement is unaffected
-//! here, because a CSS class costs each call site one line and removes the three
-//! copies of the appearance that a reader would otherwise have to keep in sync by
-//! eye.
+//! [`crate::overlay_list`] applies the class to every overlay's box, so the
+//! appearance is written once rather than kept in sync by eye.
 //!
 //! The list, the viewport that scrolls it and their scroller are all forced
 //! transparent because GTK gives a bare `list` the VIEW background, which would

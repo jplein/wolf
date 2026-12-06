@@ -9,7 +9,7 @@ enum PickerList {
   /// Maximum ranked rows materialized into the list (mirrors wolf-gnome's
   /// `PICKER_MAX_ROWS`).
   static let maxRows = 200
-  /// Panel width in points (parity with gnome's `PICKER_BOX_WIDTH`).
+  /// Panel width in points (parity with gnome's `overlay_list::PANEL_WIDTH`).
   static let panelWidth: CGFloat = 600
   /// Initial panel height used only for the view's starting frame; the live
   /// height is content-driven (just the search field when empty, growing with

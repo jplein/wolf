@@ -94,9 +94,9 @@ use wolf_core::{
 use crate::appearance;
 use crate::drawer::DrawerShare;
 use crate::liveness_ui::{liveness_ui_of, LivenessUi};
+use crate::overlay_list::FocusTarget;
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
-use crate::picker::FocusTarget;
 use crate::refusal;
 use crate::search_panel::SearchFields;
 use crate::shell;

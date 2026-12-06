@@ -129,7 +129,7 @@ use wolf_core::{
     WolfCore,
 };
 
-use crate::picker::{next_selection, FocusTarget};
+use crate::overlay_list::{next_selection, scroll_to_show, FocusTarget};
 use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
 use crate::refusal;
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
@@ -720,7 +720,7 @@ struct PanelInner {
     /// The results list, rebuilt on each refresh. Never focusable.
     list: gtk::ListBox,
     /// Where Escape and an open send focus: the SELECTED tab's cmdline strip,
-    /// resolved at that time. See [`crate::picker::FocusTarget`].
+    /// resolved at that time. See [`crate::overlay_list::FocusTarget`].
     area: FocusTarget,
     /// Resolves the SELECTED tab's core, which a run starts on and a result opens
     /// in.
@@ -914,10 +914,9 @@ impl PanelInner {
         let adjustment = self.scroller.vadjustment();
         let top = f64::from(bounds.y());
         let bottom = top + f64::from(bounds.height());
-        if top < adjustment.value() {
-            adjustment.set_value(top);
-        } else if bottom > adjustment.value() + adjustment.page_size() {
-            adjustment.set_value(bottom - adjustment.page_size());
+        let shown = scroll_to_show(top, bottom, adjustment.value(), adjustment.page_size());
+        if let Some(value) = shown {
+            adjustment.set_value(value);
         }
     }
 
@@ -1158,7 +1157,7 @@ impl SearchPanelHandle {
     }
 
     /// Moves keyboard focus into the field, synchronously. Its callers close the
-    /// palette before dispatching (`palette::activate_selection`), so no later
+    /// palette before dispatching (`palette::activate_row`), so no later
     /// focus return can take it back.
     pub fn focus_entry(&self) {
         self.inner.entry.grab_focus();
@@ -1234,7 +1233,7 @@ impl SearchPanelHandle {
 ///
 /// `area` resolves the focus-return widget when it is used — the SELECTED tab's
 /// cmdline strip (`notes/wolf-gnome/window-structure.md`). See
-/// [`crate::picker::FocusTarget`] for why it is a closure.
+/// [`crate::overlay_list::FocusTarget`] for why it is a closure.
 #[must_use]
 pub fn build(core: CoreSource, opener: FileOpener, area: FocusTarget) -> SearchPanelHandle {
     let entry = gtk::SearchEntry::builder()

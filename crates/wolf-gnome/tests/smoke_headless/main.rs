@@ -2089,6 +2089,9 @@ exit_bands! {
     OV_EXITS = 61..=63;
     /// The exit codes of `editor::SAVEPIN_SCENARIO`, past its 11 and 40.
     SAVEPIN_EXITS = 64..=65;
+    /// The exit codes of `editor::OVSC_SCENARIO`, past its 11 and 40 and `quit_app`'s 241 and
+    /// 242.
+    OVSC_EXITS = 66..=68;
     /// The exit codes `drawer_divider::DRAWER_DIVIDER_BODY` adds to [`POINTER_PREAMBLE`]'s
     /// 11-15 and 40.
     DD_EXITS = 71..=81;

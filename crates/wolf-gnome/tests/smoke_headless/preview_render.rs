@@ -18,7 +18,7 @@ use super::*;
 /// the blend differently — see [`PICKOVER_ROW_HIGHLIGHT_TOLERANCE`]. A colour read
 /// back out of the same capture, or a flat CSS colour no blend reaches, is compared
 /// exactly instead; `ADWAITA_ACCENT_RGB` says why for one of them.
-fn rgb_within(a: Rgb8, b: Rgb8, tolerance: u8) -> bool {
+pub(crate) fn rgb_within(a: Rgb8, b: Rgb8, tolerance: u8) -> bool {
     a.0.abs_diff(b.0) <= tolerance
         && a.1.abs_diff(b.1) <= tolerance
         && a.2.abs_diff(b.2) <= tolerance
@@ -2611,7 +2611,7 @@ const PICKOVER_CORNER_INSET_PX: usize = 12;
 /// pixel, so assertion 9 reddens with a height of ZERO rather than quietly stopping
 /// discriminating. Loud, but saying nothing about this front end — which is why zero is the
 /// first reading that assertion's message names and tells apart from a padding regression.
-const PICKOVER_ROW_HIGHLIGHT: Rgb8 = (0x36, 0x4a, 0x65);
+pub(crate) const PICKOVER_ROW_HIGHLIGHT: Rgb8 = (0x36, 0x4a, 0x65);
 
 /// How many steps per channel a pixel may differ from [`PICKOVER_ROW_HIGHLIGHT`] and still
 /// count as the selected row in assertion 9's scan, through [`rgb_within`].
@@ -2629,7 +2629,7 @@ const PICKOVER_ROW_HIGHLIGHT: Rgb8 = (0x36, 0x4a, 0x65);
 ///
 /// The fill side of the scan stays EXACT: that colour is read out of the same capture by
 /// assertion 4, so it is already in whichever renderer's rounding drew the frame.
-const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
+pub(crate) const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
 
 /// The fewest rows tall the picker's SELECTED list row may render.
 ///
@@ -2655,7 +2655,7 @@ const PICKOVER_ROW_HIGHLIGHT_TOLERANCE: u8 = 1;
 /// It may not be lowered to make a run pass. A height at 22 is the declaration reaching the
 /// row not at all; a height between 22 and this floor is it reaching the row partially —
 /// the wrong axis, or a `list > row` selector that stopped matching.
-const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
+pub(crate) const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
 
 /// How many pixels of the scanned column span a row must carry of one colour before
 /// assertion 9's scan calls the row that colour.
@@ -2695,7 +2695,7 @@ const PICKOVER_MIN_SELECTED_ROW_H_PX: usize = 28;
 /// The guard stays even so. A count threshold is the right shape for a classifier that has to
 /// tell a row of the selection from a row carrying a few stray pixels of its colour, and wide
 /// margins on this page are not a reason to compare against zero instead.
-const PICKOVER_ROW_CLASSIFY_MIN_PX: usize = 64;
+pub(crate) const PICKOVER_ROW_CLASSIFY_MIN_PX: usize = 64;
 
 /// The band the picker box's own fill colour is READ OUT OF, in absolute output
 /// pixels.
@@ -2704,7 +2704,7 @@ const PICKOVER_ROW_CLASSIFY_MIN_PX: usize = 64;
 ///
 /// The box's surface is a theme value this crate does not own — `overlay_style`'s
 /// stylesheet names `@popover_bg_color` and libadwaita decides what that resolves to —
-/// and its geometry lives in three private `picker.rs` constants this binary may not import
+/// and its geometry lives in private `overlay_list.rs` constants this binary may not import
 /// (see this section's header). Both problems have one answer: take the colour out of
 /// the SAMPLE capture at a band that is inside the box, and prove in the CONTROL
 /// capture that the same colour is not there when the box is closed. The pair is what
@@ -2729,7 +2729,7 @@ const PICKOVER_ROW_CLASSIFY_MIN_PX: usize = 64;
 /// The smoke checks the two structural halves it can check — that the band is inside
 /// the capture, and left of that midpoint — so a change to the output size or the
 /// overlay origin is a named failure rather than a silently relocated band.
-fn pickover_fill_reference_band() -> SampleRect {
+pub(crate) fn pickover_fill_reference_band() -> SampleRect {
     SampleRect {
         x0: 500,
         x1: 700,
@@ -2916,7 +2916,7 @@ exit 0
 /// ## What it proves that nothing else does
 ///
 /// The three transient overlays are children of the WINDOW-level `gtk::Overlay`
-/// (`picker.rs`, `palette.rs`, `buffer_picker.rs`), while a
+/// (each overlay reaches it through `overlay_list.rs`), while a
 /// preview pane's `webkit6::WebView` is added to that PANE's own overlay
 /// (`pane_view/preview.rs`). The claim that the first therefore paints above the second was an
 /// argument from construction with no test behind it, and
@@ -2936,9 +2936,9 @@ exit 0
 /// ## Why the FILE PICKER, and not the palette or the buffer picker
 ///
 /// All three are the same feat-list row and all three are added to the same overlay in
-/// the same way, but only the file picker has a deterministic box: `picker.rs` sets a
-/// height request as well as a width, while `palette.rs` and `buffer_picker.rs` set
-/// width and margin only, so their boxes grow with their row count. The palette's
+/// the same way, but only the file picker has a deterministic box: it is built with
+/// `ListHeight::Fixed`, a height request as well as a width, while the palette and the
+/// buffer picker are built with `ListHeight::Natural`, so their boxes grow with their rows. The palette's
 /// bottom edge measured y 465 with today's twenty commands and MOVES whenever a
 /// command is added — which would make a band derived from it silently wrong rather
 /// than loudly wrong. The other two are recorded as sharing the structure rather than
@@ -3016,7 +3016,7 @@ exit 0
 /// `SampleRect::pixels` in place of assertion 6's diagnostic. Clearing the 200-pixel
 /// floors is what makes the two subtractions unconditionally safe.
 ///
-/// Nothing in `picker.rs` is read to get there, and nothing in `src/` changes for this
+/// Nothing in `overlay_list.rs` is read to get there, and nothing in `src/` changes for this
 /// smoke to exist. That property is worth keeping: a test that imported the box's
 /// geometry would assert that the box is where its own constants put it.
 ///
@@ -3334,7 +3334,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
                  across rows {}..{}, so the box's own right edge could not be located and R has no \
                  right. What that means is that the box's surface never stops before the output \
                  does: it would have to be wide enough to reach the right edge of the screen, \
-                 which no `PICKER_BOX_WIDTH` this window can be laid out at allows. A colour that \
+                 which no `overlay_list::PANEL_WIDTH` this window can be laid out at allows. A colour that \
                  the whole pane paints would read this way too, but assertion 4 above has already \
                  excluded it by finding this colour nowhere in the control. Capture kept at {}.",
                 sample.width,
@@ -3543,8 +3543,8 @@ fn file_picker_covers_the_live_preview_under_cage() {
          The named cause is the picker box no longer painting above the preview pane's web view. \
          The three transient overlays are children of the WINDOW-level `gtk::Overlay` while a \
          preview's `webkit6::WebView` is a child of the PANE's own overlay, and it is the ordering \
-         between those two that this reading is about — check `picker::build`'s \
-         `overlay.add_overlay(&picker_box)` and `pane_view`'s `p.host.add_overlay(&view)` before \
+         between those two that this reading is about — check `OverlayList::build`'s \
+         `overlay.add_overlay(&panel)` and `pane_view`'s `p.host.add_overlay(&view)` before \
          anything else.\n\
          Three readings, told apart by which of the three numbers moved. Dark near the rectangle's \
          full size with the fill near zero: the preview is painted over the box entirely. A partial \
