@@ -9,7 +9,7 @@ bazel test //crates/wolf-vt:all              # macOS
 
 ## What the tests cover
 
-Each file's `//!` doc says what it covers and lists the premises about libghostty-vt it measures. Together they cover the linked version, text, the cursor, colours and resizing; cell styles and widths, per-row dirty state, cursor styles, the selection, scrollback and the `DEC` modes core routes input by; the key, mouse, paste and focus encoders; and the effects the library queues, with Kitty graphics off.
+Each file's `//!` doc says what it covers and lists the premises about libghostty-vt it measures. Together they cover the linked version, text, the cursor, colours and resizing; cell styles and widths, per-row dirty state and the rows a read shares with the one before, cursor styles, the selection, scrollback and the `DEC` modes core routes input by; the key, mouse, paste and focus encoders; and the effects the library queues, with Kitty graphics off.
 
 ## Adding a test file
 

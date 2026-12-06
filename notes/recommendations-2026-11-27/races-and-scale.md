@@ -115,7 +115,7 @@ Done: split-frames tasks 16 to 19.
 
 ### P4. A terminal publish rebuilds the whole grid, twice
 
-Open.
+Done: pre-session task 4.
 
 **Medium. Verified.**
 
