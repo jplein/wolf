@@ -2,7 +2,7 @@
 
 The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles into every rendered preview document, in one `<style>` block in the order `render_html`'s doc gives. `base.css` holds the structure and the marker rule. Its vertical arithmetic belongs to the [stylesheet spec](../../../../specs/markdown-stylesheet.md), which also bans markup in every embedded sheet ([No markup](../../../../specs/markdown-stylesheet.md#no-markup)). `math.css` styles pulldown-latex's MathML output.
 
-`themes/default.css` is the one theme, `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference; how each front-end sets that preference is in [Theming](../../../../specs/architecture.md#theming). `assets/` holds the two faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
+`themes/default.css` is the CSS of `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference; how each front-end sets that preference is in [Theming](../../../../specs/architecture.md#theming). `assets/` holds the preview's faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
 
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 

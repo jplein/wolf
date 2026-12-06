@@ -12,7 +12,7 @@ The rule is `visibility: hidden` because a hidden element still generates a box 
 
 ## The math stylesheet
 
-`math.css` departs from upstream's `styles.css` in three ways, and a re-sync that drops one breaks the math:
+`math.css` departs from upstream's `styles.css` in these ways, and a re-sync that drops one breaks the math:
 
 - Upstream's `@font-face` rules go, because their relative `url('font/…')` paths cannot resolve inside an inlined document. `markdown.rs` supplies the face as a data URI instead.
 - Every `m|…` selector is plain element form, without the `@namespace m` prefix, because the math DOM pulldown-latex emits is un-namespaced as WebKit sees it.
