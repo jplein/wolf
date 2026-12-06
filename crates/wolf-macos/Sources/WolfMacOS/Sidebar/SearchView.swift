@@ -145,9 +145,10 @@ final class SearchView: NSView, NSOutlineViewDataSource, NSOutlineViewDelegate {
 
   /// Make the search text field the window's first responder. Deferred to the
   /// next main-runloop tick on purpose: when search is invoked from the Command
-  /// Palette, `CommandPaletteView.activateSelection()` dispatches the focus
-  /// synchronously and THEN calls `close()` → `PickerPanelHost.dismissPanel()`,
-  /// which ends with `makeFirstResponder(paneContainer)` and would clobber a
+  /// Palette, the palette list's `PickerListView.activateSelection()` runs the
+  /// activation closure, which dispatches the focus synchronously, and THEN calls
+  /// `close()` → `PickerPanelHost.dismissPanel()`, which ends with
+  /// `makeFirstResponder(paneContainer)` and would clobber a
   /// synchronous focus here. Hopping one tick lets that dismissal-refocus run
   /// first, so the search field wins. For the other invocation paths (View
   /// menu, ⇧⌘F, the toolbar's search segment) there is no competing refocus, so the

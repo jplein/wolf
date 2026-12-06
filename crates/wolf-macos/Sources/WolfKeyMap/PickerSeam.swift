@@ -1,9 +1,10 @@
-// Pure, AppKit-free decision seams for the file picker.
+// Pure, AppKit-free decision seams for the file picker's chord and the overlay list's selection.
 
 import Foundation
 
-/// The pure decision functions backing the macOS file picker. A namespace
-/// (`enum` with only static members) mirroring `WolfKeyMap`.
+/// The pure decision functions backing the macOS file picker's chord and the
+/// selection of `PickerListView`, the list of every overlay. A namespace (`enum`
+/// with only static members) mirroring `WolfKeyMap`.
 public enum PickerSeam {
   /// Returns `true` iff the keypress is the picker trigger chord
   /// **Command+O**.

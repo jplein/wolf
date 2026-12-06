@@ -1992,6 +1992,10 @@ function _G.wolf_setup_view_tracking()
 	-- specs/init-lua-contract.md#wolf_switch_bufferwin-buf.
 	function _G.wolf_switch_buffer(win, buf)
 		local ok = pcall(function()
+			-- A buffer win already shows keeps its live view, which a cached one, if any, predates.
+			if vim.api.nvim_win_get_buf(win) == buf then
+				return
+			end
 			vim.api.nvim_win_set_buf(win, buf)
 			if view_cache[win] and view_cache[win][buf] then
 				local view = view_cache[win][buf]

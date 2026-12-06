@@ -1969,8 +1969,9 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 ///
 /// It is also the behaviour that makes the feature a buffer SWITCHER rather than a
 /// list: open it, press Enter, land back in the file you came from. macOS does the
-/// same thing — `crates/wolf-macos/Sources/WolfMacOS/Pickers/BufferPickerView.swift`'s
-/// `min(1, rows.count - 1)` behind an `isInitialOpen` flag.
+/// same thing: `BufferPickerView` opens its list with `openSelection: 1`, which
+/// `crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerListView.swift` applies as
+/// `min(openSelection, rows.count - 1)` behind an `isInitialOpen` flag.
 ///
 /// ## It shares the query smoke's fixtures, and pulls them the other way
 ///

@@ -4,7 +4,7 @@ import AppKit
 
 /// Builds the two `NSVisualEffectView` backdrops a picker panel is made of.
 ///
-/// A picker view owns a full-bleed `panelBackdrop()` behind all its content and a
+/// `PickerListView` owns a full-bleed `panelBackdrop()` behind all its content and a
 /// `searchBarBackdrop()` behind the search bar; both are plain subviews the
 /// caller constrains.
 enum PickerChrome {
