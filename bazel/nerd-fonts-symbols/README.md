@@ -4,9 +4,9 @@ Hermetic, pinned **Symbols Nerd Font Mono** icon face for bundling into `Wolf.ap
 
 This package downloads the Nerd Fonts project's symbols-only release asset (sha256-pinned, fetched by Bazel — no system or `PATH` dependency), assembles its Mono face and the release's two notices into a `fonts/` directory artifact, and exposes it for bundling. The face carries the Private Use Area icons that shell prompts, `ls` replacements and Neovim plugins print, and no text, so it is never a configured family.
 
-`//crates/wolf-macos:Wolf` bundles the result at `Contents/Resources/fonts/`, where `FontRegistration.swift` registers it with CoreText; [the bundle inventory](../../crates/wolf-macos/README.md#bundle-contents) owns that shared directory. On Linux, `flake.nix`'s `wolfNerdFontsSymbols` fetches the same archive at the same pin, the package installs the face under `share/fonts/truetype/`, and the devShell's [test fontconfig](../../crates/wolf-gnome/README.md#testdatafontsconf) exposes it.
+`//crates/wolf-macos:Wolf` bundles the result at `Contents/Resources/fonts/`, where `FontRegistration.swift` registers it with CoreText; [the bundle inventory](../../crates/wolf-macos/README.md#bundle-contents) owns that shared directory. On Linux, `flake.nix`'s `wolfNerdFontsSymbols` fetches the same archive at the same pin, the package installs the face under `share/fonts/truetype/`, and the devShell's [test fontconfig](../../crates/wolf-gnome/README.md#pinned-fonts) exposes it.
 
-On macOS, `CellMetrics.swift` cascades the face behind every grid face ([why](../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and GNOME's [`render.rs`](../../crates/wolf-gnome/src/README.md#renderrs) names it after the configured family in every grid face's family list ([why](../../notes/wolf-gnome-decisions.md#typography)).
+On macOS, `CellMetrics.swift` cascades the face behind every grid face ([why](../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and GNOME's [`render.rs`](../../crates/wolf-gnome/src/README.md#renderrs) names it after the configured family in every grid face's family list ([why](../../notes/crates-wolf-gnome-src-decisions.md#typography)).
 
 ## The pin
 

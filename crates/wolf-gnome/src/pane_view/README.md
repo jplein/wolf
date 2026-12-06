@@ -6,7 +6,7 @@ The child modules of [`pane_view.rs`](../README.md#pane_viewrs), one concern of 
 
 #### `cmdline.rs`
 
-Purpose: the command-line strip and the two overlay surfaces above it, the toast and the completion popup. Each is painted from its folded snapshot field and sized to its content on every full pass, and a scroll on the toast moves the toast and never reaches core. [`cmdline_ui.rs`](../README.md#cmdline_uirs) holds the rules, and [the decisions note](../../../../notes/wolf-gnome-decisions.md#the-command-line-the-message-toast-and-the-completion-popup) says why they are painted overlays.
+Purpose: the command-line strip and the two overlay surfaces above it, the toast and the completion popup. Each is painted from its folded snapshot field and sized to its content on every full pass, and a scroll on the toast moves the toast and never reaches core. [`cmdline_ui.rs`](../README.md#cmdline_uirs) holds the rules, and [the decisions note](../../../../notes/crates-wolf-gnome-src-pane_view-decisions.md#the-command-line-the-message-toast-and-the-completion-popup) says why they are painted overlays.
 
 #### `divider.rs`
 
@@ -26,7 +26,7 @@ Purpose: a pane's paint. `read_pane` reads what a pane's draw paints under one s
 
 **Decisions**
 
-- The render wake's `queue_damaged` queues only the panes whose `PaneSample` differs from the one their last draw recorded, by [`pane_damage.rs`](../README.md#pane_damagers); `queue_redraw` queues every pane, for the changes no wake samples. Both queue the strips, except `queue_damaged(true)`, the terminal pass, which samples only the terminal panes and queues no strip. The rule, and what the sample must hold: [What a render wake redraws](../../../../notes/wolf-gnome-decisions.md#what-a-render-wake-redraws).
+- The render wake's `queue_damaged` queues only the panes whose `PaneSample` differs from the one their last draw recorded, by [`pane_damage.rs`](../README.md#pane_damagers); `queue_redraw` queues every pane, for the changes no wake samples. Both queue the strips, except `queue_damaged(true)`, the terminal pass, which samples only the terminal panes and queues no strip. The rule, and what the sample must hold: [What a render wake redraws](../../../../notes/crates-wolf-gnome-src-decisions.md#what-a-render-wake-redraws).
 - Everything `draw_pane` paints that a wake can change comes through `read_pane`, and so through the sample: a value read anywhere else is one the redraw decision never sees.
 
 #### `pointer.rs`

@@ -2,11 +2,13 @@
 
 Last verified at commit `63cb77c2575e673a9cc14565b296da20f028f908`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 [Terminal panes](../../specs/terminal-panes.md) owns the contract, and [`src/terminal/`](../../crates/wolf-gnome/src/terminal/README.md) the seams and the painter. These are the choices the GTK glue makes behind them, mostly in `pane_view.rs` and `window.rs`.
 
-**Each terminal pane paints through a backing surface of its own.** A `gtk::DrawingArea` redraws its whole area on every draw, and each publish of its session redraws the pane. So a terminal pane keeps a `TerminalCanvas` of its painted cells, repaints only the rows the frame damaged, and blits the surface on every draw, as an editor pane does its `GridCanvas`: the GTK form of the macOS `TerminalPaneView` subview. A wake redraws only the panes whose paint sample changed ([What a render wake redraws](../wolf-gnome-decisions.md#what-a-render-wake-redraws)), so a busy terminal redraws no editor pane.
+**Each terminal pane paints through a backing surface of its own.** A `gtk::DrawingArea` redraws its whole area on every draw, and each publish of its session redraws the pane. So a terminal pane keeps a `TerminalCanvas` of its painted cells, repaints only the rows the frame damaged, and blits the surface on every draw, as an editor pane does its `GridCanvas`: the GTK form of the macOS `TerminalPaneView` subview. A wake redraws only the panes whose paint sample changed ([What a render wake redraws](../crates-wolf-gnome-src-decisions.md#what-a-render-wake-redraws)), so a busy terminal redraws no editor pane.
 
-The cursor is drawn over the blit and never into the surface, so a cursor move damages no row. It draws steady, as blinking text does, because a blink needs the periodic timer [Threading and the wake](../wolf-gnome-decisions.md#threading-and-the-wake) forbids.
+The cursor is drawn over the blit and never into the surface, so a cursor move damages no row. It draws steady, as blinking text does, because a blink needs the periodic timer [Threading and the wake](../crates-wolf-gnome-src-decisions.md#threading-and-the-wake) forbids.
 
 **Input is routed at key time from the selected tab's active pane.** The overlay guard and the input-method precedence of [Window structure](window-structure.md) hold unchanged, so every press is offered to the window's `gtk::IMMulticontext` first; macOS bypasses its input context for Ctrl chords and named keys, and GTK's declining does that job here. A declined press reaches `terminal_key` through `gdk_key`. A commit of one printable ASCII character is sent as a key rather than as text, because GTK's simple context claims plain printables and core's `<C-w>` router would otherwise never see a chord's second key.
 

@@ -67,7 +67,7 @@ Purpose: the file-tree sidebar, a `gtk::ListView` over a `gtk::TreeListModel` an
 
 **Decisions**
 
-- A reveal expands the current file's ancestors and selects its row at once, retrying on every refresh, and a rebuild re-reveals it. The scroll runs later, from a frame-clock tick while mapped and after layout, since an earlier `scroll_to` draws rows blank ([The sidebar reveal](../../../../notes/wolf-gnome/the-sidebar-reveal.md)).
+- A reveal expands the current file's ancestors and selects its row at once, retrying on every refresh, and a rebuild re-reveals it. The scroll runs later, from a frame-clock tick while mapped and after layout, since an earlier `scroll_to` draws rows blank ([The sidebar reveal](../../../../notes/crates-wolf-gnome-src-sidebar-decisions.md#the-sidebar-reveal)).
 - The current-file bold moves through a registry of bound labels, which is what the [version gate](#tree_gaters) costs: a suppressed rebuild re-binds no row.
 
 **Gotchas**

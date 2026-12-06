@@ -1,6 +1,6 @@
 # wolf-gnome/tests/smoke_headless
 
-The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. It holds the smokes that launch the built app under `cage`, and the compositor-free guards over them. The crate's other tests, and what is deliberately not smoked, are in [`tests/README.md`](../README.md); what no test proves is in [What is still unproven](../../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md); why the smokes run this way is in [The headless smoke test](../../../../notes/wolf-gnome-decisions.md#the-headless-smoke-test).
+The `smoke_headless` test binary, with [`main.rs`](#mainrs) as its crate root. It holds the smokes that launch the built app under `cage`, and the compositor-free guards over them. The crate's other tests, and what is deliberately not smoked, are in [`tests/README.md`](../README.md); what no test proves is in [What is still unproven](../../../../notes/crates/wolf-gnome/tests/what-is-still-unproven.md); why the smokes run this way is in [The headless smoke test](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-headless-smoke-test).
 
 ## Files
 
@@ -230,7 +230,7 @@ Every observable is a Neovim `winwidth` or `winheight` readback, the grid size o
 
 ## Smoke conventions
 
-The cage slots and private runtime directories, the per-cage session bus that activates nothing, the pinned GTK settings, the single-shell-command shape, and the single environment helper are in [wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md).
+The cage slots and private runtime directories, the per-cage session bus that activates nothing, the pinned GTK settings, the single-shell-command shape, and the single environment helper are in [the headless smokes' decisions](../../../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#the-headless-smoke-test).
 
 **A launch with no saved state starts on `<cwd>/Untitled.md`, with the sidebar on its Files page.** The `VimEnter` [naming](../../../../specs/init-lua-contract.md#wolf_name_untitled_currentextra_collision) names the buffer `Untitled.md` and gives it a Markdown filetype, so a name readback before any `:e` is `Untitled.md`, never empty; compare it against `wolf_gnome::save_ui::UNTITLED_SAVE_NAME`. The [sidebar](../../src/sidebar/README.md#sidebarrs) builds on its Files page, so a smoke shows the Search page with Ctrl+Shift+F, as `search_toggles.rs`'s `st_field` does, before it clicks inside it.
 
@@ -266,7 +266,7 @@ A scenario's band is declared in `main.rs`'s `exit_bands!` table, which `exit_ba
 
 **A focus chord is an intent, so a smoke clicks a pane before typing into it.** `<C-w>h/j/k/l` reach the shell as a `FocusDir` [intent](../../../wolf-core/src/layout.rs) that it applies on a later wake, so a key typed straight after the chord can reach the pane it leaves. A click's `focus_win` rides the ordered input channel ahead of the keys that follow it, as in `restore.rs`'s divider relaunch smoke, which clicks and then types `0`.
 
-**No scenario sends input before `wait_ready`.** The environment helper prepends one shell prelude to every scenario and sets `WOLF_READY_FILE`, and the prelude ends by priming the seat's keyboard with a key-free `wtype ""` before the scenario's first command can map a window ([wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why). After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, which returns once the file holds that pid, written when the app's windows accept keystrokes. A dead app exits with the scenario's own died-early code, and a launch that never gets ready exits 40 after 30 s; the app's `wolf-ready:` stderr lines then name the condition it was stuck on.
+**No scenario sends input before `wait_ready`.** The environment helper prepends one shell prelude to every scenario and sets `WOLF_READY_FILE`, and the prelude ends by priming the seat's keyboard with a key-free `wtype ""` before the scenario's first command can map a window ([The readiness file](../../../../notes/crates-wolf-gnome-src-decisions.md#the-readiness-file) says why). After each launch the scenario calls `wait_ready "$app_pid" <died-code> "<label>"`, which returns once the file holds that pid, written when the app's windows accept keystrokes. A dead app exits with the scenario's own died-early code, and a launch that never gets ready exits 40 after 30 s; the app's `wolf-ready:` stderr lines then name the condition it was stuck on.
 
 There is no fixed launch budget before `wait_ready` and no delivery margin after it: a key lost past readiness is a missing condition that a margin would hide. A sleep that waits for something else may still follow it, as `TREE_SETTLE` does for the sidebar's file search, and `SETTLE` is the settle between steps. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
 

@@ -2,6 +2,8 @@
 
 Last verified at commit `2946f3346cade6765e37b865c419989246df0fa6`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 The window is an `adw::ApplicationWindow` whose content is a vertical box: an `adw::HeaderBar`, then a horizontal `gtk::Paned`. The `adw::TabBar` sits in a row between the two, or inside the header bar as its title widget, by `gtk-titlebar-style` and the number of tabs ([`tab_bar_slot.rs`](../../crates/wolf-gnome/src/README.md#tab_bar_slotrs)).
 
 The Paned's start child is the sidebar, a `gtk::Stack` of the file tree and the search panel with no switcher of its own, since its page is chosen from the header bar; its end child is a `gtk::Overlay` whose main child is an `adw::TabView`. Each `adw::TabPage` carries a `gtk::Overlay` of its own whose main child is the pane view — a tree of nested `gtk::Paned` with one host `gtk::Overlay` per Neovim window, built from the pure pane tree, plus a one-row command-line strip along the bottom.
@@ -28,7 +30,7 @@ Each pane leaf is a host `gtk::Overlay` whose main child is a `gtk::DrawingArea`
 
 **A preview pane skips exactly its text grid and its scrollbar thumb, and needs no containment seam to do it.** The draw func fills the whole allocation with the editor background before anything else, so a skipped grid leaves that background rather than garbage, and a preview scratch buffer carries no lines in any case — which makes the skip a one-bit predicate with no tolerance, unlike the macOS rule [`architecture.md`](../../specs/architecture.md) names. The statusbar strip is never skipped, and the cursor goes with the grid, since under an opaque view it would paint invisibly.
 
-The pane's statusbar strip, its editor padding, its text grid and its scrollbar thumb are all painted into the drawing area with Cairo rather than being widgets of their own. The padding must be filled in the editor's own per-frame background out of the snapshot, and this front-end takes no colour from the GTK theme into the grid, so a widget leaf would draw a theme-coloured frame around a Neovim-coloured grid. Every pixel-to-grid conversion routes through [`editor_inset.rs`](../../crates/wolf-gnome/src/README.md#editor_insetrs)'s arithmetic either way. Under a preview, whose page spans the pane below the strip, the padding is the page's ([why](../wolf-gnome-decisions.md#the-previews-content-width)).
+The pane's statusbar strip, its editor padding, its text grid and its scrollbar thumb are all painted into the drawing area with Cairo rather than being widgets of their own. The padding must be filled in the editor's own per-frame background out of the snapshot, and this front-end takes no colour from the GTK theme into the grid, so a widget leaf would draw a theme-coloured frame around a Neovim-coloured grid. Every pixel-to-grid conversion routes through [`editor_inset.rs`](../../crates/wolf-gnome/src/README.md#editor_insetrs)'s arithmetic either way. Under a preview, whose page spans the pane below the strip, the padding is the page's ([why](../crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
 **The scrollbar is painted rather than a `gtk::Scrollbar`, and three reasons hold independently of the strip's.** A `gtk::Scrollbar` is a control: it carries a `gtk::Adjustment` and accepts input, so shipping one invites a thumb drag with no feedback path into Neovim, and a control that visibly refuses input is worse than an indicator that never claimed to take any.
 

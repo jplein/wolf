@@ -6,7 +6,7 @@ The Markdown preview's widget-free rulebooks: its gates, statusbar and view sett
 
 #### `preview_coalescer.rs`
 
-Purpose: the pure state machine behind the preview's coalesced render; every entry point takes `now`. [wolf-gnome-decisions.md](../../../../notes/wolf-gnome-decisions.md#the-preview-renders-budget) owns the budget, whose three numbers live here alone, and [`pane_view/preview.rs`](../pane_view/README.md#previewrs) the glue. Call `request` only for a due pane, or a timer stays armed for nothing.
+Purpose: the pure state machine behind the preview's coalesced render; every entry point takes `now`. [The preview's decisions file](../../../../notes/crates-wolf-gnome-src-preview-decisions.md#the-preview-renders-budget) owns the budget, whose three numbers live here alone, and [`pane_view/preview.rs`](../pane_view/README.md#previewrs) the glue. Call `request` only for a due pane, or a timer stays armed for nothing.
 
 **Decisions**
 
@@ -29,4 +29,4 @@ Purpose: the pure rulebook for the preview pane: its gates (`preview_press`, `ed
 
 #### `preview_width.rs`
 
-Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](../README.md#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../../notes/wolf-gnome-decisions.md#the-previews-content-width) says why the page caps; [`pane_view/preview.rs`](../pane_view/README.md#previewrs) is the glue.
+Purpose: the pure root style that caps and centres a preview page (`root_style`, with a `max-width` only where [`editor_inset.rs`](../README.md#editor_insetrs)'s `grid_rect` would cap), the document carrying it on `<html>` (`styled_document`), and the script setting it live (`apply_root_style_js`). [The preview's content width](../../../../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width) says why the page caps; [`pane_view/preview.rs`](../pane_view/README.md#previewrs) is the glue.

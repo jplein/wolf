@@ -2,6 +2,8 @@
 
 Last verified at commit `a0c40c62bef91032e684f7cb711822fbbbeaf053`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 **A weight is a proportion of width**, and it is that everywhere it appears: in the pure tree, in `pane_layout::encode`, in the saved window state, and on screen. `geometry::divider_position` therefore scales it by the paned's own span — its width for a horizontal paned, its height for a vertical one — so equal weights give equal widths, and `min_position` / `max_position` are the clamp and never the scale. Scaling by the travel instead spends the end child's minimum size at every fraction, so even a fresh, undragged split comes out lopsided by exactly that minimum.
 
 `divider_position` and `divider_span_fraction` must share that denominator, and the inverse property does not pick which one it is: a round trip through any shared quantity returns the position it started from. Agreement is necessary and nowhere near sufficient — a pair that agrees on the wrong quantity round-trips perfectly while every split on screen is visibly uneven — so `equal_weights_give_equal_widths` is the other half of the contract and the two are read together.

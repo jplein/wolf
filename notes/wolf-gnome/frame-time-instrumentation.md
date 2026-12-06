@@ -2,6 +2,8 @@
 
 Last verified at commit `6298d01fb761da1bfdd64a0a25671a40b9d4e525`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 `WOLF_FRAME_STATS` arms an off-by-default measurement of the keystroke-to-pixel path, split the way everything here is split: a pure seam and a process-global glue module, both described in [`src/README.md`](../../crates/wolf-gnome/src/README.md#frame_statsrs). [`build.md`](../../build.md) owns how to run one.
 
 **The bucket set is derived from the GTK draw path rather than transliterated from macOS, and it has two top-level families rather than one tree.** `queue_draw` only marks a widget dirty; GTK invokes the draw funcs from the frame clock after the wake handler has returned, so the `draw.*` buckets sit beside `wake` and not inside it. Summing the two families double-counts nothing; summing a parent with its own children counts those children twice.
@@ -28,7 +30,7 @@ Over the identical recipe with the two binaries alternated in one session, `draw
 
 **`draw.pane` sat over that 8 ms threshold even so**, at a 9.50 ms p95 median in A, the remainder glyph rasterization at about 1.8 µs a glyph. The damage-tracking session below reads its own baseline under the threshold, at 2.0–2.1 ms in its scenario A. Its recipe differs from this one in the fixture, the keystroke count and the launcher, and which difference accounts for the gap was not measured, so the two baselines are not one series.
 
-**Damage tracking is [What a render wake redraws](../wolf-gnome-decisions.md#what-a-render-wake-redraws).** It was measured on the Linux worker in one session, the before and after binaries alternated, two runs each, with the checkout's `init.lua`. The profile, the output size, the font and the report interval are the ones above; a run types about 480 keystrokes, ten bursts of `o`, a sentence and `Escape` at the end of a generated 2,000-line prose buffer, under the smokes' `cage` launcher.
+**Damage tracking is [What a render wake redraws](../crates-wolf-gnome-src-decisions.md#what-a-render-wake-redraws).** It was measured on the Linux worker in one session, the before and after binaries alternated, two runs each, with the checkout's `init.lua`. The profile, the output size, the font and the report interval are the ones above; a run types about 480 keystrokes, ten bursts of `o`, a sentence and `Escape` at the end of a generated 2,000-line prose buffer, under the smokes' `cage` launcher.
 
 Scenario A is that one pane, and scenario B first splits off a 200-line buffer with `:vsplit` and types into it, leaving the first pane untouched; neither has a preview. Each cell is the range over a binary's two runs: a bucket's count, or its count × mean, summed over the run's reports.
 
@@ -45,7 +47,7 @@ The spread between a binary's two runs reaches 14 % of a total and 15 % of a cou
 
 **The `draw.*` buckets time recording, not rasterization.** Under `cage` GTK renders with `GskCairoRenderer`: a draw func records into a cairo recording surface, which the renderer replays outside every bucket. In a probe, a frame's paint phase less the draw func stayed between about 1.2 and 1.4 ms whether a 90 by 34 text area was skipped, drawn as text or blitted. So `draw.grid` times Pango layout and recording, and with the canvas the rasterizing of the rows it repaints, and no figure here prices the replay.
 
-**`prev.render` was indicted too, and the repair is [The preview render's budget](../wolf-gnome-decisions.md#the-preview-renders-budget).** The suspicion "Crash and stall recovery" records — that it is the one blocking RPC a burst of typing reaches — was confirmed at 988 blocking render calls, a 6.93 ms mean against 1238 keystrokes, 15.6 % of wall clock, `wake`'s p95 at 9.1 ms and its worst interval at 34 ms.
+**`prev.render` was indicted too, and the repair is [The preview render's budget](../crates-wolf-gnome-src-preview-decisions.md#the-preview-renders-budget).** The suspicion "Crash and stall recovery" records — that it is the one blocking RPC a burst of typing reaches — was confirmed at 988 blocking render calls, a 6.93 ms mean against 1238 keystrokes, 15.6 % of wall clock, `wake`'s p95 at 9.1 ms and its worst interval at 34 ms.
 
 The coalesced reading was taken against a baseline of its own, with both binaries built and alternated in one session rather than compared against the paragraph above. Over two runs each of scenario B, `prev.render` falls from 1186 / 1188 calls and 6490.6 / 6527.1 ms to 90 / 90 calls and 201.9 / 210.2 ms across a 55 s run — 11.84 % / 11.91 % of wall clock against 0.37 % / 0.38 % — and `wake`'s p95 median from 8.55 / 8.50 ms to 0.15 / 0.22 ms.
 

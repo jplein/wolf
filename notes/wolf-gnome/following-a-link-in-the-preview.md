@@ -2,6 +2,8 @@
 
 Last verified at commit `98af569bdb426aa2d07f60c6f0ac7f028fc58780`.
 
+A part of [the decisions of wolf-gnome's `src/preview/`](../crates-wolf-gnome-src-preview-decisions.md).
+
 Every link a user clicks inside a preview is cancelled, and so is every other navigation the pane did not issue ([Preview trust](../../specs/preview-trust.md#3-navigation)). The `decide-policy` handler answers a click with `ignore()`, acts out of band — repointing the pane through core, scrolling to an anchor, handing an `http`, `https` or `mailto` link a user gesture caused to the platform launcher, or refusing it with its reason in the message toast — and returns `true`. The decision is answered before anything else runs, because `preview_file` is a blocking RPC and holding WebKit's signal emission open for a whole timeout budget would freeze the frame.
 
 **The return value is a true-handled accumulator, and inverting it fails silently in both directions.** `true` says this handler answered the decision; `false` says the default handler decides, which for a navigation calls `use_()`. Returning `true` unconditionally never answers the initial load's own decision and leaves the preview permanently blank. Returning `false` after `ignore()` lets the default handler answer a decision already answered: the first answer still wins, and the code stops saying what it decided.

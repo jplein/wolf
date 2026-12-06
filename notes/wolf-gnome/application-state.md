@@ -2,6 +2,8 @@
 
 Last verified at commit `7e86d343567b46e1309968bb6c18a865794fed7b`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 The saved state is the `window_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
 
 Each window re-gathers every one of its tabs on every render wake of any of them, with no timer and no debounce, and once more as the first thing its close handler does; the coordinator assembles the window state from every window and submits it. A wake refreshes only the waking window and reads the others out of their caches, so the cost does not grow with idle neighbours. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).

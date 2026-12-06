@@ -2,7 +2,7 @@
 
 The GTK front-end's modules, one entry each. The pure seams here are the Linux counterparts of the ones in [`wolf-macos/Sources/WolfKeyMap/`](../../wolf-macos/Sources/WolfKeyMap/README.md). Each file's module doc carries its own rules, their reasons and its pure seams; an entry here keeps what a reader of one file would miss.
 
-**Read [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md) first**, with the topic files it links: they own every constraint that spans more than one file here, and most of this directory's rules exist because of one.
+**Read [the decisions of wolf-gnome's `src/`](../../../notes/crates-wolf-gnome-src-decisions.md) first**, with the topic files it links: they own every constraint that spans more than one file here, and most of this directory's rules exist because of one.
 
 ## Files
 
@@ -57,7 +57,7 @@ Purpose: what a configured `appearance` resolves to against the desktop's prefer
 
 **Gotchas**
 
-- What `set_color_scheme` reaches beyond the chrome, and the GTK version that ends it: [The preview's light and dark](../../../notes/wolf-gnome-decisions.md#the-previews-light-and-dark).
+- What `set_color_scheme` reaches beyond the chrome, and the GTK version that ends it: [The preview's light and dark](../../../notes/crates-wolf-gnome-src-decisions.md#the-previews-light-and-dark).
 
 #### `cell_metrics_math.rs`
 
@@ -105,7 +105,7 @@ Purpose: the process-scoped layer above the windows, and their ordered registry.
 
 - A window that has lost its application or coordinator opens nothing, and quits by closing itself.
 - `install_app_actions` runs before the first window, so the menu and chord controller resolve `app.quit` from the first frame; each window's [`shell.rs`](#shellrs) registers their accelerators, so the menu draws them.
-- `quit` asks every tab first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and captures every window's panes before any Neovim exits. A close captures only on `KeepSubtree` ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)).
+- `quit` asks every tab first ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-window-and-quitting-ask-every-tab)), and captures every window's panes before any Neovim exits. A close captures only on `KeepSubtree` ([why](../../../notes/wolf-gnome/application-state.md#capture-moments)).
 - The readiness probe waits for `restore_session` to open every launch window, so no window is judged alone. `restore_session` maps the windows backmost first ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md)), and `listen` binds before it ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#opening-from-outside-wolf)).
 - `open_receiving_window` builds the window a view's `create-window` answers with: it holds no tab, takes New Window's size, and is refused while quitting. `commit_tree` submits nothing while a tab is between windows, and the quit and the last window's close are refused while a tab is in flight ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
@@ -180,7 +180,7 @@ Purpose: `GridCanvas`, one editor pane's backing surface: its grid frame's paint
 
 - The grid id is in the paint key, since two grids can carry equal row versions. The cursor is never in the surface, so a cursor move repaints no row.
 - Each row repaints clipped to its own strip over the default background, so it equals a fresh paint of that row whatever the surface held, and a glyph's ink outside its row is cut.
-- Why a backing surface and not a render node per row: [What a render wake redraws](../../../notes/wolf-gnome-decisions.md#what-a-render-wake-redraws).
+- Why a backing surface and not a render node per row: [What a render wake redraws](../../../notes/crates-wolf-gnome-src-decisions.md#what-a-render-wake-redraws).
 
 #### `im_ui.rs`
 
@@ -311,7 +311,7 @@ Purpose: the glue gathering one tab's contribution to the saved state, one insta
 
 #### `ready_seam.rs`
 
-Purpose: the pure predicate behind the test-only readiness file (`launch_readiness`), over per-window readings from each selected tab. [wolf-gnome-decisions.md](../../../notes/wolf-gnome-decisions.md#the-readiness-file) says why each condition is there; `READY_FILE_ENV` and `LINE_PREFIX` are the contract with the harness's `wait_ready`.
+Purpose: the pure predicate behind the test-only readiness file (`launch_readiness`), over per-window readings from each selected tab. [The readiness file](../../../notes/crates-wolf-gnome-src-decisions.md#the-readiness-file) says why each condition is there; `READY_FILE_ENV` and `LINE_PREFIX` are the contract with the harness's `wait_ready`.
 
 #### `refresh_coalescer.rs`
 
@@ -339,7 +339,7 @@ Purpose: the Cairo/Pango paint seam: one grid and its highlights onto any Cairo 
 
 **Decisions**
 
-- The face order, and why the cell ignores the symbols face: [Typography](../../../notes/wolf-gnome-decisions.md#typography).
+- The face order, and why the cell ignores the symbols face: [Typography](../../../notes/crates-wolf-gnome-src-decisions.md#typography).
 - `paint` and `draw_cells` draw cell by cell through one `GlyphPainter`, one layout per paint: a Pango run advances by rounded glyph widths, not `metrics.cell_w`, outgrowing its cells, and each `create_layout` costs a `PangoContext` and a font-map lookup.
 
 **Gotchas**
@@ -374,7 +374,7 @@ Purpose: the glue for the action namespace: `gio` actions, the primary menu, the
 - The search chord and a [toggle click](sidebar/README.md#sidebar_togglesrs) reveal the sidebar through [`state_seam.rs`](#state_seamrs)'s `sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving, which no switch follows.
 - A tab moved into a window it is alone in gives the search panel its recorded fields, as a launch does, from an idle, since libadwaita selects it only after `page-attached`.
 - Save As pins the restart generation with its buffer, so a restart under its dialog refuses the save ([why](../../wolf-core/src/README.md#liveness-and-restart)).
-- Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)). A drained `close_tab` closes the tab that queued it ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)).
+- Actions resolve the selected tab's core per use, and commands drain from it alone ([why](../../../notes/wolf-gnome/window-structure.md)). A drained `close_tab` closes the tab that queued it ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)).
 - The empty state's `background` class makes it opaque and colours it until [`EmptyStateStyle`](#titlebar_backgroundrs) applies `Normal`.
 
 #### `stacking.rs`
@@ -422,9 +422,9 @@ Purpose: the GTK glue for native tabs, each owning its `WolfCore`, wake drain, r
 **Decisions**
 
 - A tab's wake channel exists before its core starts, so the startup flush's wake is queued. The core's [tab ID](../../../specs/cli-and-file-open.md#3-tab-ids) is set first, so no terminal session lacks it.
-- `close-page` is a veto that asks first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). Closing the last page closes the window, so `replace` opens first and confirms the tab ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
-- `shutdown` kills the Neovim of a tab marked by `set_close_unchecked`, closed without its check, so its swap files survive ([why](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). A last tab whose window refuses to close is unconfirmed again, so its next close asks.
-- A tab is titled from its own Neovim's `live_cwd`, never the shell's read ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
+- `close-page` is a veto that asks first ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)). Closing the last page closes the window, so `replace` opens first and confirms the tab ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-window-and-quitting-ask-every-tab)).
+- `shutdown` kills the Neovim of a tab marked by `set_close_unchecked`, closed without its check, so its swap files survive ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)). A last tab whose window refuses to close is unconfirmed again, so its next close asks.
+- A tab is titled from its own Neovim's `live_cwd`, never the shell's read ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 - A tab moves between windows on `page-detached` and `page-attached`, held meanwhile by the process's `SharedTabs`, which the coordinator owns and which mints every tab's id, so a moved tab keeps its id ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)). Its drain follows its owner, so its wakes reach the window it is in. A window its last tab leaves closes from an idle, unasked.
 - `wake` asks for the full pass ([`wake_pass.rs`](#wake_passrs)), and `wake_pass` records the generation that pass reads.
 - An arrived tab's focus area is grabbed again from an idle, or GTK's pending focus move hands the keys to the file tree ([why](../../../notes/wolf-gnome/the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
@@ -435,7 +435,7 @@ Purpose: the pure rulebook for a window's native tabs: what a close does (`close
 
 **Public API**
 
-- `close_page_now`'s `None` liveness is no core, and its `ClosePage::CloseUnchecked` has the tab's shutdown kill its Neovim ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-tab-asks-its-neovim)). `tab_unsaved`, `window_close` and `quit` pull nothing past the first `Unsaved` or `Waiting` ([rule](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `close_page_now`'s `None` liveness is no core, and its `ClosePage::CloseUnchecked` has the tab's shutdown kill its Neovim ([rule](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)). `tab_unsaved`, `window_close` and `quit` pull nothing past the first `Unsaved` or `Waiting` ([rule](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-window-and-quitting-ask-every-tab)).
 - `tab_label`'s title is `title::window_title` of the cwd, so the selected tab's equals its window's, and its tooltip the cwd in full. An empty tab, or one with no cwd yet, is `title::WINDOW_TITLE_FALLBACK` with no tooltip.
 
 #### `terminal.rs`
@@ -469,7 +469,7 @@ Purpose: the pure rules of [the render contract](../../../specs/terminal-panes.m
 
 **Decisions**
 
-- Queued work forces `Full` whatever the generation, because the wake that brings it, an intent, a file open waiting on Neovim or a wake the front-end queued, need not move the generation, and only the full pass does that work ([why](../../../notes/wolf-gnome-decisions.md#threading-and-the-wake)).
+- Queued work forces `Full` whatever the generation, because the wake that brings it, an intent, a file open waiting on Neovim or a wake the front-end queued, need not move the generation, and only the full pass does that work ([why](../../../notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake)).
 
 #### `window.rs`
 
@@ -482,7 +482,7 @@ Purpose: one window and what is scoped to it, an `adw::ApplicationWindow` over i
 
 **Decisions**
 
-- The close handler's order is load-bearing: its move and unsaved checks come first ([why](../../../notes/wolf-gnome-decisions.md#closing-a-window-and-quitting-ask-every-tab)), and releasing the input method comes last.
+- The close handler's order is load-bearing: its move and unsaved checks come first ([why](../../../notes/crates-wolf-gnome-src-decisions-closing.md#closing-a-window-and-quitting-ask-every-tab)), and releasing the input method comes last.
 - Keys, commits and focus reach the selected tab ([terminal panes](../../../notes/wolf-gnome/terminal-panes.md)).
 - The geometry log is a tick callback, because bounds settle only after allocation, and it writes a line only when it differs from the window's last, so a diagnosis is not drowned in repeats.
 - It writes through `write_all`, never `eprintln!`, which panics on a failed stderr write.

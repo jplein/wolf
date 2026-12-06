@@ -75,7 +75,7 @@ Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Lin
 
 ### The optimized build
 
-From the repository root, for the reason [Activating the dev environment](#activating-the-dev-environment) gives, and because a checkout binary resolves the captive `init.lua` out of the checkout it was compiled in — the last of the three branches [`wolf-gnome-decisions.md`](notes/wolf-gnome-decisions.md) states, and the one [the Nix package](#the-nix-package) does not take:
+From the repository root, for the reason [Activating the dev environment](#activating-the-dev-environment) gives, and because a checkout binary resolves the captive `init.lua` out of the checkout it was compiled in — the last of the three branches [Platform and build](notes/crates-wolf-gnome-decisions.md#platform-and-build) states, and the one [the Nix package](#the-nix-package) does not take:
 
 ```sh
 nix develop --command cargo build --release
@@ -538,4 +538,4 @@ On the Linux secondary `gates.sh` runs under rootless Podman with no device node
 
 `wolf-core` must compile with no GUI toolkit in its dependency tree; how that is checked, and why, is in [wolf-core's decisions](notes/crates-wolf-core-decisions.md#the-one-hard-rule). After any dependency or feature change, repin `crate_universe` as described above.
 
-`wolf-gnome` is deliberately given no Bazel target, which is what keeps the GTK stack out of the Bazel graph; see [`wolf-gnome-decisions.md`](notes/wolf-gnome-decisions.md).
+`wolf-gnome` is deliberately given no Bazel target, which is what keeps the GTK stack out of the Bazel graph; see [wolf-gnome's decisions](notes/crates-wolf-gnome-decisions.md#platform-and-build).

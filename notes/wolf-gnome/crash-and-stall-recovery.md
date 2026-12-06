@@ -2,6 +2,8 @@
 
 Last verified at commit `63cb77c2575e673a9cc14565b296da20f028f908`.
 
+A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
+
 Core reports each tab's captive Neovim's health as `Alive`, `NotResponding`, or `Dead`, and this front-end reads it at the top of every one of that tab's wakes, before any painting. `Alive` paints. `Dead` skips the paint and, when the tab's core allows it, schedules one automatic in-place restart of that tab, and `NotResponding` does nothing else; on the selected tab, they show the opaque crash overlay and the stall overlay.
 
 **A wedged Neovim is never restarted automatically.** A restart force-kills the process, so everything not already in a swap file is lost, and that decision belongs to the user's button press alone.
@@ -28,7 +30,7 @@ A running window reaches these: the buffer picker's candidate snapshot on Ctrl+S
 
 A file from the `wolf` command, or one the picker, the sidebar or the Open dialog opens while the drawer is the active pane, adds `WolfCore::open_split_left`, the whole-tab split it takes when no pane suits it.
 
-[The preview render's budget](../wolf-gnome-decisions.md#the-preview-renders-budget) describes that coalescing.
+[The preview render's budget](../crates-wolf-gnome-src-preview-decisions.md#the-preview-renders-budget) describes that coalescing.
 
 Paste adds none: `gdk::Clipboard::read_text_async` resolves on a later main-loop turn, and the insert is fire-and-forget on the ordered input channel. A terminal pane's session calls add none either, Copy's `terminal_selection_text` included, since none of them waits on Neovim. `WolfCore::open_terminal` does block, and stays outside the inventory because only the test-only `WOLF_SMOKE_TERMINAL` hook issues it, once per window at launch ([Terminal panes](terminal-panes.md)). The sidebar's re-root adds none either: `WolfCore::live_cwd` is a `parking_lot` read of a tracked cell, taken once per wake and shared with the window title. Each tab's own title refresh reads it again, still with no RPC.
 
@@ -36,7 +38,7 @@ The calls a running window issues are gated in the same shape, each on the liven
 
 None can prevent a first stall, and none may be strengthened until it can — what they prevent is re-probing a Neovim already known to be wedged.
 
-`may_render` alone among them is read twice per render, because the call it admits can be deferred past the reading that admitted it ([The preview render's budget](../wolf-gnome-decisions.md#the-preview-renders-budget)).
+`may_render` alone among them is read twice per render, because the call it admits can be deferred past the reading that admitted it ([The preview render's budget](../crates-wolf-gnome-src-preview-decisions.md#the-preview-renders-budget)).
 
 The palette's Open Recent rows add none: reading the candidates is a SQLite read plus a bounded `stat` walk over the store's capped contents, taken at open and never per keystroke, so the inventory is unchanged.
 
