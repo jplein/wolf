@@ -65,8 +65,7 @@ use common::{config, wake_channel, FlushWaiter, FLUSH_TIMEOUT};
 ///
 /// RE-DECLARED rather than imported: `gdk_key.rs`, `roundtrip_nvim.rs` and
 /// `actions.rs`'s own tests each carry their own copy, because Cargo compiles every
-/// `tests/*.rs` into a separate binary and there is nothing to import it from. See
-/// `tests/README.md`, "The `key_from_char` helper".
+/// `tests/*.rs` into a separate binary and there is nothing to import it from.
 fn key_from_char(c: char) -> gdk::Key {
     unsafe { from_glib(gdk::unicode_to_keyval(c as u32)) }
 }
