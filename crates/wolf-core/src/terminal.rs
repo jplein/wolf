@@ -147,7 +147,7 @@ pub struct TerminalFrame {
     pub cols: u16,
     pub rows: u16,
     /// Per row, its `cols` cells. A row that did not change since the frame before shares that
-    /// frame's allocation.
+    /// frame's allocation, unless this frame stamps every row, as a resize or a full redraw does.
     pub row_cells: Vec<Arc<[TerminalCell]>>,
     /// Per row, the frame version at which the row last changed.
     pub row_versions: Vec<u64>,

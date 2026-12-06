@@ -43,11 +43,11 @@
 //!   reply to `ESC [ c`, on both platforms. The hidden-session test's `terminal_cwd` poll
 //!   measures it, with `terminal_reports.rs` measuring that a session answers `ESC [ c` and
 //!   `terminal_input.rs` that an `OSC 7` with an empty host is decoded.
-//! - libghostty-vt reports an SGR reset, a BEL and an `OSC 0` title as no change to any row,
-//!   and a rewrite of a row's own text as a change to that row alone. The no-change test's
+//! - libghostty-vt reports neither an SGR reset, a BEL nor a rewrite of a row's own text as a
+//!   full redraw, which would publish however equal the rows read again. The no-change test's
 //!   version count measures it.
-//! - Printing at the cursor without leaving its row dirties that row alone, which the
-//!   row-sharing test's untouched rows measure.
+//! - Printing at the cursor without leaving its row is no full redraw, which the row-sharing
+//!   test's untouched rows measure.
 //! - libghostty-vt's scrollback line limit counts rows, holds exactly the limit until it is
 //!   first passed, and then drops a whole page, so a few lines past the limit leave fewer than
 //!   the limit. The scrollback test's two bounds measure it.
