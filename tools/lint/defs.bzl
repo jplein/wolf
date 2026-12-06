@@ -1,6 +1,6 @@
 """The per-package `comment_srcs` filegroup that feeds `//tools/lint:comments`."""
 
-# Must match doc-lint's language table; root-only names are listed in the root BUILD.bazel.
+# Must match tools/doc-lint/README.md#languages; root-only names are in the root BUILD.bazel.
 COMMENT_LINT_PATTERNS = [
     "**/*.rs",
     "**/*.swift",

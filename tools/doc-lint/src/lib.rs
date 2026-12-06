@@ -105,7 +105,7 @@ impl fmt::Display for Finding {
     }
 }
 
-/// A comment syntax. Every variant has a row in the language table of the README.
+/// A comment syntax. Every variant is listed under Languages in `tools/doc-lint/README.md`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
     Rust,

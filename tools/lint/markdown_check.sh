@@ -11,9 +11,13 @@ MAX_README_BYTES="${WOLF_MD_MAX_README_BYTES:-15000}"
 # without a digit is emphasis. Keep sorted.
 ACRONYMS="ABI ANSI API APIs ARC ARGB ARGUMENTS ASCII BMP BSD BUILD CJK CLAUDE CLI CPU CRLF CSS CWD DECISIONS DEL DFS DOM EOF EOL ESC FFI FIFO GDK GNOME GNU GTK GUI GUST HTML HTTP HTTPS IDE IME JSON KVO LLDB LOC LSP MIT MODULE MRU NTP NVIM OCR OFL OOM PID PNG POSIX README RGB RHS RPC RRGGBB RTL SDK SHA SIGKILL SIGTERM SIL SVG TCC TCP TLS TMPDIR TODO TOML TSM TTF TTY URI URL URLs UTF VIMRUNTIME XDG XML YAML ZIP"
 
-# The big-file limit, which markdown_size_check.sh reads so that one number governs both checks.
+# The size limits, which markdown_size_check.sh reads so that one number governs each in both.
 if [[ "${1:-}" == "--max-bytes" ]]; then
   echo "${MAX_BYTES}"
+  exit 0
+fi
+if [[ "${1:-}" == "--max-readme-bytes" ]]; then
+  echo "${MAX_README_BYTES}"
   exit 0
 fi
 
@@ -28,7 +32,7 @@ echo "Checking $# Markdown file(s)..."
 echo "  max line: ${MAX_LINE} chars | size warning: ${MAX_BYTES} bytes | README size warning: ${MAX_README_BYTES} bytes"
 echo
 
-# Both size limits only warn; markdown_size_check.sh fails growth over big-file's alone.
+# Both size limits only warn here; markdown_size_check.sh holds files to them against HEAD.
 for f in "$@"; do
   bytes=$(($(wc -c <"${f}")))
   if [[ "${bytes}" -gt "${MAX_BYTES}" ]]; then

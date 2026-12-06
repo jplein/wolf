@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs markdown_size_check.sh in scratch repositories under a lowered WOLF_MD_MAX_BYTES, and
-# asserts each case's exit status and exact finding line. bash 3.2 safe.
+# Runs markdown_size_check.sh in scratch repositories under lowered size limits, and asserts
+# each case's exit status and exact finding line. bash 3.2 safe.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -44,8 +44,10 @@ export GIT_AUTHOR_NAME="markdown size check test"
 export GIT_AUTHOR_EMAIL="markdown-size-check-test@example.invalid"
 export GIT_COMMITTER_NAME="${GIT_AUTHOR_NAME}"
 export GIT_COMMITTER_EMAIL="${GIT_AUTHOR_EMAIL}"
-# Below the checker's default, so a check that does not read the checker's limit misses C1.
+# Below the checker's defaults, the README limit under the file limit: a check that hardcodes a
+# default, or holds a README to the file limit, misses C1, C10 or C12.
 export WOLF_MD_MAX_BYTES=1000
+export WOLF_MD_MAX_README_BYTES=500
 
 out="${root}/stdout.txt"
 err="${root}/stderr.txt"
@@ -75,8 +77,9 @@ start() {
   git init -q -b main "${repo}"
 }
 
-# put PATH N: writes exactly N bytes to PATH in the repository.
+# put PATH N: writes exactly N bytes to PATH in the repository, creating its directory.
 put() {
+  mkdir -p "$(dirname "${repo}/$1")"
   head -c "$2" /dev/zero | tr '\0' a >"${repo}/$1"
 }
 
@@ -107,18 +110,18 @@ expect_status() {
   fi
 }
 
-# expect_findings LINE WHY: the [big-file-*] lines on stdout are exactly LINE, or none when empty.
+# expect_findings LINE WHY: the [big-*] lines on stdout are exactly LINE, or none when empty.
 expect_findings() {
   local line=$1
   shift
-  grep -F '[big-file-' "${out}" >"${got}" || true
+  grep -F '[big-' "${out}" >"${got}" || true
   if [[ -n "${line}" ]]; then
     printf '%s\n' "${line}" >"${want}"
   else
     : >"${want}"
   fi
   if ! cmp -s "${want}" "${got}"; then
-    fail "the [big-file-*] lines on stdout are not exactly the $(wc -l <"${want}" | tr -d ' ')" \
+    fail "the [big-*] lines on stdout are not exactly the $(wc -l <"${want}" | tr -d ' ')" \
       "line(s) wanted: $*"
   fi
 }
@@ -150,6 +153,10 @@ grew='doc.md: [big-file-grew] 1101 bytes, 1100 in HEAD: a file over the 1000-byt
 grew="${grew} may shrink but not grow"
 new='doc.md: [big-file-new] 1001 bytes, absent from HEAD: a new file may not exceed the'
 new="${new} 1000-byte limit"
+readme_grew='sub/README.md: [big-readme-grew] 601 bytes, 600 in HEAD: a file over the 500-byte'
+readme_grew="${readme_grew} limit in HEAD may shrink but not grow"
+readme_new='sub/README.md: [big-readme-new] 501 bytes, absent from HEAD: a new file may not'
+readme_new="${readme_new} exceed the 500-byte limit"
 
 start_with_readme C1-grows
 put doc.md 1100
@@ -250,6 +257,69 @@ expect_status 2 "the repository holds no Markdown file, so the listing is empty;
   "empty scope passed silently, 1 that the check measured something not listed"
 expect_findings "" "an empty listing has nothing to report"
 expect_error "ERROR: markdown_all.sh --list printed no file"
+finish
+
+start_with_readme C10-readme-grows
+put sub/README.md 600
+commit
+put sub/README.md 601
+run
+expect_status 1 "sub/README.md was 600 bytes in HEAD, over the 500-byte README limit but under" \
+  "the 1000-byte file limit, and grew by one byte; 0 means a README's growth went unreported"
+expect_findings "${readme_grew}" "want the one [big-readme-grew] line for sub/README.md, with the" \
+  "README limit, and no [big-file-*] line, since it is under the file limit"
+expect_no_stderr
+finish
+
+start_with_readme C11-readme-shrinks
+put sub/README.md 600
+commit
+put sub/README.md 599
+run
+expect_status 0 "sub/README.md was 600 bytes in HEAD and shrank to 599, still over the 500-byte" \
+  "README limit, which the rule allows; 1 means a README's shrink was reported"
+expect_findings "" "a README that shrank must not be reported"
+expect_no_stderr
+finish
+
+start_with_readme C12-readme-new
+commit
+put sub/README.md 501
+if [[ "$(git -C "${repo}" ls-files --others --exclude-standard -- sub/README.md)" \
+  != "sub/README.md" ]]; then
+  fail "fixture: sub/README.md is not listed as untracked, so this case does not test a new README"
+fi
+run
+expect_status 1 "sub/README.md is absent from HEAD and untracked at 501 bytes, one over the" \
+  "500-byte README limit and under the 1000-byte file limit; 0 means a new README over its" \
+  "limit went unreported"
+expect_findings "${readme_new}" "want the one [big-readme-new] line for sub/README.md, with the" \
+  "README limit, and no [big-file-*] line"
+expect_no_stderr
+finish
+
+start_with_readme C13-guide-between
+put sub/guide.md 600
+commit
+put sub/guide.md 700
+run
+expect_status 0 "sub/guide.md, not a README, was 600 bytes in HEAD and grew to 700, between the" \
+  "500-byte README limit and the 1000-byte file limit; 1 means a file that is not a README" \
+  "was held to the README limit"
+expect_findings "" "a non-README file under the file limit must not be reported"
+expect_no_stderr
+finish
+
+start C14-root-readme
+put README.md 600
+commit
+put README.md 700
+run
+expect_status 0 "the root README.md was 600 bytes in HEAD and grew to 700, over the 500-byte" \
+  "README limit and under the 1000-byte file limit; 1 means the root README, which big-readme" \
+  "exempts, was held to the README limit"
+expect_findings "" "the root README under the file limit must not be reported"
+expect_no_stderr
 finish
 
 if [[ "${failures}" -gt 0 ]]; then
