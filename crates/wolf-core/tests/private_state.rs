@@ -1,9 +1,9 @@
 //! Integration test of the modes Wolf gives its state directories, from
-//! `notes/wolf-core-decisions.md`: every directory a core start creates under the state
-//! directory is `0700`, and Wolf's own existing ones, the state directory itself, the swap root,
-//! the spell and the backup directory, are tightened to `0700` when they grant their group or
-//! others anything. A real, hermetic Neovim is started, so the directories are the ones a real
-//! start makes.
+//! `notes/crates-wolf-core-src-decisions.md#private-state`: every directory a core start
+//! creates under the state directory is `0700`, and Wolf's own existing ones, the state
+//! directory itself, the swap root, the spell and the backup directory, are tightened to `0700`
+//! when they grant their group or others anything. A real, hermetic Neovim is started, so the
+//! directories are the ones a real start makes.
 //!
 //! The binary is its own because it widens the hermetic state directory before its only core
 //! starts, which a neighbouring test's core would otherwise race.

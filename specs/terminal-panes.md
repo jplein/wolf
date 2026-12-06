@@ -107,7 +107,7 @@ The drawer opens at a third of the pane area. Dragging its top edge resizes it, 
 
 ## The render contract
 
-Each session publishes a lock-guarded `TerminalFrame` under [the snapshot-and-wake session pattern](../notes/wolf-core-decisions.md#the-snapshot-and-wake-session-pattern). `WolfCore::terminal_frame(id)` returns an owned read. The frame carries:
+Each session publishes a lock-guarded `TerminalFrame` under [the snapshot-and-wake session pattern](../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern). `WolfCore::terminal_frame(id)` returns an owned read. The frame carries:
 
 - `version`, monotonic per session;
 - `cols` and `rows`;

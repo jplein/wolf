@@ -45,7 +45,7 @@ const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 /// How long an accept loop, the open listener's or the browser preview's, waits after a failed
 /// accept before it accepts again. On Linux a full descriptor table leaves the connection queued
 /// and the listener readable, so an immediate retry spins.
-/// See notes/wolf-core-decisions.md#the-descriptor-limit
+/// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 pub const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 
 /// What goes wrong on either side of the channel.

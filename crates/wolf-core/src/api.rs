@@ -71,7 +71,7 @@ pub const RUNTIME_THREAD_NAME: &str = "wolf-core-rt";
 
 /// The soft `RLIMIT_NOFILE` [`WolfCore::start`] raises to: macOS's `OPEN_MAX`, the ceiling
 /// setrlimit(2) gives for `RLIMIT_NOFILE` there.
-/// See notes/wolf-core-decisions.md#the-descriptor-limit
+/// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 const DESCRIPTOR_SOFT_LIMIT: libc::rlim_t = 10_240;
 
 /// Configuration to start a [`WolfCore`].
@@ -366,7 +366,7 @@ fn raised_descriptor_limit(soft: libc::rlim_t, hard: libc::rlim_t) -> Option<lib
 
 /// Raises the process's soft `RLIMIT_NOFILE` by [`raised_descriptor_limit`], once per process,
 /// leaving the hard limit as it is. A failed `setrlimit` is logged and otherwise ignored.
-/// See notes/wolf-core-decisions.md#the-descriptor-limit
+/// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 fn raise_descriptor_limit() {
     static RAISED: std::sync::Once = std::sync::Once::new();
     RAISED.call_once(|| {
@@ -615,7 +615,7 @@ impl WolfCore {
     /// behind the call, so the key that answers the prompt reaches Neovim. When the
     /// waiting call is itself a [`Paste`](InputEvent::Paste), the key lands before
     /// it too. In a narrow race a released key also lands before a call that is not
-    /// waiting on input (crates/wolf-core/src/README.md#pumprs).
+    /// waiting on input (specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim).
     ///
     /// The event is stamped with the current restart generation. Typing
     /// ([`Key`](InputEvent::Key), [`Paste`](InputEvent::Paste),

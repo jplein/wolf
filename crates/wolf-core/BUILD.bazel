@@ -1,5 +1,5 @@
 # Bazel build for the GUI-free `wolf-core` crate; deps come from the Cargo workspace via
-# crate_universe. See notes/wolf-core-decisions.md#the-one-hard-rule
+# crate_universe. See notes/crates-wolf-core-decisions.md#the-one-hard-rule
 load("@crates//:defs.bzl", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 load("//crates/wolf-test-support:defs.bzl", "wolf_nvim_test")

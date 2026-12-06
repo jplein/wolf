@@ -11,7 +11,7 @@
 //!
 //! `wolf-core` must compile with **no GUI toolkit in its dependency tree**.
 //! How it is checked, and why, is in
-//! `notes/wolf-core-decisions.md#the-one-hard-rule`.
+//! `notes/crates-wolf-core-decisions.md#the-one-hard-rule`.
 //!
 //! ## Modules
 //!

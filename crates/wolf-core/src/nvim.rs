@@ -2158,7 +2158,7 @@ pub async fn spawn(
     }
 
     // No `-n`: it zeroes `'updatecount'` and disables the swap files crash recovery relies on.
-    // See notes/wolf-core-decisions.md#how-core-embeds-neovim
+    // See notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim
     let mut cmd = Command::new(&cfg.nvim_bin);
     cmd.arg("--embed")
         .arg("--clean")

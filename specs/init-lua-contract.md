@@ -1,6 +1,6 @@
 # The `init.lua` contract
 
-This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/README.md#nvimrs) and [`input.rs`](../crates/wolf-core/src/README.md#inputrs). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
+This spec owns the `_G.wolf_*` functions of [`runtime/nvim/init.lua`](../runtime/nvim/init.lua) and the wolf-core call sites that invoke them, in [`nvim.rs`](../crates/wolf-core/src/nvim.rs) and [`input.rs`](../crates/wolf-core/src/input.rs). A difference between this file and either side is a bug in one of the two. How `init.lua` is launched and resolved, and the Decisions and Limitations its entries cite, are in [`runtime/nvim/README.md`](../runtime/nvim/README.md).
 
 ## The `_G.wolf_*` contract
 
@@ -78,7 +78,7 @@ Backs the crash-restart file restore. Notifies **`wolf_open_files`** with a list
 
 #### `wolf_setup_fs_events(chan)`
 
-Feeds the file-search rescan. Notifies **`wolf_fs_changed`** with `{ event_name, abs_path }`: the buffer events `BufWritePost`/`BufFilePost`/`BufDelete` (file buffers only) carry the changed file's absolute path, and the refocus-edge events `ShellCmdPost`/`FocusGained` carry `""`. Core routes both into the rescan of every live file-search session (see [`files.rs`](../crates/wolf-core/src/README.md#filesrs)); only `BufWritePost` is conditional, rescanning only for a path not already listed. There is no initial emit.
+Feeds the file-search rescan. Notifies **`wolf_fs_changed`** with `{ event_name, abs_path }`: the buffer events `BufWritePost`/`BufFilePost`/`BufDelete` (file buffers only) carry the changed file's absolute path, and the refocus-edge events `ShellCmdPost`/`FocusGained` carry `""`. Core routes both into the rescan of every live file-search session (see [`files.rs`](../crates/wolf-core/src/files.rs)); only `BufWritePost` is conditional, rescanning only for a path not already listed. There is no initial emit.
 
 It is a dedicated event rather than a reuse of `wolf_open_files`, whose augroup also fires on `BufEnter`/`WinEnter`/`TabEnter` and would turn every focus change into a rescan. A terminal pane's focus loss forces its rescan in core, through `terminal_focus`, as [the file-tree rescan](terminal-panes.md#the-file-tree-rescan) says.
 

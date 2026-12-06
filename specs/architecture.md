@@ -12,7 +12,7 @@ There is one hard rule everything else follows from:
 
 All the Neovim-specific work — and it is the large majority of the work — lives in `wolf-core` and is shared verbatim across platforms. Each platform front-end is a thin shell: native window chrome, native file dialogs, a paint backend, and OS-event translation. If a type from GTK or AppKit ever appears in core, the boundary has leaked.
 
-The rule is checked rather than assumed, by the `wolf-core-deps` gate of [`gates.sh`](../gates.sh). How the gate checks it, and the dependencies chosen because they are toolkit-free, are in [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md#the-one-hard-rule).
+The rule is checked rather than assumed, by the `wolf-core-deps` gate of [`gates.sh`](../gates.sh). How the gate checks it, and the dependencies chosen because they are toolkit-free, are in [wolf-core's decisions](../notes/crates-wolf-core-decisions.md#the-one-hard-rule).
 
 ## Components
 
@@ -53,7 +53,7 @@ A shared portable canvas such as Skia or wgpu is rejected: it would force surfac
 
 ### 3. Neovim is embedded as a child process over stdio
 
-Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. There are no sockets, and Wolf never attaches to a shared user Neovim instance. The launch flags, the isolation, and the supervision that owning a child process implies are core's own constraints — see [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md).
+Core launches `nvim --embed` and speaks msgpack-RPC over its stdin and stdout. There are no sockets, and Wolf never attaches to a shared user Neovim instance. The launch flags, the isolation, and the supervision that owning a child process implies are core's own constraints — see [how core embeds Neovim](../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim).
 
 ### 4. Neovim owns the document model
 
@@ -85,7 +85,7 @@ A front-end says why it refused a user action, or why one failed, through core's
 
 ### 8. The captive Neovim is hermetic, pinned, and Markdown-only
 
-Wolf ships its own Neovim, tuned for Markdown. It must not read the user's `~/.config/nvim`, plugins, or shada, and core locates the binary only through `WOLF_NVIM_BIN`, never through `PATH`. The isolation flags and the private state directories that enforce this belong to core — see [`wolf-core-decisions.md`](../notes/wolf-core-decisions.md).
+Wolf ships its own Neovim, tuned for Markdown. It must not read the user's `~/.config/nvim`, plugins, or shada, and core locates the binary only through `WOLF_NVIM_BIN`, never through `PATH`. The isolation flags and the private state directories that enforce this belong to core — see [the decisions of wolf-core's `src/`](../notes/crates-wolf-core-src-decisions.md).
 
 The captive `init.lua` lives in this repo at `runtime/nvim/init.lua` and is referenced by the build, so editor behavior is version-controlled alongside the code that depends on it. Swap files are deliberately left enabled, because they are what recovers unsaved edits after a crash restart. The one exception is a file whose path is too long for Neovim to name its swap uniquely, which gets none ([`runtime/nvim/README.md`](../runtime/nvim/README.md#decisions)).
 
@@ -123,7 +123,7 @@ The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, 
 - **A drainable queue.** Core enqueues discrete requests — layout intents, commands — in arrival order, and the front-end drains them on each wake.
 - **A blocking query.** A few calls need an answer from Neovim before the front-end can act. Each returns a neutral fallback (`""`, `0`, `None`, an empty `Vec`) on any error or timeout, so no error channel crosses the boundary and a wedged nvim is indistinguishable from an empty answer.
 
-One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`. A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/README.md#redrawrs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
+One rule governs every wake: every change to the snapshot advances `Snapshot.generation`, and only a redraw `flush` advances `Snapshot.seq`. A snapshot-facing out-of-band [`wolf_*` notification](init-lua-contract.md#setup-helpers) that changes its facet advances `generation` and fires the same wake but leaves `seq` alone, so a front-end that gates its repaint on `seq` alone still misses every buffer, theme and preview update ([`redraw.rs`](../crates/wolf-core/src/redraw.rs)). A wake that leaves `generation` where a front-end last read it, such as a terminal session's publish, changed nothing the snapshot holds.
 
 A `wolf_*` notification wakes the front-end when it changes something a front-end reads: the snapshot, a drainable queue, or the state behind a `WolfCore` accessor such as `live_cwd`, `live_terminals` or `terminal_frame`. A new notification is checked against this condition rather than against a list. Its handler fires the wake once the change is in place, unless the change brings a later wake of its own, and fires none when it changes nothing a front-end reads. The notifications whose handler fires no wake are examples:
 
@@ -166,7 +166,7 @@ The second is that tabpage scope varies from map to map, and assuming it uniform
 
 The consequence is worth stating outright: `pane_status` joins a grid to `windows`, so asking it about a background tabpage's grid answers `[No Name]` with an empty `abs_path` rather than failing. The working directory of a tabpage that is not current comes from `tab_cwds` through `cwd_for_tabpage`.
 
-Field-level detail — why `Grid::resize` preserves rather than clears, why `WinInfo.hidden` is inert, why a toast keeps its colors while the command line does not — is in [`render.rs`](../crates/wolf-core/src/README.md#renderrs).
+Field-level detail — why `Grid::resize` preserves rather than clears, why `WinInfo.hidden` is inert, why a toast keeps its colors while the command line does not — is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
 ### Output: file-search session (core → front-end)
 
@@ -174,9 +174,9 @@ Field-level detail — why `Grid::resize` preserves rather than clears, why `Win
 
 A live session also tracks the filesystem: a change performed through the captive Neovim re-walks the session and swaps its entry list, bumping `version` and firing the same wake, so a long-lived session — the tree sidebar — follows the project. Changes made outside nvim surface at the next trigger edge, such as the app regaining focus, rather than immediately ([`wolf-core/search.md`](../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 
-Ranking belongs to core, not the front-end: `rank_matches` decides which entries match a query and in what order ([`rank.rs`](../crates/wolf-core/src/README.md#rankrs)), so both front-ends and the tests agree on the result. Selection feeds back as an `Open` input event, which core also records in the per-project recent-files cache.
+Ranking belongs to core, not the front-end: `rank_matches` decides which entries match a query and in what order ([`rank.rs`](../crates/wolf-core/src/rank.rs)), so both front-ends and the tests agree on the result. Selection feeds back as an `Open` input event, which core also records in the per-project recent-files cache.
 
-Content search and the sidebar's file tree use this same session shape over their own wake channels, and a new streaming capability should adopt it rather than inventing another — see [the snapshot-and-wake session pattern](../notes/wolf-core-decisions.md#the-snapshot-and-wake-session-pattern). Both traversals root at Neovim's live working directory read from a tracked cell rather than an RPC, so opening a picker never blocks on a wedged nvim.
+Content search and the sidebar's file tree use this same session shape over their own wake channels, and a new streaming capability should adopt it rather than inventing another — see [the snapshot-and-wake session pattern](../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern). Both traversals root at Neovim's live working directory read from a tracked cell rather than an RPC, so opening a picker never blocks on a wedged nvim.
 
 A content-search session also hands the front-ends the rows they draw. `SearchSession::projection(budget)` returns its current version capped and windowed: the matched files in display order, at most `SEARCH_MAX_ROWS` line rows across them, each line cut to `budget` characters, beside the counts, `complete`, `truncated` and the notice a panel shows when it does not show every match. Core builds it once per version and budget and every read shares it, so a front-end draws from it and never projects the matches itself, which on the UI thread costs work that grows with every batch.
 
@@ -184,7 +184,7 @@ A content-search session also hands the front-ends the rows they draw. `SearchSe
 
 An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's [`wolf_layout`](init-lua-contract.md#wolf_setup_layoutchan) notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. The shell owns the resulting pane geometry and binds each pane to a Neovim window and its grid.
 
-The asymmetry between the three is the load-bearing part. A split and a drawer-open are performed by nvim and also reported, so the window and its grid genuinely exist by the time the shell reacts; a focus move is a pure intent that nvim does not act on, leaving the shell to resolve the neighbour in its own layout; a close has no intent in either direction and is observed through the `win_close` redraw event. Reversing any of the three breaks the side that depends on the other behaviour ([`layout.rs`](../crates/wolf-core/src/README.md#layoutrs)).
+The asymmetry between the three is the load-bearing part. A split and a drawer-open are performed by nvim and also reported, so the window and its grid genuinely exist by the time the shell reacts; a focus move is a pure intent that nvim does not act on, leaving the shell to resolve the neighbour in its own layout; a close has no intent in either direction and is observed through the `win_close` redraw event. Reversing any of the three breaks the side that depends on the other behaviour ([`layout.rs`](../crates/wolf-core/src/layout.rs)).
 
 Zoom Pane is front-end geometry: nothing of it crosses the boundary as an intent, an input event or a Neovim command, and only the saved application state records it. The `zoom_pane` command toggles a view's active pane, the drawer included, between zoomed and not. A zoomed pane fills the whole pane area, and every other pane is hidden while its Neovim window, buffer and terminal session live on at their last grid and session size. With nothing to hide, one pane and no drawer, it does nothing.
 
@@ -255,7 +255,7 @@ Key translation happens in core, not the front-end: `key_to_notation` is the sin
 
 A `Key`, `Mouse` or `Scroll` also dismisses a showing message toast unless that toast is a `confirm` prompt, and so does the same deliberate action aimed at a terminal pane: a key, text, paste, mouse press or scroll sent to its session, a `ToggleTerminal` in either direction, or a `FocusWin` into a terminal pane. A `confirm` prompt is never dismissed this way. A dismissal by a terminal pane's action fires the wake without bumping `seq`, since no redraw flush need follow it. The exemption for a scroll gesture landing over the toast lives in the front-end, which never forwards that gesture.
 
-Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/README.md#inputrs)).
+Several variants delegate to [helpers](init-lua-contract.md#on-demand-helpers) in `runtime/nvim/init.lua`, so their behaviour is defined there rather than in core ([`input.rs`](../crates/wolf-core/src/input.rs)).
 
 ## Threading and event-loop model
 

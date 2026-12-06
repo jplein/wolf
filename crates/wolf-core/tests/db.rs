@@ -20,7 +20,8 @@
 //! - A store whose connection is left on a `wolf.sqlite` that another connection's heal deleted
 //!   writes to the file the path names, which keeps the other store's rows.
 //! - A state dir a store creates is `0700`, and a `wolf.sqlite` it creates is `0600`, as are the
-//!   `-wal` and `-shm` SQLite then makes beside it (`notes/wolf-core-decisions.md`).
+//!   `-wal` and `-shm` SQLite then makes beside it
+//!   (`notes/crates-wolf-core-src-decisions.md#private-state`).
 //! - An existing `wolf.sqlite`, `-wal` or `-shm` that grants its group or others anything is
 //!   tightened to `0600` when a store opens it.
 //!

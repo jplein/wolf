@@ -15,7 +15,7 @@ The `Command` enum's variant order is that discriminant contract, and it is appe
 
 ## 2. The registry — `crates/wolf-core/src/command.rs`
 
-Everything starts here. The module is pure data and enums (no GUI toolkit, honoring wolf-core's one hard rule): `Command`, `CommandSpec`, the `COMMAND_SPECS` slice, `MenuGroup`, and the `Command::from_id` / `Command::spec` lookups. Their contracts are in the [`command.rs` entry](../crates/wolf-core/src/README.md#commandrs).
+Everything starts here. The module is pure data and enums (no GUI toolkit, honoring wolf-core's one hard rule): `Command`, `CommandSpec`, the `COMMAND_SPECS` slice, `MenuGroup`, and the `Command::from_id` / `Command::spec` lookups. Their contracts are in [`command.rs`](../crates/wolf-core/src/command.rs).
 
 Two properties matter to the rest of this trace. `COMMAND_SPECS` holds one row per command in variant order, so **the slice index equals the FFI discriminant**. And the id → `ex_command` mapping is stored as data rather than computed by a snake-to-Pascal transform, so a command's Ex-command name is chosen in exactly one place. One row:
 
@@ -89,7 +89,7 @@ WolfCoreHandle::<method>            (crates/wolf-ffi/src/lib.rs)
         → nvim_command / nvim_exec_lua
 ```
 
-The input channel is ordered, so an editor-affecting command never races pending keystrokes. A blocking query that reads or changes editor state takes its place in the same channel: `WolfCore` queues a turn and sends the query only once the pump reaches it, so Copy yanks the selection the last key made and Preview acts on the window the last focus move chose. `render_preview`, `rebuild_layout`, `open_terminal` and `bind_terminal` are the exceptions, and reach Neovim ahead of queued input ([`api.rs`](../crates/wolf-core/src/README.md#apirs)).
+The input channel is ordered, so an editor-affecting command never races pending keystrokes. A blocking query that reads or changes editor state takes its place in the same channel: `WolfCore` queues a turn and sends the query only once the pump reaches it, so Copy yanks the selection the last key made and Preview acts on the window the last focus move chose. `render_preview`, `rebuild_layout`, `open_terminal` and `bind_terminal` are the exceptions, and reach Neovim ahead of queued input ([`api.rs`](../crates/wolf-core/src/api.rs)).
 
 `NewBuffer`'s and `ClosePane`'s handle methods call `WolfCore::send_input` themselves, with no wrapper of their own.
 
@@ -97,7 +97,7 @@ An `apply` arm's RPC can wait on the user. Neovim answers a request only when it
 
 So the input pump never lets an unanswered call hold back the keystroke that would release it. Typing that arrives meanwhile waits while the pump asks Neovim for its mode. An answer that reports Neovim blocked on a key, or in a prompt mode, means it waits for input, and the pump sends it the oldest waiting key, mouse or scroll event; any other answer, as from a call that runs `:sleep` or `vim.wait`, releases nothing, and the pump asks again ([why](../notes/wolf-core/threading.md#threading-and-locking)).
 
-Only those pass the call, one per answer and in their order. State events keep their place behind it, and so does a paste, since `nvim_paste` is not a fast call: a key sent past the call lands ahead of any paste sent before it, whether the paste is held or is the waiting call itself. In one narrow race a key also lands ahead of a call that is not waiting, when another writer holds the pipe as the call is sent ([`pump.rs`](../crates/wolf-core/src/README.md#pumprs)).
+Only those pass the call, one per answer and in their order. State events keep their place behind it, and so does a paste, since `nvim_paste` is not a fast call: a key sent past the call lands ahead of any paste sent before it, whether the paste is held or is the waiting call itself. In one narrow race a key also lands ahead of a call that is not waiting, when another writer holds the pipe as the call is sent ([`pump.rs`](../crates/wolf-core/src/pump.rs)).
 
 A blocking query queued behind a call that waits on the user answers at once as waiting and is never sent, as when Neovim already waits on the user as it is asked.
 
