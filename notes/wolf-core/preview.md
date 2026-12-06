@@ -33,6 +33,10 @@ Injection is suppressed inside four regions: code blocks, HTML blocks, tables an
 
 A raw span between `<tbody>` and `<tr>` is foster-parented out of the table by the HTML parser. An `alt` attribute is built by pulldown-cmark's `raw_text`, which drops an `Event::Html` outright — which is also why a marker is emitted as `Event::Html` and never as `Event::InlineHtml`, so a leak loses one anchor instead of corrupting the attribute.
 
-What the markers cost the stylesheet is in [`src/markdown/README.md`](../../crates/wolf-core/src/markdown/README.md); the granularity that remains out of reach is in [`architecture.md`](../../specs/architecture.md).
+What the markers cost the stylesheet is in [the decisions of `src/markdown/`](../crates-wolf-core-src-markdown-decisions.md); the granularity that remains out of reach is in [`architecture.md`](../../specs/architecture.md).
 
 ## Notices in the head
+
+The font licence notices go in the document head, as an HTML comment before `<style>`, never in the body. An element child of `body.wolf-markdown` would take `:last-child` and satisfy `:not(.wolf-src)`, so the real last block would start matching `:has(~ *:not(.wolf-src))` and lose its bottom-margin reset; prepending one breaks the first-block rule the same way ([the edge rules](../../specs/markdown-stylesheet.md#edge-rules)).
+
+It is measured, not reasoned: moving the comment into the body reddens `first_child_margin_reset_reaches_the_opening_heading`, `first_child_margin_reset_survives_a_multi_anchor_leading_run` and `last_child_margin_reset_reaches_the_closing_block` in [`markdown_render.rs`](../../crates/wolf-core/tests/markdown_render.rs).

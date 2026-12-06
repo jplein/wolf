@@ -20,7 +20,7 @@ Every dependency here was chosen partly because it is GUI-free:
 
 | Need | Dependency | Note |
 | --- | --- | --- |
-| State database | `rusqlite` (`bundled`) | Vendors SQLite via `cc`, so no system SQLite to provision. Probe SQLite's behaviour through this vendored build, never the host's `sqlite3` or Python's: those are other builds, and macOS's own keeps a failed connection's `-wal` and `-shm` where the vendored one deletes them ([`tests/db.rs`](../crates/wolf-core/tests/README.md#dbrs)) |
+| State database | `rusqlite` (`bundled`) | Vendors SQLite via `cc`, so no system SQLite to provision. Probe SQLite's behaviour through this vendored build, never the host's `sqlite3` or Python's: those are other builds, and macOS's own keeps a failed connection's `-wal` and `-shm` where the vendored one deletes them ([`tests/db.rs`](../crates/wolf-core/tests/db.rs)) |
 | File traversal | `ignore` | ripgrep's pure-Rust walker |
 | File watching | `notify` (`=8.2.0`) | FSEvents through `fsevent-sys` on macOS, inotify on Linux. Pinned exactly because 8.2.1 swaps in `objc2-core-*` bindings, which the `wolf-core-deps` gate rejects. |
 | Config | `serde` (`derive`), `serde_yaml`, `dirs` |  |

@@ -96,8 +96,8 @@ The close answers a Neovim waiting after `<C-w>` sends across the bridge: `reque
 
 **Gotchas**
 
-- No case here tells `kill` from `shutdown`: what `kill` does to Neovim, leaving its swap files, is wolf-core's [`swap_recovery.rs`](../../wolf-core/tests/README.md#swap_recoveryrs)'s question.
-- The tab is unmodified, so `show_unsaved()`'s `false` holds whether or not the echo was sent; wolf-core's [`close_waiting.rs`](../../wolf-core/tests/README.md#close_waitingrs) times that call.
+- No case here tells `kill` from `shutdown`: what `kill` does to Neovim, leaving its swap files, is wolf-core's [`swap_recovery.rs`](../../wolf-core/tests/swap_recovery.rs)'s question.
+- The tab is unmodified, so `show_unsaved()`'s `false` holds whether or not the echo was sent; wolf-core's [`close_waiting.rs`](../../wolf-core/tests/close_waiting.rs) times that call.
 
 #### `close_pane.rs`
 

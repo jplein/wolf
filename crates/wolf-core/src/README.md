@@ -7,8 +7,8 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 ## Layout
 
 - [`markdown/`](markdown/README.md) holds the preview's stylesheets and fonts, which `markdown.rs` compiles in.
-- [`licenses/`](licenses/README.md) holds the licence texts `licenses.rs` compiles in.
-- [`terminal/`](terminal/README.md) holds the submodules of `terminal.rs`.
+- `licenses/` holds the licence texts `licenses.rs` compiles in, but the preview fonts', which are beside them in `markdown/assets/`. Each is committed as `.txt`, never `.md` ([why](../../../notes/crates-wolf-core-src-decisions.md#licence-texts-are-plain-text)).
+- `terminal/` holds the submodules of `terminal.rs`.
 - `bin/wolf.rs` is the `wolf` command ([below](#opening-files-from-outside-wolf)).
 
 ## The front-end surface
@@ -70,6 +70,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 - The first walk and the rescan run `walk_files`, and `WatchFilter` replays its rules, so a change to the walk's options needs the same change to the filter ([the gitignore chain](../../../notes/crates/wolf-core/src/files.rs.md#the-gitignore-chain), [the rescan](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 - `rg` runs with `--no-config`, the query after `-e` and the root after `--` ([why](../../../notes/crates-wolf-core-src-decisions.md#ripgrep-arguments)), and core bounds what it holds by [the content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling). A front-end draws `SearchSession::projection`, never projecting `matches` itself.
 - [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract, and [the terminal-sessions part](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions) the decisions behind core's half. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
+- Both ends of a session's pty are close-on-exec. Every pty write, the emulator's replies included, goes through the session's writer thread, and its reader thread does the rest: another thread changes state under the lock and pokes the reader, which builds every frame but the first at spawn ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 - `open_terminal` and `bind_terminal` return once the binding is in `win_buffers`; the other session methods never wait on Neovim, and `terminal_cwd` checks no path on the calling thread.
 
 ## Pure modules
@@ -80,9 +81,9 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 
 ## Preview
 
-- `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and carries the licence notices as a constant comment, never in the body ([`markdown/`](markdown/README.md)).
+- `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
 - The browser preview's loopback bind, `Host` check, random prefix and path guards are security requirements ([why](../../../notes/wolf-core/preview.md#browser-preview-security), [Preview trust](../../../specs/preview-trust.md#6-the-browser-preview-server)).
-- The browser preview's reload script is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s hash admits, so no byte of it changes without re-hashing ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)); [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
+- The browser preview's reload script is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s hash admits, so no byte of it changes without re-hashing ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)); [`tests/browser_preview.rs`](../tests/browser_preview.rs) compares the hash.
 - A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.
 
 ## Opening files from outside Wolf

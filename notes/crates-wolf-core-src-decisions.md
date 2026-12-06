@@ -9,7 +9,7 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Threading](wolf-core/threading.md): liveness and restart, and threading and locking.
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
 - [Search](wolf-core/search.md): the content-search ceiling and the file-search rescan.
-- [Preview](wolf-core/preview.md): browser preview security and the preview position-marker contract.
+- [Preview](wolf-core/preview.md): browser preview security, the preview position-marker contract and the licence notices in the document head.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind core's half of the `wolf` command and opening files.
 
@@ -45,7 +45,7 @@ A failed narrowing is logged and never fatal, except at `bind`, because a direct
 
 A project's swap directory is `state_dir()/swap/<swap_dir_name(cwd)>`: `FNV-1a` 64 over the canonical cwd's bytes, as 16 hex digits. `DefaultHasher`'s algorithm is unspecified, so a toolchain change could rename every directory and orphan the swap files that recover a crash. `FNV-1a` is fixed by its published definition, needs no dependency, and its published vectors check the code independently of it. A collision is harmless: `'directory'` ends in `//`, so Neovim names each swap file by its file's full path, and two projects sharing a directory never share a swap name.
 
-Existing installs carry the legacy name, what `DefaultHasher::new()` fed by `Path::hash` gives on rustc 1.85.0 and 1.99.1. `WolfCore::start` calls `migrate_legacy_swap_dir`, which renames the `legacy_swap_dir_name` directory to the new name, before spawn creates the new one. `legacy_swap_dir_name` reimplements SipHash-1-3 with zero keys rather than calling `DefaultHasher`, so it outlives the toolchain, and [`tests/state_unit.rs`](../crates/wolf-core/tests/README.md#state_unitrs) pins vectors measured on both rustcs: never regenerate them from a later one.
+Existing installs carry the legacy name, what `DefaultHasher::new()` fed by `Path::hash` gives on rustc 1.85.0 and 1.99.1. `WolfCore::start` calls `migrate_legacy_swap_dir`, which renames the `legacy_swap_dir_name` directory to the new name, before spawn creates the new one. `legacy_swap_dir_name` reimplements SipHash-1-3 with zero keys rather than calling `DefaultHasher`, so it outlives the toolchain, and [`tests/state_unit.rs`](../crates/wolf-core/tests/state_unit.rs) pins vectors measured on both rustcs: never regenerate them from a later one.
 
 The stream `Path::hash` feeds the hasher is not the path's bytes and their count. It is each component's bytes, `RootDir` skipped, then the 8 little-endian bytes of a `chunk_bits` word that mixes the component lengths.
 
@@ -55,7 +55,7 @@ The migration deletes nothing. A target that exists, or a rename that fails, lea
 
 `WolfCore::start` raises the soft `RLIMIT_NOFILE` once per process, to `DESCRIPTOR_SOFT_LIMIT` or the hard limit when that is lower, and never lowers it. Core raises it rather than each front-end for the reason it ignores `SIGPIPE` ([Liveness and restart](wolf-core/threading.md#liveness-and-restart)), so the apps and the test hosts all get it.
 
-An app launchd starts on macOS gets a soft limit of 256, and each tab holds descriptors of its own: a core with one terminal session and a live file search holds 14, as [`many_cores.rs`](../crates/wolf-core/tests/README.md#many_coresrs) measures, so a process holding 5 of its own, as that test's does, passes 256 at the 18th such tab. Past the limit, store opens fail silently and terminals fail to open.
+An app launchd starts on macOS gets a soft limit of 256, and each tab holds descriptors of its own: a core with one terminal session and a live file search holds 14, as [`many_cores.rs`](../crates/wolf-core/tests/many_cores.rs) measures, so a process holding 5 of its own, as that test's does, passes 256 at the 18th such tab. Past the limit, store opens fail silently and terminals fail to open.
 
 `DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be hundreds of thousands, because Neovim, `rg` and the terminals' shells inherit the raised limit, and a program that loops over every descriptor number up to its limit, as some do to close them before an `exec`, slows in proportion. The cap is what many tabs need, and no more.
 
@@ -78,6 +78,10 @@ Both search sessions resolve their root from the tracked live working directory 
 ## The session registry follows the current handle
 
 The terminal session registry calls Neovim through the pump's handle cell, never a handle captured when a session started, because a restart replaces the handle while the sessions live on. A captured handle would send a restarted tab's terminal calls to the dead Neovim.
+
+## Licence texts are plain text
+
+The licence texts are committed as `.txt`, not `.md`, so prettier's Markdown gate cannot reformat a third party's licence.
 
 ## Present limitations
 

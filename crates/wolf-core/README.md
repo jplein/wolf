@@ -20,8 +20,8 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 | ----------------------------------------------------------- | -------------------------------------------------------------------------- |
 | [`src/`](src/README.md)                                     | The crate's modules and their decisions.                                   |
 | [`src/markdown/`](src/markdown/README.md)                   | Preview themes and assets.                                                 |
-| [`src/licenses/`](src/licenses/README.md)                   | Verbatim third-party licence texts.                                        |
-| [`src/terminal/`](src/terminal/README.md)                   | The submodules of `terminal.rs`.                                           |
+| [`src/licenses/`](src/README.md#layout)                     | Verbatim third-party licence texts.                                        |
+| [`src/terminal/`](src/README.md#sessions)                   | The submodules of `terminal.rs`.                                           |
 | [`src/bin/`](src/README.md#opening-files-from-outside-wolf) | The `wolf` command.                                                        |
 | [`tests/`](tests/README.md)                                 | Integration tests, most against a real Neovim process, and how to add one. |
 | `examples/`                                                 | `grid_dump`, a headless smoke dump of a core against the pinned nvim.      |

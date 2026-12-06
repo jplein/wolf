@@ -1,9 +1,45 @@
 # wolf-core/src/markdown decisions
 
-Last verified at commit `ad3a5343784124e90622c2d485e8b987af3bdbe9`.
+Last verified at commit `81292dd42c91866f7616e4e19cdab1ed7a8456a9`.
+
+The rationale behind the decisions of [`crates/wolf-core/src/markdown/README.md`](../crates/wolf-core/src/markdown/README.md). The [stylesheet spec](../specs/markdown-stylesheet.md) owns the vertical arithmetic, and the module's own decisions are in [wolf-core's `src/` decisions](crates-wolf-core-src-decisions.md).
 
 ## The marker rule
 
+The zero leading of `.wolf-src` is needed twice over. The body sets `line-height` as a length, so a marker that inherited it would get a hard 24px line box. A marker also sits between two characters of a paragraph, heading, list item or link, where an inherited strut would grow that line.
+
+The rule is `visibility: hidden` because a hidden element still generates a box and reports a real `getBoundingClientRect()`, which is what the macOS cursor-follow resolver measures. A `display: none` marker reports zeros and silently collapses every anchor to the top of the document.
+
+## The math stylesheet
+
+`math.css` departs from upstream's `styles.css` in three ways, and a re-sync that drops one breaks the math:
+
+- Upstream's `@font-face` rules go, because their relative `url('font/…')` paths cannot resolve inside an inlined document. `markdown.rs` supplies the face as a data URI instead.
+- Every `m|…` selector is plain element form, without the `@namespace m` prefix, because the math DOM pulldown-latex emits is un-namespaced as WebKit sees it.
+- A `math, math *` family pin comes last, so math resolves to the bundled face rather than a host-installed one.
+
+## The font sidecars
+
+Both faces are embedded as base64 `data:` URIs rather than linked, so the document depends on no host-installed font and no external request, and looks the same in the app's web view and in the browser preview. The base64 is a committed sidecar folded in at compile time, so there is no runtime encoding and no base64 crate in the dependency tree.
+
+A sidecar is one line with no trailing newline because `include_str!` copies it verbatim into a CSS `url('…')` string, where a newline breaks the data URI. The committed raw woff2 is what makes the sidecar reproducible, and what lets its bytes be checked against upstream.
+
+Inter is rsms/inter v4.1's `web/InterVariable.woff2`, and Latin Modern Math is pulldown-latex's `font/latinmodern-math.woff2`.
+
+## Literal px values
+
+`line-height` is a length because a unitless 1.5 re-multiplies against each descendant's own font size, so inline `code`, `small` and superscripts would each declare a different line box; a length inherits as the computed 24px. The cost is that an element wanting other leading must declare it, as `h1`, `h2` and inline `code` do. A length equalizes only the declared value: inline `code` still needs its zero leading, for the reason [Inline code leading](../specs/markdown-stylesheet.md#inline-code-leading) gives.
+
+Values are literal px, not `calc()` over `--wolf-baseline`, because the grid sweep can check that `48px` is a multiple of 24 but could only string-match a `calc()` expression. The compensated 23, 12 and 11 values are not clean multiples anyway, so wrapping them would hide the compensation. They are not `rem`, because `rem` resolves against a root font size this document never sets, so a minimum-font-size preference or OS text scaling could silently detune the grid.
+
 ## The edge selectors
 
+The [edge rules](../specs/markdown-stylesheet.md#edge-rules) look simplifiable and are not. Each lives in its own rule, so an engine lacking the Selectors 4 forms it uses drops that rule alone rather than the whole selector list. Each is unbounded in the length of the anchor run it skips.
+
+Each is a `body.wolf-markdown > *` child selector, so an anchor placed inside a block is a descendant and can never match one. Leading and trailing anchor runs come only from column-zero markers and from markers flushed at a block boundary.
+
+No fix comes from the `.wolf-src` side: `:first-child` is structural, so nothing done to the anchor helps. The licence notices stay out of the body for the same reason ([Notices in the head](wolf-core/preview.md#notices-in-the-head)).
+
 ## Accepted residuals
+
+A table followed by a block whose `margin-top` exceeds 23px collapses against it and re-exposes that 1px, a constant error that does not accumulate. Images and display MathML have intrinsic heights that no CSS-only rule can snap to the grid, and no JavaScript re-snapping runs in the document.
