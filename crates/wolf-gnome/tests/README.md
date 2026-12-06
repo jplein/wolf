@@ -141,7 +141,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- `open_folder::step`, `plan` and `fill_size` against [§6](../../../specs/application-state.md#6-opening-a-folder), in the cases [`OpenFolderSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#openfolderseamtestsswift) runs: a background tab of a back window focused; the frontmost of two windows whose selected tab is on the directory; the more recent of two background tabs; an empty current tab filled; a current tab with a directory opening a window.
+- `open_folder::step`, `plan` and `fill_size` against [§6](../../../specs/application-state.md#6-opening-a-folder), in the cases [`OpenFolderSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/OpenFolderSeamTests.swift) runs: a background tab of a back window focused; the frontmost of two windows whose selected tab is on the directory; the more recent of two background tabs; an empty current tab filled; a current tab with a directory opening a window.
 - A project state planned as one folder tab with its saved tab, sidebar, fields, drawer share and size; none planned as a fresh folder tab with no size; a fill's size applied to a lone tab only.
 - `plan`'s `new_tab_sidebar`: with no project state, a captured hidden sidebar planned hidden and nothing captured planned shown; a project state's stored setting winning over a captured one.
 
@@ -154,7 +154,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- `open_request::route` and `current_tab` against [§3 to §5.1](../../../specs/cli-and-file-open.md#3-tab-ids), in the cases of [`FileOpenSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#fileopenseamtestsswift) a pure seam can hold: the frontmost window's selected tab, else its most recent; a live `WOLF_TAB_ID` naming a background tab as a directory's current tab, and a file's tab whatever its project; an unmapped ID, and one mapped to a tab no window holds, handled as unset; a file without one going to the deepest open project.
+- `open_request::route` and `current_tab` against [§3 to §5.1](../../../specs/cli-and-file-open.md#3-tab-ids), in the cases of [`FileOpenSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift) a pure seam can hold: the frontmost window's selected tab, else its most recent; a live `WOLF_TAB_ID` naming a background tab as a directory's current tab, and a file's tab whatever its project; an unmapped ID, and one mapped to a tab no window holds, handled as unset; a file without one going to the deepest open project.
 - `placement` resolving each index to its leaf, and `None` past the last; `may_place` admitting `Alive` alone; `PaneTree::split_root_left` over a leaf, a `Vertical` and a `Horizontal` root.
 
 **Gotchas**
@@ -165,7 +165,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- `other_pane_seam::target`'s rules over hand-built `PaneTree`s, in a table that mirrors [`OtherPaneSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#otherpaneseamtestsswift) case for case, with the same trees, ids and bounds.
+- `other_pane_seam::target`'s rules over hand-built `PaneTree`s, in a table that mirrors [`OtherPaneSeamTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/OtherPaneSeamTests.swift) case for case, with the same trees, ids and bounds.
 
 **Gotchas**
 
@@ -225,7 +225,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 
 **Covers**
 
-- `pane_zoom`'s rules, K1 to K5 and K7 to K14, with the ids of [`PaneZoomTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#panezoomtestsswift). K6 is absent, since it tests the frozen dividers and no divider exists while a view here is zoomed, and K10 tests `shown_alone` over bound ids where the Swift tests `visibleRects`. K11 to K13 compose `focus_origin`, `drawer::focus_target` and `zoomed_after` as `apply_focus` does, over a plus-shaped tree above the drawer.
+- `pane_zoom`'s rules, K1 to K5 and K7 to K14, with the ids of [`PaneZoomTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/PaneZoomTests.swift). K6 is absent, since it tests the frozen dividers and no divider exists while a view here is zoomed, and K10 tests `shown_alone` over bound ids where the Swift tests `visibleRects`. K11 to K13 compose `focus_origin`, `drawer::focus_target` and `zoomed_after` as `apply_focus` does, over a plus-shaped tree above the drawer.
 - The saved zoom through `pane_layout`: G6a pins `leaf_index`, the depth-first index a saved tab's `zoomed` names, and the drawer's `None`. P3 is this file's own, the `leaf_index`, `encode` and `decode` round trip a relaunch makes, since this front-end has no FFI push-builder for the Swift P3 to cover.
 - `restore_targets` (E10): a saved zoom and focus mapped onto the rebuilt leaves, the drawer only while it restores open, and a zoom winning the focus.
 - `ZoomEvent::OpenFile` (Z1) unzooming whichever pane is zoomed, the drawer included.
@@ -524,7 +524,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Covers**
 
-- [`wake_pass.rs`](../src/README.md#wake_passrs): each way to each pass, and the sessions a background tab or a zoom hides. Its `wake_pass` cases are those of [`WakePassTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/README.md#wakepasstestsswift).
+- [`wake_pass.rs`](../src/README.md#wake_passrs): each way to each pass, and the sessions a background tab or a zoom hides. Its `wake_pass` cases are those of [`WakePassTests.swift`](../../wolf-macos/Tests/WolfKeyMapTests/WakePassTests.swift).
 
 **Gotchas**
 

@@ -15,7 +15,7 @@ A test of a `WolfKeyMap` seam goes in `WolfKeyMapTests/`, and one of a `WolfMacO
 
 ## Unproven on screen
 
-Close Window's and Quit's checks are tested through their [seams](WolfKeyMapTests/README.md#windowcloseseamtestsswift) alone. The [app-launch smoke](../../../build.md#the-app-launch-smoke) quits clean tabs only, and no test clicks a window's buttons or sees a refusal on screen, so these are a person's checks ([why](../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)):
+Close Window's and Quit's checks are tested through their [seams](WolfKeyMapTests/WindowCloseSeamTests.swift) alone. The [app-launch smoke](../../../build.md#the-app-launch-smoke) quits clean tabs only, and no test clicks a window's buttons or sees a refusal on screen, so these are a person's checks ([why](../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)):
 
 - **Shift-Cmd-W on a two-tab window.** With the background tab modified, it selects that tab, shows E37 and closes nothing. With both tabs clean it closes both, and as the last window a relaunch restores both tabs.
 - **The red close button on a two-tab window**, which checks that AppKit asks every window of the group. It behaves as Shift-Cmd-W does. A tab's own close button closes that tab alone, after the settle, and refuses when it is modified.
