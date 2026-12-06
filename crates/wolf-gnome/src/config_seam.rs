@@ -28,7 +28,7 @@ pub const FALLBACK_FONT_PT: f64 = 14.0;
 ///
 /// **The override wins on purpose.** `crates/wolf-gnome/README.md` documents the
 /// override, the compositor smokes drive it, and
-/// `notes/wolf-gnome-decisions.md#typography` fixes the precedence.
+/// `notes/crates-wolf-gnome-src-decisions.md#typography` fixes the precedence.
 #[must_use]
 pub fn resolve_font_pt(env_override: Option<f64>, config_font_size: f64) -> f64 {
     if let Some(pt) = env_override {

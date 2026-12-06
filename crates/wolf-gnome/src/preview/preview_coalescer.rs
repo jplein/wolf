@@ -49,11 +49,11 @@
 //! Every `Arm` answer carries a NEW generation, so the sources armed by a burst's
 //! earlier keystrokes still run their closures and perform nothing. Two shapes were
 //! rejected. A `glib::timeout_add_local` returning `ControlFlow::Continue` is a
-//! genuinely repeating source — exactly the periodic timer `notes/wolf-gnome-decisions.md#threading-and-the-wake` forbids.
+//! genuinely repeating source — exactly the periodic timer `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` forbids.
 //! One live source that re-arms itself for the remaining time makes `fire`
 //! three-way and moves arming into the fire closure, to save a `GSource` attach
 //! that costs microseconds against a multi-millisecond RPC. What the chosen shape
-//! buys is the property `notes/wolf-gnome-decisions.md#threading-and-the-wake` states: live sources are bounded by
+//! buys is the property `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` states: live sources are bounded by
 //! `ceil(PREVIEW_TRAILING_DELAY / inter-key interval)` during a fast burst — a
 //! reader who finds five queued at once has found the design, not a leak — and
 //! there are ZERO of them while the user is idle.

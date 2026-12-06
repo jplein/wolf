@@ -43,7 +43,7 @@
 //!
 //! NO BAZEL WIRING, and none is missing. `crates/wolf-gnome` has no `BUILD.bazel` at
 //! all — that absence is deliberate and load-bearing, see
-//! [`notes/wolf-gnome-decisions.md`](../../../notes/wolf-gnome-decisions.md) — so there is no `rust_test`
+//! [`notes/crates-wolf-gnome-decisions.md`](../../../notes/crates-wolf-gnome-decisions.md#platform-and-build) — so there is no `rust_test`
 //! target for this file to be added to. Do not "fix" the missing target.
 
 use std::path::{Path, PathBuf};

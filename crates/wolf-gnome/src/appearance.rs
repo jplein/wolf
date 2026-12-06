@@ -70,7 +70,7 @@
 //!
 //! ## A notify is neither a timer nor a poll
 //!
-//! `notes/wolf-gnome-decisions.md#threading-and-the-wake` records that
+//! `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` records that
 //! nothing in this crate polls and that no timer re-arms while the application is
 //! idle. A `StyleManager` `dark` notification is a GObject property notification:
 //! armed once per tab as its core starts, in `auto` mode only, and fired only when
@@ -136,7 +136,7 @@ pub fn appearance_decision(configured: Appearance, os_dark: bool) -> ResolvedApp
 ///
 /// A function rather than an inline `if let` so the borrow's lifetime is the
 /// statement's, per the borrow discipline of
-/// `notes/wolf-gnome-decisions.md#threading-and-the-wake`: the notify handler shares
+/// `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake`: the notify handler shares
 /// it, and neither caller may hold the `RefCell` across the call it makes next.
 fn push_background(core: &Rc<RefCell<Option<WolfCore>>>, dark: bool) {
     let core_ref = core.borrow();

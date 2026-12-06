@@ -149,7 +149,7 @@ impl CellMetrics {
     /// fontconfig substitutes per lookup, always yielding usable metrics, so an
     /// unresolvable family measures fine and stays first in the list. A substitute
     /// of this crate's own could only override fontconfig's better answer. See
-    /// `notes/wolf-gnome-decisions.md#typography`.
+    /// `notes/crates-wolf-gnome-src-decisions.md#typography`.
     ///
     /// **The cell is measured from `family` alone**, from a description without
     /// the symbols face. Pango measures from the first font of the fontset, which

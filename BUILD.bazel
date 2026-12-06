@@ -38,7 +38,7 @@ filegroup(
 )
 
 # The wording check's input; a filegroup, not a Rust target, so wolf-gnome stays out of the
-# Bazel Rust graph. See notes/wolf-gnome-decisions.md#platform-and-build
+# Bazel Rust graph. See notes/crates-wolf-gnome-decisions.md#platform-and-build
 filegroup(
     name = "wolf_gnome_srcs",
     srcs = glob(["crates/wolf-gnome/src/**/*.rs"]),

@@ -134,7 +134,7 @@ pub type FileOpener = Rc<dyn Fn(&Path, Option<(u64, u64)>) -> bool>;
 /// Runs `f` on the core `source` resolves, or answers `None` when there is none.
 ///
 /// The cell's borrow lives for this call alone, so a caller never holds it across
-/// another core call — the borrow discipline `notes/wolf-gnome-decisions.md#threading-and-the-wake`
+/// another core call — the borrow discipline `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake`
 /// records.
 pub fn with_core<R>(source: &CoreSource, f: impl FnOnce(&WolfCore) -> R) -> Option<R> {
     let cell = source()?;
@@ -781,7 +781,7 @@ impl TabsInner {
         }
 
         // Created before the core, so the startup flush's wake is queued rather than lost.
-        // See notes/wolf-gnome-decisions.md#threading-and-the-wake
+        // See notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake
         let (wake_tx, wake_rx) = async_channel::bounded::<()>(WAKE_CHANNEL_CAP);
         let wake: WakeFn = {
             let wake_tx = wake_tx.clone();

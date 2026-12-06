@@ -16,7 +16,7 @@
 //!   [`crate::shell::AppShell::on_tab_wake`] on the GTK main thread with that tab.
 //!   A wake carries no token: the channel it arrives on names the tab. The order
 //!   inside the drain, and why liveness comes first, are in
-//!   `notes/wolf-gnome-decisions.md#threading-and-the-wake`.
+//!   `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake`.
 //! - **Window-level widgets:** the header bar, the sidebar, the three transient
 //!   overlays and the crash overlay are per window. Each acts on the SELECTED
 //!   tab's core, resolved at call time through
@@ -1141,7 +1141,7 @@ fn wire_keys(
                         return;
                     }
                     // A commit with no core performs nothing: the window is tearing down. The borrow lives in this
-                    // one statement, per notes/wolf-gnome-decisions.md#threading-and-the-wake
+                    // one statement, per notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake
                     let core_ref = core.borrow();
                     if let Some(core) = core_ref.as_ref() {
                         for event in events {

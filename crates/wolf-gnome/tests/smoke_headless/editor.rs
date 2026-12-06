@@ -1211,9 +1211,10 @@ fn window_renders_typed_text_under_cage() {
          rendering failure and NOT the swap modal: the scenario typed only after `wait_ready` saw \
          the app's readiness file, so the app declared itself ready while the compositor was \
          still dropping keys, and the readiness predicate is missing a conjunct. Read the app's \
-         `wolf-ready:` stderr lines and `notes/wolf-gnome-decisions.md`, \"The readiness \
-         file\", and find the condition that held too early. A sleep after `wait_ready` is NOT \
-         the fix; it would hide which conjunct is missing.\n\
+         `wolf-ready:` stderr lines and \
+         `notes/crates-wolf-gnome-src-decisions.md#the-readiness-file`, and find the condition \
+         that held too early. A sleep after `wait_ready` is NOT the fix; it would hide which \
+         conjunct is missing.\n\
          \n\
          (b) if nothing drew at all (no window, no tildes, no cursor), it is a rendering/launch \
          failure.\n\
@@ -1957,7 +1958,7 @@ fn buffer_picker_chord_switches_to_the_queried_buffer_under_cage() {
 /// (`initial_selection_table`), but the branch that APPLIES it — `refresh`'s
 /// `initial_open` arm selecting that row in the real `ListBox` — is a rule living
 /// inside a widget closure the fast suite cannot execute at all. That is exactly the
-/// class `notes/wolf-gnome-decisions.md#the-pure-seams` records as having
+/// class `notes/crates-wolf-gnome-decisions.md#the-pure-seams` records as having
 /// "repeatedly meant a rule nothing verified" on this platform.
 ///
 /// [`buffer_picker_chord_switches_to_the_queried_buffer_under_cage`] does not reach

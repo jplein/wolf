@@ -200,7 +200,7 @@ pub struct Coordinator {
 /// then [`Coordinator::restore_session`].
 #[must_use]
 pub fn build() -> Coordinator {
-    // The config is read once per process; see notes/wolf-gnome-decisions.md#typography.
+    // The config is read once per process; see notes/crates-wolf-gnome-src-decisions.md#typography.
     let config = app::load_config();
     // Measured once and shared by `Rc`, so a resize that fires before the first draw still has it.
     let metrics = Rc::new(app::measure_metrics(&config));

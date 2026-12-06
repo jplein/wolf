@@ -35,7 +35,7 @@
 //! omission.** The three overlays already share every rule that is genuinely shared —
 //! this file's three seams, which is where the duplication actually was. What
 //! remains is ~40 lines of widget construction each, which a shared widget would
-//! trade for configuration hooks. The decisive argument is risk: `notes/wolf-gnome-decisions.md#the-pure-seams` records
+//! trade for configuration hooks. The decisive argument is risk: `notes/crates-wolf-gnome-decisions.md#the-pure-seams` records
 //! that the widget layer of these modules is covered only by the cage smokes, so
 //! refactoring three working overlays behind a common type would put their five
 //! smokes at risk (two for the file picker, one for the palette, two for the buffer

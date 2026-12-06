@@ -42,7 +42,7 @@
 //!
 //! Unlike the macOS bar
 //! (`crates/wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift`), this
-//! one never fades: `notes/wolf-gnome-decisions.md#threading-and-the-wake` states
+//! one never fades: `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` states
 //! that nothing polls and no timer is periodic, so the bar is always visible. A
 //! permanently visible full-height trough is a GNOME-unidiomatic ornament, and it is
 //! a tall thin high-contrast mark on every OCR page whose buffer overflows — an

@@ -8,7 +8,7 @@
 //! no library licence at all.
 //!
 //! Cargo only, and nothing is missing: `crates/wolf-gnome` has no Bazel target by
-//! design (`notes/wolf-gnome-decisions.md`). No display, no Neovim and no compositor.
+//! design (`notes/crates-wolf-gnome-decisions.md#platform-and-build`). No display, no Neovim and no compositor.
 
 use wolf_gnome::about::about_text;
 

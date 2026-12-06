@@ -1,6 +1,6 @@
 //! Pure, GTK-free pane-layout tree for the `wolf-gnome` split-panes UI.
 //!
-//! The crate's pure-seam rule (`notes/wolf-gnome-decisions.md#the-pure-seams`)
+//! The crate's pure-seam rule (`notes/crates-wolf-gnome-decisions.md#the-pure-seams`)
 //! splits the panes feature into a PURE layout core (this module) and a GTK glue
 //! layer (`pane_view.rs` and its `pane_view/*.rs` child modules). This module owns the
 //! pane-layout TREE and every geometry
@@ -8,7 +8,7 @@
 //! live Neovim. The weight and divider decisions it carries — the suffix
 //! convention, why a zero weight is dangerous, and why a non-finite fraction is
 //! refused rather than clamped — are stated in
-//! `notes/wolf-gnome-decisions.md#pane-weights-and-dividers`.
+//! `notes/crates-wolf-gnome-src-decisions.md#pane-weights-and-dividers`.
 //!
 //! ## N-ary frame model (matches Neovim's window layout)
 //!

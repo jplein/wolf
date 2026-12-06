@@ -1551,7 +1551,7 @@ impl AppShell {
     /// The order is fixed: liveness first, gating the tab's paint and the tree; the pass
     /// [`TabHandle::wake_pass`] chooses, which also gates the tree; the UI-focus sync; then
     /// [`AppShell::on_render_wake`], last and ungated. See
-    /// notes/wolf-gnome-decisions.md#threading-and-the-wake for why each step sits
+    /// notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake for why each step sits
     /// where it does.
     pub fn on_tab_wake(&self, tab: &TabHandle) {
         // `count(wake) == wakes` by construction: this counter and the region below share one pass.
