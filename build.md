@@ -255,7 +255,7 @@ The Swift and C bindings under `crates/wolf-ffi/generated/` are committed. After
 bazel run //crates/wolf-ffi:gen_bindings
 ```
 
-`gen_bindings` writes in-tree because it reads `BUILD_WORKSPACE_DIRECTORY`, which only `bazel run` provides — a genrule cannot write into the source tree. Until they are regenerated, [`//crates/wolf-ffi:generated_bindings`](crates/wolf-ffi/tests/README.md#generated_bindingsrs) fails, under `bazel test //...` and `cargo test` alike.
+`gen_bindings` writes in-tree because it reads `BUILD_WORKSPACE_DIRECTORY`, which only `bazel run` provides — a genrule cannot write into the source tree. Until they are regenerated, [`//crates/wolf-ffi:generated_bindings`](crates/wolf-ffi/tests/generated_bindings.rs) fails, under `bazel test //...` and `cargo test` alike.
 
 ### Generating the Xcode project
 

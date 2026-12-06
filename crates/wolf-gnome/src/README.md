@@ -236,7 +236,7 @@ Purpose: the GDK pointer rulebook, [`input.rs`](#inputrs)'s analogue: `mouse_inp
 **Decisions**
 
 - A rejected `consume` leaves the carry untouched, as if never called, since a poisoned remainder would kill scrolling for the session. `PaneScroll` drops the carry when the target grid changes.
-- **A positive step count is `Down`, deliberately.** A GDK `dy > 0` is `GDK_SCROLL_DOWN`, toward the buffer's end, and [`mouse_scroll.rs`](../../wolf-ffi/tests/README.md#mouse_scrollrs) pins `Down` as raising `topline`, so nobody "corrects" it.
+- **A positive step count is `Down`, deliberately.** A GDK `dy > 0` is `GDK_SCROLL_DOWN`, toward the buffer's end, and [`mouse_scroll.rs`](../../wolf-ffi/tests/mouse_scroll.rs) pins `Down` as raising `topline`, so nobody "corrects" it.
 
 #### `nav_ui.rs`
 

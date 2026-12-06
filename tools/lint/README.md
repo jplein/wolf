@@ -150,7 +150,7 @@ Each runs under macOS `/bin/bash` 3.2 and BSD awk.
 
 ### `nvim_test_macro`
 
-A `.rs` file directly under `crates/wolf-core/tests/` or `crates/wolf-ffi/tests/` with a `mod common;` line fails unless its crate's `BUILD.bazel` has a column-0 `wolf_nvim_test(` call whose first `name = "…"` is the file's stem, and such a call fails without that file. The macro is what stages Neovim and drops the sandbox, so a wolf-ffi real-nvim test declared as a plain `rust_test` [fails for want of a Neovim](../../notes/wolf-ffi-decisions.md#testing-posture).
+A `.rs` file directly under `crates/wolf-core/tests/` or `crates/wolf-ffi/tests/` with a `mod common;` line fails unless its crate's `BUILD.bazel` has a column-0 `wolf_nvim_test(` call whose first `name = "…"` is the file's stem, and such a call fails without that file. The macro is what stages Neovim and drops the sandbox, so a wolf-ffi real-nvim test declared as a plain `rust_test` [fails for want of a Neovim](../../notes/crates-wolf-ffi-tests-decisions.md#testing-posture).
 
 - Only top-level files: one in a subdirectory is a module of a test, with no target of its own.
 - `mod common;` must open its line, so a doc comment quoting it does not count.

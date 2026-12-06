@@ -380,7 +380,7 @@ The `smoke_headless` test binary: the smokes that launch the built app under `ca
 
 **Decisions**
 
-- A Linux-only port of wolf-ffi's guard, whose [entry](../../wolf-ffi/tests/README.md#state_isolationrs) gives the reason for the control payload. Both guards share the scratch home and re-exec helpers of [`wolf-test-support`](../../wolf-test-support/src/README.md#reexecrs).
+- A Linux-only port of wolf-ffi's guard, whose [module doc](../../wolf-ffi/tests/state_isolation.rs) gives the reason for the control payload. Both guards share the scratch home and re-exec helpers of [`wolf-test-support`](../../wolf-test-support/src/README.md#reexecrs).
 
 **Gotchas**
 

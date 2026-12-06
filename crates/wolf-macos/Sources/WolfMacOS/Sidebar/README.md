@@ -25,7 +25,7 @@ Purpose: The file-tree sidebar: an `NSOutlineView` driven by a long-lived `FfiFi
 
 #### `SearchRows.swift`
 
-Purpose: Decodes one version of core's search projection, the columns of [`FfiSearchProjection`](../../../../wolf-ffi/src/README.md#content-search), into `SearchView`'s rows and its notice.
+Purpose: Decodes one version of core's search projection, the columns of [`FfiSearchProjection`](../../../../wolf-ffi/src/lib.rs), into `SearchView`'s rows and its notice.
 
 **Public API**
 
@@ -89,7 +89,7 @@ Purpose: The sidebar body — `FileTreeView` or `SearchView`, one shown at a tim
 
 Purpose: Registers the file-tree traversal wake with the Rust core at launch and routes each wake to the sidebar of the tab whose core fired it.
 
-Shared `*WakeBridge` shape: core fires the registered `extern "C"` callback carrying its core's token on whichever thread made the change, the main thread included ([why](../../../../../notes/wolf-ffi-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)); the thunk always hops to the main thread asynchronously, resolves the token through `WindowRegistry`, and calls one method on the resulting `TabCore`.
+Shared `*WakeBridge` shape: core fires the registered `extern "C"` callback carrying its core's token on whichever thread made the change, the main thread included ([why](../../../../../notes/crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift)); the thunk always hops to the main thread asynchronously, resolves the token through `WindowRegistry`, and calls one method on the resulting `TabCore`.
 
 **Public API**
 

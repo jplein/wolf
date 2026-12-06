@@ -8,7 +8,7 @@ The views that act on these decisions are in [`WolfMacOS/Terminal/`](../../WolfM
 
 #### `TerminalCellStyle.swift`
 
-Purpose: Resolves one terminal cell's packed style, from [`FfiTerminalCell`](../../../../wolf-ffi/src/README.md#terminal-sessions), into the colours, opacity and `GlyphStyle` a terminal pane paints.
+Purpose: Resolves one terminal cell's packed style, from [`FfiTerminalCell`](../../../../wolf-ffi/src/lib.rs), into the colours, opacity and `GlyphStyle` a terminal pane paints.
 
 **Public API**
 

@@ -1,7 +1,59 @@
 # wolf-ffi/src decisions
 
-Last verified at commit `fadc8624a3bab51001fbbaa2d0f667659dfeb922`.
+Last verified at commit `4fb7537e754f6c190e146c5db7a0fd34f19fffd5`.
+
+The rationale behind the conventions of [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md). Most of the bridge is an ABI contract, so a change that compiles can still break a consumer silently.
+
+## Opaque types and transparent structs
+
+swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. So anything returned inside a `Vec`, or carrying an owned `String`, crosses as an opaque type read through accessors.
 
 ## The wake is a registered C function pointer, not `extern "Swift"`
 
+```c
+void wolf_ffi_set_wake(void (*wake)(uint64_t token));   // generated/wolf_ffi_wake.h
+```
+
+The obvious design is an `extern "Swift"` symbol, and it is wrong here: a Rust-only integration test could never resolve one at link time. Registration keeps `wolf_ffi_start` linkable and runnable with no Swift runtime present, which is what lets the real-nvim tests drive the bridge at all. An unregistered wake is a harmless no-op.
+
+Each per-core callback carries the firing core's wake token, a `u64` minted in `wolf_ffi_start`, so one process-global callback routes each wake to the right core without clobbering. The token identifies one core, which on macOS is one tab's captive Neovim, and the front-end hands the wake to that tab.
+
+The wake fires on whichever thread made the change: a tokio worker for a redraw, the caller's thread for a liveness change inside `block_on_rpc` or `restart_nvim` and for a content search started with no `WOLF_RG_BIN`, which on macOS is the main thread, and a terminal session's `wolf-term-<id>` reader thread for its frames. So the registered thunk always defers to the main queue and never runs the pass inline: off the main thread the pass would touch AppKit, and on it the pass would run in the middle of the core call that fired the wake.
+
+The wake must not touch the `!Send` handle, which is precisely why identity crosses the boundary as a plain `Send` scalar rather than a pointer. The registered thunk must stay `@convention(c)`, so it can capture nothing but globals.
+
+## Wake channels
+
+Each is registered independently:
+
+| Registration                   | Fires for                                             |
+| ------------------------------ | ----------------------------------------------------- |
+| `wolf_ffi_set_wake`            | The editor render stream and terminal frame publishes |
+| `wolf_ffi_set_filesearch_wake` | File-picker traversal                                 |
+| `wolf_ffi_set_tree_wake`       | File-tree traversal                                   |
+| `wolf_ffi_set_search_wake`     | Content-search results                                |
+| `wolf_ffi_set_open_wake`       | An open request the listener took, with token `0`     |
+
+The open wake is process-wide, because one listener serves the app rather than one core, so its token is always `0`, and it fires on the listener's connection threads rather than on tokio's.
+
+This distinction governs regeneration. An additive `WolfCoreHandle` method rides an existing wake and its regen touches only `wolf-ffi.swift` and `wolf-ffi.h`, leaving `wolf_ffi_wake.h` byte-identical. Only a genuinely new streaming channel adds a registration, and that is the change worth scrutiny — it means a new callback the front-end must register and a new thread-safety question to answer.
+
 ## Discriminant tables are append-only
+
+The `u8` discriminant modules in [`src/lib.rs`](../crates/wolf-ffi/src/lib.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
+
+Append at the end, never renumber or reuse. `command_kind` is contiguous from `0` and is the Rust side's record of each `wolf_core::Command` discriminant. The `//crates/wolf-ffi:commands` test requires every `COMMAND_SPECS` row to drain as its index, which turns a renumbering or a reorder into a test failure, and `CommandSeamTests` checks Swift's decode against it over the bridge.
+
+## Editor frames cross shared, a row at a time
+
+`grid_frame` shares core's published `Arc<GridFrame>` and a clone of the same snapshot's `HighlightTable`, whose entries core keeps behind an `Arc` (`HighlightTable::attrs` in `crates/wolf-core/src/render.rs`). So taking a frame copies no cell or entry and holds no lock afterwards, and a held frame keeps resolving as it did when taken.
+
+A row crosses as one `FfiGridRow` of flat arrays, each cell resolved once, because an opaque object per cell costs an allocation and a bridge call per accessor. Its text is one string with byte ends. `FfiSearchProjection` crosses as flat columns for the same reason, so a version crosses in a fixed number of calls whatever its row count.
+
+The cursor crosses on the frame as `FfiGridFrame::cursor`, read from the same snapshot, so the painter's cursor and rows describe one flush.
+
+A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads that accessor, because `read_frame_for_grid` resolves and copies every cell.
+
+## The application-state builder
+
+A recursive tree cannot cross a scalar bridge as one value, so the front-end replays each tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side.

@@ -91,7 +91,7 @@ Partly done: the `Done` column gives each row, and the paragraph below the table
 
 The decisions note also says the wake fires on a tokio worker. It can fire synchronously on the main thread inside a bridged call, which is safe only because the Swift thunk always defers. That invariant should be written down.
 
-Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](../wolf-ffi-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift).
+Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](../crates-wolf-ffi-src-decisions.md#the-wake-is-a-registered-c-function-pointer-not-extern-swift).
 
 ### A7. One contract in two languages, checked by neither
 
@@ -200,7 +200,7 @@ The repository's rule is that such a disagreement is a defect in one of the two.
 | [`application-state.md`](../../specs/application-state.md) §5 | Launch recreates every window | GNOME caps it (C3) | Fixed in review-2 task 16; C3 stays open |
 | [`wolf-core-decisions.md`](../crates-wolf-core-src-decisions.md) | The browser preview is blank after a restart until the command is run again | Re-running reuses the server and its stale handle, so it never recovers. The code is wrong; give the server the shared handle | No longer holds: review-1 task 6 records the spawn-time handle as a present limitation. The server is not given the shared handle |
 | [`wolf-core-decisions.md`](../crates-wolf-core-src-decisions.md) | Cancelling a search kills ripgrep | Not before the child is published (R4) | Fixed in review-2 task 16; R4's cancelled search stays open |
-| [`wolf-ffi-decisions.md`](../wolf-ffi-decisions.md) | The wake fires on a tokio worker | Also on the main thread inside a bridged call | Fixed in review-2 task 16 |
+| [`wolf-ffi-decisions.md`](../crates-wolf-ffi-src-decisions.md) | The wake fires on a tokio worker | Also on the main thread inside a bridged call | Fixed in review-2 task 16 |
 | [`wolf-gnome-decisions.md`](../wolf-gnome-decisions.md) | Three one-shot timers exist | Four | Fixed in review-2 task 16: the crash banner's auto-dismiss is the fifth |
 | `crates/wolf-gnome/src/README.md` | Tabs never move to another window | Comments in `tab_bar_slot.rs` describe a tab dragged in | No longer holds: `af25493` removed "never move", and `995959d` added the move between windows |
 | `crates/wolf-macos/Sources/WolfKeyMap/README.md` | The scrollbar thumb follows the same rules as GNOME's | Different insets | Fixed in review-2 task 16 |
