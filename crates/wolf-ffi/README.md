@@ -7,7 +7,7 @@ The rationale for this directory's decisions is in [wolf-ffi's decisions](../../
 ## Decisions
 
 - swift-bridge stays in this crate's dependency graph and never enters `wolf-core`'s ([why](../../notes/crates-wolf-ffi-decisions.md#containment)).
-- `generated/` is committed: swift-bridge's output, beside the hand-written `module.modulemap` and `wolf_ffi_wake.h`, which `gen_bindings` does not write. A change to `mod ffi` regenerates them in the same change, and `//crates/wolf-ffi:generated_bindings` fails until it does. `:gen_bindings` is a `bazel run` binary, never a genrule ([why](../../notes/crates-wolf-ffi-decisions.md#generated-bindings-are-committed)).
+- `generated/` is committed: swift-bridge's output, beside the hand-written `module.modulemap` and `wolf_ffi_wake.h`, which `gen_bindings` does not write. A change to `mod ffi` commits the regenerated output in the same change, and `//crates/wolf-ffi:generated_bindings` fails until it does. `:gen_bindings` is a `bazel run` binary, never a genrule ([why](../../notes/crates-wolf-ffi-decisions.md#generated-bindings-are-committed)).
 
 ## Layout
 

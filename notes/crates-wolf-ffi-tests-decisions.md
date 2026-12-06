@@ -1,6 +1,6 @@
 # wolf-ffi/tests decisions
 
-Last verified at commit `4fb7537e754f6c190e146c5db7a0fd34f19fffd5`.
+Last verified at commit `32f66c49e9edf4680013bb42a967fc97bcf92dac`.
 
 The rationale behind the conventions of [`crates/wolf-ffi/tests/README.md`](../crates/wolf-ffi/tests/README.md).
 
@@ -15,6 +15,8 @@ The harness keeps tests off the user's Wolf state dir by publishing a throwaway 
 ## Discriminants as literals
 
 Swift mirrors each discriminant table by value, so the values are what is under test. A test that read the bridge's own constant would move with a renumbering instead of failing, so a test writes the value as a literal or a local constant.
+
+A `command_kind` is pinned once, in `commands.rs`, which checks each drained kind and each `wolf_ffi_command_kind` lookup against the row's index in `COMMAND_SPECS`, so a renumbered or reordered kind fails there. The other tests read the kind through the bridge's lookup, so an appended command needs no edit to them.
 
 ## The bundle layout
 

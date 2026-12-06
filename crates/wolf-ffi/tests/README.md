@@ -45,7 +45,7 @@ The helper publishes `WOLF_NVIM_BIN`, so a test body sets none. A `set_var` of i
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
 - `FfiFrame` carries no `seq`, so a case polls `read_frame()` to a timeout rather than reading once.
 - Temp paths are canonicalized before comparison ([why](../../../notes/crates-wolf-core-tests-decisions.md#canonical-temp-paths)).
-- A discriminant a test checks is a literal or a local constant, kept in sync by hand ([why](../../../notes/crates-wolf-ffi-tests-decisions.md#discriminants-as-literals)).
+- A discriminant a test checks is a literal or a local constant, kept in sync by hand. A `command_kind` is the exception: a test reads it by registry id through `wolf_ffi_command_kind`, and `commands.rs` pins each one to its `COMMAND_SPECS` row ([why](../../../notes/crates-wolf-ffi-tests-decisions.md#discriminants-as-literals)).
 - A test of a vendored tree copies `init.lua` and the tree into one temp dir with `copy_dir_recursive`, rather than pointing Neovim at the staged tree ([why](../../../notes/crates-wolf-ffi-tests-decisions.md#the-bundle-layout)).
 - The bridge has no Lua-eval accessor, so a case reads Neovim's state from a sentinel file that a typed `:lua vim.fn.writefile(…)` writes.
 - A missing vendored tree, or `rg` for `search.rs`, is a loud skip through its resolver. A missing Neovim fails, and so does `terminal_terminfo.rs` without `WOLF_TEST_TERMINFO_DIR`.
