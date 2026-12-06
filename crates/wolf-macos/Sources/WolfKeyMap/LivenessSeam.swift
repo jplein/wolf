@@ -41,7 +41,7 @@ public enum LivenessSeam {
     /// a frozen frame, so repainting it is waste.
     public let render: Bool
     /// Whether to drain the core's queued user commands: true in every state.
-    /// See `crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift`.
+    /// See `notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#commands-drain-in-every-liveness-state`.
     public let drain: Bool
     /// Whether the wake schedules a state commit. Only an alive core's maps are
     /// current; a stalled or dead core's would write stale or empty tabs.

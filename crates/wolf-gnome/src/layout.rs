@@ -336,7 +336,7 @@ impl PaneTree {
     ///
     /// This is what a `gtk::Paned` drag writes into the tree, and its SUFFIX shape
     /// deliberately differs from the macOS pane tree's adjacent-PAIR reweighting
-    /// (`crates/wolf-macos/Sources/WolfKeyMap/README.md#panetreeswift`):
+    /// (`crates/wolf-macos/Sources/WolfKeyMap/PaneTree.swift`):
     /// `pane_view::divider::build_chain` renders an n-ary split as a right-leaning chain of
     /// binary paneds, so the divider after child `b` governs child `b` against every
     /// later child TOGETHER, and GTK keeps that remainder's internal proportions.

@@ -1,5 +1,5 @@
 // Pure window-title computation from a working directory, with `~` for home.
-// The exact contract: crates/wolf-macos/Sources/WolfKeyMap/README.md#cwdtitleseamswift
+// The exact contract is the comments in displayTitle(cwd:home:).
 
 import Foundation
 

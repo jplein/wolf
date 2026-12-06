@@ -136,7 +136,7 @@ pub fn column_cap(full_width: bool, cell_w: f64) -> ColumnCap {
 /// window and reflows the buffer.
 ///
 /// **The `.floor()` on the centring offset is deliberate, unlike the macOS offset
-/// (`crates/wolf-macos/Sources/WolfKeyMap/README.md#panegeometryswift`).** Cairo
+/// (`crates/wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift`).** Cairo
 /// rasterizes glyphs at the translated origin, so a half-pixel `cr.translate`
 /// resamples every glyph in the pane, and this crate has neither HiDPI nor
 /// subpixel-positioning handling. The cost is

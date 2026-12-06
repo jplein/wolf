@@ -485,7 +485,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// uses. An unknown command kind is skipped.
   ///
   /// Separate from `onRenderWake()` so `TabCore.onWake` drains in every liveness state;
-  /// see `crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift`.
+  /// see `notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#commands-drain-in-every-liveness-state`.
   func drainAndDispatchCommands() {
     guard let handle else { return }
     for cmd in handle.drain_commands() {

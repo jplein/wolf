@@ -85,7 +85,7 @@ final class LivenessSeamTests: XCTestCase {
         + " dead frame")
   }
 
-  /// `drain` is always true; see crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift
+  /// `drain` is always true; see notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#commands-drain-in-every-liveness-state
   func testDrainRunsInEveryLivenessState() {
     for liveness in allLiveness {
       for mayAutoRestart in answers {

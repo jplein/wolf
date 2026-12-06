@@ -2,7 +2,7 @@
 //!
 //! The sidebar's file tree and search panel adopt it, unlike the macOS coalescer the
 //! picker shares
-//! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift`):
+//! (`crates/wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift`):
 //! widening the rule would put the two picker smokes at risk for nothing this crate
 //! needs.
 //!

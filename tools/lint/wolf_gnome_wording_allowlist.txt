@@ -7,11 +7,11 @@ crates/wolf-gnome/src/drawer.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/Drawe
 
 # A2: editor_inset.rs grid_rect, the floored centring offset.
 crates/wolf-gnome/src/editor_inset.rs:/// **The `.floor()` on the centring offset is deliberate, unlike the macOS offset
-crates/wolf-gnome/src/editor_inset.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/README.md#panegeometryswift`).** Cairo
+crates/wolf-gnome/src/editor_inset.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift`).** Cairo
 
 # A3: layout.rs set_divider_fraction, the divider reweighting.
 crates/wolf-gnome/src/layout.rs:/// deliberately differs from the macOS pane tree's adjacent-PAIR reweighting
-crates/wolf-gnome/src/layout.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/README.md#panetreeswift`):
+crates/wolf-gnome/src/layout.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/PaneTree.swift`):
 
 # The scroll-direction test's name and the doc that cites it.
 crates/wolf-gnome/src/mouse.rs:/// `scroll_direction_is_inverted_from_macos`, which exists solely to stop this
@@ -19,11 +19,11 @@ crates/wolf-gnome/src/mouse.rs:fn scroll_direction_is_inverted_from_macos() {
 
 # A7: refresh_coalescer.rs, adopted by the sidebar's file tree and search panel only.
 crates/wolf-gnome/src/refresh_coalescer.rs://! The sidebar's file tree and search panel adopt it, unlike the macOS coalescer the
-crates/wolf-gnome/src/refresh_coalescer.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift`):
+crates/wolf-gnome/src/refresh_coalescer.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift`):
 
 # A4: scrollbar.rs, the bar that never fades.
 crates/wolf-gnome/src/scrollbar.rs://! Unlike the macOS bar
-crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/README.md#scrollbargeometryswift`), this
+crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/ScrollbarGeometry.swift`), this
 
 # A8: search_panel.rs, the sidebar search panel's divergences.
 crates/wolf-gnome/src/sidebar/search_panel.rs://! It follows the macOS sidebar's search panel

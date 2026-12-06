@@ -1,5 +1,5 @@
 // Pure, AppKit-free key translation from `NSEvent` fields to `FfiKeyEvent`.
-// The Shift contract: crates/wolf-macos/Sources/WolfKeyMap/README.md#keymapswift
+// The Shift contract: specs/architecture.md#input-events-front-end--core
 
 import Foundation
 
