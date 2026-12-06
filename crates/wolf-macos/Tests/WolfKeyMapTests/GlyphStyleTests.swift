@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#glyphstyletestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 
 import XCTest
 

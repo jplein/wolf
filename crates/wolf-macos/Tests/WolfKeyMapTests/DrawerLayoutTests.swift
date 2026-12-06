@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#drawerlayouttestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 
 import XCTest
 

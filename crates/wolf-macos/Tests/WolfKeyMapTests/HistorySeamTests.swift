@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#historyseamtestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 
 import Foundation
 import XCTest

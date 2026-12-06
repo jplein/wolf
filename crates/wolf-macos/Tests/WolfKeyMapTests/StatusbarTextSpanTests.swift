@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#statusbartextspantestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 // See notes/crates/wolf-macos/Tests/WolfKeyMapTests/StatusbarTextSpanTests.swift.md#manual-check
 
 import XCTest

@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#stateseamtestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 
 import CoreGraphics
 import XCTest

@@ -1,4 +1,4 @@
-// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md#panelayoutcodectestsswift
+// See crates/wolf-macos/Tests/WolfKeyMapTests/README.md
 
 import Foundation
 import XCTest
