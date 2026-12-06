@@ -82,7 +82,7 @@ When the manager binds at version 2 or newer and exactly one output was bound, t
 
 `wolfPointerInject` in [`flake.nix`](../../flake.nix) builds it: `wayland-scanner` generates the client code of the protocol XML that `wlr-protocols` ships, and `$CC -Wall -Wextra` compiles `main.c` against `wayland-client`. Its comments say why the XML is not vendored, why no other XML is scanned and why there is no `-Werror`. Only `linuxShell.packages` forces the derivation, so do not add a top-level reference to it ([why](../../notes/flake.nix.md#darwin-eval-laziness)).
 
-No gate formats, lints or tests `main.c`: its only automated check is the derivation's `-Wall -Wextra`, which makes `nix develop` its gate.
+No formatter, C linter or unit test reaches `main.c`. doc-lint checks only its comments, and the cage pointer smokes, which the Linux gate runs, drive it end to end. Its only compile-time check is the derivation's `-Wall -Wextra`, which makes `nix develop` its gate.
 
 ## Who uses it
 
