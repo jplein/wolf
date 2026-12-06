@@ -6,7 +6,7 @@ The rationale for the decisions in [`bazel/treesitter-parsers/README.md`](../baz
 
 ## Host-compiled parsers
 
-The compiled `.so`s are `MH_DYLIB` Mach-O shared libraries with `NOUNDEFS`, self-contained and needing no runtime symbol resolution, which `dlopen` and `vim.treesitter.language.add` accept. At their pinned revisions the grammars carry ABI versions 14 and 15. The toolchain that builds them is the apple_support host-Xcode one that also builds `wolf-core`'s bundled SQLite.
+The compiled `.so`s are `MH_DYLIB` Mach-O shared libraries with `NOUNDEFS`, self-contained and needing no runtime symbol resolution, which `dlopen` and `vim.treesitter.language.add` accept. At their pinned revisions the grammars carry ABI versions 14 and 15.
 
 ## Swift
 
