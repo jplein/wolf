@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails a Markdown file of markdown_all.sh's scope that grew while over markdown_check.sh's size
-# limit in HEAD, or that HEAD lacks and is over it. See tools/lint/README.md#markdown_size_checksh
+# limit in HEAD, or that HEAD lacks and is over it. See tools/lint/README.md#what-markdown-checks
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

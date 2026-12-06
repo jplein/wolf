@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs markdown_check.sh over testdata/markdown (exit status, rule finding counts), then over
-# scratch files of exact sizes (the size warnings). tools/lint/README.md lists the fixtures.
+# scratch files of exact sizes (the size warnings).
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

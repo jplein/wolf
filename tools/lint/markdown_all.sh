@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The Linux scope of markdown_check.sh: every .md git knows of, but CLAUDE.md, fixtures and .claude/
-# outside its gated scope. Needs host git. See tools/lint/README.md#files
+# outside its gated scope. Needs host git. See tools/lint/README.md#what-markdown-checks
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"

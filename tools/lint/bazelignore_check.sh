@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fails when `//...` lists a probe package under .worktrees/, i.e. .bazelignore lost the entry.
-# Writes and removes the probe in the checkout; macOS only. See tools/lint/README.md#files
+# Writes and removes the probe in the checkout; macOS only. See tools/lint/README.md#caveats
 set -uo pipefail
 
 if [[ "$#" -ne 0 ]]; then

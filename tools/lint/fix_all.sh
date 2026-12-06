@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launcher template for the `fix_all` rule: rustfmt, `cargo clippy --fix`, then swift-format,
-# in place. It is not hermetic: see tools/lint/README.md#clippy_fixbzl
+# in place. It is not hermetic: see tools/lint/README.md#how-each-target-works
 set -euo pipefail
 
 # --- Resolve the staged cargo from the runfiles tree -------------------------
