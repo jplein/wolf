@@ -207,7 +207,7 @@ ZIP=$(bazel cquery --output=files //crates/wolf-macos:WolfRelease 2>/dev/null)
 APP="${ZIP%.zip}_archive-root/Wolf.app"
 ```
 
-`:WolfRelease` produces the same bundle as `:Wolf` with the whole graph — Swift, Rust, and the treesitter parsers — built at `-c opt`, without `-c opt` on the command line. Build this for real use, for installing, and for any performance measurement. The rule, and the reason it is a transition rather than an alias, are documented in [`crates/wolf-macos/release.bzl`](crates/wolf-macos/release.bzl) and [`wolf-macos-decisions.md`](notes/wolf-macos-decisions.md).
+`:WolfRelease` produces the same bundle as `:Wolf` with the whole graph — Swift, Rust, and the treesitter parsers — built at `-c opt`, without `-c opt` on the command line. Build this for real use, for installing, and for any performance measurement. The rule, and the reason it is a transition rather than an alias, are documented in [`crates/wolf-macos/release.bzl`](crates/wolf-macos/release.bzl) and [wolf-macos's decisions](notes/crates-wolf-macos-decisions.md#why-wolfrelease-is-a-custom-rule).
 
 **Resolve the path from `cquery` every time; `bazel-bin` holds neither bundle.** `bazel-bin` symlinks the bin directory of the top-level configuration, and `macos_application` builds below a transition of its own, so `:Wolf` resolves under a `-fastbuild-macos-` output directory and `:WolfRelease` under an `-opt-macos-` one. Both names embed a platform hash that is not a stable contract, so use the command rather than a literal path.
 
@@ -230,7 +230,7 @@ The aquery action's input path must contain `-opt-`; a `-fastbuild-` input is th
 bazel run //crates/wolf-macos:InstallWolf
 ```
 
-Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake. How it extracts and registers the bundle is in [`crates/wolf-macos`](crates/wolf-macos/README.md) and [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
+Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake. How it extracts and registers the bundle is in [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
 
 ### The measured penalty
 
@@ -413,7 +413,7 @@ Both front-ends carry an off-by-default measurement of the keystroke-to-pixel pa
 
 ### macOS
 
-The bucket set, the report format and the per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/README.md#framestatsswift)'s doc comments; the caveat that applies to a report as a whole, and the pointer to the rest, are in [`wolf-macos-decisions.md`](notes/wolf-macos-decisions.md).
+The bucket set, the report format and the per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/README.md#framestatsswift)'s doc comments; the caveat that applies to a report as a whole, and the pointer to the rest, are in [WolfKeyMap's decisions](notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#frame-time-instrumentation).
 
 **Double-clicking `Wolf.app` shows nothing.** A bundle launched from the Finder is started by `launchd`, so it inherits `launchd`'s stderr, which reaches no terminal, and it does not inherit the shell environment either — so the flag would not even be set.
 

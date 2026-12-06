@@ -2,7 +2,7 @@
 
 The pure decisions behind an editor pane's repaint: what a render wake runs and invalidates, how a grid row decodes into paint, and how a burst of wakes collapses into one pass. The directory compiles into the [`WolfKeyMap`](../README.md) module, not a module of its own.
 
-The views that act on these decisions are [`PaneContainerView+Damage.swift`](../../WolfMacOS/README.md#panecontainerviewdamageswift), [`PaneContainerView+Painting.swift`](../../WolfMacOS/README.md#panecontainerviewpaintingswift) and [`WakeBridge.swift`](../../WolfMacOS/README.md#wakebridgeswift), and the reasons that span them are [what a render wake repaints](../../../../../notes/wolf-macos-decisions.md#what-a-render-wake-repaints). Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/README.md).
+The views that act on these decisions are [`PaneContainerView+Damage.swift`](../../WolfMacOS/README.md#panecontainerviewdamageswift), [`PaneContainerView+Painting.swift`](../../WolfMacOS/README.md#panecontainerviewpaintingswift) and [`WakeBridge.swift`](../../WolfMacOS/README.md#wakebridgeswift), and the reasons that span them are [what a render wake repaints](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints). Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/README.md).
 
 ## Files
 

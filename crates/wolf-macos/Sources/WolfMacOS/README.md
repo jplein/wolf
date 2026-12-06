@@ -2,7 +2,7 @@
 
 The AppKit application: windows, views, menus, and the coordinator that owns the tabs, each with its own captive Neovim. It holds only what genuinely needs a window; the decisions it acts on live in the pure [`WolfKeyMap/`](../WolfKeyMap/README.md) seam.
 
-What a view here draws is testable offscreen through [`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md); event handling, focus and menus have no automated coverage. See [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md) for that posture and for the per-tab Neovim, threading, and persistence models these files implement.
+What a view here draws is testable offscreen through [`WolfMacOSTests`](../../Tests/WolfMacOSTests/README.md); event handling, focus and menus have no automated coverage. See [the tests' decisions](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture) for that posture and [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md) for the per-tab Neovim, threading, and persistence models these files implement.
 
 ## Subdirectories
 
@@ -21,20 +21,20 @@ Purpose: The application coordinator: launch, the live `WolfWindowController`s a
 
 **Public API**
 
-- `makeNewWindow(originatingCwd:)` — an empty-state tab in a window [sized and cascaded](../../../../notes/wolf-macos-decisions.md#new-windows) from the active one.
-- `makeNewTab(from:)` — New Window's tab in `key`'s group, carrying its sidebar visibility ([why](../../../../notes/wolf-macos-decisions.md#opening-a-folder)).
-- `refreshTabFocus()` — sends each [`TabFocusSeam`](../WolfKeyMap/README.md#tabfocusseamswift) edge to its core and focuses the main window's tab, capturing the one left ([capture](../../../../notes/wolf-macos-decisions.md#the-per-tab-extras)).
-- `scheduleStateSnapshot()` / `snapshotNow()` — throttled and immediate whole-tree commits ([write model](../../../../notes/wolf-macos-decisions.md#state-is-a-tree-and-the-front-end-owns-every-write)).
-- `closeWindow(_:)` and `applicationShouldTerminate(_:)` — Close Window's and Quit's checks of every tab ([how](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `makeNewWindow(originatingCwd:)` — an empty-state tab in a window [sized and cascaded](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows) from the active one.
+- `makeNewTab(from:)` — New Window's tab in `key`'s group, carrying its sidebar visibility ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
+- `refreshTabFocus()` — sends each [`TabFocusSeam`](../WolfKeyMap/README.md#tabfocusseamswift) edge to its core and focuses the main window's tab, capturing the one left ([capture](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
+- `scheduleStateSnapshot()` / `snapshotNow()` — throttled and immediate whole-tree commits ([write model](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write)).
+- `closeWindow(_:)` and `applicationShouldTerminate(_:)` — Close Window's and Quit's checks of every tab ([how](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
 - `closeCommit(for:)` — a closing view's commit through [`SessionSeam.CloseBurst`](../WolfKeyMap/Persistence/README.md#sessionseamswift), after capturing its group.
 - `otherWindows(excluding:)`, `raiseWindow(tabId:)` — Switch to Window.
-- `openFolder(_:from:)` — [Open Folder](../../../../notes/wolf-macos-decisions.md#opening-a-folder), answering the landed view.
-- `handleOpenRequests()` — the queued socket and Finder requests, once launched ([why](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
+- `openFolder(_:from:)` — [Open Folder](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder), answering the landed view.
+- `handleOpenRequests()` — the queued socket and Finder requests, once launched ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
 - `appAppearance(for:)` — `nil` under `auto`.
 
 **Decisions**
 
-- Tab focus and stacking order follow main ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)). Its loss rides `applicationDidResignActive(_:)`, where `NSApp.isActive` reads `false`.
+- Tab focus and stacking order follow main ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)). Its loss rides `applicationDidResignActive(_:)`, where `NSApp.isActive` reads `false`.
 - A directory request raises its landed view: a fill does not activate the app.
 
 #### `AppMenu.swift`
@@ -57,7 +57,7 @@ Purpose: Builds and installs `NSApp.mainMenu`. Each Wolf command item carries th
 
 #### `CellMetrics.swift`
 
-Purpose: The monospace cell geometry (advance width, cell height, baseline) plus the four cached CoreText faces used to paint the grid, measured from the resolved user config. Each face falls back to [`FontRegistration.symbolsFamily`](#fontregistrationswift) for a glyph it lacks ([why](../../../../notes/wolf-macos-decisions.md#nerd-font-icons)).
+Purpose: The monospace cell geometry (advance width, cell height, baseline) plus the four cached CoreText faces used to paint the grid, measured from the resolved user config. Each face falls back to [`FontRegistration.symbolsFamily`](#fontregistrationswift) for a glyph it lacks ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)).
 
 **Public API**
 
@@ -101,8 +101,8 @@ Purpose: Maps a decoded `CommandKind` to its native AppKit action. Both the menu
 **Decisions**
 
 - The switch carries no `default` case, so adding a `CommandKind` variant fails to compile until it is handled here.
-- `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`TabCloseGate`](#tabclosegateswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed, so `windowShouldClose` lets it through unasked ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
-- `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `.closeTab` closes `window`, which is the tab, with `performClose(_:)`, so `WolfWindowController`'s `windowShouldClose` decides, through [`TabCloseGate`](#tabclosegateswift), whether the tab's Neovim is asked. A drained `close_tab` arrives confirmed, so `windowShouldClose` lets it through unasked ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)). Closing a tab group's only window closes the window.
+- `.closeWindow` hands `window` to `AppDelegate.closeWindow(_:)`, which asks every tab of its group and, with none unsaved or waiting on the user, closes the group with `close()`, so no `windowShouldClose` asks again ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
 
 #### `CompletionPopupView.swift`
 
@@ -231,7 +231,7 @@ Purpose: The single editor window: an `EditorSplitViewController` under a transp
 
 **Decisions**
 
-- Item order lives in the pure `HistorySeam.itemIdentifiers` ([why](../../../../notes/wolf-macos-decisions.md#the-toolbar)). The sidebar control's item is navigational, placing it beside Back and Forward, not after the title.
+- Item order lives in the pure `HistorySeam.itemIdentifiers` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)). The sidebar control's item is navigational, placing it beside Back and Forward, not after the title.
 - No caller sets the control's selection: `SidebarToolbarSeam` derives it on the `isCollapsed` KVO and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`, after the mode switch the KVO fires too early to see.
 
 #### `NvimRestartedBannerView.swift`
@@ -285,7 +285,7 @@ Purpose: The editor area: one flipped first-responder `NSView` painting every pa
 - `activeWin` — the active pane's window, `0` before one binds.
 - `otherPaneTarget(prefer:)` — `0` splits, and its callers refuse a `nil`.
 - `refuse(_:)` — says why a user action did not happen: it logs the message through `NSLog` and, while the tab's Neovim is alive (`RefusalSeam.showsInToast`), echoes it into the toast. A site that refuses or fails a user action calls it; a programming error or a developer diagnostic keeps `NSLog` alone.
-- `closeActivePane()`, `splitActivePane(_:)` — Close Pane's action and the splits' ([why](../../../../notes/wolf-macos-decisions.md#terminal-panes)).
+- `closeActivePane()`, `splitActivePane(_:)` — Close Pane's action and the splits' ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 
 **Decisions**
 
@@ -315,11 +315,11 @@ Purpose: The terminal drawer: its split of the pane area, the hit test on its to
 
 **Public API**
 
-- `toggleTerminal()` — Toggle Terminal, unzooming first unless the drawer is the zoomed pane ([why](../../../../notes/wolf-macos-decisions.md#zoom-pane)).
+- `toggleTerminal()` — Toggle Terminal, unzooming first unless the drawer is the zoomed pane ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 
 **Decisions**
 
-- The drawer is a pane outside `tree`, excluded from leaves, neighbours, splits ([why](../../../../notes/wolf-macos-decisions.md#terminal-panes)).
+- The drawer is a pane outside `tree`, excluded from leaves, neighbours, splits ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 
 #### `PaneContainerView+FileOpen.swift`
 
@@ -327,8 +327,8 @@ Purpose: Places a file opened from outside Wolf or picked in the sidebar, the pi
 
 **Public API**
 
-- `openFile(_:wait:at:)` — places a file by [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane), waiting while a restore is pending ([why](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
-- `openPickedFile(_:at:)` — a picked file's route ([why](../../../../notes/wolf-macos-decisions.md#terminal-panes)).
+- `openFile(_:wait:at:)` — places a file by [§5.2](../../../../specs/cli-and-file-open.md#52-choosing-the-pane), waiting while a restore is pending ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
+- `openPickedFile(_:at:)` — a picked file's route ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 
 #### `PaneContainerView+Input.swift`
 
@@ -337,7 +337,7 @@ Purpose: Every `NSResponder` event handler — keys, mouse, scroll — and the t
 **Decisions**
 
 - Scroll follows `scrollingDeltaY`'s natural-scroll-aware sign; `isDirectionInvertedFromDevice` double-corrects.
-- A terminal pane's keys go through the input method, its input going to its session, and an editor pane's do not. Text inserted with no keystroke is typed into Neovim when no terminal is active ([why](../../../../notes/wolf-macos-decisions.md#text-input)). `doCommand(by:)` [passes the rest on](../../../../notes/wolf-macos-decisions.md#key-equivalents-over-a-preview).
+- A terminal pane's keys go through the input method, its input going to its session, and an editor pane's do not. Text inserted with no keystroke is typed into Neovim when no terminal is active ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)). `doCommand(by:)` [passes the rest on](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview).
 
 #### `PaneContainerView+Painting.swift`
 
@@ -355,8 +355,8 @@ Purpose: What the window state saves of the panes, and the launch rebuild of a s
 
 **Public API**
 
-- `paneLayout`, `leafContents()` — with `restoreFailed`, `paneViews`, `activePaneId` and [`+Drawer`](#panecontainerviewdrawerswift)'s `drawerPane` and `drawerShare`, `SessionSeam`'s inputs, terminals included; `captureViewports()` fills `paneViews` ([capture](../../../../notes/wolf-macos-decisions.md#the-per-tab-extras)).
-- `requestLayoutRebuild(_:tab:focused:drawer:)` — the launch restore at the first pane's bind ([order](../../../../notes/wolf-macos-decisions.md#the-per-tab-extras)).
+- `paneLayout`, `leafContents()` — with `restoreFailed`, `paneViews`, `activePaneId` and [`+Drawer`](#panecontainerviewdrawerswift)'s `drawerPane` and `drawerShare`, `SessionSeam`'s inputs, terminals included; `captureViewports()` fills `paneViews` ([capture](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
+- `requestLayoutRebuild(_:tab:focused:drawer:)` — the launch restore at the first pane's bind ([order](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
 
 #### `PaneContainerView+Preview.swift`
 
@@ -368,12 +368,12 @@ Purpose: The Markdown previews: the preview commands, the hosted web views, thei
 
 **Decisions**
 
-- A preview's web view spans its pane below the strip, and its page carries the cap ([why](../../../../notes/wolf-macos-decisions.md#a-previews-content-width)).
+- A preview's web view spans its pane below the strip, and its page carries the cap ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - Grids are skipped only under an opaque, loaded preview web view; the flag survives reloads: WebKit shows the outgoing document.
 - Page script is off (`allowsContentJavaScript = false`), and every app user script, script-message handler and evaluation runs in `previewWorld`, `PreviewSeam.contentWorldName`'s world. A call that names no world runs in the page world, where none of the app's scripts are ([Preview trust](../../../../specs/preview-trust.md#2-page-script-is-off)).
 - Every load goes through `loadPreviewDocument`, which records it for `admitPreviewNavigation`. The navigation delegate cancels a bare `loadHTMLString`, which leaves the pane on its last document.
 - A clicked local file core declines to preview never opens with its default application, since a cloned `.command` file or app bundle would run ([Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link)). `openDeclinedFile(_:inPane:)` calls `focus_win` before `open`, so a text file converts the clicked pane to an editor rather than opening in the active source pane, and it reveals anything else in Finder.
-- Teardown removes the handlers with `removeAllScriptMessageHandlers()`, never per name ([why](../../../../notes/wolf-macos-decisions.md#how-a-preview-reaches-its-web-view)).
+- Teardown removes the handlers with `removeAllScriptMessageHandlers()`, never per name ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view)).
 
 #### `PaneContainerView+Restart.swift`
 
@@ -406,7 +406,7 @@ Purpose: Zoom Pane: one pane shown alone over the whole pane area.
 
 **Public API**
 
-- `toggleZoom()`, `isZoomed`, `zoomedPaneId`, `visiblePaneFrames` — Zoom Pane, the saved zoom, frames by window ([why](../../../../notes/wolf-macos-decisions.md#zoom-pane)).
+- `toggleZoom()`, `isZoomed`, `zoomedPaneId`, `visiblePaneFrames` — Zoom Pane, the saved zoom, frames by window ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 
 **Decisions**
 
@@ -433,13 +433,13 @@ Purpose: One tab's close decisions, which `WolfWindowController`'s `windowShould
 
 **Public API**
 
-- `closeDrained(_:)` — runs a drained `close_tab`'s dispatch confirmed for that one close, whether or not the window closes ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)), and clears `closeUnchecked`.
+- `closeDrained(_:)` — runs a drained `close_tab`'s dispatch confirmed for that one close, whether or not the window closes ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)), and clears `closeUnchecked`.
 - `shouldClose(_:coordinator:liveness:ask:)` — `windowShouldClose(_:)`'s answer. `ask` runs only for an unconfirmed close of a live one-tab window.
 - `closeUnchecked` — set by a close its Neovim did not check, here or by the controller's `unsavedAnswer()`.
 
 **Decisions**
 
-- `shouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- `shouldClose` answers no in a multi-window group, so the coordinator can tell the red button from a tab's close ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
 
 #### `TabCore.swift`
 
@@ -506,7 +506,7 @@ Purpose: Registers the editor render wake with the Rust core at launch, driving 
 
 **Decisions**
 
-- Hands each wake to a [`WakeCoalescer`](../WolfKeyMap/Render/README.md#wakecoalescerswift), so a burst runs one main-queue `TabCore.onWake()` pass per core ([why](../../../../notes/wolf-macos-decisions.md#threading)), with no time-based throttle, since this wake is the frame.
+- Hands each wake to a [`WakeCoalescer`](../WolfKeyMap/Render/README.md#wakecoalescerswift), so a burst runs one main-queue `TabCore.onWake()` pass per core ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)), with no time-based throttle, since this wake is the frame.
 - The closure names `WakeBridge.coalescer` qualified: an unqualified static reference could capture the metatype, which a `@convention(c)` function pointer cannot hold.
 
 #### `WindowRegistry.swift`
@@ -527,7 +527,7 @@ Purpose: The process-global map from a core's wake token to the `TabCore` that o
 
 #### `WolfApplication.swift`
 
-Purpose: The app's entry point, called by [`WolfMain`](../WolfMain/README.md): `WolfApplication.run()` builds the shared `NSApplication`, installs `AppDelegate`, sets the regular activation policy, and runs until the app terminates.
+Purpose: The app's entry point, called by [`WolfMain`](../../README.md#decisions): `WolfApplication.run()` builds the shared `NSApplication`, installs `AppDelegate`, sets the regular activation policy, and runs until the app terminates.
 
 **Decisions**
 
@@ -539,10 +539,10 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 
 **Public API**
 
-- `build()` — shows the stack at its `WindowPlacement` ([`.cascaded`](../../../../notes/wolf-macos-decisions.md#new-windows)) and becomes its core's view.
+- `build()` — shows the stack at its `WindowPlacement` ([`.cascaded`](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#new-windows)) and becomes its core's view.
 - `hasFolder` — false in the empty state, whose sidebar never scans `home`.
-- `persistedCwd` — the live cwd, else the launch directory ([why](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)); `""` in the empty state.
-- `openFile(_:wait:)` — places an outside file and raises the tab ([empty tab](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
+- `persistedCwd` — the live cwd, else the launch directory ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)); `""` in the empty state.
+- `openFile(_:wait:)` — places an outside file and raises the tab ([empty tab](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
 - `persistedTab()` — this view's [`SessionSeam`](../WolfKeyMap/Persistence/README.md#sessionseamswift) contribution, seeded from the restored tab.
 - `normalFrame` — [`StatePersistence`](#statepersistenceswift)'s.
 - `canCopy` — Copy's gate; a terminal pane copies through its session.
@@ -552,7 +552,7 @@ Purpose: One tab's UI stack, its own `NSWindow`, owning its [`TabCore`](#tabcore
 
 **Decisions**
 
-- A tab that closes without its Neovim's check, marked in [`TabCloseGate`](#tabclosegateswift) on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
-- Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
+- A tab that closes without its Neovim's check, marked in [`TabCloseGate`](#tabclosegateswift) on `CloseTabSeam`'s `.closeUnchecked` or an `.unreachable` `unsavedAnswer()`, is killed at teardown rather than quit with `qa!`, so its swap files survive. A drained `close_tab`, Neovim's own verdict, clears the mark ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)).
+- Both key edges sync terminal focus; tab focus follows `windowDidBecomeMain` ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 - `onRenderWake()` picks its pass by [`WakePass.decide`](../WolfKeyMap/Render/README.md#wakepassswift). The gate is here rather than in `PaneContainerView.onRenderWake()`, which the file-open, preview and full-width paths call directly as the full pass.
 - A second [`TabGroupObserver`](#tabgroupobserverswift) re-syncs the terminal views on a tab switch, which fires no core wake.

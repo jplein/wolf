@@ -8,13 +8,13 @@ Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/READ
 
 #### `OpenFolderSeam.swift`
 
-Purpose: The pure decision behind Open Folder ([§6](../../../../../specs/application-state.md#6-opening-a-folder)): which step a directory takes, its canonical form, the frame a fill applies, and whether the folder's tab shows its sidebar. The AppKit glue is `AppDelegate.openFolder(_:from:)` ([why](../../../../../notes/wolf-macos-decisions.md#opening-a-folder)).
+Purpose: The pure decision behind Open Folder ([§6](../../../../../specs/application-state.md#6-opening-a-folder)): which step a directory takes, its canonical form, the frame a fill applies, and whether the folder's tab shows its sidebar. The AppKit glue is `AppDelegate.openFolder(_:from:)` ([why](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-a-folder)).
 
 **Public API**
 
 - `step(directory:current:windows:stacking:) -> Step` — `.focus(tab:)` names the tab id §4's rule picks, through `WindowStateCodec.projectTab`; else `.fill` when `current`'s directory is `""`, else `.newWindow`. `current` is `nil` when no Wolf window is key. A `LiveTab`'s directory is `""` for an empty tab.
 - `canonicalDirectory(_:)` — `realpath(3)`, falling back to the path as given.
-- `liveDirectory(hasFolder:reportedCwd:launchCwd:)` — the directory a tab counts as being on: `""` without a folder, else the reported cwd, else the launch directory ([why](../../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
+- `liveDirectory(hasFolder:reportedCwd:launchCwd:)` — the directory a tab counts as being on: `""` without a folder, else the reported cwd, else the launch directory ([why](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
 - `fillFrame(stored:windowTabs:screenVisibleFrames:) -> CGRect?` — `stored`, validated by `StateSeam.restoredWindowFrame`, only when the filled tab is its window's only tab; `nil` keeps the window's frame.
 - `sidebarVisible(stored:newTab:) -> Bool` — `stored`, the project state's setting, else `newTab`, the visibility New Tab captured for the tab being filled, else shown.
 
@@ -46,7 +46,7 @@ Purpose: The pure codec between the live `PaneTree` layout and the shapes that p
 
 #### `RestoreSeam.swift`
 
-Purpose: The pure restore planner: one planned tab per saved tab, each to start its own Neovim, so tabs on one directory are never merged ([why](../../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
+Purpose: The pure restore planner: one planned tab per saved tab, each to start its own Neovim, so tabs on one directory are never merged ([why](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
 
 **Public API**
 
@@ -61,7 +61,7 @@ Purpose: The pure restore planner: one planned tab per saved tab, each to start 
 
 #### `SessionSeam.swift`
 
-Purpose: The write side of state persistence, as in wolf-gnome's [`state_seam.rs`](../../../../wolf-gnome/src/README.md#state_seamrs): what each live view contributes to the window state, and whether a commit or a close writes anything. The rules are in [wolf-macos-decisions.md](../../../../../notes/wolf-macos-decisions.md#state-is-a-tree-and-the-front-end-owns-every-write).
+Purpose: The write side of state persistence, as in wolf-gnome's [`state_seam.rs`](../../../../wolf-gnome/src/README.md#state_seamrs): what each live view contributes to the window state, and whether a commit or a close writes anything. The rules are in [the coordinator's decisions](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write).
 
 **Public API**
 

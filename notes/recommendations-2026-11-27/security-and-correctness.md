@@ -199,7 +199,7 @@ So a regex search that runs to the end of a line, in a file with such line endin
 
 ### C6. Text input gaps
 
-Done: review-2 task 14. Input-method composition in an editor pane is recorded in [`wolf-macos-decisions.md`](../wolf-macos-decisions.md#text-input).
+Done: review-2 task 14. Input-method composition in an editor pane is recorded in [`wolf-macos-decisions.md`](../crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input).
 
 **Medium. Verified for the code; the delivery path is standard AppKit and GTK behaviour, not run.**
 

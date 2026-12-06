@@ -2,7 +2,7 @@
 
 The pure decisions behind a terminal pane: how a cell's style resolves to paint, which rows a new frame repaints, how a session is sized and a pointer mapped, and where keys and input-method text go. The directory compiles into the [`WolfKeyMap`](../README.md) module, not a module of its own.
 
-The views that act on these decisions are in [`WolfMacOS/Terminal/`](../../WolfMacOS/Terminal/README.md), and the reasons that span both are [the terminal-panes decisions](../../../../../notes/wolf-macos-decisions.md#terminal-panes). Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/README.md).
+The views that act on these decisions are in [`WolfMacOS/Terminal/`](../../WolfMacOS/Terminal/README.md), and the reasons that span both are [the terminal-panes decisions](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes). Coverage lives in [`Tests/WolfKeyMapTests/`](../../../Tests/WolfKeyMapTests/README.md).
 
 ## Files
 
@@ -20,7 +20,7 @@ Purpose: Resolves one terminal cell's packed style, from [`FfiTerminalCell`](../
 **Decisions**
 
 - The colours swap when exactly one of inverse and selected holds, so a selected reverse-video cell draws plain.
-- Blink is ignored and every underline but curly draws straight; these are present limitations in [wolf-macos-decisions.md](../../../../../notes/wolf-macos-decisions.md#present-limitations).
+- Blink is ignored and every underline but curly draws straight; these are present limitations in [WolfMacOS's decisions](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#present-limitations).
 
 #### `TerminalDamage.swift`
 

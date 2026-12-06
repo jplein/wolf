@@ -2,7 +2,7 @@
 
 The view that paints a terminal pane, and the glyph painter it shares with the Neovim grid. The directory compiles into the [`WolfMacOS`](../README.md) module, not a module of its own.
 
-The pure decisions these views act on are in [`WolfKeyMap/Terminal/`](../../WolfKeyMap/Terminal/README.md), and the reasons that span both are [the terminal-panes decisions](../../../../../notes/wolf-macos-decisions.md#terminal-panes). What `TerminalPaneView` paints is covered offscreen in [`WolfMacOSTests`](../../../Tests/WolfMacOSTests/README.md).
+The pure decisions these views act on are in [`WolfKeyMap/Terminal/`](../../WolfKeyMap/Terminal/README.md), and the reasons that span both are [the terminal-panes decisions](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes). What `TerminalPaneView` paints is covered offscreen in [`WolfMacOSTests`](../../../Tests/WolfMacOSTests/README.md).
 
 ## Files
 

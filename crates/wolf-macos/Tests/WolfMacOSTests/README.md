@@ -184,7 +184,7 @@ Purpose: A production `MainWindow`, never shown, over a [`LiveCore`](#livecoresw
 
 #### `PreviewKeyEquivalentTests.swift`
 
-**Covers** — with a preview's web view first responder, as a click leaves it: `noop:` sent to the web view reaching a sink hung at the end of its responder chain, and ⌘W and ⌘P firing Close Pane and Command Palette… from the production `AppMenu`. Both are red when `PaneContainerView.doCommand(by:)` swallows the command ([why](../../../../notes/wolf-macos-decisions.md#key-equivalents-over-a-preview)).
+**Covers** — with a preview's web view first responder, as a click leaves it: `noop:` sent to the web view reaching a sink hung at the end of its responder chain, and ⌘W and ⌘P firing Close Pane and Command Palette… from the production `AppMenu`. Both are red when `PaneContainerView.doCommand(by:)` swallows the command ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 
 **Gotchas**
 

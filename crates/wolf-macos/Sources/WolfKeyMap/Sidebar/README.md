@@ -86,7 +86,7 @@ Purpose: The pure rules behind the toolbar's two-segment sidebar control, Projec
 
 **Decisions**
 
-- The selection is a function of visibility and mode, applied by whoever observes them, and never set by the path that changed the sidebar ([why](../../../../../notes/wolf-macos-decisions.md#the-toolbar)).
+- The selection is a function of visibility and mode, applied by whoever observes them, and never set by the path that changed the sidebar ([why](../../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-toolbar)).
 
 **Gotchas**
 

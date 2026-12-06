@@ -1,6 +1,6 @@
 # wolf-macos/Sources/WolfKeyMap
 
-The pure seam: Foundation plus the generated swift-bridge glue, with no AppKit. Everything here is a function of values, which is what makes it unit-testable with no window server — see the testing posture in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
+The pure seam: Foundation plus the generated swift-bridge glue, with no AppKit. Everything here is a function of values, which is what makes it unit-testable with no window server — see the testing posture in [the tests' decisions](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture).
 
 When you add behavior to this crate, the decision belongs here and the wiring belongs in [`WolfMacOS/`](../WolfMacOS/README.md). A decision left inside a view class is a decision with no test.
 
@@ -28,7 +28,7 @@ Purpose: `AppearanceMode`, the user's configured appearance (auto / dark / light
 
 **Decisions**
 
-- `resolvesDark` is `forcedDark ?? systemDark`, so Neovim's `background` and the title's appearance cannot diverge. A forced mode ignores the OS, so an OS in light mode under `appearance: dark` draws the dark-appearance title ([why](../../../../notes/wolf-macos-decisions.md#the-titlebar)).
+- `resolvesDark` is `forcedDark ?? systemDark`, so Neovim's `background` and the title's appearance cannot diverge. A forced mode ignores the OS, so an OS in light mode under `appearance: dark` draws the dark-appearance title ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 
 - The enum is `UInt8`-backed and its case order is the contract shared with `wolf-ffi`'s `mod appearance` and `wolf_core::config::Appearance`, so decoding is plain `AppearanceMode(rawValue:)`. Reordering the cases or dropping the raw type breaks the decode silently.
 
@@ -66,7 +66,7 @@ Purpose: Whether a tab's window closes at once or stays open while its Neovim is
 
 - `.closing` keeps the window open too: Neovim has notified `close_tab`, and the window closes on that command's drain, confirmed, as after a `:q`, not on the answer.
 - `.waiting` keeps it too: a Neovim that waits on the user was not asked, and the raised tab shows what it waits on.
-- A dead or stalled Neovim, or one that gives no answer, closes unchecked, so a wedged tab stays closable. After `.closeUnchecked` the teardown kills its Neovim rather than send `qa!`, which a Neovim that was only busy would obey once free, deleting its swap files ([why](../../../../notes/wolf-macos-decisions.md#closing-a-tab-asks-its-neovim)).
+- A dead or stalled Neovim, or one that gives no answer, closes unchecked, so a wedged tab stays closable. After `.closeUnchecked` the teardown kills its Neovim rather than send `qa!`, which a Neovim that was only busy would obey once free, deleting its swap files ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-tab-asks-its-neovim)).
 - Neither `switch` has a `default`, so a new liveness or answer fails to compile until classified.
 
 #### `CmdlineSeam.swift`
@@ -94,7 +94,7 @@ Purpose: Install and Uninstall `wolf` Command ([§1](../../../../specs/cli-and-f
 
 **Decisions**
 
-- Only a path with nothing at it, or a link to some `Wolf.app`'s binary, is touched ([why](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)), so a link from another bundle is re-pointed.
+- Only a path with nothing at it, or a link to some `Wolf.app`'s binary, is touched ([why](../../../../notes/crates-wolf-macos-decisions.md#install-and-uninstall-touch-only-wolfs-link)), so a link from another bundle is re-pointed.
 - The privileged script single-quotes each path for the shell, then escapes `\` and `"` for the AppleScript string literal, so a bundle path holding a space or a quote survives both.
 
 #### `CommandSeam.swift`
@@ -229,7 +229,7 @@ Purpose: Routes a request from the `wolf` command or Finder to Open Folder, to t
 
 **Decisions**
 
-- A live named tab routes `.openFile` before any project is resolved, whatever project the file lies in and even for an empty tab, as §5.1 rule 1 has it ([why](../../../../notes/wolf-macos-decisions.md#opening-files-from-outside-wolf)).
+- A live named tab routes `.openFile` before any project is resolved, whatever project the file lies in and even for an empty tab, as §5.1 rule 1 has it ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#opening-files-from-outside-wolf)).
 
 **Gotchas**
 
@@ -442,7 +442,7 @@ Purpose: The rules of Zoom Pane: which pane a toggle or a restore zooms, which e
 
 **Gotchas**
 
-- `PaneContainerView` applies `.panesChanged` right after close detection, `.split` and `.drawerOpen` in the intents that add a pane, `.openFile` when core's choice for a file from outside Wolf unzooms, `.focusMove` from both `applyFocus` and Neovim's reported window, `.toggleTerminal` before every drawer toggle, `.restore` after a launch rebuild, and `.toggle` from Zoom Pane ([why](../../../../notes/wolf-macos-decisions.md#zoom-pane)).
+- `PaneContainerView` applies `.panesChanged` right after close detection, `.split` and `.drawerOpen` in the intents that add a pane, `.openFile` when core's choice for a file from outside Wolf unzooms, `.focusMove` from both `applyFocus` and Neovim's reported window, `.toggleTerminal` before every drawer toggle, `.restore` after a launch rebuild, and `.toggle` from Zoom Pane ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
 
 #### `PickerPanelSeam.swift`
 
@@ -506,7 +506,7 @@ Purpose: The pure rules behind Copy from a Markdown preview pane — the selecti
 
 **Gotchas**
 
-- The handler's teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
+- The handler's teardown is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view).
 
 #### `PreviewLinkSeam.swift`
 
@@ -547,7 +547,7 @@ Purpose: Every decision behind Markdown-preview scroll-sync — which marker a c
 
 **Gotchas**
 
-- The handler's teardown is in [wolf-macos-decisions.md](../../../../notes/wolf-macos-decisions.md).
+- The handler's teardown is in [WolfMacOS's decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view).
 
 #### `PreviewSeam.swift`
 
@@ -570,7 +570,7 @@ Purpose: Which preview windows need their web view reloaded, which navigations a
 
 #### `PreviewWidthSeam.swift`
 
-Purpose: Where a Markdown preview's web view sits in its pane, and the inline style on the page's root element `<html>` that caps and centres the content inside it. [A preview's content width](../../../../notes/wolf-macos-decisions.md#a-previews-content-width) owns why the page caps rather than the frame. Foundation only.
+Purpose: Where a Markdown preview's web view sits in its pane, and the inline style on the page's root element `<html>` that caps and centres the content inside it. [A preview's content width](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width) owns why the page caps rather than the frame. Foundation only.
 
 **Public API**
 
@@ -663,7 +663,7 @@ Purpose: The colours and weight of a pane's statusbar text, the filename and pat
 - The text colour and weight are the whole active/inactive treatment: an inactive pane dims both lines.
 - Each line blends the foreground toward `bg`, the opaque strip fill, which is the pixel compositing would give, so the strip needs no alpha drawing.
 - The alphas, the blend and its half-away-from-zero rounding are wolf-gnome's [`statusbar_text`](../../../wolf-gnome/src/README.md#statusbar_layoutrs), so both front-ends paint one theme's strip alike. The tests repeat its table; change the two together.
-- The colours are the editor's, never the titlebar's, for the reason [One flat pane view](../../../../notes/wolf-macos-decisions.md#one-flat-pane-view-not-nested-split-views) gives.
+- The colours are the editor's, never the titlebar's, for the reason [One flat pane view](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views) gives.
 
 #### `StatusbarTextSpan.swift`
 
@@ -693,7 +693,7 @@ Purpose: Which tab is focused, and the focus edges a change reports to the tabs'
 
 **Decisions**
 
-- The rule reads the main window, not the key one: a picker panel takes key and cannot become main, so it changes no tab's focus ([why](../../../../notes/wolf-macos-decisions.md#one-neovim-per-tab)).
+- The rule reads the main window, not the key one: a picker panel takes key and cannot become main, so it changes no tab's focus ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).
 
 #### `TitlebarBackground.swift`
 
@@ -706,7 +706,7 @@ Purpose: The window titlebar's background: a set `WolfTitlebar` background, else
 
 **Decisions**
 
-- `WolfTitlebar` comes first because a colorscheme that defines it is asking for it. `Normal` comes next so a colorscheme that does not, such as Lighthouse, still gets a titlebar that matches the grid ([why](../../../../notes/wolf-macos-decisions.md#the-titlebar)).
+- `WolfTitlebar` comes first because a colorscheme that defines it is asking for it. `Normal` comes next so a colorscheme that does not, such as Lighthouse, still gets a titlebar that matches the grid ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).
 
 #### `WindowCloseSeam.swift`
 
@@ -721,5 +721,5 @@ Purpose: Close Window's and Quit's decisions over each tab's unsaved answer, and
 
 **Decisions**
 
-- A wedged tab never keeps its window or the app open: its Neovim is killed, so its swap files keep its edits ([why](../../../../notes/wolf-macos-decisions.md#closing-a-window-and-quitting-ask-every-tab)).
+- A wedged tab never keeps its window or the app open: its Neovim is killed, so its swap files keep its edits ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#closing-a-window-and-quitting-ask-every-tab)).
 - The batch empties before any decision runs, so the closes a decision makes start a batch of their own.
