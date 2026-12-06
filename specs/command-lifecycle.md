@@ -11,7 +11,7 @@ One canonical `snake_case` id (`close_window`, `terminal`) is the single source 
 - **Face A, inside Neovim** — a PascalCase Ex-command `:WolfCloseWindow` (Neovim requires an uppercase-first user-command name) and an idiomatic Lua function `require('wolf').close_window()`.
 - **Face B, the native front-end** — a `command_kind` discriminant (a `u8`) carried across the FFI and, on macOS, stored in an `NSMenuItem.tag`.
 
-The `Command` enum's variant order is that discriminant contract, and it is append-only. A reorder silently remaps every menu tag and every drained command, so existing variants never move and a new command is appended last. The same integer means the same command in `command.rs`, in the FFI's `command_kind`, and in Swift's `CommandKind`; the table of values is in [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md#discriminant-tables).
+The `Command` enum's variant order is that discriminant contract, and it is append-only. A reorder silently remaps every menu tag and every drained command, so existing variants never move and a new command is appended last. The same integer means the same command in `command.rs`, in the FFI's `command_kind`, and in Swift's `CommandKind`; the table of values is in [`crates/wolf-ffi/src/lib.rs`](../crates/wolf-ffi/src/lib.rs).
 
 ## 2. The registry — `crates/wolf-core/src/command.rs`
 
@@ -41,7 +41,7 @@ For each pair the helper seeds `package.loaded["wolf"][id]` — the Lua face, an
 
 The native front-end never learns the ids; it speaks only the discriminant. Three ports keep it aligned with the registry.
 
-- `mod command_kind` in `crates/wolf-ffi/src/lib.rs` — the `u8` constants, in `wolf_core::Command` order ([the table](../crates/wolf-ffi/src/README.md#discriminant-tables)). `FfiCommand::from_command` is an exhaustive match over `Command`, so adding or reordering a variant is a compile error here.
+- `mod command_kind` in `crates/wolf-ffi/src/lib.rs` — the `u8` constants, in `wolf_core::Command` order ([the table](../crates/wolf-ffi/src/lib.rs)). `FfiCommand::from_command` is an exhaustive match over `Command`, so adding or reordering a variant is a compile error here.
 - `enum CommandKind` in `crates/wolf-macos/Sources/WolfKeyMap/CommandSeam.swift` — the AppKit-free Swift mirror. `init?(ffi:)` decodes the byte and returns `nil` for anything outside the contract, so an unrecognized discriminant is dropped rather than mis-dispatched.
 - `AppMenu`'s private `Tag` enum in `crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift` — the macOS menu is hardcoded rather than read from the registry over the FFI, and each tagged Wolf item carries its `command_kind` in `NSMenuItem.tag`. Item titles mirror `COMMAND_SPECS`, so a title change belongs in both places. See the [`AppMenu.swift` entry](../crates/wolf-macos/Sources/WolfMacOS/README.md#appmenuswift).
 

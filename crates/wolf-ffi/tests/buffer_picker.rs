@@ -185,8 +185,8 @@ fn buffer_picker_lists_switches_and_restores_view() {
         frame.cols()
     );
 
-    // --- 2. Visit A then B, `:badd` C unshown, show Z then unlist it. A and B must become current
-    // in different seconds: see crates/wolf-ffi/tests/README.md#buffer_pickerrs
+    // --- 2. Visit A then B, `:badd` C unshown, show Z then unlist it. `lastused` has one-second
+    // resolution, so A and B must become current in different seconds or they tie.
     send_ex_command(&handle, &format!(":e {path_a}"));
     wait_for_active_filename(&handle, "buffer_a.md"); // A is current at t0, BEFORE the gap
     sleep(Duration::from_millis(1100));

@@ -1,5 +1,5 @@
 # Bazel build for the `wolf-ffi` swift-bridge surface over `wolf-core`.
-# swift-bridge stays in this crate's graph; see notes/wolf-ffi-decisions.md#containment
+# swift-bridge stays in this crate's graph; see notes/crates-wolf-ffi-decisions.md#containment
 load("@crates//:defs.bzl", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_static_library", "rust_test")
 load("@build_bazel_rules_swift//swift:swift_interop_hint.bzl", "swift_interop_hint")

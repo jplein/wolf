@@ -176,8 +176,8 @@ fn mouse_scroll_click_drag_and_wheel() {
         "the editor window grid should be >= {WINDOW_GRID_MIN} (got {grid})"
     );
 
-    // --- 3. Fill 80 zero-padded five-char lines, quoting with doubled single quotes; see
-    // crates/wolf-ffi/tests/README.md#mouse_scrollrs
+    // --- 3. Fill 80 zero-padded five-char lines, wide enough not to clamp the click column. A `"`
+    // under `:put =` starts an Ex comment, so the format is quoted with doubled single quotes.
     send_ex_command(&handle, ":put =map(range(1,80), 'printf(''%05d'', v:val)')");
 
     let deadline = Instant::now() + FLUSH_TIMEOUT;
