@@ -36,7 +36,7 @@ Purpose: the configuration `start` writes into the run directory.
 - `timeout = 3600` covers session, push and image provisioning besides the gate, measured at about 2 minutes for the first image build and 3m51s for a cold Linux gate.
 - `ssh` gives the session and the push `ConnectTimeout=30`, ample for a local banner's second, and `ServerAliveInterval=30` with `ServerAliveCountMax=4`. A host sending no banner hung requests 20 minutes; against a silent listener ssh failed in 30.00 s, and without `ConnectTimeout` waited past 120 s. `sshd` answers ServerAlive whatever the gate prints, so a lost host fails in 2 minutes, a silent gate never; four misses ride out a blip.
 - Two documentation gates: macOS, with no Cargo and a Linux-only `markdown_all.sh`, runs Bazel on the task's warm output root. Linux's gawk checks every Markdown file git knows of, more than Bazel's filegroups and the macOS awk see, and no implementation gate follows a documentation-only round.
-- `gate-implementation` sets `WOLF_GATES_DOCS_PENDING=1`, leaving `doc-anchor` and `readme-entry` to the documentation gates ([why](../../../notes/gates.sh.md#doc-anchor)); the Linux worker inherits it.
+- `gate-implementation` sets `WOLF_GATES_DOCS_PENDING=1`, leaving `doc-anchor` to the documentation gates ([why](../../../notes/gates.sh.md#doc-anchor)); the Linux worker inherits it.
 - The comments never spell a placeholder, which `start`'s `sed` would replace.
 
 #### `flow.yaml`

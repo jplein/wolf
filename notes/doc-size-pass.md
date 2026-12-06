@@ -1,6 +1,6 @@
 # Doc size pass
 
-Last verified at commit `4d69d58398a642307e6e53fb1395cab76a8ac01b`.
+Last verified at commit `ed628019ee9f5e22a94c1befeb5ff74f0a8fa2fd`.
 
 The rules of a size pass, a task that brings documents under the markdown checker's limits. They come from the passes of [cleanup-14](retrospectives/cleanup-14.md) and [cleanup-15](retrospectives/cleanup-15.md), and from the sweep of [cleanup-13](retrospectives/cleanup-13.md). When such a task includes the coder, and what its "Done means" names, is in [The task files](../.claude/skills/regina/SKILL.md#the-task-files).
 
@@ -9,8 +9,8 @@ The rules of a size pass, a task that brings documents under the markdown checke
 The rules themselves are in [`tools/lint/README.md`](../tools/lint/README.md#what-markdown-checks). A size pass needs these facts besides:
 
 - `big-file` is the whole file's bytes, by `wc -c`, tables and fenced code included. It only warns, and in [cleanup-11](retrospectives/cleanup-11.md) four files already over it grew. The `markdown-size` step of `gates.sh` ([`markdown_size_check.sh`](../tools/lint/README.md#markdown_size_checksh)) fails a file over the limit in `HEAD` that grows, and a new file over it, and lets a file at or under it grow past it. Under regina only the implementation gate runs `gates.sh`, so the step never judges a technical writer's edit ([why](gates.sh.md#gate-order)).
-- `entry-budget` counts the words of one `####` entry, and it fails. The two limits are separate: a file can pass one and not the other.
-- `markdown_check.sh --entry-words <file>` prints each entry's count. `./tools/lint/markdown_all.sh` on Linux lists every file over the warning, since its scope, every Markdown file git knows of, is the widest; an architect runs it as `regina on linux -- ./tools/lint/markdown_all.sh`.
+- `big-readme` warns of a `README.md` other than the root's over 15,000 bytes, the size `CLAUDE.md` sets a source-directory README. `markdown_size_check.sh` does not hold a file to it.
+- `./tools/lint/markdown_all.sh` on Linux lists every file over either warning, since its scope, every Markdown file git knows of, is the widest; an architect runs it as `regina on linux -- ./tools/lint/markdown_all.sh`.
 - Measure at the task's start, never from the request's figures. cleanup-15's request was stale, and its `markdown_all.sh` run found a README over the warning that the request had left out.
 - "Done means" is the checker's output, with room left under each limit for the next change.
 
@@ -18,7 +18,6 @@ The rules themselves are in [`tools/lint/README.md`](../tools/lint/README.md#wha
 
 - Every heading stays byte-identical. Comments, test headers and agent definitions that the writer may not edit link to headings, and `md-anchor` or `doc-anchor` fails on a moved one. Kept so, the link sweep has nothing to do, as in cleanup-14 and cleanup-15. Compare the heading lines with `git show <base>:<file>` to check.
 - Every claim that another file cites stays true. Find the citations by `git grep` of the document's path, `.claude/skills/regina/` included (cleanup-15).
-- Each source file keeps its `####` entry (cleanup-14), which doc-lint's `readme-entry` checks in the documentation gate.
 - A comment found false is the coder's, or the test writer's in a test. A plan routes the known ones to their owner before the writer starts, and the writer batches any further ones into a single rejection (cleanup-14).
 
 ## What is cut, and what moves

@@ -11,7 +11,7 @@ Purpose: the public API, the language table in code, and the two drivers that co
 **Public API**
 
 - `lint_source(display_path, text, lang) -> Vec<Finding>`: the comment limits, `workflow-ref`, `code-count`, `history-word` and `registry-range`, with no file system access.
-- `check_files(cwd, files, cfg) -> io::Result<Vec<Finding>>`: the rules of `lint_source` and `doc-ref`, references resolved against `cwd`. It reports no `doc-anchor`, `item-ref` or `readme-entry`, and reads no string or plain-text reference, which `check_root` alone does. An unreadable file is an error rather than a finding.
+- `check_files(cwd, files, cfg) -> io::Result<Vec<Finding>>`: the rules of `lint_source` and `doc-ref`, references resolved against `cwd`. It reports no `doc-anchor` or `item-ref`, and reads no string or plain-text reference, which `check_root` alone does. An unreadable file is an error rather than a finding.
 - `check_root(root, cfg) -> Vec<Finding>`: every rule over a walk of `root`; unreadable files are skipped.
 - `WalkConfig`, whose `string_skip_prefixes` names the prefixes whose strings are lint input, never read for references.
 - `language_for(path)`, `WalkConfig::repo_default()`, `Finding`, `Rule::id()`, `MAX_COMMENT_LINES` and `MAX_COMMENT_WIDTH`, plus the re-exported `run`, `strip_comments`, `heading_slug` and `missing_coverage`.
@@ -26,7 +26,7 @@ Purpose: the `doc-lint` binary, a call to `run` with the process's arguments and
 
 #### `cli.rs`
 
-Purpose: `run(args, out, err) -> i32`, which parses the four modes, `--root` with an optional trailing `--skip-doc-anchor` and `--skip-readme-entry`, each at most once and in any order, prints findings and summaries, and maps outcomes to exit codes.
+Purpose: `run(args, out, err) -> i32`, which parses the four modes, `--root` with an optional trailing `--skip-doc-anchor`, given at most once, prints findings and summaries, and maps outcomes to exit codes.
 
 **Gotchas**
 
@@ -101,10 +101,6 @@ Purpose: `notes-orphan` and `notes-unlinked` for `notes/<P>.md` mirrors. It lexe
 Purpose: `bazel-coverage`, reported against each package's `BUILD.bazel`.
 
 **Public API** — `missing_coverage(package_dirs, lint_build_text) -> Vec<String>`: the full labels absent from the text, `""` being the root package.
-
-#### `entries.rs`
-
-Purpose: `readme-entry`, from `check_root` alone, over the walk's file list: each README's `####` entries checked against the tree, and each source file matched to the README of the nearest directory above it that has one.
 
 #### `walk.rs`
 

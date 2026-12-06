@@ -67,11 +67,7 @@ Purpose: `run()` in `--files` mode, checking that `doc-ref` targets resolve agai
 
 #### `structure.rs`
 
-Purpose: `run()` under `--root` over trees of its own: `readme-entry`'s findings, each `--skip-` flag dropping its rule alone and a repeated or unknown one a usage error, and anchored paths in strings and plain-text files, with `tools/doc-lint/` strings and files holding a `\0` byte unread.
-
-**Decisions**
-
-- Every tree is written at run time under a scratch directory, because `readme-entry` must see files named `Cargo.toml` and `BUILD.bazel`, which no committed fixture may be.
+Purpose: `run()` under `--root` over trees of its own: `--skip-doc-anchor` dropping its rule alone, a repeated or unknown flag a usage error, and anchored paths in strings and plain-text files, with `tools/doc-lint/` strings and files holding a `\0` byte unread.
 
 #### `api.rs`
 

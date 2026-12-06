@@ -79,18 +79,18 @@ Bazel forbids cross-package globbing, so every package collects its own files. A
 
 The documentation rules live in [CLAUDE.md](../../CLAUDE.md); this target enforces the half a machine can see.
 
-| Rule           | Fails on                                                                                                                                                                                                                                               |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `long-line`    | A line over `WOLF_MD_MAX_LINE` (800) characters, excluding table rows.                                                                                                                                                                                 |
-| `changelog`    | Prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt, since a note may record how the code came to be.                                                                               |
-| `allcaps`      | An all-caps word that is not an allowlisted acronym and contains no digit.                                                                                                                                                                             |
-| `entry-budget` | A `####` per-file entry over `WOLF_MD_MAX_ENTRY_WORDS` (250) words.                                                                                                                                                                                    |
-| `notes-header` | A file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.                                                                                  |
-| `big-file`     | A doc over `WOLF_MD_MAX_BYTES` (50000) bytes. Warning only, since a directory with many source files needs a longer README. [`markdown_size_check.sh`](#markdown_size_checksh) fails a file over it that grows against `HEAD`, and a new file over it. |
+| Rule           | Fails on                                                                                                                                                                                                                      |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `long-line`    | A line over `WOLF_MD_MAX_LINE` (800) characters, excluding table rows.                                                                                                                                                        |
+| `changelog`    | Prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt, since a note may record how the code came to be.                                                      |
+| `allcaps`      | An all-caps word that is not an allowlisted acronym and contains no digit.                                                                                                                                                    |
+| `notes-header` | A file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.                                                         |
+| `big-file`     | A doc over `WOLF_MD_MAX_BYTES` (50000) bytes. Warning only. [`markdown_size_check.sh`](#markdown_size_checksh) fails a file over it that grows against `HEAD`, and a new file over it.                                        |
+| `big-readme`   | A `README.md` other than the root's over `WOLF_MD_MAX_README_BYTES` (15000) bytes, the size [CLAUDE.md](../../CLAUDE.md) sets a source-directory README. Warning only, and `markdown_size_check.sh` does not read this limit. |
 
 Text inside backticks and fenced code blocks is exempt from the `changelog` and `allcaps` rules, so a doc can name a banned word by writing it as code.
 
-`markdown_check.sh --entry-words <files>` prints one `<file>:<line>: <words>/<budget> words: <heading>` line per `####` entry, in file order, and nothing else. It counts as `entry-budget` does: the whitespace-separated words of every line after the heading, inline code and link targets included and fenced code blocks excluded, up to the next heading of level 1 to 4 or the end of the file. It runs no rule and exits 0 even for an entry over budget, so it is how to see how close an entry is before the check fails it.
+`big-readme` takes the paths `README.md` and `./README.md` for the root's, so the checker runs from the checkout root, as both gates run it.
 
 `markdown_check.sh --max-bytes` prints the `big-file` limit, `WOLF_MD_MAX_BYTES` or else its default, and exits 0. `markdown_size_check.sh` reads its limit from there, so one number governs both.
 
@@ -113,7 +113,8 @@ The scope is every `.md` file except `CLAUDE.md`, which quotes the changelog wor
 | `other/changelog.md`      | One `changelog`: outside `notes/` the rule applies.                                           |
 | `other/no-sha.md`         | No findings: outside `notes/` no header is needed.                                            |
 | `other/allcaps.md`        | One `allcaps` at line 3, whose message suggests backticks; the code span on line 5 is exempt. |
-| `other/entries.md`        | The `--entry-words` cases, which the script names.                                            |
+
+The `big-readme` cases write their files at run time under a scratch directory, each of an exact byte count and free of findings, and run the checker from there, so `README.md` and `./README.md` name that directory's own.
 
 ## What `:wolf_gnome_wording` checks
 
@@ -271,7 +272,7 @@ Purpose: the `:comments` body: `doc-lint --files` over the files it is passed, `
 
 #### `doc_lint_scope.sh`
 
-Purpose: prints `--skip-doc-anchor` and `--skip-readme-entry`, one per line, when `WOLF_GATES_DOCS_PENDING` is exactly `1`, and nothing otherwise. `gates.sh` appends its output to the arguments of its `doc-lint` step, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor). It must run under macOS `/bin/bash` 3.2.
+Purpose: prints `--skip-doc-anchor` when `WOLF_GATES_DOCS_PENDING` is exactly `1`, and nothing otherwise. `gates.sh` appends its output to the arguments of its `doc-lint` step, for the reason in [its notes](../../notes/gates.sh.md#doc-anchor). It must run under macOS `/bin/bash` 3.2.
 
 #### `doc_lint_scope_test.sh`
 
