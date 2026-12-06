@@ -20,7 +20,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 - `AppearanceMode`'s raw values and `init?(rawValue:)`, keeping the Swift enum in lockstep with `mod appearance` in `crates/wolf-ffi/src/lib.rs` and `wolf_core::config::Appearance`.
 - `forcedDark` and `resolvesDark(systemDark:)` for each mode on a dark and a light OS, including an OS in light mode under `appearance: dark`, which must resolve dark.
-- A window inheriting the forced appearance is covered by [`TitlebarColourTests.swift`](../WolfMacOSTests/README.md#titlebarcolourtestsswift); the `effectiveAppearance` KVO of `auto` stays manual-smoke.
+- A window inheriting the forced appearance is covered by [`TitlebarColourTests.swift`](../WolfMacOSTests/TitlebarColourTests.swift); the `effectiveAppearance` KVO of `auto` stays manual-smoke.
 
 **Gotchas**
 
@@ -191,7 +191,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers** — `LivenessSeam.decision(liveness:mayAutoRestart:)`'s whole table, a refused automatic restart leaving the stopped state, the drain in every state, and `NvimLiveness`'s raw values against `wolf-ffi`'s `mod liveness`; `restoreSteps(for:launchCwd:)`'s re-root and its active file opening last; and `terminalRestore(splits:drawerOpen:live:)`'s order.
 
-**Gotchas** — the cases list the liveness states by hand, so a new `NvimLiveness` case must be added here deliberately. The overlay painting ahead of the automatic respawn is not observable headlessly, and is manual-smoke; [`TabCoreTests`](../WolfMacOSTests/README.md#tabcoretestsswift) drives the rest of `TabCore.onWake` and the respawn's reopen against a real Neovim.
+**Gotchas** — the cases list the liveness states by hand, so a new `NvimLiveness` case must be added here deliberately. The overlay painting ahead of the automatic respawn is not observable headlessly, and is manual-smoke; [`TabCoreTests`](../WolfMacOSTests/TabCoreTests.swift) drives the rest of `TabCore.onWake` and the respawn's reopen against a real Neovim.
 
 #### `OpenFolderSeamTests.swift`
 
@@ -203,7 +203,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 **Covers** — `OtherPaneSeam.target(active:prefer:tree:width:height:)` over hand-built `PaneTree`s: a single leaf splits on both sides, the preferred-side geometric neighbor wins when it resolves, a missing neighbor falls back to the DFS-adjacent leaf with wrap (edge panes wrap; a vertical stack with no lateral neighbor still finds the other pane), a 2×2 grid resolves the cross-axis-overlap neighbor rather than the diagonal, and a non-leaf active pane — the drawer case, a fresh `PaneId` — yields `nil`.
 
-**Gotchas** — fixtures reuse `PaneTreeTests`' vocabulary (the same non-square bounds) so width and height math stay distinguishable; the AppKit glue that maps a `Target` to a window handle (`PaneContainerView.otherPaneTarget`) is covered by [`OtherPaneFlowTests.swift`](../WolfMacOSTests/README.md#otherpaneflowtestsswift), and the nvim-side bind by the real-nvim `//crates/wolf-ffi:other_pane` test. wolf-gnome's [`tests/other_pane_seam.rs`](../../../wolf-gnome/tests/README.md#other_pane_seamrs) mirrors these cases one for one, so a case added here belongs there too.
+**Gotchas** — fixtures reuse `PaneTreeTests`' vocabulary (the same non-square bounds) so width and height math stay distinguishable; the AppKit glue that maps a `Target` to a window handle (`PaneContainerView.otherPaneTarget`) is covered by [`OtherPaneFlowTests.swift`](../WolfMacOSTests/OtherPaneFlowTests.swift), and the nvim-side bind by the real-nvim `//crates/wolf-ffi:other_pane` test. wolf-gnome's [`tests/other_pane_seam.rs`](../../../wolf-gnome/tests/README.md#other_pane_seamrs) mirrors these cases one for one, so a case added here belongs there too.
 
 #### `PaletteSeamTests.swift`
 
@@ -271,7 +271,7 @@ The macOS-only weight layer on `PaneTree`'s ported topology: `setPairFraction(pa
 
 **Covers** — every `PaneZoom` rule, one decision per test, `visibleRects` included. The focus cases compose `focusOrigin`, `DrawerFocusSeam.focusTarget` and `.focusMove` as the container does, over a plus-shaped tree above a drawer: a target in each direction, the down-into-drawer and drawer-up bridges, and moves with no target from an edge pane and from the drawer.
 
-**Gotchas** — `visibleRects` results are compared as their id and rect arrays apart, since a tuple is not `Equatable`. The container's glue is [`ZoomPaneTests.swift`](../WolfMacOSTests/README.md#zoompanetestsswift)'s.
+**Gotchas** — `visibleRects` results are compared as their id and rect arrays apart, since a tuple is not `Equatable`. The container's glue is [`ZoomPaneTests.swift`](../WolfMacOSTests/ZoomPaneTests.swift)'s.
 
 #### `PickerPanelSeamTests.swift`
 

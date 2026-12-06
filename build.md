@@ -341,7 +341,7 @@ Tests run in the default configuration, not `-c opt`, and that is deliberate rat
 
 Bazel does not discover test files, or any other file. A new `tests/*.rs` or Swift test file runs only once it is wired into a target in the owning `BUILD.bazel`, and until then it is a silent macOS-only gap that `cargo test` hides. A non-Rust asset a module `include_str!`s likewise needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 
-The rule is in [`CLAUDE.md`](CLAUDE.md); the runfiles and tags each kind of Rust test needs are in the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md), and the Swift `srcs` lists are described in [`Tests/WolfKeyMapTests`](crates/wolf-macos/Tests/WolfKeyMapTests/README.md) and [`Tests/WolfMacOSTests`](crates/wolf-macos/Tests/WolfMacOSTests/README.md).
+The rule is in [`CLAUDE.md`](CLAUDE.md); the runfiles and tags each kind of Rust test needs are in the "Adding a test file" sections of [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md) and [`wolf-vt/tests`](crates/wolf-vt/tests/README.md), and the Swift `srcs` lists are described in [`wolf-macos/Tests`](crates/wolf-macos/Tests/README.md#adding-a-test-file).
 
 What each target covers belongs with the code it tests:
 
@@ -438,7 +438,7 @@ WOLF_FRAME_STATS=1 WOLF_FRAME_STATS_FILE=/tmp/wolf-frame-stats.txt \
 tail -f /tmp/wolf-frame-stats.txt
 ```
 
-**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/README.md#editorpanerepainttestsswift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](#running-the-tests)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
+**A headless measure.** With `WOLF_FRAME_STATS=1`, [`EditorPaneRepaintTests`](crates/wolf-macos/Tests/WolfMacOSTests/EditorPaneRepaintTests.swift)' `testEveryRowOfATextFullGridInksItsGlyphs` prints a report of its full draws and one of a replaced cell's repaint. Tests run in the default configuration, not `-c opt` ([why](#running-the-tests)), so its numbers compare only with another run of itself. `--nocache_test_results` keeps a cached pass from printing nothing:
 
 ```sh
 bazel test //crates/wolf-macos:WolfMacOSTests --nocache_test_results \

@@ -25,7 +25,7 @@ On macOS the pinned file is at `$(bazel info output_base)/external/+lighthouse+l
 
 The tests that check these colours read their expected values from the pinned `colors/lighthouse.lua` rather than from constants, so a bump needs no test edit unless it changes the shapes they parse: the `local dark = {` and `local light = {` palette tables of `key = "#rrggbb",` lines, and the `local ansi = {` list of `p.<key>,` lines, each closed by a line that is exactly `}`. The Swift reader also needs the lines that set `Normal` to the palette's `foreground` on its `background`. A bump that changes a shape fails those tests naming the missing piece.
 
-The readers are `Lighthouse` in [wolf-test-support](../../crates/wolf-test-support/src/README.md#lighthousers), which the wolf-ffi tests and the GNOME smokes share, and [`LighthouseColours.swift`](../../crates/wolf-macos/Tests/WolfMacOSTests/README.md#lighthousecoloursswift).
+The readers are `Lighthouse` in [wolf-test-support](../../crates/wolf-test-support/src/README.md#lighthousers), which the wolf-ffi tests and the GNOME smokes share, and [`LighthouseColours.swift`](../../crates/wolf-macos/Tests/WolfMacOSTests/LighthouseColours.swift).
 
 ## Targets
 
