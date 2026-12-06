@@ -2,7 +2,7 @@
 
 Last verified at commit `24af6404466d9cc099af52ccec8d7c89155bc6f5`.
 
-The rationale behind the decisions of [`crates/wolf-gnome/README.md`](../crates/wolf-gnome/README.md). Its directories have decisions files of their own: [`src/`'s](crates-wolf-gnome-src-decisions.md), [`src/pane_view/`'s](crates-wolf-gnome-src-pane_view-decisions.md), [`src/preview/`'s](crates-wolf-gnome-src-preview-decisions.md), [`src/sidebar/`'s](crates-wolf-gnome-src-sidebar-decisions.md) and [`tests/smoke_headless/`'s](crates-wolf-gnome-tests-smoke_headless-decisions.md).
+The rationale behind the decisions of [`crates/wolf-gnome/README.md`](../crates/wolf-gnome/README.md). Its directories have decisions files of their own: [`src/`'s](crates-wolf-gnome-src-decisions.md), [`src/pane_view/`'s](crates-wolf-gnome-src-pane_view-decisions.md), [`src/preview/`'s](crates-wolf-gnome-src-preview-decisions.md), [`src/sidebar/`'s](crates-wolf-gnome-src-sidebar-decisions.md), [`tests/`'s](crates-wolf-gnome-tests-decisions.md) and [`tests/smoke_headless/`'s](crates-wolf-gnome-tests-smoke_headless-decisions.md).
 
 ## Scope
 

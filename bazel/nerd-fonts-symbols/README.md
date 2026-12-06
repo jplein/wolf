@@ -63,7 +63,7 @@ use_repo(nerd_fonts_symbols, "nerd_fonts_symbols")
 
 ## Bumping the pin
 
-**This asset has one pin and two consumers.** `flake.nix`'s `wolfNerdFontsSymbols` fetches the same archive at the same sha256, and `crates/wolf-core/src/licenses/nerd-fonts-symbols-LICENSE.txt` is derived from it. All three move together. [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/README.md#vendored_pinsrs) fails under `cargo test` on Linux when the version or sha256 differs between `extensions.bzl` and `flake.nix`, and it reads each from a line of its own, so keep `_VERSION = "…"` and `_SHA256 = "…"` the only lines beginning with those names. Nothing checks the committed licence copy.
+**This asset has one pin and two consumers.** `flake.nix`'s `wolfNerdFontsSymbols` fetches the same archive at the same sha256, and `crates/wolf-core/src/licenses/nerd-fonts-symbols-LICENSE.txt` is derived from it. All three move together. [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/vendored_pins.rs) fails under `cargo test` on Linux when the version or sha256 differs between `extensions.bzl` and `flake.nix`, and it reads each from a line of its own, so keep `_VERSION = "…"` and `_SHA256 = "…"` the only lines beginning with those names. Nothing checks the committed licence copy.
 
 1. Update `_VERSION` in `extensions.bzl`; `_URL` follows it.
 2. Recompute the checksum: `curl -L https://github.com/ryanoasis/nerd-fonts/releases/download/v<version>/NerdFontsSymbolsOnly.tar.xz -o f.tar.xz && shasum -a 256 f.tar.xz`, and check it against the release's `SHA-256.txt`. Update `_SHA256`.

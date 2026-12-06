@@ -89,7 +89,7 @@ The header bar's contents smoke: one keyboard-only launch, so no pointer hover r
 
 #### `ink.rs`
 
-The ink mask the symbols tests measure glyphs with: which pixels of a window are ink, and the two measures between masks. [`symbols_fallback.rs`](../README.md#symbols_fallbackrs) compiles this file through `#[path]`, so the smoke and the pixel test read glyphs the same way.
+The ink mask the symbols tests measure glyphs with: which pixels of a window are ink, and the two measures between masks. [`symbols_fallback.rs`](../symbols_fallback.rs) compiles this file through `#[path]`, so the smoke and the pixel test read glyphs the same way.
 
 **Decisions**
 
@@ -160,7 +160,7 @@ Two more launch once: over a stale `state.json` and `state.json.tmp`, which must
 
 #### `scrub_lists.rs`
 
-The packaged smokes' scrub lists, the devShell exports removed from a packaged launch. [`flake_exports.rs`](../README.md#flake_exportsrs) compiles this file through `#[path]`, so its guard reads the lists the packaged smokes use; which list takes which export is in the [`flake.nix` notes](../../../../notes/flake.nix.md#shellhook-exports).
+The packaged smokes' scrub lists, the devShell exports removed from a packaged launch. [`flake_exports.rs`](../flake_exports.rs) compiles this file through `#[path]`, so its guard reads the lists the packaged smokes use; which list takes which export is in the [`flake.nix` notes](../../../../notes/flake.nix.md#shellhook-exports).
 
 #### `search_toggles.rs`
 

@@ -53,7 +53,7 @@ use_repo(ia_writer_mono, "ia_writer_mono")
 
 ## Bumping the pin
 
-**This asset has one pin and two consumers.** `flake.nix`'s `iaWriterMono` derivation fetches the same URL at the same sha256, so the family resolves in the Linux devShell's repo-controlled fontconfig, and `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` is the same archive's `LICENSE.md` committed verbatim and compiled into the binary. All three move together. [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/README.md#vendored_pinsrs) fails under `cargo test` on Linux when the commit or sha256 differs between the two files; nothing checks the committed licence copy.
+**This asset has one pin and two consumers.** `flake.nix`'s `iaWriterMono` derivation fetches the same URL at the same sha256, so the family resolves in the Linux devShell's repo-controlled fontconfig, and `crates/wolf-core/src/licenses/ia-writer-mono-LICENSE.txt` is the same archive's `LICENSE.md` committed verbatim and compiled into the binary. All three move together. [`crates/wolf-gnome/tests/vendored_pins.rs`](../../crates/wolf-gnome/tests/vendored_pins.rs) fails under `cargo test` on Linux when the commit or sha256 differs between the two files; nothing checks the committed licence copy.
 
 1. Pick the new commit SHA and update `_COMMIT` in `extensions.bzl`. The archive root name (`iA-Fonts-<commit>`) auto-follows.
 2. Recompute the checksum: `curl -L https://github.com/iaolo/iA-Fonts/archive/<commit>.tar.gz -o f.tgz && shasum -a 256 f.tgz`. Update `_SHA256`.
