@@ -11,7 +11,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 ## Decisions
 
 - Core compiles with no GUI toolkit in its dependency tree, which the `wolf-core-deps` gate checks. A new capability prefers a subprocess or a hand-rolled implementation over a crate that might pull one in ([why](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule)).
-- Every public item is re-exported at the crate root, so a consumer writes `wolf_core::Snapshot`, but `app_state`, which is reached as `wolf_core::app_state::…` ([why](../../notes/crates-wolf-core-decisions.md#re-exports-at-the-crate-root)).
+- Every public item but `app_state` is re-exported at the crate root, so a consumer writes `wolf_core::Snapshot`; `app_state` is reached as `wolf_core::app_state::…` ([why](../../notes/crates-wolf-core-decisions.md#re-exports-at-the-crate-root)).
 - The `wolf` command is a binary of this crate, `src/bin/wolf.rs` ([why](../../notes/crates-wolf-core-decisions.md#the-wolf-command-lives-in-this-crate)).
 
 ## Layout

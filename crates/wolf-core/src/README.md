@@ -2,7 +2,7 @@
 
 The modules of [`wolf-core`](../README.md). They own the captive Neovim, from its launch and supervision to the input sent to it and the render state folded from its `redraw` stream; the sessions a front-end reads by snapshot and wake; the state Wolf keeps under `state_dir()`; the Markdown preview; and the rules that place a path opened from outside Wolf. They draw nothing, and the pane layout is the front-end's.
 
-`lib.rs`'s crate doc names each module, and each public item's doc comment carries its contract. The rationale behind the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and the parts it links.
+Each module's `//!` doc says what it owns, and each public item's doc comment carries its contract. The rationale behind the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and the parts it links.
 
 ## Layout
 
@@ -60,7 +60,7 @@ The modules of [`wolf-core`](../README.md). They own the captive Neovim, from it
 - `state_dir()` (`state.rs`) holds `wolf.sqlite` and the directories Wolf keeps for Neovim, and `WOLF_STATE_DIR` overrides it. What Wolf creates there is private, but the user's `runtime_user/` and `parsers_user/` are never narrowed, and `seed_runtime_user_dir` seeds only a missing or empty one ([why](../../../notes/crates-wolf-core-src-decisions.md#private-state), [why](../../../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
 - A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash, and `migrate_legacy_swap_dir` runs before anything creates it ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage). A heal deletes the file only while the path names the file the failing connection opened, and a state table found newer stays frozen for that handle's life ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard), [why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)).
-- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). Every store is infallible and silent: nothing panics or propagates, and a recency store orders by a monotonic `seq`, not a timestamp.
+- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)). Every store is infallible and silent: nothing panics or propagates, and `RecentDirs` and `CommandMru` order by a monotonic `seq`, not a timestamp.
 - A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
@@ -80,7 +80,7 @@ The modules of [`wolf-core`](../README.md). They own the captive Neovim, from it
 
 ## Preview
 
-- `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head starts with the `PREVIEW_CSP` policy ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and carries the licence notices as a constant comment, never in the body ([`markdown/`](markdown/README.md)).
+- `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and carries the licence notices as a constant comment, never in the body ([`markdown/`](markdown/README.md)).
 - The browser preview's loopback bind, `Host` check, random prefix and path guards are security requirements ([why](../../../notes/wolf-core/preview.md#browser-preview-security), [Preview trust](../../../specs/preview-trust.md#6-the-browser-preview-server)).
 - The browser preview's reload script is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s hash admits, so no byte of it changes without re-hashing ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)); [`tests/browser_preview.rs`](../tests/README.md#browser_previewrs) compares the hash.
 - A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.
