@@ -1764,7 +1764,7 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
 /// which is invisible to a readback and to a single click. The guard's only falsifiable
 /// evidence is `preview_ui::tests::document_update_table`. This is the same shape as
 /// the vacuously-passing checks that
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions` collects
+/// `notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence` collects
 /// ("A red-run demonstration is a deliverable, not a formality"): **a check aimed at
 /// the right property, looking somewhere the defect cannot appear.** Saying so
 /// here is what stops a later reader trying that revert, seeing green, and concluding
