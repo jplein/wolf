@@ -1,7 +1,7 @@
 //! Headless tests of what `wolf-vt` reads out of libghostty-vt's render state for terminal
-//! sessions: cell styles and widths, per-row dirty state, the cursor's style and blink,
-//! colours set and read back, the selection and its text, the scrollback viewport and its
-//! scrollbar, and the DEC modes core routes input by.
+//! sessions: cell styles and widths, per-row dirty state, the rows a read shares with the one
+//! before, the cursor's style and blink, colours set and read back, the selection and its
+//! text, the scrollback viewport and its scrollbar, and the DEC modes core routes input by.
 //!
 //! No Neovim, no pty and no runfiles: `//crates/wolf-vt:render` links the static archive and
 //! nothing else, and `cargo test -p wolf-vt` runs the same file on Linux.
@@ -18,6 +18,7 @@
 //!   `SPACER_HEAD` there and wraps to the next row.
 //! - The render state keeps a dirty flag for the whole state and one per row, which the
 //!   reader clears; a resize leaves it fully dirty.
+//! - A write that leaves the cursor on its row marks that row alone dirty.
 //! - `CSI Ps SP q` with `Ps` 1 to 6 selects blinking block, steady block, blinking underline,
 //!   steady underline, blinking bar and steady bar.
 //! - The render state's cursor has no viewport position while the viewport is scrolled away
@@ -26,6 +27,8 @@
 //!   update time, so a palette change recolours text already on screen.
 //! - The default scrollback limit (10,000 bytes, kept in whole pages) holds the 30 short lines
 //!   the viewport test writes.
+
+use std::sync::Arc;
 
 use wolf_vt::{
     Cell, CellWidth, CursorStyle, Dirty, Rgb, Screen, ScrollViewport, Terminal, Underline,
@@ -50,6 +53,20 @@ fn screen_of(terminal: &mut Terminal) -> Screen {
             error.code()
         )
     })
+}
+
+/// Takes the screen through `screen_with`, sharing the rows of `previous` that did not change,
+/// failing with the binding's error code.
+fn screen_sharing(terminal: &mut Terminal, previous: &[Arc<[Cell]>]) -> Screen {
+    terminal
+        .screen_with(previous, |cell| cell)
+        .unwrap_or_else(|error| {
+            panic!(
+                "Terminal::screen_with() failed with libghostty-vt result code {}, so nothing \
+                 can be read back from the render state.",
+                error.code()
+            )
+        })
 }
 
 /// Looks a cell up, failing with what the screen holds when it is out of range.
@@ -435,6 +452,52 @@ fn screen_reports_and_clears_per_row_dirty_state() {
         "after a resize the screen must be Full, not {:?}; Partial means Full is mapped to \
          Partial, which leaves a front-end repainting only some rows of a reflowed grid.",
         screen.dirty
+    );
+}
+
+/// A read given the previous read's rows shares every row that did not change as that read's
+/// allocation, and reads the changed row again.
+#[test]
+fn a_read_shares_every_row_that_did_not_change() {
+    let mut term = terminal(20, 6);
+    term.feed(b"one\r\ntwo\r\nthree");
+    let first = screen_sharing(&mut term, &[]);
+
+    term.feed(b"!");
+    let second = screen_sharing(&mut term, first.row_cells());
+    let dirty: Vec<u16> = (0..second.rows)
+        .filter(|row| second.row_dirty(*row))
+        .collect();
+    assert_eq!(
+        (second.dirty, dirty.as_slice()),
+        (Dirty::Partial, &[2][..]),
+        "premise: `!` written after `three`, with the cursor staying on row 2, must leave the \
+         screen Partial with row 2 alone dirty, not {:?} with rows {dirty:?} dirty. Any other \
+         answer means libghostty-vt reports this write differently, so the sharing below is not \
+         measured against the change it assumes.",
+        second.dirty
+    );
+    assert_eq!(
+        second.row_text(2),
+        "three!",
+        "row 2 changed, so the second read must read it again as \"three!\", not {:?}: \"three\" \
+         means the changed row was shared from the previous read.",
+        second.row_text(2)
+    );
+    for row in [0, 1, 3, 4, 5] {
+        assert!(
+            Arc::ptr_eq(&first.row_cells()[row], &second.row_cells()[row]),
+            "row {row} did not change, so the second read must share the first read's allocation \
+             for it, but they are distinct (first reads {:?}, second {:?}): an unchanged row was \
+             read again.",
+            first.row_text(row as u16),
+            second.row_text(row as u16)
+        );
+    }
+    assert!(
+        !Arc::ptr_eq(&first.row_cells()[2], &second.row_cells()[2]),
+        "row 2 changed, so the second read must hold a new allocation for it, but it shares the \
+         first read's."
     );
 }
 

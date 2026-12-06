@@ -36,6 +36,10 @@ pub use wolf_vt::{
 /// exempt.
 pub const TERMINAL_PUBLISH_INTERVAL: Duration = Duration::from_millis(8);
 
+/// The rows of scrollback a session keeps. libghostty-vt drops whole pages of it, so a full
+/// scrollback holds between this less a page's rows and this.
+pub const TERMINAL_SCROLLBACK_LINES: usize = 10_000;
+
 /// The longest a synchronized update (mode 2026) defers publishing before the hold counts
 /// as released.
 pub const TERMINAL_RENDER_HOLD_MAX: Duration = Duration::from_secs(1);
@@ -142,8 +146,9 @@ pub struct TerminalFrame {
     pub version: u64,
     pub cols: u16,
     pub rows: u16,
-    /// Row-major, `cols * rows`.
-    pub cells: Vec<TerminalCell>,
+    /// Per row, its `cols` cells. A row that did not change since the frame before shares that
+    /// frame's allocation.
+    pub row_cells: Vec<Arc<[TerminalCell]>>,
     /// Per row, the frame version at which the row last changed.
     pub row_versions: Vec<u64>,
     /// `None` while the cursor is scrolled out of view.
@@ -173,8 +178,7 @@ impl TerminalFrame {
         if col >= self.cols || row >= self.rows {
             return None;
         }
-        self.cells
-            .get(usize::from(row) * usize::from(self.cols) + usize::from(col))
+        self.row_cells.get(usize::from(row))?.get(usize::from(col))
     }
 
     /// Row `row`'s text, an empty cell or a spacer as one space, trailing spaces trimmed.

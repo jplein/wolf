@@ -11,6 +11,7 @@ use std::ffi::{c_char, c_int, c_void, CStr};
 use std::fmt;
 use std::mem;
 use std::ptr;
+use std::sync::Arc;
 
 mod ffi;
 
@@ -96,7 +97,7 @@ pub enum CursorStyle {
     BlockHollow,
 }
 
-/// What changed since the previous [`Terminal::screen`].
+/// What changed since the previous read of the screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Dirty {
     /// Nothing changed.
@@ -144,13 +145,13 @@ pub struct ScreenCursor {
     pub style: CursorStyle,
 }
 
-/// The viewport's cells at one moment, row-major, with what changed since the previous
-/// [`Terminal::screen`].
+/// The viewport's cells at one moment, row by row, with what changed since the previous read.
+/// `C` is the type each [`Cell`] read was made into; [`Terminal::screen`] keeps [`Cell`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Screen {
+pub struct Screen<C = Cell> {
     pub cols: u16,
     pub rows: u16,
-    /// What changed since the previous [`Terminal::screen`].
+    /// What changed since the previous read.
     pub dirty: Dirty,
     /// The cursor, or `None` while it is outside the viewport (scrolled into history).
     pub cursor: Option<ScreenCursor>,
@@ -160,21 +161,45 @@ pub struct Screen {
     pub background: Rgb,
     /// The cursor colour, `None` when neither the program nor the embedder set one.
     pub cursor_color: Option<Rgb>,
-    cells: Vec<Cell>,
+    row_cells: Vec<Arc<[C]>>,
     row_dirty: Vec<bool>,
     selection: Vec<Option<(u16, u16)>>,
 }
 
-impl Screen {
+impl<C> Screen<C> {
     /// The cell at `col`, `row` (0-based), or `None` outside the screen.
-    pub fn cell(&self, col: u16, row: u16) -> Option<&Cell> {
+    pub fn cell(&self, col: u16, row: u16) -> Option<&C> {
         if col >= self.cols || row >= self.rows {
             return None;
         }
-        self.cells
-            .get(usize::from(row) * usize::from(self.cols) + usize::from(col))
+        self.row_cells.get(usize::from(row))?.get(usize::from(col))
     }
 
+    /// Per row, its `cols` cells. A row [`Terminal::screen_with`] shared is the allocation
+    /// it was given in `previous`.
+    pub fn row_cells(&self) -> &[Arc<[C]>] {
+        &self.row_cells
+    }
+
+    /// Whether row `row` changed since the previous read. Every row is dirty when
+    /// [`dirty`](Self::dirty) is [`Dirty::Full`], none when it is [`Dirty::Clean`]; `false`
+    /// past the last row.
+    pub fn row_dirty(&self, row: u16) -> bool {
+        match self.dirty {
+            Dirty::Clean => false,
+            Dirty::Full => row < self.rows,
+            Dirty::Partial => self.row_dirty.get(usize::from(row)).copied() == Some(true),
+        }
+    }
+
+    /// The selected columns of row `row`, inclusive at both ends, or `None` when the
+    /// selection does not reach the row.
+    pub fn row_selection(&self, row: u16) -> Option<(u16, u16)> {
+        self.selection.get(usize::from(row)).copied().flatten()
+    }
+}
+
+impl Screen<Cell> {
     /// Row `row`'s text: the cells' text in order, an empty cell as one space, with
     /// trailing spaces trimmed. A wide character's spacer cell reads as a space too.
     /// `""` past the last row.
@@ -194,23 +219,6 @@ impl Screen {
             .collect();
         text.truncate(text.trim_end_matches(' ').len());
         text
-    }
-
-    /// Whether row `row` changed since the previous [`Terminal::screen`]. Every row is
-    /// dirty when [`dirty`](Self::dirty) is [`Dirty::Full`], none when it is
-    /// [`Dirty::Clean`]; `false` past the last row.
-    pub fn row_dirty(&self, row: u16) -> bool {
-        match self.dirty {
-            Dirty::Clean => false,
-            Dirty::Full => row < self.rows,
-            Dirty::Partial => self.row_dirty.get(usize::from(row)).copied() == Some(true),
-        }
-    }
-
-    /// The selected columns of row `row`, inclusive at both ends, or `None` when the
-    /// selection does not reach the row.
-    pub fn row_selection(&self, row: u16) -> Option<(u16, u16)> {
-        self.selection.get(usize::from(row)).copied().flatten()
     }
 }
 
@@ -810,6 +818,26 @@ impl Terminal {
         self.get_string(ffi::GHOSTTY_TERMINAL_DATA_PWD)
     }
 
+    /// Keeps at most `lines` rows of scrollback, and lifts libghostty-vt's default byte limit,
+    /// so the line count alone bounds it. The library drops whole pages, so a full scrollback
+    /// holds between `lines` less a page's rows and `lines`.
+    pub fn set_scrollback_lines(&mut self, lines: usize) -> Result<(), Error> {
+        let unlimited = usize::MAX;
+        // SAFETY: the Terminal invariant; both options read a size_t, which the library copies.
+        unsafe {
+            check(ffi::ghostty_terminal_set(
+                self.terminal,
+                ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES,
+                ptr::from_ref(&unlimited).cast::<c_void>(),
+            ))?;
+            check(ffi::ghostty_terminal_set(
+                self.terminal,
+                ffi::GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES,
+                ptr::from_ref(&lines).cast::<c_void>(),
+            ))
+        }
+    }
+
     /// Scrolls the viewport through the scrollback.
     pub fn scroll_viewport(&mut self, to: ScrollViewport) {
         let (tag, delta) = match to {
@@ -1059,9 +1087,23 @@ impl Terminal {
     }
 
     /// The viewport's cells, cursor and colours, read through a render-state update, with
-    /// what changed since the previous call. Reading consumes that change state: the next
-    /// call reports only what changes after this one.
+    /// what changed since the previous read. Reading consumes that change state: the next
+    /// read reports only what changes after this one.
     pub fn screen(&mut self) -> Result<Screen, Error> {
+        self.screen_with(&[], |cell| cell)
+    }
+
+    /// As [`screen`](Self::screen), but a row libghostty-vt does not report changed is
+    /// `previous`'s row at its index, shared rather than read, and each cell read is made
+    /// into a `C` by `make`.
+    ///
+    /// `previous` holds the rows of the previous read, or rows equal to them. A row it lacks,
+    /// or holds at another width, is read, so `&[]` reads every row.
+    pub fn screen_with<C>(
+        &mut self,
+        previous: &[Arc<[C]>],
+        mut make: impl FnMut(Cell) -> C,
+    ) -> Result<Screen<C>, Error> {
         let mut cols = 0u16;
         let mut rows = 0u16;
         let mut dirty = ffi::GHOSTTY_RENDER_STATE_DIRTY_FALSE;
@@ -1097,11 +1139,12 @@ impl Terminal {
             )?;
         }
 
-        let empty = Cell::default();
-        let mut cells = Vec::with_capacity(usize::from(cols) * usize::from(rows));
+        let full = dirty == ffi::GHOSTTY_RENDER_STATE_DIRTY_FULL;
+        let width = usize::from(cols);
+        let mut row_cells = Vec::with_capacity(usize::from(rows));
         let mut row_dirty = Vec::with_capacity(usize::from(rows));
         let mut selection = Vec::with_capacity(usize::from(rows));
-        for _ in 0..rows {
+        for index in 0..usize::from(rows) {
             // SAFETY: as above; the iterator was populated from the updated render state.
             if !unsafe { ffi::ghostty_render_state_row_iterator_next(self.rows) } {
                 break;
@@ -1119,11 +1162,6 @@ impl Terminal {
                     ffi::GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY,
                     ptr::addr_of_mut!(this_dirty).cast::<c_void>(),
                 ))?;
-                check(ffi::ghostty_render_state_row_get(
-                    self.rows,
-                    ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
-                    ptr::addr_of_mut!(self.cells).cast::<c_void>(),
-                ))?;
                 ffi::ghostty_render_state_row_get(
                     self.rows,
                     ffi::GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION,
@@ -1132,16 +1170,18 @@ impl Terminal {
             };
             row_dirty.push(this_dirty);
             selection.push(selected.then_some((range.start_x, range.end_x)));
-            let row_start = cells.len();
-            // SAFETY: as above; the cells were populated from the current row.
-            while cells.len() - row_start < usize::from(cols)
-                && unsafe { ffi::ghostty_render_state_row_cells_next(self.cells) }
-            {
-                cells.push(self.current_cell()?);
-            }
-            cells.resize(row_start + usize::from(cols), empty.clone());
+            let changed = full || this_dirty;
+            let shared = previous
+                .get(index)
+                .filter(|line| !changed && line.len() == width);
+            row_cells.push(match shared {
+                Some(line) => Arc::clone(line),
+                None => self.read_row(width, &mut make)?,
+            });
         }
-        cells.resize(usize::from(cols) * usize::from(rows), empty);
+        row_cells.resize_with(usize::from(rows), || {
+            (0..width).map(|_| make(Cell::default())).collect()
+        });
         row_dirty.resize(usize::from(rows), false);
         selection.resize(usize::from(rows), None);
 
@@ -1174,7 +1214,7 @@ impl Terminal {
             foreground: colors.foreground.into(),
             background: colors.background.into(),
             cursor_color: colors.cursor_has_value.then(|| colors.cursor.into()),
-            cells,
+            row_cells,
             row_dirty,
             selection,
         })
@@ -1191,6 +1231,32 @@ impl Terminal {
             key,
             ptr::from_mut(out).cast::<c_void>(),
         ))
+    }
+
+    /// The `width` cells of the row `self.rows` is positioned on, each made by `make`; a short
+    /// row is padded with empty cells.
+    fn read_row<C>(
+        &mut self,
+        width: usize,
+        make: &mut impl FnMut(Cell) -> C,
+    ) -> Result<Arc<[C]>, Error> {
+        // SAFETY: the Terminal invariant; `self.rows` is positioned on a row of the state
+        // `screen_with` just updated, and CELLS fills the row-cells handle it is given.
+        unsafe {
+            check(ffi::ghostty_render_state_row_get(
+                self.rows,
+                ffi::GHOSTTY_RENDER_STATE_ROW_DATA_CELLS,
+                ptr::addr_of_mut!(self.cells).cast::<c_void>(),
+            ))?;
+        }
+        let mut line = Vec::with_capacity(width);
+        // SAFETY: as above; the cells were populated from the current row.
+        while line.len() < width && unsafe { ffi::ghostty_render_state_row_cells_next(self.cells) }
+        {
+            line.push(make(self.current_cell()?));
+        }
+        line.resize_with(width, || make(Cell::default()));
+        Ok(line.into())
     }
 
     /// The cell `self.cells` is positioned on.
@@ -1250,10 +1316,13 @@ impl Terminal {
         })
     }
 
-    /// The current cell's grapheme cluster as UTF-8, retried once with the length the
-    /// library asks for when the inline buffer is too small.
+    /// The current cell's grapheme cluster as UTF-8, read into a stack buffer, and retried on
+    /// the heap with the length the library asks for when that is too small. An empty cell
+    /// allocates nothing.
     fn current_text(&self) -> Result<String, Error> {
-        let mut bytes = vec![0u8; 32];
+        let mut inline = [0u8; 32];
+        let mut heap = Vec::new();
+        let mut bytes: &mut [u8] = &mut inline;
         loop {
             let mut buffer = ffi::GhosttyBuffer {
                 ptr: bytes.as_mut_ptr(),
@@ -1270,12 +1339,13 @@ impl Terminal {
                 )
             };
             if code == ffi::GHOSTTY_OUT_OF_SPACE && buffer.len > bytes.len() {
-                bytes.resize(buffer.len, 0);
+                heap.resize(buffer.len, 0);
+                bytes = &mut heap;
                 continue;
             }
             check(code)?;
-            bytes.truncate(buffer.len);
-            return Ok(String::from_utf8_lossy(&bytes).into_owned());
+            let text = bytes.get(..buffer.len).unwrap_or_default();
+            return Ok(String::from_utf8_lossy(text).into_owned());
         }
     }
 

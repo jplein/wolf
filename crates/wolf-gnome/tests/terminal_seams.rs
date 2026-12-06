@@ -10,6 +10,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gdk::ModifierType;
 
@@ -84,7 +85,10 @@ fn frame(cols: u16, rows: u16) -> TerminalFrame {
         version: 1,
         cols,
         rows,
-        cells: vec![TerminalCell::default(); usize::from(cols) * usize::from(rows)],
+        row_cells: vec![
+            Arc::from(vec![TerminalCell::default(); usize::from(cols)]);
+            usize::from(rows)
+        ],
         row_versions: vec![1; usize::from(rows)],
         cursor: Some(TerminalCursor {
             col: 0,

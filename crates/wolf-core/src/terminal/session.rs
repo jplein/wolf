@@ -19,10 +19,11 @@ use wolf_vt::{
 use super::pty;
 use super::router::{Route, Router, CTRL_W};
 use super::{
-    TerminalColours, TerminalCommand, TerminalCursor, TerminalFrame, TerminalId,
+    TerminalCell, TerminalColours, TerminalCommand, TerminalCursor, TerminalFrame, TerminalId,
     TerminalMouseEvent, TerminalMouseKind, TerminalRegistry, TerminalScrollEvent,
     TerminalScrollbar, DEFAULT_CELL_PX, DEFAULT_SIZE, TERMINAL_HANGUP_GRACE,
     TERMINAL_PUBLISH_INTERVAL, TERMINAL_RENDER_HOLD_MAX, TERMINAL_REPLY_QUEUE_MAX,
+    TERMINAL_SCROLLBACK_LINES,
 };
 use crate::input::{Key, KeyEvent, MouseButton, ScrollDirection};
 use crate::redraw::WakeFn;
@@ -102,9 +103,11 @@ struct TermState {
     cell_px: (u32, u32),
     version: u64,
     row_versions: Vec<u64>,
-    /// Something changed since the last publish.
+    /// The last frame built, whose rows the next one shares.
+    last: Option<Arc<TerminalFrame>>,
+    /// Something may have changed since the last frame.
     dirty: bool,
-    /// The next publish stamps every row.
+    /// The next frame reads and stamps every row.
     full: bool,
     /// When the program's synchronized update began, while it defers publishing.
     hold_since: Option<Instant>,
@@ -135,6 +138,8 @@ impl Session {
         let mut vt = Terminal::new(cols, rows).map_err(io::Error::other)?;
         vt.resize(cols, rows, DEFAULT_CELL_PX.0, DEFAULT_CELL_PX.1)
             .map_err(io::Error::other)?;
+        vt.set_scrollback_lines(TERMINAL_SCROLLBACK_LINES)
+            .map_err(io::Error::other)?;
         let base_palette = vt.palette();
         let shell = command
             .program
@@ -149,6 +154,7 @@ impl Session {
             cell_px: DEFAULT_CELL_PX,
             version: 0,
             row_versions: Vec::new(),
+            last: None,
             dirty: true,
             full: true,
             hold_since: None,
@@ -183,7 +189,7 @@ impl Session {
                 shell,
                 pid,
                 state: Mutex::new(state),
-                frame: RwLock::new(Arc::new(first)),
+                frame: RwLock::new(first),
                 writer: Mutex::new(Some(tx)),
                 writer_stop: writer_stop.clone(),
                 replies_queued: replies_queued.clone(),
@@ -552,8 +558,8 @@ impl Session {
         }
     }
 
-    fn store(&self, frame: TerminalFrame) {
-        *self.frame.write() = Arc::new(frame);
+    fn store(&self, frame: Arc<TerminalFrame>) {
+        *self.frame.write() = frame;
     }
 }
 
@@ -683,49 +689,36 @@ impl TermState {
         out
     }
 
-    /// Reads the emulator into a new frame, stamping the rows that changed with its version.
-    fn build_frame(&mut self, shell: &str) -> Option<TerminalFrame> {
-        let screen = self.vt.screen().ok()?;
-        self.version += 1;
-        let version = self.version;
+    /// Reads the emulator into a new frame, stamping the rows that changed with its version,
+    /// or returns `None` when no row and no other field changed since the last frame.
+    fn build_frame(&mut self, shell: &str) -> Option<Arc<TerminalFrame>> {
+        let previous: &[Arc<[TerminalCell]>] = match &self.last {
+            Some(last) if !self.full => &last.row_cells,
+            _ => &[],
+        };
+        let screen = self.vt.screen_with(previous, terminal_cell).ok()?;
         let rows = usize::from(screen.rows);
-        let all = self.full || screen.dirty == Dirty::Full || self.row_versions.len() != rows;
-        self.row_versions.resize(rows, version);
-        for (row, stamp) in (0..screen.rows).zip(self.row_versions.iter_mut()) {
-            if all || screen.row_dirty(row) {
-                *stamp = version;
+        let all = self.full || screen.dirty == Dirty::Full || previous.len() != rows;
+        let version = self.version + 1;
+        let mut stamps = self.row_versions.clone();
+        stamps.resize(rows, version);
+        let mut changed = false;
+        let mut row_cells = Vec::with_capacity(rows);
+        for (index, line) in screen.row_cells().iter().enumerate() {
+            let kept = previous.get(index).filter(|prev| !all && *prev == line);
+            if kept.is_none() {
+                changed = true;
+                stamps[index] = version;
             }
-        }
-        self.dirty = false;
-        self.full = false;
-
-        let mut cells = Vec::with_capacity(rows * usize::from(screen.cols));
-        for row in 0..screen.rows {
-            for col in 0..screen.cols {
-                let cell = screen.cell(col, row).cloned().unwrap_or_default();
-                cells.push(super::TerminalCell {
-                    text: cell.text,
-                    fg: cell.fg.map(core_rgb),
-                    bg: cell.bg.map(core_rgb),
-                    bold: cell.bold,
-                    faint: cell.faint,
-                    italic: cell.italic,
-                    underline: cell.underline,
-                    strikethrough: cell.strikethrough,
-                    inverse: cell.inverse,
-                    invisible: cell.invisible,
-                    blink: cell.blink,
-                    width: cell.width,
-                });
-            }
+            row_cells.push(Arc::clone(kept.unwrap_or(line)));
         }
         let bar = self.vt.scrollbar();
-        Some(TerminalFrame {
-            version,
+        let mut frame = TerminalFrame {
+            version: self.version,
             cols: screen.cols,
             rows: screen.rows,
-            cells,
-            row_versions: self.row_versions.clone(),
+            row_cells,
+            row_versions: stamps,
             cursor: screen.cursor.map(|cursor| TerminalCursor {
                 col: cursor.col,
                 row: cursor.row,
@@ -749,7 +742,18 @@ impl TermState {
             pwd: self.pwd.clone(),
             shell: shell.to_owned(),
             exited: self.exited,
-        })
+        };
+        self.dirty = false;
+        if !all && !changed && self.last.as_deref() == Some(&frame) {
+            return None;
+        }
+        frame.version = version;
+        self.version = version;
+        self.row_versions.clone_from(&frame.row_versions);
+        self.full = false;
+        let frame = Arc::new(frame);
+        self.last = Some(Arc::clone(&frame));
+        Some(frame)
     }
 }
 
@@ -856,7 +860,7 @@ impl Reader {
         *self.session.reported_dir.lock() = reported.filter(|dir| dir.is_dir());
     }
 
-    fn publish(&mut self, frame: TerminalFrame) {
+    fn publish(&mut self, frame: Arc<TerminalFrame>) {
         self.session.store(frame);
         (self.session.wake)();
         // Taken after the wake, so the next publish waits a full interval after it.
@@ -1103,6 +1107,24 @@ fn vt_rgb(colour: Rgb) -> wolf_vt::Rgb {
         r: colour.r,
         g: colour.g,
         b: colour.b,
+    }
+}
+
+/// A cell of the emulator's screen as a frame holds it.
+fn terminal_cell(cell: wolf_vt::Cell) -> TerminalCell {
+    TerminalCell {
+        text: cell.text,
+        fg: cell.fg.map(core_rgb),
+        bg: cell.bg.map(core_rgb),
+        bold: cell.bold,
+        faint: cell.faint,
+        italic: cell.italic,
+        underline: cell.underline,
+        strikethrough: cell.strikethrough,
+        inverse: cell.inverse,
+        invisible: cell.invisible,
+        blink: cell.blink,
+        width: cell.width,
     }
 }
 

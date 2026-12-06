@@ -9,12 +9,14 @@
 //! program's DECCOLM grid and reaching the pty that grid left behind, the shell's environment and
 //! cwd, the shell starting with `SIGPIPE` at its default, id allocation, a failed spawn, the
 //! placeholder's binding in `Snapshot.win_buffers`, `pane_status` for a terminal pane, row
-//! versions, publishing through the wake without `seq`, the publish coalescing, the render hold
-//! of synchronized output, the colours taken from the editor, typed `:terminal`, and every
-//! shorter form Neovim accepts for it down to `:te`, opening a session in the current window, a
-//! session marked not shown feeding its emulator and answering its program while it publishes
-//! nothing and fires no wake, and showing it again publishing every row at once without moving
-//! `Snapshot.generation`.
+//! versions, a one-row change republishing that row and sharing the rest with the frame before,
+//! output that changes nothing visible publishing no frame while a title-only change still
+//! publishes, the scrollback holding `TERMINAL_SCROLLBACK_LINES` rows, publishing through the
+//! wake without `seq`, the publish coalescing, the render hold of synchronized output, the
+//! colours taken from the editor, typed `:terminal`, and every shorter form Neovim accepts for
+//! it down to `:te`, opening a session in the current window, a session marked not shown feeding
+//! its emulator and answering its program while it publishes nothing and fires no wake, and
+//! showing it again publishing every row at once without moving `Snapshot.generation`.
 //!
 //! ## Premises about the components
 //!
@@ -41,10 +43,19 @@
 //!   reply to `ESC [ c`, on both platforms. The hidden-session test's `terminal_cwd` poll
 //!   measures it, with `terminal_reports.rs` measuring that a session answers `ESC [ c` and
 //!   `terminal_input.rs` that an `OSC 7` with an empty host is decoded.
+//! - libghostty-vt reports an SGR reset, a BEL and an `OSC 0` title as no change to any row,
+//!   and a rewrite of a row's own text as a change to that row alone. The no-change test's
+//!   version count measures it.
+//! - Printing at the cursor without leaving its row dirties that row alone, which the
+//!   row-sharing test's untouched rows measure.
+//! - libghostty-vt's scrollback line limit counts rows, holds exactly the limit until it is
+//!   first passed, and then drops a whole page, so a few lines past the limit leave fewer than
+//!   the limit. The scrollback test's two bounds measure it.
 
 mod common;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{
@@ -53,8 +64,9 @@ use common::{
     start_core_recording, term_key, terminal_windows, wait_for_text, FlushWaiter, POLL_INTERVAL,
 };
 use wolf_core::{
-    Key, Rgb, SplitOrientation, TerminalCommand, TerminalId, TerminalTarget, WolfCore, NO_NAME,
-    TERMINAL_PUBLISH_INTERVAL, TERMINAL_RENDER_HOLD_MAX,
+    Key, Rgb, SplitOrientation, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget,
+    WolfCore, NO_NAME, TERMINAL_PUBLISH_INTERVAL, TERMINAL_RENDER_HOLD_MAX,
+    TERMINAL_SCROLLBACK_LINES,
 };
 
 /// How long a session is left alone before a measurement that a stray publish would spoil.
@@ -763,6 +775,197 @@ fn row_versions_follow_the_rows_that_change() {
         "a resize redraws every row, so every row's version must be the frame's {}; these rows \
          (row, version) are not: {stale:?}. A full redraw is being treated as a partial one.",
         f3.version
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Output that changes one row republishes that row alone: every other row shares the earlier
+/// frame's allocation and keeps its version, and the changed row gets a new one and a newer
+/// version.
+///
+/// A frame that reads every row, as showing a session or a colour push makes, shares none, so
+/// the settle before the first frame keeps one out of the pair compared.
+#[test]
+fn a_changed_row_is_republished_and_the_rest_shared() {
+    let (core, waiter, _cwd) = start_core();
+    let script = "stty -echo; printf ready; read x; printf AAA; exec sleep 1000";
+    let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
+    wait_for_text(&core, &waiter, id, "ready");
+    settle_for(&waiter, QUIET_SETTLE);
+    let f0 = frame_of(&core, id);
+
+    core.terminal_key(id, term_key(Key::Enter));
+    let f1 = poll_frame(&core, &waiter, id, "`readyAAA` on row 0", |frame| {
+        frame.row_text(0) == "readyAAA"
+    });
+    assert_eq!(
+        (f1.row_cells.len(), f1.row_versions.len()),
+        (f0.row_cells.len(), f0.row_versions.len()),
+        "premise: the session was not resized, so both frames must hold as many rows, but \
+         (row_cells, row_versions) went from ({}, {}) to ({}, {}).",
+        f0.row_cells.len(),
+        f0.row_versions.len(),
+        f1.row_cells.len(),
+        f1.row_versions.len()
+    );
+    let unshared: Vec<usize> = (1..f1.row_cells.len())
+        .filter(|row| !Arc::ptr_eq(&f0.row_cells[*row], &f1.row_cells[*row]))
+        .collect();
+    assert!(
+        unshared.is_empty(),
+        "only row 0 changed between frames {} and {}, so every other row must share frame {}'s \
+         allocation, but rows {unshared:?} of {} hold new ones.",
+        f0.version,
+        f1.version,
+        f0.version,
+        f1.row_cells.len()
+    );
+    let restamped: Vec<(usize, u64, u64)> = (1..f1.row_versions.len())
+        .filter(|row| f1.row_versions[*row] != f0.row_versions[*row])
+        .map(|row| (row, f0.row_versions[row], f1.row_versions[row]))
+        .collect();
+    assert!(
+        restamped.is_empty(),
+        "only row 0 changed between frames {} and {}, so every other row must keep its version; \
+         these (row, version before, version after) moved: {restamped:?}.",
+        f0.version,
+        f1.version
+    );
+    assert!(
+        !Arc::ptr_eq(&f0.row_cells[0], &f1.row_cells[0]) && f1.row_versions[0] > f0.version,
+        "row 0 changed from {:?} to {:?}, so it must hold a new allocation (shared: {}) and a \
+         version above frame {}'s (it has {}).",
+        f0.row_text(0),
+        f1.row_text(0),
+        Arc::ptr_eq(&f0.row_cells[0], &f1.row_cells[0]),
+        f0.version,
+        f1.row_versions[0]
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Output that changes nothing a frame shows publishes no frame, and a change of the title
+/// alone still publishes one.
+///
+/// The script's first output is an SGR reset, a BEL and a rewrite of row 0's own text from
+/// column 0, which leaves every cell and the cursor where they were. Its second output is the
+/// one frame expected next, so a version one past the first frame's shows that the first was
+/// fed and published nothing, rather than not yet read when the version was looked at.
+#[test]
+fn output_that_changes_nothing_publishes_no_frame() {
+    let (core, waiter, _cwd) = start_core();
+    let script = "stty -echo; printf ready; read x; printf '\\033[0m\\007\\rready'; read y; \
+                  printf done; read z; printf '\\033]0;wolf-title\\007'; exec sleep 1000";
+    let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
+    wait_for_text(&core, &waiter, id, "ready");
+    settle_for(&waiter, QUIET_SETTLE);
+    let f0 = frame_of(&core, id);
+
+    core.terminal_key(id, term_key(Key::Enter));
+    settle_for(&waiter, QUIET_SETTLE);
+    let unchanged = frame_of(&core, id);
+    assert_eq!(
+        unchanged.version,
+        f0.version,
+        "an SGR reset, a BEL and a rewrite of `ready` over itself change nothing a frame shows, so \
+         no frame may be published, but the version moved from {} to {}. The frame reads:\n{}",
+        f0.version,
+        unchanged.version,
+        frame_text(&unchanged)
+    );
+
+    core.terminal_key(id, term_key(Key::Enter));
+    let done = poll_frame(&core, &waiter, id, "`readydone` on row 0", |frame| {
+        frame.row_text(0) == "readydone"
+    });
+    assert_eq!(
+        done.version,
+        f0.version + 1,
+        "the frame showing `done` must be the first published after frame {}, so its version must \
+         be {}, not {}: a higher one means frames were published between them, after the version \
+         was checked above.",
+        f0.version,
+        f0.version + 1,
+        done.version
+    );
+
+    core.terminal_key(id, term_key(Key::Enter));
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        "the title `wolf-title` after the script's OSC 0, which changes no row; none means a \
+         change to the title alone is not published",
+        |frame| frame.title == "wolf-title",
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A session's scrollback holds `TERMINAL_SCROLLBACK_LINES` rows once that many have scrolled
+/// off, and never more after further output.
+///
+/// `line 0` follows `ready` on row 0 and every line ends with a newline, so `rows - 1 + N`
+/// lines leave exactly N rows scrolled off.
+#[test]
+fn the_scrollback_holds_its_constant_of_lines() {
+    let (core, waiter, _cwd) = start_core();
+    let script = "stty -echo; printf ready; read n; \
+                  i=0; while [ $i -lt \"$n\" ]; do echo line $i; i=$((i+1)); done; read x; \
+                  i=0; while [ $i -lt 100 ]; do echo more $i; i=$((i+1)); done; exec sleep 1000";
+    let id = open_session(&core, TerminalTarget::Window(0), sh_script(script));
+    let ready = wait_for_text(&core, &waiter, id, "ready");
+    let rows = usize::from(ready.rows);
+    let lines = TERMINAL_SCROLLBACK_LINES + rows - 1;
+    let limit = TERMINAL_SCROLLBACK_LINES as u64;
+
+    // The cursor on the row below the last line shows that line's newline was fed too.
+    let ends_with = |frame: &TerminalFrame, last: &str| {
+        (0..frame.rows).any(|row| {
+            frame.row_text(row) == last
+                && frame
+                    .cursor
+                    .as_ref()
+                    .is_some_and(|cursor| (cursor.row, cursor.col) == (row + 1, 0))
+        })
+    };
+    run_line(&core, id, &lines.to_string());
+    let last = format!("line {}", lines - 1);
+    let full = poll_frame(
+        &core,
+        &waiter,
+        id,
+        &format!("`{last}` on a row, with the cursor at the start of the row below"),
+        |frame| ends_with(frame, &last),
+    );
+    let kept = full.scrollbar.total - full.scrollbar.len;
+    assert!(
+        kept >= limit,
+        "{lines} lines on {rows} rows scroll {limit} rows off, which a scrollback of \
+         TERMINAL_SCROLLBACK_LINES ({limit}) holds, but it holds {kept} (scrollbar total {}, len \
+         {}).",
+        full.scrollbar.total,
+        full.scrollbar.len
+    );
+
+    core.terminal_key(id, term_key(Key::Enter));
+    let more = poll_frame(
+        &core,
+        &waiter,
+        id,
+        "`more 99` on a row, with the cursor at the start of the row below",
+        |frame| ends_with(frame, "more 99"),
+    );
+    let kept = more.scrollbar.total - more.scrollbar.len;
+    assert!(
+        kept <= limit,
+        "after 100 more lines past a full scrollback, it must hold at most \
+         TERMINAL_SCROLLBACK_LINES ({limit}) rows, but it holds {kept} (scrollbar total {}, len \
+         {}).",
+        more.scrollbar.total,
+        more.scrollbar.len
     );
 
     core.shutdown().expect("shutdown should be Ok");

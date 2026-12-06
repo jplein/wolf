@@ -5605,14 +5605,10 @@ impl FfiTerminalFrame {
         let Some(f) = self.frame.as_ref().filter(|f| row < f.rows) else {
             return Vec::new();
         };
-        let cols = usize::from(f.cols);
-        let start = usize::from(row) * cols;
-        f.cells
-            .get(start..start + cols)
+        f.row_cells
+            .get(usize::from(row))
+            .map(|cells| cells.iter().map(FfiTerminalCell::from_cell).collect())
             .unwrap_or_default()
-            .iter()
-            .map(FfiTerminalCell::from_cell)
-            .collect()
     }
 
     /// Row `row`'s selected columns, inclusive.
