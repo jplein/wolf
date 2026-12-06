@@ -275,8 +275,8 @@ extension PaneContainerView {
       // with no path it is nil, and no local-subresource loading is added.
       let path = previewSourcePaths[win] ?? ""
       let base = path.isEmpty ? nil : URL(fileURLWithPath: path)
-      // `updateStrategy` picks how the render reaches the page; the cached selection is cleared on
-      // both paths. See notes/wolf-macos-decisions.md#how-a-preview-reaches-its-web-view
+      // `updateStrategy` picks how the render reaches the page; both paths clear the cached selection.
+      // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view
       previewSelections[win] = nil
       switch PreviewScrollSeam.updateStrategy(
         html: html,

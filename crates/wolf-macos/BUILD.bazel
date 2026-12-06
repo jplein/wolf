@@ -202,7 +202,7 @@ macos_application(
 )
 
 # `:Wolf` rebuilt at `-c opt` by transition; `manual` stops `//...` building the graph twice.
-# See notes/wolf-macos-decisions.md#why-wolfrelease-is-a-custom-rule
+# See notes/crates-wolf-macos-decisions.md#why-wolfrelease-is-a-custom-rule
 opt_bundle(
     name = "WolfRelease",
     bundle = ":Wolf",
@@ -211,7 +211,7 @@ opt_bundle(
 )
 
 # The archive must reach :InstallWolf through this filegroup, not `$(rootpath :WolfRelease)`.
-# See notes/wolf-macos-decisions.md#why-installwolf-takes-the-archive-through-a-filegroup
+# See notes/crates-wolf-macos-decisions.md#why-installwolf-takes-the-archive-through-a-filegroup
 filegroup(
     name = "wolf_release_archive",
     srcs = [":WolfRelease"],

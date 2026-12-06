@@ -494,7 +494,8 @@ extension PaneContainerView {
 /// picker or dictation, reaches `insertText` whichever pane is active.
 ///
 /// `doCommand(by:)` is also reached as the next responder of a preview's `WKWebView`, and
-/// passes those commands on. See notes/wolf-macos-decisions.md#key-equivalents-over-a-preview
+/// passes those commands on.
+/// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview
 extension PaneContainerView: NSTextInputClient {
   func insertText(_ string: Any, replacementRange: NSRange) {
     let text = (string as? NSAttributedString)?.string ?? (string as? String) ?? ""
@@ -521,7 +522,7 @@ extension PaneContainerView: NSTextInputClient {
 
   /// Types `text` into Neovim as one modifier-free key per scalar, control scalars dropped:
   /// typed rather than pasted, so abbreviations, `textwidth` and Replace mode act on it.
-  /// See notes/wolf-macos-decisions.md#text-input
+  /// See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input
   private func insertEditorText(_ text: String) {
     let events = KeyComposition.charEvents(for: text)
     guard !events.isEmpty else { return }
