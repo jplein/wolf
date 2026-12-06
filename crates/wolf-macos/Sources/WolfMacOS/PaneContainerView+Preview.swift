@@ -424,12 +424,11 @@ extension PaneContainerView {
   /// Focuses the preview pane bound to window `win` (invoked by that pane's
   /// `PreviewClickFocusHandler` when the user clicks anywhere in the preview web
   /// view, which swallows AppKit clicks so the container's `mouseDown` never
-  /// fires there). Mirrors `mouseDown`'s focus path — `handle.focus_win` +
-  /// `setActivePane` — WITHOUT synthesizing a mouse event.
+  /// fires there). Mirrors `mouseDown`'s focus path, `focusClickedPane`, WITHOUT synthesizing a
+  /// mouse event.
   func focusPreviewPane(win: Int64) {
     guard let id = paneForWin(win) else { return }
-    handle.focus_win(win)
-    setActivePane(id)
+    focusClickedPane(id, win: win)
     needsDisplay = true
   }
 

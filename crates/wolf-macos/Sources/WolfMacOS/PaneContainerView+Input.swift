@@ -301,8 +301,7 @@ extension PaneContainerView {
 
     for (id, rect) in paneRects() where rect.contains(point) {
       guard let binding = panes[id] else { return }
-      handle.focus_win(binding.win)
-      setActivePane(id)
+      focusClickedPane(id, win: binding.win)
       needsDisplay = true
       if terminalByPane[id] != nil {
         sendTerminalMouse(

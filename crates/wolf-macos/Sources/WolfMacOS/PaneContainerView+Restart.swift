@@ -47,6 +47,7 @@ extension PaneContainerView {
     panes.removeAll()
     nextPaneId = Self.firstPaneId
     activePane = nil
+    pendingFocus = PendingFocus()
     lastEditorPane = nil
     drawerPaneId = nil
     pendingTerminalRestore = nil

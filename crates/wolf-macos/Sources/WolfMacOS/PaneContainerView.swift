@@ -172,6 +172,9 @@ final class PaneContainerView: NSView {
   /// The currently active pane (cursor target + the one whose statusbar filename
   /// is bold at full strength), if any.
   var activePane: PaneId?
+  /// The pane a click made active before Neovim's current window moved there, which
+  /// `updateActivePane` keeps active until Neovim reports a move (`PendingFocus`).
+  var pendingFocus = PendingFocus()
   /// The terminal-drawer pane, if open. Held in `panes` (so it paints /
   /// hit-tests / sizes via `paneRects()`) but deliberately NOT in `tree` — it is a
   /// full-width, root-bottom pane rendered OUTSIDE the pure `PaneTree` (preserving
@@ -1099,10 +1102,12 @@ final class PaneContainerView: NSView {
   ///
   /// Neovim's current window is trusted: on another pane than the zoomed one, left by a
   /// path the view does not intercept (`<C-w>w`, `:wincmd`), it is a focus move, which
-  /// unzooms (`PaneZoom.Event.focusMove`), and the view follows it.
+  /// unzooms (`PaneZoom.Event.focusMove`), and the view follows it. Nothing changes while
+  /// `pendingFocus` holds a click's pane, before Neovim reports a move from the window it was on.
   private func updateActivePane() {
     var target: PaneId?
     let active = handle.active_win()
+    if pendingFocus.holds(activeWin: active, isBound: { panes[$0] != nil }) { return }
     if active != 0 {
       target = paneForWin(active)
     }
@@ -1154,6 +1159,15 @@ final class PaneContainerView: NSView {
       needsDisplay = true
     }
     syncTerminalFocus()
+  }
+
+  /// Click-to-focus: queues `focus_win` for pane `id`'s window `win` and makes the pane active at
+  /// once, so keys typed before Neovim applies the move reach it, a terminal's session among them.
+  /// `pendingFocus` keeps `updateActivePane` from reading Neovim's earlier window back meanwhile.
+  func focusClickedPane(_ id: PaneId, win: Int64) {
+    pendingFocus.request(pane: id, win: win, current: handle.active_win())
+    handle.focus_win(win)
+    setActivePane(id)
   }
 
   /// Picks the window to bind the first pane to: the active window if it is a

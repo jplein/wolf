@@ -35,7 +35,8 @@
 //! to apply splits (mutate the tree + bind a new pane) and focus-direction moves
 //! (resolve the neighbour in the tree + `focus_win`), detects closed windows (a
 //! bound pane whose grid vanished) and collapses them, resolves pending pane grids,
-//! and reconciles the active pane from `active_win`.
+//! and reconciles the active pane from `active_win` once Neovim has reported any move a
+//! click or a placed file requested ([`crate::pending_focus`]).
 //!
 //! ## Layout persistence
 //!
@@ -128,6 +129,7 @@ use crate::open_request::{self, Placement};
 use crate::other_pane_seam::{self, Side, Target};
 use crate::pane_layout::{self, LiveLayout, PaneView};
 use crate::pane_zoom::{self, RestoreTarget, RestoreTargets, ZoomEvent};
+use crate::pending_focus::PendingFocus;
 use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
@@ -576,9 +578,9 @@ struct PaneInner {
     /// Each keeps its `wolf --wait`, if any, for the core once the file is placed, and the
     /// `(line, col)` it opens at, if any.
     pending_file_opens: RefCell<VecDeque<PendingOpen>>,
-    /// The pane a placed file made active, with Neovim's current window when it was asked to
-    /// move. [`Self::update_active_pane`] keeps that pane until Neovim's window moves.
-    pending_focus: Cell<Option<(PaneId, Option<i64>)>>,
+    /// The pane a click or a placed file made active before Neovim moved there.
+    /// [`Self::update_active_pane`] keeps that pane until Neovim's window moves.
+    pending_focus: Cell<PendingFocus>,
 }
 
 /// A queued file open: its path, its `wolf --wait` and the `(line, col)` it opens at.
@@ -837,10 +839,16 @@ impl PaneInner {
             }
             current
         };
-        if current != Some(win) {
-            self.pending_focus.set(Some((pane, current)));
-        }
+        self.request_focus(pane, win, current);
         self.set_active_pane(Some(pane));
+    }
+
+    /// Records that `pane`, whose window is `win`, is made active while Neovim's current window
+    /// is `current` ([`PendingFocus::request`]).
+    fn request_focus(&self, pane: PaneId, win: i64, current: Option<i64>) {
+        let mut pending = self.pending_focus.get();
+        pending.request(pane, win, current);
+        self.pending_focus.set(pending);
     }
 
     /// Opens `path` in a new Neovim window left of the whole tab and binds it to a new pane
@@ -883,7 +891,7 @@ impl PaneInner {
             .borrow_mut()
             .insert(id, PaneWidgets::new(win, grid, area));
         self.rebuild_pane_area();
-        self.pending_focus.set(Some((id, current)));
+        self.request_focus(id, win, current);
         self.set_active_pane(Some(id));
     }
 
@@ -1988,8 +1996,9 @@ impl PaneInner {
     ///
     /// Neovim's own move to another pane (`<C-w>w`, `:wincmd`) is a focus move, which unzooms
     /// and rebuilds the pane area. A window that resolves to no pane keeps the zoom. The wake
-    /// that first resolves to [`Self::pending_restore_zoom`]'s pane re-zooms it first. Nothing
-    /// changes while Neovim has not yet moved where a placed file's [`Self::pending_focus`] asked.
+    /// that first resolves to [`Self::pending_restore_zoom`]'s pane re-zooms it first.
+    /// Nothing changes while [`Self::pending_focus`] holds a clicked or placed pane, before
+    /// Neovim reports a move from the window it was on at the request.
     fn update_active_pane(&self) {
         let (target, active_win) = {
             let core_ref = self.core.borrow();
@@ -2009,12 +2018,11 @@ impl PaneInner {
             });
             (target, snap.active_win)
         };
-        if let Some((pane, from)) = self.pending_focus.get() {
-            // Neovim has not reported the move a placed file asked for: keep the pane it made active.
-            if active_win == from && self.panes.borrow().contains_key(&pane) {
-                return;
-            }
-            self.pending_focus.set(None);
+        let mut pending = self.pending_focus.get();
+        let held = pending.holds(active_win, |pane| self.panes.borrow().contains_key(&pane));
+        self.pending_focus.set(pending);
+        if held {
+            return;
         }
         let mut rezoomed = false;
         if let Some(leaf) = self
@@ -2361,8 +2369,9 @@ impl PaneInner {
         }
     }
 
-    /// Click-to-focus: focus the clicked pane's Neovim window, mark it active, and
-    /// park GTK keyboard focus on the PERSISTENT cmdline strip.
+    /// Click-to-focus: focus the clicked pane's Neovim window, mark it active at once,
+    /// recording the request in [`Self::pending_focus`], and park GTK keyboard focus on the
+    /// PERSISTENT cmdline strip.
     ///
     /// Reached from an area's primary press ([`Self::on_pane_press`]) and from a press in
     /// a preview's page, through the web view's click gesture that
@@ -2380,8 +2389,13 @@ impl PaneInner {
     fn on_pane_clicked(&self, pane_id: PaneId) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         if let Some(win) = win {
-            if let Some(core) = self.core.borrow().as_ref() {
+            let current = self.core.borrow().as_ref().map(|core| {
+                let current = core.read_snapshot().active_win;
                 core.focus_win(win);
+                current
+            });
+            if let Some(current) = current {
+                self.request_focus(pane_id, win, current);
             }
         }
         self.set_active_pane(Some(pane_id));
@@ -2504,7 +2518,7 @@ impl PaneInner {
         self.views.borrow_mut().clear();
         self.pending_drawer_restore.set(None);
         self.pending_restore_zoom.set(None);
-        self.pending_focus.set(None);
+        self.pending_focus.set(PendingFocus::default());
         // Tears everything down and builds nothing, through `rebuild_pane_area`'s own focus guard;
         // reusing it rather than open-coding teardown keeps the focus-wedge fix through a restart.
         self.rebuild_pane_area();
@@ -2860,7 +2874,7 @@ pub fn build(
         pending_terminal: RefCell::new(None),
         pending_terminal_restore: RefCell::new(None),
         pending_file_opens: RefCell::new(VecDeque::new()),
-        pending_focus: Cell::new(None),
+        pending_focus: Cell::new(PendingFocus::default()),
     });
 
     {

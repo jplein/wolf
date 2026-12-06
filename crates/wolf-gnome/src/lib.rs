@@ -51,6 +51,8 @@
 //! - [`mod@other_pane_seam`]: which pane Preview or Edit in Another Pane binds into, or a split.
 //! - [`mod@pane_zoom`]: the Zoom Pane rules: which pane is zoomed, and which events unzoom it
 //!   or re-zoom it.
+//! - [`mod@pending_focus`]: the pane a click or a placed file made active, held until Neovim's
+//!   window moves.
 //! - [`mod@clipboard_ui`]: the Copy and Paste guards and what crosses each way.
 //! - [`mod@preview_link`]: the URI arithmetic behind a link clicked inside the preview.
 //! - [`mod@preview_ui`]: the Markdown preview's guards, reloads and statusbar lines.
@@ -108,8 +110,8 @@
 //! the folded `Snapshot::cmdline` / `Snapshot::toast` / `Snapshot::pum`, never from
 //! grid 1, with the toast and the popup as overlay surfaces that cost the pane area
 //! no height — so a message taller than its budget scrolls under a pointer gesture
-//! rather than growing the strip. The seams above stay free functions (plus two
-//! plain value types) so they remain testable without a display.
+//! rather than growing the strip. The seams above stay free functions and plain
+//! value types, so they remain testable without a display.
 
 pub mod about;
 pub mod actions;
@@ -150,6 +152,7 @@ pub mod pane_damage;
 pub mod pane_layout;
 pub mod pane_view;
 pub mod pane_zoom;
+pub mod pending_focus;
 pub mod persistence;
 #[path = "overlays/picker.rs"]
 pub mod picker;
