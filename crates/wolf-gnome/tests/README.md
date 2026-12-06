@@ -13,7 +13,7 @@ The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF
 
 Each file's `//!` doc says what it covers.
 
-Most test the library's pure code, with no display, Neovim or compositor: keys; the drawer's share, zoom, the other pane, pane damage and a wake's passes; the preview's link policy, navigation, width and scroll report; the sidebar's search panel and toggles; tabs' titles, focus, bar placement, closing and moving, and Close Window and Quit; the titlebar's background; the saved state, the launch restore and its caps, window stacking, Open Folder and a request from outside Wolf; terminal panes; Save As; the About text; and the frame-time instrument with nothing armed.
+Most test the library's pure code, with no display, Neovim or compositor: keys; the drawer's share, zoom, the other pane, a requested pane's focus, pane damage and a wake's passes; the preview's link policy, navigation, width and scroll report; the sidebar's search panel and toggles; tabs' titles, focus, bar placement, closing and moving, and Close Window and Quit; the titlebar's background; the saved state, the launch restore and its caps, window stacking, Open Folder and a request from outside Wolf; terminal panes; Save As; the About text; and the frame-time instrument with nothing armed.
 
 The rest cover what pure code cannot reach:
 
@@ -55,4 +55,5 @@ What this front-end does that is deliberately not smoked, and what covers it ins
 - **The toggle group's insensitivity in a project-less window.** No smoke clicks the group there, and nothing asserts that `apply_selected_tab` desensitizes it.
 - **The Open File and Open Folder dialogs**, since no portal backend exists under `cage`. An Open Recent palette row reaches the same `AppShell::open_folder`, which [`smoke_headless/open_folder.rs`](smoke_headless/open_folder.rs) and `open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage` drive. The save dialog is driven, under the in-process fallback [Smoke conventions](smoke_headless/README.md#smoke-conventions) requires.
 - **The search panel's other routes**: a result activated over a preview pane, a click on a row, and a file row's collapse toggle. The table of `search_panel::activation_route` covers the first, and those of `row_activation` and `panel_rows` the toggle.
+- **A requested pane held through a wake before Neovim's report.** No smoke can make a wake land between a click and Neovim's report of the move on demand, so [`pending_focus.rs`](pending_focus.rs) covers the rule, and nothing covers its wiring in `pane_view.rs`.
 - **Unsaved-edit recovery as a scenario of its own.** wolf-core's [`swap_recovery.rs`](../../wolf-core/tests/swap_recovery.rs) covers the mechanism, and the crash smoke asserts the unsaved edit on screen after the restart and its absence before the crash.

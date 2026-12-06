@@ -11,7 +11,7 @@ bazel test //crates/wolf-macos:WolfKeyMapTests
 Each test file's test names, with its doc comments and `MARK` lines where it has them, say what it covers. Together they cover:
 
 - **Keys and commands:** the key translation an `NSEvent`'s fields feed, and which keys go through the dead-key composer; the command registry's decoding; the palette's chord and row kinds, and the New Window chord; the command line's composed text and caret; the History menu's rows; and the font-size steps.
-- **Panes:** the pane tree's splits, removes, neighbours, weights and dividers; Zoom Pane and the other pane; a divider's drag and hit test; the terminal drawer's share of the pane area and focus moves across it; a pane's grid size, column cap, insets, cell metrics, statusbar layout and text span, scroll steps and scrollbar; whether a pane is in preview mode; and the picker panel's frame.
+- **Panes:** the pane tree's splits, removes, neighbours, weights and dividers; Zoom Pane and the other pane; a click's focus held until Neovim moves; a divider's drag and hit test; the terminal drawer's share of the pane area and focus moves across it; a pane's grid size, column cap, insets, cell metrics, statusbar layout and text span, scroll steps and scrollbar; whether a pane is in preview mode; and the picker panel's frame.
 - **Rendering and wakes:** which rows and panes a render wake repaints; how a grid row decodes into paint, and a glyph's style; the statusbar's text colours, the titlebar's background and the appearance a mode forces; whether a preview covers a pane's grid; the wake and picker-refresh coalescers, a wake's passes, and the frame-time statistics.
 - **Terminal panes:** a cell's style and the cursor's; which rows repaint; the terminal's size, its pointer mapping and the pane that sizes it; and input routing and focus reports.
 - **Previews:** the reload gate, the navigation admission and click-to-focus; a clicked link's route; the scroll anchor and the saved scroll; copy; and the page's content box and placement.
@@ -39,6 +39,7 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 - `StatusbarTextTests.swift`, with `statusbar_text_table` in [`statusbar_layout.rs`](../../../wolf-gnome/src/statusbar_layout.rs).
 - `OtherPaneSeamTests.swift`, with [`other_pane_seam.rs`](../../../wolf-gnome/tests/other_pane_seam.rs).
 - `PaneZoomTests.swift`, with [`pane_zoom.rs`](../../../wolf-gnome/tests/pane_zoom.rs).
+- `PendingFocusTests.swift`, with [`pending_focus.rs`](../../../wolf-gnome/tests/pending_focus.rs).
 - `WakePassTests.swift`, with [`wake_pass.rs`](../../../wolf-gnome/tests/wake_pass.rs).
 - `WindowCloseSeamTests.swift`, with [`tab_close.rs`](../../../wolf-gnome/tests/tab_close.rs).
 - `OpenFolderSeamTests.swift`, with [`open_folder.rs`](../../../wolf-gnome/tests/open_folder.rs).

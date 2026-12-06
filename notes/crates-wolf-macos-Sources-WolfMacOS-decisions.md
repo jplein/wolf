@@ -128,7 +128,7 @@ A pane joining the layout, by a split or the drawer opening, unzooms, since it m
 
 Hidden terminal views and preview web views are kept with `isHidden` set, never removed. A removed web view reloads and loses its scroll state on unzoom, and one left shown paints over the zoomed pane, since a subview draws above the container's own paint.
 
-The view trusts Neovim's current window: leaving the zoomed pane by a path the view does not intercept, such as `<C-w>w`, `<C-w>p` or `:wincmd`, unzooms and the view follows. There is deliberately no guard for focus still in flight: only a zoom made within one Neovim round trip of a click reads a stale window, which unzooms harmlessly and which no human input reaches. A launch re-zoom is safe under that trust only because the rebuild leaves Neovim's current window on that leaf ([why](wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
+The view trusts Neovim's current window: leaving the zoomed pane by a path the view does not intercept, such as `<C-w>w`, `<C-w>p` or `:wincmd`, unzooms and the view follows. A wake that `PendingFocus` holds for a click returns before it reads a focus move, so a zoom made before Neovim reports the click's move stays ([why](crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)). A launch re-zoom is safe under that trust only because the rebuild leaves Neovim's current window on that leaf ([why](wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 ## Nerd Font icons
 

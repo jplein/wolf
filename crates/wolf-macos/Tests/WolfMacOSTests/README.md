@@ -60,7 +60,7 @@ A new file goes in the target's `srcs`, by [the suites' rule](../README.md#addin
 
 What needs a delivered event, a key window, a loaded page or a screen reaches no test here, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
 
-- **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; and AppKit's hit-testing and cursor rects over the drawer's edge.
+- **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; AppKit's hit-testing and cursor rects over the drawer's edge; and a clicked pane staying active through the wakes before Neovim reports the click's move.
 - **A key window:** the titlebar's active and inactive title colours.
 - **A loaded page:** a preview's scroll capture and its saved scroll's restore; that WebKit asks about `loadHTMLString` as `.other` with its base URL; and that the app's scripts run in their named world with page script off.
 - **A screen:** AppKit's own cascade offset and its clamping of a new window to a real screen.

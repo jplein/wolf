@@ -39,6 +39,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey` in `PaneContainerView+Damage.swift`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - Zoom Pane is the view's geometry alone, and Neovim is never told. A terminal view or a preview web view the zoom hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
+- A click that focuses a pane goes through `focusClickedPane`, which makes the pane active at once and records the request in `PendingFocus`, so `updateActivePane` follows Neovim's current window again only once Neovim reports a window other than the one it was on at the click ([why](../../../../notes/crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)).
 - A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, which logs it and, while the tab's Neovim is alive, shows it in the toast. A programming error or a developer diagnostic keeps `NSLog` alone.
 
 ## Terminal panes

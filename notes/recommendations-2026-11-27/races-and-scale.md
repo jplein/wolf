@@ -34,7 +34,7 @@ Done: split-frames task 14.
 
 ### R3. A click's focus is undone by the next unrelated wake
 
-Open.
+Done: pre-session task 1.
 
 **Medium to low. Verified for the logic on both platforms; frequency not measured.**
 

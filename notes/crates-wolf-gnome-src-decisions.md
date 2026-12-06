@@ -87,6 +87,14 @@ The widget tree, the pane area while a tab is zoomed, the overlay stacking order
 
 Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
 
+## A requested pane is active at once
+
+A click makes its pane active at once on both front-ends, as wolf-macos's [editor area](../crates/wolf-macos/Sources/WolfMacOS/README.md#the-editor-area) states too, and here a file placed in a pane does too, rather than on the wake Neovim reports the move: the move is a `focus_win` queued on core's ordered input channel, and keys typed before Neovim applies it must reach the requested pane. A terminal pane's keys go to its session and never to Neovim ([Input](../specs/terminal-panes.md#input)), so a pane left active meanwhile sends them to the wrong program.
+
+Until Neovim reports the move, a render wake reads its earlier window as `active_win`. Following it would take the active pane back, and the wake after the report would move it again. Each move away from an edit pane captures its cursor through a blocking call, and each move away from a terminal pane reports its focus loss, which rescans the file tree ([The file-tree rescan](../specs/terminal-panes.md#the-file-tree-rescan)). A busy terminal's publishes wake the view too ([Threading and the wake](#threading-and-the-wake)), so such a wake needs no editor activity.
+
+`PendingFocus` drops the request on any window other than the one Neovim was on at the request, rather than holding it until Neovim reaches the requested window, so a move Neovim makes after the request, such as `<C-w>w` typed at once, is followed. A Neovim that leaves its window and returns to it between two wakes therefore looks unmoved, and the requested pane stays active until Neovim's window next moves.
+
 ## Pane weights and dividers
 
 A weight is a proportion of width everywhere it appears, and a divider drag rescales the remainder of a right-leaning chain of `gtk::Paned` rather than the adjacent pair. [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md) gives the reasons and the two floors under a divider.
