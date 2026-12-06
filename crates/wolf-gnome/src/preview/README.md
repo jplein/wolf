@@ -19,7 +19,7 @@ Purpose: the pure URI rulebook for a link clicked in the preview: what it means 
 
 **Decisions**
 
-- Only a `LAUNCH_SCHEMES` scheme answers `OpenExternally`, every other scheme but `file` and `about` is refused, and so is a `file:` authority other than empty or `localhost`: the policy the [macOS seam](../../../wolf-macos/Sources/WolfKeyMap/README.md#previewlinkseamswift) shares ([Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link)).
+- Only a `LAUNCH_SCHEMES` scheme answers `OpenExternally`, every other scheme but `file` and `about` is refused, and so is a `file:` authority other than empty or `localhost`: the policy the [macOS seam](../../../wolf-macos/Sources/WolfKeyMap/PreviewLinkSeam.swift) shares ([Preview trust §5](../../../../specs/preview-trust.md#5-following-a-clicked-link)).
 - Where it diverges from the macOS seam ([why](../../../../notes/wolf-gnome/following-a-link-in-the-preview.md)): `require_gesture` refuses a launch the navigation's `is_user_gesture()` does not vouch for, and a `file:` link core declines is refused by the pane, where macOS edits or reveals it.
 - A linked file's Markdown-ness needs the filesystem, so this module always answers `PreviewFile` and core's gate declines.
 

@@ -70,7 +70,7 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 - Every discriminant below `wolf_ffi_command_count()` decodes to the case whose id `wolf_ffi_command_kind` maps back to that discriminant. So a core command with no Swift case fails, whether its arm is missing or decodes it to another command's case.
 - The count itself and `.max` decode to `nil`.
-- Each of `CommandKind.allCases` decodes from the `wolf_ffi_command_kind` of the id its name gives by the [naming rule](../../Sources/WolfKeyMap/README.md#commandseamswift), which catches a moved arm or a moved `command_kind` constant.
+- Each of `CommandKind.allCases` decodes from the `wolf_ffi_command_kind` of the id its name gives by the [naming rule](../../../../specs/command-lifecycle.md#8-checklist-adding-a-new-command), which catches a moved arm or a moved `command_kind` constant.
 
 **Gotchas**
 
@@ -161,11 +161,11 @@ A test's own files go in a [`scratchDirectory(_:)`](#scratchdirectoryswift), for
 
 #### `GridDamageTests.swift`
 
-**Covers** — [`GridDamage`](../../Sources/WolfKeyMap/Render/README.md#griddamageswift): rows repaint whose version differs, a lower one included, or that lie past the painted count; a pane repaints whole with nothing sampled or a changed key, no row for an unmoved stamp, else its changed rows or nothing; the view repaints whole with nothing sampled, a changed key or a changed pane set; a pane with nothing to repaint is left out; and cursor marks are none when unchanged, else the previous and current that exist.
+**Covers** — [`GridDamage`](../../Sources/WolfKeyMap/Render/GridDamage.swift): rows repaint whose version differs, a lower one included, or that lie past the painted count; a pane repaints whole with nothing sampled or a changed key, no row for an unmoved stamp, else its changed rows or nothing; the view repaints whole with nothing sampled, a changed key or a changed pane set; a pane with nothing to repaint is left out; and cursor marks are none when unchanged, else the previous and current that exist.
 
 #### `GridRowPaintTests.swift`
 
-**Covers** — [`GridRowPaint`](../../Sources/WolfKeyMap/Render/README.md#gridrowpaintswift), on a row holding a wide character and a decorated space: cell texts from the joined text and its ends; a cell on the row's background fills nothing and another its own, an unset background taking `unsetBackground`; a space draws nothing unless underlined or struck, nor does an empty cell; a glyph's foreground and resolved style; disagreeing columns decoding to nothing; a packed colour's set bit; and `inkedText(at:)`.
+**Covers** — [`GridRowPaint`](../../Sources/WolfKeyMap/Render/GridRowPaint.swift), on a row holding a wide character and a decorated space: cell texts from the joined text and its ends; a cell on the row's background fills nothing and another its own, an unset background taking `unsetBackground`; a space draws nothing unless underlined or struck, nor does an empty cell; a glyph's foreground and resolved style; disagreeing columns decoding to nothing; a packed colour's set bit; and `inkedText(at:)`.
 
 **Gotchas** — `colorSet` is checked against `1 << 24`, `mod packed_color`'s `SET` in `crates/wolf-ffi/src/lib.rs`.
 
@@ -422,7 +422,7 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 
 #### `SessionSeamTests.swift`
 
-**Covers** — the [`SessionSeam`](../../Sources/WolfKeyMap/Persistence/README.md#sessionseamswift) write-side decisions, a rule to a test: the close answers and `terminate`'s order; `gatherTab` over every leaf kind, the zoom, focus, drawer, views and sidebar, and its refusals; `contribution` and its cache behind both `mayGather` gates; `orphanedSlots`; `windowState`'s stacking order, its fallback tab and its orphan merge; and `CloseBurst` across a turn.
+**Covers** — the [`SessionSeam`](../../Sources/WolfKeyMap/Persistence/SessionSeam.swift) write-side decisions, a rule to a test: the close answers and `terminate`'s order; `gatherTab` over every leaf kind, the zoom, focus, drawer, views and sidebar, and its refusals; `contribution` and its cache behind both `mayGather` gates; `orphanedSlots`; `windowState`'s stacking order, its fallback tab and its orphan merge; and `CloseBurst` across a turn.
 
 **Gotchas** — the `WolfMacOS` glue that feeds these decisions — `TabCore.onWake`, `teardown`, `AppDelegate.closeBurst`, the live filter in `gatherTree` and `leafContents()` — is compile-verified and manual-smoke.
 
@@ -446,7 +446,7 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 
 #### `StackingOrderTests.swift`
 
-**Covers**: [`StackingOrder`](../../Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) — a focused window moving to the front; a minimized window ordered behind one ranked below it, and taking its rank back when deminimized; the seed putting each window's active tab first, in seed order rather than input order, with a minimized seed window marked; `recency` listing focused tabs first and unfocused ones after; and a removed tab leaving the list.
+**Covers**: [`StackingOrder`](../../Sources/WolfKeyMap/Persistence/StackingOrder.swift) — a focused window moving to the front; a minimized window ordered behind one ranked below it, and taking its rank back when deminimized; the seed putting each window's active tab first, in seed order rather than input order, with a minimized seed window marked; `recency` listing focused tabs first and unfocused ones after; and a removed tab leaving the list.
 
 #### `StateSeamTests.swift`
 
@@ -518,13 +518,13 @@ Purpose: not a test, but the helper that makes a test's own scratch directory, s
 
 #### `WakeCoalescerTests.swift`
 
-**Covers** — [`WakeCoalescer`](../../Sources/WolfKeyMap/Render/README.md#wakecoalescerswift): a burst before the pass runs it once, a wake after the pass started runs it again, and each core's token has its own pending bit.
+**Covers** — [`WakeCoalescer`](../../Sources/WolfKeyMap/Render/WakeCoalescer.swift): a burst before the pass runs it once, a wake after the pass started runs it again, and each core's token has its own pending bit.
 
 **Gotchas** — no queue or thread: the injected `schedule` captures each block, which the test runs by hand.
 
 #### `WakePassTests.swift`
 
-**Covers** — [`WakePass`](../../Sources/WolfKeyMap/Render/README.md#wakepassswift): each way to each pass, and the sessions a background tab or a zoom hides.
+**Covers** — [`WakePass`](../../Sources/WolfKeyMap/Render/WakePass.swift): each way to each pass, and the sessions a background tab or a zoom hides.
 
 #### `WindowCloseSeamTests.swift`
 

@@ -413,7 +413,7 @@ Both front-ends carry an off-by-default measurement of the keystroke-to-pixel pa
 
 ### macOS
 
-The bucket set, the report format and the per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/README.md#framestatsswift)'s doc comments; the caveat that applies to a report as a whole, and the pointer to the rest, are in [WolfKeyMap's decisions](notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#frame-time-instrumentation).
+The bucket set, the report format and most per-bucket caveats are on [`FrameStats.swift`](crates/wolf-macos/Sources/WolfKeyMap/FrameStats.swift)'s doc comments; the caveats on reading `wakes/key` and `prev.html` are in [WolfKeyMap's decisions](notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#frame-time-instrumentation).
 
 **Double-clicking `Wolf.app` shows nothing.** A bundle launched from the Finder is started by `launchd`, so it inherits `launchd`'s stderr, which reaches no terminal, and it does not inherit the shell environment either — so the flag would not even be set.
 

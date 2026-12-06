@@ -6,7 +6,7 @@ A part of [WolfMacOS's decisions](crates-wolf-macos-Sources-WolfMacOS-decisions.
 
 ## Closing a tab asks its Neovim
 
-A user's close of a tab must not drop unsaved changes, and only the tab's own Neovim knows of them. The tab's close button closes the tab's `NSWindow` and calls nothing of Wolf's, so the check lives in `windowShouldClose(_:)`, decided by [`CloseTabSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#closetabseamswift), and Close Tab dispatches `performClose(_:)` to reach it. An unconfirmed close of a live tab answers no and asks the tab's Neovim through `request_close_tab`, which runs `:qa`'s check. The tab is raised first, so a background tab's E37 or E162 shows in its own toast.
+A user's close of a tab must not drop unsaved changes, and only the tab's own Neovim knows of them. The tab's close button closes the tab's `NSWindow` and calls nothing of Wolf's, so the check lives in `windowShouldClose(_:)`, decided by [`CloseTabSeam`](../crates/wolf-macos/Sources/WolfKeyMap/CloseTabSeam.swift), and Close Tab dispatches `performClose(_:)` to reach it. An unconfirmed close of a live tab answers no and asks the tab's Neovim through `request_close_tab`, which runs `:qa`'s check. The tab is raised first, so a background tab's E37 or E162 shows in its own toast.
 
 A drained `close_tab` is Neovim's own verdict, since Neovim sends it only once its check has passed or a `!` forced the quit. So the drain dispatches it confirmed, through `CloseTabSeam.Confirmation`, and the window closes without asking again. The confirmation lasts for that close only and clears once it returns, whether or not the window closed, so a close AppKit declines leaves the tab's next close asking. The menu and the palette reach the same `CommandDispatcher` arm unconfirmed, so they ask, and each command keeps one implementation ([§6](../specs/command-lifecycle.md#6-dispatch--crateswolf-macossourceswolfmacoscommanddispatcherswift)).
 
@@ -20,7 +20,7 @@ A close after the user has confirmed termination, `isTerminating`, is never refu
 
 ## Closing a window and quitting ask every tab
 
-[§9](../specs/application-state.md#9-closing-a-window-and-quitting) gives what Close Window, a tab group's red close button and Quit refuse on, and in what order they ask. Each asks every tab it would close through the silent `request_unsaved`, and [`WindowCloseSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#windowcloseseamswift) decides, a wedged tab counting as clean [as for Close Tab](#closing-a-tab-asks-its-neovim); Quit takes the groups by the coordinator's `StackingOrder`. Only the tab chosen is then raised and asked to echo, through `showUnsaved()`, because an echoing ask would echo in every unsaved tab, background ones included.
+[§9](../specs/application-state.md#9-closing-a-window-and-quitting) gives what Close Window, a tab group's red close button and Quit refuse on, and in what order they ask. Each asks every tab it would close through the silent `request_unsaved`, and [`WindowCloseSeam`](../crates/wolf-macos/Sources/WolfKeyMap/WindowCloseSeam.swift) decides, a wedged tab counting as clean [as for Close Tab](#closing-a-tab-asks-its-neovim); Quit takes the groups by the coordinator's `StackingOrder`. Only the tab chosen is then raised and asked to echo, through `showUnsaved()`, because an echoing ask would echo in every unsaved tab, background ones included.
 
 A tab whose Neovim waits on the user refuses as an unsaved one does, raised without an echo, since core answers its `show_unsaved` with `false` at once, unsent. `unsavedAnswer()` marks an unreachable tab, so its teardown kills its Neovim; Close Window and Quit ask every tab they close, so the mark is fresh when it closes.
 
@@ -34,9 +34,9 @@ Quit's check is `applicationShouldTerminate(_:)`, which the Dock's Quit, a logou
 
 ## State is a tree, and the front-end owns every write
 
-The coordinator walks its live windows and tabs and submits the whole tree, the window state of [application-state.md](../specs/application-state.md), through [`WindowStateCodec`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#windowstatecodecswift), restored at launch before the windows show. Core mirrors no working directory into a store.
+The coordinator walks its live windows and tabs and submits the whole tree, the window state of [application-state.md](../specs/application-state.md), through [`WindowStateCodec`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/WindowStateCodec.swift), restored at launch before the windows show. Core mirrors no working directory into a store.
 
-The stacking order is the coordinator's own [`StackingOrder`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift), never asked of AppKit. A tab moves to the front when its window becomes main, the edge tab focus follows, so a picker panel taking key moves nothing. A minimize marks the window's whole tab group, which AppKit minimizes as one.
+The stacking order is the coordinator's own [`StackingOrder`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift), never asked of AppKit. A tab moves to the front when its window becomes main, the edge tab focus follows, so a picker panel taking key moves nothing. A minimize marks the window's whole tab group, which AppKit minimizes as one.
 
 Every Alive render-wake pass, which a burst of core wakes shares, requests a commit, beside the other triggers. Opening, splitting or closing a pane fires nothing else, and a force quit or crash skips the terminate commit, so without it those files are lost.
 
@@ -72,7 +72,7 @@ That ordering holds because `wolf_toggle_terminal`'s split reports the drawer cu
 
 ## Opening a folder
 
-[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#openfolderseamswift) for the step over every live tab's directory. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
+[§6](../specs/application-state.md#6-opening-a-folder) is the rule. File > Open Folder…, the empty state's button, File > Open Recent and the palette's Open Recent row all reach `AppDelegate.openFolder(_:from:)` with the key window's view, `nil` when no Wolf window is key. It canonicalizes the path and asks [`OpenFolderSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/OpenFolderSeam.swift) for the step over every live tab's directory. A focus's `raise()` deminiaturizes a minimized window first, since ordering it front alone leaves it in the Dock.
 
 **A fill replaces the empty tab; it never chdirs it.** Core's cwd moves only when Neovim reports `DirChanged`, so a rebuild racing a chdir would start the drawer's shell and a terminal leaf whose saved directory is gone in the old directory. A snapshot between the chdir and the rebuild would also write a one-pane tab over the folder's project state. So a new tab on the folder, its Neovim started there, joins the empty tab's group with `addTabbedWindow(_:ordered: .above)` and becomes key, and only then does the empty window close.
 
@@ -88,7 +88,7 @@ The palette lists every recent directory, the invoking tab's own included, whose
 
 ## Opening files from outside Wolf
 
-[The `wolf` command and opening files](../specs/cli-and-file-open.md) is the rule. Core resolves each request and chooses its pane; the coordinator routes it through [`FileOpenSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#fileopenseamswift) and acts on the choice.
+[The `wolf` command and opening files](../specs/cli-and-file-open.md) is the rule. Core resolves each request and chooses its pane; the coordinator routes it through [`FileOpenSeam`](../crates/wolf-macos/Sources/WolfKeyMap/FileOpenSeam.swift) and acts on the choice.
 
 **The listener binds before the restore, and requests wait for its end.** `applicationDidFinishLaunching` binds the open channel before the launch restore, so a `wolf` that launched the app connects as soon as it can. `handleOpenRequests()` keeps each request in `openQueue` until the restore, or a fresh run's empty window, is in place, so a cold launch restores the session first ([§2](../specs/cli-and-file-open.md#when-wolf-is-not-running)). Quitting stops the listener first, so no `wolf` hands a request to an app that is quitting.
 
@@ -108,6 +108,6 @@ The palette lists every recent directory, the invoking tab's own included, whose
 
 [§7](../specs/application-state.md#7-new-windows-and-tabs) is the rule, and `AppDelegate.newWindowPlacement(stored:)` its macOS half.
 
-**The active window is the stacking order's first, never the key window**, as §2 defines it. [`StateSeam.newWindowFrame`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stateseamswift) takes its size through `normalFrame`, so a zoomed or full-screen window lends its earlier size, and starts the cascade from the top-left of its live frame, so the new window cascades from where that window is on screen.
+**The active window is the stacking order's first, never the key window**, as §2 defines it. [`StateSeam.newWindowFrame`](../crates/wolf-macos/Sources/WolfKeyMap/Persistence/StateSeam.swift) takes its size through `normalFrame`, so a zoomed or full-screen window lends its earlier size, and starts the cascade from the top-left of its live frame, so the new window cascades from where that window is on screen.
 
 Only the new window moves, and a placed window opens standalone, as `NSWindow.cascade(fromTopLeft:size:)` and `build()` say.

@@ -6,7 +6,7 @@ The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfMacOS/READ
 
 ## Text input
 
-An editor pane's keys go to Neovim through `KeyComposer` or `WolfKeyMap.translate`, never through the input context. Only a terminal pane's keys go through `interpretKeyEvents`, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift)'s rules. Neovim's normal-mode keys are commands, so an input method in front of every key would compose them. Routing insert-mode keys alone through it would also need marked text drawn over a Neovim pane, which only a terminal pane's view draws.
+An editor pane's keys go to Neovim through `KeyComposer` or `WolfKeyMap.translate`, never through the input context. Only a terminal pane's keys go through `interpretKeyEvents`, by [`TerminalInputSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift)'s rules. Neovim's normal-mode keys are commands, so an input method in front of every key would compose them. Routing insert-mode keys alone through it would also need marked text drawn over a Neovim pane, which only a terminal pane's view draws.
 
 Text inserted with no keystroke, from the emoji picker (the Character Viewer) or dictation, reaches `insertText` in either pane. With no terminal active it is typed into Neovim as one modifier-free `Char` per scalar, control scalars dropped (`KeyComposition.charEvents`), as GNOME types its input method's commit.
 
@@ -16,7 +16,7 @@ It is typed, not pasted. On the pinned Neovim, `nvim_paste` in insert mode skips
 
 `wolf-core` runs tokio on its own threads and fires a wake on `flush` and on each terminal session's frame publish. The wake is the registered `extern "C"` callback (see [`wolf-ffi`](../crates/wolf-ffi/README.md)). `WakeBridge` hands it, on the AppKit main thread, to the token's `TabCore`, whose view runs the pass `WakePass` picks and invalidates what changed.
 
-Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#wakecoalescerswift), which keeps a pending bit per core. A burst before the main thread runs the core's pass runs it once, and a wake after the pass started schedules another, since the pass may have read the snapshot before that wake's change. No time passes before a pass, because this wake is the frame.
+Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crates/wolf-macos/Sources/WolfKeyMap/Render/WakeCoalescer.swift), which keeps a pending bit per core. A burst before the main thread runs the core's pass runs it once, and a wake after the pass started schedules another, since the pass may have read the snapshot before that wake's change. No time passes before a pass, because this wake is the frame.
 
 `WolfCoreHandle` is not `Send` and is used only on the main thread.
 
@@ -40,15 +40,15 @@ The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome'
 
 ## What a render wake repaints
 
-A render wake invalidates only what changed since the previous wake's sample, as [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#griddamageswift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
+A render wake invalidates only what changed since the previous wake's sample, as [`GridDamage`](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift) decides. New default colours, cell geometry, view size or set of shown panes repaint the whole view. A change to what a pane's paint reads besides its cells, such as its rectangle, statusbar text or scrollbar viewport, repaints that pane.
 
-Otherwise a pane repaints the rows whose version changed, compared by inequality ([why](../crates/wolf-macos/Sources/WolfKeyMap/Render/README.md#griddamageswift)), and none when its stamp did not move. The cursor's old and new cells repaint on their own, because a cursor move stamps no grid.
+Otherwise a pane repaints the rows whose version changed, compared by inequality ([why](../crates/wolf-macos/Sources/WolfKeyMap/Render/GridDamage.swift)), and none when its stamp did not move. The cursor's old and new cells repaint on their own, because a cursor move stamps no grid.
 
 AppKit unions a layer-backed view's invalidations into one rect per display, so a cursor jump repaints the rows between too. `draw` tests each pane, statusbar strip and row with `needsToDraw(_:)`, and paints over its bounds fill, which is every grid's background.
 
 ## The titlebar
 
-The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift). Its colour is read through `default_bg()` once per full pass, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
+The window's `backgroundColor` shows through its transparent titlebar, by the rule of [`TitlebarBackground`](../crates/wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift). Its colour is read through `default_bg()` once per full pass, as the statusbar strip reads it, and built in sRGB as the grid is, so the titlebar matches the grid below it.
 
 The title text is AppKit's, drawn in the title colours of the window's effective appearance, active or inactive. It follows Wolf's resolved appearance and not the OS's, because an OS in light mode under `appearance: dark` would otherwise draw the light-mode title, nearly invisible on the dark titlebar. It takes no colour from the colorscheme, by the user's decision.
 
@@ -56,9 +56,9 @@ So no window or view sets its own `appearance`: every window inherits the `NSApp
 
 ## The toolbar
 
-The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#historyseamswift), with the window title after its items.
+The toolbar's order is [`HistorySeam.itemIdentifiers`](../crates/wolf-macos/Sources/WolfKeyMap/HistorySeam.swift), with the window title after its items.
 
-The control's selected segment is derived in one place, [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/README.md#sidebartoolbarseamswift), from the sidebar's visibility and mode. `MainWindow` applies it whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`. No path that changes the sidebar sets it: set from each path, the control goes stale after any path that forgets, a later one included, while observing the state misses none.
+The control's selected segment is derived in one place, [`SidebarToolbarSeam`](../crates/wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift), from the sidebar's visibility and mode. `MainWindow` applies it whenever the split item's `isCollapsed` changes and at the end of `showSidebar(panel:)` and `restoreSidebar(_:)`. No path that changes the sidebar sets it: set from each path, the control goes stale after any path that forgets, a later one included, while observing the state misses none.
 
 Each tab is its own `MainWindow`, with its own toolbar and observer, so a tab switch needs no refresh of its own.
 
@@ -74,7 +74,7 @@ Scroll state is pushed out of the page, never pulled. A full load destroys `wind
 
 Three script-message handlers ride on one preview web view's content controller — click-to-focus, scroll state, and selection — under three names that must differ, as `PreviewCopySeam.selectionHandlerName`'s doc comment says. Every one of them must be removed at teardown, or the controller keeps the container alive. They live in the preview world, and `removeScriptMessageHandler(forName:)` clears only the page world, so teardown calls `removeAllScriptMessageHandlers()`.
 
-Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection. The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previewcopyseamswift)'s.
+Edit > Copy reads the pushed selection cache for the same reason the pre-reload capture reads the scroll cache ([why synchronous](crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift.md#synchronous-copy)). That cache is cleared synchronously on both document-replacement paths rather than trusting the page to report the collapse; a push landing before WebKit commits the replacement can still re-populate it, which is benign because such a push reads the live selection. The rules behind the channel and the copy-source decision are [`PreviewCopySeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewCopySeam.swift)'s.
 
 Navigations are counted, not flagged. Two can straddle one page load, because the reload coalescer does not wait for `didFinish`, and WebKit reports the superseded one as a failure — so a failure callback is a routine part of the typing path, not an error path. A count lets a superseded callback decline to commit anything; a flag would let one clear the gate out from under a still-navigating load, which flickers the pane.
 
@@ -82,7 +82,7 @@ Recovery is one step and self-limiting. A failed in-place update clears that win
 
 ## A preview's content width
 
-A preview's `WKWebView` spans its pane below the statusbar strip, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the container, dead to the wheel. The page instead carries an inline style on its root element, [`PreviewWidthSeam`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#previewwidthseamswift)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, so the content lands where an editor's capped grid paints.
+A preview's `WKWebView` spans its pane below the statusbar strip, and the page caps its own content. A view framed to the capped grid rect puts the page's scrollbar beside the content and leaves the margins and padding gutters to the container, dead to the wheel. The page instead carries an inline style on its root element, [`PreviewWidthSeam`](../crates/wolf-macos/Sources/WolfKeyMap/PreviewWidthSeam.swift)'s: the pane padding, plus a `max-width` of the column cap centred by auto side margins unless the source is full width, so the content lands where an editor's capped grid paints.
 
 The style goes on `<html>`, never `<body>`, because `base.css` owns the body's box: its zero padding is what the first-block margin rules and the baseline grid rest on. Every full load carries it in the document's `<html>` tag, so a load never paints uncapped, and a script sets it on each change and after each finished load. Core's render is untouched, so the head stays byte-identical and the body swap above stays sound.
 
@@ -116,11 +116,11 @@ A terminal pane's focus loss is what makes core rescan the project ([The file-tr
 
 Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send `focus_win` for the active pane's window first, on core's ordered input channel, so they act on the pane the view shows active even while a focus move is in flight. A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
 
-The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the tab's view, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer. After a crash-restart, `TabCore.respawnNeovim` hands the view its [`terminalRestore`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#livenessseamswift) steps, which run once the view is ready ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Restart.swift.md#terminal-restore)).
+The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the tab's view, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer. After a crash-restart, `TabCore.respawnNeovim` hands the view its [`terminalRestore`](../crates/wolf-macos/Sources/WolfKeyMap/LivenessSeam.swift) steps, which run once the view is ready ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Restart.swift.md#terminal-restore)).
 
 ## Zoom Pane
 
-[The intents contract](../specs/architecture.md#output-intents-core--front-end) owns what Zoom Pane does, and [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/README.md#panezoomswift) every rule, so `PaneContainerView` holds one value, `zoomedPane`, and its comments say how each path treats it. The toggle considers the tree's leaves plus the drawer, so the drawer can be zoomed.
+[The intents contract](../specs/architecture.md#output-intents-core--front-end) owns what Zoom Pane does, and [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) every rule, so `PaneContainerView` holds one value, `zoomedPane`, and its comments say how each path treats it. The toggle considers the tree's leaves plus the drawer, so the drawer can be zoomed.
 
 Zoom is front-end geometry, and Neovim is never told. `:only` would close the hidden windows, and `<C-w>_`, `<C-w>|` or `:resize` would size Neovim's frames, which are not the pane geometry: the front-end sizes each grid with `ResizeGrid`. The view therefore never touches `tree`, its weights or `drawerWeight`, so an unzoom restores them exactly and the window state records the unzoomed tree.
 

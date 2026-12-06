@@ -25,7 +25,7 @@ Purpose: `TerminalCanvas`, one terminal pane's backing surface: its session's pa
 
 #### `damage.rs`
 
-Purpose: which rows of a frame the canvas repaints. Pure; the port of [`TerminalDamage`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminaldamageswift).
+Purpose: which rows of a frame the canvas repaints. Pure; the port of [`TerminalDamage`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalDamage.swift).
 
 **Public API**
 
@@ -39,7 +39,7 @@ Purpose: which rows of a frame the canvas repaints. Pure; the port of [`Terminal
 
 #### `geometry.rs`
 
-Purpose: sizes a session from its pane, and maps a pointer into the cell pixels core expects. Pure; the port of [`TerminalGeometry`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalgeometryswift).
+Purpose: sizes a session from its pane, and maps a pointer into the cell pixels core expects. Pure; the port of [`TerminalGeometry`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalGeometry.swift).
 
 **Public API**
 
@@ -55,7 +55,7 @@ Purpose: sizes a session from its pane, and maps a pointer into the cell pixels 
 
 #### `input.rs`
 
-Purpose: where a terminal pane's committed text, focus changes and pointer events go. GDK value types in, `wolf-core` values out; the port of [`TerminalInputSeam`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalinputseamswift), less its key routing.
+Purpose: where a terminal pane's committed text, focus changes and pointer events go. GDK value types in, `wolf-core` values out; the port of [`TerminalInputSeam`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift), less its key routing.
 
 **Public API**
 
@@ -72,7 +72,7 @@ Purpose: where a terminal pane's committed text, focus changes and pointer event
 
 #### `style.rs`
 
-Purpose: how one cell paints: its colours after inverse, selection and faint, whether it draws a glyph, and the style the glyph painter takes; also the cursor's colours, span and style. Pure; the port of [`TerminalCellStyle`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/README.md#terminalcellstyleswift).
+Purpose: how one cell paints: its colours after inverse, selection and faint, whether it draws a glyph, and the style the glyph painter takes; also the cursor's colours, span and style. Pure; the port of [`TerminalCellStyle`](../../../wolf-macos/Sources/WolfKeyMap/Terminal/TerminalCellStyle.swift).
 
 **Public API**
 

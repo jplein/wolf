@@ -141,7 +141,7 @@ Purpose: a pane's chrome as arithmetic, which every pixel-to-grid conversion rou
 **Decisions**
 
 - Only `w` and `h` clamp at zero; a non-finite input collapses the whole rectangle, since a NaN origin would poison every pointer event.
-- The centring offset floors to whole device pixels, unlike the [macOS offset](../../wolf-macos/Sources/WolfKeyMap/README.md#panegeometryswift): a half-pixel `cr.translate` resamples every glyph, and this crate has no HiDPI story.
+- The centring offset floors to whole device pixels, unlike the [macOS offset](../../wolf-macos/Sources/WolfKeyMap/PaneGeometry.swift): a half-pixel `cr.translate` resamples every glyph, and this crate has no HiDPI story.
 
 #### `frame_metrics.rs`
 
@@ -252,7 +252,7 @@ Purpose: the pure seam of Open Folder ([§6](../../../specs/application-state.md
 
 #### `open_request.rs`
 
-Purpose: the pure routing of a `wolf` request ([§3–§5](../../../specs/cli-and-file-open.md#3-tab-ids)) to Activate, Open Folder, the tab its `WOLF_TAB_ID` names, or its file's project: `route`, `current_tab`, `placement` and `may_place`. [`coordinator.rs`](#coordinatorrs) acts on it. A port of [`FileOpenSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#fileopenseamswift), keyed by `TabRef`, the `(WindowId, TabId)` pair.
+Purpose: the pure routing of a `wolf` request ([§3–§5](../../../specs/cli-and-file-open.md#3-tab-ids)) to Activate, Open Folder, the tab its `WOLF_TAB_ID` names, or its file's project: `route`, `current_tab`, `placement` and `may_place`. [`coordinator.rs`](#coordinatorrs) acts on it. A port of [`FileOpenSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/FileOpenSeam.swift), keyed by `TabRef`, the `(WindowId, TabId)` pair.
 
 #### `other_pane_seam.rs`
 
@@ -260,7 +260,7 @@ Purpose: the pure rule for the pane Preview or Edit in Another Pane binds into (
 
 **Decisions**
 
-- A port of [`OtherPaneSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#otherpaneseamswift) with no divergence; [`tests/other_pane_seam.rs`](../tests/README.md#other_pane_seamrs) mirrors its tests.
+- A port of [`OtherPaneSeam.swift`](../../wolf-macos/Sources/WolfKeyMap/OtherPaneSeam.swift) with no divergence; [`tests/other_pane_seam.rs`](../tests/README.md#other_pane_seamrs) mirrors its tests.
 - The caller passes the raw pane-area size, as for [`drawer.rs`](#drawerrs)'s `focus_target`, so the preferred neighbour is the pane `<C-w>h/l` reaches.
 
 #### `pane_damage.rs`
@@ -295,7 +295,7 @@ Purpose: the pure Zoom Pane rules: which pane each event leaves zoomed (`zoomed_
 
 **Decisions**
 
-- Ported from [`PaneZoom.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#panezoomswift). Nothing freezes a divider, since none exists while zoomed, and `shown_alone` replaces `visibleRects`, as GTK allocates only the host shown.
+- Ported from [`PaneZoom.swift`](../../wolf-macos/Sources/WolfKeyMap/PaneZoom.swift). Nothing freezes a divider, since none exists while zoomed, and `shown_alone` replaces `visibleRects`, as GTK allocates only the host shown.
 
 **Gotchas**
 
@@ -320,7 +320,7 @@ Purpose: the pure state machine (`RefreshCoalescer`) behind the sidebar's traili
 **Decisions**
 
 - `fire` clears the armed flag before answering, so a batch during a refresh arms a fresh fire. That puts a traversal's last batch in some later fire, and is why this is a trailing timer, not a frame budget, which would drop a wake with nothing armed.
-- **The picker deliberately does not share it**, unlike the [macOS coalescer](../../wolf-macos/Sources/WolfKeyMap/README.md#pickerrefreshcoalescerswift): widening it would risk the picker smokes for nothing this crate needs.
+- **The picker deliberately does not share it**, unlike the [macOS coalescer](../../wolf-macos/Sources/WolfKeyMap/PickerRefreshCoalescer.swift): widening it would risk the picker smokes for nothing this crate needs.
 
 #### `refusal.rs`
 
@@ -383,7 +383,7 @@ Purpose: the pure window stacking order and per-window tab recency (`TabRecency`
 
 **Decisions**
 
-- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/README.md#stackingorderswift) on purpose. Windows rank, not tabs, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or merge. A torn-off tab's new window ranks once it gains focus, and an emptied window leaves the order. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
+- It diverges from [`StackingOrder.swift`](../../wolf-macos/Sources/WolfKeyMap/Persistence/StackingOrder.swift) on purpose. Windows rank, not tabs, because a GNOME window keeps its identity as tabs are dragged in or out, where a macOS tab group can change identity on a tear-off or merge. A torn-off tab's new window ranks once it gains focus, and an emptied window leaves the order. Only Wolf's own Minimize marks a window, because Wayland never tells a client it is minimized, and any focus unmarks it ([why](../../../notes/wolf-gnome/application-state.md)).
 
 #### `state_seam.rs`
 
@@ -400,7 +400,7 @@ Purpose: the per-pane statusbar's rulebook: `statusbar_layout`, `secondary_font_
 
 **Decisions**
 
-- The band is the editor's default background with no label-tier fallback, by the user's decision: this front-end takes no colour from the GTK theme ([Window structure](../../../notes/wolf-gnome/window-structure.md)). The macOS [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#statusbartextswift) applies the same constants, blend and half-away-from-zero rounding and repeats `statusbar_text_table`, so change both together.
+- The band is the editor's default background with no label-tier fallback, by the user's decision: this front-end takes no colour from the GTK theme ([Window structure](../../../notes/wolf-gnome/window-structure.md)). The macOS [`StatusbarText.swift`](../../wolf-macos/Sources/WolfKeyMap/StatusbarText.swift) applies the same constants, blend and half-away-from-zero rounding and repeats `statusbar_text_table`, so change both together.
 - A degenerate input collapses the whole layout to zeros, since an infinite strip leaves an editor one cell; a zero-height strip leaves a usable pane.
 
 **Gotchas**
@@ -456,7 +456,7 @@ Purpose: the pure title seam of the window and each tab: the working directory w
 
 #### `titlebar_background.rs`
 
-Purpose: the background of the header bar, the tab bar and an empty tab's view, by [Theming](../../../specs/architecture.md#theming)'s rule: the pure decisions (`titlebar_background`, `empty_state_background`, `stylesheet_update`), their stylesheets (`titlebar_css`, `empty_state_css`), and the providers applying them. The counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/README.md#titlebarbackgroundswift).
+Purpose: the background of the header bar, the tab bar and an empty tab's view, by [Theming](../../../specs/architecture.md#theming)'s rule: the pure decisions (`titlebar_background`, `empty_state_background`, `stylesheet_update`), their stylesheets (`titlebar_css`, `empty_state_css`), and the providers applying them. The counterpart of [`TitlebarBackground.swift`](../../wolf-macos/Sources/WolfKeyMap/TitlebarBackground.swift).
 
 **Decisions**
 

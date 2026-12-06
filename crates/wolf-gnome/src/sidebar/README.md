@@ -34,7 +34,7 @@ Purpose: the window's sidebar, a `gtk::Stack` of Files ([`tree_view.rs`](#tree_v
 
 #### `sidebar_toggles.rs`
 
-Purpose: the header bar's sidebar control, an `adw::ToggleGroup` of Files and Search after Back/Forward, which shows the sidebar's page, switches it and hides the sidebar. The counterpart of [`SidebarToolbarSeam.swift`](../../../wolf-macos/Sources/WolfKeyMap/Sidebar/README.md#sidebartoolbarseamswift); the pure seams are `active_toggle`, `toggle_click` (the active toggle hides, another shows its page) and `toggle_at`.
+Purpose: the header bar's sidebar control, an `adw::ToggleGroup` of Files and Search after Back/Forward, which shows the sidebar's page, switches it and hides the sidebar. The counterpart of [`SidebarToolbarSeam.swift`](../../../wolf-macos/Sources/WolfKeyMap/Sidebar/SidebarToolbarSeam.swift); the pure seams are `active_toggle`, `toggle_click` (the active toggle hides, another shows its page) and `toggle_at`.
 
 **Decisions**
 
