@@ -1,0 +1,77 @@
+# Decisions of `runtime/nvim/`
+
+Last verified at commit `c387ce60d4a194641d655c5d0c540af52f60e883`.
+
+The rationale for the decisions in [`runtime/nvim/README.md`](../runtime/nvim/README.md). The measurements behind the options are in [the captive Neovim's options](captive-nvim-options.md), those behind the command-line routing in [its own note](captive-nvim-command-line.md), and the mechanisms in [the `init.lua` mirror](runtime/nvim/init.lua.md).
+
+## Sibling first
+
+A treesitter tree beside `init.lua` wins over the environment because that keeps a bundle self-contained. A developer with the devShell's variables exported who launches the `.app` must not have its Mach-O parsers silently replaced by the Linux-built tree, and a `dlopen` failure inside a `pcall` would be the only symptom.
+
+## Swap files
+
+`WOLF_SWAP_DIR` is stable across respawns, so a fresh Neovim can recover a crashed one's edits. The trailing `//` on `'directory'` makes Neovim encode the full path into each swap name, so identical basenames in different directories do not collide. Setting `'directory'` to that one directory also drops the default leading `.` entry, which would put a `.swp` beside the user's file.
+
+## Write backups
+
+With `'writebackup'` off, a write that stops partway leaves the file truncated. `'backup'` is off, so a write that succeeds deletes its copy. `'backupcopy'` is `yes`, so the file is overwritten in place, never renamed away, keeping its inode, hard links, extended attributes and the file watcher's view of it.
+
+`'backupskip'` is empty, since its default skips `$TMPDIR` and exists for a renaming backup. `'backupdir'` never holds the default's `.`, which puts a `file~` beside the user's file. Core creates the directory before launch, because one Neovim cannot create fails every save with `E303` ([measurements](captive-nvim-options.md#write-backups)).
+
+## Modelines
+
+With modelines on, prose such as `Some notes, ex: buy milk` in a file's first or last five lines reads as a modeline and raises `E518`, which refuses [`wolf_open_split_left`](../specs/init-lua-contract.md#wolf_open_split_leftpath) and shows as a toast on an open or a restore. A real modeline could also turn the document's swap file off or make its buffer `nofile`.
+
+## Spell checking
+
+Measured on the pinned Neovim, a `FileType` autocmd registered after `syntax on` never fires for a markdown startup file argument. The pattern is `*` because Neovim's reset from the global value on a buffer switch turns spell on everywhere once anything sets `vim.o.spell`. Core creates the spell directory before launch because Neovim never creates an explicitly set spellfile's parent, and `zg` would fail with `E484` silently.
+
+## Spell file downloads
+
+Neovim raises `SpellFileMissing` inside the core call that enters a buffer whose language has no spell file, and can raise it again afterwards. A prompt shown inside that call could not be answered by a front-end blocked on it, as on a split or a restore, so the handler waits for the call to return. It asks once per language because the plugin's own handler asks again after a decline.
+
+The file lands through a `stdpath("data")/site/spell` link because that data directory is private, and `stdpath("data")/site` on `'runtimepath'` is where Neovim finds it ([mechanism](captive-nvim-options.md#spell-file-downloads)).
+
+## Command-line routing
+
+Each alternative fails ([measurements](captive-nvim-command-line.md#measurements)). An abbreviation matches one spelling, `QuitPre` cannot refuse a quit, and a `<CR>` map stops the remaining abbreviations from expanding. A `WinNew` reporter cannot refuse a quit either, and would fire for the windows Wolf already reports on its own paths. `:WolfEx` takes no `bar`, so the rest of the line reaches it whole.
+
+## Quit
+
+Normal-mode `ZZ` and `ZQ` map onto the quit because the native keys quit Neovim on a tab's last pane, a crash that ends every wait in the tab with `1` ([§6](../specs/cli-and-file-open.md#6-waiting)). An unforced quit checks hidden buffers too, because the tab's Neovim and all its buffers end when the tab closes, and a forced `:q` passes over only its own window's buffer, the rule Vim's own `:q!` follows ([measurement](captive-nvim-command-line.md#measurements)).
+
+## `:bd` and `:bw`
+
+Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. The buffer the current window shows first is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
+
+## Buffer emits
+
+Core's history fold pushes on every observed change, so an intermediate wrong emit persists even if a later emit is correct ([examples](runtime/nvim/init.lua.md#buffer-tracking-emits)).
+
+## Background binds
+
+`wolf_emit_previews`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
+
+## Current-file notifications
+
+One `:edit` of an unloaded file fires three of `wolf_current_file`'s events with the same state, and of a loaded one two, each a notification core must decode and compare with what it holds. The skip stays exact because core applies notifications in order and a restart starts both sides over.
+
+## Markdown notifications
+
+Nothing but a preview reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The browser preview's pin counts because its `tick` route reads `markdown_ticks`. The opening sends so that a preview starts from the current tick and cursor, not ones that went stale while nothing was sent.
+
+## Cursor emit
+
+Without `BufEnter` and `BufWinEnter`, a switch to a previewed buffer that keeps the window's cursor coordinates reports nothing, since it fires no `CursorMoved`. Without the `win_gettype()` guard, a `bufload()` of a previewed, unloaded source fires both inside Neovim's synthetic autocmd window and reports a fabricated line 1, where a background-loaded source must keep the `line == 0` unknown sentinel.
+
+## Untitled naming
+
+Beside a stale swap, the swap that naming creates lands on a `.swo`, which no later session offers. Yielding `Untitled 2.md` also keeps a fresh startup buffer from shadowing the Tier-1 reopen of the crashed `<cwd>/Untitled.md`, which would lose its unsaved edits. In session a live buffer's own swap already collides by name, so only a dead Neovim's leftovers add anything.
+
+## Stale swaps
+
+Nothing reaps a stale swap file because a wrong staleness predicate would silently delete the only copy of someone's unsaved edits. The only delete is the `SwapExists` recover branch's, after the contents are in a buffer.
+
+## Textobjects
+
+The textobjects tree has no environment fallback because nothing off the bundle produces such a tree, and, the tree being inert, no test could tell a fallback from its absence.

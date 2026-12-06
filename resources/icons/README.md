@@ -1,28 +1,18 @@
 # resources/icons/
 
-Application-icon exports, in light and dark variants for both desktop targets:
-
-- `Wolf application icon macOS light/` — the light-appearance macOS icon as PNGs at the classic `.iconset` sizes (16–512 px, each with an `@2x` companion; the largest, `icon-silhouette_512x512@2x.png`, is 1024×1024).
-- `Wolf application icon macos dark/` — the dark-appearance macOS icon, same size set (note the lowercase "macos" in the directory name).
-- `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` — GNOME-sized PNGs (48/64/128/256 px) plus a scalable SVG. The light set is what the Linux package installs; the dark set is unconsumed, for the reason given below.
+Application-icon exports, in light and dark variants for both desktop targets. `Wolf application icon macOS light/` and `Wolf application icon macos dark/`, the latter with a lowercase "macos", hold the macOS icon as PNGs at the classic `.iconset` sizes. `Wolf application icon GNOME light/` and `Wolf application icon GNOME dark/` hold the GNOME icon as 48, 64, 128 and 256 px PNGs plus a scalable SVG. The rationale for the decisions below is in [this directory's decisions file](../../notes/resources-icons-decisions.md).
 
 ## What the build consumes
 
-Two builds read files from here, and each takes a different set.
+macOS takes the 1024×1024 `icon-silhouette_512x512@2x.png` from each macOS directory, which this directory's `BUILD.bazel` exports. The `copy_file` targets `//crates/wolf-macos:wolf_icon_light` and `:wolf_icon_dark` copy them unmodified into the `Wolf.icon/` Icon Composer bundle at build time, beside the committed `crates/wolf-macos/Wolf.icon.json`, so no copies are committed. actool compiles that bundle into `Wolf.app`'s `Assets.car`, which switches with the appearance on macOS Tahoe, and derives every icon size from these masters, so the other macOS sizes are unconsumed.
 
-macOS takes the 1024×1024 `icon-silhouette_512x512@2x.png` from each of the two macOS directories, exported to the build by the `exports_files` in this directory's `BUILD.bazel`.
+Linux takes the four PNGs and the SVG from `Wolf application icon GNOME light/`, named file by file in `flake.nix` rather than as a directory, so the macOS masters beside them never enter the Nix store. The `wolf-gnome` package installs them as `org.wolf.Wolf.png` under `share/icons/hicolor/<n>x<n>/apps/` and `org.wolf.Wolf.svg` under `scalable/apps/`, which the desktop entry's `Icon=org.wolf.Wolf` resolves against. `crates/wolf-gnome/tests/packaged_layout.rs` decodes each installed PNG and requires the pixel size its directory names ([why](../../notes/resources-icons-decisions.md#icon-sizes)).
 
-No copies are committed anywhere. The `copy_file` targets `//crates/wolf-macos:wolf_icon_light` and `:wolf_icon_dark` copy them unmodified into the output tree as `Wolf.icon/Assets/wolf-light.png` and `Wolf.icon/Assets/wolf-dark.png`, assembling the Icon Composer bundle at build time together with the committed `crates/wolf-macos/Wolf.icon.json` (re-materialized as `Wolf.icon/icon.json` by `:wolf_icon_json`).
-
-actool (Xcode 26) then compiles the assembled bundle into `Wolf.app`'s `Assets.car`, with automatic light/dark switching on macOS Tahoe. It derives every icon size per appearance from these 1024×1024 masters, so all the other sizes in the macOS directories are unconsumed by that build.
-
-Linux takes the four PNGs and the SVG from `Wolf application icon GNOME light/`, named file by file in `flake.nix` rather than as a directory, so the macOS masters beside them never enter the Nix store. The `wolf-gnome` package installs them as `org.wolf.Wolf.png` under `share/icons/hicolor/<n>x<n>/apps/` and `org.wolf.Wolf.svg` under `scalable/apps/`, which is what the desktop entry's `Icon=org.wolf.Wolf` resolves against. `crates/wolf-gnome/tests/packaged_layout.rs` decodes each installed PNG and requires the pixel size its directory names, because the theme spec indexes by directory and never re-measures — an export copied into the wrong one passes every existence check and renders soft.
-
-The dark GNOME export is deliberately not installed. The icon-theme spec indexes by size, scale and context and has no appearance axis at all, and both GNOME exports are full-bleed self-contained round icons carrying their own background plate rather than a recolourable symbolic pair — so a dark set installed under any name would either shadow the light one or add an icon nothing ever looks up. The consequence is stated rather than papered over: the Linux icon does not follow the desktop's light/dark preference, where macOS gets that from `Assets.car`.
+The dark GNOME export is deliberately not installed, so the Linux icon does not follow the desktop's light/dark preference, where macOS gets that from `Assets.car` ([why](../../notes/resources-icons-decisions.md#the-dark-gnome-export)).
 
 ## Source of truth and constraints
 
-The Figma project these were exported from is the source of truth — any artwork change starts there, not by editing the PNGs. The macOS layer images must be **full-bleed 1024×1024 with no baked drop shadow**: macOS Tahoe applies its own squircle mask and shadow on top of the layer image, so transparent margins would show the icon's fill color around the edges and a baked shadow would be double-applied.
+The Figma project these were exported from is the source of truth — any artwork change starts there, not by editing the PNGs. The macOS layer images must be **full-bleed 1024×1024 with no baked drop shadow** ([why](../../notes/resources-icons-decisions.md#full-bleed-masters)).
 
 ## Updating the macOS icon
 
