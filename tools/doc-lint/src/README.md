@@ -1,6 +1,6 @@
 # doc-lint/src
 
-The library and binary behind [doc-lint](../README.md), which owns the rule definitions, the language table and the CLI contract. `lib.rs` holds the public API and the drivers that combine the rule modules: `check_files`, behind `--files`, and `check_root`, behind `--root`. `lexer/` lexes each language into comments and string spans; it has no consumer outside this crate, so this README covers it.
+The library and binary behind [doc-lint](../README.md), which owns the rule definitions, each file's language and the CLI contract. `lib.rs` holds the public API and the drivers that combine the rule modules: `check_files`, behind `--files`, and `check_root`, behind `--root`. `lexer/` lexes each language into comments and string spans; it has no consumer outside this crate, so this README covers it.
 
 ## Decisions
 

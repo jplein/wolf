@@ -25,7 +25,7 @@ The fix targets, `:clippy.fix`, `:rustfmt.fix`, `:rustfmt_files.fix` and `:swift
 
 Bazel forbids cross-package globbing, so every package collects its own files. A package with a `BUILD.bazel` loads `comment_srcs` from `//tools/lint:defs.bzl`, calls `comment_srcs()`, declares a `markdown_srcs` filegroup visible to this package, and is listed in both `:all_comment_srcs` and `:all_markdown_srcs`. doc-lint's `bazel-coverage` rule fails the `doc-lint` gate of [`gates.sh`](../../gates.sh) when a package is missing from either list.
 
-`COMMENT_LINT_PATTERNS` in `defs.bzl` must name the same files as doc-lint's [language table](../doc-lint/README.md#languages): `:comments` silently skips a file type missing from it, which only the `--root` run of `gates.sh`'s `doc-lint` gate catches.
+`COMMENT_LINT_PATTERNS` in `defs.bzl` must name the same files as doc-lint's [languages](../doc-lint/README.md#languages): `:comments` silently skips a file type missing from it, which only the `--root` run of `gates.sh`'s `doc-lint` gate catches.
 
 ## Adding a test file
 
@@ -45,12 +45,12 @@ The documentation rules live in [CLAUDE.md](../../CLAUDE.md); this target enforc
 - `changelog` fails prose describing a delta from a past state rather than the present system. Files under a `notes/` directory are exempt.
 - `allcaps` fails an all-caps word that is not an allowlisted acronym and contains no digit.
 - `notes-header` fails a file under a `notes/` directory whose first line that is neither blank nor a heading is not ``Last verified at commit `<40-hex sha>`.``, or which has no such line.
-- `big-file` warns of a doc over `WOLF_MD_MAX_BYTES` (50000) bytes. `markdown_size_check.sh`, a gate step, fails a file that was over it in `HEAD` and grew, as `[big-file-grew]`, and a new or renamed file over it, as `[big-file-new]`.
-- `big-readme` warns of a `README.md` other than the root's over `WOLF_MD_MAX_README_BYTES` (15000) bytes. `markdown_size_check.sh` does not read this limit.
+- `big-file` warns of a doc over `WOLF_MD_MAX_BYTES` (50000) bytes.
+- `big-readme` warns of a `README.md` other than the root's over `WOLF_MD_MAX_README_BYTES` (15000) bytes.
 
 Text inside backticks and fenced code blocks is exempt from the `changelog` and `allcaps` rules, so a doc can name a banned word by writing it as code. There is no `:markdown.fix`, since shortening a paragraph is an authorial act ([CLAUDE.md](../../CLAUDE.md#markdown)).
 
-`big-readme` takes the paths `README.md` and `./README.md` for the root's, so the checker runs from the checkout root, as both gates run it. `markdown_size_check.sh` reads the `big-file` limit from `markdown_check.sh --max-bytes`, so one number governs both.
+`big-readme` takes the paths `README.md` and `./README.md` for the root's, so the checker runs from the checkout root, as both gates run it. `markdown_size_check.sh`, a gate step, holds a file to `big-file`'s limit and a README to `big-readme`'s too. It fails one that was over a limit in `HEAD` and grew, as `[big-file-grew]` or `[big-readme-grew]`, and a new or renamed one over it, as `[big-file-new]` or `[big-readme-new]`. It reads the limits from `markdown_check.sh --max-bytes` and `--max-readme-bytes`, so one number governs each.
 
 The scope is every `.md` file except `CLAUDE.md`, the test fixtures, and `.claude/` outside `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/` ([why](../../notes/tools-lint-decisions.md#the-markdown-scope)). Under Bazel that is the union of every package's `markdown_srcs`, the root package's globbing those `.claude/` directories. On Linux, `markdown_all.sh` runs the checker over every such file git knows of, tracked or untracked, skipping any deleted from the worktree; with `--list` it prints that scope, one path per line, for `markdown_size_check.sh`, and runs no checker.
 

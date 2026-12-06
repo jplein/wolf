@@ -8,7 +8,7 @@ The rationale for the decisions and conventions in [`tools/lint/README.md`](../t
 
 A Bazel test action cannot run git on the checkout, write into the source tree, or run Bazel in its own workspace, whose server is busy running that test. A check or test that needs one of these is a `gates.sh` step of its own, with no target.
 
-- `markdown_size_check.sh` runs git ([more](gates.sh.md#gate-order)). Its base size is `git cat-file -s`'s blob size, which equals `wc -c` of the checked-out file, as `big-file` measures it, only while no `.gitattributes` filter rewrites the file.
+- `markdown_size_check.sh` runs git ([more](gates.sh.md#gate-order)). Its base size is `git cat-file -s`'s blob size, which equals `wc -c` of the checked-out file, as `big-file` and `big-readme` measure it, only while no `.gitattributes` filter rewrites the file.
 - `bazelignore_check.sh` writes a probe package under `.worktrees/` of the checkout and runs `bazel query` over `//...`.
 - On macOS, `nvim_probe_test.sh`'s probe builds and queries the pinned Neovim through Bazel.
 - `wolf_core_deps_check.sh` reads the listing `gates.sh` pipes in from a `bazel query` of the workspace, or on Linux from `cargo tree`.

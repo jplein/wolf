@@ -497,7 +497,7 @@ On macOS, wolf-gnome files are formatted by naming them to the Bazel toolchain's
 bazel run //tools/lint:rustfmt_files.fix -- [--check] <file.rs>…
 ```
 
-The markdown checker runs standalone, which is how to check a document on a host without Bazel, `markdown_all.sh` runs it over the scope that [`tools/lint/README.md`](tools/lint/README.md#what-markdown-checks) defines, and `markdown_size_check.sh` fails a file of that scope that grew against `HEAD` while over the checker's `big-file` limit, or that is new and over it:
+The markdown checker runs standalone, which is how to check a document on a host without Bazel, `markdown_all.sh` runs it over the scope that [`tools/lint/README.md`](tools/lint/README.md#what-markdown-checks) defines, and `markdown_size_check.sh` fails a file of that scope that grew against `HEAD` while over a size limit of the checker, `big-file`'s or a README's `big-readme`, or that is new and over one:
 
 ```sh
 ./tools/lint/markdown_check.sh <files>

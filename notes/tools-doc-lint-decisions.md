@@ -1,6 +1,6 @@
 # Decisions of `tools/doc-lint/`
 
-Last verified at commit `e7948d6f0304c3b2531622fc28c5c4d761430532`.
+Last verified at commit `f84c96455e8e1d3fc4c39f77a864af628dc7a5c1`.
 
 The rationale for the decisions and conventions in [`tools/doc-lint/README.md`](../tools/doc-lint/README.md).
 
@@ -19,6 +19,10 @@ Width is measured from the marker, the marker included, so indentation never pus
 `item-ref` resolves a basename against the walk's file list, which `--files` does not have. The Markdown link rules need every link target, and a Bazel test's runfiles hold only its declared inputs.
 
 `item-ref` matches tree-wide because citations cross directories and crates: resolving against the citing file's directory or crate fails correct spans.
+
+## Item references
+
+A span with a second segment is no reference, since a variant, field or method has no declaring keyword for `item-ref` to find.
 
 ## Doc-lint's own comments
 
