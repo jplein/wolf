@@ -43,7 +43,7 @@ The native front-end never learns the ids; it speaks only the discriminant. Thre
 
 - `mod command_kind` in `crates/wolf-ffi/src/lib.rs` — the `u8` constants, in `wolf_core::Command` order ([the table](../crates/wolf-ffi/src/lib.rs)). `FfiCommand::from_command` is an exhaustive match over `Command`, so adding or reordering a variant is a compile error here.
 - `enum CommandKind` in `crates/wolf-macos/Sources/WolfKeyMap/CommandSeam.swift` — the AppKit-free Swift mirror. `init?(ffi:)` decodes the byte and returns `nil` for anything outside the contract, so an unrecognized discriminant is dropped rather than mis-dispatched.
-- `AppMenu`'s private `Tag` enum in `crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift` — the macOS menu is hardcoded rather than read from the registry over the FFI, and each tagged Wolf item carries its `command_kind` in `NSMenuItem.tag`. Item titles mirror `COMMAND_SPECS`, so a title change belongs in both places. See the [`AppMenu.swift` entry](../crates/wolf-macos/Sources/WolfMacOS/README.md#appmenuswift).
+- `AppMenu`'s private `Tag` enum in `crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift` — the macOS menu is hardcoded rather than read from the registry over the FFI, and each tagged Wolf item carries its `command_kind` in `NSMenuItem.tag`. Item titles mirror `COMMAND_SPECS`, so a title change belongs in both places. See [`AppMenu.swift`](../crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift).
 
 `Tag` covers only the commands that have a tagged menu item, which is fewer than the registry holds. A command can carry a `MenuGroup` and still have no `Tag` value: the sidebar commands are the palette and Ex-command faces of View-menu items that AppKit and the `AppDelegate` already own, so they reach the dispatcher from the drained and palette paths alone.
 
@@ -65,7 +65,7 @@ Close Pane's `InputEvent::ClosePane` runs `wolf_close_pane`, which on the tab's 
 
 ## 6. Dispatch — `crates/wolf-macos/Sources/WolfMacOS/CommandDispatcher.swift`
 
-`CommandDispatcher.dispatch(_:window:coordinator:originatingCwd:controller:)` is the single funnel every command flows through, so a command has one implementation regardless of face. Its switch carries no `default` case, so a new `CommandKind` fails to compile until it is handled here. See the [`CommandDispatcher.swift` entry](../crates/wolf-macos/Sources/WolfMacOS/README.md#commanddispatcherswift).
+`CommandDispatcher.dispatch(_:window:coordinator:originatingCwd:controller:)` is the single funnel every command flows through, so a command has one implementation regardless of face. Its switch carries no `default` case, so a new `CommandKind` fails to compile until it is handled here. See [`CommandDispatcher.swift`](../crates/wolf-macos/Sources/WolfMacOS/CommandDispatcher.swift).
 
 Three entry points route here:
 

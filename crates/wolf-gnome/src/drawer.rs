@@ -261,7 +261,7 @@ pub fn drawer_up_target(
 ///
 /// **Deliberate divergence: `width`/`height` are the RAW pane-area size, not the
 /// editor height the macOS front-end passes
-/// (`crates/wolf-macos/Sources/WolfMacOS/README.md#panecontainerviewswift`).** Here
+/// (`crates/wolf-macos/Sources/WolfKeyMap/DrawerFocusSeam.swift`).** Here
 /// [`PaneTree::pane_rects`] feeds only ORDERING — `neighbor`'s cross-axis overlap
 /// and distance comparisons, and [`bottom_most_leaf`]'s maximum — and both consumers
 /// are scale-invariant, because the tiling scales every rect by the same factor.

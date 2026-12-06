@@ -95,7 +95,7 @@
 //! ## Where this panel differs from its counterpart
 //!
 //! It follows the macOS sidebar's search panel
-//! (`crates/wolf-macos/Sources/WolfMacOS/Sidebar/README.md#searchviewswift`)
+//! (`crates/wolf-macos/Sources/WolfMacOS/Sidebar/SearchView.swift`)
 //! but for these divergences, each a GNOME convention or a GTK constraint:
 //!
 //! - **Escape** stops a running `rg` and returns keyboard focus to the editor,

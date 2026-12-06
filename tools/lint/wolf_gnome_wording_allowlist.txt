@@ -3,7 +3,7 @@
 
 # A1: drawer.rs focus_target, the drawer's editor-height floor.
 crates/wolf-gnome/src/drawer.rs:/// editor height the macOS front-end passes
-crates/wolf-gnome/src/drawer.rs:/// (`crates/wolf-macos/Sources/WolfMacOS/README.md#panecontainerviewswift`).** Here
+crates/wolf-gnome/src/drawer.rs:/// (`crates/wolf-macos/Sources/WolfKeyMap/DrawerFocusSeam.swift`).** Here
 
 # A2: editor_inset.rs grid_rect, the floored centring offset.
 crates/wolf-gnome/src/editor_inset.rs:/// **The `.floor()` on the centring offset is deliberate, unlike the macOS offset
@@ -27,4 +27,4 @@ crates/wolf-gnome/src/scrollbar.rs://! (`crates/wolf-macos/Sources/WolfKeyMap/RE
 
 # A8: search_panel.rs, the sidebar search panel's divergences.
 crates/wolf-gnome/src/sidebar/search_panel.rs://! It follows the macOS sidebar's search panel
-crates/wolf-gnome/src/sidebar/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/Sidebar/README.md#searchviewswift`)
+crates/wolf-gnome/src/sidebar/search_panel.rs://! (`crates/wolf-macos/Sources/WolfMacOS/Sidebar/SearchView.swift`)
