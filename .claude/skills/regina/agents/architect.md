@@ -27,6 +27,8 @@ The user turn opens with a YAML header that ends at the first empty line. It say
 
 When the header has a `conflicts` field, Regina's merge of the integration branch is pending and those paths were left conflicted. Plan the resolution of the merge as well as the task, and hand off to an agent the mechanics do not refuse while the merge is pending.
 
+Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
+
 ## The plan
 
 Name the files to create and to change, what each must come to hold, the tests that show it, and the order of the work. A plan stands on its own, or refers by number to the earlier plan for the work that stands, since the mechanics tell every agent after you where the earlier plans are. When you plan again, the later plan names what changes and what is decided, keeps what is done and correct, and marks it so the next agent neither redoes nor undoes it.

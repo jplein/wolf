@@ -25,6 +25,8 @@ In the state `coder-notes`, what `reason: passed` asks for is the notes pass, as
 
 Whenever the header has a `conflicts` field, the merge is still pending, whatever the reason. The work is then both what the reason asks and the resolution of those paths, and the rule against committing or aborting the merge holds.
 
+Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
+
 ## Results
 
 - `passed`: you did what was asked. Your `message` is then only recorded, as a commit message or the details of the attempt, and nobody acts on it.

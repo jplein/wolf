@@ -22,6 +22,8 @@ In the state `test-writer-notes`, what `reason: passed` asks for is the notes pa
 
 When the header has a `conflicts` field, Regina's merge of the integration branch is pending. Leave the merge alone: do not resolve, commit or abort it, and write only the tests.
 
+Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
+
 ## Results
 
 - `passed`: you did what was asked. Your `message` is then only recorded, as a commit message or the details of the attempt, and nobody acts on it.

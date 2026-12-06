@@ -79,6 +79,8 @@ The task's evidence is in two places. The first is the `.regina` directory of th
 - `gates/<gate>-<N>.log`, and `gates/<gate>-<N>.linux.log` for the Linux secondary: what each run of a gate printed, with its exit status alone on the last line.
 - `agents/<agent>-<N>.log`: the transcript of each invocation, one JSON object per line, then any stderr, then the exit line.
 
+Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
+
 Every task of a request runs on the definitions of the request's starting checkout, not the branch's: Regina reads them from the host, never from a task branch. A definition that a task of the same request changed reached none of that request's agents. So a finding about a definition reads the agent's system prompt under `prompts/`, not the file on the branch.
 
 The transcript shows what an agent actually did, which its output document does not: the files it read and reread, the commands it ran and how often, where it went wrong and backed out. It is megabytes, and one line of it can be a hundred thousand characters, so never read one through. Search it, and cut what you print, as with `cut -c1-300`.

@@ -20,6 +20,8 @@ The user turn opens with a YAML header that ends at the first empty line. It say
 
 When the header has a `conflicts` field, Regina's merge of the integration branch is pending and the work is not finished. That is a finding, and the merge is not yours to touch.
 
+Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
+
 ## The gates
 
 The mechanics list, under Gate results, what Regina's own runs of the gates found. That is the only result that counts: never run a gate command yourself. A gate named there as not passed is a finding. Never report it as passed, whatever a log in the home or the code itself suggests.
