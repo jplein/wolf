@@ -16,6 +16,7 @@ Each file's header comment and its tests' doc comments say what it covers. Toget
 - **Tabs and windows:** tab cores starting, closing and restarting, tab IDs, Close Tab's gate, the Close Tab and Close Window dispatch, new-window placement, and the application and File menus' items.
 - **State and opening:** the launch restore of a tab and its extras, Open Folder's read, the viewport capture, and requests from the real `wolf` routed into a live tab.
 - **The sidebar:** its toolbar control, the file tree's rows and a search's decoded rows.
+- **Overlays:** the overlay list's selection kept in view, its keys, Enter on the current list, and the row it selects on open; and the file picker's icons, resolved only for the rows the list shows.
 - **Input and toasts:** text inserted with no keystroke, the refusal toast, and the toast hiding when the drawer opens.
 
 ## What renders under `bazel test`
@@ -64,4 +65,4 @@ What needs a delivered event, a key window, a loaded page or a screen reaches no
 - **A key window:** the titlebar's active and inactive title colours.
 - **A loaded page:** a preview's scroll capture and its saved scroll's restore; that WebKit asks about `loadHTMLString` as `.other` with its base URL; and that the app's scripts run in their named world with page script off.
 - **A screen:** AppKit's own cascade offset and its clamping of a new window to a real screen.
-- **The rest:** search seeding and the search field's focus, which touch private `SearchView` state; Open Folder's focus, fill and new window; `AppDelegate`'s queue and the controller's raise for an open from outside Wolf; and, after a restart, `TabCore.respawnNeovim`'s hand-off to a real container and `leafContents()`'s terminal arm.
+- **The rest:** the file picker's Finder icons, which the tests resolve through a stand-in; search seeding and the search field's focus, which touch private `SearchView` state; Open Folder's focus, fill and new window; `AppDelegate`'s queue and the controller's raise for an open from outside Wolf; and, after a restart, `TabCore.respawnNeovim`'s hand-off to a real container and `leafContents()`'s terminal arm.

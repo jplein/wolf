@@ -5,7 +5,7 @@ The XCTest suites of the macOS front-end. [Running the tests](../../../build.md#
 ## What the tests cover
 
 - [`WolfKeyMapTests/`](WolfKeyMapTests/README.md) covers the pure [`WolfKeyMap`](../Sources/WolfKeyMap/README.md) seams.
-- [`WolfMacOSTests/`](WolfMacOSTests/README.md) covers what [`WolfMacOS`](../Sources/WolfMacOS/README.md) views draw, rendered offscreen; key equivalents over a preview, through responder and menu dispatch called directly; the toolbar's sidebar control, sent its action; and the pane container's mouse handlers for a drawer-edge drag.
+- [`WolfMacOSTests/`](WolfMacOSTests/README.md) covers what [`WolfMacOS`](../Sources/WolfMacOS/README.md) views draw, rendered offscreen; key equivalents over a preview, through responder and menu dispatch called directly; the toolbar's sidebar control, sent its action; the overlay list's keys, selection and activation, through its search field's delegate; and the pane container's mouse handlers for a drawer-edge drag.
 
 Key-window routing, event delivery, menu validation, real clicks and real focus have no automated coverage ([why](../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)). The bridge is covered by [wolf-ffi's tests](../../wolf-ffi/tests/README.md) and core by [wolf-core's](../../wolf-core/tests/README.md). The drained Ex-command route into `CommandDispatcher`, and a zoom surviving quit and relaunch, are covered against the built bundle only by the [app-launch smoke](../../../build.md#the-app-launch-smoke), which no gate runs.
 

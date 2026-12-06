@@ -17,7 +17,7 @@ Each test file's test names, with its doc comments and `MARK` lines where it has
 - **Previews:** the reload gate, the navigation admission and click-to-focus; a clicked link's route; the scroll anchor and the saved scroll; copy; and the page's content box and placement.
 - **Tabs and windows:** the decisions of Close Tab, Close Window and Quit; a tab's liveness and its restart's restore steps; when a refusal shows in the toast; tab focus; and the title a directory gives.
 - **State and opening:** what a tab's state gathers and when; the launch restore's plan; window frames and the launch decision; stacking order; the pane-layout codec; a save and a restore over a real `wolf.sqlite`; Open Folder's step; a request from outside Wolf; and installing the `wolf` command.
-- **The sidebar and the picker:** the file picker's chord, selection and restore; the search panel's budget, highlights and toggle seeds; the View menu's checkmarks; a file-tree row's colour; the toolbar control; and the file tree's memo and refresh gate.
+- **The sidebar and the pickers:** the file picker's chord and its icons' cache by file type; the overlay list's selection and restore; the search panel's budget, highlights and toggle seeds; the View menu's checkmarks; a file-tree row's colour; the toolbar control; and the file tree's memo and refresh gate.
 
 ## Adding a test file
 

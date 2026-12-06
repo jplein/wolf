@@ -284,7 +284,7 @@ Partly done: the `Done` column gives each row.
 | **The preview covers the command line.** A web view is added above the command-line, toast and banner overlays; terminal views are placed below them. | `PaneContainerView.swift:2058` | Suspected | Open |
 | **A failed preview render blanks the pane** and is recorded as loaded, so it stays blank until the next edit. Both platforms. | `PaneContainerView.swift:1911`, `crates/wolf-gnome/src/pane_view.rs:2445` | Reported | Open |
 | **A preview keeps its first source path.** After Save As on a new file, the preview pane still names the old path and restores empty. | `runtime/nvim/init.lua:1971` | Tested by a reviewer | Open |
-| **The buffer picker jumps to line 1** when Enter is pressed on the current buffer, which it lists first. | `runtime/nvim/init.lua:1714` | Tested by a reviewer | Open |
+| **The buffer picker jumps to line 1** when Enter is pressed on the current buffer, which it lists first. | `runtime/nvim/init.lua:1714` | Tested by a reviewer | pre-session task 2 |
 | **Search and the picker disagree on what a project contains.** The walk ignores `.gitignore` outside a repository and ripgrep does not; six Markdown extensions preview, two are searched. | `crates/wolf-core/src/files.rs:328`, `search.rs:230` | Reported | Open |
 | **The GNOME command line drifts.** It is drawn as one Pango run with a cell-positioned caret, and a long command is clipped with the caret off screen. | `crates/wolf-gnome/src/pane_view.rs:3909` | Reported | Open |
 | **`eprintln!` can abort GNOME.** `SIGPIPE` is ignored, so a write to a closed stderr panics inside a GTK callback. `frame_metrics.rs` states the rule that about 70 other sites ignore. | `crates/wolf-gnome/src/frame_metrics.rs:44` | Verified (count) | Open |

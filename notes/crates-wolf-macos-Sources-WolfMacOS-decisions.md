@@ -100,6 +100,18 @@ Arrow keys and space scroll the page through WebCore's own key handlers and neve
 
 A picker is hosted in `PickerPanel`, a borderless child window of its main window, rather than as a `PaneContainerView` subview. That is what puts it above a Markdown preview's `WKWebView`, which otherwise draws over sibling views regardless of subview order, since the window server always composites a child window in front of its parent's content.
 
+## One list for every overlay
+
+The file picker, the buffer picker and the command palette are each an `NSView` that owns its core session and embeds a [`PickerListView`](../crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerListView.swift). Overlays written separately repeat their layout constants, search bar, key handling and selection verbatim, so a fix has to land in each copy, and a new overlay, such as the session work's terminal and session pickers, copies them again. Each overlay keeps its own class and entry points, which `WolfWindowController`, the menus and the key bindings call, and the list stays behind them.
+
+The list is generic over its row type, so an activation receives the row it was given rather than a string token to decode. Its layout constants live in the non-generic `PickerList`, because a generic type cannot hold a stored static.
+
+## Row icons by type, for the shown rows
+
+A refresh maps every ranked row the row source returns, while the table asks for a cell only for the rows it lays out. So the file picker resolves an icon in the display closure, never in the row source, and a refresh resolves none for rows off screen.
+
+A Finder icon follows the file's type, so [`PickerIconCache`](../crates/wolf-macos/Sources/WolfKeyMap/PickerIconCache.swift) resolves one per lowercased extension and every row of that type shares it. The cost is that a file with a custom icon of its own shows its type's icon instead, and a file with no extension, an executable included, the generic data file's.
+
 ## Terminal panes
 
 [Terminal panes](../specs/terminal-panes.md) owns the contract. These are the macOS choices behind it that reach past one site in `PaneContainerView` and the seams it calls.
