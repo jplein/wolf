@@ -14,7 +14,8 @@ enum Tail {
     Alphanumeric,
 }
 
-/// The banned phrases and id prefixes, lowercase. The README's rule table lists them.
+/// The banned phrases and id prefixes, lowercase. The README's Workflow references section
+/// lists them.
 const PATTERNS: [(&str, Tail); 21] = [
     ("note to coder", Tail::Exact),
     ("note to the coder", Tail::Exact),

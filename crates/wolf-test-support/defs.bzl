@@ -21,7 +21,7 @@ def wolf_nvim_test(name, size = "small", data = [], env = {}, deps = [], **kwarg
     """
     test_env = {
         # Ignored by the harness, which trusts only an absolute value; see
-        # crates/wolf-test-support/src/README.md#resolvers
+        # `resolve.rs::resolve_nvim_bin`.
         "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",
         "WOLF_TEST_INIT_LUA": "$(rootpath //runtime/nvim:init.lua)",
         "WOLF_TEST_NVIM_DIR": "$(rootpath //bazel/nvim:nvim_tree)",
@@ -36,7 +36,7 @@ def wolf_nvim_test(name, size = "small", data = [], env = {}, deps = [], **kwarg
         tags = ["no-sandbox"],
         size = size,
         edition = "2021",
-        # init.lua is staged for the reason crates/wolf-test-support/src/README.md#resolvers gives.
+        # init.lua is staged for the reason `resolve.rs::init_lua_path` gives.
         data = ["//bazel/nvim:nvim_tree", "//runtime/nvim:init.lua"] + data,
         env = test_env,
         # `normal = True` too, as Cargo gives an integration test: crate_universe leaves tempfile,

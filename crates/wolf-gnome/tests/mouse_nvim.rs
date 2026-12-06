@@ -37,7 +37,8 @@
 //! virtual pointer inside one dispatch batch, so zero `wl_pointer.button` events
 //! ever reached the client while `wlrctl` exited `0` regardless. That is why it is
 //! deliberately absent from `flake.nix` and why a long-lived injector had to be
-//! written; the full record is in `tools/wolf-pointer-inject/README.md`.
+//! written; the full record is linked from
+//! `tools/wolf-pointer-inject/README.md#why-not-wlrctl-or-ydotool`.
 //!
 //! What this file still does NOT prove, and does not try to: anything about the
 //! GTK controllers themselves (above), and — like the cage smokes — nothing about

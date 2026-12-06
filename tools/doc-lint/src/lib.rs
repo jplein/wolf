@@ -1,7 +1,7 @@
 //! doc-lint: comment limits, workflow references, code counts, history words, registry ranges,
 //! doc-path and item references, `notes/` mirrors and Markdown links.
 //!
-//! The rules, their wording and the CLI are described in `tools/doc-lint/README.md`.
+//! The rules and the CLI are described in `tools/doc-lint/README.md`.
 
 mod cli;
 mod count;
