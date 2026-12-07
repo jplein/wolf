@@ -1,28 +1,24 @@
 # runtime/nvim
 
-`init.lua` is the captive Neovim's configuration, and the globals it defines are [the `_G.wolf_*` contract](../../specs/init-lua-contract.md). [`spawn`](../../crates/wolf-core/src/nvim.rs) in `nvim.rs` launches it as `nvim --embed --clean -u <init.lua> -i NONE`, and its doc comment gives the environment it exports, whose directories [`state.rs`](../../crates/wolf-core/src/state.rs) resolves. The rationale for the decisions below is in [its decisions file](../../notes/runtime-nvim-decisions.md).
+`init.lua` is the captive Neovim's configuration, and the globals it defines are [the `_G.wolf_*` contract](../../specs/init-lua-contract.md). [`spawn`](../../crates/wolf-core/src/nvim.rs) in `nvim.rs` launches it, and its doc comment gives the environment it exports. The rationale for the decisions below is in [its decisions file](../../notes/runtime-nvim-decisions.md).
 
-The macOS app resolves a `WOLF_INIT_LUA` override first, then the bundled `Contents/Resources/init.lua`, then the in-repo `runtime/nvim/init.lua` (see [`TabCore.swift`](../../crates/wolf-macos/Sources/WolfMacOS/TabCore.swift)'s `initLuaPath`).
+`init.lua` self-locates its own directory and loads the sibling trees the `.app` bundle places beside it, `orlando/`, `lighthouse/`, `nvim-treesitter/`, `parsers/` and `nvim-treesitter-textobjects/`, of which the wolf-gnome package installs the first two. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
 
-`init.lua` self-locates its own directory and conditionally loads sibling trees — `orlando/`, `lighthouse/`, `nvim-treesitter/`, `parsers/`, `nvim-treesitter-textobjects/` — which the `.app` bundle places alongside it under `Contents/Resources/`. The wolf-gnome package installs the `orlando/` and `lighthouse/` siblings beside it under `share/wolf/nvim/`. Those two blocks are strict no-ops wherever their sibling is absent, as in a checkout.
-
-The two treesitter trees resolve sibling first and environment second, which keeps a bundle self-contained ([why](../../notes/runtime-nvim-decisions.md#sibling-first)). With no sibling, the nvim-treesitter tree comes from `WOLF_NVIM_TREESITTER_DIR` and the compiled grammars from `WOLF_PARSERS_DIR`, both exported by the Linux devShell — see [`build.md`](../../build.md), which owns the environment. A path that does not exist is never prepended.
-
-Channel ids and arguments travel as Lua varargs to `nvim_exec_lua`, never interpolated into the code string.
+The two treesitter trees resolve sibling first and environment second ([why](../../notes/runtime-nvim-decisions.md#sibling-first)). With no sibling, the nvim-treesitter tree comes from `WOLF_NVIM_TREESITTER_DIR` and the compiled grammars from `WOLF_PARSERS_DIR`, which the Linux devShell exports ([`build.md`](../../build.md)). A path that does not exist is never prepended.
 
 A send to core names its notification or request as a string literal after the channel, which [`lua_contract.rs`](../../crates/wolf-core/tests/lua_contract.rs) reads from this file.
 
 ## Decisions
 
-**Swap files are on**, as [architecture.md §8](../../specs/architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only) gives, so core launches Neovim without `-n`. Swaps live in `WOLF_SWAP_DIR`, a durable per-project directory, and `'directory'` is that directory alone with a trailing `//`, which names each swap by its file's full path ([why](../../notes/runtime-nvim-decisions.md#swap-files)).
+**Swap files are on**, as [architecture.md §8](../../specs/architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only) gives, so core launches Neovim without `-n`. Swaps live in `WOLF_SWAP_DIR`, a durable per-project directory, and `'directory'` is that directory alone with a trailing `//` ([why](../../notes/runtime-nvim-decisions.md#swap-files)).
 
 A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswapfile` from the `WolfSwap` autocmds, and gets swap back on a rename to a short path unless a swap already exists there ([mechanism](../../notes/runtime/nvim/init.lua.md#long-path-swaps)).
 
-**`'shortmess'` carries `A`, so an existing swap raises no prompt and no notice**, as [§8](../../specs/application-state.md#8-one-neovim-per-tab) gives, and Neovim takes the next swap name. `A` also skips `SwapExists`, so the `WolfSwap` `BufNew` autocmd drops it for one load whose `.swp` belongs to a dead owner ([mechanism](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
+**`'shortmess'` carries `A`, so an existing swap raises no prompt and no notice**, as [§8](../../specs/application-state.md#8-one-neovim-per-tab) gives, and Neovim takes the next swap name. The `WolfSwap` autocmds drop it for one load of a dead owner's `.swp`, since `A` also skips `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#dead-owner-re-arm)).
 
 **The `SwapExists` autocmd never lets the blocking E325 prompt show**: a dead owner's swap is recovered with `v:swapchoice = "r"` and then deleted, and any other is edited past with `"e"`. It fires only on the file-load path, so the naming path is defended by name avoidance, below.
 
-**A save copies the file into `WOLF_BACKUP_DIR` first, overwrites the file in place, and keeps the copy only when the write fails.** `'backupdir'` is that directory alone with a trailing `//`, so one global directory serves every project, and core creates it before launch ([why](../../notes/runtime-nvim-decisions.md#write-backups)).
+**A save copies the file into `WOLF_BACKUP_DIR` first, overwrites the file in place, and keeps the copy only when the write fails.** `'backupdir'` is that directory alone with a trailing `//`, so one global directory serves every project ([why](../../notes/runtime-nvim-decisions.md#write-backups)).
 
 **Modelines are off, so a document sets no option** ([why](../../notes/runtime-nvim-decisions.md#modelines)).
 
@@ -32,33 +28,33 @@ A buffer whose full or resolved path is too long for `SWAP_NAME_MAX` gets `noswa
 
 **A colorscheme on `runtimepath` does nothing on its own**, unlike a plugin, so the lighthouse block both prepends its directory and runs `:colorscheme`.
 
-**The vendored nvim-treesitter is a query provider and, when `WOLF_PARSERS_USER_DIR` resolves, an activated plugin.** The gate prepends its tree, so its queries rank ahead of Neovim's own, and the vendored grammars. With that durable directory, the block also sources `plugin/nvim-treesitter.lua`, which registers `:TSInstall`, passes the directory to `setup({ install_dir = … })`, and prepends it to `runtimepath` ahead of the bundled parsers, so a user-compiled parser shadows the bundled one for its language ([details](../../notes/runtime/nvim/init.lua.md#user-parser-activation)).
+**The vendored nvim-treesitter is a query provider and, when `WOLF_PARSERS_USER_DIR` resolves, an activated plugin.** Its queries rank ahead of Neovim's own, and a parser the user compiles with `:TSInstall` shadows the bundled one for its language ([details](../../notes/runtime/nvim/init.lua.md#user-parser-activation)).
 
-**What the gate buys is injected fenced-language highlighting, not markdown highlighting**, which Neovim starts with no gate at all, so only an injected child langtree for the fenced language can witness the gate ([measurement](../../notes/runtime/nvim/init.lua.md#vendored-tree-resolution)).
+**What the gate buys is injected fenced-language highlighting, not markdown highlighting**, which Neovim starts with no gate at all ([measurement](../../notes/runtime/nvim/init.lua.md#vendored-tree-resolution)).
 
-**Spell checking is prose-only, from a `WolfSpell` FileType autocmd registered before `syntax on`, whose pattern `*` sets `'spell'` off for every other filetype** ([why](../../notes/runtime-nvim-decisions.md#spell-checking)). `'spelllang'` defaults to `en`, the only `.spl` the pinned runtime ships. The durable dictionary is the global `'spellfile'` at `WOLF_SPELL_DIR/en.utf-8.add` ([why global](../../notes/runtime/nvim/init.lua.md#spellfile-is-global)), whose directory core creates before launch.
+**Spell checking is prose-only, from a `WolfSpell` FileType autocmd registered before `syntax on`, whose pattern `*` sets `'spell'` off for every other filetype** ([why](../../notes/runtime-nvim-decisions.md#spell-checking)). `'spelllang'` defaults to `en`, the only `.spl` the pinned runtime ships. The durable dictionary is the global `'spellfile'` at `WOLF_SPELL_DIR/en.utf-8.add` ([why global](../../notes/runtime/nvim/init.lua.md#spellfile-is-global)).
 
-**A missing spell file is offered through Wolf's own `SpellFileMissing` handler, which replaces the spellfile plugin's.** It defers the download prompt until the core call that raised the event has returned, such as an open, a split or a restore, and asks once per language in each Neovim ([why](../../notes/runtime-nvim-decisions.md#spell-file-downloads)). The prompt shows on the command line and takes an answer, on both platforms.
+**A missing spell file is offered through Wolf's own `SpellFileMissing` handler, which replaces the spellfile plugin's.** It defers the download prompt until the core call that raised the event has returned, and asks once per language in each Neovim ([why](../../notes/runtime-nvim-decisions.md#spell-file-downloads)).
 
-With no `curl` on `PATH`, the handler toasts a warning instead of prompting, and the wolf-gnome package adds none of its own ([mechanism](../../notes/captive-nvim-options.md#spell-file-downloads)). After a download it puts back the `'spell'` the plugin's reload toggles off. The file lands in `WOLF_SPELL_DIR` through a `stdpath("data")/site/spell` link.
+With no `curl` on `PATH`, the handler toasts a warning instead of prompting ([mechanism](../../notes/captive-nvim-options.md#spell-file-downloads)). After a download it puts back the `'spell'` the plugin's reload toggles off. The file lands in `WOLF_SPELL_DIR` through a `stdpath("data")/site/spell` link.
 
-**`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads. It does not override the keys, abbreviations and commands the `wolf_setup_*` steps install once core has attached, such as the `<C-w>` window chords, or the options `init.lua`'s autocommands set per buffer, such as `'spell'`.
+**`init_user.lua` loads last, and its errors warn instead of failing startup**, so a user setting overrides one that `init.lua` makes as it loads. It cannot override what the `wolf_setup_*` steps install once core has attached, such as the `<C-w>` chords, or the options `init.lua`'s autocommands set per buffer, such as `'spell'`.
 
-A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)). [`state.rs`](../../crates/wolf-core/src/state.rs) describes how core seeds it.
+A user file that never returns fails the tab's start once core's time limit elapses ([why](../../notes/wolf-core/threading.md#liveness-and-restart)).
 
-**A typed close reports no intent.** `<C-w>c`, `<C-w>q`, `<C-w><C-q>`, `:close`, `:hide` and `:wincmd q` or `c` run a guarded `nvim_win_close`, which refuses the tab's last pane, and report nothing: the shell observes `win_close`.
+**A typed close reports no intent**: a close chord or command runs a guarded `nvim_win_close`, which refuses the tab's last pane, and the shell observes `win_close`.
 
-**Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd reads each finished `:` line after abbreviation, parses it one `|` segment at a time with `nvim_parse_cmd`, and from the first quit, close or split on rewrites it to `:WolfEx <rest>` ([why](../../notes/runtime-nvim-decisions.md#command-line-routing)). It skips the rest after an error, a failed or refused quit or close, an invalid count or a split that made no window.
+**Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd parses each finished `:` line with `nvim_parse_cmd`, after abbreviation, and hands it to `:WolfEx` from its first quit, close or split on ([why](../../notes/runtime-nvim-decisions.md#command-line-routing)).
 
 A routed split drops `:tab`, since Wolf owns tabpages, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
 
-**The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit, as native `:wq` does, and echoes the write's error as an `ErrorMsg`, which shows as a toast: `:wqa` and `:xa` first run `:wall`, whose failure aborts. Normal-mode `ZZ` and `ZQ` map onto it too ([why](../../notes/runtime-nvim-decisions.md#quit)).
+**The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit and echoes the write's error, as native `:wq` does. Normal-mode `ZZ` and `ZQ` map onto it too ([why](../../notes/runtime-nvim-decisions.md#quit)).
 
 **A typed split runs Neovim's own command, then reports the window it made, if any**, so its file opens in the new pane.
 
 **A quit that closes the tab ends the waits of every buffer of the tab before it notifies `close_tab`** ([mechanism](../../notes/runtime/nvim/init.lua.md#waits-end-before-the-tab-closes)).
 
-**`:bd` and `:bw` are intercepted, because beside the drawer they would close the tab's last pane** ([why](../../notes/runtime-nvim-decisions.md#bd-and-bw)). When the deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one. Then Neovim's own command runs, so other windows close as Neovim closes them and a `wolf --wait` on the buffer still ends with `0`.
+**`:bd` and `:bw` are intercepted, because beside the drawer they would close the tab's last pane** ([why](../../notes/runtime-nvim-decisions.md#bd-and-bw)). Neovim's own command then runs, so other windows close as Neovim closes them.
 
 A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error from Neovim's command echoes as its `E…` message, as E37 and E162 do.
 
@@ -74,7 +70,7 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **The cursor emit needs both buffer-entry events and the `win_gettype()` guard, and neither is redundant** ([why](../../notes/runtime-nvim-decisions.md#cursor-emit)).
 
-**Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site**, since naming creates the swap at once, on a path where nvim has not armed `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on)). The check also keeps a fresh startup buffer from shadowing the Tier-1 reopen of a crashed `<cwd>/Untitled.md` ([why](../../notes/runtime-nvim-decisions.md#untitled-naming)).
+**Naming a buffer treats an existing swap for the candidate name as a collision, at every naming call site**, since naming creates the swap at once, on a path where nvim has not armed `SwapExists` ([mechanism](../../notes/runtime/nvim/init.lua.md#swapfile-stays-on), [why](../../notes/runtime-nvim-decisions.md#untitled-naming)).
 
 ## Limitations
 
@@ -82,7 +78,6 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 - A quit, close or split that another command runs, such as `vim.cmd`, `:execute`, `:global`, `:windo` or a `<Cmd>` map, reaches Neovim's own command: a split gets no pane, and a quit of the last window exits Neovim.
 - The command history holds a routed line as `:WolfEx <line>`, which runs the same when recalled.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
-- Other window-making commands, such as `:sball`, `<C-w>f` and `<C-w>^`, get no pane ([why](../../specs/architecture.md#split-panes--present-limitations)).
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
 - A restart of a Neovim with several tabpages reopens every file in every tabpage, each with the correct focused file, since [the open-file mirror](../../specs/init-lua-contract.md#wolf_setup_open_fileschan) reports one global file set.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.

@@ -42,7 +42,7 @@ Normal-mode `ZZ` and `ZQ` map onto the quit because the native keys quit Neovim 
 
 ## `:bd` and `:bw`
 
-Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. The buffer the current window shows first is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
+Neovim keeps a window showing the deleted buffer only when it is the tabpage's last non-floating window, which the drawer stops a pane from being. So when a deletion would empty every window but the drawer, and the drawer is not current, the current window first shows the buffer Neovim would pick there, or a new empty one, and Neovim's own command then runs, so a `wolf --wait` on the buffer still ends with `0`. That buffer is the one a port of Neovim 0.12's `do_buffer_ext` picks. An error echoes as its `E…` message because a Lua user command would print a traceback.
 
 ## Buffer emits
 

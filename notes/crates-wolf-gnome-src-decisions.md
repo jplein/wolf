@@ -95,6 +95,8 @@ Until Neovim reports the move, a render wake reads its earlier window as `active
 
 `PendingFocus` drops the request on any window other than the one Neovim was on at the request, rather than holding it until Neovim reaches the requested window, so a move Neovim makes after the request, such as `<C-w>w` typed at once, is followed. A Neovim that leaves its window and returns to it between two wakes therefore looks unmoved, and the requested pane stays active until Neovim's window next moves.
 
+A `focus_win` Neovim refuses, as from the command-line window (`:h E11`), leaves Neovim on its window too, so the requested pane stays active, its status bar included, while keys typed for an editor pane reach the window Neovim stayed in, until Neovim's window next moves.
+
 ## Pane weights and dividers
 
 A weight is a proportion of width everywhere it appears, and a divider drag rescales the remainder of a right-leaning chain of `gtk::Paned` rather than the adjacent pair. [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md) gives the reasons and the two floors under a divider.

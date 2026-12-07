@@ -65,13 +65,7 @@ Most tests spawn the pinned Neovim as a real child process rather than a mock, a
 
 `cargo test` also runs the rustdoc doctests in `src/**`, which `rust_test` does not. A doctest is therefore Linux-only coverage, the exact mirror of the Bazel wiring gap under [Running the tests](#running-the-tests): a fenced or indented block in a `//!` or `///` comment compiles as Rust unless it is tagged `text` or `ignore`, and a prose list that only looks like code fails there and nowhere else.
 
-The file-open smokes run the `wolf` command beside the app binary, `target/debug/wolf`, which `cargo build` and `cargo test` build for the whole workspace but a bare `cargo test -p wolf-gnome` does not: run `cargo build -p wolf-core --bin wolf` first, or the smokes fail naming it.
-
-What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md), [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md). The GTK end-to-end smokes run in that suite rather than opting in: they launch the real window under `cage`, a headless Wayland compositor, and drive it with `wtype`, `grim`, `tesseract`, `wlr-randr`, which resizes the headless output, and [`wolf-pointer-inject`](tools/wolf-pointer-inject/README.md), each scenario under `dbus-run-session`. All of them come from the devShell, and the smokes fail loudly rather than skipping when one is missing, since absence means the suite is running outside `nix develop`.
-
-Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially; unset, the count is `available_parallelism` divided by `DEFAULT_SMOKE_JOBS_CPUS_PER_CAGE`, clamped to between 1 and `DEFAULT_SMOKE_JOBS_CAP`, whose doc comment in `crates/wolf-gnome/tests/smoke_headless/main.rs` carries the measured wall times. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so never overlap them: together they oversubscribe the CPU and stretch the scenarios' fixed settles.
-
-libtest's threads bound the cages too, so a `WOLF_SMOKE_JOBS` above that `RUST_TEST_THREADS` runs no more cages unless `RUST_TEST_THREADS` is exported as high, which fails wolf-core's `test_threads`, so export it only for a run without that test, such as `cargo test -p wolf-gnome` ([test threads](crates/wolf-test-support/README.md#test-threads)).
+What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md), [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md). The GTK end-to-end smokes run in that suite, and [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) says what they need, what to build first and how many run at once.
 
 Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Linux secondary, a real-Neovim wait in a `cargo test` started right after a relinking build can time out while that build's output is written back. Run `sync` between building and testing, as the gate does, for example `cargo test --no-run && sync && cargo test`. [The gate's notes](notes/gates.sh.md#linux-gates) have the measurement.
 
@@ -148,7 +142,7 @@ Nothing about the artifact is checked inside the build sandbox. `doCheck` is off
 ./tools/wolf-package-smoke.sh
 ```
 
-It prints the store path it resolved before it starts, since that path is the subject of everything the run reports, and it must not overlap another `cargo test`, for the reason [Building and testing](#building-and-testing) gives. What those tests assert belongs with them, in [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md).
+It prints the store path it resolved before it starts, since that path is the subject of everything the run reports, and it must not overlap another `cargo test`, for the reason [Running the smokes](crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) gives. What those tests assert belongs with them, in [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md).
 
 ## macOS (Bazel)
 
@@ -233,21 +227,6 @@ bazel run //crates/wolf-macos:InstallWolf
 ```
 
 Builds `:WolfRelease` and installs it to `~/Applications/Wolf.app`, replacing any bundle already there. Because the installer depends on `:WolfRelease` rather than on `:Wolf`, the installed app is always the optimized one; there is no separate build step to forget and no way to install an `-Onone` bundle by mistake. How it extracts and registers the bundle is in [its notes](notes/crates/wolf-macos/install_wolf.sh.md).
-
-### The measured penalty
-
-Measured on the dev host with the same capture protocol (steady-state window, typing only), fastbuild against `-c opt`:
-
-| bucket        | default (`-Onone`) | `-c opt` (`-O`) | change |
-| ------------- | ------------------ | --------------- | ------ |
-| `ctrl.wake`   | 4.85 ms            | 0.51 ms         | -89%   |
-| `prev.render` | 25.63 ms           | 6.17 ms         | -76%   |
-| `draw`        | 21.87 ms           | 14.64 ms        | -33%   |
-| `pane.glyphs` | 18.96 ms           | 14.00 ms        | -26%   |
-| `pane.read`   | 0.67 ms            | 0.07 ms         | -90%   |
-| `prev.html`   | 2.23 ms            | 2.31 ms         | ~0%    |
-
-Main-thread busy falls from 73% to 34%; per keystroke, roughly 70 ms to roughly 36 ms. Two buckets act as controls and are what make this credible: `prev.html` is flat because it is a `loadHTMLString` call into WebKit, a system framework that is already optimized, and `pane.glyphs` gains least because its cost is dominated by CoreText. `prev.render` at -76% is the Rust side, so the transition is not a Swift-only story.
 
 ### Regenerating the swift-bridge bindings
 
@@ -421,7 +400,7 @@ The bucket set, the report format and most per-bucket caveats are on [`FrameStat
 
 **Double-clicking `Wolf.app` shows nothing.** A bundle launched from the Finder is started by `launchd`, so it inherits `launchd`'s stderr, which reaches no terminal, and it does not inherit the shell environment either — so the flag would not even be set.
 
-**Measure `WolfRelease`, not `:Wolf`.** Numbers from the development build are `-Onone` Swift and unoptimized Rust; several buckets differ by three to ten times (see the table above), so they are comparable to nothing captured under `-c opt`.
+**Measure `WolfRelease`, not `:Wolf`.** Numbers from the development build are `-Onone` Swift and unoptimized Rust; several buckets differ by three to ten times ([the measured penalty](notes/crates-wolf-macos-decisions.md#the-measured-penalty)), so they are comparable to nothing captured under `-c opt`.
 
 The capture path is to exec the bundle's inner binary directly. It inherits the terminal's stderr and environment while `Bundle.main` still resolves to the `.app`, so the bundled Neovim, fonts and `init.lua` load normally:
 

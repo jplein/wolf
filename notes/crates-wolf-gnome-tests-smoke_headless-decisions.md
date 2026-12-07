@@ -20,7 +20,7 @@ With no portal GTK also leaves its font and xft settings unset, which leaves hos
 
 Every cage also gets a private mode-0700 `XDG_RUNTIME_DIR`, which separates its Wayland socket, WebKit's proxy sockets and its runtime files from every other cage's. It is defence in depth for the hand-off as well: the developer's own runtime directory holds their session `bus`, which GLib falls back to wherever no address is set.
 
-Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [`build.md`](../build.md#building-and-testing) owns the count. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
+Every smoke holds one of a bounded number of cage slots for its whole body, because load stretches the scenarios' fixed settles; [Running the smokes](../crates/wolf-gnome/tests/smoke_headless/README.md#running-the-smokes) owns the count. Each scenario runs inside `cage` as a single shell command, since `cage` exports its `WAYLAND_DISPLAY` only to its own child process tree. And every smoke's environment comes from one helper, which is the only thing keeping a smoke run out of the developer's real state and configuration directories.
 
 ## Launching
 
@@ -36,6 +36,8 @@ A command MRU carrying `preview_in_browser` would put Preview in Browser first f
 
 A one-window app's Quit commits the tree its last window's close would, so a relaunch smoke may end its first run with `quit_app`.
 
+A smoke resizes the window only through the output because `cage` maximizes every parentless toplevel to the output, and injects no pointer event after a resize because every pixel model here holds at the launch size only.
+
 ## Fixtures and OCR
 
 A fixture carrying the asserted word satisfies the assertion whether or not the feature did anything: a permanent silent pass, not a flake. Fixture names and asserted terms are therefore deliberately unlike, and a heading lives only in a file's content. The rule has mechanical guards because the fixture and the assertion it can disarm sit in different files.
@@ -43,6 +45,8 @@ A fixture carrying the asserted word satisfies the assertion whether or not the 
 Each guard's tables are built from the assertion constants rather than retyped, so they cannot drift, and every term is checked lowercase because the OCR output is lowercased before comparison. `restore_fixture_names_cannot_satisfy_their_own_assertions` reaches past names to the fixture bodies an assertion's line, column or rendered text is derived from, and to the crossed pairs behind every exemption, in which neither member may carry the other's term.
 
 The preview-link smoke's source and target live in a subdirectory because the captive Neovim resolves a relative path against its working directory. With both at the project root, a missing base URI resolves the raw href to the same file the correct base does, and the smoke stays green with the feature reverted, so moving either fixture back to the root silently disarms it.
+
+A new scenario parks the cursor off the asserted row because the block cursor turns the glyph beneath it into noise, and keeps the sparse-text segmentation because the default mode reads nothing on the light-on-dark grid. A terminal marker gets a row of its own because a pane resize makes readline redraw and clear the prompt row.
 
 A `pango-view` render is no measure of an OCR term: it reads the search status's `failed:` intact, where the sidebar's capture reads `faile` on every run.
 
@@ -52,7 +56,7 @@ A colour smoke's control band is what rules out a coincidence: without it, the e
 
 A red-run demonstration is a deliverable, not a formality, because a check can be aimed at the right property and still look somewhere the defect cannot appear. A press-and-release at two different cells enters visual mode by itself, so a drag assertion needs a round trip whose press and release are at the same cell to discriminate drag events at all. A wrapper that refuses to exec is never named `nvim`, so a child-name scan cannot see an uncapped retry loop, and a centered button spans the same midpoint whatever width it requests, so a center-derived click point is blind to a width regression. Only running the revert exposes any of them.
 
-An edit aimed at one leg can go red at an earlier one, since a scenario exits at its first failed readback and the Rust side stops at its first failing assertion. So a leg table records nothing a run decides, and exact readings stay out of it for the same reason.
+An edit aimed at one leg can go red at an earlier one, since a scenario exits at its first failed readback and the Rust side stops at its first failing assertion. So a leg table records nothing a run decides, and exact readings stay out of it for the same reason. Its disabling edits and reds live in the plan and the coder's report because in the source both go stale on the next change.
 
 A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 

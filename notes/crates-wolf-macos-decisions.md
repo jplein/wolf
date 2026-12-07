@@ -22,6 +22,21 @@ Every decision that can be expressed as a function of values lives in [`Sources/
 
 What it forwards, and why its runfiles merge must stay, is in `release.bzl`'s docstring.
 
+## The measured penalty
+
+Why a measurement takes `:WolfRelease`: measured on the dev host with [the frame-time capture](../build.md#macos), a steady-state window and typing only, fastbuild against `-c opt`:
+
+| bucket        | default (`-Onone`) | `-c opt` (`-O`) | change |
+| ------------- | ------------------ | --------------- | ------ |
+| `ctrl.wake`   | 4.85 ms            | 0.51 ms         | -89%   |
+| `prev.render` | 25.63 ms           | 6.17 ms         | -76%   |
+| `draw`        | 21.87 ms           | 14.64 ms        | -33%   |
+| `pane.glyphs` | 18.96 ms           | 14.00 ms        | -26%   |
+| `pane.read`   | 0.67 ms            | 0.07 ms         | -90%   |
+| `prev.html`   | 2.23 ms            | 2.31 ms         | ~0%    |
+
+Main-thread busy falls from 73% to 34%; per keystroke, roughly 70 ms to roughly 36 ms. Two buckets act as controls and are what make this credible: `prev.html` is flat because it is a `loadHTMLString` call into WebKit, a system framework that is already optimized, and `pane.glyphs` gains least because its cost is dominated by CoreText. `prev.render` at -76% is the Rust side, so the transition is not a Swift-only story.
+
 ## Why `:InstallWolf` takes the archive through a filegroup
 
 The installer is handed its input as `$(rootpath :wolf_release_archive)`, a filegroup wrapping `:WolfRelease`, and the indirection is not redundant. Location expansion on an executable target yields that target's executable, so `$(rootpath :WolfRelease)` resolves to the runner symlink rather than to `Wolf.zip`. A non-executable filegroup has no executable to prefer, so expansion falls back to `files`. Collapsing it is not a build error: the script receives the runner and fails at extraction time.
