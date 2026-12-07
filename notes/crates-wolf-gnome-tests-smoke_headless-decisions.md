@@ -24,7 +24,7 @@ Every smoke holds one of a bounded number of cage slots for its whole body, beca
 
 ## Launching
 
-Why each cage is isolated is under [The headless smoke test](#the-headless-smoke-test).
+Why each cage is isolated is under [The headless smoke test](#the-headless-smoke-test). A cage smoke lives in a module `main.rs` declares because `CAGE_SLOTS` bounds concurrency only within its process.
 
 There is no fixed launch budget before `wait_ready`, because launch latency grows with load, and no delivery margin after it, because a key lost past readiness is a missing readiness condition that a margin would hide. `every_launch_waits_for_readiness_before_its_first_input` checks the launch side only, and nothing mechanical keeps a margin out after the call.
 
@@ -40,7 +40,7 @@ A smoke resizes the window only through the output because `cage` maximizes ever
 
 ## Fixtures and OCR
 
-A fixture carrying the asserted word satisfies the assertion whether or not the feature did anything: a permanent silent pass, not a flake. Fixture names and asserted terms are therefore deliberately unlike, and a heading lives only in a file's content. The rule has mechanical guards because the fixture and the assertion it can disarm sit in different files.
+The sidebar draws every file in the cwd by name and `:e` echoes it, so a fixture carrying the asserted word satisfies the assertion whether or not the feature did anything: a permanent silent pass, not a flake. Fixture names and asserted terms are therefore deliberately unlike, and a heading lives only in a file's content. The rule has mechanical guards because the fixture and the assertion it can disarm sit in different files.
 
 Each guard's tables are built from the assertion constants rather than retyped, so they cannot drift, and every term is checked lowercase because the OCR output is lowercased before comparison. `restore_fixture_names_cannot_satisfy_their_own_assertions` reaches past names to the fixture bodies an assertion's line, column or rendered text is derived from, and to the crossed pairs behind every exemption, in which neither member may carry the other's term.
 
@@ -60,6 +60,8 @@ An edit aimed at one leg can go red at an earlier one, since a scenario exits at
 
 A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 
+A tab's close asks its Neovim, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent the shell applies on a later wake, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
+
 ## Pixels and the pointer
 
 A green run establishes band membership, not equality: the band around the derived origin is wider than a cell, so it cannot tell a stale `PANE_ORIGIN_X_EXPECTED` or `PANE_ORIGIN_Y_EXPECTED` from a current one, and only the derivation by hand can.
@@ -72,7 +74,7 @@ The header bar's toggle group and the search panel's toggles are clicked at targ
 
 ## Neovim readbacks
 
-Resizing a grid changes the window's grid width, which `winwidth()` reports, and leaves its layout width, which `nvim_win_get_width()` reports, untouched, so a readback built on the latter is blind to a divider drag and drifts on its own across a relaunch. `init.lua`'s `do_split` keeps Neovim's default split sides, which is why a split's new window comes first in `winnr` order.
+Resizing a grid changes the window's grid width, which `winwidth()` reports, and leaves its layout width, which `nvim_win_get_width()` reports, untouched, so a readback built on the latter is blind to a divider drag and drifts on its own across a relaunch. `init.lua`'s `do_split` keeps Neovim's default split sides, which is why a split's new window comes first in `winnr` order, while `PaneTree::split` draws it right of or below its origin.
 
 ## Diagnosing a smoke
 

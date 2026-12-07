@@ -2,13 +2,14 @@
 
 The stylesheets and font payloads that [`markdown.rs`](../markdown.rs) compiles into every rendered preview document, in one `<style>` block in the order `render_html`'s doc gives. `base.css` holds the structure and the marker rule. Its vertical arithmetic belongs to the [stylesheet spec](../../../../specs/markdown-stylesheet.md), which also bans markup in every embedded sheet ([No markup](../../../../specs/markdown-stylesheet.md#no-markup)). `math.css` styles pulldown-latex's MathML output.
 
-`themes/default.css` is the CSS of `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference; how each front-end sets that preference is in [Theming](../../../../specs/architecture.md#theming). `assets/` holds the preview's faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
+`themes/default.css` is the CSS of `PreviewTheme::Default`. It holds a dark palette and a `prefers-color-scheme: light` one, so the document follows its host web view's light or dark preference, which each front-end sets from the app's resolved appearance ([Theming](../../../../specs/architecture.md#theming)). `assets/` holds the preview's faces, raw and as base64 sidecars, beside their licence texts, which [`licenses.rs`](../licenses.rs) compiles in.
 
 The module's own decisions are in [`../README.md`](../README.md#preview). The rationale for the decisions below, and the residuals the grid accepts, are in [the decisions of `src/markdown/`](../../../../notes/crates-wolf-core-src-markdown-decisions.md).
 
 ## Decisions
 
 - A theme declares colours only, and structure stays in `base.css`, which a theme follows in the cascade.
+- `PreviewTheme::Default` is the one theme that ships, though `PreviewTheme` and `theme_css` are structured for more, with a config key as the intended selector.
 - `.wolf-src` is a zero-size inline box with zero `font-size` and `line-height`, and it is `visibility: hidden`, never `display: none` ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-marker-rule)).
 - `math.css` is pulldown-latex's `styles.css` with the changes `MATH_CSS`'s doc lists, and a re-sync from upstream keeps them ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-math-stylesheet)).
 - Each face is committed raw, beside a `.woff2.b64` sidecar of one line with no trailing newline, which `INTER_FONT_FACE` and `MATH_FONT_FACE` fold in with `concat!` and `include_str!`. Regenerate a sidecar with `base64 -i f.woff2 | tr -d '\n' > f.woff2.b64` ([why](../../../../notes/crates-wolf-core-src-markdown-decisions.md#the-font-sidecars)).

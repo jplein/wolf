@@ -33,7 +33,9 @@ Injection is suppressed inside four regions: code blocks, HTML blocks, tables an
 
 A raw span between `<tbody>` and `<tr>` is foster-parented out of the table by the HTML parser. An `alt` attribute is built by pulldown-cmark's `raw_text`, which drops an `Event::Html` outright — which is also why a marker is emitted as `Event::Html` and never as `Event::InlineHtml`, so a leak loses one anchor instead of corrupting the attribute.
 
-What the markers cost the stylesheet is in [the decisions of `src/markdown/`](../crates-wolf-core-src-markdown-decisions.md); the granularity that remains out of reach is in [`architecture.md`](../../specs/architecture.md).
+Below the block, anchoring is coarse by design: a paragraph hard-wrapped into several shorter source lines resolves every `wl-{L}-0` marker to its opening tag. Generalizing the before-the-tag placement is rejected rather than pending, because of the foster-parenting above, and because an anchor between `<ul>` and `<li>` is invalid.
+
+What the markers cost the stylesheet is in [the decisions of `src/markdown/`](../crates-wolf-core-src-markdown-decisions.md).
 
 ## Notices in the head
 
