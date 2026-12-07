@@ -207,7 +207,7 @@ The repository's rule is that such a disagreement is a defect in one of the two.
 | `notes/feat-list.md` | macOS restores no more than GNOME after a crash | macOS restores the directory (C4) | Fixed in review-2 task 16; C4's working directory stays open |
 | `crates/wolf-core/src/input.rs` | `fnameescape` mirrors Vim's; a failed `saveas` is logged | Neither (S1, C2) | No longer holds: `af6019d` deleted `fnameescape`, and `bd3f7e9` reports a failed `saveas` |
 | `crates/wolf-core/src/browser_preview.rs` | `abort` is the path `shutdown` uses | `abort` has no caller | No longer holds: `c8f62b0` removed `abort` |
-| `crates/wolf-core/src/recent_dirs.rs`, `command_mru.rs` | One transaction | Three statements. The code is wrong | No longer holds: `c4e239c` rewrote both docs to three autocommit statements. The race stays open in R4 |
+| `crates/wolf-core/src/recent_dirs.rs`, `command_mru.rs` | One transaction | Three statements. The code is wrong | No longer holds: `c4e239c` rewrote both docs to three autocommit statements; R4's race by pre-session task 9 |
 | `crates/wolf-core/src/nvim.rs`, `redraw.rs` | `wolf_current_file` has two arguments; `wolf_preview` sends triples | Four, and four-tuples | Fixed in review-2 task 16 |
 | `PaneTree.swift` | A remove re-equalizes | It renormalizes proportionally | Fixed in review-2 task 16 |
 | `runtime/nvim/README.md` | User settings override every Wolf default | The setup steps install their mappings afterwards | Fixed in review-2 task 16 |

@@ -10,7 +10,7 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
 - [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan, publishing a file search, and what a project contains.
 - [Preview](wolf-core/preview.md): browser preview security, the preview position-marker contract and the licence notices in the document head.
-- [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and the heal guard.
+- [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind core's half of the `wolf` command and opening files.
 
 ## How core embeds Neovim

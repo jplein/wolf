@@ -42,6 +42,12 @@ A state table at a newer version is frozen per `db::Table` handle. Its flag is s
 
 `WolfCore::start` opens `MruStore`, `RecentDirs` and `CommandMru` on one `db::Table` handle, so a core holds one connection to `wolf.sqlite`, not one per store. A heal through any of them reopens the connection for all of them, by [the heal guard](#the-heal-guard)'s rules. The cost is that their statements take turns on the handle's mutex, where separate `WAL` connections would let a read run beside a write; a statement touches a few rows, so a read waits about one record. Each store's `open` still opens a connection of its own, for a caller that needs one store alone.
 
+## One transaction per recency record
+
+`RecentDirs` and `CommandMru` stamp each record with `MAX(seq)+1`, read and written in one immediate transaction. Each tab's core holds a connection of its own to `wolf.sqlite`, so two cores recording at once would otherwise both read the same maximum and stamp one `seq` twice. `MruStore` orders by a timestamp in one statement, so it needs none.
+
+The transaction is immediate rather than deferred. The bundled SQLite 3.45.0 gives a transaction that has already read no busy wait for the write lock, since `sqlite3BtreeBeginTrans` calls the busy handler only from no transaction. So a deferred record fails at once while another connection writes: with a deferred transaction, two records waiting on a third connection's write lock were both lost, where immediate ones wait out `db.rs`'s `BUSY_TIMEOUT_MS` and land.
+
 ## The heal guard
 
 A heal deletes `wolf.sqlite` and its sidecars only while the path names the device and inode of the file the failing connection opened. Otherwise it removes nothing and opens the file the path names, and so does a failed open that carries no connection, since nothing records which file failed. Another handle's or process's heal may have replaced the file between the failing connection's check below and its fault, and the replacement holds every front-end's state ([§1](../../specs/application-state.md#1-storage)).
