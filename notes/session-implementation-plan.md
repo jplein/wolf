@@ -248,7 +248,7 @@ The stdio relay is preferred to ssh's own socket forwarding, which a hardened `s
 
 **Latency.** A keystroke costs one round trip, with no local prediction. Ranking in a picker is local. A terminal under heavy output stays responsive because frames are latest-wins. What remains is the blocking requests, which the audit in group B reduces.
 
-**Trust.** A session server listens on no network port. A session's socket is mode `0600` in a `0700` directory, so reaching a server means being that user, locally or through ssh. A remote path is typed text, and it reaches Neovim as an argument through `wolf_path_cmd`, never as Ex text (review finding S1).
+**Trust.** A session server takes its clients on no network port. A session's socket is mode `0600` in a `0700` directory, so reaching a server means being that user, locally or through ssh. A remote path is typed text, and it reaches Neovim as an argument through `wolf_path_cmd`, never as Ex text (review finding S1).
 
 **macOS as the remote machine.** A server started from an ssh login runs in that login's security context. It has the file access macOS grants remote logins, and its shells cannot reach the pasteboard or `open` a window. A session started that way and later attached locally keeps those limits. Spike 3 measures what they are.
 
