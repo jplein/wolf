@@ -1,6 +1,6 @@
 # wolf-test-support decisions
 
-Last verified at commit `c7920b4c0caf9380743c7a5df3962f1a9b89e6f7`.
+Last verified at commit `9c1c4c067d3a24f0b3c9346eaeb093fcc4e1c547`.
 
 The rationale behind the decisions of [`crates/wolf-test-support/README.md`](../crates/wolf-test-support/README.md).
 
@@ -17,6 +17,8 @@ The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `crates/wolf-gnome/
 No `cpu:<n>` tag reserves a CPU per thread. The tests mostly wait, and the reservation would cut the targets Bazel runs at once to the CPUs divided by `NVIM_TEST_THREADS`, at a cost no run measured.
 
 Cargo documents `[env]` only for build scripts, rustc and `cargo run`. That it reaches `cargo test`'s binaries is measured by `crates/wolf-core/tests/test_threads.rs`, which fails when the variable is missing. crate_universe never reads the file: in rules_rust 0.71.3, `splicing/splicer.rs`'s `setup_cargo_config` deletes any `.cargo/config.toml` in the spliced workspace, and `MODULE.bazel` sets no `cargo_config`. The Nix package's `wolfPackageSourceFilter` leaves `.cargo/` out.
+
+`test_threads.rs` fails under a raised cap rather than skipping. An exported `RUST_TEST_THREADS` and a `.cargo/config.toml` or `defs.bzl` value raised by mistake reach it alike, so a skip would pass both, and wolf-core's tests panic on a missing premise rather than skip ([convention](../crates/wolf-core/tests/README.md#conventions)).
 
 ### The measured cost
 

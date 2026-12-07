@@ -19,7 +19,7 @@ The rest cover what pure code cannot reach:
 
 - **A real Neovim**, with no display: GDK keys and input-method commits typed into it, the pointer seams' clicks, drags and scrolls, the refusal toast, the automatic restart's limit, and the guard that keeps every real-Neovim test off the user's Wolf state.
 - **An offscreen paint** onto a Cairo image surface, in the pinned fonts: the grid's paint and its backing canvas, the text of the toast, the popup and the command line on their cells, with the command line's caret, a terminal pane's canvas over a real session, and the symbols face's fallback.
-- **Files in the repository**: the release profile and the binary it builds, and `flake.nix` against the Bazel side's vendored pins and treesitter languages and the packaged smokes' scrub lists.
+- **Files in the repository**: the release profile and the binary it builds, `flake.nix` against the Bazel side's vendored pins and treesitter languages and the packaged smokes' scrub lists, and the file picker's source, which must rank with the bounded ranker.
 - **The installed package**: `packaged_layout.rs` reads the tree `nix build .#wolf-gnome` installs, a different artifact from the checkout build. Its tests are `#[ignore]`d, and the commands of [The Nix package](../../../build.md#the-nix-package) build the package and run them.
 - **The real window**: [`smoke_headless/`](smoke_headless/README.md) launches the built app under `cage`.
 

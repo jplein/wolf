@@ -71,7 +71,7 @@ What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-co
 
 Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially; unset, the count is `available_parallelism` divided by `DEFAULT_SMOKE_JOBS_CPUS_PER_CAGE`, clamped to between 1 and `DEFAULT_SMOKE_JOBS_CAP`, whose doc comment in `crates/wolf-gnome/tests/smoke_headless/main.rs` carries the measured wall times. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so never overlap them: together they oversubscribe the CPU and stretch the scenarios' fixed settles.
 
-libtest's threads bound the cages too, so a `WOLF_SMOKE_JOBS` above that `RUST_TEST_THREADS` runs no more cages unless `RUST_TEST_THREADS` is exported as high.
+libtest's threads bound the cages too, so a `WOLF_SMOKE_JOBS` above that `RUST_TEST_THREADS` runs no more cages unless `RUST_TEST_THREADS` is exported as high, which fails wolf-core's `test_threads`, so export it only for a run without that test, such as `cargo test -p wolf-gnome` ([test threads](crates/wolf-test-support/README.md#test-threads)).
 
 Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Linux secondary, a real-Neovim wait in a `cargo test` started right after a relinking build can time out while that build's output is written back. Run `sync` between building and testing, as the gate does, for example `cargo test --no-run && sync && cargo test`. [The gate's notes](notes/gates.sh.md#linux-gates) have the measurement.
 

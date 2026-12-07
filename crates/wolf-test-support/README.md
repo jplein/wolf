@@ -25,6 +25,8 @@ A test binary that starts Neovims runs a bounded number of its tests at once, th
 
 The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `smoke_headless`, whose cage slots libtest's threads bound ([why](../../notes/crates-wolf-test-support-decisions.md#test-threads)).
 
+Under Cargo, an exported `RUST_TEST_THREADS` above the root `.cargo/config.toml`'s value fails wolf-core's [`test_threads.rs`](../wolf-core/tests/test_threads.rs), and so does a `--test-threads` above the cap, which libtest takes over `RUST_TEST_THREADS`. Raise the cap only for a run without that file, such as `cargo test -p wolf-gnome`.
+
 ## Executables a test runs
 
 A test writes each script or binary that it, or the code under test, runs through `write_executable`, never through `std::fs::write` or `std::fs::copy`, so that a fork on another test thread cannot leave the file busy when it runs ([why](../../notes/crates-wolf-test-support-decisions.md#executables-a-test-runs)).
