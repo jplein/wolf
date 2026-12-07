@@ -82,7 +82,7 @@ Feeds the file-search rescan. Notifies **`wolf_fs_changed`** with `{ event_name,
 
 It is a dedicated event rather than a reuse of `wolf_open_files`, whose augroup also fires on `BufEnter`/`WinEnter`/`TabEnter` and would turn every focus change into a rescan. A terminal pane's focus loss forces its rescan in core, through `terminal_focus`, as [the file-tree rescan](terminal-panes.md#the-file-tree-rescan) says.
 
-`FocusGained` never fires on GNOME, which reports no focus, as [Limitations](../runtime/nvim/README.md#limitations) says of `:checktime`. There, as everywhere, core's filesystem watcher is how external changes reach a session, and these events are its fallback.
+Both front-ends report a tab's focus through `WolfCore::set_ui_focus`, so `FocusGained` fires on each. Core's filesystem watcher is how external changes reach a session, and these events are its fallback.
 
 #### `wolf_setup_view_tracking()`
 

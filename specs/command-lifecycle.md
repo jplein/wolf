@@ -1,6 +1,6 @@
 # Command lifecycle
 
-Where a Wolf **command** is configured, and how it travels from a keystroke or a menu click into the captive Neovim and back. This is the end-to-end companion to [architecture.md](architecture.md) §10 ("Commands: one canonical id → two faces"): read that section for the design rationale, then use this document to trace the code and to add a command.
+Where a Wolf **command** is configured, and how it travels from a keystroke or a menu click into the captive Neovim and back. This is the end-to-end companion to [architecture.md](architecture.md) §9 ("Commands: one canonical id → two faces"): read that section for the design rationale, then use this document to trace the code and to add a command.
 
 ## 1. Overview
 

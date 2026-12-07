@@ -6,7 +6,7 @@ The rationale behind the decisions of [`crates/wolf-macos/README.md`](../crates/
 
 ## Platform and build
 
-The platform, the UI toolkit, the language and the build are [architecture §9](../specs/architecture.md#9-the-macos-ui-appkit-swift-tahoe-only-all-bazel--locked)'s. The minimum macOS version is set as `LSMinimumSystemVersion` in `Info.plist` and as `minimum_os_version` on `:Wolf` in `BUILD.bazel`, and they change together.
+The platform, the UI toolkit, the language and the build are locked, because each is load-bearing rather than incidental. The minimum macOS version is set as `LSMinimumSystemVersion` in `Info.plist` and as `minimum_os_version` on `:Wolf` in `BUILD.bazel`, and they change together.
 
 ## The pure seam
 
