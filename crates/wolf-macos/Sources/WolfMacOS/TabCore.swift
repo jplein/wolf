@@ -246,8 +246,8 @@ final class TabCore {
       activePath: openFiles.active_path().toString())
     let terminals = view?.capturedTerminals() ?? (splits: [], drawerOpen: false)
 
-    // Only an actual restart reopens. `false` means nvim self-recovered first or the respawn
-    // failed, so refresh only the overlay from a fresh liveness read.
+    // Only an actual restart reopens. `false` means nvim self-recovered first, the respawn failed
+    // or the core is gone, so refresh only the overlay from a fresh liveness read.
     guard handle.restart() else {
       applyOverlay(
         LivenessSeam.decision(

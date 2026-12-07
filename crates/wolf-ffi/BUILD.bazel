@@ -328,6 +328,20 @@ rust_test(
     deps = ["//crates/wolf-test-support:wolf_test_support"] + all_crate_deps(normal_dev = True),
 )
 
+# Headless: reads src/lib.rs and checks that every bridged function's body is one guarded call.
+rust_test(
+    name = "guard_rule",
+    srcs = ["tests/guard_rule.rs"],
+    crate_root = "tests/guard_rule.rs",
+    size = "small",
+    edition = "2021",
+    data = ["src/lib.rs"],
+    env = {
+        "WOLF_TEST_BRIDGE_SRC": "$(rootpath src/lib.rs)",
+    },
+    deps = ["//crates/wolf-test-support:wolf_test_support"],
+)
+
 wolf_nvim_test(name = "rebuild_tab")
 
 # Real nvim. Re-executes its own binary under a scratch HOME holding a planted init_user.lua;
@@ -355,3 +369,6 @@ wolf_nvim_test(name = "edit")
 wolf_nvim_test(name = "other_pane")
 
 wolf_nvim_test(name = "multi_window")
+
+# Real nvim. A bridged call that panics answers its neutral value and kills only its own core.
+wolf_nvim_test(name = "panic_guard")

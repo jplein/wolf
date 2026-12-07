@@ -328,8 +328,8 @@ fn context_window_emoji_line_slices_on_scalar_boundaries() {
 ///
 /// The `SearchMatch` is the one `match_from_event` built from a measured rg event: pinned rg
 /// 15.2.0 reports `world.*` on `hello world\r\n` as `start` 6, `end` 12, because `.` takes the
-/// `\r`, one byte past the 11-byte stripped line. On macOS a panic here sits inside a bridged
-/// call and aborts the app.
+/// `\r`, one byte past the 11-byte stripped line. On macOS a panic here sits inside the bridged
+/// `FfiSearch::projection`, whose guard logs it and returns an empty projection.
 #[test]
 fn context_window_clamps_a_crlf_range_past_the_line() {
     let m = SearchMatch {

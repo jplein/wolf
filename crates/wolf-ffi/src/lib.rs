@@ -28,6 +28,7 @@
 //! - [`wolf_ffi_start`] / [`WolfCoreHandle::read_frame`] /
 //!   [`WolfCoreHandle::send_key`] / [`WolfCoreHandle::resize`] /
 //!   [`WolfCoreHandle::shutdown`].
+//! - [`guarded`] — the panic guard each bridged function's body is one call of.
 //!
 //! ## Wake
 //!
@@ -1709,8 +1710,10 @@ static WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// its frames, or the caller's own inside a core call.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_wake(wake: Option<WakeCallback>) {
-    let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
-    WAKE_FN.store(ptr, Ordering::Release);
+    guarded(None, (), || {
+        let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
+        WAKE_FN.store(ptr, Ordering::Release);
+    })
 }
 
 /// Builds the [`WakeFn`] core invokes on flush: it loads the registered callback
@@ -1749,8 +1752,10 @@ static FILESEARCH_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// from any thread (core fires the wake from its tokio worker thread).
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_filesearch_wake(wake: Option<WakeCallback>) {
-    let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
-    FILESEARCH_WAKE_FN.store(ptr, Ordering::Release);
+    guarded(None, (), || {
+        let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
+        FILESEARCH_WAKE_FN.store(ptr, Ordering::Release);
+    })
 }
 
 /// Builds the [`WakeFn`] core invokes on each file-search traversal batch: it
@@ -1790,8 +1795,10 @@ static TREE_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// from any thread (core fires the wake from its tokio worker thread).
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_tree_wake(wake: Option<WakeCallback>) {
-    let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
-    TREE_WAKE_FN.store(ptr, Ordering::Release);
+    guarded(None, (), || {
+        let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
+        TREE_WAKE_FN.store(ptr, Ordering::Release);
+    })
 }
 
 /// Builds the [`WakeFn`] core invokes on each file-tree traversal batch: it loads
@@ -1833,8 +1840,10 @@ static SEARCH_WAKE_FN: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 /// and on the caller's thread when `start_search` finds `WOLF_RG_BIN` unset.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_search_wake(wake: Option<WakeCallback>) {
-    let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
-    SEARCH_WAKE_FN.store(ptr, Ordering::Release);
+    guarded(None, (), || {
+        let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
+        SEARCH_WAKE_FN.store(ptr, Ordering::Release);
+    })
 }
 
 /// Builds the [`WakeFn`] core invokes on each content-search batch: it loads the
@@ -1881,8 +1890,10 @@ fn open_listener() -> std::sync::MutexGuard<'static, Option<OpenListener>> {
 /// thread: the listener calls it from a connection's thread.
 #[no_mangle]
 pub extern "C" fn wolf_ffi_set_open_wake(wake: Option<WakeCallback>) {
-    let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
-    OPEN_WAKE_FN.store(ptr, Ordering::Release);
+    guarded(None, (), || {
+        let ptr = wake.map_or(std::ptr::null_mut(), |f| f as *mut ());
+        OPEN_WAKE_FN.store(ptr, Ordering::Release);
+    })
 }
 
 /// The [`WakeFn`] the listener calls after queueing each request: the registered open wake
@@ -1904,29 +1915,37 @@ fn registered_open_wake() -> WakeFn {
 /// listening. A listener already bound is dropped first, so rebinding its own directory works.
 #[must_use]
 pub fn wolf_ffi_open_listen(state_dir: String) -> String {
-    let mut listener = open_listener();
-    drop(listener.take());
-    let dir = if state_dir.is_empty() {
-        match wolf_core::state_dir() {
-            Some(dir) => dir,
-            None => return "cannot find Wolf's state directory".to_owned(),
-        }
-    } else {
-        PathBuf::from(state_dir)
-    };
-    match OpenListener::bind(&dir, registered_open_wake()) {
-        Ok(bound) => {
-            *listener = Some(bound);
-            String::new()
-        }
-        Err(e) => e.to_string(),
-    }
+    guarded(
+        None,
+        "binding the open listener panicked".to_owned(),
+        || {
+            let mut listener = open_listener();
+            drop(listener.take());
+            let dir = if state_dir.is_empty() {
+                match wolf_core::state_dir() {
+                    Some(dir) => dir,
+                    None => return "cannot find Wolf's state directory".to_owned(),
+                }
+            } else {
+                PathBuf::from(state_dir)
+            };
+            match OpenListener::bind(&dir, registered_open_wake()) {
+                Ok(bound) => {
+                    *listener = Some(bound);
+                    String::new()
+                }
+                Err(e) => e.to_string(),
+            }
+        },
+    )
 }
 
 /// Drops the listener, which removes its socket file. A no-op with none.
 pub fn wolf_ffi_open_stop() {
-    let stopped = open_listener().take();
-    drop(stopped);
+    guarded(None, (), || {
+        let stopped = open_listener().take();
+        drop(stopped);
+    })
 }
 
 /// The requests the listener took since the last drain, in arrival order, each resolved
@@ -1936,26 +1955,30 @@ pub fn wolf_ffi_open_stop() {
 /// item out of the vec, rather than iterating it, before the vec drops.
 #[must_use]
 pub fn wolf_ffi_open_drain() -> Vec<FfiOpenItem> {
-    let taken = open_listener()
-        .as_ref()
-        .map(OpenListener::drain_taken)
-        .unwrap_or_default();
-    taken
-        .into_iter()
-        .map(|taken| FfiOpenItem::of(&taken.request, taken.wait))
-        .collect()
+    guarded(None, Vec::new(), || {
+        let taken = open_listener()
+            .as_ref()
+            .map(OpenListener::drain_taken)
+            .unwrap_or_default();
+        taken
+            .into_iter()
+            .map(|taken| FfiOpenItem::of(&taken.request, taken.wait))
+            .collect()
+    })
 }
 
 /// `path` resolved as a request with no tab ID would be, which is how
 /// `specs/cli-and-file-open.md` §7 has Finder's opens handled; `""` is an activate.
 #[must_use]
 pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
-    let request = OpenRequest {
-        path: (!path.is_empty()).then(|| PathBuf::from(path)),
-        wait: false,
-        tab_id: None,
-    };
-    FfiOpenItem::of(&request, None)
+    guarded(None, FfiOpenItem::activate(), || {
+        let request = OpenRequest {
+            path: (!path.is_empty()).then(|| PathBuf::from(path)),
+            wait: false,
+            tab_id: None,
+        };
+        FfiOpenItem::of(&request, None)
+    })
 }
 
 /// One open request, resolved (opaque to Swift).
@@ -1967,6 +1990,15 @@ pub struct FfiOpenItem {
 }
 
 impl FfiOpenItem {
+    /// An activate request, as `""` resolves to.
+    fn activate() -> Self {
+        Self {
+            target: OpenTarget::Activate,
+            tab_id: None,
+            wait: RefCell::new(None),
+        }
+    }
+
     fn of(request: &OpenRequest, wait: Option<OpenWait>) -> FfiOpenItem {
         FfiOpenItem {
             target: request.target(),
@@ -1978,34 +2010,36 @@ impl FfiOpenItem {
     /// Whether the item still holds a wait, which [`WolfCoreHandle::wait_on`] takes.
     #[must_use]
     pub fn waits(&self) -> bool {
-        self.wait.borrow().is_some()
+        guarded(None, false, || self.wait.borrow().is_some())
     }
 
     /// The target's `open_kind` discriminant.
     #[must_use]
     pub fn kind(&self) -> u8 {
-        match self.target {
+        guarded(None, open_kind::ACTIVATE, || match self.target {
             OpenTarget::Activate => open_kind::ACTIVATE,
             OpenTarget::Directory(_) => open_kind::DIRECTORY,
             OpenTarget::File(_) => open_kind::FILE,
-        }
+        })
     }
 
     /// The resolved path, `""` for an activate request.
     #[must_use]
     pub fn path(&self) -> String {
-        match &self.target {
+        guarded(None, String::new(), || match &self.target {
             OpenTarget::Activate => String::new(),
             OpenTarget::Directory(path) | OpenTarget::File(path) => {
                 path.to_string_lossy().into_owned()
             }
-        }
+        })
     }
 
     /// The request's tab ID in its lowercase form, `""` when it carried none.
     #[must_use]
     pub fn tab_id(&self) -> String {
-        self.tab_id.map(|id| id.to_string()).unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.tab_id.map(|id| id.to_string()).unwrap_or_default()
+        })
     }
 }
 
@@ -2017,7 +2051,9 @@ impl FfiOpenItem {
 /// ancestor dirs to expand before revealing the current file.
 #[must_use]
 pub fn wolf_ffi_ancestors_to_reveal(rel_path: String) -> Vec<String> {
-    wolf_core::tree::ancestors_to_reveal(&rel_path)
+    guarded(None, Vec::new(), || {
+        wolf_core::tree::ancestors_to_reveal(&rel_path)
+    })
 }
 
 // --- FfiConfig: the resolved user configuration (opaque to Swift) ---
@@ -2036,36 +2072,52 @@ pub struct FfiConfig {
 }
 
 impl FfiConfig {
+    /// Projects a [`wolf_core::WolfConfig`] into the opaque bridge type.
+    fn of(config: wolf_core::WolfConfig) -> Self {
+        let appearance = match config.appearance {
+            Appearance::Auto => appearance::AUTO,
+            Appearance::Dark => appearance::DARK,
+            Appearance::Light => appearance::LIGHT,
+        };
+        FfiConfig {
+            font_family: config.font_family,
+            font_size: config.font_size,
+            line_height: config.line_height,
+            appearance,
+            macos_option_as_alt: config.macos_option_as_alt,
+        }
+    }
+
     /// The resolved font family name (e.g. `"iA Writer Mono S"`).
     #[must_use]
     pub fn font_family(&self) -> String {
-        self.font_family.clone()
+        guarded(None, String::new(), || self.font_family.clone())
     }
 
     /// The resolved font size, in points.
     #[must_use]
     pub fn font_size(&self) -> f64 {
-        self.font_size
+        guarded(None, 0.0, || self.font_size)
     }
 
     /// The resolved line-height, as a percentage of the font size (`130.0` == 130%).
     #[must_use]
     pub fn line_height(&self) -> f64 {
-        self.line_height
+        guarded(None, 0.0, || self.line_height)
     }
 
     /// The resolved appearance mode as a discriminant (`appearance::AUTO` /
     /// `DARK` / `LIGHT`). Swift maps it via the `AppearanceMode` raw-value enum.
     #[must_use]
     pub fn appearance(&self) -> u8 {
-        self.appearance
+        guarded(None, 0, || self.appearance)
     }
 
     /// On macOS, whether the Option key acts as Alt (`<M-…>` mappings) rather
     /// than composing accented characters. Defaults to `false` (option-as-option).
     #[must_use]
     pub fn macos_option_as_alt(&self) -> bool {
-        self.macos_option_as_alt
+        guarded(None, false, || self.macos_option_as_alt)
     }
 }
 
@@ -2079,21 +2131,12 @@ impl FfiConfig {
 /// be resolved. Infallible across the bridge.
 #[must_use]
 pub fn wolf_ffi_load_config() -> FfiConfig {
-    let config = wolf_core::preferences_dir()
-        .map(|dir| wolf_core::load_or_create(&dir))
-        .unwrap_or_else(wolf_core::default_config);
-    let appearance = match config.appearance {
-        Appearance::Auto => appearance::AUTO,
-        Appearance::Dark => appearance::DARK,
-        Appearance::Light => appearance::LIGHT,
-    };
-    FfiConfig {
-        font_family: config.font_family,
-        font_size: config.font_size,
-        line_height: config.line_height,
-        appearance,
-        macos_option_as_alt: config.macos_option_as_alt,
-    }
+    guarded(None, FfiConfig::of(wolf_core::default_config()), || {
+        let config = wolf_core::preferences_dir()
+            .map(|dir| wolf_core::load_or_create(&dir))
+            .unwrap_or_else(wolf_core::default_config);
+        FfiConfig::of(config)
+    })
 }
 
 /// Returns [`wolf_core::FONT_LICENSE_NOTICES`] verbatim: the bundled fonts' licence
@@ -2102,7 +2145,9 @@ pub fn wolf_ffi_load_config() -> FfiConfig {
 /// A free FFI fn (no live core required).
 #[must_use]
 pub fn wolf_ffi_font_license_notices() -> String {
-    wolf_core::FONT_LICENSE_NOTICES.to_owned()
+    guarded(None, String::new(), || {
+        wolf_core::FONT_LICENSE_NOTICES.to_owned()
+    })
 }
 
 /// Returns [`wolf_core::LIBRARY_LICENSE_NOTICES`] verbatim: the linked libraries'
@@ -2111,7 +2156,9 @@ pub fn wolf_ffi_font_license_notices() -> String {
 /// A free FFI fn (no live core required).
 #[must_use]
 pub fn wolf_ffi_library_license_notices() -> String {
-    wolf_core::LIBRARY_LICENSE_NOTICES.to_owned()
+    guarded(None, String::new(), || {
+        wolf_core::LIBRARY_LICENSE_NOTICES.to_owned()
+    })
 }
 
 // --- The application-state surface: builder, submit and readers over `AppStateStore` ---
@@ -2195,7 +2242,7 @@ fn tristate_of(value: Option<bool>) -> u8 {
 /// frontmost first, each followed by its tabs, their trees and the window's
 /// recency, then [`wolf_ffi_app_state_commit`].
 pub fn wolf_ffi_app_state_begin() {
-    *app_scratch() = AppScratch::default();
+    guarded(None, (), || *app_scratch() = AppScratch::default());
 }
 
 /// Pushes a window with an empty tab list and an empty recency list. `x` and `y`
@@ -2208,26 +2255,30 @@ pub fn wolf_ffi_app_state_add_window(
     height: f64,
     active_tab: u32,
 ) {
-    let mut scratch = app_scratch();
-    scratch.state.windows.push(app::Window {
-        frame: app::Frame {
-            x: has_position.then_some(x),
-            y: has_position.then_some(y),
-            width,
-            height,
-        },
-        active_tab: active_tab as usize,
-        tabs: Vec::new(),
-        minimized: false,
-    });
-    scratch.recency.push(Vec::new());
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        scratch.state.windows.push(app::Window {
+            frame: app::Frame {
+                x: has_position.then_some(x),
+                y: has_position.then_some(y),
+                width,
+                height,
+            },
+            active_tab: active_tab as usize,
+            tabs: Vec::new(),
+            minimized: false,
+        });
+        scratch.recency.push(Vec::new());
+    })
 }
 
 /// Sets the last window's `minimized`. A no-op with no window.
 pub fn wolf_ffi_app_state_window_minimized(minimized: bool) {
-    if let Some(window) = app_scratch().state.windows.last_mut() {
-        window.minimized = minimized;
-    }
+    guarded(None, (), || {
+        if let Some(window) = app_scratch().state.windows.last_mut() {
+            window.minimized = minimized;
+        }
+    })
 }
 
 /// Pushes a tab with no root onto the last window, its `focused` and `zoomed`
@@ -2241,21 +2292,23 @@ pub fn wolf_ffi_app_state_add_tab(
     zoomed_kind: u8,
     zoomed_index: u32,
 ) {
-    if let Some(window) = app_scratch().state.windows.last_mut() {
-        window.tabs.push(app::Tab {
-            directory,
-            content: app::TabContent {
-                root: None,
-                focused: pane_ref_from_ffi(focused_kind, focused_index),
-                zoomed: pane_ref_from_ffi(zoomed_kind, zoomed_index),
-                sidebar: app::Sidebar {
-                    visible: sidebar_visible,
-                    ..app::Sidebar::default()
+    guarded(None, (), || {
+        if let Some(window) = app_scratch().state.windows.last_mut() {
+            window.tabs.push(app::Tab {
+                directory,
+                content: app::TabContent {
+                    root: None,
+                    focused: pane_ref_from_ffi(focused_kind, focused_index),
+                    zoomed: pane_ref_from_ffi(zoomed_kind, zoomed_index),
+                    sidebar: app::Sidebar {
+                        visible: sidebar_visible,
+                        ..app::Sidebar::default()
+                    },
+                    drawer: None,
                 },
-                drawer: None,
-            },
-        });
-    }
+            });
+        }
+    })
 }
 
 /// The last window's last tab in `scratch`, if any.
@@ -2278,172 +2331,202 @@ pub fn wolf_ffi_app_state_tab_sidebar(
     use_regex: bool,
     all_files: bool,
 ) {
-    let mut scratch = app_scratch();
-    if let Some(tab) = last_tab(&mut scratch) {
-        tab.sidebar.mode = match mode {
-            sidebar_mode::TREE => Some(app::SidebarMode::Tree),
-            sidebar_mode::SEARCH => Some(app::SidebarMode::Search),
-            _ => None,
-        };
-        tab.sidebar.query = Some(query);
-        tab.sidebar.case_sensitive = Some(case_sensitive);
-        tab.sidebar.use_regex = Some(use_regex);
-        tab.sidebar.all_files = Some(all_files);
-    }
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        if let Some(tab) = last_tab(&mut scratch) {
+            tab.sidebar.mode = match mode {
+                sidebar_mode::TREE => Some(app::SidebarMode::Tree),
+                sidebar_mode::SEARCH => Some(app::SidebarMode::Search),
+                _ => None,
+            };
+            tab.sidebar.query = Some(query);
+            tab.sidebar.case_sensitive = Some(case_sensitive);
+            tab.sidebar.use_regex = Some(use_regex);
+            tab.sidebar.all_files = Some(all_files);
+        }
+    })
 }
 
 /// Sets the last tab's drawer. A no-op with no tab.
 pub fn wolf_ffi_app_state_tab_drawer(open: bool, share: f64) {
-    let mut scratch = app_scratch();
-    if let Some(tab) = last_tab(&mut scratch) {
-        tab.drawer = Some(app::Drawer { open, share });
-    }
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        if let Some(tab) = last_tab(&mut scratch) {
+            tab.drawer = Some(app::Drawer { open, share });
+        }
+    })
 }
 
 /// Pushes a pane of `pane_kind` `kind` on `path`, weighing `weight` in its
 /// parent, onto the node stack. An unknown kind pushes an empty edit pane, so a
 /// later [`wolf_ffi_app_state_push_layout`] count still matches.
 pub fn wolf_ffi_app_state_push_pane(kind: u8, path: String, weight: f64) {
-    let pane = match kind {
-        pane_kind::EDIT => app::Pane::Edit {
-            path,
-            cursor: None,
-            top_line: None,
-        },
-        pane_kind::PREVIEW => app::Pane::Preview { path, scroll: None },
-        pane_kind::TERMINAL => app::Pane::Terminal { path },
-        _ => empty_edit_pane(),
-    };
-    app_scratch().stack.push((app::Node::Pane(pane), weight));
+    guarded(None, (), || {
+        let pane = match kind {
+            pane_kind::EDIT => app::Pane::Edit {
+                path,
+                cursor: None,
+                top_line: None,
+            },
+            pane_kind::PREVIEW => app::Pane::Preview { path, scroll: None },
+            pane_kind::TERMINAL => app::Pane::Terminal { path },
+            _ => empty_edit_pane(),
+        };
+        app_scratch().stack.push((app::Node::Pane(pane), weight));
+    })
 }
 
 /// Sets the cursor (`line` 1-based, `col` a 0-based byte column) and the 1-based
 /// `top_line` of the node on top of the stack, when it is an edit pane.
 pub fn wolf_ffi_app_state_pane_cursor(line: u32, col: u32, top_line: u32) {
-    if let Some((
-        app::Node::Pane(app::Pane::Edit {
-            cursor,
-            top_line: top,
-            ..
-        }),
-        _,
-    )) = app_scratch().stack.last_mut()
-    {
-        *cursor = Some(app::Cursor { line, col });
-        *top = Some(top_line);
-    }
+    guarded(None, (), || {
+        if let Some((
+            app::Node::Pane(app::Pane::Edit {
+                cursor,
+                top_line: top,
+                ..
+            }),
+            _,
+        )) = app_scratch().stack.last_mut()
+        {
+            *cursor = Some(app::Cursor { line, col });
+            *top = Some(top_line);
+        }
+    })
 }
 
 /// Sets the scroll of the node on top of the stack, when it is a preview pane.
 pub fn wolf_ffi_app_state_pane_scroll(scroll: f64) {
-    if let Some((app::Node::Pane(app::Pane::Preview { scroll: s, .. }), _)) =
-        app_scratch().stack.last_mut()
-    {
-        *s = Some(scroll);
-    }
+    guarded(None, (), || {
+        if let Some((app::Node::Pane(app::Pane::Preview { scroll: s, .. }), _)) =
+            app_scratch().stack.last_mut()
+        {
+            *s = Some(scroll);
+        }
+    })
 }
 
 /// Pops the top `child_count` nodes, in push order, into a layout along
 /// `orientation` (an `orientation` discriminant) and pushes it back weighing
 /// `weight`. A no-op when the stack holds fewer nodes.
 pub fn wolf_ffi_app_state_push_layout(orientation: u8, child_count: u32, weight: f64) {
-    let mut scratch = app_scratch();
-    let count = child_count as usize;
-    if scratch.stack.len() < count {
-        tracing::warn!(
-            "wolf-ffi: app-state push_layout wants {count} children but only {} on the stack",
-            scratch.stack.len()
-        );
-        return;
-    }
-    let split_at = scratch.stack.len() - count;
-    let popped = scratch.stack.split_off(split_at);
-    let orientation = match orientation {
-        orientation::VERTICAL => app::PaneOrientation::Vertical,
-        _ => app::PaneOrientation::Horizontal,
-    };
-    let weights = popped.iter().map(|(_, w)| *w).collect();
-    let children = popped.into_iter().map(|(node, _)| node).collect();
-    scratch.stack.push((
-        app::Node::Layout(app::Layout {
-            orientation,
-            weights,
-            children,
-        }),
-        weight,
-    ));
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        let count = child_count as usize;
+        if scratch.stack.len() < count {
+            tracing::warn!(
+                "wolf-ffi: app-state push_layout wants {count} children but only {} on the stack",
+                scratch.stack.len()
+            );
+            return;
+        }
+        let split_at = scratch.stack.len() - count;
+        let popped = scratch.stack.split_off(split_at);
+        let orientation = match orientation {
+            orientation::VERTICAL => app::PaneOrientation::Vertical,
+            _ => app::PaneOrientation::Horizontal,
+        };
+        let weights = popped.iter().map(|(_, w)| *w).collect();
+        let children = popped.into_iter().map(|(node, _)| node).collect();
+        scratch.stack.push((
+            app::Node::Layout(app::Layout {
+                orientation,
+                weights,
+                children,
+            }),
+            weight,
+        ));
+    })
 }
 
 /// Moves the one remaining node to the last window's last tab's `root`, then
 /// clears the stack. A no-op, still clearing it, unless exactly one node remains
 /// and a tab exists.
 pub fn wolf_ffi_app_state_commit_root() {
-    let mut scratch = app_scratch();
-    let stack = std::mem::take(&mut scratch.stack);
-    let [(node, _)]: [(app::Node, f64); 1] = match stack.try_into() {
-        Ok(one) => one,
-        Err(stack) => {
-            tracing::warn!(
-                "wolf-ffi: app-state commit_root expected 1 root node, found {}",
-                stack.len()
-            );
-            return;
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        let stack = std::mem::take(&mut scratch.stack);
+        let [(node, _)]: [(app::Node, f64); 1] = match stack.try_into() {
+            Ok(one) => one,
+            Err(stack) => {
+                tracing::warn!(
+                    "wolf-ffi: app-state commit_root expected 1 root node, found {}",
+                    stack.len()
+                );
+                return;
+            }
+        };
+        if let Some(tab) = last_tab(&mut scratch) {
+            tab.root = Some(node);
         }
-    };
-    if let Some(tab) = last_tab(&mut scratch) {
-        tab.root = Some(node);
-    }
+    })
 }
 
 /// Appends tab index `tab` to the last window's recency, which lists the most
 /// recently selected tab first. A no-op with no window.
 pub fn wolf_ffi_app_state_push_recency(tab: u32) {
-    if let Some(recency) = app_scratch().recency.last_mut() {
-        recency.push(tab as usize);
-    }
+    guarded(None, (), || {
+        if let Some(recency) = app_scratch().recency.last_mut() {
+            recency.push(tab as usize);
+        }
+    })
 }
 
 /// Submits the scratch window state and its recency to the shared app-state
 /// store, where an unchanged tree writes nothing. A no-op with no state dir.
 pub fn wolf_ffi_app_state_commit() {
-    let (state, recency) = {
-        let scratch = app_scratch();
-        (scratch.state.clone(), scratch.recency.clone())
-    };
-    if let Some(store) = shared_app_state() {
-        store.submit(state, recency);
-    }
+    guarded(None, (), || {
+        let (state, recency) = {
+            let scratch = app_scratch();
+            (scratch.state.clone(), scratch.recency.clone())
+        };
+        if let Some(store) = shared_app_state() {
+            store.submit(state, recency);
+        }
+    })
 }
 
 /// Blocks until the pending app-state write has been attempted, bounded by
 /// `STATE_FLUSH_TIMEOUT`. Returns whether it was in time; `true` with no store.
 #[must_use]
 pub fn wolf_ffi_app_state_flush() -> bool {
-    shared_app_state().is_none_or(|store| store.flush(STATE_FLUSH_TIMEOUT))
+    guarded(None, true, || {
+        shared_app_state().is_none_or(|store| store.flush(STATE_FLUSH_TIMEOUT))
+    })
 }
 
 /// The saved window state, for launch, through the shared store. Empty when there
 /// is no store, nothing saved, or a `window_state` table from a newer build.
 #[must_use]
 pub fn wolf_ffi_app_state_window_state() -> FfiAppState {
-    let state = shared_app_state()
-        .and_then(|store| store.window_state())
-        .unwrap_or_default();
-    FfiAppState {
-        windows: state
-            .windows
-            .into_iter()
-            .map(|window| FfiAppWindow { window })
-            .collect(),
-    }
+    guarded(
+        None,
+        FfiAppState {
+            windows: Vec::new(),
+        },
+        || {
+            let state = shared_app_state()
+                .and_then(|store| store.window_state())
+                .unwrap_or_default();
+            FfiAppState {
+                windows: state
+                    .windows
+                    .into_iter()
+                    .map(|window| FfiAppWindow { window })
+                    .collect(),
+            }
+        },
+    )
 }
 
 /// `directory`'s project state, for Open Folder, through
 /// [`AppStateStore::project_state`], so a found row is marked used.
 #[must_use]
 pub fn wolf_ffi_app_state_project_state(directory: String) -> FfiProjectState {
-    let state = shared_app_state().and_then(|store| store.project_state(&directory));
-    FfiProjectState { directory, state }
+    guarded(None, FfiProjectState::empty(), || {
+        let state = shared_app_state().and_then(|store| store.project_state(&directory));
+        FfiProjectState { directory, state }
+    })
 }
 
 /// The tab Open Folder focuses for `directory`: [`app::project_tab`] over the
@@ -2453,10 +2536,12 @@ pub fn wolf_ffi_app_state_project_state(directory: String) -> FfiProjectState {
 /// store's lifetime (a seam test) can ask it.
 #[must_use]
 pub fn wolf_ffi_app_state_project_tab(directory: String) -> FfiProjectTab {
-    let scratch = app_scratch();
-    FfiProjectTab {
-        found: app::project_tab(&scratch.state, &scratch.recency, &directory),
-    }
+    guarded(None, FfiProjectTab { found: None }, || {
+        let scratch = app_scratch();
+        FfiProjectTab {
+            found: app::project_tab(&scratch.state, &scratch.recency, &directory),
+        }
+    })
 }
 
 /// [`wolf_ffi_app_state_project_tab`]'s answer (opaque to Swift): a window index,
@@ -2469,21 +2554,25 @@ impl FfiProjectTab {
     /// Whether a tab is open on the directory.
     #[must_use]
     pub fn found(&self) -> bool {
-        self.found.is_some()
+        guarded(None, false, || self.found.is_some())
     }
 
     /// The window's index, 0 when not found.
     #[must_use]
     pub fn window(&self) -> u32 {
-        self.found
-            .map_or(0, |(w, _)| u32::try_from(w).unwrap_or(u32::MAX))
+        guarded(None, 0, || {
+            self.found
+                .map_or(0, |(w, _)| u32::try_from(w).unwrap_or(u32::MAX))
+        })
     }
 
     /// The tab's index in that window, 0 when not found.
     #[must_use]
     pub fn tab(&self) -> u32 {
-        self.found
-            .map_or(0, |(_, t)| u32::try_from(t).unwrap_or(u32::MAX))
+        guarded(None, 0, || {
+            self.found
+                .map_or(0, |(_, t)| u32::try_from(t).unwrap_or(u32::MAX))
+        })
     }
 }
 
@@ -2494,17 +2583,19 @@ impl FfiProjectTab {
 /// Reads the scratch only, like [`wolf_ffi_app_state_project_tab`].
 #[must_use]
 pub fn wolf_ffi_app_state_choose_pane(file: String) -> FfiPaneChoice {
-    let scratch = app_scratch();
-    let tab = scratch
-        .state
-        .windows
-        .last()
-        .and_then(|window| window.tabs.last())
-        .map(|tab| tab.content.clone())
-        .unwrap_or_default();
-    FfiPaneChoice {
-        choice: choose_pane(&tab, std::path::Path::new(&file)),
-    }
+    guarded(None, FfiPaneChoice::split_left(), || {
+        let scratch = app_scratch();
+        let tab = scratch
+            .state
+            .windows
+            .last()
+            .and_then(|window| window.tabs.last())
+            .map(|tab| tab.content.clone())
+            .unwrap_or_default();
+        FfiPaneChoice {
+            choice: choose_pane(&tab, std::path::Path::new(&file)),
+        }
+    })
 }
 
 /// `file`'s project directory, by [`wolf_core::project_directory`] over the non-empty
@@ -2513,17 +2604,19 @@ pub fn wolf_ffi_app_state_choose_pane(file: String) -> FfiPaneChoice {
 /// Reads the scratch only, like [`wolf_ffi_app_state_project_tab`].
 #[must_use]
 pub fn wolf_ffi_app_state_project_directory(file: String) -> String {
-    let open: Vec<PathBuf> = app_scratch()
-        .state
-        .windows
-        .iter()
-        .flat_map(|window| &window.tabs)
-        .filter(|tab| !tab.directory.is_empty())
-        .map(|tab| PathBuf::from(&tab.directory))
-        .collect();
-    project_directory(std::path::Path::new(&file), &open)
-        .to_string_lossy()
-        .into_owned()
+    guarded(None, String::new(), || {
+        let open: Vec<PathBuf> = app_scratch()
+            .state
+            .windows
+            .iter()
+            .flat_map(|window| &window.tabs)
+            .filter(|tab| !tab.directory.is_empty())
+            .map(|tab| PathBuf::from(&tab.directory))
+            .collect();
+        project_directory(std::path::Path::new(&file), &open)
+            .to_string_lossy()
+            .into_owned()
+    })
 }
 
 /// [`wolf_ffi_app_state_choose_pane`]'s answer (opaque to Swift).
@@ -2532,32 +2625,44 @@ pub struct FfiPaneChoice {
 }
 
 impl FfiPaneChoice {
+    /// The answer for a tab with no panes: a split on the left, with nothing to unzoom.
+    fn split_left() -> Self {
+        Self {
+            choice: PaneChoice {
+                unzoom: false,
+                placement: PanePlacement::SplitLeft,
+            },
+        }
+    }
+
     /// Whether the tab's zoom, a pane's or the drawer's, is undone first.
     #[must_use]
     pub fn unzoom(&self) -> bool {
-        self.choice.unzoom
+        guarded(None, false, || self.choice.unzoom)
     }
 
     /// The placement's `pane_placement` discriminant.
     #[must_use]
     pub fn placement(&self) -> u8 {
-        match self.choice.placement {
-            PanePlacement::Focus(_) => pane_placement::FOCUS,
-            PanePlacement::Open(_) => pane_placement::OPEN,
-            PanePlacement::Convert(_) => pane_placement::CONVERT,
-            PanePlacement::SplitLeft => pane_placement::SPLIT_LEFT,
-        }
+        guarded(None, pane_placement::SPLIT_LEFT, || {
+            match self.choice.placement {
+                PanePlacement::Focus(_) => pane_placement::FOCUS,
+                PanePlacement::Open(_) => pane_placement::OPEN,
+                PanePlacement::Convert(_) => pane_placement::CONVERT,
+                PanePlacement::SplitLeft => pane_placement::SPLIT_LEFT,
+            }
+        })
     }
 
     /// The depth-first pane index the placement names, `0` for a split.
     #[must_use]
     pub fn pane(&self) -> u32 {
-        match self.choice.placement {
+        guarded(None, 0, || match self.choice.placement {
             PanePlacement::Focus(i) | PanePlacement::Open(i) | PanePlacement::Convert(i) => {
                 u32::try_from(i).unwrap_or(u32::MAX)
             }
             PanePlacement::SplitLeft => 0,
-        }
+        })
     }
 }
 
@@ -2570,7 +2675,7 @@ impl FfiAppState {
     /// The saved windows, frontmost first.
     #[must_use]
     pub fn windows(&self) -> Vec<FfiAppWindow> {
-        self.windows.clone()
+        guarded(None, Vec::new(), || self.windows.clone())
     }
 }
 
@@ -2584,56 +2689,62 @@ impl FfiAppWindow {
     /// Whether the frame carries a position.
     #[must_use]
     pub fn has_position(&self) -> bool {
-        self.window.frame.x.is_some() && self.window.frame.y.is_some()
+        guarded(None, false, || {
+            self.window.frame.x.is_some() && self.window.frame.y.is_some()
+        })
     }
 
     /// The origin's x coordinate, 0 without a position.
     #[must_use]
     pub fn x(&self) -> f64 {
-        self.window.frame.x.unwrap_or(0.0)
+        guarded(None, 0.0, || self.window.frame.x.unwrap_or(0.0))
     }
 
     /// The origin's y coordinate, 0 without a position.
     #[must_use]
     pub fn y(&self) -> f64 {
-        self.window.frame.y.unwrap_or(0.0)
+        guarded(None, 0.0, || self.window.frame.y.unwrap_or(0.0))
     }
 
     /// The width.
     #[must_use]
     pub fn width(&self) -> f64 {
-        self.window.frame.width
+        guarded(None, 0.0, || self.window.frame.width)
     }
 
     /// The height.
     #[must_use]
     pub fn height(&self) -> f64 {
-        self.window.frame.height
+        guarded(None, 0.0, || self.window.frame.height)
     }
 
     /// The index of the selected tab.
     #[must_use]
     pub fn active_tab(&self) -> u32 {
-        u32::try_from(self.window.active_tab).unwrap_or(u32::MAX)
+        guarded(None, 0, || {
+            u32::try_from(self.window.active_tab).unwrap_or(u32::MAX)
+        })
     }
 
     /// Whether the window was minimized.
     #[must_use]
     pub fn minimized(&self) -> bool {
-        self.window.minimized
+        guarded(None, false, || self.window.minimized)
     }
 
     /// The window's tabs, in tab-bar order.
     #[must_use]
     pub fn tabs(&self) -> Vec<FfiAppTab> {
-        self.window
-            .tabs
-            .iter()
-            .map(|tab| FfiAppTab {
-                directory: tab.directory.clone(),
-                content: tab.content.clone(),
-            })
-            .collect()
+        guarded(None, Vec::new(), || {
+            self.window
+                .tabs
+                .iter()
+                .map(|tab| FfiAppTab {
+                    directory: tab.directory.clone(),
+                    content: tab.content.clone(),
+                })
+                .collect()
+        })
     }
 }
 
@@ -2646,126 +2757,148 @@ pub struct FfiAppTab {
 }
 
 impl FfiAppTab {
+    /// A tab with no directory and nothing to restore.
+    fn empty() -> Self {
+        Self {
+            directory: String::new(),
+            content: app::TabContent::default(),
+        }
+    }
+
     /// The tab's directory, `""` for an empty tab.
     #[must_use]
     pub fn directory(&self) -> String {
-        self.directory.clone()
+        guarded(None, String::new(), || self.directory.clone())
     }
 
     /// Whether the tab has a root.
     #[must_use]
     pub fn has_root(&self) -> bool {
-        self.content.root.is_some()
+        guarded(None, false, || self.content.root.is_some())
     }
 
     /// The root node, or an empty edit pane when there is none.
     #[must_use]
     pub fn root(&self) -> FfiAppNode {
-        FfiAppNode {
+        guarded(None, FfiAppNode::empty(), || FfiAppNode {
             node: self
                 .content
                 .root
                 .clone()
                 .unwrap_or_else(|| app::Node::Pane(empty_edit_pane())),
-        }
+        })
     }
 
     /// The `pane_ref` discriminant of `focused`.
     #[must_use]
     pub fn focused_kind(&self) -> u8 {
-        pane_ref_to_ffi(self.content.focused).0
+        guarded(None, pane_ref::NONE, || {
+            pane_ref_to_ffi(self.content.focused).0
+        })
     }
 
     /// The pane index of `focused`, 0 unless it is a pane.
     #[must_use]
     pub fn focused_index(&self) -> u32 {
-        pane_ref_to_ffi(self.content.focused).1
+        guarded(None, 0, || pane_ref_to_ffi(self.content.focused).1)
     }
 
     /// The `pane_ref` discriminant of `zoomed`.
     #[must_use]
     pub fn zoomed_kind(&self) -> u8 {
-        pane_ref_to_ffi(self.content.zoomed).0
+        guarded(None, pane_ref::NONE, || {
+            pane_ref_to_ffi(self.content.zoomed).0
+        })
     }
 
     /// The pane index of `zoomed`, 0 unless it is a pane.
     #[must_use]
     pub fn zoomed_index(&self) -> u32 {
-        pane_ref_to_ffi(self.content.zoomed).1
+        guarded(None, 0, || pane_ref_to_ffi(self.content.zoomed).1)
     }
 
     /// Whether the sidebar is visible.
     #[must_use]
     pub fn sidebar_visible(&self) -> bool {
-        self.content.sidebar.visible
+        guarded(None, false, || self.content.sidebar.visible)
     }
 
     /// The `sidebar_mode` discriminant of the sidebar's mode.
     #[must_use]
     pub fn sidebar_mode(&self) -> u8 {
-        match self.content.sidebar.mode {
-            None => sidebar_mode::UNSET,
-            Some(app::SidebarMode::Tree) => sidebar_mode::TREE,
-            Some(app::SidebarMode::Search) => sidebar_mode::SEARCH,
-        }
+        guarded(None, sidebar_mode::UNSET, || {
+            match self.content.sidebar.mode {
+                None => sidebar_mode::UNSET,
+                Some(app::SidebarMode::Tree) => sidebar_mode::TREE,
+                Some(app::SidebarMode::Search) => sidebar_mode::SEARCH,
+            }
+        })
     }
 
     /// Whether the search query was saved.
     #[must_use]
     pub fn has_query(&self) -> bool {
-        self.content.sidebar.query.is_some()
+        guarded(None, false, || self.content.sidebar.query.is_some())
     }
 
     /// The search query, `""` when none was saved.
     #[must_use]
     pub fn query(&self) -> String {
-        self.content.sidebar.query.clone().unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.content.sidebar.query.clone().unwrap_or_default()
+        })
     }
 
     /// The `tristate` of the case-sensitivity toggle.
     #[must_use]
     pub fn case_sensitive(&self) -> u8 {
-        tristate_of(self.content.sidebar.case_sensitive)
+        guarded(None, tristate::UNSET, || {
+            tristate_of(self.content.sidebar.case_sensitive)
+        })
     }
 
     /// The `tristate` of the regex toggle.
     #[must_use]
     pub fn use_regex(&self) -> u8 {
-        tristate_of(self.content.sidebar.use_regex)
+        guarded(None, tristate::UNSET, || {
+            tristate_of(self.content.sidebar.use_regex)
+        })
     }
 
     /// The `tristate` of the all-files toggle.
     #[must_use]
     pub fn all_files(&self) -> u8 {
-        tristate_of(self.content.sidebar.all_files)
+        guarded(None, tristate::UNSET, || {
+            tristate_of(self.content.sidebar.all_files)
+        })
     }
 
     /// Whether the drawer was saved.
     #[must_use]
     pub fn has_drawer(&self) -> bool {
-        self.content.drawer.is_some()
+        guarded(None, false, || self.content.drawer.is_some())
     }
 
     /// Whether the drawer is open, `false` when none was saved.
     #[must_use]
     pub fn drawer_open(&self) -> bool {
-        self.content.drawer.is_some_and(|d| d.open)
+        guarded(None, false, || self.content.drawer.is_some_and(|d| d.open))
     }
 
     /// The drawer's share of the pane area's height, 0 when none was saved.
     #[must_use]
     pub fn drawer_share(&self) -> f64 {
-        self.content.drawer.map_or(0.0, |d| d.share)
+        guarded(None, 0.0, || self.content.drawer.map_or(0.0, |d| d.share))
     }
 
     /// The tab as [`app::restored_tab`] restores it, with the same directory: a
     /// missing file becomes an empty pane in place, and a zoom on it is dropped.
     #[must_use]
     pub fn restored(&self) -> FfiAppTab {
-        FfiAppTab {
+        guarded(None, FfiAppTab::empty(), || FfiAppTab {
             directory: self.directory.clone(),
             content: app::restored_tab(&self.content),
-        }
+        })
     }
 }
 
@@ -2776,6 +2909,13 @@ pub struct FfiAppNode {
 }
 
 impl FfiAppNode {
+    /// An edit pane on no file, as a tab with no tree restores.
+    fn empty() -> Self {
+        Self {
+            node: app::Node::Pane(empty_edit_pane()),
+        }
+    }
+
     /// The pane, when this node is one.
     fn pane(&self) -> Option<&app::Pane> {
         match &self.node {
@@ -2813,100 +2953,108 @@ impl FfiAppNode {
     /// Whether this node is a pane (vs. a layout).
     #[must_use]
     pub fn is_pane(&self) -> bool {
-        self.pane().is_some()
+        guarded(None, false, || self.pane().is_some())
     }
 
     /// The pane's `pane_kind` discriminant, `EDIT` for a layout.
     #[must_use]
     pub fn kind(&self) -> u8 {
-        match self.pane() {
+        guarded(None, pane_kind::EDIT, || match self.pane() {
             Some(app::Pane::Preview { .. }) => pane_kind::PREVIEW,
             Some(app::Pane::Terminal { .. }) => pane_kind::TERMINAL,
             Some(app::Pane::Edit { .. }) | None => pane_kind::EDIT,
-        }
+        })
     }
 
     /// The pane's path, `""` for a layout.
     #[must_use]
     pub fn path(&self) -> String {
-        self.pane().map(|p| p.path().to_owned()).unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.pane().map(|p| p.path().to_owned()).unwrap_or_default()
+        })
     }
 
     /// Whether the edit pane's cursor was saved.
     #[must_use]
     pub fn has_cursor(&self) -> bool {
-        self.edit().0.is_some()
+        guarded(None, false, || self.edit().0.is_some())
     }
 
     /// The cursor's 1-based line.
     #[must_use]
     pub fn cursor_line(&self) -> u32 {
-        self.edit().0.map_or(0, |c| c.line)
+        guarded(None, 0, || self.edit().0.map_or(0, |c| c.line))
     }
 
     /// The cursor's 0-based byte column.
     #[must_use]
     pub fn cursor_col(&self) -> u32 {
-        self.edit().0.map_or(0, |c| c.col)
+        guarded(None, 0, || self.edit().0.map_or(0, |c| c.col))
     }
 
     /// Whether the edit pane's top line was saved.
     #[must_use]
     pub fn has_top_line(&self) -> bool {
-        self.edit().1.is_some()
+        guarded(None, false, || self.edit().1.is_some())
     }
 
     /// The 1-based first visible line.
     #[must_use]
     pub fn top_line(&self) -> u32 {
-        self.edit().1.unwrap_or(0)
+        guarded(None, 0, || self.edit().1.unwrap_or(0))
     }
 
     /// Whether the preview pane's scroll was saved.
     #[must_use]
     pub fn has_scroll(&self) -> bool {
-        self.preview_scroll().is_some()
+        guarded(None, false, || self.preview_scroll().is_some())
     }
 
     /// The preview pane's scroll fraction.
     #[must_use]
     pub fn scroll(&self) -> f64 {
-        self.preview_scroll().unwrap_or(0.0)
+        guarded(None, 0.0, || self.preview_scroll().unwrap_or(0.0))
     }
 
     /// The layout's `orientation` discriminant, 0 for a pane.
     #[must_use]
     pub fn orientation(&self) -> u8 {
-        match self.layout().map(|l| l.orientation) {
-            Some(app::PaneOrientation::Vertical) => orientation::VERTICAL,
-            _ => orientation::HORIZONTAL,
-        }
+        guarded(None, orientation::HORIZONTAL, || {
+            match self.layout().map(|l| l.orientation) {
+                Some(app::PaneOrientation::Vertical) => orientation::VERTICAL,
+                _ => orientation::HORIZONTAL,
+            }
+        })
     }
 
     /// The layout's child count, 0 for a pane.
     #[must_use]
     pub fn child_count(&self) -> u32 {
-        self.layout()
-            .map_or(0, |l| u32::try_from(l.children.len()).unwrap_or(u32::MAX))
+        guarded(None, 0, || {
+            self.layout()
+                .map_or(0, |l| u32::try_from(l.children.len()).unwrap_or(u32::MAX))
+        })
     }
 
     /// The weight of child `index`, 0.0 out of range.
     #[must_use]
     pub fn weight(&self, index: u32) -> f64 {
-        self.layout()
-            .and_then(|l| l.weights.get(index as usize).copied())
-            .unwrap_or(0.0)
+        guarded(None, 0.0, || {
+            self.layout()
+                .and_then(|l| l.weights.get(index as usize).copied())
+                .unwrap_or(0.0)
+        })
     }
 
     /// Child `index`, an empty edit pane out of range.
     #[must_use]
     pub fn child(&self, index: u32) -> FfiAppNode {
-        FfiAppNode {
+        guarded(None, FfiAppNode::empty(), || FfiAppNode {
             node: self
                 .layout()
                 .and_then(|l| l.children.get(index as usize).cloned())
                 .unwrap_or_else(|| app::Node::Pane(empty_edit_pane())),
-        }
+        })
     }
 }
 
@@ -2918,10 +3066,18 @@ pub struct FfiProjectState {
 }
 
 impl FfiProjectState {
+    /// The answer for no saved state.
+    fn empty() -> Self {
+        Self {
+            directory: String::new(),
+            state: None,
+        }
+    }
+
     /// Whether the directory has a project state.
     #[must_use]
     pub fn found(&self) -> bool {
-        self.state.is_some()
+        guarded(None, false, || self.state.is_some())
     }
 
     /// The stored frame, if any.
@@ -2932,43 +3088,75 @@ impl FfiProjectState {
     /// Whether the stored frame carries a position.
     #[must_use]
     pub fn has_position(&self) -> bool {
-        self.frame().is_some_and(|f| f.x.is_some() && f.y.is_some())
+        guarded(None, false, || {
+            self.frame().is_some_and(|f| f.x.is_some() && f.y.is_some())
+        })
     }
 
     /// The stored origin's x coordinate, 0 without a position.
     #[must_use]
     pub fn x(&self) -> f64 {
-        self.frame().and_then(|f| f.x).unwrap_or(0.0)
+        guarded(None, 0.0, || self.frame().and_then(|f| f.x).unwrap_or(0.0))
     }
 
     /// The stored origin's y coordinate, 0 without a position.
     #[must_use]
     pub fn y(&self) -> f64 {
-        self.frame().and_then(|f| f.y).unwrap_or(0.0)
+        guarded(None, 0.0, || self.frame().and_then(|f| f.y).unwrap_or(0.0))
     }
 
     /// The stored width.
     #[must_use]
     pub fn width(&self) -> f64 {
-        self.frame().map_or(0.0, |f| f.width)
+        guarded(None, 0.0, || self.frame().map_or(0.0, |f| f.width))
     }
 
     /// The stored height.
     #[must_use]
     pub fn height(&self) -> f64 {
-        self.frame().map_or(0.0, |f| f.height)
+        guarded(None, 0.0, || self.frame().map_or(0.0, |f| f.height))
     }
 
     /// The stored tab, whose directory is the one asked for.
     #[must_use]
     pub fn tab(&self) -> FfiAppTab {
-        FfiAppTab {
+        guarded(None, FfiAppTab::empty(), || FfiAppTab {
             directory: self.directory.clone(),
             content: self
                 .state
                 .as_ref()
                 .map(|s| s.tab.clone())
                 .unwrap_or_default(),
+        })
+    }
+}
+
+/// Runs `body`, the whole of one bridged function, and returns its value, or `neutral` when it
+/// panics.
+///
+/// Every function `mod ffi` declares, and every hand-written `extern "C"` function, is one call
+/// of this: a panic that unwinds out of an `extern "C"` function aborts the process, and with it
+/// every tab. `neutral` is what the function returns when it has nothing to give, as for a
+/// shut-down core. A caught panic is logged with the call site. When `core` is
+/// given, the panic also kills that core as [`WolfCoreHandle::kill`] does and fires its wake, so
+/// every later call on it returns its neutral value and [`WolfCoreHandle::liveness`] reads
+/// `DEAD`.
+#[track_caller]
+pub fn guarded<T>(core: Option<&WolfCoreHandle>, neutral: T, body: impl FnOnce() -> T) -> T {
+    let site = std::panic::Location::caller();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(body)) {
+        Ok(value) => value,
+        Err(payload) => {
+            let message = payload
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("a panic with no message");
+            tracing::error!("wolf-ffi: the bridged call at {site} panicked: {message}");
+            if let Some(handle) = core {
+                handle.mark_dead();
+            }
+            neutral
         }
     }
 }
@@ -2980,7 +3168,8 @@ impl FfiProjectState {
 /// [`WolfCore`] is not `Send`; this handle and every method on it are used only on
 /// the AppKit main thread. The interior `RefCell<Option<…>>` lets
 /// [`shutdown`](WolfCoreHandle::shutdown) take the core out by value (it consumes
-/// `self`) while the bridge only ever hands Swift a `&self`.
+/// `self`) while the bridge only ever hands Swift a `&self`. A call that panics has
+/// [`guarded`] take the core out and kill it, so the handle then reads as shut down.
 pub struct WolfCoreHandle {
     core: RefCell<Option<WolfCore>>,
     /// The per-core wake-routing identity token minted at [`wolf_ffi_start`],
@@ -2995,49 +3184,57 @@ impl WolfCoreHandle {
     /// right window.
     #[must_use]
     pub fn wake_token(&self) -> u64 {
-        self.wake_token
+        guarded(Some(self), 0, || self.wake_token)
     }
 
     /// Reads the current render-state snapshot into an owned [`FfiFrame`].
     #[must_use]
     pub fn read_frame(&self) -> FfiFrame {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiFrame::empty();
-        };
-        let snapshot = core.read_snapshot();
-        FfiFrame::from_snapshot(&snapshot)
+        guarded(Some(self), FfiFrame::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiFrame::empty();
+            };
+            let snapshot = core.read_snapshot();
+            FfiFrame::from_snapshot(&snapshot)
+        })
     }
 
     /// Maps `ev` into a [`wolf_core::KeyEvent`] and forwards it to Neovim.
     pub fn send_key(&self, ev: FfiKeyEvent) {
-        if let Some(key) = key_event_from_ffi(&ev) {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.send_input(InputEvent::Key(key));
+        guarded(Some(self), (), || {
+            if let Some(key) = key_event_from_ffi(&ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.send_input(InputEvent::Key(key));
+                }
             }
-        }
+        })
     }
 
     /// Maps `ev` into a [`wolf_core::MouseEvent`] and forwards it to Neovim
     /// (`nvim_input_mouse` targeting `ev.grid` with grid-local row/col). A no-op on
     /// an unrecognized button/action discriminant or once the core is shut down.
     pub fn send_mouse(&self, ev: FfiMouseEvent) {
-        if let Some(mouse) = mouse_event_from_ffi(&ev) {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.send_mouse(mouse);
+        guarded(Some(self), (), || {
+            if let Some(mouse) = mouse_event_from_ffi(&ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.send_mouse(mouse);
+                }
             }
-        }
+        })
     }
 
     /// Maps `ev` into a [`wolf_core::ScrollEvent`] and forwards it to Neovim
     /// (`nvim_input_mouse("wheel", …)`). A no-op on an unrecognized direction
     /// discriminant or once the core is shut down.
     pub fn send_scroll(&self, ev: FfiScrollEvent) {
-        if let Some(scroll) = scroll_event_from_ffi(&ev) {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.send_scroll(scroll);
+        guarded(Some(self), (), || {
+            if let Some(scroll) = scroll_event_from_ffi(&ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.send_scroll(scroll);
+                }
             }
-        }
+        })
     }
 
     /// Reads the per-grid render-state snapshot for `grid` into an owned
@@ -3048,77 +3245,89 @@ impl WolfCoreHandle {
     /// accessor. An absent grid (e.g. a closed window) yields an empty `0x0` frame.
     #[must_use]
     pub fn read_frame_for_grid(&self, grid: u64) -> FfiFrame {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiFrame::empty();
-        };
-        let snapshot = core.read_snapshot();
-        FfiFrame::from_snapshot_grid(&snapshot, grid)
+        guarded(Some(self), FfiFrame::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiFrame::empty();
+            };
+            let snapshot = core.read_snapshot();
+            FfiFrame::from_snapshot_grid(&snapshot, grid)
+        })
     }
 
     /// Grid `grid`'s size in cells, read without packing its cells; `0x0` for an absent grid or
     /// a shut-down core.
     #[must_use]
     pub fn grid_size(&self, grid: u64) -> FfiGridSize {
-        let borrow = self.core.borrow();
-        let size = borrow
-            .as_ref()
-            .and_then(|core| core.read_snapshot().grid(grid).map(|g| (g.cols, g.rows)));
-        let (cols, rows) = size.unwrap_or_default();
-        FfiGridSize {
-            cols: clamp_u16(cols),
-            rows: clamp_u16(rows),
-        }
+        guarded(Some(self), FfiGridSize::empty(), || {
+            let borrow = self.core.borrow();
+            let size = borrow
+                .as_ref()
+                .and_then(|core| core.read_snapshot().grid(grid).map(|g| (g.cols, g.rows)));
+            let (cols, rows) = size.unwrap_or_default();
+            FfiGridSize {
+                cols: clamp_u16(cols),
+                rows: clamp_u16(rows),
+            }
+        })
     }
 
     /// The editor's default foreground, which a highlight without one resolves to; unset until
     /// Neovim reports it, and once the core is shut down.
     #[must_use]
     pub fn default_fg(&self) -> FfiColor {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiColor::unset();
-        };
-        FfiColor::from_opt(core.read_snapshot().highlights.defaults.fg)
+        guarded(Some(self), FfiColor::unset(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiColor::unset();
+            };
+            FfiColor::from_opt(core.read_snapshot().highlights.defaults.fg)
+        })
     }
 
     /// The editor's default background, which fills the padding and the statusbar strips; unset
     /// until Neovim reports it, and once the core is shut down.
     #[must_use]
     pub fn default_bg(&self) -> FfiColor {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiColor::unset();
-        };
-        FfiColor::from_opt(core.read_snapshot().highlights.defaults.bg)
+        guarded(Some(self), FfiColor::unset(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiColor::unset();
+            };
+            FfiColor::from_opt(core.read_snapshot().highlights.defaults.bg)
+        })
     }
 
     /// The grid the cursor is on, which a pane compares with its own; 0 once the core is shut
     /// down.
     #[must_use]
     pub fn cursor_grid(&self) -> u64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        core.read_snapshot().cursor.grid
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            core.read_snapshot().cursor.grid
+        })
     }
 
     /// The viewport of the window drawing into `grid`, for the synthesized scrollbar; all `0`
     /// when no window does or the core is shut down.
     #[must_use]
     pub fn grid_viewport(&self, grid: u64) -> FfiViewport {
-        let borrow = self.core.borrow();
-        let viewport = borrow
-            .as_ref()
-            .and_then(|core| core.read_snapshot().windows.get(&grid).map(|w| w.viewport))
-            .unwrap_or_default();
-        FfiViewport {
-            topline: viewport.topline,
-            botline: viewport.botline,
-            curline: viewport.curline,
-            linecount: viewport.linecount,
-        }
+        guarded(Some(self), FfiViewport::empty(), || {
+            let borrow = self.core.borrow();
+            let viewport = borrow
+                .as_ref()
+                .and_then(|core| core.read_snapshot().windows.get(&grid).map(|w| w.viewport))
+                .unwrap_or_default();
+            FfiViewport {
+                topline: viewport.topline,
+                botline: viewport.botline,
+                curline: viewport.curline,
+                linecount: viewport.linecount,
+            }
+        })
     }
 
     /// Grid `grid`'s published frame and the snapshot's highlight table, both shared rather than
@@ -3126,11 +3335,13 @@ impl WolfCoreHandle {
     /// shut-down core.
     #[must_use]
     pub fn grid_frame(&self, grid: u64) -> FfiGridFrame {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiGridFrame::default();
-        };
-        FfiGridFrame::from_snapshot(&core.read_snapshot(), grid)
+        guarded(Some(self), FfiGridFrame::default(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiGridFrame::default();
+            };
+            FfiGridFrame::from_snapshot(&core.read_snapshot(), grid)
+        })
     }
 
     /// The snapshot's change counter, [`wolf_core::Snapshot::generation`]: every change to the
@@ -3139,25 +3350,31 @@ impl WolfCoreHandle {
     /// shut down.
     #[must_use]
     pub fn snapshot_generation(&self) -> u64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |core| core.read_snapshot().generation)
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |core| core.read_snapshot().generation)
+        })
     }
 
     /// Requests a grid resize.
     pub fn resize(&self, cols: u16, rows: u16) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.resize(cols, rows);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.resize(cols, rows);
+            }
+        })
     }
 
     /// Requests a per-grid resize of a single window `grid` (in cells). A no-op
     /// once the core has been shut down.
     pub fn resize_grid(&self, grid: u64, cols: u16, rows: u16) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.resize_grid(grid, cols, rows);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.resize_grid(grid, cols, rows);
+            }
+        })
     }
 
     /// Drains and returns all pending layout intents (splits + focus-direction
@@ -3165,14 +3382,16 @@ impl WolfCoreHandle {
     /// Returns an empty `Vec` when the core is gone.
     #[must_use]
     pub fn drain_intents(&self) -> Vec<FfiLayoutIntent> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        core.drain_intents()
-            .into_iter()
-            .map(FfiLayoutIntent::from_intent)
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            core.drain_intents()
+                .into_iter()
+                .map(FfiLayoutIntent::from_intent)
+                .collect()
+        })
     }
 
     /// Whether a layout intent waits for [`drain_intents`](Self::drain_intents), which a wake
@@ -3180,10 +3399,12 @@ impl WolfCoreHandle {
     /// `false` once the core is shut down.
     #[must_use]
     pub fn has_pending_intents(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(WolfCore::has_pending_intents)
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::has_pending_intents)
+        })
     }
 
     /// Drains and returns all pending user-triggered commands in arrival order,
@@ -3191,14 +3412,16 @@ impl WolfCoreHandle {
     /// core is gone.
     #[must_use]
     pub fn drain_commands(&self) -> Vec<FfiCommand> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        core.drain_commands()
-            .into_iter()
-            .map(FfiCommand::from_command)
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            core.drain_commands()
+                .into_iter()
+                .map(FfiCommand::from_command)
+                .collect()
+        })
     }
 
     /// Returns ALL windows nvim currently reports (the Swift side filters live
@@ -3206,38 +3429,44 @@ impl WolfCoreHandle {
     /// an empty `Vec` when the core is gone.
     #[must_use]
     pub fn windows(&self) -> Vec<FfiWinInfo> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        let snapshot = core.read_snapshot();
-        snapshot
-            .windows
-            .values()
-            .map(FfiWinInfo::from_win_info)
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            let snapshot = core.read_snapshot();
+            snapshot
+                .windows
+                .values()
+                .map(FfiWinInfo::from_win_info)
+                .collect()
+        })
     }
 
     /// Returns the grid id bound to window handle `win`, or 0 if no window maps to
     /// it (e.g. it was closed) or the core is gone.
     #[must_use]
     pub fn grid_for_win(&self, win: i64) -> u64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        core.read_snapshot().grid_for_win(win).unwrap_or(0)
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            core.read_snapshot().grid_for_win(win).unwrap_or(0)
+        })
     }
 
     /// Returns the currently active Neovim window handle, or 0 if not yet known or
     /// the core is gone.
     #[must_use]
     pub fn active_win(&self) -> i64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        core.read_snapshot().active_win.unwrap_or(0)
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            core.read_snapshot().active_win.unwrap_or(0)
+        })
     }
 
     /// Creates a new nvim TABPAGE, optionally rooted at `cwd` via `:tcd` (an
@@ -3248,12 +3477,14 @@ impl WolfCoreHandle {
     /// would-be tab.
     #[must_use]
     pub fn create_tabpage(&self, cwd: String) -> i64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        let path = (!cwd.is_empty()).then(|| PathBuf::from(cwd));
-        core.create_tabpage(path.as_deref())
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            let path = (!cwd.is_empty()).then(|| PathBuf::from(cwd));
+            core.create_tabpage(path.as_deref())
+        })
     }
 
     /// Realizes `tab`'s root in the current tabpage's single starting window,
@@ -3272,14 +3503,16 @@ impl WolfCoreHandle {
     /// the restored files rather than the startup buffer.
     #[must_use]
     pub fn rebuild_tab(&self, tab: &FfiAppTab) -> Vec<i64> {
-        let Some(spec) = app::tab_rebuild_spec(&tab.content) else {
-            return Vec::new();
-        };
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        core.rebuild_layout(&spec)
+        guarded(Some(self), Vec::new(), || {
+            let Some(spec) = app::tab_rebuild_spec(&tab.content) else {
+                return Vec::new();
+            };
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            core.rebuild_layout(&spec)
+        })
     }
 
     /// The current tabpage's stable HANDLE via a blocking RPC. 0 when the core
@@ -3288,11 +3521,13 @@ impl WolfCoreHandle {
     /// Contrast [`active_tabpage`](Self::active_tabpage), the cheap snapshot read.
     #[must_use]
     pub fn current_tabpage(&self) -> i64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        core.current_tabpage()
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            core.current_tabpage()
+        })
     }
 
     /// The CHEAP `Snapshot.current_tabpage` (updated out-of-band via the
@@ -3305,11 +3540,13 @@ impl WolfCoreHandle {
     /// by the authoritative [`current_tabpage`](Self::current_tabpage) RPC.
     #[must_use]
     pub fn active_tabpage(&self) -> i64 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return 0;
-        };
-        core.read_snapshot().current_tabpage
+        guarded(Some(self), 0, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return 0;
+            };
+            core.read_snapshot().current_tabpage
+        })
     }
 
     /// A tabpage's tab-local `:tcd` cwd (canonicalized), AUTHORITATIVE for a
@@ -3318,51 +3555,61 @@ impl WolfCoreHandle {
     /// the handle is invalid (e.g. a closed tabpage).
     #[must_use]
     pub fn cwd_for_tabpage(&self, tab: i64) -> String {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return String::new();
-        };
-        core.cwd_for_tabpage(tab)
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            core.cwd_for_tabpage(tab)
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        })
     }
 
     /// Makes tabpage `tab` current. A no-op once the core has been shut down.
     pub fn set_current_tabpage(&self, tab: i64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.set_current_tabpage(tab);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_current_tabpage(tab);
+            }
+        })
     }
 
     /// Closes tabpage `tab`. A last-tabpage close is swallowed: a front-end ends
     /// the last tabpage by shutting the core down. A no-op once the core has been
     /// shut down.
     pub fn close_tabpage(&self, tab: i64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.close_tabpage(tab);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.close_tabpage(tab);
+            }
+        })
     }
 
     /// Takes `item`'s wait and hands it to this core through [`WolfCore::wait_on`], for the
     /// item's file. An item with no wait is a no-op; one whose target is not a file, or a core
     /// that has been shut down, ends the wait with `1`.
     pub fn wait_on(&self, item: &FfiOpenItem) {
-        let Some(wait) = item.wait.borrow_mut().take() else {
-            return;
-        };
-        let borrow = self.core.borrow();
-        match (borrow.as_ref(), &item.target) {
-            (Some(core), OpenTarget::File(path)) => core.wait_on(path, wait),
-            _ => drop(wait),
-        }
+        guarded(Some(self), (), || {
+            let Some(wait) = item.wait.borrow_mut().take() else {
+                return;
+            };
+            let borrow = self.core.borrow();
+            match (borrow.as_ref(), &item.target) {
+                (Some(core), OpenTarget::File(path)) => core.wait_on(path, wait),
+                _ => drop(wait),
+            }
+        })
     }
 
     /// Focuses a specific Neovim window (click-to-focus, or after resolving a
     /// focus-direction intent into a concrete neighbour). A no-op once the core
     /// has been shut down.
     pub fn focus_win(&self, win: i64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.focus_win(win);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.focus_win(win);
+            }
+        })
     }
 
     /// The captive nvim's liveness (`mod liveness`: `ALIVE` / `NOT_RESPONDING` /
@@ -3370,17 +3617,19 @@ impl WolfCoreHandle {
     /// front-end reads this on each wake to drive the crash/stall overlay.
     #[must_use]
     pub fn liveness(&self) -> u8 {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return liveness::DEAD;
-        };
-        // Map through `mod liveness` so a mismatch with `wolf_core::Liveness` fails to compile
-        // rather than drifting silently.
-        match core.liveness() {
-            Liveness::Alive => liveness::ALIVE,
-            Liveness::NotResponding => liveness::NOT_RESPONDING,
-            Liveness::Dead => liveness::DEAD,
-        }
+        guarded(Some(self), liveness::DEAD, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return liveness::DEAD;
+            };
+            // Map through `mod liveness` so a mismatch with `wolf_core::Liveness` fails to compile
+            // rather than drifting silently.
+            match core.liveness() {
+                Liveness::Alive => liveness::ALIVE,
+                Liveness::NotResponding => liveness::NOT_RESPONDING,
+                Liveness::Dead => liveness::DEAD,
+            }
+        })
     }
 
     /// Restarts the captive nvim IN PLACE after a crash/stall (via
@@ -3397,17 +3646,19 @@ impl WolfCoreHandle {
     /// [`liveness`](Self::liveness) and refreshes its overlay instead.
     #[must_use]
     pub fn restart(&self) -> bool {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return false;
-        };
-        match core.restart_nvim() {
-            Ok(did_restart) => did_restart,
-            Err(e) => {
-                tracing::warn!("wolf-ffi: nvim restart failed: {e}");
-                false
+        guarded(Some(self), false, || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return false;
+            };
+            match core.restart_nvim() {
+                Ok(did_restart) => did_restart,
+                Err(e) => {
+                    tracing::warn!("wolf-ffi: nvim restart failed: {e}");
+                    false
+                }
             }
-        }
+        })
     }
 
     /// Whether core restarts the dead nvim by itself, through
@@ -3416,10 +3667,12 @@ impl WolfCoreHandle {
     /// [`restart`](Self::restart), and never before the user's.
     #[must_use]
     pub fn may_auto_restart(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(WolfCore::may_auto_restart)
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::may_auto_restart)
+        })
     }
 
     /// The Tier-1 open-file mirror entry KEYED BY tabpage `tab`, a cheap snapshot
@@ -3431,11 +3684,13 @@ impl WolfCoreHandle {
     /// set (see [`FfiOpenFiles`]), so a core showing several tabpages over-reopens.
     #[must_use]
     pub fn open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles {
-        let borrow = self.core.borrow();
-        let mirror = borrow
-            .as_ref()
-            .and_then(|core| core.open_files_for_tabpage(tab));
-        FfiOpenFiles::from_tab_files(mirror)
+        guarded(Some(self), FfiOpenFiles::from_tab_files(None), || {
+            let borrow = self.core.borrow();
+            let mirror = borrow
+                .as_ref()
+                .and_then(|core| core.open_files_for_tabpage(tab));
+            FfiOpenFiles::from_tab_files(mirror)
+        })
     }
 
     /// Forwards the focus of the tab this core serves to the captive Neovim UI via
@@ -3445,9 +3700,11 @@ impl WolfCoreHandle {
     /// disk), `false` when it loses it. nvim fires the autocmd on every call, so
     /// the front-end sends each edge once. A no-op once the core has been shut down.
     pub fn set_ui_focus(&self, gained: bool) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.set_ui_focus(gained);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_ui_focus(gained);
+            }
+        })
     }
 
     /// Shuts down the captive Neovim and tears down the runtime.
@@ -3457,11 +3714,13 @@ impl WolfCoreHandle {
     /// (the bridge signature is infallible). Neovim quits with `qa!`, which discards
     /// every unsaved buffer and deletes its swap file.
     pub fn shutdown(&self) {
-        if let Some(core) = self.core.borrow_mut().take() {
-            if let Err(e) = core.shutdown() {
-                tracing::warn!("wolf-ffi: core shutdown failed: {e}");
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow_mut().take() {
+                if let Err(e) = core.shutdown() {
+                    tracing::warn!("wolf-ffi: core shutdown failed: {e}");
+                }
             }
-        }
+        })
     }
 
     /// Shuts down like [`shutdown`](Self::shutdown), but force-kills the captive Neovim
@@ -3470,10 +3729,32 @@ impl WolfCoreHandle {
     /// Takes the core out of the handle, so a second call, or a later `shutdown`, is a
     /// no-op. It is for a close the tab's Neovim did not check.
     pub fn kill(&self) {
-        let taken = self.core.borrow_mut().take();
+        guarded(Some(self), (), || {
+            let taken = self.core.borrow_mut().take();
+            if let Some(core) = taken {
+                core.kill();
+            }
+        })
+    }
+
+    /// Takes this handle's core out after a panic in one of its calls, kills it as
+    /// [`kill`](Self::kill) does, and fires its wake, so the front-end reads `DEAD` at once.
+    fn mark_dead(&self) {
+        let taken = self
+            .core
+            .try_borrow_mut()
+            .ok()
+            .and_then(|mut core| core.take());
         if let Some(core) = taken {
-            core.kill();
+            let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.kill()));
+            if killed.is_err() {
+                tracing::error!(
+                    "wolf-ffi: killing core {} after a panic panicked",
+                    self.wake_token
+                );
+            }
         }
+        registered_wake(self.wake_token)();
     }
 
     /// Starts a streaming file-search session over the core's cwd, fed by the
@@ -3485,15 +3766,16 @@ impl WolfCoreHandle {
     /// empty-frame fallback.
     #[must_use]
     pub fn start_file_search(&self) -> FfiFileSearch {
-        let search = self
-            .core
-            .borrow()
-            .as_ref()
-            .map(|core| core.start_file_search(registered_filesearch_wake(self.wake_token)));
-        FfiFileSearch {
-            search,
-            tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
-        }
+        guarded(Some(self), FfiFileSearch::empty(), || {
+            let search =
+                self.core.borrow().as_ref().map(|core| {
+                    core.start_file_search(registered_filesearch_wake(self.wake_token))
+                });
+            FfiFileSearch {
+                search,
+                tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
+            }
+        })
     }
 
     /// Starts a SEPARATE long-lived streaming file-search session for the
@@ -3506,15 +3788,17 @@ impl WolfCoreHandle {
     /// whole lifetime, independent of the transient picker session.
     #[must_use]
     pub fn start_tree_search(&self) -> FfiFileSearch {
-        let search = self
-            .core
-            .borrow()
-            .as_ref()
-            .map(|core| core.start_file_search(registered_tree_wake(self.wake_token)));
-        FfiFileSearch {
-            search,
-            tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
-        }
+        guarded(Some(self), FfiFileSearch::empty(), || {
+            let search = self
+                .core
+                .borrow()
+                .as_ref()
+                .map(|core| core.start_file_search(registered_tree_wake(self.wake_token)));
+            FfiFileSearch {
+                search,
+                tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
+            }
+        })
     }
 
     /// Starts a ripgrep-backed CONTENT search for the sidebar search panel, fed by
@@ -3533,18 +3817,20 @@ impl WolfCoreHandle {
         case_sensitive: bool,
         all_files: bool,
     ) -> FfiSearch {
-        let opts = SearchOptions {
-            query,
-            use_regex,
-            case_sensitive,
-            all_files,
-        };
-        let search = self
-            .core
-            .borrow()
-            .as_ref()
-            .map(|core| core.start_search(opts, registered_search_wake(self.wake_token)));
-        FfiSearch { search }
+        guarded(Some(self), FfiSearch { search: None }, || {
+            let opts = SearchOptions {
+                query,
+                use_regex,
+                case_sensitive,
+                all_files,
+            };
+            let search = self
+                .core
+                .borrow()
+                .as_ref()
+                .map(|core| core.start_search(opts, registered_search_wake(self.wake_token)));
+            FfiSearch { search }
+        })
     }
 
     /// The captive nvim's `ignorecase` option (a one-shot seed for the search
@@ -3552,10 +3838,12 @@ impl WolfCoreHandle {
     /// on error/timeout or a shut-down core.
     #[must_use]
     pub fn ignorecase(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(WolfCore::ignorecase)
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::ignorecase)
+        })
     }
 
     /// Opens `path` AND jumps the cursor to `line`/`col` (a search-result click)
@@ -3563,9 +3851,11 @@ impl WolfCoreHandle {
     /// 1-based, `col` a 0-based byte offset. A no-op once the core has been shut
     /// down.
     pub fn open_at(&self, path: String, line: u64, col: u64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.open_at(PathBuf::from(path), line, col);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.open_at(PathBuf::from(path), line, col);
+            }
+        })
     }
 
     /// Builds a fresh command-palette session seeded with the core's recent
@@ -3580,16 +3870,18 @@ impl WolfCoreHandle {
     /// fallback.
     #[must_use]
     pub fn command_palette(&self) -> FfiCommandPalette {
-        let borrow = self.core.borrow();
-        let (recent_dirs, command_mru) = borrow.as_ref().map_or_else(
-            || (Vec::new(), CommandMru::disabled()),
-            |core| (core.recent_dirs(), core.command_mru()),
-        );
-        FfiCommandPalette {
-            recent_dirs,
-            windows: RefCell::new(Vec::new()),
-            command_mru,
-        }
+        guarded(Some(self), FfiCommandPalette::empty(), || {
+            let borrow = self.core.borrow();
+            let (recent_dirs, command_mru) = borrow.as_ref().map_or_else(
+                || (Vec::new(), CommandMru::disabled()),
+                |core| (core.recent_dirs(), core.command_mru()),
+            );
+            FfiCommandPalette {
+                recent_dirs,
+                windows: RefCell::new(Vec::new()),
+                command_mru,
+            }
+        })
     }
 
     /// The absolute path of the buffer currently being edited (canonicalized by
@@ -3600,15 +3892,17 @@ impl WolfCoreHandle {
     /// file.
     #[must_use]
     pub fn current_file(&self) -> String {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return String::new();
-        };
-        let snapshot = core.read_snapshot();
-        snapshot
-            .current_file
-            .as_ref()
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            let snapshot = core.read_snapshot();
+            snapshot
+                .current_file
+                .as_ref()
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        })
     }
 
     /// Neovim's LIVE, already-canonicalized working directory (tracking
@@ -3621,12 +3915,14 @@ impl WolfCoreHandle {
     /// must not read `read_snapshot()`.
     #[must_use]
     pub fn cwd(&self) -> String {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return String::new();
-        };
-        core.live_cwd()
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        guarded(Some(self), String::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return String::new();
+            };
+            core.live_cwd()
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        })
     }
 
     /// [`WolfCore::recent_dirs`], each `PathBuf` mapped via
@@ -3637,14 +3933,16 @@ impl WolfCoreHandle {
     /// File > Open Recent submenu.
     #[must_use]
     pub fn recent_dirs(&self) -> Vec<String> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        core.recent_dirs()
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            core.recent_dirs()
+                .into_iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect()
+        })
     }
 
     /// [`WolfCore::record_recent_dir`] of `path`; a no-op once the core has been
@@ -3653,9 +3951,11 @@ impl WolfCoreHandle {
     /// Called by the macOS shell once per Open Folder, on the core of the tab that
     /// ends on the folder.
     pub fn record_recent_dir(&self, path: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.record_recent_dir(std::path::Path::new(&path));
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.record_recent_dir(std::path::Path::new(&path));
+            }
+        })
     }
 
     /// The `WolfTitlebar` theme group's background color, from
@@ -3667,11 +3967,13 @@ impl WolfCoreHandle {
     /// the `Normal` background for the titlebar's `NSWindow.backgroundColor`.
     #[must_use]
     pub fn theme_titlebar_bg(&self) -> FfiColor {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiColor::unset();
-        };
-        FfiColor::from_opt(core.read_snapshot().theme.titlebar.bg)
+        guarded(Some(self), FfiColor::unset(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiColor::unset();
+            };
+            FfiColor::from_opt(core.read_snapshot().theme.titlebar.bg)
+        })
     }
 
     /// The `WolfTitlebar` theme group's foreground color, carried across the
@@ -3681,11 +3983,13 @@ impl WolfCoreHandle {
     /// Same unset convention as [`theme_titlebar_bg`](Self::theme_titlebar_bg).
     #[must_use]
     pub fn theme_titlebar_fg(&self) -> FfiColor {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiColor::unset();
-        };
-        FfiColor::from_opt(core.read_snapshot().theme.titlebar.fg)
+        guarded(Some(self), FfiColor::unset(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiColor::unset();
+            };
+            FfiColor::from_opt(core.read_snapshot().theme.titlebar.fg)
+        })
     }
 
     /// The per-pane statusbar strings for the window drawing into `grid`.
@@ -3696,11 +4000,13 @@ impl WolfCoreHandle {
     /// core is gone (mirroring the empty-status convention for unnamed buffers).
     #[must_use]
     pub fn pane_status_for_grid(&self, grid: u64) -> FfiPaneStatus {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiPaneStatus::empty();
-        };
-        FfiPaneStatus::from_pane_status(core.pane_status(grid))
+        guarded(Some(self), FfiPaneStatus::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiPaneStatus::empty();
+            };
+            FfiPaneStatus::from_pane_status(core.pane_status(grid))
+        })
     }
 
     /// What window `win` shows, read from core's `win_buffers` map by handle.
@@ -3712,22 +4018,24 @@ impl WolfCoreHandle {
     /// Not reported, with an empty path, for an unknown window or a shut-down core.
     #[must_use]
     pub fn win_buffer(&self, win: i64) -> FfiWinBuffer {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiWinBuffer::unreported();
-        };
-        let snap = core.read_snapshot();
-        snap.win_buffers
-            .get(&win)
-            .map_or_else(FfiWinBuffer::unreported, |wb| FfiWinBuffer {
-                reported: true,
-                abs_path: wb
-                    .path
-                    .as_ref()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                terminal: wb.terminal.map_or(0, |id| id.0),
-            })
+        guarded(Some(self), FfiWinBuffer::unreported(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiWinBuffer::unreported();
+            };
+            let snap = core.read_snapshot();
+            snap.win_buffers
+                .get(&win)
+                .map_or_else(FfiWinBuffer::unreported, |wb| FfiWinBuffer {
+                    reported: true,
+                    abs_path: wb
+                        .path
+                        .as_ref()
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    terminal: wb.terminal.map_or(0, |id| id.0),
+                })
+        })
     }
 
     /// Window `win`'s cursor and top line, read from Neovim through
@@ -3737,16 +4045,18 @@ impl WolfCoreHandle {
     /// `win <= 0`, an unknown window, an RPC error or timeout, or a shut-down core.
     #[must_use]
     pub fn window_cursor(&self, win: i64) -> FfiWindowCursor {
-        self.core
-            .borrow()
-            .as_ref()
-            .and_then(|core| core.window_cursor(win))
-            .map_or_else(FfiWindowCursor::default, |c| FfiWindowCursor {
-                found: true,
-                line: c.cursor.line,
-                col: c.cursor.col,
-                top_line: c.top_line,
-            })
+        guarded(Some(self), FfiWindowCursor::default(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.window_cursor(win))
+                .map_or_else(FfiWindowCursor::default, |c| FfiWindowCursor {
+                    found: true,
+                    line: c.cursor.line,
+                    col: c.cursor.col,
+                    top_line: c.top_line,
+                })
+        })
     }
 
     /// Asks the tab's Neovim whether Close Tab may close it, through
@@ -3758,13 +4068,15 @@ impl WolfCoreHandle {
     /// unchecked.
     #[must_use]
     pub fn request_close_tab(&self) -> u8 {
-        let answer = self.core.borrow().as_ref().map(WolfCore::request_close_tab);
-        match answer {
-            None | Some(CloseTabAnswer::NoAnswer) => close_tab_answer::NO_ANSWER,
-            Some(CloseTabAnswer::Refused) => close_tab_answer::REFUSED,
-            Some(CloseTabAnswer::Closing) => close_tab_answer::CLOSING,
-            Some(CloseTabAnswer::Waiting) => close_tab_answer::WAITING,
-        }
+        guarded(Some(self), close_tab_answer::NO_ANSWER, || {
+            let answer = self.core.borrow().as_ref().map(WolfCore::request_close_tab);
+            match answer {
+                None | Some(CloseTabAnswer::NoAnswer) => close_tab_answer::NO_ANSWER,
+                Some(CloseTabAnswer::Refused) => close_tab_answer::REFUSED,
+                Some(CloseTabAnswer::Closing) => close_tab_answer::CLOSING,
+                Some(CloseTabAnswer::Waiting) => close_tab_answer::WAITING,
+            }
+        })
     }
 
     /// Asks the tab's Neovim whether it holds a modified buffer, silently, through
@@ -3775,41 +4087,49 @@ impl WolfCoreHandle {
     /// as clean by the caller.
     #[must_use]
     pub fn request_unsaved(&self) -> u8 {
-        let answer = self.core.borrow().as_ref().map(WolfCore::request_unsaved);
-        match answer {
-            None | Some(UnsavedAnswer::NoAnswer) => unsaved_answer::NO_ANSWER,
-            Some(UnsavedAnswer::Unsaved) => unsaved_answer::UNSAVED,
-            Some(UnsavedAnswer::Clean) => unsaved_answer::CLEAN,
-            Some(UnsavedAnswer::Waiting) => unsaved_answer::WAITING,
-        }
+        guarded(Some(self), unsaved_answer::NO_ANSWER, || {
+            let answer = self.core.borrow().as_ref().map(WolfCore::request_unsaved);
+            match answer {
+                None | Some(UnsavedAnswer::NoAnswer) => unsaved_answer::NO_ANSWER,
+                Some(UnsavedAnswer::Unsaved) => unsaved_answer::UNSAVED,
+                Some(UnsavedAnswer::Clean) => unsaved_answer::CLEAN,
+                Some(UnsavedAnswer::Waiting) => unsaved_answer::WAITING,
+            }
+        })
     }
 
     /// Echoes E37 or E162 for the tab's first modified buffer, through
     /// [`WolfCore::show_unsaved`]: `true` when it echoed, and `false` when nothing is
     /// unsaved, on an error or once the core has been shut down.
     pub fn show_unsaved(&self) -> bool {
-        let shown = self.core.borrow().as_ref().map(WolfCore::show_unsaved);
-        shown.unwrap_or(false)
+        guarded(Some(self), false, || {
+            let shown = self.core.borrow().as_ref().map(WolfCore::show_unsaved);
+            shown.unwrap_or(false)
+        })
     }
 
     /// Opens `path` (an absolute filesystem path) in Neovim via
     /// [`InputEvent::Open`]; the core's input pump records the MRU. A no-op once
     /// the core has been shut down.
     pub fn open(&self, path: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.send_input(InputEvent::Open {
-                path: PathBuf::from(path),
-            });
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::Open {
+                    path: PathBuf::from(path),
+                });
+            }
+        })
     }
 
     /// Shows `message` in the message toast as an error through
     /// [`WolfCore::echo_error`], keeping it in `:messages`. A no-op once the core has
     /// been shut down.
     pub fn echo_error(&self, message: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.echo_error(&message);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.echo_error(&message);
+            }
+        })
     }
 
     /// Changes the current tabpage's working directory to `path` (an absolute
@@ -3817,11 +4137,13 @@ impl WolfCoreHandle {
     /// macOS tab's core holds one tabpage, so the whole tab moves. A no-op once
     /// the core has been shut down.
     pub fn chdir(&self, path: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.send_input(InputEvent::Chdir {
-                path: PathBuf::from(path),
-            });
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::Chdir {
+                    path: PathBuf::from(path),
+                });
+            }
+        })
     }
 
     /// Sets the global `background` option via [`WolfCore::set_background`]
@@ -3830,34 +4152,42 @@ impl WolfCoreHandle {
     /// `auto` mode, live when the OS toggles. A no-op once the core has been shut
     /// down.
     pub fn set_background(&self, dark: bool) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.set_background(dark);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_background(dark);
+            }
+        })
     }
 
     /// Close Pane: closes the current split (the pane) via [`InputEvent::ClosePane`]. On the
     /// tab's last pane, the drawer not counting, it takes `:q`'s path, which refuses unsaved
     /// changes or notifies `close_tab`. A no-op once the core has been shut down.
     pub fn close_pane(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.send_input(InputEvent::ClosePane);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::ClosePane);
+            }
+        })
     }
 
     /// Splits the active pane into two stacked panes, as `:split`, via
     /// [`WolfCore::split_pane`]. A no-op once the core has been shut down.
     pub fn split_horizontal(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.split_pane(SplitOrientation::Horizontal);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.split_pane(SplitOrientation::Horizontal);
+            }
+        })
     }
 
     /// Splits the active pane into two side-by-side panes, as `:vsplit`, via
     /// [`WolfCore::split_pane`]. A no-op once the core has been shut down.
     pub fn split_vertical(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.split_pane(SplitOrientation::Vertical);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.split_pane(SplitOrientation::Vertical);
+            }
+        })
     }
 
     /// Opens a new empty buffer in the current window and names it the next free
@@ -3867,27 +4197,33 @@ impl WolfCoreHandle {
     /// (the `wolf_new_untitled` Lua helper). A no-op once the core has been shut
     /// down.
     pub fn new_buffer(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.send_input(InputEvent::NewBuffer);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.send_input(InputEvent::NewBuffer);
+            }
+        })
     }
 
     /// Toggles the terminal drawer via [`WolfCore::toggle_terminal`], which
     /// starts the drawer's session when none is live. A no-op once the core is gone.
     pub fn toggle_terminal(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.toggle_terminal();
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.toggle_terminal();
+            }
+        })
     }
 
     /// Toggles the terminal drawer as [`WolfCoreHandle::toggle_terminal`] does, and answers
     /// whether the toggle was queued: `false` when the drawer had no live session and none
     /// could start, or once the core is gone.
     pub fn try_toggle_terminal(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(WolfCore::toggle_terminal)
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::toggle_terminal)
+        })
     }
 
     /// Toggles the active buffer's content width between the ~90-char default and
@@ -3895,9 +4231,11 @@ impl WolfCoreHandle {
     /// `wolf_toggle_full_width` Lua helper; targets the SOURCE buffer when the active
     /// pane is a preview scratch). A no-op once the core is gone.
     pub fn toggle_full_width(&self) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.toggle_full_width();
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.toggle_full_width();
+            }
+        })
     }
 
     /// Whether the active buffer is in FULL-WIDTH mode (`current_is_full_width`).
@@ -3905,10 +4243,12 @@ impl WolfCoreHandle {
     /// core has been shut down.
     #[must_use]
     pub fn is_full_width_active(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(WolfCore::is_full_width_active)
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::is_full_width_active)
+        })
     }
 
     /// Whether the window `win` is in FULL-WIDTH mode (the per-window `full_width`
@@ -3917,10 +4257,12 @@ impl WolfCoreHandle {
     /// down or when `win` is absent from the map.
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.full_width_for_win(win))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.full_width_for_win(win))
+        })
     }
 
     /// The current visual-mode selection yanked to text, or the empty string
@@ -3929,19 +4271,23 @@ impl WolfCoreHandle {
     /// [`WolfCore::copy_visual_selection`]).
     #[must_use]
     pub fn copy_selection(&self) -> String {
-        self.core
-            .borrow()
-            .as_ref()
-            .and_then(WolfCore::copy_visual_selection)
-            .unwrap_or_default()
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(WolfCore::copy_visual_selection)
+                .unwrap_or_default()
+        })
     }
 
     /// Pastes `text` into the active document via [`InputEvent::Paste`]
     /// (`nvim_paste`). A no-op once the core has been shut down.
     pub fn paste(&self, text: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.paste(text);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.paste(text);
+            }
+        })
     }
 
     /// Builds a fresh buffer-picker session seeded from a blocking snapshot of the
@@ -3953,12 +4299,14 @@ impl WolfCoreHandle {
     /// [`command_palette`](WolfCoreHandle::command_palette)'s empty fallback.
     #[must_use]
     pub fn buffer_picker(&self) -> FfiBufferPicker {
-        let borrow = self.core.borrow();
-        let (buffers, cwd) = borrow.as_ref().map_or_else(
-            || (Vec::new(), None),
-            |core| (core.list_buffers(), core.live_cwd()),
-        );
-        FfiBufferPicker { buffers, cwd }
+        guarded(Some(self), FfiBufferPicker::empty(), || {
+            let borrow = self.core.borrow();
+            let (buffers, cwd) = borrow.as_ref().map_or_else(
+                || (Vec::new(), None),
+                |core| (core.list_buffers(), core.live_cwd()),
+            );
+            FfiBufferPicker { buffers, cwd }
+        })
     }
 
     /// Switches the ACTIVE window to buffer `bufnr` via [`InputEvent::SwitchBuffer`]
@@ -3967,42 +4315,50 @@ impl WolfCoreHandle {
     /// Resolves the active window live from the snapshot; a no-op when the core is
     /// gone or no active window is known (handle 0).
     pub fn switch_buffer(&self, bufnr: i64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            let win = core.read_snapshot().active_win.unwrap_or(0);
-            if win != 0 {
-                core.switch_buffer(win, bufnr);
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                let win = core.read_snapshot().active_win.unwrap_or(0);
+                if win != 0 {
+                    core.switch_buffer(win, bufnr);
+                }
             }
-        }
+        })
     }
 
     /// Whether the active document is in Neovim visual mode. Gates the Edit >
     /// Copy menu item. False once the core has been shut down.
     #[must_use]
     pub fn is_visual_mode(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.read_snapshot().is_visual_mode())
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.read_snapshot().is_visual_mode())
+        })
     }
 
     /// Whether the active buffer is a Markdown file. Gates the View > Preview menu
     /// item + palette row. False once the core has been shut down.
     #[must_use]
     pub fn is_markdown_active(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.read_snapshot().is_markdown_active())
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.read_snapshot().is_markdown_active())
+        })
     }
 
     /// Whether the active buffer is a PREVIEW buffer (`current_is_preview`). Gates
     /// the View > Edit menu item. False once the core has been shut down.
     #[must_use]
     pub fn is_preview_active(&self) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.read_snapshot().is_preview_active())
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.read_snapshot().is_preview_active())
+        })
     }
 
     /// Navigates from the active PREVIEW pane back to its source file in place —
@@ -4013,7 +4369,9 @@ impl WolfCoreHandle {
     /// not a preview, on error, or once the core has been shut down.
     #[must_use]
     pub fn edit_source(&self) -> i64 {
-        self.core.borrow().as_ref().map_or(0, WolfCore::edit_source)
+        guarded(Some(self), 0, || {
+            self.core.borrow().as_ref().map_or(0, WolfCore::edit_source)
+        })
     }
 
     /// Previews the active source buffer in place — the active pane becomes the
@@ -4023,10 +4381,12 @@ impl WolfCoreHandle {
     /// not Markdown, on error, or once the core has been shut down.
     #[must_use]
     pub fn open_preview(&self) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, WolfCore::open_preview)
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, WolfCore::open_preview)
+        })
     }
 
     /// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML document
@@ -4036,10 +4396,12 @@ impl WolfCoreHandle {
     /// once the core has been shut down.
     #[must_use]
     pub fn render_preview(&self, source_bufnr: i64) -> String {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or_else(String::new, |c| c.render_preview(source_bufnr))
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or_else(String::new, |c| c.render_preview(source_bufnr))
+        })
     }
 
     /// Opens (or reuses) the loopback-only browser-preview HTTP server pinned at
@@ -4052,10 +4414,12 @@ impl WolfCoreHandle {
     /// has been shut down.
     #[must_use]
     pub fn open_in_browser(&self) -> String {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or_else(String::new, WolfCore::open_in_browser)
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or_else(String::new, WolfCore::open_in_browser)
+        })
     }
 
     /// Repoints the preview window `win` at the Markdown file at absolute `path`
@@ -4068,10 +4432,12 @@ impl WolfCoreHandle {
     /// resolution). On `0` the front-end falls back to a plain open.
     #[must_use]
     pub fn preview_file(&self, win: i64, path: String) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |c| c.preview_file(win, &path))
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |c| c.preview_file(win, &path))
+        })
     }
 
     /// Previews the already-open buffer `bufnr` in window `win` (`0` = the current
@@ -4084,10 +4450,12 @@ impl WolfCoreHandle {
     /// [`switch_buffer`](Self::switch_buffer) (the pane converts to edit mode).
     #[must_use]
     pub fn preview_buffer(&self, win: i64, bufnr: i64) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |c| c.preview_buffer(win, bufnr))
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |c| c.preview_buffer(win, bufnr))
+        })
     }
 
     /// Previews the active pane's Markdown file in ANOTHER pane: binds the
@@ -4100,10 +4468,12 @@ impl WolfCoreHandle {
     /// the core has been shut down.
     #[must_use]
     pub fn preview_in_other(&self, target_win: i64) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |c| c.preview_in_other(target_win))
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |c| c.preview_in_other(target_win))
+        })
     }
 
     /// Edits the active preview pane's SOURCE file in ANOTHER pane: binds the
@@ -4116,10 +4486,12 @@ impl WolfCoreHandle {
     /// error, or once the core has been shut down.
     #[must_use]
     pub fn edit_in_other(&self, target_win: i64) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |c| c.edit_in_other(target_win))
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |c| c.edit_in_other(target_win))
+        })
     }
 
     /// Splits the whole tab vertically with `path` in a new, current window on the left, and
@@ -4127,10 +4499,12 @@ impl WolfCoreHandle {
     /// the caller binds the window itself. Blocks briefly; `0` on failure or once shut down.
     #[must_use]
     pub fn open_split_left(&self, path: String) -> i64 {
-        self.core
-            .borrow()
-            .as_ref()
-            .map_or(0, |c| c.open_split_left(std::path::Path::new(&path)))
+        guarded(Some(self), 0, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |c| c.open_split_left(std::path::Path::new(&path)))
+        })
     }
 
     /// Mints a fresh [`TabId`], gives it to the core through [`WolfCore::set_tab_id`], so the
@@ -4138,13 +4512,15 @@ impl WolfCoreHandle {
     /// lowercase. `""` once shut down.
     #[must_use]
     pub fn assign_tab_id(&self) -> String {
-        let core = self.core.borrow();
-        let Some(core) = core.as_ref() else {
-            return String::new();
-        };
-        let id = TabId::random();
-        core.set_tab_id(id);
-        id.to_string()
+        guarded(Some(self), String::new(), || {
+            let core = self.core.borrow();
+            let Some(core) = core.as_ref() else {
+                return String::new();
+            };
+            let id = TabId::random();
+            core.set_tab_id(id);
+            id.to_string()
+        })
     }
 
     /// A snapshot of the open preview panes: one [`FfiPreview`] per window showing a
@@ -4156,28 +4532,31 @@ impl WolfCoreHandle {
     /// `PreviewInfo::source_bufnr`. Empty once the core has been shut down.
     #[must_use]
     pub fn previews(&self) -> Vec<FfiPreview> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        let snap = core.read_snapshot();
-        snap.previews
-            .iter()
-            .map(|(&win, info)| {
-                let source_tick = snap
-                    .markdown_ticks
-                    .get(&info.source_bufnr)
-                    .copied()
-                    .unwrap_or(0);
-                let cursor = snap
-                    .markdown_cursors
-                    .get(&info.source_bufnr)
-                    .copied()
-                    .unwrap_or_default();
-                let source_display_path = core.display_path(&info.source_path.to_string_lossy());
-                FfiPreview::from_preview(win, info, source_tick, source_display_path, cursor)
-            })
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            let snap = core.read_snapshot();
+            snap.previews
+                .iter()
+                .map(|(&win, info)| {
+                    let source_tick = snap
+                        .markdown_ticks
+                        .get(&info.source_bufnr)
+                        .copied()
+                        .unwrap_or(0);
+                    let cursor = snap
+                        .markdown_cursors
+                        .get(&info.source_bufnr)
+                        .copied()
+                        .unwrap_or_default();
+                    let source_display_path =
+                        core.display_path(&info.source_path.to_string_lossy());
+                    FfiPreview::from_preview(win, info, source_tick, source_display_path, cursor)
+                })
+                .collect()
+        })
     }
 
     /// Whether pane `win` has an older entry to go Back to in its per-pane
@@ -4189,20 +4568,24 @@ impl WolfCoreHandle {
     /// from history), or once the core has been shut down.
     #[must_use]
     pub fn history_can_back(&self, win: i64) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.history_can_back(win))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.history_can_back(win))
+        })
     }
 
     /// Whether pane `win` has a newer entry to go Forward to. Same contract as
     /// [`history_can_back`](Self::history_can_back).
     #[must_use]
     pub fn history_can_forward(&self, win: i64) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.history_can_forward(win))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.history_can_forward(win))
+        })
     }
 
     /// Moves pane `win` one entry BACK in its navigation history and returns whether
@@ -4213,19 +4596,23 @@ impl WolfCoreHandle {
     /// REVERTED, so Back stays available), on RPC error, or once the core has been
     /// shut down.
     pub fn history_back(&self, win: i64) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.history_back(win))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.history_back(win))
+        })
     }
 
     /// Moves pane `win` one entry FORWARD. Same contract as
     /// [`history_back`](Self::history_back).
     pub fn history_forward(&self, win: i64) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.history_forward(win))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.history_forward(win))
+        })
     }
 
     /// Moves pane `win` to the STACK index `index` (an [`FfiHistoryEntry::index`])
@@ -4235,10 +4622,12 @@ impl WolfCoreHandle {
     /// the checkmarked History-menu row is a true no-op. Otherwise identical to
     /// [`history_back`](Self::history_back).
     pub fn history_jump(&self, win: i64, index: u32) -> bool {
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|c| c.history_jump(win, index as usize))
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|c| c.history_jump(win, index as usize))
+        })
     }
 
     /// Pane `win`'s History-menu rows as opaque [`FfiHistoryEntry`] values:
@@ -4248,14 +4637,16 @@ impl WolfCoreHandle {
     /// down.
     #[must_use]
     pub fn history_entries(&self, win: i64) -> Vec<FfiHistoryEntry> {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return Vec::new();
-        };
-        core.history_entries(win)
-            .into_iter()
-            .map(FfiHistoryEntry::from_menu_row)
-            .collect()
+        guarded(Some(self), Vec::new(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return Vec::new();
+            };
+            core.history_entries(win)
+                .into_iter()
+                .map(FfiHistoryEntry::from_menu_row)
+                .collect()
+        })
     }
 
     /// The native command line (`ext_cmdline`) as an opaque [`FfiCmdline`].
@@ -4265,11 +4656,13 @@ impl WolfCoreHandle {
     /// front-end paints nothing / falls back to the last toast line).
     #[must_use]
     pub fn cmdline(&self) -> FfiCmdline {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiCmdline::empty();
-        };
-        FfiCmdline::from_cmdline(&core.read_snapshot().cmdline)
+        guarded(Some(self), FfiCmdline::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiCmdline::empty();
+            };
+            FfiCmdline::from_cmdline(&core.read_snapshot().cmdline)
+        })
     }
 
     /// The completion popup (`ext_popupmenu`) as an opaque [`FfiPum`].
@@ -4278,11 +4671,13 @@ impl WolfCoreHandle {
     /// a shut-down core — yields the hidden default.
     #[must_use]
     pub fn pum(&self) -> FfiPum {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiPum::empty();
-        };
-        FfiPum::from_pum(&core.read_snapshot().pum)
+        guarded(Some(self), FfiPum::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiPum::empty();
+            };
+            FfiPum::from_pum(&core.read_snapshot().pum)
+        })
     }
 
     /// The message toast (`ext_messages`) as an opaque [`FfiToast`].
@@ -4294,12 +4689,14 @@ impl WolfCoreHandle {
     /// hidden default.
     #[must_use]
     pub fn toast(&self) -> FfiToast {
-        let borrow = self.core.borrow();
-        let Some(core) = borrow.as_ref() else {
-            return FfiToast::empty();
-        };
-        let snapshot = core.read_snapshot();
-        FfiToast::from_toast(&snapshot.toast, &snapshot.highlights)
+        guarded(Some(self), FfiToast::empty(), || {
+            let borrow = self.core.borrow();
+            let Some(core) = borrow.as_ref() else {
+                return FfiToast::empty();
+            };
+            let snapshot = core.read_snapshot();
+            FfiToast::from_toast(&snapshot.toast, &snapshot.highlights)
+        })
     }
 
     /// Starts a terminal session and shows it in `target` (a [`terminal_target`]
@@ -4311,18 +4708,20 @@ impl WolfCoreHandle {
     /// [`WolfCore::open_terminal`] does.
     #[must_use]
     pub fn open_terminal(&self, win: i64, target: u8, command: String) -> u64 {
-        let Some(target) = terminal_target_from_ffi(win, target) else {
-            return 0;
-        };
-        let command = (!command.is_empty()).then(|| TerminalCommand {
-            program: PathBuf::from("/bin/sh"),
-            args: vec!["-c".to_owned(), command],
-        });
-        self.core
-            .borrow()
-            .as_ref()
-            .and_then(|core| core.open_terminal(target, command))
-            .map_or(0, |id| id.0)
+        guarded(Some(self), 0, || {
+            let Some(target) = terminal_target_from_ffi(win, target) else {
+                return 0;
+            };
+            let command = (!command.is_empty()).then(|| TerminalCommand {
+                program: PathBuf::from("/bin/sh"),
+                args: vec!["-c".to_owned(), command],
+            });
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.open_terminal(target, command))
+                .map_or(0, |id| id.0)
+        })
     }
 
     /// Shows running session `id` in `target` of window `win`, as
@@ -4330,13 +4729,15 @@ impl WolfCoreHandle {
     /// running session, an unknown `target`, or a shut-down core.
     #[must_use]
     pub fn bind_terminal(&self, id: u64, win: i64, target: u8) -> bool {
-        let Some(target) = terminal_target_from_ffi(win, target) else {
-            return false;
-        };
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|core| core.bind_terminal(TerminalId(id), target))
+        guarded(Some(self), false, || {
+            let Some(target) = terminal_target_from_ffi(win, target) else {
+                return false;
+            };
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.bind_terminal(TerminalId(id), target))
+        })
     }
 
     /// Queues a [`bind_terminal`](Self::bind_terminal) behind every input queued before it,
@@ -4344,13 +4745,15 @@ impl WolfCoreHandle {
     /// no running session, an unknown `target`, or a shut-down core. Never blocks.
     #[must_use]
     pub fn queue_bind_terminal(&self, id: u64, win: i64, target: u8) -> bool {
-        let Some(target) = terminal_target_from_ffi(win, target) else {
-            return false;
-        };
-        self.core
-            .borrow()
-            .as_ref()
-            .is_some_and(|core| core.queue_bind_terminal(TerminalId(id), target))
+        guarded(Some(self), false, || {
+            let Some(target) = terminal_target_from_ffi(win, target) else {
+                return false;
+            };
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.queue_bind_terminal(TerminalId(id), target))
+        })
     }
 
     /// The directory session `id`'s shell is in, through [`WolfCore::terminal_cwd`], which a
@@ -4358,50 +4761,60 @@ impl WolfCoreHandle {
     /// unreadable cwd, or a shut-down core.
     #[must_use]
     pub fn terminal_cwd(&self, id: u64) -> String {
-        self.core
-            .borrow()
-            .as_ref()
-            .and_then(|core| core.terminal_cwd(TerminalId(id)))
-            .map(|cwd| cwd.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.terminal_cwd(TerminalId(id)))
+                .map(|cwd| cwd.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
     }
 
     /// Session `id`'s latest published frame, or the empty frame (version `0`, `0x0`)
     /// for an unknown id or a shut-down core. Shares the frame rather than copying it.
     #[must_use]
     pub fn terminal_frame(&self, id: u64) -> FfiTerminalFrame {
-        FfiTerminalFrame {
-            frame: self
-                .core
-                .borrow()
-                .as_ref()
-                .and_then(|core| core.terminal_frame(TerminalId(id))),
-        }
+        guarded(Some(self), FfiTerminalFrame { frame: None }, || {
+            FfiTerminalFrame {
+                frame: self
+                    .core
+                    .borrow()
+                    .as_ref()
+                    .and_then(|core| core.terminal_frame(TerminalId(id))),
+            }
+        })
     }
 
     /// Maps `ev` into a [`wolf_core::KeyEvent`] and sends it to session `id` through
     /// core's `<C-w>` router. A no-op on an unrecognized kind or a shut-down core.
     pub fn terminal_key(&self, id: u64, ev: FfiKeyEvent) {
-        if let Some(key) = key_event_from_ffi(&ev) {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.terminal_key(TerminalId(id), key);
+        guarded(Some(self), (), || {
+            if let Some(key) = key_event_from_ffi(&ev) {
+                if let Some(core) = self.core.borrow().as_ref() {
+                    core.terminal_key(TerminalId(id), key);
+                }
             }
-        }
+        })
     }
 
     /// Sends `text` to session `id` as typed. A no-op once the core is shut down.
     pub fn terminal_text(&self, id: u64, text: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.terminal_text(TerminalId(id), &text);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_text(TerminalId(id), &text);
+            }
+        })
     }
 
     /// Pastes `text` into session `id`, bracketed when its program set mode 2004. A
     /// no-op once the core is shut down.
     pub fn terminal_paste(&self, id: u64, text: String) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.terminal_paste(TerminalId(id), &text);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_paste(TerminalId(id), &text);
+            }
+        })
     }
 
     /// A mouse event over session `id`'s pane. `kind` is a [`terminal_mouse_kind`]
@@ -4410,99 +4823,113 @@ impl WolfCoreHandle {
     /// from the content area's top-left, in the cell pixels of the last
     /// [`resize_terminal`](Self::resize_terminal). An unknown discriminant drops it.
     pub fn terminal_mouse(&self, id: u64, kind: u8, button: u8, x: f64, y: f64, mods: u8) {
-        let kind = match kind {
-            terminal_mouse_kind::PRESS => TerminalMouseKind::Press,
-            terminal_mouse_kind::RELEASE => TerminalMouseKind::Release,
-            terminal_mouse_kind::MOTION => TerminalMouseKind::Motion,
-            _ => return,
-        };
-        let button = match button {
-            mouse_button::LEFT => Some(MouseButton::Left),
-            mouse_button::RIGHT => Some(MouseButton::Right),
-            mouse_button::MIDDLE => Some(MouseButton::Middle),
-            mouse_button::NONE => None,
-            _ => return,
-        };
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.terminal_mouse(
-                TerminalId(id),
-                TerminalMouseEvent {
-                    kind,
-                    button,
-                    x: x as f32,
-                    y: y as f32,
-                    shift: mods & terminal_mods::SHIFT != 0,
-                    ctrl: mods & terminal_mods::CTRL != 0,
-                    alt: mods & terminal_mods::ALT != 0,
-                },
-            );
-        }
+        guarded(Some(self), (), || {
+            let kind = match kind {
+                terminal_mouse_kind::PRESS => TerminalMouseKind::Press,
+                terminal_mouse_kind::RELEASE => TerminalMouseKind::Release,
+                terminal_mouse_kind::MOTION => TerminalMouseKind::Motion,
+                _ => return,
+            };
+            let button = match button {
+                mouse_button::LEFT => Some(MouseButton::Left),
+                mouse_button::RIGHT => Some(MouseButton::Right),
+                mouse_button::MIDDLE => Some(MouseButton::Middle),
+                mouse_button::NONE => None,
+                _ => return,
+            };
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_mouse(
+                    TerminalId(id),
+                    TerminalMouseEvent {
+                        kind,
+                        button,
+                        x: x as f32,
+                        y: y as f32,
+                        shift: mods & terminal_mods::SHIFT != 0,
+                        ctrl: mods & terminal_mods::CTRL != 0,
+                        alt: mods & terminal_mods::ALT != 0,
+                    },
+                );
+            }
+        })
     }
 
     /// A wheel scroll of `lines` over session `id`'s pane, `direction` a [`scroll_dir`]
     /// discriminant and the rest as [`terminal_mouse`](Self::terminal_mouse). An unknown
     /// direction drops it.
     pub fn terminal_scroll(&self, id: u64, direction: u8, lines: u16, x: f64, y: f64, mods: u8) {
-        let direction = match direction {
-            scroll_dir::UP => ScrollDirection::Up,
-            scroll_dir::DOWN => ScrollDirection::Down,
-            scroll_dir::LEFT => ScrollDirection::Left,
-            scroll_dir::RIGHT => ScrollDirection::Right,
-            _ => return,
-        };
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.terminal_scroll(
-                TerminalId(id),
-                TerminalScrollEvent {
-                    direction,
-                    lines,
-                    x: x as f32,
-                    y: y as f32,
-                    shift: mods & terminal_mods::SHIFT != 0,
-                    ctrl: mods & terminal_mods::CTRL != 0,
-                    alt: mods & terminal_mods::ALT != 0,
-                },
-            );
-        }
+        guarded(Some(self), (), || {
+            let direction = match direction {
+                scroll_dir::UP => ScrollDirection::Up,
+                scroll_dir::DOWN => ScrollDirection::Down,
+                scroll_dir::LEFT => ScrollDirection::Left,
+                scroll_dir::RIGHT => ScrollDirection::Right,
+                _ => return,
+            };
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_scroll(
+                    TerminalId(id),
+                    TerminalScrollEvent {
+                        direction,
+                        lines,
+                        x: x as f32,
+                        y: y as f32,
+                        shift: mods & terminal_mods::SHIFT != 0,
+                        ctrl: mods & terminal_mods::CTRL != 0,
+                        alt: mods & terminal_mods::ALT != 0,
+                    },
+                );
+            }
+        })
     }
 
     /// Reports session `id`'s pane gaining or losing focus, or the window's activation.
     /// A no-op once the core is shut down.
     pub fn terminal_focus(&self, id: u64, gained: bool) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.terminal_focus(TerminalId(id), gained);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.terminal_focus(TerminalId(id), gained);
+            }
+        })
     }
 
     /// Marks session `id` shown or not, by whether a pane on screen displays it; one that is
     /// not publishes no frame and fires no wake until it is shown again
     /// ([`WolfCore::set_terminal_shown`]). A no-op once the core is shut down.
     pub fn set_terminal_shown(&self, id: u64, shown: bool) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.set_terminal_shown(TerminalId(id), shown);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_terminal_shown(TerminalId(id), shown);
+            }
+        })
     }
 
     /// Sizes session `id` and its pty to `cols` by `rows` cells of `cell_w_px` by
     /// `cell_h_px` pixels. A no-op once the core is shut down.
     pub fn resize_terminal(&self, id: u64, cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.resize_terminal(TerminalId(id), cols, rows, cell_w_px, cell_h_px);
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.resize_terminal(TerminalId(id), cols, rows, cell_w_px, cell_h_px);
+            }
+        })
     }
 
     /// Hangs session `id` up. A no-op once the core is shut down.
     pub fn close_terminal(&self, id: u64) {
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.close_terminal(TerminalId(id));
-        }
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.close_terminal(TerminalId(id));
+            }
+        })
     }
 
     /// The running sessions' ids, ascending; empty once the core is shut down.
     #[must_use]
     pub fn live_terminals(&self) -> Vec<u64> {
-        self.core.borrow().as_ref().map_or_else(Vec::new, |core| {
-            core.live_terminals().into_iter().map(|id| id.0).collect()
+        guarded(Some(self), Vec::new(), || {
+            self.core.borrow().as_ref().map_or_else(Vec::new, |core| {
+                core.live_terminals().into_iter().map(|id| id.0).collect()
+            })
         })
     }
 
@@ -4510,11 +4937,13 @@ impl WolfCoreHandle {
     /// for an unknown id, or once the core is shut down.
     #[must_use]
     pub fn terminal_selection_text(&self, id: u64) -> String {
-        self.core
-            .borrow()
-            .as_ref()
-            .and_then(|core| core.terminal_selection_text(TerminalId(id)))
-            .unwrap_or_default()
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.terminal_selection_text(TerminalId(id)))
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -4536,25 +4965,27 @@ pub fn wolf_ffi_start(
     cols: u16,
     rows: u16,
 ) -> Option<WolfCoreHandle> {
-    wolf_core::init_tracing();
-    let cfg = CoreConfig {
-        init_lua: PathBuf::from(init_lua),
-        cols,
-        rows,
-        cwd: PathBuf::from(cwd),
-        terminfo_dir: wolf_core::terminfo_dir_from_env(),
-    };
-    let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
-    match WolfCore::start(cfg, registered_wake(wake_token)) {
-        Ok(core) => Some(WolfCoreHandle {
-            core: RefCell::new(Some(core)),
-            wake_token,
-        }),
-        Err(e) => {
-            tracing::error!("wolf-ffi: WolfCore::start failed: {e}");
-            None
+    guarded(None, None, || {
+        wolf_core::init_tracing();
+        let cfg = CoreConfig {
+            init_lua: PathBuf::from(init_lua),
+            cols,
+            rows,
+            cwd: PathBuf::from(cwd),
+            terminfo_dir: wolf_core::terminfo_dir_from_env(),
+        };
+        let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
+        match WolfCore::start(cfg, registered_wake(wake_token)) {
+            Ok(core) => Some(WolfCoreHandle {
+                core: RefCell::new(Some(core)),
+                wake_token,
+            }),
+            Err(e) => {
+                tracing::error!("wolf-ffi: WolfCore::start failed: {e}");
+                None
+            }
         }
-    }
+    })
 }
 
 // --- FfiCell: one resolved grid cell (opaque to Swift) ---
@@ -4582,31 +5013,31 @@ impl FfiCell {
     /// The cell's text (one grapheme cluster), empty for a placeholder cell.
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// The resolved foreground color.
     #[must_use]
     pub fn fg(&self) -> FfiColor {
-        FfiColor::from_opt(self.fg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.fg))
     }
 
     /// The resolved background color.
     #[must_use]
     pub fn bg(&self) -> FfiColor {
-        FfiColor::from_opt(self.bg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.bg))
     }
 
     /// The resolved special (underline) color.
     #[must_use]
     pub fn special(&self) -> FfiColor {
-        FfiColor::from_opt(self.special)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.special))
     }
 
     /// The packed style flags (bold/italic/underline/undercurl/strikethrough).
     #[must_use]
     pub fn flags(&self) -> u8 {
-        self.flags
+        guarded(None, 0, || self.flags)
     }
 }
 
@@ -4656,67 +5087,79 @@ impl FfiGridFrame {
     /// The `seq` of the flush at which anything in the grid last changed.
     #[must_use]
     pub fn stamp(&self) -> u64 {
-        self.frame.as_ref().map_or(0, |frame| frame.stamp)
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |frame| frame.stamp)
+        })
     }
 
     /// The width in cells.
     #[must_use]
     pub fn cols(&self) -> u16 {
-        self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.cols))
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.cols))
+        })
     }
 
     /// The height in cells.
     #[must_use]
     pub fn rows(&self) -> u16 {
-        self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.rows))
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |frame| clamp_u16(frame.rows))
+        })
     }
 
     /// The `seq` of the flush at which row `row` last changed; `0` for a row the frame has no
     /// version for, as in a frame built by hand.
     #[must_use]
     pub fn row_version(&self, row: u16) -> u64 {
-        self.frame
-            .as_ref()
-            .and_then(|frame| frame.row_versions.get(usize::from(row)).copied())
-            .unwrap_or(0)
+        guarded(None, 0, || {
+            self.frame
+                .as_ref()
+                .and_then(|frame| frame.row_versions.get(usize::from(row)).copied())
+                .unwrap_or(0)
+        })
     }
 
     /// Row `row`'s cells, resolved once against the frame's highlight table.
     #[must_use]
     pub fn row(&self, row: u16) -> FfiGridRow {
-        let mut out = FfiGridRow::default();
-        let Some(frame) = self.frame.as_deref() else {
-            return out;
-        };
-        for col in 0..frame.cols {
-            let Some(cell) = frame.cell(usize::from(row), col) else {
-                break;
+        guarded(None, FfiGridRow::default(), || {
+            let mut out = FfiGridRow::default();
+            let Some(frame) = self.frame.as_deref() else {
+                return out;
             };
-            let style = self.highlights.resolve(cell.hl_id);
-            out.text.push_str(&cell.text);
-            out.text_ends.push(clamp_u32(out.text.len()));
-            out.fg.push(pack_color(style.fg));
-            out.bg.push(pack_color(style.bg));
-            out.special.push(pack_color(style.special));
-            out.flags.push(pack_flags(&style));
-        }
-        out
+            for col in 0..frame.cols {
+                let Some(cell) = frame.cell(usize::from(row), col) else {
+                    break;
+                };
+                let style = self.highlights.resolve(cell.hl_id);
+                out.text.push_str(&cell.text);
+                out.text_ends.push(clamp_u32(out.text.len()));
+                out.fg.push(pack_color(style.fg));
+                out.bg.push(pack_color(style.bg));
+                out.special.push(pack_color(style.special));
+                out.flags.push(pack_flags(&style));
+            }
+            out
+        })
     }
 
     /// The cursor as the snapshot the frame was taken from held it, all `0` and not visible
     /// unless it was on this frame's grid.
     #[must_use]
     pub fn cursor(&self) -> FfiGridCursor {
-        let cursor = self.cursor.unwrap_or_default();
-        FfiGridCursor {
-            visible: self.cursor.is_some(),
-            row: cursor.row,
-            col: cursor.col,
-            shape: cursor.shape,
-            cell_percentage: cursor.cell_percentage,
-            fill: cursor.fill,
-            glyph: cursor.glyph,
-        }
+        guarded(None, FfiGridCursor::empty(), || {
+            let cursor = self.cursor.unwrap_or_default();
+            FfiGridCursor {
+                visible: self.cursor.is_some(),
+                row: cursor.row,
+                col: cursor.col,
+                shape: cursor.shape,
+                cell_percentage: cursor.cell_percentage,
+                fill: cursor.fill,
+                glyph: cursor.glyph,
+            }
+        })
     }
 }
 
@@ -4738,38 +5181,38 @@ impl FfiGridRow {
     /// The cells' text joined, left to right; an empty cell adds nothing.
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// Each cell's end byte offset in [`text`](Self::text); a cell starts where the previous
     /// one ends.
     #[must_use]
     pub fn text_ends(&self) -> Vec<u32> {
-        self.text_ends.clone()
+        guarded(None, Vec::new(), || self.text_ends.clone())
     }
 
     /// Each cell's resolved foreground, packed per [`packed_color`].
     #[must_use]
     pub fn fg(&self) -> Vec<u32> {
-        self.fg.clone()
+        guarded(None, Vec::new(), || self.fg.clone())
     }
 
     /// Each cell's resolved background, packed per [`packed_color`].
     #[must_use]
     pub fn bg(&self) -> Vec<u32> {
-        self.bg.clone()
+        guarded(None, Vec::new(), || self.bg.clone())
     }
 
     /// Each cell's resolved special (underline) colour, packed per [`packed_color`].
     #[must_use]
     pub fn special(&self) -> Vec<u32> {
-        self.special.clone()
+        guarded(None, Vec::new(), || self.special.clone())
     }
 
     /// Each cell's [`flag`] bits.
     #[must_use]
     pub fn flags(&self) -> Vec<u8> {
-        self.flags.clone()
+        guarded(None, Vec::new(), || self.flags.clone())
     }
 }
 
@@ -4794,35 +5237,35 @@ impl FfiLayoutIntent {
     /// The intent kind (`intent_kind::SPLIT` / `FOCUS_DIR` / `DRAWER_OPEN`).
     #[must_use]
     pub fn kind(&self) -> u8 {
-        self.kind
+        guarded(None, 0, || self.kind)
     }
 
     /// For a SPLIT: the orientation (`orientation::HORIZONTAL` / `VERTICAL`); 0 for
     /// a FOCUS_DIR / DRAWER_OPEN.
     #[must_use]
     pub fn orientation(&self) -> u8 {
-        self.orientation
+        guarded(None, 0, || self.orientation)
     }
 
     /// For a FOCUS_DIR: the direction (`focus_dir::LEFT` / `RIGHT` / `UP` /
     /// `DOWN`); 0 for a SPLIT / DRAWER_OPEN.
     #[must_use]
     pub fn dir(&self) -> u8 {
-        self.dir
+        guarded(None, 0, || self.dir)
     }
 
     /// The origin window handle (current before the split / when the chord fired);
     /// 0 for a DRAWER_OPEN.
     #[must_use]
     pub fn from(&self) -> i64 {
-        self.from
+        guarded(None, 0, || self.from)
     }
 
     /// For a SPLIT: the new window handle; for a DRAWER_OPEN: the new drawer window
     /// handle; 0 for a FOCUS_DIR.
     #[must_use]
     pub fn win(&self) -> i64 {
-        self.win
+        guarded(None, 0, || self.win)
     }
 
     /// Flattens a [`wolf_core::LayoutIntent`] into the bridge-friendly tagged
@@ -4882,7 +5325,7 @@ impl FfiCommand {
     /// The command kind, a `command_kind` constant.
     #[must_use]
     pub fn kind(&self) -> u8 {
-        self.kind
+        guarded(None, 0, || self.kind)
     }
 
     /// Packs a [`wolf_core::Command`] into the bridge-friendly discriminant from
@@ -4933,13 +5376,14 @@ impl FfiCommand {
 /// A free FFI fn (no live core required). Swift reads it to check that `CommandKind`
 /// decodes every command core can drain, and nothing past them.
 ///
-/// # Panics
-///
-/// When the registry outgrows a `u8`, which the `command_kind` discriminants could not
-/// carry either.
+/// When the registry outgrows a `u8`, which the `command_kind` discriminants could not carry
+/// either, the panic is caught by [`guarded`] and this returns `0`, its neutral value.
 #[must_use]
 pub fn wolf_ffi_command_count() -> u8 {
-    u8::try_from(wolf_core::COMMAND_SPECS.len()).expect("COMMAND_SPECS outgrew a u8 discriminant")
+    guarded(None, 0, || {
+        u8::try_from(wolf_core::COMMAND_SPECS.len())
+            .expect("COMMAND_SPECS outgrew a u8 discriminant")
+    })
 }
 
 /// Returns the [`FfiCommand::kind`] that the command with registry id `id` drains as,
@@ -4949,7 +5393,9 @@ pub fn wolf_ffi_command_count() -> u8 {
 /// an id without starting Neovim.
 #[must_use]
 pub fn wolf_ffi_command_kind(id: String) -> u8 {
-    Command::from_id(&id).map_or(u8::MAX, |command| FfiCommand::from_command(command).kind())
+    guarded(None, u8::MAX, || {
+        Command::from_id(&id).map_or(u8::MAX, |command| FfiCommand::from_command(command).kind())
+    })
 }
 
 // --- FfiCommandPalette / FfiCommandRow: the command-palette session (opaque to Swift) ---
@@ -4976,11 +5422,22 @@ pub struct FfiCommandPalette {
 }
 
 impl FfiCommandPalette {
+    /// The palette of a gone core: no recent directories and a disabled MRU.
+    fn empty() -> Self {
+        Self {
+            recent_dirs: Vec::new(),
+            windows: RefCell::new(Vec::new()),
+            command_mru: CommandMru::disabled(),
+        }
+    }
+
     /// Appends one OTHER open window (the current window is excluded by the
     /// caller): `index` is the raise-target front-end window index; `cwd` is its
     /// working directory (`""` renders as "Untitled").
     pub fn add_window(&self, index: u16, cwd: String) {
-        self.windows.borrow_mut().push(PaletteWindow { index, cwd });
+        guarded(None, (), || {
+            self.windows.borrow_mut().push(PaletteWindow { index, cwd })
+        });
     }
 
     /// The top `max` ranked palette rows for `query`, each mapped into an opaque
@@ -4992,18 +5449,20 @@ impl FfiCommandPalette {
     /// windows + the recent dirs and ranks them MRU-first.
     #[must_use]
     pub fn ranked(&self, query: String, max: usize) -> Vec<FfiCommandRow> {
-        let windows = self.windows.borrow().clone();
-        let mru_recent = self.command_mru.recent();
-        rank_palette(&self.recent_dirs, &windows, &mru_recent, &query, max)
-            .into_iter()
-            .map(FfiCommandRow::from_row)
-            .collect()
+        guarded(None, Vec::new(), || {
+            let windows = self.windows.borrow().clone();
+            let mru_recent = self.command_mru.recent();
+            rank_palette(&self.recent_dirs, &windows, &mru_recent, &query, max)
+                .into_iter()
+                .map(FfiCommandRow::from_row)
+                .collect()
+        })
     }
 
     /// Records `key` (a row's `mru_key`) into the global command MRU, so it floats
     /// to the top of a later `ranked("")`.
     pub fn record(&self, key: String) {
-        self.command_mru.record(&key);
+        guarded(None, (), || self.command_mru.record(&key));
     }
 }
 
@@ -5027,39 +5486,39 @@ impl FfiCommandRow {
     /// The label shown in the palette (and ranked against the query).
     #[must_use]
     pub fn display(&self) -> String {
-        self.display.clone()
+        guarded(None, String::new(), || self.display.clone())
     }
 
     /// The row kind (`palette_row_kind::STATIC` / `SWITCH_WINDOW` / `OPEN_RECENT`).
     #[must_use]
     pub fn row_kind(&self) -> u8 {
-        self.row_kind
+        guarded(None, 0, || self.row_kind)
     }
 
     /// For a STATIC row: the `command_kind` discriminant to dispatch; 0 for a
     /// dynamic row.
     #[must_use]
     pub fn command_kind(&self) -> u8 {
-        self.command_kind
+        guarded(None, 0, || self.command_kind)
     }
 
     /// For a SWITCH_WINDOW row: the raise-target window index; 0 otherwise.
     #[must_use]
     pub fn window_index(&self) -> u16 {
-        self.window_index
+        guarded(None, 0, || self.window_index)
     }
 
     /// For an OPEN_RECENT row: the recent-folder path; `""` otherwise.
     #[must_use]
     pub fn path(&self) -> String {
-        self.path.clone()
+        guarded(None, String::new(), || self.path.clone())
     }
 
     /// The opaque MRU key handed back to [`FfiCommandPalette::record`] on
     /// activation.
     #[must_use]
     pub fn mru_key(&self) -> String {
-        self.mru_key.clone()
+        guarded(None, String::new(), || self.mru_key.clone())
     }
 
     /// Projects a [`wolf_core::PaletteRow`] into the bridge-friendly flat row,
@@ -5107,6 +5566,14 @@ pub struct FfiBufferPicker {
 }
 
 impl FfiBufferPicker {
+    /// The picker of a gone core, which lists no buffers.
+    fn empty() -> Self {
+        Self {
+            buffers: Vec::new(),
+            cwd: None,
+        }
+    }
+
     /// The top `max` ranked buffer rows for `query`, each mapped into an opaque
     /// [`FfiBufferRow`].
     ///
@@ -5114,10 +5581,12 @@ impl FfiBufferPicker {
     /// (lastused-DESC) and ranks them best-first for the query.
     #[must_use]
     pub fn ranked(&self, query: String, max: usize) -> Vec<FfiBufferRow> {
-        rank_buffers(&self.buffers, self.cwd.as_deref(), &query, max)
-            .into_iter()
-            .map(FfiBufferRow::from_row)
-            .collect()
+        guarded(None, Vec::new(), || {
+            rank_buffers(&self.buffers, self.cwd.as_deref(), &query, max)
+                .into_iter()
+                .map(FfiBufferRow::from_row)
+                .collect()
+        })
     }
 }
 
@@ -5137,20 +5606,20 @@ impl FfiBufferRow {
     /// [`WolfCoreHandle::switch_buffer`]).
     #[must_use]
     pub fn bufnr(&self) -> i64 {
-        self.bufnr
+        guarded(None, 0, || self.bufnr)
     }
 
     /// The cwd-relative (or absolute / `[No Name]`) display label, also the string
     /// ranked against the query.
     #[must_use]
     pub fn display(&self) -> String {
-        self.display.clone()
+        guarded(None, String::new(), || self.display.clone())
     }
 
     /// Whether the buffer has unsaved modifications (for the row chrome).
     #[must_use]
     pub fn modified(&self) -> bool {
-        self.modified
+        guarded(None, false, || self.modified)
     }
 
     /// Projects a [`wolf_core::BufferRow`] into the bridge-friendly flat row.
@@ -5178,19 +5647,19 @@ impl FfiWinInfo {
     /// The grid id this window draws into (`>= 2` for editor windows).
     #[must_use]
     pub fn grid(&self) -> u64 {
-        self.grid
+        guarded(None, 0, || self.grid)
     }
 
     /// The Neovim window handle, as an `i64`.
     #[must_use]
     pub fn win(&self) -> i64 {
-        self.win
+        guarded(None, 0, || self.win)
     }
 
     /// Whether the window is currently hidden.
     #[must_use]
     pub fn hidden(&self) -> bool {
-        self.hidden
+        guarded(None, false, || self.hidden)
     }
 
     /// Projects a [`wolf_core::WinInfo`]'s pane-relevant fields.
@@ -5229,27 +5698,27 @@ impl FfiPreview {
     /// The preview WINDOW handle (the pane the front-end overlays a web view on).
     #[must_use]
     pub fn win(&self) -> i64 {
-        self.win
+        guarded(None, 0, || self.win)
     }
 
     /// The SOURCE Markdown buffer's number (passed back to
     /// [`WolfCoreHandle::render_preview`]).
     #[must_use]
     pub fn source_bufnr(&self) -> i64 {
-        self.source_bufnr
+        guarded(None, 0, || self.source_bufnr)
     }
 
     /// The source file's BASENAME (e.g. `"alpha.md"`), for the `Preview: <name>`
     /// pane statusbar.
     #[must_use]
     pub fn source_name(&self) -> String {
-        self.source_name.clone()
+        guarded(None, String::new(), || self.source_name.clone())
     }
 
     /// The source file's absolute path.
     #[must_use]
     pub fn source_path(&self) -> String {
-        self.source_path.clone()
+        guarded(None, String::new(), || self.source_path.clone())
     }
 
     /// The source file's cwd/home-relative DISPLAY path (e.g.
@@ -5259,14 +5728,14 @@ impl FfiPreview {
     /// pathless source.
     #[must_use]
     pub fn source_display_path(&self) -> String {
-        self.source_display_path.clone()
+        guarded(None, String::new(), || self.source_display_path.clone())
     }
 
     /// The source buffer's current `changedtick` (`0` until the first
     /// `wolf_markdown_dirty`); the front-end reloads the web view when it advances.
     #[must_use]
     pub fn source_tick(&self) -> u64 {
-        self.source_tick
+        guarded(None, 0, || self.source_tick)
     }
 
     /// Whether the SOURCE Markdown buffer is in FULL-WIDTH mode
@@ -5275,7 +5744,7 @@ impl FfiPreview {
     /// the page when `false`.
     #[must_use]
     pub fn source_full_width(&self) -> bool {
-        self.source_full_width
+        guarded(None, false, || self.source_full_width)
     }
 
     /// The SOURCE buffer's cursor LINE — 1-based, matching the `wl-{L}-{C}` position
@@ -5284,7 +5753,7 @@ impl FfiPreview {
     /// and does NOT scroll for.
     #[must_use]
     pub fn source_cursor_line(&self) -> u32 {
-        self.source_cursor_line
+        guarded(None, 0, || self.source_cursor_line)
     }
 
     /// The SOURCE buffer's cursor COLUMN — a 0-based CHARACTER column (NOT a byte
@@ -5293,7 +5762,7 @@ impl FfiPreview {
     /// id. `0` until the first `wolf_markdown_cursor`.
     #[must_use]
     pub fn source_cursor_col(&self) -> u32 {
-        self.source_cursor_col
+        guarded(None, 0, || self.source_cursor_col)
     }
 
     /// Projects one [`PreviewInfo`] (keyed by the preview window `win`) plus its
@@ -5351,7 +5820,7 @@ impl FfiHistoryEntry {
     /// the front-end draws it verbatim.
     #[must_use]
     pub fn display(&self) -> String {
-        self.display.clone()
+        guarded(None, String::new(), || self.display.clone())
     }
 
     /// The STACK index to hand back to
@@ -5359,14 +5828,14 @@ impl FfiHistoryEntry {
     /// checkmarked row this is the CURSOR's own index, so clicking it is a no-op.
     #[must_use]
     pub fn index(&self) -> u32 {
-        self.index
+        guarded(None, 0, || self.index)
     }
 
     /// Whether this row draws the checkmark. At most one row per menu, and NONE
     /// when the cursor's target fell outside the 10-distinct-row cap.
     #[must_use]
     pub fn is_current(&self) -> bool {
-        self.is_current
+        guarded(None, false, || self.is_current)
     }
 
     /// Projects one [`wolf_core::MenuRow`] into the bridge-friendly flat row.
@@ -5398,14 +5867,14 @@ impl FfiOpenFiles {
     /// The tabpage's active buffer's absolute path, or `""` for an unnamed buffer.
     #[must_use]
     pub fn active_path(&self) -> String {
-        self.active.clone()
+        guarded(None, String::new(), || self.active.clone())
     }
 
     /// The instance-global buflisted file-backed buffer paths (absolute) — the
     /// same list in every tabpage's entry, not the tabpage's own windows.
     #[must_use]
     pub fn files(&self) -> Vec<String> {
-        self.files.clone()
+        guarded(None, Vec::new(), || self.files.clone())
     }
 
     /// Projects an optional [`wolf_core::TabFiles`] into the opaque bridge type
@@ -5446,20 +5915,22 @@ impl FfiPaneStatus {
     /// The pane's [`PaneStatus::filename`].
     #[must_use]
     pub fn filename(&self) -> String {
-        self.filename.clone()
+        guarded(None, wolf_core::NO_NAME.to_string(), || {
+            self.filename.clone()
+        })
     }
 
     /// The pane's [`PaneStatus::display_path`].
     #[must_use]
     pub fn display_path(&self) -> String {
-        self.display_path.clone()
+        guarded(None, String::new(), || self.display_path.clone())
     }
 
     /// The buffer's raw ABSOLUTE path (never relativized; empty for an unnamed
     /// buffer). The macOS front-end persists it as a pane-layout leaf path.
     #[must_use]
     pub fn abs_path(&self) -> String {
-        self.abs_path.clone()
+        guarded(None, String::new(), || self.abs_path.clone())
     }
 
     /// The empty-status fallback (`[No Name]` filename, empty display + abs path),
@@ -5496,21 +5967,21 @@ impl FfiWinBuffer {
     /// Whether core's `win_buffers` map has the window.
     #[must_use]
     pub fn reported(&self) -> bool {
-        self.reported
+        guarded(None, false, || self.reported)
     }
 
     /// The buffer's absolute, canonical path; empty for an unnamed buffer and when
     /// the window is not reported.
     #[must_use]
     pub fn abs_path(&self) -> String {
-        self.abs_path.clone()
+        guarded(None, String::new(), || self.abs_path.clone())
     }
 
     /// The id of the terminal session the window shows, which makes its pane a terminal
     /// pane; `0` for none and when the window is not reported.
     #[must_use]
     pub fn terminal(&self) -> u64 {
-        self.terminal
+        guarded(None, 0, || self.terminal)
     }
 
     /// The answer for an unknown window or a shut-down core.
@@ -5539,25 +6010,25 @@ impl FfiWindowCursor {
     /// Whether the window was found; every other field is `0` when not.
     #[must_use]
     pub fn found(&self) -> bool {
-        self.found
+        guarded(None, false, || self.found)
     }
 
     /// The 1-based cursor line.
     #[must_use]
     pub fn line(&self) -> u32 {
-        self.line
+        guarded(None, 0, || self.line)
     }
 
     /// The 0-based byte column of the cursor.
     #[must_use]
     pub fn col(&self) -> u32 {
-        self.col
+        guarded(None, 0, || self.col)
     }
 
     /// The 1-based first visible line.
     #[must_use]
     pub fn top_line(&self) -> u32 {
-        self.top_line
+        guarded(None, 0, || self.top_line)
     }
 }
 
@@ -5575,40 +6046,44 @@ impl FfiTerminalFrame {
     /// The frame's version, monotonic per session; `0` for the empty frame.
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.frame.as_ref().map_or(0, |f| f.version)
+        guarded(None, 0, || self.frame.as_ref().map_or(0, |f| f.version))
     }
 
     /// The width in cells.
     #[must_use]
     pub fn cols(&self) -> u16 {
-        self.frame.as_ref().map_or(0, |f| f.cols)
+        guarded(None, 0, || self.frame.as_ref().map_or(0, |f| f.cols))
     }
 
     /// The height in cells.
     #[must_use]
     pub fn rows(&self) -> u16 {
-        self.frame.as_ref().map_or(0, |f| f.rows)
+        guarded(None, 0, || self.frame.as_ref().map_or(0, |f| f.rows))
     }
 
     /// The frame version at which row `row` last changed.
     #[must_use]
     pub fn row_version(&self, row: u16) -> u64 {
-        self.frame
-            .as_ref()
-            .and_then(|f| f.row_versions.get(usize::from(row)).copied())
-            .unwrap_or(0)
+        guarded(None, 0, || {
+            self.frame
+                .as_ref()
+                .and_then(|f| f.row_versions.get(usize::from(row)).copied())
+                .unwrap_or(0)
+        })
     }
 
     /// Row `row`'s cells, left to right; empty out of range.
     #[must_use]
     pub fn row_cells(&self, row: u16) -> Vec<FfiTerminalCell> {
-        let Some(f) = self.frame.as_ref().filter(|f| row < f.rows) else {
-            return Vec::new();
-        };
-        f.row_cells
-            .get(usize::from(row))
-            .map(|cells| cells.iter().map(FfiTerminalCell::from_cell).collect())
-            .unwrap_or_default()
+        guarded(None, Vec::new(), || {
+            let Some(f) = self.frame.as_ref().filter(|f| row < f.rows) else {
+                return Vec::new();
+            };
+            f.row_cells
+                .get(usize::from(row))
+                .map(|cells| cells.iter().map(FfiTerminalCell::from_cell).collect())
+                .unwrap_or_default()
+        })
     }
 
     /// Row `row`'s selected columns, inclusive.
@@ -5621,19 +6096,21 @@ impl FfiTerminalFrame {
     /// Whether row `row` has selected columns.
     #[must_use]
     pub fn row_has_selection(&self, row: u16) -> bool {
-        self.selection(row).is_some()
+        guarded(None, false, || self.selection(row).is_some())
     }
 
     /// Row `row`'s first selected column.
     #[must_use]
     pub fn row_selection_start(&self, row: u16) -> u16 {
-        self.selection(row).map_or(0, |(start, _)| start)
+        guarded(None, 0, || {
+            self.selection(row).map_or(0, |(start, _)| start)
+        })
     }
 
     /// Row `row`'s last selected column, inclusive.
     #[must_use]
     pub fn row_selection_end(&self, row: u16) -> u16 {
-        self.selection(row).map_or(0, |(_, end)| end)
+        guarded(None, 0, || self.selection(row).map_or(0, |(_, end)| end))
     }
 
     /// The cursor, `None` while it is scrolled out of view.
@@ -5644,125 +6121,151 @@ impl FfiTerminalFrame {
     /// Whether the frame has a cursor; `false` while it is scrolled out of view.
     #[must_use]
     pub fn has_cursor(&self) -> bool {
-        self.cursor().is_some()
+        guarded(None, false, || self.cursor().is_some())
     }
 
     /// The cursor's column.
     #[must_use]
     pub fn cursor_col(&self) -> u16 {
-        self.cursor().map_or(0, |c| c.col)
+        guarded(None, 0, || self.cursor().map_or(0, |c| c.col))
     }
 
     /// The cursor's row.
     #[must_use]
     pub fn cursor_row(&self) -> u16 {
-        self.cursor().map_or(0, |c| c.row)
+        guarded(None, 0, || self.cursor().map_or(0, |c| c.row))
     }
 
     /// Whether the program shows the cursor.
     #[must_use]
     pub fn cursor_visible(&self) -> bool {
-        self.cursor().is_some_and(|c| c.visible)
+        guarded(None, false, || self.cursor().is_some_and(|c| c.visible))
     }
 
     /// Whether the cursor blinks.
     #[must_use]
     pub fn cursor_blinking(&self) -> bool {
-        self.cursor().is_some_and(|c| c.blinking)
+        guarded(None, false, || self.cursor().is_some_and(|c| c.blinking))
     }
 
     /// The cursor's [`terminal_cursor_style`] discriminant.
     #[must_use]
     pub fn cursor_style(&self) -> u8 {
-        self.cursor()
-            .map_or(terminal_cursor_style::BLOCK, |c| match c.style {
-                TerminalCursorStyle::Block => terminal_cursor_style::BLOCK,
-                TerminalCursorStyle::Bar => terminal_cursor_style::BAR,
-                TerminalCursorStyle::Underline => terminal_cursor_style::UNDERLINE,
-                TerminalCursorStyle::BlockHollow => terminal_cursor_style::HOLLOW,
-            })
+        guarded(None, terminal_cursor_style::BLOCK, || {
+            self.cursor()
+                .map_or(terminal_cursor_style::BLOCK, |c| match c.style {
+                    TerminalCursorStyle::Block => terminal_cursor_style::BLOCK,
+                    TerminalCursorStyle::Bar => terminal_cursor_style::BAR,
+                    TerminalCursorStyle::Underline => terminal_cursor_style::UNDERLINE,
+                    TerminalCursorStyle::BlockHollow => terminal_cursor_style::HOLLOW,
+                })
+        })
     }
 
     /// The default foreground; unset only for the empty frame.
     #[must_use]
     pub fn default_fg(&self) -> FfiColor {
-        FfiColor::from_opt(self.frame.as_ref().map(|f| f.default_fg))
+        guarded(None, FfiColor::unset(), || {
+            FfiColor::from_opt(self.frame.as_ref().map(|f| f.default_fg))
+        })
     }
 
     /// The default background; unset only for the empty frame.
     #[must_use]
     pub fn default_bg(&self) -> FfiColor {
-        FfiColor::from_opt(self.frame.as_ref().map(|f| f.default_bg))
+        guarded(None, FfiColor::unset(), || {
+            FfiColor::from_opt(self.frame.as_ref().map(|f| f.default_bg))
+        })
     }
 
     /// The cursor colour; unset when the editor sets none.
     #[must_use]
     pub fn cursor_color(&self) -> FfiColor {
-        FfiColor::from_opt(self.frame.as_ref().and_then(|f| f.cursor_color))
+        guarded(None, FfiColor::unset(), || {
+            FfiColor::from_opt(self.frame.as_ref().and_then(|f| f.cursor_color))
+        })
     }
 
     /// The scrollable area's height in rows.
     #[must_use]
     pub fn scrollbar_total(&self) -> u64 {
-        self.frame.as_ref().map_or(0, |f| f.scrollbar.total)
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |f| f.scrollbar.total)
+        })
     }
 
     /// The viewport's first row; `total - len` at the bottom.
     #[must_use]
     pub fn scrollbar_offset(&self) -> u64 {
-        self.frame.as_ref().map_or(0, |f| f.scrollbar.offset)
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |f| f.scrollbar.offset)
+        })
     }
 
     /// The viewport's height in rows.
     #[must_use]
     pub fn scrollbar_len(&self) -> u64 {
-        self.frame.as_ref().map_or(0, |f| f.scrollbar.len)
+        guarded(None, 0, || {
+            self.frame.as_ref().map_or(0, |f| f.scrollbar.len)
+        })
     }
 
     /// Whether the program tracks the mouse.
     #[must_use]
     pub fn mouse_tracking(&self) -> bool {
-        self.frame.as_ref().is_some_and(|f| f.mouse_tracking)
+        guarded(None, false, || {
+            self.frame.as_ref().is_some_and(|f| f.mouse_tracking)
+        })
     }
 
     /// The title the program set.
     #[must_use]
     pub fn title(&self) -> String {
-        self.frame
-            .as_ref()
-            .map(|f| f.title.clone())
-            .unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.frame
+                .as_ref()
+                .map(|f| f.title.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// The directory the shell last reported; empty for none.
     #[must_use]
     pub fn pwd(&self) -> String {
-        self.frame
-            .as_ref()
-            .and_then(|f| f.pwd.as_ref())
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.frame
+                .as_ref()
+                .and_then(|f| f.pwd.as_ref())
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default()
+        })
     }
 
     /// The basename of the session's program, such as `zsh`.
     #[must_use]
     pub fn shell(&self) -> String {
-        self.frame
-            .as_ref()
-            .map(|f| f.shell.clone())
-            .unwrap_or_default()
+        guarded(None, String::new(), || {
+            self.frame
+                .as_ref()
+                .map(|f| f.shell.clone())
+                .unwrap_or_default()
+        })
     }
 
     /// Whether the session's program has exited.
     #[must_use]
     pub fn has_exited(&self) -> bool {
-        self.frame.as_ref().is_some_and(|f| f.exited.is_some())
+        guarded(None, false, || {
+            self.frame.as_ref().is_some_and(|f| f.exited.is_some())
+        })
     }
 
     /// The exit code, or 128 plus the signal for a signal death; `0` while running.
     #[must_use]
     pub fn exit_code(&self) -> i32 {
-        self.frame.as_ref().and_then(|f| f.exited).unwrap_or(0)
+        guarded(None, 0, || {
+            self.frame.as_ref().and_then(|f| f.exited).unwrap_or(0)
+        })
     }
 }
 
@@ -5783,37 +6286,37 @@ impl FfiTerminalCell {
     /// The grapheme cluster; empty for an empty cell or a spacer.
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// The foreground, unset for the frame's default. Not swapped for inverse.
     #[must_use]
     pub fn fg(&self) -> FfiColor {
-        FfiColor::from_opt(self.fg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.fg))
     }
 
     /// The background, unset for the frame's default. Not swapped for inverse.
     #[must_use]
     pub fn bg(&self) -> FfiColor {
-        FfiColor::from_opt(self.bg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.bg))
     }
 
     /// The [`terminal_flag`] bits.
     #[must_use]
     pub fn flags(&self) -> u8 {
-        self.flags
+        guarded(None, 0, || self.flags)
     }
 
     /// The [`terminal_underline`] discriminant.
     #[must_use]
     pub fn underline(&self) -> u8 {
-        self.underline
+        guarded(None, 0, || self.underline)
     }
 
     /// The [`terminal_cell_width`] discriminant.
     #[must_use]
     pub fn width(&self) -> u8 {
-        self.width
+        guarded(None, 0, || self.width)
     }
 
     /// Packs one of core's cells.
@@ -5875,43 +6378,43 @@ impl FfiCmdline {
     /// Whether a command line is currently showing.
     #[must_use]
     pub fn active(&self) -> bool {
-        self.active
+        guarded(None, false, || self.active)
     }
 
     /// The first character of the command line (`:` / `/` / `?`), or `""`.
     #[must_use]
     pub fn firstc(&self) -> String {
-        self.firstc.clone()
+        guarded(None, String::new(), || self.firstc.clone())
     }
 
     /// The prompt string for an input prompt (`input()`), or `""`.
     #[must_use]
     pub fn prompt(&self) -> String {
-        self.prompt.clone()
+        guarded(None, String::new(), || self.prompt.clone())
     }
 
     /// The command-line text (content chunks flattened; without the `firstc`).
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// The cursor position, as a BYTE offset into [`text`](Self::text).
     #[must_use]
     pub fn pos(&self) -> u32 {
-        self.pos
+        guarded(None, 0, || self.pos)
     }
 
     /// The indent (from a continued `:function` block); usually 0.
     #[must_use]
     pub fn indent(&self) -> u32 {
-        self.indent
+        guarded(None, 0, || self.indent)
     }
 
     /// The command-line recursion level (1 for a top-level command line).
     #[must_use]
     pub fn level(&self) -> u32 {
-        self.level
+        guarded(None, 0, || self.level)
     }
 
     /// The inactive default, used when no command line shows or the core is gone.
@@ -5963,38 +6466,38 @@ impl FfiPum {
     /// Whether the completion popup is currently showing.
     #[must_use]
     pub fn visible(&self) -> bool {
-        self.visible
+        guarded(None, false, || self.visible)
     }
 
     /// The selected item index, or `-1` for none.
     #[must_use]
     pub fn selected(&self) -> i64 {
-        self.selected
+        guarded(None, -1, || self.selected)
     }
 
     /// The anchor grid (`-1` = anchored to the command line).
     #[must_use]
     pub fn anchor_grid(&self) -> i64 {
-        self.anchor_grid
+        guarded(None, 0, || self.anchor_grid)
     }
 
     /// The anchor row.
     #[must_use]
     pub fn anchor_row(&self) -> i64 {
-        self.anchor_row
+        guarded(None, 0, || self.anchor_row)
     }
 
     /// The anchor column (a BYTE offset into the cmdline text when
     /// `anchor_grid == -1`).
     #[must_use]
     pub fn anchor_col(&self) -> i64 {
-        self.anchor_col
+        guarded(None, 0, || self.anchor_col)
     }
 
     /// The completion items.
     #[must_use]
     pub fn items(&self) -> Vec<FfiPumItem> {
-        self.items.clone()
+        guarded(None, Vec::new(), || self.items.clone())
     }
 
     /// The hidden default, used when the popup is hidden or the core is gone.
@@ -6038,25 +6541,25 @@ impl FfiPumItem {
     /// The completion word (the primary label shown + inserted).
     #[must_use]
     pub fn word(&self) -> String {
-        self.word.clone()
+        guarded(None, String::new(), || self.word.clone())
     }
 
     /// The single-letter kind hint (`f`, `v`, ...), or `""`.
     #[must_use]
     pub fn kind(&self) -> String {
-        self.kind.clone()
+        guarded(None, String::new(), || self.kind.clone())
     }
 
     /// Extra menu text, or `""`.
     #[must_use]
     pub fn menu(&self) -> String {
-        self.menu.clone()
+        guarded(None, String::new(), || self.menu.clone())
     }
 
     /// Documentation / preview text, or `""`.
     #[must_use]
     pub fn info(&self) -> String {
-        self.info.clone()
+        guarded(None, String::new(), || self.info.clone())
     }
 
     /// Projects a [`wolf_core::PumItem`] into the opaque bridge type.
@@ -6087,19 +6590,19 @@ impl FfiToast {
     /// Whether the toast is currently showing.
     #[must_use]
     pub fn visible(&self) -> bool {
-        self.visible
+        guarded(None, false, || self.visible)
     }
 
     /// The last message's kind (`emsg`, `echomsg`, `list_cmd`, ...), or `""`.
     #[must_use]
     pub fn kind(&self) -> String {
-        self.kind.clone()
+        guarded(None, String::new(), || self.kind.clone())
     }
 
     /// Every message's lines flattened in order.
     #[must_use]
     pub fn lines(&self) -> Vec<FfiToastLine> {
-        self.lines.clone()
+        guarded(None, Vec::new(), || self.lines.clone())
     }
 
     /// The hidden default, used when the toast is empty or the core is gone.
@@ -6138,7 +6641,7 @@ impl FfiToastLine {
     /// The styled chunks of this line.
     #[must_use]
     pub fn chunks(&self) -> Vec<FfiToastChunk> {
-        self.chunks.clone()
+        guarded(None, Vec::new(), || self.chunks.clone())
     }
 
     /// Builds a line from a slice of [`wolf_core::ToastChunk`]s, resolving each
@@ -6170,31 +6673,31 @@ impl FfiToastChunk {
     /// The chunk's text.
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// The resolved foreground color.
     #[must_use]
     pub fn fg(&self) -> FfiColor {
-        FfiColor::from_opt(self.fg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.fg))
     }
 
     /// The resolved background color.
     #[must_use]
     pub fn bg(&self) -> FfiColor {
-        FfiColor::from_opt(self.bg)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.bg))
     }
 
     /// The resolved special (underline) color.
     #[must_use]
     pub fn special(&self) -> FfiColor {
-        FfiColor::from_opt(self.special)
+        guarded(None, FfiColor::unset(), || FfiColor::from_opt(self.special))
     }
 
     /// The packed style flags (bold/italic/underline/undercurl/strikethrough).
     #[must_use]
     pub fn flags(&self) -> u8 {
-        self.flags
+        guarded(None, 0, || self.flags)
     }
 
     /// Projects a [`wolf_core::ToastChunk`] into the opaque bridge type,
@@ -6231,6 +6734,14 @@ pub struct FfiFileSearch {
 }
 
 impl FfiFileSearch {
+    /// The empty-backed search of a gone core, whose [`ranked`](Self::ranked) yields no entries.
+    fn empty() -> Self {
+        Self {
+            search: None,
+            tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
+        }
+    }
+
     /// The top `max` ranked entries for `query` against the latest streamed
     /// search snapshot.
     ///
@@ -6242,21 +6753,23 @@ impl FfiFileSearch {
     /// returning.
     #[must_use]
     pub fn ranked(&self, query: String, max: usize) -> Vec<FfiFileEntry> {
-        let Some(search) = &self.search else {
-            return Vec::new();
-        };
-        let view = search.read();
-        let entries: Vec<FfiFileEntry> = rank_matches_top_n(&query, &view.entries, max)
-            .into_iter()
-            .map(|m| {
-                let entry = &view.entries[m.index];
-                FfiFileEntry {
-                    path: entry.path.clone(),
-                    display: entry.display.clone(),
-                }
-            })
-            .collect();
-        entries
+        guarded(None, Vec::new(), || {
+            let Some(search) = &self.search else {
+                return Vec::new();
+            };
+            let view = search.read();
+            let entries: Vec<FfiFileEntry> = rank_matches_top_n(&query, &view.entries, max)
+                .into_iter()
+                .map(|m| {
+                    let entry = &view.entries[m.index];
+                    FfiFileEntry {
+                        path: entry.path.clone(),
+                        display: entry.display.clone(),
+                    }
+                })
+                .collect();
+            entries
+        })
     }
 
     /// The IMMEDIATE children of `dir` (`""` = the cwd root) projected from the
@@ -6272,18 +6785,20 @@ impl FfiFileSearch {
     /// is absent.
     #[must_use]
     pub fn children_of(&self, dir: String) -> Vec<FfiTreeNode> {
-        let Some(search) = &self.search else {
-            return Vec::new();
-        };
-        let view = search.read();
-        let mut cache = self.tree_cache.borrow_mut();
-        let index = cache.index_for(view.version, &view.entries);
-        index
-            .children_of(&dir)
-            .iter()
-            .cloned()
-            .map(FfiTreeNode::from_node)
-            .collect()
+        guarded(None, Vec::new(), || {
+            let Some(search) = &self.search else {
+                return Vec::new();
+            };
+            let view = search.read();
+            let mut cache = self.tree_cache.borrow_mut();
+            let index = cache.index_for(view.version, &view.entries);
+            index
+                .children_of(&dir)
+                .iter()
+                .cloned()
+                .map(FfiTreeNode::from_node)
+                .collect()
+        })
     }
 
     /// The current file-search snapshot version, or 0 when no session is backing
@@ -6292,7 +6807,9 @@ impl FfiFileSearch {
     /// advances.
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.search.as_ref().map_or(0, |s| s.read().version)
+        guarded(None, 0, || {
+            self.search.as_ref().map_or(0, |s| s.read().version)
+        })
     }
 
     /// Maps an absolute path to its tree-display rel-path via an EXACT entry-path
@@ -6300,11 +6817,14 @@ impl FfiFileSearch {
     /// streamed entry matches (or the session is absent).
     #[must_use]
     pub fn rel_path_for(&self, abs: String) -> String {
-        let Some(search) = &self.search else {
-            return String::new();
-        };
-        let view = search.read();
-        wolf_core::tree::rel_path_for(&view.entries, std::path::Path::new(&abs)).unwrap_or_default()
+        guarded(None, String::new(), || {
+            let Some(search) = &self.search else {
+                return String::new();
+            };
+            let view = search.read();
+            wolf_core::tree::rel_path_for(&view.entries, std::path::Path::new(&abs))
+                .unwrap_or_default()
+        })
     }
 }
 
@@ -6324,28 +6844,30 @@ impl FfiTreeNode {
     /// The immediate component name (the last segment of `rel_path`).
     #[must_use]
     pub fn name(&self) -> String {
-        self.name.clone()
+        guarded(None, String::new(), || self.name.clone())
     }
 
     /// The full relative, `/`-separated path from the cwd root to this node.
     #[must_use]
     pub fn rel_path(&self) -> String {
-        self.rel_path.clone()
+        guarded(None, String::new(), || self.rel_path.clone())
     }
 
     /// The absolute filesystem path for a File node; the empty string for a Dir
     /// node.
     #[must_use]
     pub fn abs_path(&self) -> String {
-        self.abs_path
-            .as_ref()
-            .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        guarded(None, String::new(), || {
+            self.abs_path
+                .as_ref()
+                .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
+        })
     }
 
     /// Whether this node is a directory (vs. a leaf file).
     #[must_use]
     pub fn is_dir(&self) -> bool {
-        self.is_dir
+        guarded(None, false, || self.is_dir)
     }
 
     /// Flattens a [`wolf_core::tree::TreeNode`] into the bridge-friendly tagged
@@ -6391,7 +6913,9 @@ impl FfiSearch {
     /// absent session; the panel's refresh gate reloads only when this advances.
     #[must_use]
     pub fn version(&self) -> u64 {
-        self.search.as_ref().map_or(0, |s| s.read().version)
+        guarded(None, 0, || {
+            self.search.as_ref().map_or(0, |s| s.read().version)
+        })
     }
 
     /// Core's [`SearchSession::projection`] of the latest snapshot at `budget`
@@ -6399,11 +6923,13 @@ impl FfiSearch {
     /// handle.
     #[must_use]
     pub fn projection(&self, budget: u32) -> FfiSearchProjection {
-        self.search
-            .as_ref()
-            .map_or_else(FfiSearchProjection::default, |s| {
-                FfiSearchProjection::of(&s.projection(budget as usize))
-            })
+        guarded(None, FfiSearchProjection::default(), || {
+            self.search
+                .as_ref()
+                .map_or_else(FfiSearchProjection::default, |s| {
+                    FfiSearchProjection::of(&s.projection(budget as usize))
+                })
+        })
     }
 }
 
@@ -6458,71 +6984,71 @@ impl FfiSearchProjection {
     /// absolute path, then the display text of each of its line rows.
     #[must_use]
     pub fn text(&self) -> String {
-        self.text.clone()
+        guarded(None, String::new(), || self.text.clone())
     }
 
     /// Each string's end byte offset in [`text`](Self::text); a string starts where
     /// the previous one ends.
     #[must_use]
     pub fn text_ends(&self) -> Vec<u32> {
-        self.text_ends.clone()
+        guarded(None, Vec::new(), || self.text_ends.clone())
     }
 
     /// The number of line rows under each file row.
     #[must_use]
     pub fn file_line_counts(&self) -> Vec<u32> {
-        self.file_line_counts.clone()
+        guarded(None, Vec::new(), || self.file_line_counts.clone())
     }
 
     /// Per line row, the 1-based line number of the match.
     #[must_use]
     pub fn line_numbers(&self) -> Vec<u64> {
-        self.line_numbers.clone()
+        guarded(None, Vec::new(), || self.line_numbers.clone())
     }
 
     /// Per line row, the 0-based byte column of the first submatch in the file's
     /// line (for `open_at`, not an offset into the display text).
     #[must_use]
     pub fn line_columns(&self) -> Vec<u32> {
-        self.line_columns.clone()
+        guarded(None, Vec::new(), || self.line_columns.clone())
     }
 
     /// Per line row, whether context was hidden left of the window.
     #[must_use]
     pub fn truncated_left(&self) -> Vec<bool> {
-        self.truncated_left.clone()
+        guarded(None, Vec::new(), || self.truncated_left.clone())
     }
 
     /// Per line row, whether context was hidden right of the window.
     #[must_use]
     pub fn truncated_right(&self) -> Vec<bool> {
-        self.truncated_right.clone()
+        guarded(None, Vec::new(), || self.truncated_right.clone())
     }
 
     /// Per line row, how many of the flattened ranges are its own.
     #[must_use]
     pub fn range_counts(&self) -> Vec<u32> {
-        self.range_counts.clone()
+        guarded(None, Vec::new(), || self.range_counts.clone())
     }
 
     /// The bold ranges' start byte offsets, flattened in row order, each into its
     /// row's display text.
     #[must_use]
     pub fn range_starts(&self) -> Vec<u32> {
-        self.range_starts.clone()
+        guarded(None, Vec::new(), || self.range_starts.clone())
     }
 
     /// The bold ranges' end byte offsets, parallel to
     /// [`range_starts`](Self::range_starts).
     #[must_use]
     pub fn range_ends(&self) -> Vec<u32> {
-        self.range_ends.clone()
+        guarded(None, Vec::new(), || self.range_ends.clone())
     }
 
     /// [`SearchProjection::notice`], or `""` when it is `None`.
     #[must_use]
     pub fn notice(&self) -> String {
-        self.notice.clone()
+        guarded(None, String::new(), || self.notice.clone())
     }
 }
 
@@ -6537,13 +7063,15 @@ impl FfiFileEntry {
     /// The display string (the path relative to the search root) shown + ranked.
     #[must_use]
     pub fn display(&self) -> String {
-        self.display.clone()
+        guarded(None, String::new(), || self.display.clone())
     }
 
     /// The absolute filesystem path, handed back to [`WolfCoreHandle::open`].
     #[must_use]
     pub fn path(&self) -> String {
-        self.path.to_string_lossy().into_owned()
+        guarded(None, String::new(), || {
+            self.path.to_string_lossy().into_owned()
+        })
     }
 }
 
@@ -6576,86 +7104,86 @@ impl FfiFrame {
     /// Grid width in columns.
     #[must_use]
     pub fn cols(&self) -> u16 {
-        self.cols
+        guarded(None, 0, || self.cols)
     }
 
     /// Grid height in rows.
     #[must_use]
     pub fn rows(&self) -> u16 {
-        self.rows
+        guarded(None, 0, || self.rows)
     }
 
     /// Cursor row (grid coordinate).
     #[must_use]
     pub fn cursor_row(&self) -> u16 {
-        self.cursor_row
+        guarded(None, 0, || self.cursor_row)
     }
 
     /// Cursor column (grid coordinate).
     #[must_use]
     pub fn cursor_col(&self) -> u16 {
-        self.cursor_col
+        guarded(None, 0, || self.cursor_col)
     }
 
     /// Cursor shape (0 = Block, 1 = Horizontal, 2 = Vertical).
     #[must_use]
     pub fn cursor_shape(&self) -> u8 {
-        self.cursor_shape
+        guarded(None, cursor_shape::BLOCK, || self.cursor_shape)
     }
 
     /// Bar-cursor cell coverage percentage (1–100), or 0 if unspecified.
     #[must_use]
     pub fn cursor_cell_percentage(&self) -> u32 {
-        self.cursor_cell_percentage
+        guarded(None, 0, || self.cursor_cell_percentage)
     }
 
     /// Whether the cursor lives on THIS frame's grid (so it should be drawn here).
     #[must_use]
     pub fn cursor_visible(&self) -> bool {
-        self.cursor_visible
+        guarded(None, false, || self.cursor_visible)
     }
 
     /// The grid id this frame was packed from.
     #[must_use]
     pub fn grid_id(&self) -> u64 {
-        self.grid_id
+        guarded(None, 0, || self.grid_id)
     }
 
     /// The grid id the cursor currently lives on (at pack time), so a pane can
     /// tell whether the cursor belongs to it even when it is not this frame's grid.
     #[must_use]
     pub fn cursor_grid(&self) -> u64 {
-        self.cursor_grid
+        guarded(None, 0, || self.cursor_grid)
     }
 
     /// The editor default foreground color.
     #[must_use]
     pub fn default_fg(&self) -> FfiColor {
-        self.default_fg.dup()
+        guarded(None, FfiColor::unset(), || self.default_fg.dup())
     }
 
     /// The editor default background color.
     #[must_use]
     pub fn default_bg(&self) -> FfiColor {
-        self.default_bg.dup()
+        guarded(None, FfiColor::unset(), || self.default_bg.dup())
     }
 
     /// The cursor fill color (reverse-video; ported from wolf-gnome's `cursor.rs`).
     #[must_use]
     pub fn cursor_fill(&self) -> FfiColor {
-        self.cursor_fill.dup()
+        guarded(None, FfiColor::unset(), || self.cursor_fill.dup())
     }
 
     /// The cursor glyph color (the readable color over the fill).
     #[must_use]
     pub fn cursor_glyph(&self) -> FfiColor {
-        self.cursor_glyph.dup()
+        guarded(None, FfiColor::unset(), || self.cursor_glyph.dup())
     }
 
     /// The flat, row-major grid of resolved cells (`cols * rows` entries).
     #[must_use]
     pub fn cells(&self) -> Vec<FfiCell> {
-        self.cells.clone()
+        guarded(None, Vec::new(), || self.cells.clone())
     }
 
     /// The viewport's first visible buffer line (0-based, as nvim's
@@ -6663,25 +7191,25 @@ impl FfiFrame {
     /// grid has no associated window.
     #[must_use]
     pub fn topline(&self) -> u64 {
-        self.topline
+        guarded(None, 0, || self.topline)
     }
 
     /// One past the viewport's last visible buffer line, or 0 when no window.
     #[must_use]
     pub fn botline(&self) -> u64 {
-        self.botline
+        guarded(None, 0, || self.botline)
     }
 
     /// The cursor's buffer line, or 0 when no window.
     #[must_use]
     pub fn curline(&self) -> u64 {
-        self.curline
+        guarded(None, 0, || self.curline)
     }
 
     /// The buffer's total line count, or 0 when no window.
     #[must_use]
     pub fn linecount(&self) -> u64 {
-        self.linecount
+        guarded(None, 0, || self.linecount)
     }
 
     /// An empty `0x0` frame (used when the core has already been shut down).
@@ -6800,6 +7328,40 @@ const FALLBACK_BG: Rgb = Rgb { r: 0, g: 0, b: 0 };
 const RED_SHIFT: u32 = 16;
 /// Bit shift for the green channel.
 const GREEN_SHIFT: u32 = 8;
+
+impl FfiGridSize {
+    /// A `0x0` size, as for an absent grid.
+    fn empty() -> Self {
+        Self { cols: 0, rows: 0 }
+    }
+}
+
+impl FfiViewport {
+    /// All `0`, as for a grid no window draws into.
+    fn empty() -> Self {
+        Self {
+            topline: 0,
+            botline: 0,
+            curline: 0,
+            linecount: 0,
+        }
+    }
+}
+
+impl FfiGridCursor {
+    /// A hidden cursor, all `0`, as a grid without the cursor holds.
+    fn empty() -> Self {
+        Self {
+            visible: false,
+            row: 0,
+            col: 0,
+            shape: cursor_shape::BLOCK,
+            cell_percentage: 0,
+            fill: 0,
+            glyph: 0,
+        }
+    }
+}
 
 impl FfiColor {
     /// An unset color (`set = false`).
