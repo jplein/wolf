@@ -1826,10 +1826,11 @@ impl WolfCore {
     ///
     /// The MRU cache is seeded SYNCHRONOUSLY before returning (so the very first
     /// [`FileSearch::read`] already shows recent files), then the async traversal
-    /// is spawned on the core's tokio runtime; it streams discovered files into
-    /// the shared state, bumping `version` and calling `wake` after each batch and
-    /// once more when `complete`. Dropping (or [`FileSearch::cancel`]-ing) the
-    /// returned handle stops the traversal.
+    /// is spawned on the core's tokio runtime; it publishes what it has found
+    /// every [`files::SearchBounds::flush`] and once more when `complete`, each
+    /// publish carrying the tree index ([`files::FileSearchState::tree`]),
+    /// bumping `version` and calling `wake`. Dropping (or
+    /// [`FileSearch::cancel`]-ing) the returned handle stops the traversal.
     ///
     /// The MRU seed FOLLOWS Neovim's live cwd: it is the global store's rows scoped
     /// to the resolved search root (`self.mru.recent(&root)` — the SAME resolved
@@ -1846,7 +1847,9 @@ impl WolfCore {
     /// depth, and prunes pathological home subtrees (`~/Library`, `~/.Trash`,
     /// `~/.cache`) outright. The three caps are tunable via `WOLF_SEARCH_MAX_ENTRIES`,
     /// `WOLF_SEARCH_BUDGET_MS`, and `WOLF_SEARCH_MAX_DEPTH` (defaults 50_000 / 5s /
-    /// 64), read SYNCHRONOUSLY here on the calling thread — once per search.
+    /// 64), read SYNCHRONOUSLY here on the calling thread — once per search. So is
+    /// the publish interval, `WOLF_SEARCH_FLUSH_MS` (default
+    /// `files::TRAVERSAL_FLUSH_DEFAULT`).
     ///
     /// The session's root is watched for external changes while the session
     /// lives, unless `WOLF_FS_WATCH=0`, which is read on the calling thread

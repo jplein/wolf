@@ -259,6 +259,12 @@ use pulldown_latex::{
     Parser as LatexParser, Storage,
 };
 
+/// The extensions of a Markdown file, compared case-insensitively: what the
+/// browser preview renders as a page and what content search's Markdown-only
+/// mode searches. They are the extensions the pinned Neovim's filetype detection
+/// names `markdown`.
+pub(crate) const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
+
 /// The column stride for the per-100-column markers: for any hard line whose
 /// character length is `>= MARKER_COLUMN_STRIDE`, an extra marker is emitted at
 /// each multiple of this value strictly less than the line's character length

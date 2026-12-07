@@ -23,9 +23,11 @@
 //! has published it. A cancel before the publish is seen at rg's next output line, so
 //! a search that finds nothing runs rg to its end. The worker reaps rg either way.
 //!
-//! rg runs with `--hidden`, so dot-directories such as `.github/` are searched,
-//! but never descends into the directories the picker walk prunes
-//! ([`crate::files`]'s `EXCLUDED_DIR_NAMES`: `.git/` and `.wolf/`).
+//! rg takes the picker walk's ignore rules from [`crate::files::PROJECT_IGNORE`],
+//! so dot-directories such as `.github/` are searched, `.gitignore` applies
+//! outside a repository too, and `.ignore` and `.rgignore` do not; and it never
+//! descends into the directories the walk prunes
+//! ([`crate::files::EXCLUDED_DIR_NAMES`]: `.git/` and `.wolf/`).
 //!
 //! ## Non-UTF-8 limitation
 //!
@@ -50,7 +52,7 @@ use crate::search_tree::{SearchProjection, SearchProjectionCache};
 
 /// Number of matches accumulated before a batch is appended to the shared state
 /// (and a wake fired). Keeps lock hold-times short while still streaming results
-/// to the UI promptly. Mirrors [`crate::files`]'s `TRAVERSAL_BATCH`.
+/// to the UI promptly.
 const SEARCH_BATCH: usize = 128;
 
 /// The most matching lines a search keeps. rg is stopped at the first matching
@@ -79,7 +81,8 @@ pub struct SearchOptions {
     /// `ignorecase`.
     pub case_sensitive: bool,
     /// `true` searches every file outside `.git/` and `.wolf/`; `false` (the
-    /// default) restricts that set to Markdown (`--glob '*.md' --glob '*.markdown'`).
+    /// default) restricts that set to Markdown, the
+    /// [`crate::markdown::MARKDOWN_EXTENSIONS`] matched case-insensitively.
     pub all_files: bool,
 }
 
@@ -268,7 +271,8 @@ pub(crate) fn spawn_search(
         tracing::debug!(root = %root.display(), query = %opts.query, "spawn_search running rg");
 
         let mut cmd = Command::new(&rg_bin);
-        cmd.arg("--json").arg("--no-config").arg("--hidden");
+        cmd.arg("--json").arg("--no-config");
+        cmd.args(crate::files::PROJECT_IGNORE.rg_args());
         cmd.arg("--max-filesize")
             .arg(SEARCH_MAX_FILESIZE.to_string());
         if !opts.use_regex {
@@ -280,13 +284,12 @@ pub(crate) fn spawn_search(
             cmd.arg("-i");
         }
         if !opts.all_files {
-            cmd.arg("--glob")
-                .arg("*.md")
-                .arg("--glob")
-                .arg("*.markdown");
+            for ext in crate::markdown::MARKDOWN_EXTENSIONS {
+                cmd.arg("--iglob").arg(format!("*.{ext}"));
+            }
         }
         // Each matches the directory itself, so rg prunes the subtree before an include glob sees
-        // a file. Kept last anyway: where two globs match one path, rg's later glob wins.
+        // a file, though rg applies every `--iglob` after every `--glob`.
         for name in crate::files::EXCLUDED_DIR_NAMES {
             cmd.arg("--glob").arg(format!("!{name}"));
         }

@@ -179,6 +179,5 @@ pub use terminal::{
     TERMINFO_DIR_ENV,
 };
 pub use tree::{
-    ancestors_to_reveal, children_of, node_rel_path, rel_path_for, TreeIndex, TreeIndexCache,
-    TreeNode,
+    ancestors_to_reveal, children_of, node_rel_path, rel_path_for, TreeIndex, TreeNode,
 };

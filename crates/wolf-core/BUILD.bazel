@@ -107,6 +107,12 @@ rust_test(
 # Own binary: each test mutates the process-global `WOLF_SEARCH_*` env vars.
 wolf_nvim_test(name = "file_search_bounds")
 
+# Own binary: its cases set the process-global `WOLF_SEARCH_FLUSH_MS` and `WOLF_RESCAN_DEBOUNCE_MS`.
+wolf_nvim_test(
+    name = "file_search_publish",
+    size = "medium",
+)
+
 wolf_nvim_test(name = "mru_open_records")
 
 wolf_nvim_test(name = "copy_paste")

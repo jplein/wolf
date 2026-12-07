@@ -31,9 +31,8 @@ use wolf_core::{FileEntry, FileSearch, Key, MruStore, WolfCore};
 /// and the window over which we assert the version has stopped advancing.
 const CANCEL_SETTLE: Duration = Duration::from_millis(500);
 
-/// Number of files the cancel test creates. Comfortably exceeds the traversal
-/// batch size (`files.rs`'s `TRAVERSAL_BATCH = 256`) so cancellation has multiple
-/// batches to interrupt.
+/// Number of files the cancel test creates: enough to give the walk work for the
+/// cancel to interrupt.
 const MANY_FILES: usize = 600;
 
 // --- Helpers ---------------------------------------------------------------

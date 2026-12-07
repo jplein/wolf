@@ -676,17 +676,15 @@ fn resolve_path(root: &Path, url_target: &str) -> Option<PathBuf> {
     (!dotted).then_some(canonical)
 }
 
-/// Whether `path` has a recognized Markdown extension (case-insensitive):
-/// `md`, `markdown`, `mdown`, `mkd`, `mkdn`, `mdwn`.
+/// Whether `path` has one of [`crate::markdown::MARKDOWN_EXTENSIONS`]
+/// (case-insensitive).
 fn is_markdown_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
         .is_some_and(|ext| {
-            matches!(
-                ext.as_str(),
-                "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn"
-            )
+            crate::markdown::MARKDOWN_EXTENSIONS
+                .iter()
+                .any(|md| ext.eq_ignore_ascii_case(md))
         })
 }
 

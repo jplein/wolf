@@ -255,8 +255,7 @@ pub struct SearchToggles {
     pub case_sensitive: bool,
     /// Treat the query as a regular expression rather than a literal (rg `-F`).
     pub use_regex: bool,
-    /// Search every file rather than only Markdown (core's `*.md` and `*.markdown`
-    /// globs).
+    /// Search every file rather than only Markdown (core's Markdown extensions).
     pub all_files: bool,
 }
 
@@ -301,8 +300,8 @@ impl Default for SearchFields {
 /// - `use_regex` and `case_sensitive` are the toggles'. An invalid pattern such as
 ///   `foo(bar` makes rg exit 2, which [`search_status`] reports as an error; turning
 ///   the regex toggle off and pressing Enter then searches it literally.
-/// - `all_files` is the `All` toggle's. Off, core restricts rg to `--glob '*.md'
-///   --glob '*.markdown'`; on, every file is searched, as the file picker and the
+/// - `all_files` is the `All` toggle's. Off, core restricts rg to core's Markdown
+///   extensions; on, every file is searched, as the file picker and the
 ///   tree sidebar list them. A Markdown-only start is honest because the toggle that
 ///   widens it sits beside the field: without it, a "Search in project" would skip
 ///   every other file without saying so.

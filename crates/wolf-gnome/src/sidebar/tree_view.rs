@@ -42,7 +42,7 @@
 //! so the root is RE-EXPANDED after every root-store rebuild. No first-expand flag
 //! is needed.
 //!
-//! **Rule R1 governs every borrow of the shared `entries` and `memo`** — see
+//! **Rule R1 governs every borrow of the shared `index`** — see
 //! [`children_for`], which states it. A `RefCell` borrow held across a GTK call that
 //! re-enters the create-func is a panic.
 //!
@@ -99,8 +99,8 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use wolf_core::tree::TreeIndexCache;
-use wolf_core::{FileEntry, FileSearch, InputEvent, WakeFn, WolfCore};
+use wolf_core::tree::TreeIndex;
+use wolf_core::{FileSearch, InputEvent, WakeFn, WolfCore};
 
 use crate::overlay_list::FocusTarget;
 use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
@@ -126,13 +126,13 @@ pub(crate) fn root_node(label: &str) -> TreeNode {
     }
 }
 
-/// The immediate children of `rel_path` at snapshot `version`, through the
-/// version-keyed `memo` rather than a fresh full rescan per query.
+/// The immediate children of `rel_path` in the `index` the search published, a
+/// hash probe rather than a full rescan per query.
 ///
 /// **Rule R1 — the borrow rule this function exists to make keepable.** GTK invokes
 /// the `TreeListModel` create-func RE-ENTRANTLY: from `TreeListRow::set_expanded`,
 /// from `TreeExpander::set_list_row` inside `connect_bind`, and while deciding
-/// whether a row draws an expander arrow. So `memo` and `entries` are borrowed ONLY
+/// whether a row draws an expander arrow. So the shared `index` is borrowed ONLY
 /// inside the single call statement of this function, which contains no GTK call of
 /// any kind, and every caller binds the returned `Vec` to a local. A `borrow_mut`
 /// held across `set_expanded`, `append` or `set_list_row` is a `RefCell` PANIC, not
@@ -140,15 +140,8 @@ pub(crate) fn root_node(label: &str) -> TreeNode {
 /// Because the borrow scope contains no GTK call, a nested create-func invocation
 /// cannot occur inside it: the borrow is uncontended by construction, not by luck.
 #[must_use]
-pub(crate) fn children_for(
-    memo: &mut TreeIndexCache,
-    version: u64,
-    entries: &[FileEntry],
-    rel_path: &str,
-) -> Vec<TreeNode> {
-    memo.index_for(version, entries)
-        .children_of(rel_path)
-        .to_vec()
+pub(crate) fn children_for(index: &TreeIndex, rel_path: &str) -> Vec<TreeNode> {
+    index.children_of(rel_path).to_vec()
 }
 
 /// The CSS that defines [`CURRENT_FILE_CSS`]. Loaded into the default display by
@@ -231,9 +224,10 @@ fn queue_reveal_scroll(list_view: &gtk::ListView, scroll: &Rc<RevealScroll>) {
 /// The tree's shared, interior-mutable state. All access happens on the single GTK
 /// main thread, so `RefCell` (not a `Mutex`) is sufficient.
 struct TreeInner {
-    /// The latest flat file list, shared with the `TreeListModel` create-func so
-    /// lazily-materialized directory children reflect the most recent traversal.
-    entries: Rc<RefCell<Vec<FileEntry>>>,
+    /// The index the search last published, shared with the `TreeListModel`
+    /// create-func so lazily-materialized directory children reflect the most recent
+    /// traversal. Replaced on each rebuild.
+    index: Rc<RefCell<Arc<TreeIndex>>>,
     /// The long-lived file search; dropping it cancels the background traversal.
     search: RefCell<Option<FileSearch>>,
     /// The root list store (cwd's immediate children), rebuilt on each refresh.
@@ -272,13 +266,6 @@ struct TreeInner {
     last_current: RefCell<Option<PathBuf>>,
     /// The synthetic root row's displayed name; replaced on each re-root.
     root_label: RefCell<String>,
-    /// The snapshot version the shared `entries` hold. Shared with the create-func,
-    /// which keys the memo on it.
-    entries_version: Rc<Cell<u64>>,
-    /// The per-snapshot index behind every per-directory query. Shared with the
-    /// create-func; REPLACED outright on a re-root, because a fresh `FileSearch`
-    /// restarts its version at 1.
-    memo: Rc<RefCell<TreeIndexCache>>,
     /// The visibility + version gate consulted by every refresh.
     gate: RefCell<TreeRefreshGate>,
     /// The trailing-refresh state machine behind the traversal-batch wake.
@@ -293,8 +280,8 @@ struct TreeInner {
 }
 
 impl TreeInner {
-    /// Refreshes the sidebar: consults both gates, and on a version advance copies
-    /// the search's entries into the shared list, rebuilds the root store from the
+    /// Refreshes the sidebar: consults both gates, and on a version advance takes
+    /// the search's published index as the shared one, rebuilds the root store from the
     /// single synthetic root and re-expands it. A pending reveal is retried EITHER
     /// WAY — a skipped rebuild leaves the structure alone but selection and scroll
     /// still have to settle. A rebuild with nothing pending reveals the current file
@@ -315,7 +302,7 @@ impl TreeInner {
             return;
         }
 
-        // One read of the search view per refresh, so the version half of the gate and the entry copy
+        // One read of the search view per refresh, so the version half of the gate and the index
         // cannot disagree; every guard is released before the first widget call.
         let rebuild = {
             let search = self.search.borrow();
@@ -326,12 +313,7 @@ impl TreeInner {
             // Own statement, as the visibility half above.
             let rebuild = self.gate.borrow_mut().should_rebuild(view.version);
             if rebuild {
-                let mut entries = self.entries.borrow_mut();
-                entries.clear();
-                entries.extend(view.entries.iter().cloned());
-                // The shared entries and the version the memo keys on move
-                // together, or a query would be answered out of the wrong index.
-                self.entries_version.set(view.version);
+                *self.index.borrow_mut() = Arc::clone(&view.tree);
             }
             rebuild
         };
@@ -390,14 +372,9 @@ impl TreeInner {
     /// `TreeListRow` along with its expanded state, so without this every streamed
     /// file sits under a collapsed row.
     fn expand_root(&self) {
-        // Rule R1: both borrows live inside this one call statement, whose callee touches no widget;
+        // Rule R1: the borrow lives inside this one call statement, whose callee touches no widget;
         // the result is a local, so nothing is borrowed when `set_expanded` re-enters the create-func.
-        let children = children_for(
-            &mut self.memo.borrow_mut(),
-            self.entries_version.get(),
-            &self.entries.borrow(),
-            "",
-        );
+        let children = children_for(&self.index.borrow(), "");
         if children.is_empty() {
             return;
         }
@@ -428,17 +405,12 @@ impl TreeInner {
 
         // A current-file change advances no snapshot version, so the gate re-binds no row and the
         // highlight has to be moved explicitly.
-        let (old_rel, new_rel) = {
-            let entries = self.entries.borrow();
-            (
-                previous
-                    .as_deref()
-                    .and_then(|abs| tree::rel_path_for(&entries, abs)),
-                current
-                    .as_deref()
-                    .and_then(|abs| tree::rel_path_for(&entries, abs)),
-            )
-        };
+        let old_rel = previous
+            .as_deref()
+            .and_then(|abs| self.index.borrow().rel_path_for(abs).map(str::to_owned));
+        let new_rel = current
+            .as_deref()
+            .and_then(|abs| self.index.borrow().rel_path_for(abs).map(str::to_owned));
         self.apply_current_highlight(old_rel.as_deref(), new_rel.as_deref());
         self.refresh();
     }
@@ -472,10 +444,7 @@ impl TreeInner {
     /// `pending_reveal` untouched if the file has not streamed in yet (so a pending
     /// reveal is retried on the next refresh); clears it on success.
     fn reveal(&self, abs: &Path) {
-        let rel = {
-            let entries = self.entries.borrow();
-            tree::rel_path_for(&entries, abs)
-        };
+        let rel = self.index.borrow().rel_path_for(abs).map(str::to_owned);
         let Some(rel) = rel else {
             // Not resolvable yet; leave pending_reveal as it is for the next refresh.
             return;
@@ -611,11 +580,8 @@ impl TreeInner {
         // is cancelled before the new one starts.
         let _ = self.search.borrow_mut().take();
 
-        // `entries`, the memo and `entries_version` are one triple, cleared together before any GTK call.
-        // See notes/crates/wolf-gnome/src/sidebar/tree_view.rs.md#the-reroot-triple.
-        self.entries.borrow_mut().clear();
-        *self.memo.borrow_mut() = TreeIndexCache::new();
-        self.entries_version.set(0);
+        // Emptied before any GTK call, so a re-entrant create-func never answers from the old root.
+        *self.index.borrow_mut() = Arc::new(TreeIndex::default());
 
         self.root_store.remove_all();
         self.bound_labels.borrow_mut().clear();
@@ -624,8 +590,7 @@ impl TreeInner {
         // root rather than treating it as unchanged.
         *self.last_current.borrow_mut() = None;
         *self.root_label.borrow_mut() = root_label.to_string();
-        // Reset for the memo's reason: version 1 of the new search shares only its number with the
-        // old one's version 1.
+        // A fresh search restarts its version at 1, which the gate must not take for the old one's.
         self.gate.borrow_mut().reset_version_tracking();
         self.start_search();
         self.refresh();
@@ -725,19 +690,15 @@ fn install_css() {
 }
 
 /// Builds the `TreeListModel` over `root_store`, lazily materializing each
-/// directory's children through [`children_for`] against the shared memo.
+/// directory's children through [`children_for`] against the shared `index`.
 ///
 /// GTK calls this closure RE-ENTRANTLY, which is what rule R1 exists for: every
 /// borrow it takes ends inside one statement whose callee touches no widget.
 fn build_tree_model(
     root_store: &gio::ListStore,
-    entries: &Rc<RefCell<Vec<FileEntry>>>,
-    entries_version: &Rc<Cell<u64>>,
-    memo: &Rc<RefCell<TreeIndexCache>>,
+    index: &Rc<RefCell<Arc<TreeIndex>>>,
 ) -> gtk::TreeListModel {
-    let entries = entries.clone();
-    let entries_version = entries_version.clone();
-    let memo = memo.clone();
+    let index = index.clone();
     gtk::TreeListModel::new(root_store.clone(), false, false, move |obj| {
         let boxed = obj.downcast_ref::<glib::BoxedAnyObject>()?;
         // The node borrow ends here, before the store below is populated.
@@ -749,13 +710,8 @@ fn build_tree_model(
             }
         };
         let rel_path = dir?;
-        // Rule R1: both borrows live inside this one call statement.
-        let children = children_for(
-            &mut memo.borrow_mut(),
-            entries_version.get(),
-            &entries.borrow(),
-            &rel_path,
-        );
+        // Rule R1: the borrow lives inside this one call statement.
+        let children = children_for(&index.borrow(), &rel_path);
         let store = gio::ListStore::new::<glib::BoxedAnyObject>();
         for child in children {
             store.append(&glib::BoxedAnyObject::new(child));
@@ -909,15 +865,13 @@ pub fn build(
 ) -> TreeHandle {
     install_css();
 
-    let entries: Rc<RefCell<Vec<FileEntry>>> = Rc::new(RefCell::new(Vec::new()));
-    let entries_version: Rc<Cell<u64>> = Rc::new(Cell::new(0));
-    let memo: Rc<RefCell<TreeIndexCache>> = Rc::new(RefCell::new(TreeIndexCache::new()));
+    let index: Rc<RefCell<Arc<TreeIndex>>> = Rc::new(RefCell::new(Arc::new(TreeIndex::default())));
     let current_abs: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
     let bound_labels: Rc<RefCell<HashMap<String, gtk::Label>>> =
         Rc::new(RefCell::new(HashMap::new()));
 
     let root_store = gio::ListStore::new::<glib::BoxedAnyObject>();
-    let tree_model = build_tree_model(&root_store, &entries, &entries_version, &memo);
+    let tree_model = build_tree_model(&root_store, &index);
     let selection = gtk::SingleSelection::new(Some(tree_model.clone()));
     // Don't auto-highlight row 0 at startup; a real selection only happens when a
     // current-file reveal lands.
@@ -941,7 +895,7 @@ pub fn build(
     });
 
     let inner = Rc::new(TreeInner {
-        entries,
+        index,
         search: RefCell::new(None),
         root_store,
         tree_model,
@@ -958,8 +912,6 @@ pub fn build(
         pending_reveal: RefCell::new(None),
         last_current: RefCell::new(None),
         root_label: RefCell::new(root_label.to_string()),
-        entries_version,
-        memo,
         // Seeded visible and corrected by the first `apply_selected_tab`, which `window::build` makes
         // before `present()`, so the gate is right before anything renders.
         gate: RefCell::new(TreeRefreshGate::new(true)),
@@ -1017,7 +969,7 @@ pub fn build(
 mod tests {
     use super::*;
 
-    use wolf_core::tree::TreeIndexCache;
+    use wolf_core::FileEntry;
 
     // --- The fixtures: every entry and every expected node is written by hand; nothing derives an
     // expectation from the projection under test.
@@ -1125,114 +1077,6 @@ mod tests {
              level (dirs first, case-insensitively by name, then files): {want:?}. An empty \
              result means the root's rel_path names a directory that does not exist, so the root \
              row would draw with no children and nothing under it would ever be reachable."
-        );
-    }
-
-    // === children_for ===
-
-    /// Every per-directory query at one snapshot version shares ONE built index.
-    ///
-    /// This is the discriminator for adopting `TreeIndexCache`: the free
-    /// `children_of` rebuilds the whole index per call, so a create-func that
-    /// still called it would answer every child list correctly while doing O(N)
-    /// work per expanded directory. The two counts below are the only assertions
-    /// that can tell those two implementations apart.
-    ///
-    /// Both expected counts are literals — 1 after four call sites, 2 after the
-    /// fifth — never a count of the calls the test made.
-    ///
-    /// Revert that must redden it: replacing `children_for`'s body with
-    /// `tree::children_of(entries, rel_path)`, the pre-memo form. Every child-list
-    /// assertion stays green and `build_count()` stays 0, so both count
-    /// assertions fail — which is exactly "the memo is not adopted".
-    #[test]
-    fn children_for_builds_the_index_once_per_version() {
-        let entries = [
-            fe("src/main.rs"),
-            fe("src/lib.rs"),
-            fe("docs/intro.md"),
-            fe("readme.md"),
-            fe("Cargo.toml"),
-        ];
-
-        let mut memo = TreeIndexCache::new();
-
-        // --- Four call sites at version 1, each bound to a local so the `&mut memo` borrow ends with
-        // its statement (rule R1).
-
-        let root = children_for(&mut memo, 1, &entries, "");
-        assert_eq!(
-            root,
-            vec![
-                dir("docs", "docs"),
-                dir("src", "src"),
-                file("Cargo.toml", "Cargo.toml"),
-                file("readme.md", "readme.md"),
-            ],
-            "query 1 (the cwd's top level) must project dirs first, case-insensitively by name, \
-             then files the same way"
-        );
-
-        let src_first = children_for(&mut memo, 1, &entries, "src");
-        assert_eq!(
-            src_first,
-            vec![file("lib.rs", "src/lib.rs"), file("main.rs", "src/main.rs")],
-            "query 2 (a directory expanded for the first time) must list its two leaf files"
-        );
-
-        let src_again = children_for(&mut memo, 1, &entries, "src");
-        assert_eq!(
-            src_again,
-            vec![file("lib.rs", "src/lib.rs"), file("main.rs", "src/main.rs")],
-            "query 3 repeats query 2 — GTK re-asks for a row's children when it binds the row and \
-             again when it decides whether to draw an expander arrow — and must answer identically"
-        );
-
-        let docs = children_for(&mut memo, 1, &entries, "docs");
-        assert_eq!(
-            docs,
-            vec![file("intro.md", "docs/intro.md")],
-            "query 4 (a second expanded directory) must list its single leaf file"
-        );
-
-        assert_eq!(
-            memo.build_count(),
-            1,
-            "four queries at snapshot version 1 must have built the index exactly ONCE, but the \
-             count was {}. A count of 0 means children_for never consults the memo at all and is \
-             re-running the free children_of's full rescan per query; a count above 1 means the \
-             memo is rebuilding per query, which is the same O(N) storm with an extra allocation.",
-            memo.build_count()
-        );
-
-        // --- The version advances: one more build, and the new file appears ---
-        let entries_v2 = [
-            fe("src/main.rs"),
-            fe("src/lib.rs"),
-            fe("docs/intro.md"),
-            fe("readme.md"),
-            fe("Cargo.toml"),
-            fe("src/streamed_late.rs"),
-        ];
-
-        let src_v2 = children_for(&mut memo, 2, &entries_v2, "src");
-        assert_eq!(
-            src_v2,
-            vec![
-                file("lib.rs", "src/lib.rs"),
-                file("main.rs", "src/main.rs"),
-                file("streamed_late.rs", "src/streamed_late.rs"),
-            ],
-            "a query at snapshot version 2 must see the entry that batch appended; serving the \
-             version-1 index here would leave a streamed file permanently invisible in the sidebar"
-        );
-
-        assert_eq!(
-            memo.build_count(),
-            2,
-            "the version advance must have rebuilt the index exactly once more, for a total of \
-             2, but the count was {}",
-            memo.build_count()
         );
     }
 

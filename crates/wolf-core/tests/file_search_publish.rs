@@ -1,0 +1,533 @@
+//! Integration tests for when a live file search publishes: the walk's flush timer, the tree
+//! index published with each version, and the rescan debounce's trailing edge and its cap.
+//! They drive a real, hermetic Neovim and a real temp tree, with no mocks.
+//!
+//! Surface exercised:
+//! - `WOLF_SEARCH_FLUSH_MS`, read by `WolfCore::start_file_search`: how long the walk gathers
+//!   entries before it publishes them as a new `version`.
+//! - `FileSearchState::tree`: the tree index of `entries`, published with every version, the
+//!   initial walk's and a rescan's swap alike, and `TreeIndex::rel_path_for`.
+//! - `WOLF_RESCAN_DEBOUNCE_MS`, read by `WolfCore::start`: a burst of watcher events is decided
+//!   once it has been quiet for the window, and no later than
+//!   `wolf_core::files::RESCAN_MAX_WAIT_WINDOWS` windows after its first event.
+//!
+//! This is its own binary because those two variables are process-global. Every case starts its
+//! core through [`start_core_for`] and its search through [`start_listing`], which set or clear
+//! the variable under [`PUBLISH_ENV_LOCK`]; a direct start could read a value a parallel case set.
+//!
+//! `WOLF_FS_WATCH` stays unset, so the filesystem watcher is on, and the cases touch the tree
+//! only through `std::fs`. The timing cases rest on a premise about notify 8.2.0: it delivers
+//! events promptly, on inotify and on FSEvents alike, whose stream it creates with latency `0.0`
+//! and `kFSEventStreamCreateFlagNoDefer` (its `src/fsevent.rs`).
+
+mod common;
+
+use std::collections::{BTreeSet, HashSet};
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use wolf_core::files::RESCAN_MAX_WAIT_WINDOWS;
+use wolf_core::tree::{TreeIndex, TreeNode};
+use wolf_core::{FileEntry, FileSearch, WakeFn, WolfCore};
+
+/// The `version` a session starts at, before its walk publishes anything
+/// (`FileSearchState::seeded`). Each publish adds one.
+const SEEDED_VERSION: u64 = 1;
+
+/// Files in the tree the flush and index cases walk, the size `file_search_bounds.rs`'s budget
+/// case trusts to outlast a 1 ms budget.
+const TREE_FILE_COUNT: usize = 2_000;
+
+/// A flush interval no walk of [`TREE_FILE_COUNT`] files reaches, in milliseconds.
+const LONG_FLUSH_MS: u64 = 600_000;
+
+/// A flush interval every walk of [`TREE_FILE_COUNT`] files outlasts many times over.
+const SHORT_FLUSH_MS: u64 = 1;
+
+/// Upper bound for a walk to complete, or for a rescan to list or drop a file.
+const LISTING_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long the index case waits for a wake before it reads the session again.
+const WALK_POLL: Duration = Duration::from_millis(5);
+
+/// Settle after a walk completes, so the catch-up a new watch forwards has drained: well past
+/// the default rescan debounce plus a walk, as `file_search_rescan.rs`'s `DEBOUNCE_SETTLE` is.
+const DEBOUNCE_SETTLE: Duration = Duration::from_millis(1500);
+
+/// The rescan debounce of the burst case, in milliseconds.
+const BURST_DEBOUNCE_MS: u64 = 1000;
+
+/// Files the burst case creates, one every [`BURST_GAP`].
+const BURST_FILES: usize = 16;
+
+/// The gap between two creates of the burst, well inside [`BURST_DEBOUNCE_MS`].
+const BURST_GAP: Duration = Duration::from_millis(100);
+
+/// The burst case's quiet: past its debounce plus a walk of its tiny tree.
+const BURST_QUIET: Duration = Duration::from_millis(2500);
+
+/// The rescan debounce of the churn case, in milliseconds.
+const CHURN_DEBOUNCE_MS: u64 = 200;
+
+/// The gap between two appends to the churned file, well inside [`CHURN_DEBOUNCE_MS`], so the
+/// churn never goes quiet for a window.
+const CHURN_GAP: Duration = Duration::from_millis(50);
+
+/// How long the churn runs before the churn case removes its listed file.
+const REMOVE_AFTER: Duration = Duration::from_millis(300);
+
+/// Slack past the debounce cap within which the removed file must leave the listing.
+const GONE_SLACK: Duration = Duration::from_secs(3);
+
+/// How long the churn goes on past the churn case's deadline, so the removal is decided while
+/// the churn still runs.
+const CHURN_OVERRUN: Duration = Duration::from_secs(2);
+
+/// Serializes every `{set or clear a variable; start; clear}` section of this binary.
+/// Mirrors `file_search_bounds.rs`'s `BOUNDS_ENV_LOCK`.
+static PUBLISH_ENV_LOCK: Mutex<()> = Mutex::new(());
+
+// --- Helpers ---------------------------------------------------------------
+
+/// Acquires [`PUBLISH_ENV_LOCK`], recovering from poisoning so a panic in one case does not
+/// cascade into the others.
+fn lock_env() -> MutexGuard<'static, ()> {
+    PUBLISH_ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Creates a fresh temp dir to serve as a core `cwd`, and returns its guard and its CANONICAL
+/// path, so the traversal root and the `display` strings line up.
+fn temp_cwd() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::tempdir().expect("failed to create tempdir");
+    let cwd = fs::canonicalize(dir.path()).expect("failed to canonicalize temp cwd");
+    (dir, cwd)
+}
+
+/// Writes `contents` to `path`, creating parent directories as needed.
+fn write_file(path: &Path, contents: &str) {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).expect("failed to create parent dir");
+    }
+    fs::write(path, contents).expect("failed to write file");
+}
+
+/// Appends `contents` to `path` in place, so the watcher sees a modify of a listed file.
+fn append_to(path: &Path, contents: &str) {
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .expect("failed to open file for append");
+    file.write_all(contents.as_bytes())
+        .expect("failed to append to file");
+}
+
+/// Writes [`TREE_FILE_COUNT`] files spread over two levels of directories.
+fn write_nested_tree(cwd: &Path) {
+    for i in 0..TREE_FILE_COUNT {
+        let dir = cwd.join(format!("d{}", i % 16)).join(format!("e{}", i % 4));
+        write_file(&dir.join(format!("f_{i:05}.md")), "x");
+    }
+}
+
+/// Starts a `WolfCore` rooted at `cwd` with `WOLF_RESCAN_DEBOUNCE_MS` set to `debounce_ms`, or
+/// unset for `None`, and waits for its initial flush.
+fn start_core_for(cwd: &Path, debounce_ms: Option<u64>) -> WolfCore {
+    let (wake, waiter) = common::wake_channel();
+    let started = {
+        let _env = lock_env();
+        match debounce_ms {
+            Some(ms) => std::env::set_var("WOLF_RESCAN_DEBOUNCE_MS", ms.to_string()),
+            None => std::env::remove_var("WOLF_RESCAN_DEBOUNCE_MS"),
+        }
+        let started = WolfCore::start(
+            common::config_in(
+                cwd.to_path_buf(),
+                common::DEFAULT_COLS,
+                common::DEFAULT_ROWS,
+            ),
+            wake,
+        );
+        std::env::remove_var("WOLF_RESCAN_DEBOUNCE_MS");
+        started
+    };
+    let core = started.expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
+    waiter.wait_for_initial_flush(&core, common::FLUSH_TIMEOUT);
+    core
+}
+
+/// Starts a file search on `core` with `WOLF_SEARCH_FLUSH_MS` set to `flush_ms`, or unset for
+/// `None`.
+fn start_listing(core: &WolfCore, wake: WakeFn, flush_ms: Option<u64>) -> FileSearch {
+    let _env = lock_env();
+    match flush_ms {
+        Some(ms) => std::env::set_var("WOLF_SEARCH_FLUSH_MS", ms.to_string()),
+        None => std::env::remove_var("WOLF_SEARCH_FLUSH_MS"),
+    }
+    let search = core.start_file_search(wake);
+    std::env::remove_var("WOLF_SEARCH_FLUSH_MS");
+    search
+}
+
+/// Polls `search` until `pred` accepts its state, waking on `wakes`, and panics with `desc` and
+/// the listing seen last once `bound` has passed. Returns the `version` and listing it accepted.
+fn poll_listing(
+    search: &FileSearch,
+    wakes: &common::FlushWaiter,
+    bound: Duration,
+    desc: &str,
+    pred: impl Fn(&HashSet<String>) -> bool,
+) -> (u64, HashSet<String>) {
+    let deadline = Instant::now() + bound;
+    loop {
+        let (version, listed) = {
+            let view = search.read();
+            (view.version, displays(&view.entries))
+        };
+        if pred(&listed) {
+            return (version, listed);
+        }
+        if Instant::now() >= deadline {
+            panic!("timed out after {bound:?} waiting for {desc}; version {version}, {listed:?}");
+        }
+        let _ = wakes.wait_for_wake(common::POLL_INTERVAL);
+    }
+}
+
+/// Polls `search` until it is `complete`, and returns its `version` and entry count read under
+/// the guard that saw it complete.
+fn wait_listing_complete(search: &FileSearch, wakes: &common::FlushWaiter) -> (u64, usize) {
+    let deadline = Instant::now() + LISTING_TIMEOUT;
+    loop {
+        {
+            let view = search.read();
+            if view.complete {
+                return (view.version, view.entries.len());
+            }
+        }
+        if Instant::now() >= deadline {
+            panic!("the file search did not reach `complete` within {LISTING_TIMEOUT:?}");
+        }
+        let _ = wakes.wait_for_wake(common::POLL_INTERVAL);
+    }
+}
+
+/// The set of `display` strings of `entries`.
+fn displays(entries: &[FileEntry]) -> HashSet<String> {
+    entries.iter().map(|e| e.display.clone()).collect()
+}
+
+/// `None` when `tree` is the index `TreeIndex::build` makes of `entries`; otherwise a summary of
+/// the first listed directory whose children differ, rather than either whole index.
+fn index_mismatch(tree: &TreeIndex, entries: &[FileEntry]) -> Option<String> {
+    let expected = TreeIndex::build(entries);
+    if *tree == expected {
+        return None;
+    }
+    let mut dirs: BTreeSet<&str> = BTreeSet::from([""]);
+    for entry in entries {
+        let mut path = entry.display.as_str();
+        while let Some((parent, _)) = path.rsplit_once('/') {
+            dirs.insert(parent);
+            path = parent;
+        }
+    }
+    for dir in dirs {
+        let published = tree.children_of(dir);
+        let built = expected.children_of(dir);
+        if published != built {
+            return Some(format!(
+                "directory {dir:?} has {} published children against {} built from the \
+                 entries; first published {:?}, first built {:?}",
+                published.len(),
+                built.len(),
+                published.first(),
+                built.first()
+            ));
+        }
+    }
+    Some(
+        "every listed directory has the built children, so the published index also holds a \
+         directory no listed entry implies"
+            .to_string(),
+    )
+}
+
+// --- Tests -----------------------------------------------------------------
+
+/// (1) Every version a walk publishes carries the tree index of exactly the entries it
+/// publishes, from the first flush to `complete`, and so does a rescan's swap. At `complete`,
+/// `rel_path_for` maps every listed path to its `display` and an unlisted path to nothing.
+///
+/// The walk flushes every [`SHORT_FLUSH_MS`], so the case reads several versions mid-walk.
+#[test]
+fn published_tree_indexes_the_published_entries() {
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    write_nested_tree(&cwd);
+
+    let core = start_core_for(&cwd, None);
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, Some(SHORT_FLUSH_MS));
+
+    let deadline = Instant::now() + LISTING_TIMEOUT;
+    let mut checked: Vec<u64> = Vec::new();
+    let (entries, tree) = loop {
+        let (version, complete, entries, tree) = {
+            let view = search.read();
+            let entries = view.entries.clone();
+            (view.version, view.complete, entries, Arc::clone(&view.tree))
+        };
+        if checked.last() != Some(&version) {
+            let mismatch = index_mismatch(&tree, &entries);
+            assert!(
+                mismatch.is_none(),
+                "version {version} (complete={complete}, {} entries) published a tree index \
+                 other than the index of its entries: {}; versions checked before it: \
+                 {checked:?}",
+                entries.len(),
+                mismatch.unwrap_or_default()
+            );
+            checked.push(version);
+        }
+        if complete {
+            break (entries, tree);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the walk did not reach `complete` within {LISTING_TIMEOUT:?}; versions checked: \
+             {checked:?}"
+        );
+        let _ = wakes.wait_for_wake(WALK_POLL);
+    };
+
+    assert_eq!(
+        entries.len(),
+        TREE_FILE_COUNT,
+        "premise: the walk lists every file of the tree"
+    );
+    for entry in &entries {
+        assert_eq!(
+            tree.rel_path_for(&entry.path),
+            Some(entry.display.as_str()),
+            "rel_path_for({}) must give the listed entry's display",
+            entry.path.display()
+        );
+    }
+    for unlisted in [cwd.join("never_written.md"), cwd.join("d0")] {
+        assert_eq!(
+            tree.rel_path_for(&unlisted),
+            None,
+            "rel_path_for({}) names no listed file (a missing file, then a directory), so it \
+             must give None",
+            unlisted.display()
+        );
+    }
+
+    std::thread::sleep(DEBOUNCE_SETTLE);
+    write_file(&cwd.join("late").join("new.md"), "n");
+    poll_listing(
+        &search,
+        &wakes,
+        LISTING_TIMEOUT,
+        "late/new.md to be listed by a rescan after its create",
+        |listed| listed.contains("late/new.md"),
+    );
+
+    let (version, entries, tree) = {
+        let view = search.read();
+        (view.version, view.entries.clone(), Arc::clone(&view.tree))
+    };
+    let mismatch = index_mismatch(&tree, &entries);
+    assert!(
+        mismatch.is_none(),
+        "after the rescan's swap, version {version} ({} entries) carries a tree index other \
+         than the index of its entries: {}",
+        entries.len(),
+        mismatch.unwrap_or_default()
+    );
+    let late = TreeNode::File {
+        name: "new.md".to_string(),
+        rel_path: "late/new.md".to_string(),
+        abs_path: cwd.join("late").join("new.md"),
+    };
+    assert!(
+        tree.children_of("late").contains(&late),
+        "the published index must hold late/new.md under late/; it holds {:?}",
+        tree.children_of("late")
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (2) A walk that finishes inside one flush interval publishes once, at its end, however many
+/// entries it found.
+#[test]
+fn long_flush_interval_publishes_the_walk_once() {
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    write_nested_tree(&cwd);
+
+    let core = start_core_for(&cwd, None);
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, Some(LONG_FLUSH_MS));
+    let (version, count) = wait_listing_complete(&search, &wakes);
+
+    assert_eq!(
+        count, TREE_FILE_COUNT,
+        "premise: the walk lists every file of the tree"
+    );
+    assert_eq!(
+        version,
+        SEEDED_VERSION + 1,
+        "a walk of {count} entries under a {LONG_FLUSH_MS} ms flush must publish once; it \
+         started at version {SEEDED_VERSION} and completed at {version}"
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (3) A walk that outlasts its flush interval publishes before it ends, as well as at its end.
+/// Premise: a walk of [`TREE_FILE_COUNT`] files outlasts [`SHORT_FLUSH_MS`], as
+/// `file_search_bounds.rs`'s budget case relies on.
+#[test]
+fn short_flush_interval_publishes_before_the_walk_ends() {
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    write_nested_tree(&cwd);
+
+    let core = start_core_for(&cwd, None);
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, Some(SHORT_FLUSH_MS));
+    let (version, count) = wait_listing_complete(&search, &wakes);
+
+    assert_eq!(
+        count, TREE_FILE_COUNT,
+        "premise: the walk lists every file of the tree"
+    );
+    assert!(
+        version > SEEDED_VERSION + 1,
+        "a walk of {count} entries under a {SHORT_FLUSH_MS} ms flush must publish before its \
+         end; it started at version {SEEDED_VERSION} and completed at {version}"
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (4) A burst of creates that lasts longer than the debounce window, with every gap inside it,
+/// is walked once, after it goes quiet.
+#[test]
+fn burst_inside_the_debounce_window_walks_once() {
+    let _ = common::require_nvim_bin();
+    let debounce = Duration::from_millis(BURST_DEBOUNCE_MS);
+    let span = BURST_GAP * (BURST_FILES as u32 - 1);
+    assert!(
+        span > debounce && span + debounce < debounce * RESCAN_MAX_WAIT_WINDOWS,
+        "premise: the burst ({span:?}) must outlast the {debounce:?} debounce, and its quiet \
+         must fall before the cap of {RESCAN_MAX_WAIT_WINDOWS} windows"
+    );
+    let (_dir, cwd) = temp_cwd();
+    write_file(&cwd.join("keep.md"), "k");
+
+    let core = start_core_for(&cwd, Some(BURST_DEBOUNCE_MS));
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, None);
+    wait_listing_complete(&search, &wakes);
+    std::thread::sleep(BURST_QUIET);
+    let v0 = search.read().version;
+
+    let names: Vec<String> = (0..BURST_FILES)
+        .map(|i| format!("burst_{i:02}.md"))
+        .collect();
+    for (i, name) in names.iter().enumerate() {
+        if i > 0 {
+            std::thread::sleep(BURST_GAP);
+        }
+        write_file(&cwd.join(name), "b");
+    }
+    poll_listing(
+        &search,
+        &wakes,
+        LISTING_TIMEOUT,
+        "every burst file to be listed",
+        |listed| names.iter().all(|n| listed.contains(n)),
+    );
+    std::thread::sleep(BURST_QUIET);
+
+    let version = search.read().version;
+    assert_eq!(
+        version,
+        v0 + 1,
+        "{BURST_FILES} creates {BURST_GAP:?} apart under a {debounce:?} debounce must swap the \
+         listing once; version was {v0} before the burst and is {version} after it"
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (5) Steady writes to a listed file, never quiet for a debounce window, do not hold back a
+/// pending rescan: a listed file removed during the churn leaves the listing within the cap of
+/// `RESCAN_MAX_WAIT_WINDOWS` windows, plus slack, while the churn still runs.
+#[test]
+fn steady_churn_still_rescans_within_the_max_wait() {
+    let _ = common::require_nvim_bin();
+    let debounce = Duration::from_millis(CHURN_DEBOUNCE_MS);
+    let gone_within = debounce * RESCAN_MAX_WAIT_WINDOWS + GONE_SLACK;
+    let (_dir, cwd) = temp_cwd();
+    for name in ["churn.md", "doomed.md", "keeper.md"] {
+        write_file(&cwd.join(name), "c\n");
+    }
+
+    let core = start_core_for(&cwd, Some(CHURN_DEBOUNCE_MS));
+    let (wake, wakes) = common::wake_channel();
+    let search = start_listing(&core, wake, None);
+    wait_listing_complete(&search, &wakes);
+    std::thread::sleep(DEBOUNCE_SETTLE);
+
+    let churn_ends = Instant::now() + REMOVE_AFTER + gone_within + CHURN_OVERRUN;
+    let stop = Arc::new(AtomicBool::new(false));
+    let churn = {
+        let stop = Arc::clone(&stop);
+        let path = cwd.join("churn.md");
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) && Instant::now() < churn_ends {
+                append_to(&path, "line\n");
+                std::thread::sleep(CHURN_GAP);
+            }
+        })
+    };
+
+    std::thread::sleep(REMOVE_AFTER);
+    fs::remove_file(cwd.join("doomed.md")).expect("failed to remove doomed.md");
+    let (_, listed) = poll_listing(
+        &search,
+        &wakes,
+        gone_within,
+        &format!(
+            "doomed.md to leave the listing while churn.md is appended to every {CHURN_GAP:?} \
+             under a {debounce:?} debounce"
+        ),
+        |listed| !listed.contains("doomed.md"),
+    );
+    assert!(
+        !churn.is_finished(),
+        "premise: the churn must still run when doomed.md leaves the listing; it ended first, \
+         so the listing may have changed after the churn went quiet"
+    );
+    assert!(
+        listed.contains("keeper.md") && listed.contains("churn.md"),
+        "the files left on disk must stay listed; got {listed:?}"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    churn.join().expect("the churn thread panicked");
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}

@@ -28,6 +28,10 @@
 //!   ending, never places the stored window, and ranges are cut to the window.
 //! - `SearchSession::projection(budget)`: capped at `wolf_core::SEARCH_MAX_ROWS` line rows, and
 //!   built once for a version, so every read at one budget shares one `Arc`.
+//! - What a project contains: outside a repository, the content search and the file-search walk
+//!   (`WolfCore::start_file_search`) agree on which files `.gitignore`, `.ignore` and `.rgignore`
+//!   hide, and the Markdown-only search covers every extension the browser preview renders as
+//!   Markdown, in any case.
 //!
 //! ## rg-availability guard
 //!
@@ -331,7 +335,7 @@ fn search_streams_sorts_and_reports_ranges() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// (2) `all_files=false` restricts rg to Markdown (`.md`/`.markdown`) and EXCLUDES
+/// (2) `all_files=false` restricts rg to the Markdown extensions and EXCLUDES
 /// a matching `.txt`; `all_files=true` removes the glob and INCLUDES it.
 #[test]
 fn all_files_toggles_the_txt_filter() {
@@ -1009,5 +1013,128 @@ fn session_projection_is_capped_and_shared_by_every_read() {
     );
 
     drop(session);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Runs a file search (the picker's and the tree's walk) on `core` until it is `complete`, and
+/// returns the `display` of every file it lists.
+fn file_listing(core: &WolfCore) -> BTreeSet<String> {
+    let (wake, wakes) = search_wake();
+    let search = core.start_file_search(wake);
+    let deadline = Instant::now() + SEARCH_TIMEOUT;
+    loop {
+        {
+            let view = search.read();
+            if view.complete {
+                return view.entries.iter().map(|e| e.display.clone()).collect();
+            }
+        }
+        if Instant::now() >= deadline {
+            panic!("file search did not reach `complete` within {SEARCH_TIMEOUT:?}");
+        }
+        let _ = wakes.recv_timeout(POLL_INTERVAL);
+    }
+}
+
+/// (15) Outside a repository, the file-search walk and the content search agree on which files
+/// the ignore files hide: `.gitignore` hides `ignored.md` from both, and `.ignore` and
+/// `.rgignore` hide nothing from either.
+///
+/// Premise: no directory from the temp cwd up to `/` holds `.git`, so neither tool is inside a
+/// repository; the case panics when one does.
+#[test]
+fn walk_and_search_agree_on_ignore_files_outside_a_repository() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    if let Some(repo) = cwd.ancestors().find(|a| a.join(".git").exists()) {
+        panic!(
+            "premise: the temp cwd {} must not be inside a repository, but {} holds `.git`",
+            cwd.display(),
+            repo.display()
+        );
+    }
+
+    write_file(&cwd.join(".gitignore"), "ignored.md\n");
+    write_file(&cwd.join(".ignore"), "dotignored.md\n");
+    write_file(&cwd.join(".rgignore"), "rgignored.md\n");
+    let names = ["kept.md", "ignored.md", "dotignored.md", "rgignored.md"];
+    for name in names {
+        write_file(&cwd.join(name), "agreement needle\n");
+    }
+
+    let core = start_core_in(&cwd);
+    let listed = file_listing(&core);
+    let matched = rel_paths(&run_search(
+        &core,
+        opts("agreement needle", false, false, true),
+    ));
+
+    for name in names {
+        assert_eq!(
+            listed.contains(name),
+            matched.contains(name),
+            "{name}: listed by the walk = {}, matched by the content search = {}; the two \
+             disagree on what the project contains. Listing {listed:?}, matches {matched:?}",
+            listed.contains(name),
+            matched.contains(name)
+        );
+    }
+    assert!(
+        !listed.contains("ignored.md") && !matched.contains("ignored.md"),
+        "`.gitignore` outside a repository must hide ignored.md from both; listing {listed:?}, \
+         matches {matched:?}"
+    );
+    for name in ["kept.md", "dotignored.md", "rgignored.md"] {
+        assert!(
+            listed.contains(name) && matched.contains(name),
+            "{name} must be in both the listing and the matches, since neither reads `.ignore` \
+             or `.rgignore`; listing {listed:?}, matches {matched:?}"
+        );
+    }
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (16) The Markdown-only search matches a file of every extension the browser preview renders
+/// as Markdown, in any case, and no other file. The names are written out here rather than
+/// taken from core, so a list that loses an extension fails.
+#[test]
+fn markdown_mode_searches_every_markdown_extension() {
+    let Some(_rg) = common::rg_bin_or_skip() else {
+        return;
+    };
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+
+    let markdown = [
+        "a.md",
+        "b.markdown",
+        "c.mdown",
+        "d.mkd",
+        "e.mkdn",
+        "f.mdwn",
+        "G.MD",
+    ];
+    for name in markdown.iter().chain(["h.txt"].iter()) {
+        write_file(&cwd.join(name), "extension needle\n");
+    }
+
+    let core = start_core_in(&cwd);
+    let found = rel_paths(&run_search(
+        &core,
+        opts("extension needle", false, false, false),
+    ));
+    let expected: BTreeSet<String> = markdown.iter().map(|n| n.to_string()).collect();
+    assert_eq!(
+        found,
+        expected,
+        "the Markdown-only search must match exactly the Markdown files; missing {:?}, extra {:?}",
+        expected.difference(&found).collect::<Vec<_>>(),
+        found.difference(&expected).collect::<Vec<_>>()
+    );
+
     core.shutdown().expect("shutdown should be Ok");
 }

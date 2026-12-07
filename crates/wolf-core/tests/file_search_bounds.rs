@@ -21,6 +21,9 @@
 //!   `complete = true` (post-loop `!cancel`). Depth pruning does NOT set
 //!   `truncated` (it is invisible in the `ignore` API), so the depth test asserts
 //!   via ABSENCE of a too-deep file rather than on the flag.
+//! - The rescan rule for a truncated session: it lacks files by design, so a
+//!   watcher create of an unlisted file re-walks nothing, and only a forced
+//!   event (here `FocusGained`) re-walks it.
 
 mod common;
 
@@ -28,6 +31,7 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
 
 use wolf_core::{FileEntry, FileSearch, WolfCore};
 
@@ -36,15 +40,18 @@ use wolf_core::{FileEntry, FileSearch, WolfCore};
 /// this via `.to_string()`), so the cap and the assertion can never drift.
 const ENTRY_CAP: usize = 10;
 
-/// Number of flat `.md` files the entry-cap test creates. Comfortably exceeds
-/// [`ENTRY_CAP`] and stays below the traversal batch size (`files.rs`'s
-/// `TRAVERSAL_BATCH = 256`), so the walk is forced to break at the cap mid-batch.
+/// Number of flat `.md` files the entry-cap tests create. Comfortably exceeds
+/// [`ENTRY_CAP`], so the walk stops at the cap with files left unlisted.
 const FLAT_FILE_COUNT: usize = 100;
 
 /// Number of files the budget test creates. Large enough that ~this many stat
 /// syscalls comfortably exceed the 1ms budget, so the walk trips the time budget
 /// rather than exhausting the tree.
 const LARGE_FILE_COUNT: usize = 2_000;
+
+/// Settle for the truncated-session test's negative assertions: well past the default rescan
+/// debounce plus a walk of a tiny tree, as `file_search_rescan.rs`'s `DEBOUNCE_SETTLE` is.
+const DEBOUNCE_SETTLE: Duration = Duration::from_millis(1500);
 
 // --- Env serialization -----------------------------------------------------
 
@@ -180,8 +187,7 @@ fn entry_cap_truncates_and_completes() {
         "hitting the entry cap must mark the search truncated; got {} entries",
         result.entries.len()
     );
-    // TRAVERSAL_BATCH (256) > ENTRY_CAP, so the walk breaks exactly at the cap; `<=` rather than
-    // `==` keeps the case robust to a future batch-flush boundary.
+    // The walk stops at the cap whether or not it has published yet, so it never lists past it.
     assert!(
         result.entries.len() <= ENTRY_CAP,
         "streaming must stop at (or very near) the cap {ENTRY_CAP}; got {}",
@@ -282,6 +288,117 @@ fn budget_truncates_quickly() {
         result.truncated,
         "tripping the time budget must mark the search truncated; got {} entries",
         result.entries.len()
+    );
+
+    drop(search);
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// (4) A truncated session lacks files by design, so a file created outside Neovim, which the
+/// watcher reports as a plain create, re-walks nothing; a forced event, the UI regaining focus,
+/// re-walks it.
+///
+/// The tree is primed first: after the walk, `bulk/` goes into `.git/info/exclude`, an edit the
+/// watcher drops, so any re-walk lists `fresh.md` alone, untruncated, and bumps `version`.
+/// Without the prime a re-walk could reproduce the truncated listing and bump nothing.
+///
+/// NEGATIVE-ASSERTION TIMING: the case sleeps [`DEBOUNCE_SETTLE`] after the create and then
+/// samples, as `file_search_rescan.rs`'s negative cases do.
+#[test]
+fn truncated_listing_rescans_only_on_a_forced_event() {
+    let _ = common::require_nvim_bin();
+    let (_dir, cwd) = temp_cwd();
+    for i in 0..FLAT_FILE_COUNT {
+        write_file(&cwd.join("bulk").join(format!("f_{i:04}.md")), "x");
+    }
+    write_file(&cwd.join(".git").join("info").join("exclude"), "");
+
+    let core = start_core_in(&cwd);
+    let (wake, wakes) = common::wake_channel();
+    let search = {
+        let _env = lock_env();
+        std::env::set_var("WOLF_SEARCH_MAX_ENTRIES", ENTRY_CAP.to_string());
+        let s = core.start_file_search(wake);
+        std::env::remove_var("WOLF_SEARCH_MAX_ENTRIES");
+        s
+    };
+
+    let result = wait_for_search_complete(&search, &wakes);
+    assert!(
+        result.truncated && result.entries.len() <= ENTRY_CAP,
+        "premise: {} files under a cap of {ENTRY_CAP} must end truncated with at most the cap \
+         listed; got truncated={} with {} entries",
+        FLAT_FILE_COUNT,
+        result.truncated,
+        result.entries.len()
+    );
+    // Lets the catch-up a new watch forwards drain before the tree changes.
+    std::thread::sleep(DEBOUNCE_SETTLE);
+
+    let before_prime = search.read().version;
+    fs::write(cwd.join(".git").join("info").join("exclude"), "bulk/\n")
+        .expect("failed to write .git/info/exclude");
+    std::thread::sleep(DEBOUNCE_SETTLE);
+    let v0 = search.read().version;
+    assert_eq!(
+        v0, before_prime,
+        "premise: an edit under `.git` must reach no rescan (the watcher drops `.git` events); \
+         version was {before_prime} before the prime and is {v0} after it"
+    );
+
+    write_file(&cwd.join("fresh.md"), "f");
+    std::thread::sleep(DEBOUNCE_SETTLE);
+    {
+        let view = search.read();
+        let listed = displays(&view.entries);
+        assert_eq!(
+            view.version,
+            v0,
+            "a watcher create of an unlisted file must not re-walk a truncated session; version \
+             was {v0} before the create and is {} after it, so a re-walk swapped the listing \
+             (fresh.md listed: {})",
+            view.version,
+            listed.contains("fresh.md")
+        );
+        assert!(
+            !listed.contains("fresh.md"),
+            "fresh.md is listed with version unchanged at {v0}, so something listed it without a \
+             swap; got {listed:?}"
+        );
+    }
+
+    core.set_ui_focus(false);
+    core.set_ui_focus(true);
+    let after = common::poll_until(
+        &wakes,
+        "fresh.md to be listed after the focus edge (a timeout means the forced FocusGained \
+         event did not re-walk the truncated session)",
+        || {
+            let view = search.read();
+            let listed = displays(&view.entries);
+            (view.version, view.truncated, listed)
+        },
+        |(_, _, listed)| listed.contains("fresh.md"),
+    );
+
+    let (version, truncated, listed) = after;
+    assert!(
+        version > v0,
+        "the forced re-walk must bump version past {v0}; got {version}"
+    );
+    assert!(
+        !truncated,
+        "the forced re-walk lists fresh.md alone, under the cap, so the session must stop being \
+         truncated; got truncated=true with {listed:?}"
+    );
+    let bulk: Vec<&String> = listed
+        .iter()
+        .filter(|d| Path::new(d.as_str()).starts_with("bulk"))
+        .collect();
+    assert!(
+        bulk.is_empty(),
+        "bulk/ is excluded after the prime, so a re-walk lists none of it; these are listed, so \
+         the listing is not the forced re-walk's: {bulk:?}"
     );
 
     drop(search);

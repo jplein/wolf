@@ -74,21 +74,23 @@ fn node_cmp(a: &TreeNode, b: &TreeNode) -> std::cmp::Ordering {
     })
 }
 
-/// A per-snapshot index from a directory's rel-path to its IMMEDIATE children,
-/// built in a single pass over the flat [`crate::FileEntry`] list.
+/// A per-snapshot index from a directory's rel-path to its IMMEDIATE children.
 ///
 /// This is the O(children) counterpart of the free [`children_of`]: instead of
 /// re-scanning the entire flat list (and doing a linear dedup) on every
-/// per-directory query, [`build`](TreeIndex::build) walks the list once, grouping
-/// each entry's ancestor directories and leaf file under the correct parent, then
-/// sorts each per-directory `Vec` once with [`node_cmp`]. A later lookup is a hash
-/// probe returning a borrowed slice, so AppKit's per-child callback storm hits
-/// memory, not a full rescan.
+/// per-directory query, the index groups each entry's ancestor directories and
+/// leaf file under the correct parent once, sorting each per-directory `Vec` with
+/// [`node_cmp`]. A later lookup is a hash probe returning a borrowed slice, so
+/// AppKit's per-child callback storm hits memory, not a full rescan.
+///
+/// The file-search walk builds it incrementally ([`TreeIndexBuilder`]) and
+/// publishes it with each version as [`crate::files::FileSearchState::tree`].
 ///
 /// The projection semantics are IDENTICAL to the free `children_of`: directories
 /// first, then files, each group case-insensitively by `name` with `rel_path` as a
 /// tie-break; directory nodes deduped by `rel_path` (many files may imply one
 /// dir); files as leaves; `dir == ""` == the cwd root.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TreeIndex {
     children: std::collections::HashMap<String, Vec<TreeNode>>,
 }
@@ -97,12 +99,51 @@ impl TreeIndex {
     /// Builds the index in a single pass over the flat entry slice.
     #[must_use]
     pub fn build(entries: &[crate::FileEntry]) -> TreeIndex {
-        use std::collections::{HashMap, HashSet};
+        let mut builder = TreeIndexBuilder::default();
+        builder.extend(entries);
+        builder.index
+    }
 
-        let mut children: HashMap<String, Vec<TreeNode>> = HashMap::new();
-        // Per-parent set of already-seen child rel-paths, so dir dedup is O(1)
-        // rather than a linear `.any()` scan.
-        let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+    /// The IMMEDIATE children of `dir` (`""` == the cwd root) as a borrowed slice,
+    /// or the empty slice for an unknown directory.
+    #[must_use]
+    pub fn children_of(&self, dir: &str) -> &[TreeNode] {
+        self.children.get(dir).map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The `rel_path` of the file node whose absolute path is exactly `abs`, or
+    /// `None`. A scan of every node, as the free [`rel_path_for`] scans the
+    /// entries.
+    #[must_use]
+    pub fn rel_path_for(&self, abs: &std::path::Path) -> Option<&str> {
+        self.children
+            .values()
+            .flatten()
+            .find_map(|node| match node {
+                TreeNode::File {
+                    rel_path, abs_path, ..
+                } if abs_path == abs => Some(rel_path.as_str()),
+                _ => None,
+            })
+    }
+}
+
+/// A [`TreeIndex`] grown batch by batch, as the file-search walk streams
+/// entries: each [`extend`](Self::extend) re-sorts only the directories it
+/// added to.
+#[derive(Default)]
+pub(crate) struct TreeIndexBuilder {
+    index: TreeIndex,
+    /// Per-parent set of already-seen child rel-paths, so dir dedup is O(1)
+    /// rather than a linear `.any()` scan.
+    seen: std::collections::HashMap<String, std::collections::HashSet<String>>,
+}
+
+impl TreeIndexBuilder {
+    /// Adds `entries` to the index, keeping every directory's children in
+    /// projection order.
+    pub(crate) fn extend(&mut self, entries: &[crate::FileEntry]) {
+        let mut touched: std::collections::HashSet<String> = std::collections::HashSet::new();
 
         for entry in entries {
             let display = entry.display.as_str();
@@ -121,7 +162,7 @@ impl TreeIndex {
                 let parent = components[..i].join("/");
                 let child_rel = components[..=i].join("/");
 
-                let seen_here = seen.entry(parent.clone()).or_default();
+                let seen_here = self.seen.entry(parent.clone()).or_default();
                 if !seen_here.insert(child_rel.clone()) {
                     continue;
                 }
@@ -138,78 +179,25 @@ impl TreeIndex {
                         rel_path: child_rel,
                     }
                 };
-                children.entry(parent).or_default().push(node);
+                self.index
+                    .children
+                    .entry(parent.clone())
+                    .or_default()
+                    .push(node);
+                touched.insert(parent);
             }
         }
 
-        for nodes in children.values_mut() {
-            nodes.sort_by(node_cmp);
-        }
-
-        TreeIndex { children }
-    }
-
-    /// The IMMEDIATE children of `dir` (`""` == the cwd root) as a borrowed slice,
-    /// or the empty slice for an unknown directory.
-    #[must_use]
-    pub fn children_of(&self, dir: &str) -> &[TreeNode] {
-        self.children.get(dir).map_or(&[][..], Vec::as_slice)
-    }
-}
-
-/// A version-keyed cache of a single [`TreeIndex`], so the front-end rebuilds the
-/// per-directory index only when the underlying file-search snapshot advances.
-///
-/// [`index_for`](TreeIndexCache::index_for) rebuilds (bumping
-/// [`build_count`](TreeIndexCache::build_count)) only when the cached index is
-/// absent or its recorded version differs from the requested one; otherwise it
-/// returns the cached borrow untouched. This keeps AppKit's numberOfChildren /
-/// child:index callback storm — many `children_of` calls per reload at a single
-/// snapshot version — down to ONE index build per snapshot.
-pub struct TreeIndexCache {
-    cached: Option<(u64, TreeIndex)>,
-    build_count: u64,
-}
-
-impl TreeIndexCache {
-    /// A fresh, empty cache (nothing built yet).
-    #[must_use]
-    pub fn new() -> TreeIndexCache {
-        TreeIndexCache {
-            cached: None,
-            build_count: 0,
+        for dir in touched {
+            if let Some(nodes) = self.index.children.get_mut(&dir) {
+                nodes.sort_by(node_cmp);
+            }
         }
     }
 
-    /// Returns the [`TreeIndex`] for `version`, rebuilding it from `entries` (and
-    /// bumping [`build_count`](Self::build_count)) ONLY when the cache is empty or
-    /// holds a different version. A repeated call at the same version returns the
-    /// cached borrow with no rebuild.
-    pub fn index_for(&mut self, version: u64, entries: &[crate::FileEntry]) -> &TreeIndex {
-        // Do the stale check and (re)insert as separate statements before the
-        // final borrow, to avoid borrow-checker / significant-drop friction.
-        let stale = match &self.cached {
-            Some((cached_version, _)) => *cached_version != version,
-            None => true,
-        };
-        if stale {
-            self.cached = Some((version, TreeIndex::build(entries)));
-            self.build_count += 1;
-        }
-        &self.cached.as_ref().unwrap().1
-    }
-
-    /// How many times an index has actually been (re)built — one per distinct
-    /// snapshot version seen. Repeated same-version lookups do not bump this.
-    #[must_use]
-    pub fn build_count(&self) -> u64 {
-        self.build_count
-    }
-}
-
-impl Default for TreeIndexCache {
-    fn default() -> Self {
-        Self::new()
+    /// The index as extended so far.
+    pub(crate) fn index(&self) -> &TreeIndex {
+        &self.index
     }
 }
 
@@ -526,8 +514,8 @@ mod tests {
         assert_eq!(ancestors_to_reveal(""), Vec::<String>::new());
     }
 
-    // TreeIndex / TreeIndexCache: the index's `children_of` must return the same vecs as the
-    // free `children_of`, and the cache must build once per version.
+    // TreeIndex / TreeIndexBuilder: the index's `children_of` must return the same vecs as the
+    // free `children_of`, however many batches built it.
 
     #[test]
     fn tree_index_equivalence_all_cases() {
@@ -698,44 +686,21 @@ mod tests {
     }
 
     #[test]
-    fn tree_index_cache_builds_once_per_version() {
-        let entries = [fe("src/main.rs"), fe("src/lib.rs"), fe("docs/intro.md")];
+    fn builder_extends_across_batches_in_projection_order() {
+        let mut builder = TreeIndexBuilder::default();
+        builder.extend(&[fe("src/b.rs"), fe("z.md")]);
+        builder.extend(&[fe("src/a.rs"), fe("docs/x.md"), fe("a.md")]);
 
-        let mut cache = TreeIndexCache::new();
-
-        // First build at version 1.
-        {
-            let index = cache.index_for(1, &entries);
-            assert_eq!(
-                index.children_of("src"),
-                &[file("src/lib.rs"), file("src/main.rs")][..]
-            );
-        }
-        assert_eq!(cache.build_count(), 1, "first index_for builds once");
-
-        // Same version: served from cache, no rebuild.
-        {
-            let index = cache.index_for(1, &entries);
-            assert_eq!(
-                index.children_of("src"),
-                &[file("src/lib.rs"), file("src/main.rs")][..]
-            );
-        }
+        let index = builder.index();
         assert_eq!(
-            cache.build_count(),
-            1,
-            "repeated index_for at the same version must NOT rebuild"
+            index.children_of(""),
+            &[dir("docs"), dir("src"), file("a.md"), file("z.md")][..],
+            "a later batch's children must be merged into projection order"
         );
-
-        // New version: rebuild, bump the build count.
-        {
-            let index = cache.index_for(2, &entries);
-            assert_eq!(index.children_of("docs"), &[file("docs/intro.md")][..]);
-        }
         assert_eq!(
-            cache.build_count(),
-            2,
-            "a new version must rebuild exactly once"
+            index.children_of("src"),
+            &[file("src/a.rs"), file("src/b.rs")][..],
+            "a directory extended by two batches must hold both, sorted"
         );
     }
 }

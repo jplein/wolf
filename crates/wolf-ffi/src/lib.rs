@@ -3912,10 +3912,7 @@ impl WolfCoreHandle {
                 self.core.borrow().as_ref().map(|core| {
                     core.start_file_search(registered_filesearch_wake(self.wake_token))
                 });
-            FfiFileSearch {
-                search,
-                tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
-            }
+            FfiFileSearch { search }
         })
     }
 
@@ -3935,10 +3932,7 @@ impl WolfCoreHandle {
                 .borrow()
                 .as_ref()
                 .map(|core| core.start_file_search(registered_tree_wake(self.wake_token)));
-            FfiFileSearch {
-                search,
-                tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
-            }
+            FfiFileSearch { search }
         })
     }
 
@@ -6920,21 +6914,12 @@ impl FfiToastChunk {
 /// drops the inner [`FileSearch`], cancelling its background traversal.
 pub struct FfiFileSearch {
     search: Option<FileSearch>,
-    /// A version-keyed cache of the per-directory
-    /// [`TreeIndex`](wolf_core::tree::TreeIndex), so AppKit's numberOfChildren /
-    /// child:index callback storm — many `children_of` calls per reload at a
-    /// single snapshot version — rebuilds the index at most once per snapshot
-    /// instead of re-scanning the flat entry list per call.
-    tree_cache: RefCell<wolf_core::tree::TreeIndexCache>,
 }
 
 impl FfiFileSearch {
     /// The empty-backed search of a gone core, whose [`ranked`](Self::ranked) yields no entries.
     fn empty() -> Self {
-        Self {
-            search: None,
-            tree_cache: RefCell::new(wolf_core::tree::TreeIndexCache::new()),
-        }
+        Self { search: None }
     }
 
     /// The top `max` ranked entries for `query` against the latest streamed
@@ -6970,10 +6955,10 @@ impl FfiFileSearch {
     /// The IMMEDIATE children of `dir` (`""` = the cwd root) projected from the
     /// latest streamed search snapshot.
     ///
-    /// Served from a per-snapshot [`wolf_core::tree::TreeIndex`] cached by
-    /// [`TreeIndexCache`](wolf_core::tree::TreeIndexCache) keyed on the search
-    /// snapshot's `version`: the index is rebuilt at most once per snapshot, and a
-    /// per-directory lookup is then an O(children) borrowed-slice probe. Projection
+    /// Served from the [`wolf_core::tree::TreeIndex`] the walk publishes with each
+    /// snapshot version ([`wolf_core::files::FileSearchState::tree`]), so AppKit's
+    /// per-child callback storm builds nothing: a per-directory lookup is an
+    /// O(children) borrowed-slice probe. Projection
     /// semantics are unchanged: directories-first then files, each case-insensitive
     /// by name; dotfiles are listed and gitignored files are excluded (both already
     /// handled by the streaming traversal). Yields an empty `Vec` when the session
@@ -6985,9 +6970,7 @@ impl FfiFileSearch {
                 return Vec::new();
             };
             let view = search.read();
-            let mut cache = self.tree_cache.borrow_mut();
-            let index = cache.index_for(view.version, &view.entries);
-            index
+            view.tree
                 .children_of(&dir)
                 .iter()
                 .cloned()

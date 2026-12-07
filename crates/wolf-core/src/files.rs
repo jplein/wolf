@@ -9,20 +9,22 @@
 //!
 //! The collected results live in a [`FileSearchState`] behind a single
 //! [`parking_lot::RwLock`]. The traversal task takes the *write* lock only to
-//! append a finished batch (and bump [`FileSearchState::version`]), never holding
-//! it across IO or the wake callback. Readers take an *owned* read guard via
-//! [`FileSearch::read`] (owning an `Arc` clone of the lock), so the guard's
-//! lifetime is independent of the [`FileSearch`].
+//! append a finished batch (and bump [`FileSearchState::version`] and swap in
+//! [`FileSearchState::tree`]), never holding it across IO or the wake callback.
+//! Readers take an *owned* read guard via [`FileSearch::read`] (owning an `Arc`
+//! clone of the lock), so the guard's lifetime is independent of the
+//! [`FileSearch`].
 //!
 //! ## Traversal rules
 //!
-//! The walk uses the `ignore` crate (ripgrep's walker) configured to behave like
-//! `git ls-files --others --exclude-standard` inside a repo and a plain recursive
-//! walk outside one: it honors `.gitignore` (in the cwd or any ancestor up to the
-//! repo root), the global git ignore, and git's `info/exclude`, shows dotfiles
-//! (only `.gitignore` filters), does not follow symlinks (so symlink loops cannot
-//! hang it), and never descends into [`EXCLUDED_DIR_NAMES`] (`.git/` and our own
-//! `.wolf/` cache), which content search excludes too. Each entry is classified
+//! The walk uses the `ignore` crate (ripgrep's walker) under [`PROJECT_IGNORE`],
+//! the ignore rules content search's `rg` shares. It honors `.gitignore` inside a
+//! repository and outside one alike, in the root and in every ancestor up to
+//! `/`, along with the global git ignore and each directory's `.git/info/exclude`;
+//! it reads no `.ignore` file, shows dotfiles (only those rules filter), does not
+//! follow symlinks (so symlink loops cannot hang it), and never descends into
+//! [`EXCLUDED_DIR_NAMES`] (`.git/` and our own `.wolf/` cache), which content
+//! search excludes too. Each entry is classified
 //! by [`is_listable_file`]: plain files are kept, a symlink is kept only when its
 //! target is a plain file, and directories / broken or directory symlinks are
 //! dropped.
@@ -50,15 +52,55 @@ use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
 
 use crate::mru::MruStore;
 use crate::redraw::WakeFn;
+use crate::tree::{TreeIndex, TreeIndexBuilder};
 
-/// Number of kept files accumulated before a batch is appended to the shared
-/// state (and a wake fired). Keeps lock hold-times short while still streaming
-/// results to the UI promptly.
-const TRAVERSAL_BATCH: usize = 256;
+/// How long the streaming traversal buffers what it finds before it publishes
+/// it (a version bump, a tree index and a wake). Overridable via
+/// `WOLF_SEARCH_FLUSH_MS`.
+const TRAVERSAL_FLUSH_DEFAULT: Duration = Duration::from_millis(100);
 
 /// The directory names every traversal prunes: the picker walk here and the
 /// content search's `rg` exclusion globs in `search.rs`, so the two cannot drift.
 pub(crate) const EXCLUDED_DIR_NAMES: [&str; 2] = [".git", ".wolf"];
+
+/// The ignore-file rules a project listing follows. [`walk_files`] builds its
+/// walker from them and content search passes [`IgnoreRules::rg_args`] to `rg`,
+/// so the picker and the search agree on what a project contains.
+pub(crate) struct IgnoreRules {
+    /// Skip dotfiles (`ignore`'s `hidden`).
+    pub(crate) hidden: bool,
+    /// Read `.ignore` files (`ignore`'s `ignore`). `rg` reads `.rgignore` under
+    /// the same switch.
+    pub(crate) dot_ignore: bool,
+    /// Read `.gitignore` only inside a git repository.
+    pub(crate) require_git: bool,
+}
+
+/// The rules every project listing and content search follow.
+pub(crate) const PROJECT_IGNORE: IgnoreRules = IgnoreRules {
+    hidden: false,
+    dot_ignore: false,
+    require_git: false,
+};
+
+impl IgnoreRules {
+    /// The `rg` flags that give these rules over `rg`'s defaults, which already
+    /// read the gitignore files, the global excludes, `info/exclude` and the
+    /// parents' rules, as the walk does.
+    pub(crate) fn rg_args(&self) -> Vec<&'static str> {
+        let mut args = Vec::new();
+        if !self.hidden {
+            args.push("--hidden");
+        }
+        if !self.dot_ignore {
+            args.push("--no-ignore-dot");
+        }
+        if !self.require_git {
+            args.push("--no-require-git");
+        }
+        args
+    }
+}
 
 /// Default cap on the number of listable files a single traversal will stream
 /// before it stops early (marking the result [`FileSearchState::truncated`]).
@@ -78,9 +120,15 @@ const SEARCH_BUDGET_DEFAULT: Duration = Duration::from_secs(5);
 const SEARCH_MAX_DEPTH_DEFAULT: usize = 64;
 
 /// Default debounce for the fs-event-driven rescan (see [`SearchRegistry`]): a
-/// burst of `wolf_fs_changed` notifications inside this window coalesces into
-/// one rescan decision. Overridable via `WOLF_RESCAN_DEBOUNCE_MS`.
+/// burst of `wolf_fs_changed` notifications coalesces into one rescan decision,
+/// made once the burst has gone this long without an event. Overridable via
+/// `WOLF_RESCAN_DEBOUNCE_MS`.
 const RESCAN_DEBOUNCE_DEFAULT: Duration = Duration::from_millis(200);
+
+/// How many debounce windows a burst that never goes quiet waits, from its
+/// first event, before its rescan decision is made anyway. Public for
+/// `tests/file_search_publish.rs`, which sizes its windows by it.
+pub const RESCAN_MAX_WAIT_WINDOWS: u32 = 10;
 
 /// Whether a new search's session is watched by the filesystem watcher:
 /// `WOLF_FS_WATCH` trimmed equal to `0` turns it off, and anything else, unset
@@ -98,7 +146,8 @@ const RESCAN_COMPLETE_POLL: Duration = Duration::from_millis(25);
 
 /// The bounds that keep a single file-search traversal from running away (e.g. a
 /// fallback walk of the entire `$HOME` tree): an entry cap, a wall-clock budget,
-/// a max depth, and a set of absolute directories to skip outright.
+/// a max depth, and a set of absolute directories to skip outright; plus the
+/// streaming traversal's publish interval.
 ///
 /// Resolved once (synchronously, on the calling thread) per search via
 /// [`SearchBounds::from_env`] and moved into the traversal closure. `skip_dirs`
@@ -118,6 +167,9 @@ pub(crate) struct SearchBounds {
     pub(crate) max_depth: usize,
     /// Absolute directories to prune outright (never descended into).
     pub(crate) skip_dirs: HashSet<PathBuf>,
+    /// How often the streaming traversal publishes what it has found. The
+    /// rescan, which swaps once, does not read it.
+    pub(crate) flush: Duration,
 }
 
 impl SearchBounds {
@@ -142,11 +194,18 @@ impl SearchBounds {
             .and_then(|v| v.trim().parse::<usize>().ok())
             .filter(|&n| n > 0)
             .unwrap_or(SEARCH_MAX_DEPTH_DEFAULT);
+        let flush = std::env::var("WOLF_SEARCH_FLUSH_MS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&ms| ms > 0)
+            .map(Duration::from_millis)
+            .unwrap_or(TRAVERSAL_FLUSH_DEFAULT);
         Self {
             max_entries,
             budget,
             max_depth,
             skip_dirs: HashSet::new(),
+            flush,
         }
     }
 }
@@ -181,8 +240,11 @@ pub struct FileSearchState {
     /// than were streamed). Depth pruning does NOT set this (it is invisible in
     /// the `ignore` API), so it reflects the entry-cap + time-budget caps only.
     pub truncated: bool,
-    /// Monotonic version, bumped on each append so readers can detect changes.
+    /// Monotonic version, bumped on each publish so readers can detect changes.
     pub version: u64,
+    /// The tree index of `entries`, built on the walk's thread and published
+    /// with each `version`, so a tree view never builds one.
+    pub tree: Arc<TreeIndex>,
     /// Absolute paths already emitted, for dedup across the MRU seed + traversal.
     seen: HashSet<PathBuf>,
 }
@@ -193,11 +255,13 @@ impl FileSearchState {
     /// `complete = false`.
     pub(crate) fn seeded(seed: Vec<FileEntry>) -> Self {
         let seen = seed.iter().map(|e| e.path.clone()).collect();
+        let tree = Arc::new(TreeIndex::build(&seed));
         Self {
             entries: seed,
             complete: false,
             truncated: false,
             version: 1,
+            tree,
             seen,
         }
     }
@@ -207,8 +271,8 @@ impl FileSearchState {
 ///
 /// Owns an `Arc` clone of the lock (so its lifetime is independent of the
 /// [`FileSearch`]); `Deref`s to [`FileSearchState`] so callers read
-/// `guard.entries`, `guard.complete`, `guard.truncated`, and `guard.version`
-/// directly.
+/// `guard.entries`, `guard.complete`, `guard.truncated`, `guard.version` and
+/// `guard.tree` directly.
 pub struct FileSearchReadGuard {
     guard: ArcRwLockReadGuard<RawRwLock, FileSearchState>,
 }
@@ -260,7 +324,8 @@ impl Drop for FileSearch {
 /// Spawns the streaming traversal of `root` onto the tokio runtime `handle`.
 ///
 /// The `ignore` walk is blocking IO, so it runs on `spawn_blocking`. Found files
-/// are appended to `state` in [`TRAVERSAL_BATCH`]-sized chunks (bumping
+/// are published to `state` every [`SearchBounds::flush`] and once at the end,
+/// each publish carrying the tree index extended by the batch (bumping
 /// `version` and calling `wake` after the write lock is dropped); `cancel` is
 /// checked each iteration. On completion the remainder is appended, `complete`
 /// is set (unless cancelled), and a final `wake` fires.
@@ -282,21 +347,28 @@ pub(crate) fn spawn_traversal(
 ) {
     handle.spawn_blocking(move || {
         tracing::debug!(root = %root.display(), "spawn_traversal walking");
-        // Local dedup set, seeded from the synchronous MRU seed. The traversal is
-        // the only producer after start, so a local set avoids locking per entry.
-        let mut seen: HashSet<PathBuf> = state.read().seen.clone();
+        // Local dedup set and index, seeded from the synchronous MRU seed. The traversal is
+        // the only producer after start, so local copies avoid locking per entry.
+        let (mut seen, mut tree) = {
+            let guard = state.read();
+            let mut tree = TreeIndexBuilder::default();
+            tree.extend(&guard.entries);
+            (guard.seen.clone(), tree)
+        };
         let mut batch: Vec<FileEntry> = Vec::new();
+        let mut last_publish = Instant::now();
 
         let truncated = walk_files(&root, &bounds, &cancel, &mut seen, |entry| {
             batch.push(entry);
-            if batch.len() >= TRAVERSAL_BATCH {
-                append_batch(&state, &mut batch, false, false);
+            if last_publish.elapsed() >= bounds.flush {
+                append_batch(&state, &mut batch, &mut tree, false, false);
                 wake();
+                last_publish = Instant::now();
             }
         });
 
         let complete = !cancel.load(Ordering::SeqCst);
-        append_batch(&state, &mut batch, complete, truncated);
+        append_batch(&state, &mut batch, &mut tree, complete, truncated);
         wake();
     });
 }
@@ -327,12 +399,12 @@ fn walk_files(
     let skip = bounds.skip_dirs.clone();
     let walker = ignore::WalkBuilder::new(root)
         .parents(true)
-        .hidden(false)
+        .hidden(PROJECT_IGNORE.hidden)
         .git_ignore(true)
         .git_global(true)
         .git_exclude(true)
-        .ignore(false)
-        .require_git(false)
+        .ignore(PROJECT_IGNORE.dot_ignore)
+        .require_git(PROJECT_IGNORE.require_git)
         .follow_links(false)
         .max_depth(Some(bounds.max_depth))
         .filter_entry(move |entry| {
@@ -400,8 +472,9 @@ fn walk_files(
 
 /// Appends `batch` (draining it) to the shared state, bumps `version`, marks the
 /// search finished when `complete`, and marks it `truncated` when the walk
-/// stopped early at a cap. The write lock is held only for this short, IO-free
-/// critical section and never across a wake.
+/// stopped early at a cap. `tree` is extended by the batch and its index cloned
+/// before the write lock, which only swaps the clone in. The write lock is held
+/// only for this short, IO-free critical section and never across a wake.
 ///
 /// The batch's paths are also folded into [`FileSearchState::seen`], so the
 /// shared set stays the FULL membership set (MRU seed + every streamed entry).
@@ -411,14 +484,18 @@ fn walk_files(
 fn append_batch(
     state: &Arc<RwLock<FileSearchState>>,
     batch: &mut Vec<FileEntry>,
+    tree: &mut TreeIndexBuilder,
     complete: bool,
     truncated: bool,
 ) {
+    tree.extend(batch);
+    let index = Arc::new(tree.index().clone());
     let mut guard = state.write();
     for entry in batch.iter() {
         guard.seen.insert(entry.path.clone());
     }
     guard.entries.append(batch);
+    guard.tree = index;
     guard.version += 1;
     if complete {
         guard.complete = true;
@@ -475,14 +552,22 @@ fn is_listable_file(path: &Path) -> bool {
 /// already-listed file costs nothing. `paths` and `seen` hold absolute,
 /// already-canonicalized paths; a canonicalization mismatch upstream fails open
 /// to an extra (harmless) walk.
+///
+/// A `listing_truncated` session lacks files by design, so a path's absence
+/// from `seen` is no news of a new file and its re-walk would produce the same
+/// truncated list: only a forced event rescans it.
 pub(crate) fn needs_rescan(
     force: bool,
+    listing_truncated: bool,
     paths: &[PathBuf],
     root: &Path,
     seen: &HashSet<PathBuf>,
 ) -> bool {
     if force {
         return true;
+    }
+    if listing_truncated {
+        return false;
     }
     paths
         .iter()
@@ -553,15 +638,32 @@ impl SessionEntry {
     }
 }
 
-/// Coalesced `wolf_fs_changed` state accumulated while the debounce timer runs.
+/// Coalesced `wolf_fs_changed` state accumulated until the burst's rescan
+/// decision is due ([`Pending::due`]).
 #[derive(Default)]
 struct Pending {
     /// The (canonicalized-where-possible) absolute paths reported so far.
     paths: Vec<PathBuf>,
     /// `true` when any event in the burst was a rename/delete (`force`).
     force: bool,
-    /// `true` while a debounce flush task is scheduled (at most one at a time).
+    /// `true` while a flush task waits for the burst's decision to fall due (at
+    /// most one at a time).
     scheduled: bool,
+    /// The burst's first event; `None` between bursts.
+    first: Option<Instant>,
+    /// The burst's latest event; `None` between bursts.
+    last: Option<Instant>,
+}
+
+impl Pending {
+    /// When the burst's decision is due: once it has been quiet for `debounce`,
+    /// or `max_wait` after its first event, whichever comes first. `None`
+    /// between bursts.
+    fn due(&self, debounce: Duration, max_wait: Duration) -> Option<Instant> {
+        let quiet = self.last? + debounce;
+        let cap = self.first? + max_wait;
+        Some(quiet.min(cap))
+    }
 }
 
 /// The registry of live [`FileSearch`] sessions, driving the fs-event rescan.
@@ -571,18 +673,22 @@ struct Pending {
 /// `wolf_fs_changed` notification; the registry's own filesystem watcher calls
 /// it too, for each event the walk could list. Sessions self-register from
 /// `WolfCore::start_file_search`; an entry whose `cancel` flag is set is dead
-/// and pruned on every notify. Notifications are DEBOUNCED registry-wide
-/// (default 200 ms, `WOLF_RESCAN_DEBOUNCE_MS`), then each surviving session
-/// decides via [`needs_rescan`] and re-walks with walk-then-swap: collect into
-/// a local `Vec`, then replace `entries`/`seen`/`truncated` and bump `version`
+/// and pruned on every notify. Notifications are DEBOUNCED registry-wide on a
+/// trailing edge: a burst is decided once it has gone [`RESCAN_DEBOUNCE_DEFAULT`]
+/// (`WOLF_RESCAN_DEBOUNCE_MS`) without an event, or [`RESCAN_MAX_WAIT_WINDOWS`]
+/// windows after its first event. Then each surviving session decides via
+/// [`needs_rescan`] and re-walks with walk-then-swap: collect into a local
+/// `Vec`, then replace `entries`/`seen`/`tree`/`truncated` and bump `version`
 /// under one short write lock, firing the session wake after the lock drops.
 pub struct SearchRegistry {
     /// The core's tokio runtime handle: the debounce timer runs on it and each
     /// rescan walk runs on its blocking pool.
     handle: tokio::runtime::Handle,
-    /// The coalescing window between the first notify of a burst and the rescan
-    /// decision.
+    /// How long a burst must go without an event before its rescan decision.
     debounce: Duration,
+    /// The longest a burst waits for its decision, from its first event:
+    /// `debounce` times [`RESCAN_MAX_WAIT_WINDOWS`].
+    max_wait: Duration,
     /// The live sessions. A brief `Mutex`, never held across IO or a wake.
     sessions: Mutex<Vec<Arc<SessionEntry>>>,
     /// The burst being coalesced. A brief `Mutex`, never held across IO.
@@ -630,6 +736,7 @@ impl SearchRegistry {
             Self {
                 handle,
                 debounce,
+                max_wait: debounce * RESCAN_MAX_WAIT_WINDOWS,
                 sessions: Mutex::new(Vec::new()),
                 pending: Mutex::new(Pending::default()),
                 watch_tx,
@@ -654,8 +761,9 @@ impl SearchRegistry {
         self.send_watch(WatchMsg::Reconcile);
     }
 
-    /// Folds one `wolf_fs_changed` event into the pending burst and (on the
-    /// first event of a burst) schedules the debounce flush.
+    /// Folds one `wolf_fs_changed` event into the pending burst, marking it the
+    /// burst's latest, and (on the first event of a burst) schedules the flush,
+    /// which waits until [`Pending::due`] before it decides.
     ///
     /// `path` is the reported absolute path (canonicalized by the caller where
     /// possible); `force` is `true` for renames/deletes (`BufFilePost` /
@@ -678,22 +786,33 @@ impl SearchRegistry {
         }
 
         let schedule = {
+            let now = Instant::now();
             let mut pending = self.pending.lock();
             pending.paths.push(path);
             pending.force |= force;
+            pending.last = Some(now);
             if pending.scheduled {
                 false
             } else {
                 pending.scheduled = true;
+                pending.first = Some(now);
                 true
             }
         };
 
         if schedule {
             let registry = Arc::clone(self);
-            let debounce = self.debounce;
+            let (debounce, max_wait) = (self.debounce, self.max_wait);
             self.handle.spawn(async move {
-                tokio::time::sleep(debounce).await;
+                loop {
+                    let due = registry.pending.lock().due(debounce, max_wait);
+                    match due {
+                        Some(at) if Instant::now() < at => {
+                            tokio::time::sleep_until(at.into()).await;
+                        }
+                        _ => break,
+                    }
+                }
                 registry.flush_pending();
             });
         }
@@ -702,15 +821,18 @@ impl SearchRegistry {
     /// Drains the coalesced burst and requests a rescan of every live session
     /// whose [`needs_rescan`] says the burst could have changed its listing.
     ///
-    /// Runs on the tokio runtime after the debounce sleep. The pending state is
-    /// taken (and `scheduled` cleared) under one brief lock, so an event
-    /// arriving after the take starts a fresh burst with its own flush. The
+    /// Runs on the tokio runtime once the burst's decision is due. The pending
+    /// state is taken (and `scheduled`, `first` and `last` cleared) under one
+    /// brief lock, so an event arriving after the take starts a fresh burst
+    /// with its own flush. The
     /// per-session decision reads the session's `seen` under a read guard bound
     /// to a local, dropped before the rescan is requested.
     fn flush_pending(self: &Arc<Self>) {
         let (paths, force) = {
             let mut pending = self.pending.lock();
             pending.scheduled = false;
+            pending.first = None;
+            pending.last = None;
             (
                 std::mem::take(&mut pending.paths),
                 std::mem::replace(&mut pending.force, false),
@@ -721,7 +843,7 @@ impl SearchRegistry {
         for entry in sessions {
             let decision = {
                 let guard = entry.state.read();
-                needs_rescan(force, &paths, &entry.root, &guard.seen)
+                needs_rescan(force, guard.truncated, &paths, &entry.root, &guard.seen)
                 // Read guard drops here, before any rescan work.
             };
             if decision {
@@ -814,10 +936,11 @@ fn request_rescan(entry: Arc<SessionEntry>, handle: &tokio::runtime::Handle) {
 /// session's [`SearchBounds::budget`]) for the INITIAL traversal to reach
 /// `complete`, so a swap never races [`append_batch`]. Then re-seeds from
 /// `MruStore::recent(&root)` (which prunes rows for since-deleted files),
-/// re-walks into a LOCAL vec via [`walk_files`] (no lock held across IO), and
-/// — unless the result equals the current listing (a no-op, e.g. `:bdelete` of
-/// a still-existing file) — replaces `entries`/`seen`/`truncated` and bumps
-/// `version` under one short write lock, keeping `complete = true`. The
+/// re-walks into a LOCAL vec via [`walk_files`] (no lock held across IO), builds
+/// its tree index, and — unless the result equals the current listing (a no-op,
+/// e.g. `:bdelete` of a still-existing file) — replaces
+/// `entries`/`seen`/`tree`/`truncated` and bumps `version` under one short
+/// write lock, keeping `complete = true`. The
 /// session wake fires once, strictly after the lock drops.
 fn rescan_session(entry: &SessionEntry) {
     // The initial walk is bounded by its own budget, so wait that plus slack; on elapse the
@@ -864,6 +987,7 @@ fn rescan_session(entry: &SessionEntry) {
     if entry.cancel.load(Ordering::SeqCst) {
         return;
     }
+    let tree = Arc::new(TreeIndex::build(&entries));
 
     let swapped = {
         let mut guard = entry.state.write();
@@ -874,6 +998,7 @@ fn rescan_session(entry: &SessionEntry) {
         } else {
             guard.entries = entries;
             guard.seen = seen;
+            guard.tree = tree;
             guard.truncated = truncated;
             guard.version += 1;
             true
@@ -1008,7 +1133,8 @@ impl Watching {
     /// A watch that goes live forwards each desired root under it once, as a
     /// non-force path: the session's walk may have started before the watch,
     /// and a change in that gap would otherwise be lost. A root is a directory,
-    /// never in `seen`, so [`needs_rescan`] rescans the sessions rooted there.
+    /// never in `seen`, so [`needs_rescan`] rescans the untruncated sessions
+    /// rooted there.
     fn reconcile(&mut self, registry: &Weak<SearchRegistry>) -> bool {
         let Some(live) = registry.upgrade() else {
             return false;
@@ -1386,7 +1512,7 @@ impl WatchFilter {
 }
 
 // Unit tests for [`needs_rescan`]: `force` always rescans, otherwise only a path under `root`
-// that is absent from `seen` does.
+// that is absent from `seen` does, and never in a truncated listing.
 #[cfg(test)]
 mod rescan_decision_tests {
     use super::*;
@@ -1406,7 +1532,7 @@ mod rescan_decision_tests {
         // Force (BufFilePost / BufDelete) short-circuits everything: even with
         // no paths at all, the rescan must run.
         assert!(
-            needs_rescan(true, &[], &root(), &seen(&[])),
+            needs_rescan(true, false, &[], &root(), &seen(&[])),
             "force must rescan even with an empty path list"
         );
         // …and a force with a path that would otherwise be skipped (already
@@ -1414,6 +1540,7 @@ mod rescan_decision_tests {
         assert!(
             needs_rescan(
                 true,
+                false,
                 &[PathBuf::from("/root/project/known.md")],
                 &root(),
                 &seen(&["/root/project/known.md"]),
@@ -1426,6 +1553,7 @@ mod rescan_decision_tests {
     fn new_path_under_root_rescans() {
         assert!(
             needs_rescan(
+                false,
                 false,
                 &[PathBuf::from("/root/project/fresh.md")],
                 &root(),
@@ -1440,6 +1568,7 @@ mod rescan_decision_tests {
         assert!(
             !needs_rescan(
                 false,
+                false,
                 &[PathBuf::from("/root/project/known.md")],
                 &root(),
                 &seen(&["/root/project/known.md"]),
@@ -1453,6 +1582,7 @@ mod rescan_decision_tests {
         assert!(
             !needs_rescan(
                 false,
+                false,
                 &[PathBuf::from("/elsewhere/other.md")],
                 &root(),
                 &seen(&[]),
@@ -1464,7 +1594,7 @@ mod rescan_decision_tests {
     #[test]
     fn empty_paths_without_force_skips() {
         assert!(
-            !needs_rescan(false, &[], &root(), &seen(&[])),
+            !needs_rescan(false, false, &[], &root(), &seen(&[])),
             "no force and no paths must NOT trigger a rescan"
         );
     }
@@ -1476,6 +1606,7 @@ mod rescan_decision_tests {
         assert!(
             needs_rescan(
                 false,
+                false,
                 &[
                     PathBuf::from("/root/project/known.md"),
                     PathBuf::from("/elsewhere/other.md"),
@@ -1485,6 +1616,65 @@ mod rescan_decision_tests {
                 &seen(&["/root/project/known.md"]),
             ),
             "one new under-root path in a batch must be enough to rescan"
+        );
+    }
+
+    #[test]
+    fn truncated_listing_skips_an_unlisted_path() {
+        assert!(
+            !needs_rescan(
+                false,
+                true,
+                &[PathBuf::from("/root/project/fresh.md")],
+                &root(),
+                &seen(&["/root/project/known.md"]),
+            ),
+            "an unlisted path must NOT rescan a truncated listing, which lacks files by design"
+        );
+    }
+
+    #[test]
+    fn truncated_listing_rescans_on_force() {
+        assert!(
+            needs_rescan(true, true, &[], &root(), &seen(&[])),
+            "a forced event must rescan a truncated listing"
+        );
+    }
+}
+
+// Unit tests for [`Pending::due`]: the trailing edge of a burst, capped at the max wait after
+// its first event.
+#[cfg(test)]
+mod debounce_tests {
+    use super::*;
+
+    #[test]
+    fn due_waits_for_the_burst_to_go_quiet() {
+        let t0 = Instant::now();
+        let pending = Pending {
+            first: Some(t0),
+            last: Some(t0 + Duration::from_millis(300)),
+            ..Pending::default()
+        };
+        assert_eq!(
+            pending.due(Duration::from_millis(200), Duration::from_secs(2)),
+            Some(t0 + Duration::from_millis(500)),
+            "the decision must wait a debounce window past the latest event"
+        );
+    }
+
+    #[test]
+    fn due_is_capped_at_the_max_wait() {
+        let t0 = Instant::now();
+        let pending = Pending {
+            first: Some(t0),
+            last: Some(t0 + Duration::from_millis(1900)),
+            ..Pending::default()
+        };
+        assert_eq!(
+            pending.due(Duration::from_millis(200), Duration::from_secs(2)),
+            Some(t0 + Duration::from_secs(2)),
+            "a burst that never goes quiet must be decided at the max wait after its first event"
         );
     }
 }
@@ -1506,7 +1696,13 @@ mod append_batch_seen_tests {
             mru_rank: None,
         }];
 
-        append_batch(&state, &mut batch, false, false);
+        append_batch(
+            &state,
+            &mut batch,
+            &mut TreeIndexBuilder::default(),
+            false,
+            false,
+        );
 
         let guard = state.read();
         assert!(
@@ -1572,6 +1768,7 @@ mod watch_tests {
             budget: Duration::from_secs(60),
             max_depth: 3,
             skip_dirs: HashSet::from([root.join("skipme")]),
+            flush: TRAVERSAL_FLUSH_DEFAULT,
         };
 
         let mut listed = HashSet::new();

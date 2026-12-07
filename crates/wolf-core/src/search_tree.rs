@@ -364,8 +364,7 @@ impl SearchProjection {
 }
 
 /// Memoizes a session's [`SearchProjection`] on its version and budget, so every
-/// read of one version at one budget shares one build. Modelled on
-/// [`crate::tree::TreeIndexCache`].
+/// read of one version at one budget shares one build.
 #[derive(Default)]
 pub struct SearchProjectionCache {
     cached: Option<Arc<SearchProjection>>,
