@@ -262,6 +262,103 @@ const WAIT_ENDED_EVENT: &str = "wolf_wait_ended";
 /// still connected, dropping the waits of the others.
 const WAIT_LIVE_REQUEST: &str = "wolf_wait_live";
 
+/// A notification `runtime/nvim/init.lua` sends core, decoded from its name by
+/// [`LuaNotification::from_name`]. [`RedrawHandler::handle_notify`] matches every variant, so
+/// every name `from_name` decodes has a decoder; `crates/wolf-core/tests/lua_contract.rs`
+/// checks each name `init.lua` sends against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LuaNotification {
+    /// [`CURRENT_FILE_EVENT`].
+    CurrentFile,
+    /// [`BUFFERS_EVENT`].
+    Buffers,
+    /// [`FULL_WIDTH_EVENT`].
+    FullWidth,
+    /// [`ACTIVE_WIN_EVENT`].
+    ActiveWin,
+    /// [`TABPAGE_EVENT`].
+    Tabpage,
+    /// [`LAYOUT_EVENT`].
+    Layout,
+    /// [`COMMAND_EVENT`].
+    Command,
+    /// [`CWD_EVENT`].
+    Cwd,
+    /// [`THEME_EVENT`].
+    Theme,
+    /// [`PREVIEW_EVENT`].
+    Preview,
+    /// [`MARKDOWN_DIRTY_EVENT`].
+    MarkdownDirty,
+    /// [`MARKDOWN_CURSOR_EVENT`].
+    MarkdownCursor,
+    /// [`TAB_CWDS_EVENT`].
+    TabCwds,
+    /// [`OPEN_FILES_EVENT`].
+    OpenFiles,
+    /// [`FS_CHANGED_EVENT`].
+    FsChanged,
+    /// [`TERMINAL_WIPED_EVENT`].
+    TerminalWiped,
+    /// [`TERMINAL_OPEN_EVENT`].
+    TerminalOpen,
+    /// [`TERMINAL_SPLIT_EVENT`].
+    TerminalSplit,
+    /// [`WAIT_ENDED_EVENT`].
+    WaitEnded,
+}
+
+impl LuaNotification {
+    /// The notification named `name`, or `None` for a name core does not decode.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            CURRENT_FILE_EVENT => Some(Self::CurrentFile),
+            BUFFERS_EVENT => Some(Self::Buffers),
+            FULL_WIDTH_EVENT => Some(Self::FullWidth),
+            ACTIVE_WIN_EVENT => Some(Self::ActiveWin),
+            TABPAGE_EVENT => Some(Self::Tabpage),
+            LAYOUT_EVENT => Some(Self::Layout),
+            COMMAND_EVENT => Some(Self::Command),
+            CWD_EVENT => Some(Self::Cwd),
+            THEME_EVENT => Some(Self::Theme),
+            PREVIEW_EVENT => Some(Self::Preview),
+            MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
+            MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
+            TAB_CWDS_EVENT => Some(Self::TabCwds),
+            OPEN_FILES_EVENT => Some(Self::OpenFiles),
+            FS_CHANGED_EVENT => Some(Self::FsChanged),
+            TERMINAL_WIPED_EVENT => Some(Self::TerminalWiped),
+            TERMINAL_OPEN_EVENT => Some(Self::TerminalOpen),
+            TERMINAL_SPLIT_EVENT => Some(Self::TerminalSplit),
+            WAIT_ENDED_EVENT => Some(Self::WaitEnded),
+            _ => None,
+        }
+    }
+}
+
+/// A request `runtime/nvim/init.lua` sends core, decoded from its name by
+/// [`LuaRequest::from_name`]. [`RedrawHandler::handle_request`] answers every variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LuaRequest {
+    /// [`BARRIER_REQUEST`].
+    Barrier,
+    /// [`WAIT_LIVE_REQUEST`].
+    WaitLive,
+}
+
+impl LuaRequest {
+    /// The request named `name`, or `None` for a name core does not answer.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            BARRIER_REQUEST => Some(Self::Barrier),
+            WAIT_LIVE_REQUEST => Some(Self::WaitLive),
+            _ => None,
+        }
+    }
+}
+
 /// `nvim-rs` [`Handler`] that applies redraw batches to a [`SharedSnapshot`].
 #[derive(Clone)]
 pub struct RedrawHandler {
@@ -339,63 +436,67 @@ impl Handler for RedrawHandler {
     type Writer = Compat<ChildStdin>;
 
     async fn handle_notify(&self, name: String, args: Vec<Value>, _neovim: Neovim<Self::Writer>) {
-        match name.as_str() {
-            "redraw" => {
-                let outcome = self.fold.lock().await.apply(args).await;
-                if !outcome.closed_wins.is_empty() {
-                    self.nav_history.lock().prune_many(&outcome.closed_wins);
-                }
-                // Pushed after the snapshot lock dropped, which no session lock may nest in.
-                if let Some(defaults) = outcome.defaults {
-                    self.terminals.set_default_colours(defaults.fg, defaults.bg);
-                }
-                if outcome.flushed {
-                    (self.wake)();
-                }
+        if name == "redraw" {
+            let outcome = self.fold.lock().await.apply(args).await;
+            if !outcome.closed_wins.is_empty() {
+                self.nav_history.lock().prune_many(&outcome.closed_wins);
             }
-            CURRENT_FILE_EVENT => {
+            // Pushed after the snapshot lock dropped, which no session lock may nest in.
+            if let Some(defaults) = outcome.defaults {
+                self.terminals.set_default_colours(defaults.fg, defaults.bg);
+            }
+            if outcome.flushed {
+                (self.wake)();
+            }
+            return;
+        }
+        let Some(notification) = LuaNotification::from_name(&name) else {
+            return;
+        };
+        match notification {
+            LuaNotification::CurrentFile => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_current_file` changed it.
                 if self.apply_current_file(args).await {
                     (self.wake)();
                 }
             }
-            BUFFERS_EVENT => {
+            LuaNotification::Buffers => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_buffers` changed it.
                 if self.apply_buffers(args).await {
                     (self.wake)();
                 }
             }
-            TAB_CWDS_EVENT => {
+            LuaNotification::TabCwds => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_tab_cwds` changed it.
                 if self.apply_tab_cwds(args).await {
                     (self.wake)();
                 }
             }
-            OPEN_FILES_EVENT => {
+            LuaNotification::OpenFiles => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_open_files` changed it.
                 if self.apply_open_files(args).await {
                     (self.wake)();
                 }
             }
-            FULL_WIDTH_EVENT => {
+            LuaNotification::FullWidth => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_full_width` changed it.
                 if self.apply_full_width(args).await {
                     (self.wake)();
                 }
             }
-            ACTIVE_WIN_EVENT => {
+            LuaNotification::ActiveWin => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_active_win` changed it.
                 if self.apply_active_win(args).await {
                     (self.wake)();
                 }
             }
-            TABPAGE_EVENT => {
+            LuaNotification::Tabpage => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_tabpage` changed it.
                 if self.apply_tabpage(args).await {
                     (self.wake)();
                 }
             }
-            LAYOUT_EVENT => {
+            LuaNotification::Layout => {
                 // Out-of-band, no `seq` bump: queue under a brief Mutex, never the snapshot lock, and
                 // wake the front-end to drain it.
                 if let Some(intent) = args.first().and_then(LayoutIntent::from_payload) {
@@ -403,7 +504,7 @@ impl Handler for RedrawHandler {
                 }
                 (self.wake)();
             }
-            COMMAND_EVENT => {
+            LuaNotification::Command => {
                 // Out-of-band, no `seq` bump: queue under a brief Mutex, never the snapshot lock, and
                 // wake the front-end to drain it. An unknown id is dropped.
                 if let Some(command) = args
@@ -415,13 +516,13 @@ impl Handler for RedrawHandler {
                 }
                 (self.wake)();
             }
-            THEME_EVENT => {
+            LuaNotification::Theme => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_theme` changed it.
                 if self.apply_theme(args).await {
                     (self.wake)();
                 }
             }
-            TERMINAL_WIPED_EVENT => {
+            LuaNotification::TerminalWiped => {
                 // No snapshot write, no `seq` bump; wakes because `live_terminals` and
                 // `terminal_frame` change once `on_wiped` has dropped the session.
                 if let Some(id) = args.first().and_then(Value::as_u64).filter(|id| *id > 0) {
@@ -429,14 +530,14 @@ impl Handler for RedrawHandler {
                 }
                 (self.wake)();
             }
-            TERMINAL_OPEN_EVENT => {
+            LuaNotification::TerminalOpen => {
                 // No snapshot write, no `seq` bump, no wake: the registry spawns and binds on the
                 // runtime, and the bind's `wolf_buffers` emit wakes the front-end.
                 if let Some(win) = args.first().and_then(ext_handle) {
                     self.terminals.open_in_window(win);
                 }
             }
-            TERMINAL_SPLIT_EVENT => {
+            LuaNotification::TerminalSplit => {
                 // No snapshot write, no `seq` bump, no wake, as for `TERMINAL_OPEN_EVENT`.
                 let id = args.first().and_then(Value::as_u64).filter(|id| *id > 0);
                 let orientation = match args.get(1).and_then(Value::as_str) {
@@ -448,25 +549,25 @@ impl Handler for RedrawHandler {
                     self.terminals.split_session(TerminalId(id), orientation);
                 }
             }
-            PREVIEW_EVENT => {
+            LuaNotification::Preview => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_previews` changed it.
                 if self.apply_previews(args).await {
                     (self.wake)();
                 }
             }
-            MARKDOWN_DIRTY_EVENT => {
+            LuaNotification::MarkdownDirty => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_markdown_dirty` changed it.
                 if self.apply_markdown_dirty(args).await {
                     (self.wake)();
                 }
             }
-            MARKDOWN_CURSOR_EVENT => {
+            LuaNotification::MarkdownCursor => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_markdown_cursor` changed it.
                 if self.apply_markdown_cursor(args).await {
                     (self.wake)();
                 }
             }
-            FS_CHANGED_EVENT => {
+            LuaNotification::FsChanged => {
                 // Not render state: no lock, no `seq`, no wake; a rescan that swaps wakes its session.
                 // See notes/crates/wolf-core/src/redraw.rs.md#fs-change-events
                 if let Some(pair) = args.first().and_then(Value::as_array) {
@@ -481,12 +582,12 @@ impl Handler for RedrawHandler {
                     }
                 }
             }
-            CWD_EVENT => {
+            LuaNotification::Cwd => {
                 // No wake: the `:cd` that fired this flushes a redraw after it, and that flush's
                 // wake shows the new `live_cwd` to the front-ends.
                 self.apply_cwd(args);
             }
-            WAIT_ENDED_EVENT => {
+            LuaNotification::WaitEnded => {
                 let status = args
                     .get(1)
                     .and_then(Value::as_i64)
@@ -496,7 +597,6 @@ impl Handler for RedrawHandler {
                     self.waits.end(id, status);
                 }
             }
-            _ => {}
         }
     }
 
@@ -506,13 +606,13 @@ impl Handler for RedrawHandler {
         args: Vec<Value>,
         _neovim: Neovim<Self::Writer>,
     ) -> Result<Value, Value> {
-        match name.as_str() {
-            BARRIER_REQUEST => Ok(Value::Nil),
-            WAIT_LIVE_REQUEST => {
+        match LuaRequest::from_name(&name) {
+            Some(LuaRequest::Barrier) => Ok(Value::Nil),
+            Some(LuaRequest::WaitLive) => {
                 let live = self.waits.live(&wait_ids(args.first()));
                 Ok(Value::Array(live.into_iter().map(Value::from).collect()))
             }
-            _ => Err(Value::from(format!("unknown request: {name}"))),
+            None => Err(Value::from(format!("unknown request: {name}"))),
         }
     }
 }

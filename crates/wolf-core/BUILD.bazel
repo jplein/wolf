@@ -285,6 +285,8 @@ wolf_nvim_test(name = "layout_intents")
 
 wolf_nvim_test(name = "commands")
 
+wolf_nvim_test(name = "lua_contract")
+
 wolf_nvim_test(
     name = "ex_interception",
     # Medium: the refusals wait out settles for closes that must not happen.

@@ -1,0 +1,97 @@
+//! The `_G.wolf_*` helpers of `runtime/nvim/init.lua` that core calls over `nvim_exec_lua`.
+//!
+//! [`LuaHelper`] names every one of them, and core builds the Lua code of each call from a
+//! variant, never from a name typed into the code, so
+//! `crates/wolf-core/tests/lua_contract.rs` checks each name against a live Neovim's `_G`. What
+//! each helper does is its entry in `specs/init-lua-contract.md`.
+
+/// Emits [`LuaHelper`] and its name tables from one list, so [`LuaHelper::ALL`] holds every
+/// variant; do not unwrap it into a plain `enum`.
+macro_rules! declare_helpers {
+    ($($variant:ident => $name:literal,)+) => {
+        /// A `_G.wolf_*` helper of `runtime/nvim/init.lua` that core calls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum LuaHelper {
+            $(
+                #[doc = concat!("`_G.", $name, "`.")]
+                $variant,
+            )+
+        }
+
+        impl LuaHelper {
+            /// Every helper core calls.
+            pub const ALL: &'static [Self] = &[$(Self::$variant,)+];
+
+            /// The helper's global name in `init.lua`.
+            #[must_use]
+            pub const fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)+
+                }
+            }
+
+            /// The `nvim_exec_lua` code that calls the helper with the call's arguments and
+            /// discards what it returns.
+            pub(crate) const fn call(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!($name, "(...)"),)+
+                }
+            }
+
+            /// The `nvim_exec_lua` code that calls the helper with the call's arguments and
+            /// returns what it returns.
+            pub(crate) const fn call_returning(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("return ", $name, "(...)"),)+
+                }
+            }
+        }
+    };
+}
+
+declare_helpers! {
+    BufPathCmd => "wolf_buf_path_cmd",
+    ClosePane => "wolf_close_pane",
+    CloseTab => "wolf_close_tab",
+    CloseTabpage => "wolf_close_tabpage",
+    CreateTabpage => "wolf_create_tabpage",
+    EditInOther => "wolf_edit_in_other",
+    EditSource => "wolf_edit_source",
+    HasUnsaved => "wolf_has_unsaved",
+    HighlightCodeBlocks => "wolf_highlight_code_blocks",
+    HistoryOpen => "wolf_history_open",
+    HistorySetBuf => "wolf_history_set_buf",
+    NameUntitledCurrent => "wolf_name_untitled_current",
+    NewUntitled => "wolf_new_untitled",
+    OpenPreview => "wolf_open_preview",
+    OpenSplitLeft => "wolf_open_split_left",
+    PathCmd => "wolf_path_cmd",
+    PinBrowserPreview => "wolf_pin_browser_preview",
+    PreviewBuffer => "wolf_preview_buffer",
+    PreviewFile => "wolf_preview_file",
+    PreviewInOther => "wolf_preview_in_other",
+    RebuildLayout => "wolf_rebuild_layout",
+    RefuseUnsaved => "wolf_refuse_unsaved",
+    SetWindowCursor => "wolf_set_window_cursor",
+    SetupBufferTracking => "wolf_setup_buffer_tracking",
+    SetupCommands => "wolf_setup_commands",
+    SetupCurrentFileTracking => "wolf_setup_current_file_tracking",
+    SetupDirTracking => "wolf_setup_dir_tracking",
+    SetupFsEvents => "wolf_setup_fs_events",
+    SetupFullWidth => "wolf_setup_full_width",
+    SetupLayout => "wolf_setup_layout",
+    SetupOpenFiles => "wolf_setup_open_files",
+    SetupPreview => "wolf_setup_preview",
+    SetupTabs => "wolf_setup_tabs",
+    SetupTerminals => "wolf_setup_terminals",
+    SetupThemeTracking => "wolf_setup_theme_tracking",
+    SetupViewTracking => "wolf_setup_view_tracking",
+    SplitPane => "wolf_split_pane",
+    SwitchBuffer => "wolf_switch_buffer",
+    TerminalBind => "wolf_terminal_bind",
+    TerminalClose => "wolf_terminal_close",
+    TerminalExited => "wolf_terminal_exited",
+    ToggleFullWidth => "wolf_toggle_full_width",
+    ToggleTerminal => "wolf_toggle_terminal",
+    WaitRegister => "wolf_wait_register",
+}

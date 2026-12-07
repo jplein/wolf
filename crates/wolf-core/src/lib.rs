@@ -41,6 +41,7 @@
 //! - [`input`]: abstract input events and their translation to Neovim RPC.
 //! - [`redraw`]: the `redraw` handler that folds events into the snapshot.
 //! - [`nvim`]: spawning/supervising the captive, hermetic Neovim.
+//! - [`lua_helper`]: the `init.lua` helpers core calls ([`LuaHelper`]).
 //! - [`restart_budget`]: how often core restarts a crashed Neovim by itself
 //!   ([`RestartBudget`], asked through [`WolfCore::may_auto_restart`]).
 //! - [`search`]: the ripgrep-backed, streaming content search and its
@@ -83,6 +84,7 @@ pub mod layout;
 pub mod licenses;
 pub mod liveness;
 pub mod logging;
+pub mod lua_helper;
 pub mod markdown;
 pub mod mru;
 pub mod nav_history;
@@ -128,6 +130,7 @@ pub use licenses::{
 };
 pub use liveness::Liveness;
 pub use logging::init_tracing;
+pub use lua_helper::LuaHelper;
 pub use markdown::{
     code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
     CodeBlockInfo, HighlightSpan, HighlightStyle, PreviewTheme, WidthMode, MARKER_COLUMN_STRIDE,
@@ -146,7 +149,7 @@ pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;
 pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey};
 pub use recent_dirs::{RecentDirs, RECENT_DIRS_LIMIT};
-pub use redraw::WakeFn;
+pub use redraw::{LuaNotification, LuaRequest, WakeFn};
 pub use render::{
     Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
     HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewInfo, Pum, PumItem,

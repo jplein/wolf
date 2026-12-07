@@ -23,6 +23,7 @@ use tokio::task::JoinHandle;
 use crate::buffer_picker::BufInfo;
 use crate::command::COMMAND_SPECS;
 use crate::input::Nvim;
+use crate::lua_helper::LuaHelper;
 use crate::redraw::{RedrawHandler, WakeFn};
 use crate::state::{create_private_dir, ensure_private_dir};
 
@@ -498,7 +499,7 @@ impl NvimProcess {
     /// Markdown file, else `0`, and pins that buffer for the browser preview.
     ///
     /// Runs one static, mode-agnostic Lua snippet over `nvim_exec_lua` (no string
-    /// interpolation), `wolf_pin_browser_preview()`, which records the pin and sends the
+    /// interpolation), `_G.wolf_pin_browser_preview`, which records the pin and sends the
     /// buffer's `wolf_markdown_dirty` at once, so the loopback server's `tick` route reads the
     /// current tick before the first edit. The browser-preview command
     /// ([`crate::api::WolfCore::open_in_browser`]) uses this to PIN the source
@@ -513,7 +514,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_pin_browser_preview()"),
+                        Value::from(LuaHelper::PinBrowserPreview.call_returning()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -580,7 +581,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_open_preview(...)"),
+                        Value::from(LuaHelper::OpenPreview.call_returning()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -600,7 +601,7 @@ impl NvimProcess {
     pub fn close_tab(
         &self,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
-        self.bool_helper("wolf_close_tab")
+        self.bool_helper(LuaHelper::CloseTab)
     }
 
     /// Runs Close Window's and Quit's silent ask, the `_G.wolf_has_unsaved` helper
@@ -610,7 +611,7 @@ impl NvimProcess {
     pub fn has_unsaved(
         &self,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
-        self.bool_helper("wolf_has_unsaved")
+        self.bool_helper(LuaHelper::HasUnsaved)
     }
 
     /// Runs the `_G.wolf_refuse_unsaved` helper (defined in `runtime/nvim/init.lua`) —
@@ -620,7 +621,7 @@ impl NvimProcess {
     pub fn refuse_unsaved(
         &self,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
-        self.bool_helper("wolf_refuse_unsaved")
+        self.bool_helper(LuaHelper::RefuseUnsaved)
     }
 
     /// Whether Neovim waits on the user, from `nvim_get_mode`: `blocking`, as after `<C-w>` or a
@@ -640,20 +641,17 @@ impl NvimProcess {
         }
     }
 
-    /// Runs `return <helper>()` over `nvim_exec_lua` and reads its boolean answer.
+    /// Runs `helper` over `nvim_exec_lua` and reads its boolean answer.
     fn bool_helper(
         &self,
-        helper: &'static str,
+        helper: LuaHelper,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
         let nvim = self.nvim.clone();
         async move {
             let value = nvim
                 .call(
                     "nvim_exec_lua",
-                    vec![
-                        Value::from(format!("return {helper}()")),
-                        Value::Array(vec![]),
-                    ],
+                    vec![Value::from(helper.call_returning()), Value::Array(vec![])],
                 )
                 .await
                 .map_err(|e| NvimError::Rpc(e.to_string()))?
@@ -661,7 +659,7 @@ impl NvimProcess {
 
             value
                 .as_bool()
-                .ok_or_else(|| NvimError::Rpc(format!("{helper} returned {value}")))
+                .ok_or_else(|| NvimError::Rpc(format!("{} returned {value}", helper.name())))
         }
     }
 
@@ -683,7 +681,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_edit_source(...)"),
+                        Value::from(LuaHelper::EditSource.call_returning()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -724,7 +722,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_preview_file(...)"),
+                        Value::from(LuaHelper::PreviewFile.call_returning()),
                         Value::Array(vec![Value::from(win), Value::from(path)]),
                     ],
                 )
@@ -764,7 +762,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_preview_buffer(...)"),
+                        Value::from(LuaHelper::PreviewBuffer.call_returning()),
                         Value::Array(vec![Value::from(win), Value::from(bufnr)]),
                     ],
                 )
@@ -799,7 +797,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_preview_in_other(...)"),
+                        Value::from(LuaHelper::PreviewInOther.call_returning()),
                         Value::Array(vec![Value::from(target_win)]),
                     ],
                 )
@@ -834,7 +832,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_edit_in_other(...)"),
+                        Value::from(LuaHelper::EditInOther.call_returning()),
                         Value::Array(vec![Value::from(target_win)]),
                     ],
                 )
@@ -863,7 +861,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_open_split_left(...)"),
+                        Value::from(LuaHelper::OpenSplitLeft.call_returning()),
                         Value::Array(vec![Value::from(path)]),
                     ],
                 )
@@ -905,7 +903,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_history_open(...)"),
+                        Value::from(LuaHelper::HistoryOpen.call_returning()),
                         Value::Array(vec![Value::from(win), Value::from(path)]),
                     ],
                 )
@@ -941,7 +939,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_history_set_buf(...)"),
+                        Value::from(LuaHelper::HistorySetBuf.call_returning()),
                         Value::Array(vec![Value::from(win), Value::from(bufnr)]),
                     ],
                 )
@@ -1026,7 +1024,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_preview(...)"),
+                    Value::from(LuaHelper::SetupPreview.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1056,7 +1054,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_create_tabpage(...)"),
+                        Value::from(LuaHelper::CreateTabpage.call_returning()),
                         Value::Array(vec![Value::from(cwd)]),
                     ],
                 )
@@ -1092,7 +1090,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from("return wolf_rebuild_layout(...)"),
+                        Value::from(LuaHelper::RebuildLayout.call_returning()),
                         Value::Array(vec![Value::from(spec_json)]),
                     ],
                 )
@@ -1158,7 +1156,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_close_tabpage(...)"),
+                    Value::from(LuaHelper::CloseTabpage.call()),
                     Value::Array(vec![Value::from(handle)]),
                 ],
             )
@@ -1205,7 +1203,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_tabs(...)"),
+                    Value::from(LuaHelper::SetupTabs.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1249,7 +1247,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_open_files(...)"),
+                    Value::from(LuaHelper::SetupOpenFiles.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1292,7 +1290,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_fs_events(...)"),
+                    Value::from(LuaHelper::SetupFsEvents.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1308,15 +1306,15 @@ impl NvimProcess {
     /// `_G.wolf_setup_view_tracking` helper (defined in `runtime/nvim/init.lua`)
     /// emits no `rpcnotify` — it only maintains an in-nvim `(winid, bufnr) ->
     /// winsaveview()` cache (via `BufLeave`/`WinLeave`/`WinClosed` autocmds) and
-    /// defines the `_G.wolf_switch_buffer` helper that reads it. So this is a bare
-    /// `nvim_exec_lua("wolf_setup_view_tracking()", [])` with no payload.
+    /// defines the `_G.wolf_switch_buffer` helper that reads it. So this calls
+    /// `_G.wolf_setup_view_tracking` over `nvim_exec_lua` with no arguments.
     pub async fn setup_view_tracking(&self) -> Result<(), NvimError> {
         let _ = self
             .nvim
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_view_tracking()"),
+                    Value::from(LuaHelper::SetupViewTracking.call()),
                     Value::Array(vec![]),
                 ],
             )
@@ -1355,7 +1353,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_terminals(...)"),
+                    Value::from(LuaHelper::SetupTerminals.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1446,7 +1444,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_current_file_tracking(...)"),
+                    Value::from(LuaHelper::SetupCurrentFileTracking.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1489,7 +1487,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_buffer_tracking(...)"),
+                    Value::from(LuaHelper::SetupBufferTracking.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1532,7 +1530,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_full_width(...)"),
+                    Value::from(LuaHelper::SetupFullWidth.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1575,7 +1573,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_layout(...)"),
+                    Value::from(LuaHelper::SetupLayout.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1617,7 +1615,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_dir_tracking(...)"),
+                    Value::from(LuaHelper::SetupDirTracking.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1660,7 +1658,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_theme_tracking(...)"),
+                    Value::from(LuaHelper::SetupThemeTracking.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1711,7 +1709,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from("wolf_setup_commands(...)"),
+                    Value::from(LuaHelper::SetupCommands.call()),
                     Value::Array(vec![Value::from(chan), commands]),
                 ],
             )
@@ -1803,16 +1801,13 @@ impl NvimProcess {
     }
 }
 
-/// Runs `init.lua` helper `name` with `args` and returns its integer result, over a bare
+/// Runs `init.lua` helper `helper` with `args` and returns its integer result, over a bare
 /// handle so the terminal registry's tasks can call the pump's current Neovim.
-async fn exec_lua_int(nvim: Nvim, name: &str, args: Vec<Value>) -> Result<i64, NvimError> {
+async fn exec_lua_int(nvim: Nvim, helper: LuaHelper, args: Vec<Value>) -> Result<i64, NvimError> {
     let value = nvim
         .call(
             "nvim_exec_lua",
-            vec![
-                Value::from(format!("return {name}(...)")),
-                Value::Array(args),
-            ],
+            vec![Value::from(helper.call_returning()), Value::Array(args)],
         )
         .await
         .map_err(|e| NvimError::Rpc(e.to_string()))?
@@ -1831,7 +1826,7 @@ pub(crate) async fn terminal_bind(
 ) -> Result<i64, NvimError> {
     exec_lua_int(
         nvim,
-        "wolf_terminal_bind",
+        LuaHelper::TerminalBind,
         vec![Value::from(id), Value::from(win), Value::from(split)],
     )
     .await
@@ -1840,12 +1835,12 @@ pub(crate) async fn terminal_bind(
 /// Closes every window showing terminal session `id`, emptying a tabpage's last window
 /// instead, through `wolf_terminal_exited`. Returns how many windows it closed or emptied.
 pub(crate) async fn terminal_exited(nvim: Nvim, id: u64) -> Result<i64, NvimError> {
-    exec_lua_int(nvim, "wolf_terminal_exited", vec![Value::from(id)]).await
+    exec_lua_int(nvim, LuaHelper::TerminalExited, vec![Value::from(id)]).await
 }
 
 /// Closes window `win` unless it is its tabpage's last, through `wolf_terminal_close`.
 pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError> {
-    exec_lua_int(nvim, "wolf_terminal_close", vec![Value::from(win)]).await?;
+    exec_lua_int(nvim, LuaHelper::TerminalClose, vec![Value::from(win)]).await?;
     Ok(())
 }
 
@@ -1981,7 +1976,7 @@ async fn highlight_code_blocks(
         .call(
             "nvim_exec_lua",
             vec![
-                Value::from("return wolf_highlight_code_blocks(...)"),
+                Value::from(LuaHelper::HighlightCodeBlocks.call_returning()),
                 Value::Array(vec![Value::Array(lua_blocks)]),
             ],
         )

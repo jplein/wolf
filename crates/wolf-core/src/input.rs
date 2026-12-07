@@ -16,6 +16,7 @@ use rmpv::Value;
 use tokio::process::ChildStdin;
 
 use crate::layout::SplitOrientation;
+use crate::lua_helper::LuaHelper;
 use crate::terminal::{TerminalId, TerminalTarget};
 
 /// The Neovim handle type used throughout core (generic untyped RPC only).
@@ -759,7 +760,7 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_wait_register(...)"),
+            Value::from(LuaHelper::WaitRegister.call()),
             Value::Array(vec![
                 Value::from(path.to_string_lossy().as_ref()),
                 Value::from(id),
@@ -789,7 +790,7 @@ async fn close_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallE
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_close_tabpage(...)"),
+            Value::from(LuaHelper::CloseTabpage.call()),
             Value::Array(vec![Value::from(handle)]),
         ],
     )
@@ -811,7 +812,7 @@ async fn split_pane(
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_split_pane(...)"),
+            Value::from(LuaHelper::SplitPane.call()),
             Value::Array(vec![Value::from(orient)]),
         ],
     )
@@ -858,7 +859,7 @@ async fn path_command(
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_path_cmd(...)"),
+            Value::from(LuaHelper::PathCmd.call()),
             Value::Array(vec![
                 Value::from(cmd),
                 Value::from(path.to_string_lossy().as_ref()),
@@ -883,7 +884,7 @@ async fn buf_path_command(
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_buf_path_cmd(...)"),
+            Value::from(LuaHelper::BufPathCmd.call()),
             Value::Array(vec![
                 Value::from(buf),
                 Value::from(cmd),
@@ -931,7 +932,7 @@ async fn switch_buffer(nvim: &mut impl Rpc, win: i64, bufnr: i64) -> Result<(), 
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_switch_buffer(...)"),
+            Value::from(LuaHelper::SwitchBuffer.call()),
             Value::Array(vec![Value::from(win), Value::from(bufnr)]),
         ],
     )
@@ -950,7 +951,7 @@ async fn set_window_cursor(
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_set_window_cursor(...)"),
+            Value::from(LuaHelper::SetWindowCursor.call()),
             Value::Array(vec![
                 Value::from(win),
                 Value::from(view.cursor.line),
@@ -972,7 +973,7 @@ async fn toggle_terminal(nvim: &mut impl Rpc, id: TerminalId) -> Result<(), Box<
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_toggle_terminal(...)"),
+            Value::from(LuaHelper::ToggleTerminal.call()),
             Value::Array(vec![Value::from(id.0)]),
         ],
     )
@@ -1000,7 +1001,7 @@ async fn bind_terminal(
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_terminal_bind(...)"),
+            Value::from(LuaHelper::TerminalBind.call()),
             Value::Array(vec![
                 Value::from(id.0),
                 Value::from(win),
@@ -1020,7 +1021,10 @@ async fn new_untitled(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
     send(
         nvim,
         "nvim_exec_lua",
-        vec![Value::from("wolf_new_untitled()"), Value::Array(vec![])],
+        vec![
+            Value::from(LuaHelper::NewUntitled.call()),
+            Value::Array(vec![]),
+        ],
     )
     .await
 }
@@ -1032,7 +1036,10 @@ async fn close_pane(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
     send(
         nvim,
         "nvim_exec_lua",
-        vec![Value::from("wolf_close_pane()"), Value::Array(vec![])],
+        vec![
+            Value::from(LuaHelper::ClosePane.call()),
+            Value::Array(vec![]),
+        ],
     )
     .await
 }
@@ -1048,7 +1055,7 @@ async fn name_untitled_current(nvim: &mut impl Rpc) -> Result<(), Box<CallError>
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_name_untitled_current()"),
+            Value::from(LuaHelper::NameUntitledCurrent.call()),
             Value::Array(vec![]),
         ],
     )
@@ -1065,7 +1072,7 @@ async fn toggle_full_width(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from("wolf_toggle_full_width()"),
+            Value::from(LuaHelper::ToggleFullWidth.call()),
             Value::Array(vec![]),
         ],
     )
