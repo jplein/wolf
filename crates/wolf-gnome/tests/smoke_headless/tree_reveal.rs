@@ -475,7 +475,7 @@ fn top_of_tree_reading(text: &str) -> String {
 /// | B | capture B reads them and [`TRIGGER_TERM`] |
 ///
 /// Nothing here observes the `map` re-arm, because the launch reveal runs with the list mapped:
-/// see `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`.
+/// see `notes/crates/wolf-gnome/tests/what-is-still-unproven-sidebar-and-navigation.md`.
 #[test]
 fn restored_editor_reveal_draws_the_rows_above_the_current_file_under_cage() {
     const SMOKE: &str = "restored_editor_reveal_draws_the_rows_above_the_current_file_under_cage";

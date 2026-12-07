@@ -308,7 +308,7 @@ const VENDORED_TREE_EXPORTS: [(&str, &str); 2] = [
 /// `linuxShell.shellHook`: assertion 2 fires naming that variable, the two test files
 /// it disarms and what each one stops proving. Delete both lines and BOTH are
 /// reported in one run, rather than the first alone — the shape
-/// `notes/crates/wolf-gnome/tests/what-is-still-unproven.md` records a
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-overlays-and-keys.md` records a
 /// loop-with-an-assertion getting wrong.
 ///
 /// ## What it needs

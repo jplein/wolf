@@ -2545,7 +2545,7 @@ fn copy_and_paste_round_trip_through_the_clipboard_under_cage() {
 /// Forward is NOT smoked. `nav_press` / `nav_buttons` treat the two symmetrically
 /// and `history_forward` mirrors `history_back` in core, but the widget wiring for
 /// Forward is undiscriminated — recorded in
-/// `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`.
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-sidebar-and-navigation.md`.
 ///
 /// ## Why the readbacks exist
 ///

@@ -2401,7 +2401,7 @@ fn open_recent_from_a_folder_tab_opens_a_fresh_window_under_cage() {
 ///
 /// It does NOT cover the RESTORE half: no smoke hides the sidebar, quits and
 /// relaunches. That gap is recorded in
-/// `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`,
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-sidebar-and-navigation.md`,
 /// together with the reason it matters — the persistence write side changed from
 /// `!empty` to the stored preference, and a stale write plus a live read would hide
 /// the sidebar after any empty-state session.

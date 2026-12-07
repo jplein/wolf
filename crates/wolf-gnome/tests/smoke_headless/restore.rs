@@ -2479,7 +2479,7 @@ fn window_summary(window: &Window) -> WindowSummary {
 /// **It does not discriminate the close path from the per-wake commit.** The quit
 /// path's commit has already been preceded by per-wake commits of the same windows,
 /// so this smoke's save would be right by either route; that redundancy is recorded
-/// in `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`.
+/// in `notes/crates/wolf-gnome/tests/what-is-still-unproven-windows-and-tabs.md`.
 ///
 /// **It cannot see the restore's seed of the stacking order.** `cage` focuses each window
 /// as it maps, so those focuses order the save with or without the seed.

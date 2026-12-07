@@ -1875,7 +1875,8 @@ fn pane_edge_probes() -> (SampleRect, SampleRect) {
 /// and the bold flag as values, and `draw_pane` demonstrably reads `active_pane`, but
 /// OCR reads neither font weight nor a 50 % dim — both strips are legible either way,
 /// which is exactly why both are asserted PRESENT here. Same shape as the sidebar's
-/// current-file bold, recorded in `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`.
+/// current-file bold, recorded in
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-sidebar-and-navigation.md`.
 ///
 /// ## Assertions, classified
 ///

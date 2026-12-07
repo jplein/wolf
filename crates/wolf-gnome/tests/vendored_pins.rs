@@ -629,7 +629,7 @@ struct Mismatch {
 ///
 /// ## Why the mismatches are collected rather than asserted in a loop
 ///
-/// `notes/crates/wolf-gnome/tests/what-is-still-unproven.md` records an observed
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-overlays-and-keys.md` records an observed
 /// case where a revert broke two rows of a `for`-loop-with-an-assertion and produced
 /// exactly one reported failure, so the second row's breakage was invisible until the
 /// first was fixed. A one-sided bump of two assets at once is the ordinary shape here

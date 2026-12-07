@@ -1371,8 +1371,8 @@ fn wheel_scroll_moves_the_viewport_under_cage() {
          (~44 px at {SMOKE_FONT_PT} pt) and a {SCROLL_AXIS_VALUE} delta is about a third of a \
          cell, so three detents accumulate to one step. That is the \"over-sensitive beats dead\" \
          fallback working. RECORD the finding in \
-         `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`; do NOT loosen this \
-         assertion.\n\
+         `notes/crates/wolf-gnome/tests/what-is-still-unproven-pointer-and-drawing.md`; \
+         do NOT loosen this assertion.\n\
          * {SCROLL_DETENTS} * 120, or 0 with no movement at all — wlroots is interpreting \
          `axis_discrete`'s `discrete` argument in value120 units differently than measured. Probe \
          with `axis {SCROLL_AXIS_VALUE} 120` (the helper's grammar already allows it, no C \

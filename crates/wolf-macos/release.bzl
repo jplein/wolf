@@ -4,7 +4,8 @@
 asks for, which by default is `fastbuild`: Swift at `-Onone` and Rust
 unoptimized. That is the right fast-iteration development build, but it is
 SUBSTANTIALLY slower at runtime than the optimized one, and it is not what
-should be shipped or measured. See build.md for the measured penalty.
+should be shipped or measured; the measured penalty is in
+notes/crates-wolf-macos-decisions.md#the-measured-penalty.
 
 WHY A TRANSITION AND NOT AN ALIAS. Compilation mode is a CONFIGURATION, not an
 attribute. No amount of `alias`/`macos_application` attribute wiring can change

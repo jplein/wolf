@@ -454,8 +454,9 @@ exit 0
 ///
 /// ## What it does NOT prove
 ///
-/// Two entries of `notes/crates/wolf-gnome/tests/what-is-still-unproven.md`, named
-/// here so they are not lost, then this smoke's scope.
+/// Two entries of
+/// `notes/crates/wolf-gnome/tests/what-is-still-unproven-desktop-and-packaging.md`,
+/// named here so they are not lost, then this smoke's scope.
 ///
 /// **The `auto` arm.** Under `cage` there is no settings portal and no xsettings
 /// bridge, so `adw::StyleManager::is_dark()` is constant for a whole run and no

@@ -204,9 +204,10 @@ extension PaneContainerView {
   /// NOT change on an appearance flip — so without invalidating it the stale
   /// colors would linger. Clearing `lastPreviewLoads` makes
   /// `PreviewSeam.winsNeedingReload(current:, loaded:[:])` return every bound
-  /// preview window (first-bind semantics), and the coalescer's debounce lets the
-  /// synchronous `set_background` RPC (from the AppDelegate appearance KVO) reach
-  /// nvim first, so the coalesced `render_preview` picks up the re-sourced colors.
+  /// preview window (first-bind semantics). The coalescer's debounce is what gives the
+  /// queued `set_background` (from the AppDelegate appearance KVO) time to reach nvim
+  /// first: `render_preview` reaches nvim ahead of queued input, so nothing else orders
+  /// the coalesced render after the re-sourced colors.
   /// A forced dark/light appearance does not change the effective appearance on an
   /// OS toggle, so this correctly no-ops there.
   ///
