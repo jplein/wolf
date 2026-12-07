@@ -17,7 +17,7 @@ Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs the
 
 libtest's threads bound the cages too, so a `WOLF_SMOKE_JOBS` above `RUST_TEST_THREADS` needs that raised, within the limits of [test threads](../../../wolf-test-support/README.md#test-threads).
 
-A guard in `main.rs` takes `--exact` by its bare name. The `#[ignore]`d smokes of `packaged.rs` drive the installed package, and [The Nix package](../../../../build.md#the-nix-package) runs them.
+A guard in `main.rs` takes `--exact` by its bare name. The `#[ignore]`d smokes of `packaged.rs` drive the installed package, and [The Nix package](../../../../build.md#the-nix-package) says what runs them.
 
 ## What the smokes cover
 
