@@ -40,7 +40,7 @@ The registry holds strong handles to each session's state; its liveness signal i
 
 The walk publishes on a timer, every `SearchBounds::flush`, rather than every fixed count of entries. A count publishes in proportion to the listing, so a walk at the entry cap bumps the version hundreds of times, and each bump costs every front-end a refresh on its UI thread. A timer bounds the publishes by the walk's duration, and a fast walk of a small project publishes once.
 
-The tree index is built on the walk's thread and published with each version as `FileSearchState::tree`, so no front-end builds one on its UI thread, and the macOS bridge and GNOME's tree read the same index. The walk keeps a `TreeIndexBuilder` and extends it by each batch, re-sorting only the directories the batch added to: rebuilding the whole index on every publish would cost the walk the whole listing per flush, against its own time budget.
+The tree index is built on the walk's thread and published with each version as `FileSearchState::tree`, so no front-end builds one on its UI thread, and the macOS bridge and GNOME's tree read the same index. The walk keeps a `TreeIndexBuilder` and extends it by each batch, splitting and deduplicating only the batch's entries and re-sorting only the directories the batch added to, so no publish repeats that work for the whole index. The clone each publish makes still copies the whole index, so a publish costs in proportion to the listing, not to the batch.
 
 Each publish clones the index into a new `Arc` before it takes the write lock, which only swaps the `Arc` in, so the lock stays short and a reader holding the previous index keeps it unchanged. A rescan, which swaps once, builds its index whole before its swap.
 
