@@ -67,13 +67,16 @@ public struct GlyphStyle: Equatable {
 /// deterministic — the single mapping point the renderer and its unit tests
 /// share.
 public enum GlyphStyleResolver {
-  // Style-flag bits, MIRRORING `mod flag` in `crates/wolf-ffi/src/lib.rs` (the
-  // single source of truth — keep in lock-step).
-  private static let bold: UInt8 = 1 << 0
-  private static let italic: UInt8 = 1 << 1
-  private static let underline: UInt8 = 1 << 2
-  private static let undercurl: UInt8 = 1 << 3
-  private static let strikethrough: UInt8 = 1 << 4
+  /// The style-flag bits of `FfiGridRow.flags()`, mirroring `mod flag`.
+  enum Flag: UInt8, BridgeDiscriminant {
+    case bold = 1
+    case italic = 2
+    case underline = 4
+    case undercurl = 8
+    case strikethrough = 16
+
+    static let bridgeTable = "flag"
+  }
 
   /// Maps a cell's `flags` (a `mod flag` bitset, as `FfiGridRow.flags()` carries one per
   /// cell) plus its `fg` / `special` colors into a paint-ready `GlyphStyle`:
@@ -87,8 +90,8 @@ public enum GlyphStyleResolver {
   public static func resolve(flags: UInt8, fg: FfiColor, special: FfiColor)
     -> GlyphStyle
   {
-    let isBold = flags & bold != 0
-    let isItalic = flags & italic != 0
+    let isBold = flags & Flag.bold.rawValue != 0
+    let isItalic = flags & Flag.italic.rawValue != 0
     let face: GlyphFace
     if isBold && isItalic {
       face = .boldItalic
@@ -101,15 +104,15 @@ public enum GlyphStyleResolver {
     }
 
     let underlineKind: GlyphUnderline?
-    if flags & undercurl != 0 {
+    if flags & Flag.undercurl.rawValue != 0 {
       underlineKind = .wave
-    } else if flags & underline != 0 {
+    } else if flags & Flag.underline.rawValue != 0 {
       underlineKind = .straight
     } else {
       underlineKind = nil
     }
     let underlineColor = special.set ? special : fg
-    let hasStrikethrough = flags & strikethrough != 0
+    let hasStrikethrough = flags & Flag.strikethrough.rawValue != 0
 
     return GlyphStyle(
       face: face,

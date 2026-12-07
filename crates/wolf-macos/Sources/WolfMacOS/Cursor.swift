@@ -2,14 +2,7 @@
 
 import CoreGraphics
 import Foundation
-
-/// Cursor-shape discriminants packed into `FfiGridCursor.shape`, mirroring
-/// `wolf_core::CursorShape`.
-enum CursorShape: UInt8 {
-  case block = 0
-  case horizontal = 1
-  case vertical = 2
-}
+import WolfKeyMap
 
 /// Pure cursor-rectangle geometry (the macOS analog of wolf-gnome's
 /// `cursor::cursor_rect`). The reverse-video fill/glyph colors are computed in

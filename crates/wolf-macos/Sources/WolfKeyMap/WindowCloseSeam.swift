@@ -4,10 +4,9 @@
 import Foundation
 
 /// What the tab's Neovim answers Close Window's and Quit's silent ask, as
-/// `WolfCoreHandle.request_unsaved()` reports it. The raw values are the discriminants of
-/// wolf-ffi's `mod unsaved_answer` (which mirrors `wolf_core::UnsavedAnswer`); Swift cannot
-/// import that module, so this is the hand-kept mirror. An unknown discriminant decodes to `nil`.
-public enum UnsavedAnswer: UInt8 {
+/// `WolfCoreHandle.request_unsaved()` reports it: the mirror of wolf-ffi's `mod unsaved_answer`
+/// (which mirrors `wolf_core::UnsavedAnswer`).
+public enum UnsavedAnswer: UInt8, BridgeDiscriminant {
   /// The ask failed or timed out, or the core is gone: counted as clean.
   case noAnswer = 0
   /// The tab holds a modified buffer, shown or hidden.
@@ -16,6 +15,14 @@ public enum UnsavedAnswer: UInt8 {
   case clean = 2
   /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked.
   case waiting = 3
+
+  public static let bridgeTable = "unsaved_answer"
+
+  /// Decodes `request_unsaved()`; an unknown value is reported and is `.unsaved`, so Close
+  /// Window and Quit refuse and show the tab.
+  public init(ffi: UInt8) {
+    self = Self.decoding(ffi) ?? .unsaved
+  }
 }
 
 /// One tab's answer for Close Window and Quit.

@@ -5,40 +5,8 @@ import WolfFFI
 import WolfKeyMap
 
 extension PaneContainerView {
-  // -- Mouse / scroll FFI discriminants (mirror `wolf-ffi`'s `mod mouse_button`
-  //    / `mod mouse_action` / `mod scroll_dir`) ------------------------------
-  /// `mouse_button::LEFT`.
-  private static let mouseButtonLeft: UInt8 = 0
-  /// `mouse_action::PRESS`.
-  private static let mouseActionPress: UInt8 = 0
-  /// `mouse_action::RELEASE`.
-  private static let mouseActionRelease: UInt8 = 1
-  /// `mouse_action::DRAG`.
-  private static let mouseActionDrag: UInt8 = 2
-  /// `scroll_dir::UP` (decreases the viewport topline).
-  private static let scrollDirUp: UInt8 = 0
-  /// `scroll_dir::DOWN` (increases the viewport topline).
-  private static let scrollDirDown: UInt8 = 1
-  /// `mouse_button::RIGHT`.
-  private static let mouseButtonRight: UInt8 = 1
-  /// `mouse_button::MIDDLE`.
-  private static let mouseButtonMiddle: UInt8 = 2
-  /// `mouse_button::NONE`, motion with no button held (terminal panes only).
-  private static let mouseButtonNone: UInt8 = 3
   /// `NSEvent.buttonNumber` of the middle button.
   private static let middleButtonNumber = 2
-  /// `terminal_mouse_kind::PRESS`.
-  private static let terminalMousePress: UInt8 = 0
-  /// `terminal_mouse_kind::RELEASE`.
-  private static let terminalMouseRelease: UInt8 = 1
-  /// `terminal_mouse_kind::MOTION`.
-  private static let terminalMouseMotion: UInt8 = 2
-  /// `terminal_mods::SHIFT`.
-  private static let terminalModShift: UInt8 = 1 << 0
-  /// `terminal_mods::CTRL`.
-  private static let terminalModCtrl: UInt8 = 1 << 1
-  /// `terminal_mods::ALT`.
-  private static let terminalModAlt: UInt8 = 1 << 2
 
   /// The minimum columns a pane may shrink to when dragging a vertical divider.
   private static let minPaneCols = 10
@@ -163,9 +131,9 @@ extension PaneContainerView {
   private func terminalMods(_ event: NSEvent) -> UInt8 {
     let flags = event.modifierFlags
     var mods: UInt8 = 0
-    if flags.contains(.shift) { mods |= Self.terminalModShift }
-    if flags.contains(.control) { mods |= Self.terminalModCtrl }
-    if flags.contains(.option) { mods |= Self.terminalModAlt }
+    if flags.contains(.shift) { mods |= TerminalMods.shift.rawValue }
+    if flags.contains(.control) { mods |= TerminalMods.ctrl.rawValue }
+    if flags.contains(.option) { mods |= TerminalMods.alt.rawValue }
     return mods
   }
 
@@ -205,7 +173,7 @@ extension PaneContainerView {
   /// Starts a non-left drag over a terminal pane; `false` when the pointer is elsewhere.
   private func terminalPress(_ event: NSEvent, button: UInt8) -> Bool {
     guard let pane = terminalPane(at: event) else { return false }
-    sendTerminalMouse(Self.terminalMousePress, button: button, pane: pane, event: event)
+    sendTerminalMouse(TerminalMouseKind.press.rawValue, button: button, pane: pane, event: event)
     terminalDrag = (pane, button)
     return true
   }
@@ -213,47 +181,53 @@ extension PaneContainerView {
   /// Continues a terminal drag of `button`; `false` when none is in progress.
   private func terminalMotion(_ event: NSEvent, button: UInt8) -> Bool {
     guard let drag = terminalDrag, drag.button == button else { return false }
-    sendTerminalMouse(Self.terminalMouseMotion, button: button, pane: drag.pane, event: event)
+    sendTerminalMouse(
+      TerminalMouseKind.motion.rawValue, button: button, pane: drag.pane, event: event)
     return true
   }
 
   /// Ends a terminal drag of `button`; `false` when none is in progress.
   private func terminalRelease(_ event: NSEvent, button: UInt8) -> Bool {
     guard let drag = terminalDrag, drag.button == button else { return false }
-    sendTerminalMouse(Self.terminalMouseRelease, button: button, pane: drag.pane, event: event)
+    sendTerminalMouse(
+      TerminalMouseKind.release.rawValue, button: button, pane: drag.pane, event: event)
     terminalDrag = nil
     return true
   }
 
   override func rightMouseDown(with event: NSEvent) {
-    if !terminalPress(event, button: Self.mouseButtonRight) { super.rightMouseDown(with: event) }
+    if !terminalPress(event, button: MouseButton.right.rawValue) {
+      super.rightMouseDown(with: event)
+    }
   }
 
   override func rightMouseDragged(with event: NSEvent) {
-    if !terminalMotion(event, button: Self.mouseButtonRight) {
+    if !terminalMotion(event, button: MouseButton.right.rawValue) {
       super.rightMouseDragged(with: event)
     }
   }
 
   override func rightMouseUp(with event: NSEvent) {
-    if !terminalRelease(event, button: Self.mouseButtonRight) { super.rightMouseUp(with: event) }
+    if !terminalRelease(event, button: MouseButton.right.rawValue) {
+      super.rightMouseUp(with: event)
+    }
   }
 
   override func otherMouseDown(with event: NSEvent) {
     guard event.buttonNumber == Self.middleButtonNumber,
-      terminalPress(event, button: Self.mouseButtonMiddle)
+      terminalPress(event, button: MouseButton.middle.rawValue)
     else { return super.otherMouseDown(with: event) }
   }
 
   override func otherMouseDragged(with event: NSEvent) {
     guard event.buttonNumber == Self.middleButtonNumber,
-      terminalMotion(event, button: Self.mouseButtonMiddle)
+      terminalMotion(event, button: MouseButton.middle.rawValue)
     else { return super.otherMouseDragged(with: event) }
   }
 
   override func otherMouseUp(with event: NSEvent) {
     guard event.buttonNumber == Self.middleButtonNumber,
-      terminalRelease(event, button: Self.mouseButtonMiddle)
+      terminalRelease(event, button: MouseButton.middle.rawValue)
     else { return super.otherMouseUp(with: event) }
   }
 
@@ -274,7 +248,8 @@ extension PaneContainerView {
       handle.terminal_frame(session).mouse_tracking()
     else { return }
     sendTerminalMouse(
-      Self.terminalMouseMotion, button: Self.mouseButtonNone, pane: pane, event: event)
+      TerminalMouseKind.motion.rawValue, button: MouseButton.none.rawValue, pane: pane, event: event
+    )
   }
 
   /// Click-to-focus AND position the cursor: focus the window of the pane under
@@ -305,15 +280,16 @@ extension PaneContainerView {
       needsDisplay = true
       if terminalByPane[id] != nil {
         sendTerminalMouse(
-          Self.terminalMousePress, button: Self.mouseButtonLeft, pane: id, event: event)
-        terminalDrag = (id, Self.mouseButtonLeft)
+          TerminalMouseKind.press.rawValue, button: MouseButton.left.rawValue, pane: id,
+          event: event)
+        terminalDrag = (id, MouseButton.left.rawValue)
         return
       }
       if let grid = binding.boundGrid {
         let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
           .cellAt(x: Double(point.x), y: Double(point.y))
         handle.send_mouse(
-          mouseEvent(Self.mouseActionPress, grid: grid, cell: cell, event: event))
+          mouseEvent(MouseAction.press.rawValue, grid: grid, cell: cell, event: event))
         mouseDragGrid = grid
       }
       return
@@ -367,11 +343,11 @@ extension PaneContainerView {
       return
     }
 
-    if terminalMotion(event, button: Self.mouseButtonLeft) { return }
+    if terminalMotion(event, button: MouseButton.left.rawValue) { return }
     guard let grid = mouseDragGrid, let rect = paneRect(forGrid: grid) else { return }
     let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
       .cellAt(x: Double(point.x), y: Double(point.y))
-    handle.send_mouse(mouseEvent(Self.mouseActionDrag, grid: grid, cell: cell, event: event))
+    handle.send_mouse(mouseEvent(MouseAction.drag.rawValue, grid: grid, cell: cell, event: event))
   }
 
   /// Ends the press/drag (RELEASE), then clears the drag target.
@@ -389,14 +365,14 @@ extension PaneContainerView {
       return
     }
 
-    if terminalRelease(event, button: Self.mouseButtonLeft) { return }
+    if terminalRelease(event, button: MouseButton.left.rawValue) { return }
     guard let grid = mouseDragGrid else { return }
     if let rect = paneRect(forGrid: grid) {
       let point = convert(event.locationInWindow, from: nil)
       let cell = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
         .cellAt(x: Double(point.x), y: Double(point.y))
       handle.send_mouse(
-        mouseEvent(Self.mouseActionRelease, grid: grid, cell: cell, event: event))
+        mouseEvent(MouseAction.release.rawValue, grid: grid, cell: cell, event: event))
     }
     mouseDragGrid = nil
   }
@@ -446,7 +422,7 @@ extension PaneContainerView {
 
     // The single flip point. `scrollingDeltaY` already honors natural scrolling; also consulting
     // `isDirectionInvertedFromDevice` double-corrects. A positive delta moves the viewport up.
-    let direction = steps > 0 ? Self.scrollDirUp : Self.scrollDirDown
+    let direction = steps > 0 ? ScrollDir.up.rawValue : ScrollDir.down.rawValue
 
     // A terminal pane takes the whole step count in one call, at the pointer's pixels.
     if let session = terminalByPane[pane], let px = terminalPointer(event, pane: pane) {
@@ -475,7 +451,7 @@ extension PaneContainerView {
   ) -> FfiMouseEvent {
     let flags = event.modifierFlags
     return FfiMouseEvent(
-      button: Self.mouseButtonLeft,
+      button: MouseButton.left.rawValue,
       action: action,
       grid: grid,
       row: UInt32(cell.row),

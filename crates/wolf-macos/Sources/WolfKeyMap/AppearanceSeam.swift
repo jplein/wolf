@@ -2,20 +2,22 @@
 
 import Foundation
 
-/// The user's configured appearance mode, decoded from the FFI discriminant.
-///
-/// A `UInt8` raw-value enum so the raw values ARE the contract shared with
-/// `wolf-ffi`'s `mod appearance` and `wolf_core::config::Appearance`:
-/// `auto == 0`, `dark == 1`, `light == 2`. `AppDelegate` reads
-/// `FfiConfig.appearance()` (a `u8`) and maps it via `AppearanceMode(rawValue:)`;
-/// an out-of-range discriminant decodes to `nil`.
-public enum AppearanceMode: UInt8 {
+/// The user's configured appearance mode, decoded from the FFI discriminant: the mirror of
+/// `wolf-ffi`'s `mod appearance` (which mirrors `wolf_core::config::Appearance`).
+public enum AppearanceMode: UInt8, BridgeDiscriminant {
   /// Follow the macOS system appearance, switching live when the OS changes.
   case auto = 0
   /// Force dark mode regardless of the OS setting.
   case dark = 1
   /// Force light mode regardless of the OS setting.
   case light = 2
+
+  public static let bridgeTable = "appearance"
+
+  /// Decodes `FfiConfig.appearance()`; an unknown value is reported and is `.auto`.
+  public init(ffi: UInt8) {
+    self = Self.decoding(ffi) ?? .auto
+  }
 
   /// The appearance this mode forces on the whole app (`true` == dark), which
   /// every window and its title inherit; `nil` for `auto`, which follows the OS.

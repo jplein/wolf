@@ -158,22 +158,6 @@ final class LivenessSeamTests: XCTestCase {
     }
   }
 
-  /// The raw values are the discriminants of wolf-ffi's `mod liveness`
-  /// (`crates/wolf-ffi/src/lib.rs`), which `WolfHandle.liveness()` returns.
-  func testNvimLivenessRawValues() {
-    XCTAssertEqual(
-      NvimLiveness(rawValue: 0), .alive, "FFI ALIVE is 0; a mismatch reads a live core as broken")
-    XCTAssertEqual(
-      NvimLiveness(rawValue: 1), .notResponding,
-      "FFI NOT_RESPONDING is 1; a mismatch shows the wrong overlay for a stall")
-    XCTAssertEqual(
-      NvimLiveness(rawValue: 2), .dead,
-      "FFI DEAD is 2; a mismatch leaves a crash unrecovered or restarts a live core")
-    XCTAssertNil(
-      NvimLiveness(rawValue: 3),
-      "3 is no FFI liveness; decoding it to a case would hide an FFI change")
-  }
-
   // MARK: - restoreSteps(for:launchCwd:)
 
   private typealias View = LivenessSeam.CapturedView

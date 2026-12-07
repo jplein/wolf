@@ -11,8 +11,8 @@ final class GridRowPaintTests: XCTestCase {
   private let underline: UInt8 = 1 << 2
   private let strikethrough: UInt8 = 1 << 4
 
-  /// `mod packed_color`'s is-set bit in `crates/wolf-ffi/src/lib.rs`, written out rather than
-  /// read from `GridRowPaint`, so the test pins the seam to the bridge.
+  /// `mod packed_color`'s is-set bit in `crates/wolf-ffi/src/lib.rs`, written out as the tests'
+  /// input.
   private let set: UInt32 = 1 << 24
   /// The row's background, and the colour an unset background takes, in `columns`.
   private let rowBg: UInt32 = 0xAA
@@ -137,7 +137,6 @@ final class GridRowPaintTests: XCTestCase {
   }
 
   func testAPackedColourIsSetOnlyWithItsSetBit() {
-    XCTAssertEqual(GridRowPaint.colorSet, set, "colorSet must be mod packed_color's SET, 1 << 24")
     XCTAssertEqual(
       GridRowPaint.color(packed: set | 0x12_3456), FfiColor(rgb: 0x12_3456, set: true),
       "a packed colour with its set bit is set, in its low 24 bits")

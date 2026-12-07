@@ -89,6 +89,15 @@ public func wolf_ffi_command_count() -> UInt8 {
 public func wolf_ffi_command_kind<GenericIntoRustString: IntoRustString>(_ id: GenericIntoRustString) -> UInt8 {
     __swift_bridge__$wolf_ffi_command_kind({ let rustString = id.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
 }
+public func wolf_ffi_discriminant_tables() -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_discriminant_tables())
+}
+public func wolf_ffi_discriminant_names<GenericIntoRustString: IntoRustString>(_ table: GenericIntoRustString) -> RustVec<RustString> {
+    RustVec(ptr: __swift_bridge__$wolf_ffi_discriminant_names({ let rustString = table.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_discriminant<GenericIntoRustString: IntoRustString>(_ table: GenericIntoRustString, _ name: GenericIntoRustString) -> UInt32 {
+    __swift_bridge__$wolf_ffi_discriminant({ let rustString = table.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = name.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+}
 public struct FfiColor {
     public var rgb: UInt32
     public var set: Bool

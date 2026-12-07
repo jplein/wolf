@@ -24,12 +24,6 @@ final class PaneContainerView: NSView {
   private static let minWindowGrid: UInt64 = 2
   /// The outer/global grid id (cmdline + messages).
   static let cmdlineGridId: UInt64 = 1
-  /// `FfiLayoutIntent.kind()` for a window SPLIT (mirrors `wolf-ffi`).
-  private static let intentKindSplit: UInt8 = 0
-  /// `FfiLayoutIntent.kind()` for a focus-direction move (mirrors `wolf-ffi`).
-  private static let intentKindFocusDir: UInt8 = 1
-  /// `FfiLayoutIntent.kind()` for a terminal-DRAWER open (mirrors `wolf-ffi`).
-  private static let intentKindDrawerOpen: UInt8 = 2
   /// Maximum Neovim grid width, in cells. A pane wider than this many columns caps
   /// its grid at `maxGridCols` and CENTERS it horizontally, leaving side margins
   /// (painted in the grid's background); a narrower pane is unaffected. All pixel↔
@@ -948,16 +942,16 @@ final class PaneContainerView: NSView {
   /// Drains and applies all pending layout intents (splits + focus moves).
   private func applyIntents() {
     for intent in handle.drain_intents() {
-      switch intent.kind() {
-      case Self.intentKindSplit:
+      switch IntentKind(ffi: intent.kind()) {
+      case .split:
         guard let orientation = Orientation(ffi: intent.orientation()) else { continue }
         applySplit(orientation: orientation, from: intent.from(), win: intent.win())
-      case Self.intentKindFocusDir:
+      case .focusDir:
         guard let dir = FocusDir(ffi: intent.dir()) else { continue }
         applyFocus(dir: dir, from: intent.from())
-      case Self.intentKindDrawerOpen:
+      case .drawerOpen:
         applyDrawerOpen(win: intent.win())
-      default:
+      case nil:
         continue
       }
     }
@@ -1050,7 +1044,7 @@ final class PaneContainerView: NSView {
   /// can hold a path, and a `%` in it would be read as a format directive.
   func refuse(_ message: String) {
     NSLog("wolf: %@", message)
-    guard RefusalSeam.showsInToast(NvimLiveness(rawValue: handle.liveness()) ?? .alive) else {
+    guard RefusalSeam.showsInToast(NvimLiveness(ffi: handle.liveness())) else {
       return
     }
     handle.echo_error(message)

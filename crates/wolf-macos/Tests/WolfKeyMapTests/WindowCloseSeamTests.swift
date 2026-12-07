@@ -5,8 +5,7 @@ import XCTest
 
 @testable import WolfKeyMap
 
-/// `WindowCloseSeam`, the decisions Close Window and Quit make over each tab's answer,
-/// `UnsavedAnswer`'s raw values, which mirror wolf-ffi's `mod unsaved_answer`, and
+/// `WindowCloseSeam`, the decisions Close Window and Quit make over each tab's answer, and
 /// `CloseScopeSeam`, which tells the red close button of a tab group from a tab's own close.
 final class WindowCloseSeamTests: XCTestCase {
 
@@ -155,19 +154,27 @@ final class WindowCloseSeamTests: XCTestCase {
     }
   }
 
-  /// CW14.
-  func testUnsavedAnswerRawValuesMatchTheBridge() {
-    let rows: [(raw: UInt8, answer: UnsavedAnswer?)] = [
-      (0, .noAnswer), (1, .unsaved), (2, .clean), (3, .waiting), (4, nil),
-    ]
-    for row in rows {
-      XCTAssertEqual(
-        UnsavedAnswer(rawValue: row.raw), row.answer,
-        "raw \(row.raw) must decode to \(String(describing: row.answer)), as wolf-ffi's"
-          + " unsaved_answer numbers it: another case means a raw value moved or two traded, so"
-          + " an unsaved tab could read as clean or a wait as no answer; a value for 4 means a"
-          + " case the bridge never sends")
-    }
+  /// DC2: an answer no case of `UnsavedAnswer` holds, as a Rust side ahead of its mirror
+  /// sends, must refuse Close Window and show the tab, rather than count it clean.
+  func testAnUnknownAnswerRefusesTheClose() {
+    let raw = firstUnknownDiscriminant("unsaved_answer")
+    var asks = 0
+    let tab = WindowCloseSeam.tabUnsaved(
+      liveness: .alive,
+      ask: {
+        asks += 1
+        return UnsavedAnswer(ffi: raw)
+      })
+    XCTAssertEqual(
+      tab, .unsaved,
+      "unsaved_answer \(raw), which no case holds, must give .unsaved: .unreachable means it"
+        + " decoded as .noAnswer and .clean as .clean, either closing over unsaved edits;"
+        + " .waiting means it decoded as .waiting")
+    XCTAssertEqual(asks, 1, "a live Neovim must be asked once")
+    XCTAssertEqual(
+      WindowCloseSeam.closeWindow([tab]), .show(tab: 0),
+      "a window whose only tab answered unsaved_answer \(raw) must show that tab: .closeAll"
+        + " closes it over unsaved edits")
   }
 
   // MARK: - CloseScopeSeam

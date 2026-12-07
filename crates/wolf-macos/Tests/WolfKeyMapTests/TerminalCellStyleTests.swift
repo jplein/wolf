@@ -20,44 +20,14 @@ final class TerminalCellStyleTests: XCTestCase {
   /// `resolve` over a red-on-green narrow cell, with the given flags, underline, width and
   /// selection.
   private func paint(
-    flags: UInt8 = 0, underline: UInt8 = TerminalCellStyle.Underline.none,
-    width: UInt8 = TerminalCellStyle.Width.narrow, selected: Bool = false,
+    flags: UInt8 = 0, underline: UInt8 = TerminalCellStyle.Underline.none.rawValue,
+    width: UInt8 = TerminalCellStyle.Width.narrow.rawValue, selected: Bool = false,
     fg: FfiColor? = nil, bg: FfiColor? = nil
   ) -> TerminalCellPaint {
     TerminalCellStyle.resolve(
       fg: fg ?? FfiColor(rgb: red, set: true), bg: bg ?? FfiColor(rgb: green, set: true),
       flags: flags, underline: underline, width: width, selected: selected,
       defaultFg: defaultFg, defaultBg: defaultBg)
-  }
-
-  // MARK: - the constants mirror wolf-ffi's discriminants
-
-  func testFlagBitsMirrorTheBridge() {
-    let flags = TerminalCellStyle.Flag.self
-    XCTAssertEqual(
-      [
-        flags.bold, flags.faint, flags.italic, flags.strikethrough, flags.inverse,
-        flags.invisible, flags.blink,
-      ],
-      [1 << 0, 1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5, 1 << 6],
-      "the flag bits must equal `mod terminal_flag` in crates/wolf-ffi/src/lib.rs bit for bit;"
-        + " a mismatch paints the wrong attribute for every cell")
-  }
-
-  func testUnderlineAndWidthValuesMirrorTheBridge() {
-    let u = TerminalCellStyle.Underline.self
-    XCTAssertEqual(
-      [u.none, u.single, u.double, u.curly, u.dotted, u.dashed], [0, 1, 2, 3, 4, 5],
-      "the underline values must equal `mod terminal_underline`")
-    let w = TerminalCellStyle.Width.self
-    XCTAssertEqual(
-      [w.narrow, w.wide, w.spacerTail, w.spacerHead], [0, 1, 2, 3],
-      "the width values must equal `mod terminal_cell_width`")
-    XCTAssertEqual(
-      [
-        TerminalCursorShape.block.rawValue, TerminalCursorShape.bar.rawValue,
-        TerminalCursorShape.underline.rawValue, TerminalCursorShape.hollow.rawValue,
-      ], [0, 1, 2, 3], "the cursor shapes must equal `mod terminal_cursor_style`")
   }
 
   // MARK: - colours
@@ -82,14 +52,14 @@ final class TerminalCellStyleTests: XCTestCase {
   }
 
   func testInverseSwaps() {
-    let p = paint(flags: TerminalCellStyle.Flag.inverse)
+    let p = paint(flags: TerminalCellStyle.Flag.inverse.rawValue)
     XCTAssertEqual(
       [p.foreground, p.background], [green, red],
       "an inverse cell must draw its bg as the foreground and its fg as the background")
   }
 
   func testInverseSwapsResolvedDefaults() {
-    let p = paint(flags: TerminalCellStyle.Flag.inverse, fg: unset, bg: unset)
+    let p = paint(flags: TerminalCellStyle.Flag.inverse.rawValue, fg: unset, bg: unset)
     XCTAssertEqual(
       [p.foreground, p.background], [defaultBgRGB, defaultFgRGB],
       "an inverse cell with default colours must swap the defaults, which is how a program"
@@ -105,7 +75,7 @@ final class TerminalCellStyleTests: XCTestCase {
   }
 
   func testSelectedInverseDrawsPlain() {
-    let p = paint(flags: TerminalCellStyle.Flag.inverse, selected: true)
+    let p = paint(flags: TerminalCellStyle.Flag.inverse.rawValue, selected: true)
     XCTAssertEqual(
       [p.foreground, p.background], [red, green],
       "a selected inverse cell must draw plain (inverse != selected): swapped means the rule"
@@ -116,9 +86,12 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testInvisibleAndSpacersDrawNoGlyph() {
     let cases: [(String, UInt8, UInt8)] = [
-      ("invisible", TerminalCellStyle.Flag.invisible, TerminalCellStyle.Width.narrow),
-      ("spacer tail", 0, TerminalCellStyle.Width.spacerTail),
-      ("spacer head", 0, TerminalCellStyle.Width.spacerHead),
+      (
+        "invisible", TerminalCellStyle.Flag.invisible.rawValue,
+        TerminalCellStyle.Width.narrow.rawValue
+      ),
+      ("spacer tail", 0, TerminalCellStyle.Width.spacerTail.rawValue),
+      ("spacer head", 0, TerminalCellStyle.Width.spacerHead.rawValue),
     ]
     for (name, flags, width) in cases {
       XCTAssertFalse(
@@ -130,7 +103,8 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testNarrowAndWideDrawTheirGlyph() {
     for (name, width) in [
-      ("narrow", TerminalCellStyle.Width.narrow), ("wide", TerminalCellStyle.Width.wide),
+      ("narrow", TerminalCellStyle.Width.narrow.rawValue),
+      ("wide", TerminalCellStyle.Width.wide.rawValue),
     ] {
       XCTAssertTrue(
         paint(width: width).drawsGlyph, "a visible \(name) cell must draw its glyph")
@@ -141,7 +115,8 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testFaintDrawsAtFaintAlpha() {
     XCTAssertEqual(
-      paint(flags: TerminalCellStyle.Flag.faint).foregroundAlpha, TerminalCellStyle.faintAlpha,
+      paint(flags: TerminalCellStyle.Flag.faint.rawValue).foregroundAlpha,
+      TerminalCellStyle.faintAlpha,
       "a faint cell must draw its foreground at faintAlpha")
     XCTAssertLessThan(
       TerminalCellStyle.faintAlpha, 1, "faint text must draw lighter than normal text")
@@ -157,7 +132,8 @@ final class TerminalCellStyleTests: XCTestCase {
   func testEachFace() {
     let f = TerminalCellStyle.Flag.self
     let cases: [(UInt8, GlyphFace)] = [
-      (0, .regular), (f.bold, .bold), (f.italic, .italic), (f.bold | f.italic, .boldItalic),
+      (0, .regular), (f.bold.rawValue, .bold), (f.italic.rawValue, .italic),
+      (f.bold.rawValue | f.italic.rawValue, .boldItalic),
     ]
     for (flags, face) in cases {
       XCTAssertEqual(
@@ -169,14 +145,15 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testCurlyUnderlineIsAWave() {
     XCTAssertEqual(
-      paint(underline: TerminalCellStyle.Underline.curly).style.underline, .wave,
+      paint(underline: TerminalCellStyle.Underline.curly.rawValue).style.underline, .wave,
       "a curly underline must draw as the wave: .straight means it is drawn as single")
   }
 
   func testOtherUnderlinesAreStraight() {
     let u = TerminalCellStyle.Underline.self
     for (name, value) in [
-      ("single", u.single), ("double", u.double), ("dotted", u.dotted), ("dashed", u.dashed),
+      ("single", u.single.rawValue), ("double", u.double.rawValue), ("dotted", u.dotted.rawValue),
+      ("dashed", u.dashed.rawValue),
     ] {
       XCTAssertEqual(
         paint(underline: value).style.underline, .straight,
@@ -190,8 +167,9 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testDecorationsUseTheResolvedForeground() {
     let p = paint(
-      flags: TerminalCellStyle.Flag.inverse | TerminalCellStyle.Flag.strikethrough,
-      underline: TerminalCellStyle.Underline.single)
+      flags: TerminalCellStyle.Flag.inverse.rawValue
+        | TerminalCellStyle.Flag.strikethrough.rawValue,
+      underline: TerminalCellStyle.Underline.single.rawValue)
     XCTAssertTrue(p.style.strikethrough, "the strikethrough bit must stroke a strikethrough")
     XCTAssertEqual(
       p.style.underlineColor, FfiColor(rgb: green, set: true),
@@ -207,7 +185,7 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testBlinkIsIgnored() {
     XCTAssertEqual(
-      paint(flags: TerminalCellStyle.Flag.blink), paint(),
+      paint(flags: TerminalCellStyle.Flag.blink.rawValue), paint(),
       "blink must not change the paint: the cursor and text draw steady")
   }
 
@@ -234,10 +212,10 @@ final class TerminalCellStyleTests: XCTestCase {
 
   func testCursorSpansTwoCellsOverAWideCell() {
     XCTAssertEqual(
-      TerminalCellStyle.cursorSpan(width: TerminalCellStyle.Width.wide), 2,
+      TerminalCellStyle.cursorSpan(width: TerminalCellStyle.Width.wide.rawValue), 2,
       "a cursor over a wide character must cover both of its cells")
     XCTAssertEqual(
-      TerminalCellStyle.cursorSpan(width: TerminalCellStyle.Width.narrow), 1,
+      TerminalCellStyle.cursorSpan(width: TerminalCellStyle.Width.narrow.rawValue), 1,
       "a cursor over a narrow character covers one cell")
   }
 

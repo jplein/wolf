@@ -112,7 +112,7 @@ final class TerminalPaneView: NSView {
     let row = frame.cursor_row()
     let col = Int(frame.cursor_col())
     let cells = frame.row_cells(row)
-    let width = col < cells.len() ? cells[col].width() : TerminalCellStyle.Width.narrow
+    let width = col < cells.len() ? cells[col].width() : TerminalCellStyle.Width.narrow.rawValue
     return TerminalDamage.CursorMark(
       row: Int(row), col: col, span: TerminalCellStyle.cursorSpan(width: width),
       style: frame.cursor_style())

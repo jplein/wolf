@@ -21,53 +21,44 @@ private let pairFractionEps: Double = 1e-6
 /// a clean 2x2 grid has unambiguous neighbours.
 private let neighborEps: Double = 1e-9
 
-/// The axis along which an internal node splits its bounds.
-///
-/// Discriminants align with the FFI table (`wolf-ffi`'s `mod orientation`):
-/// `horizontal == 0`, `vertical == 1`. A `.horizontal` split stacks its panes
-/// top/bottom (dividing HEIGHT); a `.vertical` split places them side by side
-/// (dividing WIDTH).
-public enum Orientation {
+/// The axis along which an internal node splits its bounds, mirroring `wolf-ffi`'s
+/// `mod orientation`. A `.horizontal` split stacks its panes top/bottom (dividing HEIGHT); a
+/// `.vertical` split places them side by side (dividing WIDTH).
+public enum Orientation: UInt8, BridgeDiscriminant {
   /// Panes stacked top/bottom; the divider runs horizontally and splits HEIGHT.
-  case horizontal
+  case horizontal = 0
   /// Panes side by side; the divider runs vertically and splits WIDTH.
-  case vertical
+  case vertical = 1
 
-  /// Maps an FFI orientation discriminant (`0` → `.horizontal`, `1` →
-  /// `.vertical`, else `nil`), guarding the contract shared with `wolf-ffi`.
+  public static let bridgeTable = "orientation"
+
+  /// Decodes an FFI orientation discriminant; an unknown value is reported and is `nil`, so
+  /// the split intent is skipped.
   public init?(ffi: UInt8) {
-    switch ffi {
-    case 0: self = .horizontal
-    case 1: self = .vertical
-    default: return nil
-    }
+    guard let orientation = Self.decoding(ffi) else { return nil }
+    self = orientation
   }
 }
 
-/// A direction for a focus move (`<C-w>h/j/k/l` and the arrow variants).
-///
-/// Discriminants align with the FFI table (`wolf-ffi`'s `mod focus_dir`):
-/// `left == 0`, `right == 1`, `up == 2`, `down == 3`.
-public enum FocusDir {
+/// A direction for a focus move (`<C-w>h/j/k/l` and the arrow variants), mirroring
+/// `wolf-ffi`'s `mod focus_dir`.
+public enum FocusDir: UInt8, BridgeDiscriminant {
   /// Move focus to the pane on the left.
-  case left
+  case left = 0
   /// Move focus to the pane on the right.
-  case right
+  case right = 1
   /// Move focus to the pane above.
-  case up
+  case up = 2
   /// Move focus to the pane below.
-  case down
+  case down = 3
 
-  /// Maps an FFI focus-direction discriminant (`0` → `.left`, `1` → `.right`,
-  /// `2` → `.up`, `3` → `.down`, else `nil`).
+  public static let bridgeTable = "focus_dir"
+
+  /// Decodes an FFI focus-direction discriminant; an unknown value is reported and is `nil`,
+  /// so the focus move is skipped.
   public init?(ffi: UInt8) {
-    switch ffi {
-    case 0: self = .left
-    case 1: self = .right
-    case 2: self = .up
-    case 3: self = .down
-    default: return nil
-    }
+    guard let dir = Self.decoding(ffi) else { return nil }
+    self = dir
   }
 }
 

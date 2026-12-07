@@ -3,10 +3,9 @@
 import Foundation
 
 /// What the tab's Neovim answers Close Tab's check, as `WolfCoreHandle.request_close_tab()`
-/// reports it. The raw values are the discriminants of wolf-ffi's `mod close_tab_answer` (which
-/// mirrors `wolf_core::CloseTabAnswer`); Swift cannot import that module, so this is the
-/// hand-kept mirror. An unknown discriminant decodes to `nil`.
-public enum CloseTabAnswer: UInt8 {
+/// reports it: the mirror of wolf-ffi's `mod close_tab_answer` (which mirrors
+/// `wolf_core::CloseTabAnswer`).
+public enum CloseTabAnswer: UInt8, BridgeDiscriminant {
   /// The ask failed or timed out, or the core is gone: the tab closes unchecked.
   case noAnswer = 0
   /// The tab has unsaved changes, and Neovim showed E37 or E162.
@@ -16,6 +15,14 @@ public enum CloseTabAnswer: UInt8 {
   /// Neovim waits on the user, on a half-typed command or at a prompt, so nothing was asked: the
   /// raised tab stays.
   case waiting = 3
+
+  public static let bridgeTable = "close_tab_answer"
+
+  /// Decodes `request_close_tab()`; an unknown value is reported and is `.refused`, which
+  /// keeps the tab.
+  public init(ffi: UInt8) {
+    self = Self.decoding(ffi) ?? .refused
+  }
 }
 
 /// Whether `windowShouldClose(_:)` lets a tab's window close. A namespace (`enum` with only

@@ -2,10 +2,6 @@
 
 import Foundation
 
-/// `FfiKeyEvent.kind` discriminant for a printable Char (mirrors the Rust
-/// `FfiKeyEvent` kind scheme, where `Char` is 0). Matches `KeyMap.swift`.
-private let kindChar: UInt8 = 0
-
 /// The DEL control scalar (`0x7F`), the upper bound of the C0 control range.
 /// Mirrors `KeyMap.swift`'s `delScalar`.
 private let delScalar: UInt32 = 0x7F
@@ -42,7 +38,7 @@ public enum KeyComposition {
         return nil  // a control scalar: not input.
       }
       return FfiKeyEvent(
-        kind: kindChar,
+        kind: KeyKind.char.rawValue,
         ch: scalar.value,
         fnum: 0,
         ctrl: false,

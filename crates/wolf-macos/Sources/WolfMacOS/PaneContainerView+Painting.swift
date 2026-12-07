@@ -462,7 +462,7 @@ extension PaneContainerView {
   /// Overlays the mode-aware cursor at grid-local coordinates, its colours resolved in Rust,
   /// a block redrawing `text`, the glyph of the cell under it, in the cursor's glyph colour.
   private func drawCursor(_ cursor: FfiGridCursor, text: String?, ctx: CGContext) {
-    let shape = CursorShape(rawValue: cursor.shape) ?? .block
+    let shape = CursorShape(ffi: cursor.shape)
     let x = CGFloat(cursor.col) * metrics.cellWidth
     let y = CGFloat(cursor.row) * metrics.cellHeight
     let rect = Cursor.rect(

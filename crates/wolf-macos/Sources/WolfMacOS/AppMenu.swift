@@ -6,36 +6,37 @@ import WolfKeyMap
 /// Builds and installs `NSApp.mainMenu` once. A namespace (`enum` with only static
 /// members).
 enum AppMenu {
-  /// The FFI `command_kind` discriminants (mirroring `wolf-ffi`'s `mod
-  /// command_kind` / `wolf_core::Command` variant order). Held in the item `tag`
-  /// so `handleCommandMenuItem` can decode them with `CommandKind(ffi:)`.
+  /// The FFI `command_kind` discriminants of the menu's commands, each read from
+  /// `CommandKind.ffi`, which `BridgeDiscriminantTests` checks against `wolf-ffi`'s
+  /// `mod command_kind`. Held in the item `tag` so `handleCommandMenuItem` can decode them
+  /// with `CommandKind(ffi:)`.
   private enum Tag {
-    static let newWindow = 0
-    static let closeWindow = 1
-    static let quitApplication = 2
-    static let hideApplication = 3
-    static let minimizeWindow = 4
-    static let goToFile = 5
-    static let openFile = 6
-    static let openFolder = 7
-    static let closePane = 8
-    static let newBuffer = 9
-    static let resetFontSize = 10
-    static let increaseFontSize = 11
-    static let decreaseFontSize = 12
-    static let commandPalette = 13
-    static let copy = 14
-    static let paste = 15
-    static let bufferPicker = 16
-    static let newTab = 17
-    static let preview = 18
-    static let edit = 19
-    static let terminal = 20
-    static let previewInBrowser = 21
-    static let fullWidth = 22
-    static let previewInOtherPane = 26
-    static let editInOtherPane = 27
-    static let closeTab = 31
+    static let newWindow = Int(CommandKind.newWindow.ffi)
+    static let closeWindow = Int(CommandKind.closeWindow.ffi)
+    static let quitApplication = Int(CommandKind.quitApplication.ffi)
+    static let hideApplication = Int(CommandKind.hideApplication.ffi)
+    static let minimizeWindow = Int(CommandKind.minimizeWindow.ffi)
+    static let goToFile = Int(CommandKind.goToFile.ffi)
+    static let openFile = Int(CommandKind.openFile.ffi)
+    static let openFolder = Int(CommandKind.openFolder.ffi)
+    static let closePane = Int(CommandKind.closePane.ffi)
+    static let newBuffer = Int(CommandKind.newBuffer.ffi)
+    static let resetFontSize = Int(CommandKind.resetFontSize.ffi)
+    static let increaseFontSize = Int(CommandKind.increaseFontSize.ffi)
+    static let decreaseFontSize = Int(CommandKind.decreaseFontSize.ffi)
+    static let commandPalette = Int(CommandKind.commandPalette.ffi)
+    static let copy = Int(CommandKind.copy.ffi)
+    static let paste = Int(CommandKind.paste.ffi)
+    static let bufferPicker = Int(CommandKind.bufferPicker.ffi)
+    static let newTab = Int(CommandKind.newTab.ffi)
+    static let preview = Int(CommandKind.preview.ffi)
+    static let edit = Int(CommandKind.edit.ffi)
+    static let terminal = Int(CommandKind.terminal.ffi)
+    static let previewInBrowser = Int(CommandKind.previewInBrowser.ffi)
+    static let fullWidth = Int(CommandKind.fullWidth.ffi)
+    static let previewInOtherPane = Int(CommandKind.previewInOtherPane.ffi)
+    static let editInOtherPane = Int(CommandKind.editInOtherPane.ffi)
+    static let closeTab = Int(CommandKind.closeTab.ffi)
   }
 
   /// The dynamic submenus `install` hands back to the coordinator: the Window

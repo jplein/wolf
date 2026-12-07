@@ -2,11 +2,9 @@
 
 import Foundation
 
-/// The captive Neovim's health as `WolfCoreHandle.liveness()` reports it. The raw
-/// values are the discriminants of wolf-ffi's `mod liveness` (which mirrors
-/// `wolf_core::Liveness`); Swift cannot import that module, so this is the hand-kept
-/// mirror. An unknown discriminant decodes to `nil`.
-public enum NvimLiveness: UInt8 {
+/// The captive Neovim's health as `WolfCoreHandle.liveness()` reports it: the mirror of
+/// wolf-ffi's `mod liveness` (which mirrors `wolf_core::Liveness`).
+public enum NvimLiveness: UInt8, BridgeDiscriminant {
   /// The captive Neovim answers its RPCs.
   case alive = 0
   /// A synchronous RPC or an input batch outlasted its budget: Neovim is wedged
@@ -14,6 +12,14 @@ public enum NvimLiveness: UInt8 {
   case notResponding = 1
   /// The captive Neovim process died.
   case dead = 2
+
+  public static let bridgeTable = "liveness"
+
+  /// Decodes `liveness()`; an unknown value is reported and is `.alive`, so the tab's Neovim
+  /// is still asked before a close and is not restarted.
+  public init(ffi: UInt8) {
+    self = Self.decoding(ffi) ?? .alive
+  }
 }
 
 /// Maps a liveness reading and core's answer on an automatic restart to what the

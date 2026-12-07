@@ -5,9 +5,16 @@ import Foundation
 /// One editor grid row as its painter draws it over a row already filled with the editor's
 /// default background: the cells that fill their own background, and the cells that draw.
 public struct GridRowPaint: Equatable {
-  /// The is-set bit of a packed colour, mirroring `mod packed_color` in
-  /// `crates/wolf-ffi/src/lib.rs`, the source of truth.
-  public static let colorSet: UInt32 = 1 << 24
+  /// The bits of a packed colour above its `0x00RRGGBB`, mirroring `mod packed_color`.
+  enum PackedColor: UInt32, BridgeDiscriminant {
+    /// Set on a colour that is set; an unset colour is `0`.
+    case set = 0x0100_0000
+
+    static let bridgeTable = "packed_color"
+  }
+
+  /// The is-set bit of a packed colour, `PackedColor.set`.
+  public static let colorSet: UInt32 = PackedColor.set.rawValue
   /// The `0x00RRGGBB` part of a packed colour.
   private static let rgbMask: UInt32 = 0x00FF_FFFF
 

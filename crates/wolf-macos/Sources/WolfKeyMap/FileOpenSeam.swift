@@ -47,20 +47,28 @@ public enum FileOpenSeam {
     private static func decode(_ item: FfiOpenItemRef) -> (Target, String) {
       let path = item.path().toString()
       let target: Target
-      switch OpenKind(rawValue: item.kind()) {
+      switch OpenKind(ffi: item.kind()) {
       case .directory: target = .directory(path)
       case .file: target = .file(path)
-      case .activate, nil: target = .activate
+      case .activate: target = .activate
       }
       return (target, item.tab_id().toString())
     }
   }
 
   /// Mirrors wolf-ffi's `mod open_kind`.
-  private enum OpenKind: UInt8 {
+  enum OpenKind: UInt8, BridgeDiscriminant {
     case activate = 0
     case directory = 1
     case file = 2
+
+    static let bridgeTable = "open_kind"
+
+    /// Decodes `FfiOpenItem.kind()`; an unknown value is reported and is `.activate`, so
+    /// nothing opens.
+    init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .activate
+    }
   }
 
   /// What the coordinator does with a request. `current` is §4's current tab, `nil` with no
@@ -142,11 +150,19 @@ public enum FileOpenSeam {
   }
 
   /// Mirrors wolf-ffi's `mod pane_placement`.
-  private enum PanePlacement: UInt8 {
+  enum PanePlacement: UInt8, BridgeDiscriminant {
     case focus = 0
     case open = 1
     case convert = 2
     case splitLeft = 3
+
+    static let bridgeTable = "pane_placement"
+
+    /// Decodes `FfiPaneChoice.placement()`; an unknown value is reported and is `.splitLeft`,
+    /// a new pane that replaces none.
+    init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .splitLeft
+    }
   }
 
   /// Core's §5.2 choice for `file` in a tab laid out as `layout`, whose zoomed leaf is marked,
@@ -159,11 +175,11 @@ public enum FileOpenSeam {
       file, layout: layout, focused: focused, drawerZoomed: drawerZoomed)
     let index = Int(choice.pane())
     let placement: Placement
-    switch PanePlacement(rawValue: choice.placement()) {
+    switch PanePlacement(ffi: choice.placement()) {
     case .focus: placement = .focus(index)
     case .open: placement = .open(index)
     case .convert: placement = .convert(index)
-    case .splitLeft, nil: placement = .splitLeft
+    case .splitLeft: placement = .splitLeft
     }
     return PaneChoice(unzoom: choice.unzoom(), placement: placement)
   }

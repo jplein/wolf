@@ -5,7 +5,7 @@ import XCTest
 @testable import WolfKeyMap
 
 /// `CloseTabSeam.decision(confirmed:liveness:ask:)`, the decision `windowShouldClose(_:)`
-/// makes, and `CloseTabAnswer`'s raw values, which mirror wolf-ffi's `mod close_tab_answer`.
+/// makes.
 final class CloseTabSeamTests: XCTestCase {
 
   /// One row per case: the inputs, then the decision the seam must give and how many times it
@@ -129,17 +129,47 @@ final class CloseTabSeamTests: XCTestCase {
         + " the close ran")
   }
 
-  func testAnswerRawValuesMatchTheBridge() {
-    let rows: [(raw: UInt8, answer: CloseTabAnswer?)] = [
-      (0, .noAnswer), (1, .refused), (2, .closing), (3, .waiting), (4, nil),
-    ]
-    for row in rows {
-      XCTAssertEqual(
-        CloseTabAnswer(rawValue: row.raw), row.answer,
-        "raw \(row.raw) must decode to \(String(describing: row.answer)), as wolf-ffi's"
-          + " close_tab_answer numbers it: another case means a raw value moved or two traded,"
-          + " so a refusal could read as closing or a wait as no answer; a value for 4 means a"
-          + " case the bridge never sends")
-    }
+  /// DC1: an answer no case of `CloseTabAnswer` holds, as a Rust side ahead of its mirror
+  /// sends, must keep the tab rather than close it unchecked.
+  func testAnUnknownAnswerKeepsTheTab() {
+    let raw = firstUnknownDiscriminant("close_tab_answer")
+    var asks = 0
+    let got = CloseTabSeam.decision(
+      confirmed: false, liveness: .alive,
+      ask: {
+        asks += 1
+        return CloseTabAnswer(ffi: raw)
+      })
+    XCTAssertEqual(
+      got, .keep,
+      "close_tab_answer \(raw), which no case holds, must keep the tab: .closeUnchecked means"
+        + " it decoded as .noAnswer, so the tab closes over unsaved edits unchecked; .close"
+        + " means the close was taken as confirmed")
+    XCTAssertEqual(
+      asks, 1,
+      "the close must ask Neovim once: 0 means a guard closed before asking; 2 that it asks"
+        + " twice")
+  }
+
+  /// DC3: a liveness no case of `NvimLiveness` holds must still ask the tab's Neovim before a
+  /// close, rather than close it unchecked as a dead or stalled one.
+  func testAnUnknownLivenessAsksBeforeClosing() {
+    let raw = firstUnknownDiscriminant("liveness")
+    var asks = 0
+    let got = CloseTabSeam.decision(
+      confirmed: false, liveness: NvimLiveness(ffi: raw),
+      ask: {
+        asks += 1
+        return .refused
+      })
+    XCTAssertEqual(
+      got, .keep,
+      "a tab whose liveness is \(raw), which no case holds, and whose Neovim refuses must stay:"
+        + " .closeUnchecked means the liveness decoded as .dead or .notResponding, so the tab"
+        + " closes over unsaved edits without asking")
+    XCTAssertEqual(
+      asks, 1,
+      "a tab whose liveness is \(raw) must ask Neovim once: 0 means the unknown liveness"
+        + " skipped the check")
   }
 }

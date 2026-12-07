@@ -6,13 +6,9 @@ import Foundation
 /// The pure decision functions backing the macOS command palette. A namespace
 /// (`enum` with only static members) mirroring `PickerSeam`.
 public enum PaletteSeam {
-  /// The FFI palette-row-kind discriminant, decoded from `wolf-ffi`'s
-  /// `mod palette_row_kind` (STATIC=0, SWITCH_WINDOW=1, OPEN_RECENT=2).
-  ///
-  /// Structurally the sibling of `CommandKind(ffi:)`: a `UInt8`-backed enum
-  /// with a guarded `init?(ffi:)` that returns `nil` for any out-of-range
-  /// discriminant.
-  public enum PaletteRowKind: UInt8 {
+  /// The FFI palette-row-kind discriminant: the mirror of `wolf-ffi`'s
+  /// `mod palette_row_kind`.
+  public enum PaletteRowKind: UInt8, BridgeDiscriminant {
     /// A static registry command row (dispatched via the command channel).
     case staticCommand = 0
     /// A "Switch to Window" row (raises the window at its window index).
@@ -20,11 +16,13 @@ public enum PaletteSeam {
     /// An "Open Recent Folder" row (runs Open Folder on the recent dir at its path).
     case openRecent = 2
 
-    /// Maps an FFI palette-row-kind discriminant (`0` → `.staticCommand`,
-    /// `1` → `.switchWindow`, `2` → `.openRecent`, else `nil`), guarding the
-    /// contract shared with `wolf-ffi`'s `mod palette_row_kind`.
+    public static let bridgeTable = "palette_row_kind"
+
+    /// Decodes `FfiCommandRow.row_kind()`; an unknown value is reported and is `nil`, so
+    /// the row is skipped.
     public init?(ffi: UInt8) {
-      self.init(rawValue: ffi)
+      guard let kind = Self.decoding(ffi) else { return nil }
+      self = kind
     }
   }
 

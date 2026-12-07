@@ -5,9 +5,6 @@ import WolfFFI
 import WolfKeyMap
 
 extension PaneContainerView {
-  /// `terminal_target::SPLIT_VERTICAL` (mirrors `wolf-ffi`).
-  private static let terminalTargetSplitVertical: UInt8 = 2
-
   /// Shows the crash/stall overlay for `mode` ("Neovim crashed" / "Neovim stopped
   /// responding"). Kept ON TOP of the panes so a frozen last frame is covered.
   func showNvimOverlay(_ mode: NvimStatusMode) {
@@ -119,7 +116,7 @@ extension PaneContainerView {
     for step in steps {
       switch step {
       case .split(let session):
-        _ = handle.queue_bind_terminal(session, 0, Self.terminalTargetSplitVertical)
+        _ = handle.queue_bind_terminal(session, 0, TerminalTarget.splitVertical.rawValue)
       case .drawer:
         handle.toggle_terminal()
       }

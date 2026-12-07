@@ -78,7 +78,7 @@ extension PaneContainerView {
       paneViews[id] = SavedPaneView(scroll: PreviewScrollSeam.scrollFraction(state))
       return
     }
-    guard NvimLiveness(rawValue: handle.liveness()) == .alive else { return }
+    guard NvimLiveness(ffi: handle.liveness()) == .alive else { return }
     let read = handle.window_cursor(win)
     guard read.found() else { return }
     paneViews[id] = SavedPaneView(

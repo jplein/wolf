@@ -73,31 +73,60 @@ public enum WindowStateCodec {
   }
 
   /// Mirrors wolf-ffi's `mod pane_kind`.
-  private enum PaneKind: UInt8 {
+  enum PaneKind: UInt8, BridgeDiscriminant {
     case edit = 0
     case preview = 1
     case terminal = 2
+
+    static let bridgeTable = "pane_kind"
+
+    /// Decodes `FfiAppNode.kind()`; an unknown value is reported and is `.edit`.
+    init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .edit
+    }
   }
 
   /// Mirrors wolf-ffi's `mod pane_ref`.
-  private enum PaneRef: UInt8 {
+  enum PaneRef: UInt8, BridgeDiscriminant {
     case none = 0
     case pane = 1
     case drawer = 2
+
+    static let bridgeTable = "pane_ref"
+
+    /// Decodes a tab's `focused_kind()` or `zoomed_kind()`; an unknown value is reported and
+    /// is `.none`, so nothing focused or zoomed is restored.
+    init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .none
+    }
   }
 
   /// Mirrors wolf-ffi's `mod sidebar_mode`.
-  private enum SidebarMode: UInt8 {
+  enum SidebarMode: UInt8, BridgeDiscriminant {
     case unset = 0
     case tree = 1
     case search = 2
+
+    static let bridgeTable = "sidebar_mode"
+
+    /// Decodes a tab's `sidebar_mode()`; an unknown value is reported and is `.unset`.
+    init(ffi mode: UInt8) {
+      self = Self.decoding(mode) ?? .unset
+    }
   }
 
   /// Mirrors wolf-ffi's `mod tristate`.
-  private enum Tristate: UInt8 {
+  enum Tristate: UInt8, BridgeDiscriminant {
     case unset = 0
     case off = 1
     case on = 2
+
+    static let bridgeTable = "tristate"
+
+    /// Decodes an optional boolean; an unknown value is reported and is `.unset`.
+    init(ffi flag: UInt8) {
+      self = Self.decoding(flag) ?? .unset
+    }
   }
 
   /// Submits `windows`, in list order, to the shared app-state store, which writes the window
@@ -260,7 +289,7 @@ public enum WindowStateCodec {
         }
       case .split(let orientation, let childCount, let weight):
         wolf_ffi_app_state_push_layout(
-          orientation == .vertical ? 1 : 0, UInt32(clamping: childCount), weight)
+          orientation.rawValue, UInt32(clamping: childCount), weight)
       }
     }
     wolf_ffi_app_state_commit_root()
@@ -288,26 +317,26 @@ public enum WindowStateCodec {
 
   /// The tab's focused pane, `nil` when it saved none.
   private static func focusedRef(_ tab: FfiAppTabRef) -> RestoreSeam.SavedPaneRef? {
-    switch PaneRef(rawValue: tab.focused_kind()) {
+    switch PaneRef(ffi: tab.focused_kind()) {
     case .pane: return .pane(Int(tab.focused_index()))
     case .drawer: return .drawer
-    case .some(.none), nil: return nil
+    case .none: return nil
     }
   }
 
   /// The tab's sidebar mode, query and toggles, each `nil` when unset.
   private static func sidebar(_ tab: FfiAppTabRef) -> RestoreSeam.SavedSidebar {
     let mode: SidebarPanel?
-    switch SidebarMode(rawValue: tab.sidebar_mode()) {
+    switch SidebarMode(ffi: tab.sidebar_mode()) {
     case .tree: mode = .tree
     case .search: mode = .search
-    case .unset, nil: mode = nil
+    case .unset: mode = nil
     }
     func flag(_ raw: UInt8) -> Bool? {
-      switch Tristate(rawValue: raw) {
+      switch Tristate(ffi: raw) {
       case .on: return true
       case .off: return false
-      case .unset, nil: return nil
+      case .unset: return nil
       }
     }
     return RestoreSeam.SavedSidebar(
@@ -321,12 +350,12 @@ public enum WindowStateCodec {
     guard tab.has_drawer() else { return nil }
     return RestoreSeam.SavedDrawer(
       open: tab.drawer_open(), share: tab.drawer_share(),
-      zoomed: tab.zoomed_kind() == PaneRef.drawer.rawValue)
+      zoomed: PaneRef(ffi: tab.zoomed_kind()) == .drawer)
   }
 
   /// The depth-first index of the tab's zoomed pane, `nil` when it zooms none.
   private static func zoomedIndex(_ tab: FfiAppTabRef) -> Int? {
-    tab.zoomed_kind() == PaneRef.pane.rawValue ? Int(tab.zoomed_index()) : nil
+    PaneRef(ffi: tab.zoomed_kind()) == .pane ? Int(tab.zoomed_index()) : nil
   }
 
   /// Projects a bridge node into a `SavedPaneNode`, marking the leaf at depth-first index
@@ -336,7 +365,7 @@ public enum WindowStateCodec {
     func walk(_ node: FfiAppNodeRef) -> SavedPaneNode {
       if node.is_pane() {
         defer { next += 1 }
-        let kind = PaneKind(rawValue: node.kind())
+        let kind = PaneKind(ffi: node.kind())
         var view = SavedPaneView()
         if node.has_cursor() {
           view.cursor = SavedPaneView.Cursor(line: node.cursor_line(), col: node.cursor_col())

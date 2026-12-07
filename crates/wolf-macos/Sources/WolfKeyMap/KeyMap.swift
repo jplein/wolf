@@ -3,26 +3,27 @@
 
 import Foundation
 
-/// `FfiKeyEvent.kind` discriminants. These MUST match the Rust `FfiKeyEvent` kind
-/// scheme in `wolf-ffi` (`key_event_from_ffi`) and mirror the variant order of
-/// `wolf_core::input::Key`.
-private enum Kind {
-  static let char: UInt8 = 0
-  static let enter: UInt8 = 1
-  static let esc: UInt8 = 2
-  static let tab: UInt8 = 3
-  static let backspace: UInt8 = 4
-  static let delete: UInt8 = 5
-  static let left: UInt8 = 6
-  static let right: UInt8 = 7
-  static let up: UInt8 = 8
-  static let down: UInt8 = 9
-  static let home: UInt8 = 10
-  static let end: UInt8 = 11
-  static let pageUp: UInt8 = 12
-  static let pageDown: UInt8 = 13
-  static let function: UInt8 = 14
-  static let insert: UInt8 = 15
+/// `FfiKeyEvent.kind` discriminants, mirroring `wolf-ffi`'s `mod kind`, which
+/// `key_event_from_ffi` decodes in the variant order of `wolf_core::input::Key`.
+enum KeyKind: UInt8, BridgeDiscriminant {
+  case char = 0
+  case enter = 1
+  case esc = 2
+  case tab = 3
+  case backspace = 4
+  case delete = 5
+  case left = 6
+  case right = 7
+  case up = 8
+  case down = 9
+  case home = 10
+  case end = 11
+  case pageUp = 12
+  case pageDown = 13
+  case function = 14
+  case insert = 15
+
+  static let bridgeTable = "kind"
 }
 
 /// Carbon `kVK_*` virtual key codes used for named-key recognition. On macOS the
@@ -92,7 +93,7 @@ public enum WolfKeyMap {
     }
 
     return FfiKeyEvent(
-      kind: Kind.char,
+      kind: KeyKind.char.rawValue,
       ch: scalar.value,
       fnum: 0,
       ctrl: ctrl,
@@ -119,23 +120,23 @@ public enum WolfKeyMap {
   /// still be a printable character).
   private static func namedKey(keyCode: UInt16) -> Named? {
     switch keyCode {
-    case VK.returnKey, VK.keypadEnter: return Named(kind: Kind.enter, fnum: 0)
-    case VK.escape: return Named(kind: Kind.esc, fnum: 0)
-    case VK.tab: return Named(kind: Kind.tab, fnum: 0)
-    case VK.backspace: return Named(kind: Kind.backspace, fnum: 0)
-    case VK.forwardDelete: return Named(kind: Kind.delete, fnum: 0)
-    case VK.leftArrow: return Named(kind: Kind.left, fnum: 0)
-    case VK.rightArrow: return Named(kind: Kind.right, fnum: 0)
-    case VK.upArrow: return Named(kind: Kind.up, fnum: 0)
-    case VK.downArrow: return Named(kind: Kind.down, fnum: 0)
-    case VK.home: return Named(kind: Kind.home, fnum: 0)
-    case VK.end: return Named(kind: Kind.end, fnum: 0)
-    case VK.pageUp: return Named(kind: Kind.pageUp, fnum: 0)
-    case VK.pageDown: return Named(kind: Kind.pageDown, fnum: 0)
-    case VK.help: return Named(kind: Kind.insert, fnum: 0)
+    case VK.returnKey, VK.keypadEnter: return Named(kind: KeyKind.enter.rawValue, fnum: 0)
+    case VK.escape: return Named(kind: KeyKind.esc.rawValue, fnum: 0)
+    case VK.tab: return Named(kind: KeyKind.tab.rawValue, fnum: 0)
+    case VK.backspace: return Named(kind: KeyKind.backspace.rawValue, fnum: 0)
+    case VK.forwardDelete: return Named(kind: KeyKind.delete.rawValue, fnum: 0)
+    case VK.leftArrow: return Named(kind: KeyKind.left.rawValue, fnum: 0)
+    case VK.rightArrow: return Named(kind: KeyKind.right.rawValue, fnum: 0)
+    case VK.upArrow: return Named(kind: KeyKind.up.rawValue, fnum: 0)
+    case VK.downArrow: return Named(kind: KeyKind.down.rawValue, fnum: 0)
+    case VK.home: return Named(kind: KeyKind.home.rawValue, fnum: 0)
+    case VK.end: return Named(kind: KeyKind.end.rawValue, fnum: 0)
+    case VK.pageUp: return Named(kind: KeyKind.pageUp.rawValue, fnum: 0)
+    case VK.pageDown: return Named(kind: KeyKind.pageDown.rawValue, fnum: 0)
+    case VK.help: return Named(kind: KeyKind.insert.rawValue, fnum: 0)
     default:
       if let n = functionKeyNumber(keyCode: keyCode) {
-        return Named(kind: Kind.function, fnum: n)
+        return Named(kind: KeyKind.function.rawValue, fnum: n)
       }
       return nil
     }

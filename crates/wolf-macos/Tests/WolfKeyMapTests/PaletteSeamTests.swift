@@ -50,27 +50,4 @@ final class PaletteSeamTests: XCTestCase {
       XCTAssertEqual(got, c.expected, "case: \(c.desc)")
     }
   }
-
-  // MARK: - PaletteRowKind(ffi:)
-
-  func testPaletteRowKindFfiDiscriminants() {
-    XCTAssertEqual(
-      PaletteSeam.PaletteRowKind(ffi: 0), .staticCommand,
-      "ffi 0 -> .staticCommand")
-    XCTAssertEqual(
-      PaletteSeam.PaletteRowKind(ffi: 1), .switchWindow,
-      "ffi 1 -> .switchWindow")
-    XCTAssertEqual(
-      PaletteSeam.PaletteRowKind(ffi: 2), .openRecent,
-      "ffi 2 -> .openRecent")
-  }
-
-  func testPaletteRowKindOutOfRangeIsNil() {
-    XCTAssertNil(
-      PaletteSeam.PaletteRowKind(ffi: 3),
-      "the first out-of-range discriminant -> nil")
-    XCTAssertNil(
-      PaletteSeam.PaletteRowKind(ffi: 255),
-      "a far out-of-range discriminant -> nil")
-  }
 }

@@ -352,7 +352,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// An unknown discriminant falls back to `auto`.
   private func applyResolvedAppearance() {
     let raw = config?.appearance() ?? AppearanceMode.auto.rawValue
-    let mode = AppearanceMode(rawValue: raw) ?? .auto
+    let mode = AppearanceMode(ffi: raw)
     NSApp.appearance = Self.appAppearance(for: mode)
     // Read after the assignment: in `auto` this is the system's; a forced mode ignores it.
     let systemDark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua

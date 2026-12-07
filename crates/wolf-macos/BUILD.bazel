@@ -39,6 +39,7 @@ swift_library(
     name = "wolf_key_map",
     srcs = [
         "Sources/WolfKeyMap/AppearanceSeam.swift",
+        "Sources/WolfKeyMap/BridgeDiscriminant.swift",
         "Sources/WolfKeyMap/CellMetricsMath.swift",
         "Sources/WolfKeyMap/CloseTabSeam.swift",
         "Sources/WolfKeyMap/CmdlineSeam.swift",
@@ -246,6 +247,8 @@ swift_test(
     name = "WolfKeyMapTests",
     srcs = [
         "Tests/WolfKeyMapTests/AppearanceSeamTests.swift",
+        "Tests/WolfKeyMapTests/BridgeDiscriminantTests.swift",
+        "Tests/WolfKeyMapTests/BridgeTables.swift",
         "Tests/WolfKeyMapTests/CellMetricsMathTests.swift",
         "Tests/WolfKeyMapTests/CloseTabSeamTests.swift",
         "Tests/WolfKeyMapTests/CmdlineSeamTests.swift",

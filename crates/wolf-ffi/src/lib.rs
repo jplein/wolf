@@ -71,103 +71,131 @@ pub use ffi::{
     FfiColor, FfiGridCursor, FfiGridSize, FfiKeyEvent, FfiMouseEvent, FfiScrollEvent, FfiViewport,
 };
 
+/// Declares a discriminant module's constants, each with its doc, and its `ALL`, which lists
+/// every constant with its value for [`wolf_ffi_discriminant`]. So no constant can be added
+/// without joining `ALL`, and a module missing from [`DISCRIMINANT_TABLES`] leaves its `ALL`
+/// unused, which clippy's `-D warnings` fails as dead code.
+macro_rules! discriminants {
+    ($ty:ty; $($(#[$doc:meta])* $name:ident = $value:expr,)*) => {
+        $($(#[$doc])* pub const $name: $ty = $value;)*
+        /// Every constant of this module, by name and value, in declaration order.
+        pub(crate) const ALL: &[(&str, u32)] = &[$((stringify!($name), $name as u32),)*];
+    };
+}
+
 /// `FfiKeyEvent.kind` discriminants. These mirror the variant order of
-/// [`wolf_core::Key`] and MUST match the Swift `Kind` enum in `WolfKeyMap` and
-/// `KeyMapTests`. They are the single source of truth consumed by
-/// [`key_event_from_ffi`].
+/// [`wolf_core::Key`] and MUST match the Swift `KeyKind` enum in `WolfKeyMap`. They are the
+/// single source of truth consumed by [`key_event_from_ffi`].
 mod kind {
-    /// A printable character (the glyph rides in `FfiKeyEvent::ch`).
-    pub const CHAR: u8 = 0;
-    /// The Enter / Return key.
-    pub const ENTER: u8 = 1;
-    /// The Escape key.
-    pub const ESC: u8 = 2;
-    /// The Tab key.
-    pub const TAB: u8 = 3;
-    /// The Backspace key.
-    pub const BACKSPACE: u8 = 4;
-    /// The forward-delete key.
-    pub const DELETE: u8 = 5;
-    /// The Left arrow.
-    pub const LEFT: u8 = 6;
-    /// The Right arrow.
-    pub const RIGHT: u8 = 7;
-    /// The Up arrow.
-    pub const UP: u8 = 8;
-    /// The Down arrow.
-    pub const DOWN: u8 = 9;
-    /// The Home key.
-    pub const HOME: u8 = 10;
-    /// The End key.
-    pub const END: u8 = 11;
-    /// The Page Up key.
-    pub const PAGE_UP: u8 = 12;
-    /// The Page Down key.
-    pub const PAGE_DOWN: u8 = 13;
-    /// A function key (number in `FfiKeyEvent::fnum`).
-    pub const FUNCTION: u8 = 14;
-    /// The Insert key.
-    pub const INSERT: u8 = 15;
+    discriminants! {
+        u8;
+        /// A printable character (the glyph rides in `FfiKeyEvent::ch`).
+        CHAR = 0,
+        /// The Enter / Return key.
+        ENTER = 1,
+        /// The Escape key.
+        ESC = 2,
+        /// The Tab key.
+        TAB = 3,
+        /// The Backspace key.
+        BACKSPACE = 4,
+        /// The forward-delete key.
+        DELETE = 5,
+        /// The Left arrow.
+        LEFT = 6,
+        /// The Right arrow.
+        RIGHT = 7,
+        /// The Up arrow.
+        UP = 8,
+        /// The Down arrow.
+        DOWN = 9,
+        /// The Home key.
+        HOME = 10,
+        /// The End key.
+        END = 11,
+        /// The Page Up key.
+        PAGE_UP = 12,
+        /// The Page Down key.
+        PAGE_DOWN = 13,
+        /// A function key (number in `FfiKeyEvent::fnum`).
+        FUNCTION = 14,
+        /// The Insert key.
+        INSERT = 15,
+    }
 }
 
 /// Cell style flag bits packed into [`FfiCell::flags`] and [`FfiGridRow::flags`].
 mod flag {
-    /// Bold text.
-    pub const BOLD: u8 = 1 << 0;
-    /// Italic text.
-    pub const ITALIC: u8 = 1 << 1;
-    /// Underlined text.
-    pub const UNDERLINE: u8 = 1 << 2;
-    /// Curly underline.
-    pub const UNDERCURL: u8 = 1 << 3;
-    /// Strikethrough text.
-    pub const STRIKETHROUGH: u8 = 1 << 4;
+    discriminants! {
+        u8;
+        /// Bold text.
+        BOLD = 1 << 0,
+        /// Italic text.
+        ITALIC = 1 << 1,
+        /// Underlined text.
+        UNDERLINE = 1 << 2,
+        /// Curly underline.
+        UNDERCURL = 1 << 3,
+        /// Strikethrough text.
+        STRIKETHROUGH = 1 << 4,
+    }
 }
 
 /// The is-set bit of a colour in an [`FfiGridRow`] array, above its packed `0x00RRGGBB`.
 mod packed_color {
-    /// Set on a colour that is set; an unset colour is `0`.
-    pub const SET: u32 = 1 << 24;
+    discriminants! {
+        u32;
+        /// Set on a colour that is set; an unset colour is `0`.
+        SET = 1 << 24,
+    }
 }
 
 /// The cursor-shape discriminants packed into [`FfiFrame`]'s `cursor_shape`,
 /// mirroring [`wolf_core::CursorShape`].
 mod cursor_shape {
-    /// A full-cell block cursor.
-    pub const BLOCK: u8 = 0;
-    /// A horizontal bar cursor.
-    pub const HORIZONTAL: u8 = 1;
-    /// A vertical bar cursor.
-    pub const VERTICAL: u8 = 2;
+    discriminants! {
+        u8;
+        /// A full-cell block cursor.
+        BLOCK = 0,
+        /// A horizontal bar cursor.
+        HORIZONTAL = 1,
+        /// A vertical bar cursor.
+        VERTICAL = 2,
+    }
 }
 
 /// The appearance-mode discriminants packed into [`FfiConfig`]'s `appearance`,
 /// mirroring [`wolf_core::Appearance`].
 ///
 /// The single source of truth shared with the Swift `AppearanceMode` port (a
-/// `UInt8` raw-value enum in `WolfKeyMap`) and the `AppearanceSeamTests`
-/// discriminant contract.
+/// `UInt8` raw-value enum in `WolfKeyMap`).
 mod appearance {
-    /// Follow the macOS system appearance (`auto`).
-    pub const AUTO: u8 = 0;
-    /// Force dark mode (`dark`).
-    pub const DARK: u8 = 1;
-    /// Force light mode (`light`).
-    pub const LIGHT: u8 = 2;
+    discriminants! {
+        u8;
+        /// Follow the macOS system appearance (`auto`).
+        AUTO = 0,
+        /// Force dark mode (`dark`).
+        DARK = 1,
+        /// Force light mode (`light`).
+        LIGHT = 2,
+    }
 }
 
 /// The layout-intent kind discriminants packed into [`FfiLayoutIntent::kind`].
 ///
-/// The single source of truth shared with the Swift `PaneTree` port and the
+/// The single source of truth shared with the Swift `IntentKind` and the
 /// `WolfKeyMapTests` / `tests/panes.rs` discriminant contract.
 mod intent_kind {
-    /// A window SPLIT was performed by nvim (carries orientation + from + win).
-    pub const SPLIT: u8 = 0;
-    /// A PURE focus-direction move request (carries dir + from).
-    pub const FOCUS_DIR: u8 = 1;
-    /// The terminal DRAWER was opened by nvim (carries just win — the new drawer
-    /// window). Append-only/last: never reorder (contract with the Swift port).
-    pub const DRAWER_OPEN: u8 = 2;
+    discriminants! {
+        u8;
+        /// A window SPLIT was performed by nvim (carries orientation + from + win).
+        SPLIT = 0,
+        /// A PURE focus-direction move request (carries dir + from).
+        FOCUS_DIR = 1,
+        /// The terminal DRAWER was opened by nvim (carries just win — the new drawer
+        /// window). Append-only/last: never reorder (contract with the Swift port).
+        DRAWER_OPEN = 2,
+    }
 }
 
 /// The command-kind discriminants packed into [`FfiCommand::kind`].
@@ -177,77 +205,80 @@ mod intent_kind {
 /// [`wolf_core::COMMAND_SPECS`] row to drain as its index, and the Swift `CommandKind`
 /// port is checked against these values over the bridge.
 mod command_kind {
-    /// Open a new editor window.
-    pub const NEW_WINDOW: u8 = 0;
-    /// Close the focused window.
-    pub const CLOSE_WINDOW: u8 = 1;
-    /// Quit the whole application.
-    pub const QUIT_APPLICATION: u8 = 2;
-    /// Hide the application.
-    pub const HIDE_APPLICATION: u8 = 3;
-    /// Minimize the focused window.
-    pub const MINIMIZE_WINDOW: u8 = 4;
-    /// Open the file-picker overlay to jump to a file.
-    pub const GO_TO_FILE: u8 = 5;
-    /// Open a native dialog to open a file anywhere.
-    pub const OPEN_FILE: u8 = 6;
-    /// Open a native dialog to change the working directory to a folder.
-    pub const OPEN_FOLDER: u8 = 7;
-    /// Close the current split (the pane), not the buffer; on the tab's last pane, close the
-    /// tab as `:q` does there.
-    pub const CLOSE_PANE: u8 = 8;
-    /// Open a new empty buffer in the current window.
-    pub const NEW_BUFFER: u8 = 9;
-    /// Reset the font size to the configured default.
-    pub const RESET_FONT_SIZE: u8 = 10;
-    /// Increase the font size by one point.
-    pub const INCREASE_FONT_SIZE: u8 = 11;
-    /// Decrease the font size by one point.
-    pub const DECREASE_FONT_SIZE: u8 = 12;
-    /// Open the command-palette overlay (the palette's own invoking command).
-    pub const COMMAND_PALETTE: u8 = 13;
-    /// Copy the visual-mode selection to the system clipboard.
-    pub const COPY: u8 = 14;
-    /// Paste from the system clipboard into the active document.
-    pub const PASTE: u8 = 15;
-    /// Open the buffer-picker overlay to fuzzy-switch among open buffers.
-    pub const BUFFER_PICKER: u8 = 16;
-    /// Open a new tab in the current window.
-    pub const NEW_TAB: u8 = 17;
-    /// Render the active Markdown buffer as HTML in a preview pane.
-    pub const PREVIEW: u8 = 18;
-    /// Navigate from a preview pane back to its source file (inverse of preview).
-    pub const EDIT: u8 = 19;
-    /// Toggle the terminal drawer (a bottom split on the core's drawer session).
-    pub const TERMINAL: u8 = 20;
-    /// Render the active Markdown buffer and open it in the system web browser.
-    pub const PREVIEW_IN_BROWSER: u8 = 21;
-    /// Toggle the active buffer between the ~90-char default content width and full
-    /// pane width (`b:wolf_full_width`).
-    pub const FULL_WIDTH: u8 = 22;
-    /// Toggle the sidebar (collapse/expand) — a native-only AppKit action.
-    pub const TOGGLE_SIDEBAR: u8 = 23;
-    /// Reveal the sidebar showing the file/project tree — a native-only AppKit
-    /// action.
-    pub const SIDEBAR_SHOW_PROJECT: u8 = 24;
-    /// Reveal the sidebar showing the search UI (and focus the search field) — a
-    /// native-only AppKit action.
-    pub const SEARCH_IN_PROJECT: u8 = 25;
-    /// Preview the active pane's Markdown file in another pane (reuse or split
-    /// right).
-    pub const PREVIEW_IN_OTHER_PANE: u8 = 26;
-    /// Edit the active preview pane's source file in another pane (reuse or
-    /// split, source lands left).
-    pub const EDIT_IN_OTHER_PANE: u8 = 27;
-    /// Split the active pane into two stacked panes, as Vim's `:split`.
-    pub const SPLIT_HORIZONTAL: u8 = 28;
-    /// Split the active pane into two side-by-side panes, as Vim's `:vsplit`.
-    pub const SPLIT_VERTICAL: u8 = 29;
-    /// Toggle the active pane between zoomed, over the whole pane area, and not.
-    pub const ZOOM_PANE: u8 = 30;
-    /// Close Tab: close the tab, and its window on its last tab, once the tab's Neovim
-    /// finds nothing unsaved. Also what the `:q` and `:qa` families send.
-    pub const CLOSE_TAB: u8 = 31;
+    discriminants! {
+        u8;
+        /// Open a new editor window.
+        NEW_WINDOW = 0,
+        /// Close the focused window.
+        CLOSE_WINDOW = 1,
+        /// Quit the whole application.
+        QUIT_APPLICATION = 2,
+        /// Hide the application.
+        HIDE_APPLICATION = 3,
+        /// Minimize the focused window.
+        MINIMIZE_WINDOW = 4,
+        /// Open the file-picker overlay to jump to a file.
+        GO_TO_FILE = 5,
+        /// Open a native dialog to open a file anywhere.
+        OPEN_FILE = 6,
+        /// Open a native dialog to change the working directory to a folder.
+        OPEN_FOLDER = 7,
+        /// Close the current split (the pane), not the buffer; on the tab's last pane, close the
+        /// tab as `:q` does there.
+        CLOSE_PANE = 8,
+        /// Open a new empty buffer in the current window.
+        NEW_BUFFER = 9,
+        /// Reset the font size to the configured default.
+        RESET_FONT_SIZE = 10,
+        /// Increase the font size by one point.
+        INCREASE_FONT_SIZE = 11,
+        /// Decrease the font size by one point.
+        DECREASE_FONT_SIZE = 12,
+        /// Open the command-palette overlay (the palette's own invoking command).
+        COMMAND_PALETTE = 13,
+        /// Copy the visual-mode selection to the system clipboard.
+        COPY = 14,
+        /// Paste from the system clipboard into the active document.
+        PASTE = 15,
+        /// Open the buffer-picker overlay to fuzzy-switch among open buffers.
+        BUFFER_PICKER = 16,
+        /// Open a new tab in the current window.
+        NEW_TAB = 17,
+        /// Render the active Markdown buffer as HTML in a preview pane.
+        PREVIEW = 18,
+        /// Navigate from a preview pane back to its source file (inverse of preview).
+        EDIT = 19,
+        /// Toggle the terminal drawer (a bottom split on the core's drawer session).
+        TERMINAL = 20,
+        /// Render the active Markdown buffer and open it in the system web browser.
+        PREVIEW_IN_BROWSER = 21,
+        /// Toggle the active buffer between the ~90-char default content width and full
+        /// pane width (`b:wolf_full_width`).
+        FULL_WIDTH = 22,
+        /// Toggle the sidebar (collapse/expand) — a native-only AppKit action.
+        TOGGLE_SIDEBAR = 23,
+        /// Reveal the sidebar showing the file/project tree — a native-only AppKit
+        /// action.
+        SIDEBAR_SHOW_PROJECT = 24,
+        /// Reveal the sidebar showing the search UI (and focus the search field) — a
+        /// native-only AppKit action.
+        SEARCH_IN_PROJECT = 25,
+        /// Preview the active pane's Markdown file in another pane (reuse or split
+        /// right).
+        PREVIEW_IN_OTHER_PANE = 26,
+        /// Edit the active preview pane's source file in another pane (reuse or
+        /// split, source lands left).
+        EDIT_IN_OTHER_PANE = 27,
+        /// Split the active pane into two stacked panes, as Vim's `:split`.
+        SPLIT_HORIZONTAL = 28,
+        /// Split the active pane into two side-by-side panes, as Vim's `:vsplit`.
+        SPLIT_VERTICAL = 29,
+        /// Toggle the active pane between zoomed, over the whole pane area, and not.
+        ZOOM_PANE = 30,
+        /// Close Tab: close the tab, and its window on its last tab, once the tab's Neovim
+        /// finds nothing unsaved. Also what the `:q` and `:qa` families send.
+        CLOSE_TAB = 31,
+    }
 }
 
 /// The palette-row-kind discriminants packed into [`FfiCommandRow::row_kind`].
@@ -255,108 +286,135 @@ mod command_kind {
 /// The single source of truth shared with the Swift `PaletteSeam.PaletteRowKind`
 /// port, mirroring the variant order of [`wolf_core::PaletteRowKind`].
 mod palette_row_kind {
-    /// A static registry command row (dispatched via the command channel).
-    pub const STATIC: u8 = 0;
-    /// A "Switch to Window" row (raises the window at `window_index`).
-    pub const SWITCH_WINDOW: u8 = 1;
-    /// An "Open Recent Folder" row (runs Open Folder on the recent dir at `path`).
-    pub const OPEN_RECENT: u8 = 2;
+    discriminants! {
+        u8;
+        /// A static registry command row (dispatched via the command channel).
+        STATIC_COMMAND = 0,
+        /// A "Switch to Window" row (raises the window at `window_index`).
+        SWITCH_WINDOW = 1,
+        /// An "Open Recent Folder" row (runs Open Folder on the recent dir at `path`).
+        OPEN_RECENT = 2,
+    }
 }
 
 /// The split-orientation discriminants packed into [`FfiLayoutIntent::orientation`],
 /// mirroring the variant order of [`wolf_core::SplitOrientation`].
 mod orientation {
-    /// Panes stacked top/bottom (`:split` / `<C-w>s`).
-    pub const HORIZONTAL: u8 = 0;
-    /// Panes side by side (`:vsplit` / `<C-w>v`).
-    pub const VERTICAL: u8 = 1;
+    discriminants! {
+        u8;
+        /// Panes stacked top/bottom (`:split` / `<C-w>s`).
+        HORIZONTAL = 0,
+        /// Panes side by side (`:vsplit` / `<C-w>v`).
+        VERTICAL = 1,
+    }
 }
 
 /// The focus-direction discriminants packed into [`FfiLayoutIntent::dir`],
 /// mirroring the variant order of [`wolf_core::FocusDir`].
 mod focus_dir {
-    /// Move focus to the pane on the left.
-    pub const LEFT: u8 = 0;
-    /// Move focus to the pane on the right.
-    pub const RIGHT: u8 = 1;
-    /// Move focus to the pane above.
-    pub const UP: u8 = 2;
-    /// Move focus to the pane below.
-    pub const DOWN: u8 = 3;
+    discriminants! {
+        u8;
+        /// Move focus to the pane on the left.
+        LEFT = 0,
+        /// Move focus to the pane on the right.
+        RIGHT = 1,
+        /// Move focus to the pane above.
+        UP = 2,
+        /// Move focus to the pane below.
+        DOWN = 3,
+    }
 }
 
 /// The mouse-button discriminants packed into [`FfiMouseEvent::button`], mirroring
 /// the variant order of [`wolf_core::MouseButton`].
 ///
-/// The single source of truth shared with the Swift `PaneContainerView` ports and
+/// The single source of truth shared with the Swift `MouseButton` and
 /// the `tests/mouse_scroll.rs` discriminant contract, consumed by
 /// [`mouse_event_from_ffi`].
 mod mouse_button {
-    /// The left mouse button.
-    pub const LEFT: u8 = 0;
-    /// The right mouse button.
-    pub const RIGHT: u8 = 1;
-    /// The middle mouse button.
-    pub const MIDDLE: u8 = 2;
-    /// No button: motion with nothing held, for [`crate::WolfCoreHandle::terminal_mouse`] only.
-    pub const NONE: u8 = 3;
+    discriminants! {
+        u8;
+        /// The left mouse button.
+        LEFT = 0,
+        /// The right mouse button.
+        RIGHT = 1,
+        /// The middle mouse button.
+        MIDDLE = 2,
+        /// No button: motion with nothing held, for [`crate::WolfCoreHandle::terminal_mouse`] only.
+        NONE = 3,
+    }
 }
 
 /// The mouse-action discriminants packed into [`FfiMouseEvent::action`], mirroring
 /// the variant order of [`wolf_core::MouseAction`].
 ///
-/// The single source of truth shared with the Swift ports and
+/// The single source of truth shared with the Swift `MouseAction` and
 /// `tests/mouse_scroll.rs`, consumed by [`mouse_event_from_ffi`].
 mod mouse_action {
-    /// Button pressed.
-    pub const PRESS: u8 = 0;
-    /// Button released.
-    pub const RELEASE: u8 = 1;
-    /// Pointer dragged with the button held.
-    pub const DRAG: u8 = 2;
+    discriminants! {
+        u8;
+        /// Button pressed.
+        PRESS = 0,
+        /// Button released.
+        RELEASE = 1,
+        /// Pointer dragged with the button held.
+        DRAG = 2,
+    }
 }
 
 /// The pane-kind discriminants of the application-state builder and readers,
 /// mirroring the variant order of [`wolf_core::app_state::Pane`].
 mod pane_kind {
-    /// An editor pane.
-    pub const EDIT: u8 = 0;
-    /// A Markdown preview pane.
-    pub const PREVIEW: u8 = 1;
-    /// A terminal pane.
-    pub const TERMINAL: u8 = 2;
+    discriminants! {
+        u8;
+        /// An editor pane.
+        EDIT = 0,
+        /// A Markdown preview pane.
+        PREVIEW = 1,
+        /// A terminal pane.
+        TERMINAL = 2,
+    }
 }
 
 /// The pane-reference discriminants of a tab's `focused` and `zoomed`, carried
 /// beside an index that only [`pane_ref::PANE`] reads.
 mod pane_ref {
-    /// No reference: nothing focused or zoomed to restore.
-    pub const NONE: u8 = 0;
-    /// The pane at the index, in depth-first order.
-    pub const PANE: u8 = 1;
-    /// The terminal drawer.
-    pub const DRAWER: u8 = 2;
+    discriminants! {
+        u8;
+        /// No reference: nothing focused or zoomed to restore.
+        NONE = 0,
+        /// The pane at the index, in depth-first order.
+        PANE = 1,
+        /// The terminal drawer.
+        DRAWER = 2,
+    }
 }
 
 /// The sidebar-mode discriminants, mirroring [`wolf_core::app_state::SidebarMode`]
 /// after an "unset" of their own.
 mod sidebar_mode {
-    /// No mode to restore.
-    pub const UNSET: u8 = 0;
-    /// The file tree.
-    pub const TREE: u8 = 1;
-    /// The content-search panel.
-    pub const SEARCH: u8 = 2;
+    discriminants! {
+        u8;
+        /// No mode to restore.
+        UNSET = 0,
+        /// The file tree.
+        TREE = 1,
+        /// The content-search panel.
+        SEARCH = 2,
+    }
 }
 
 /// The discriminants of an optional boolean read back across the bridge.
 mod tristate {
-    /// Nothing to restore.
-    pub const UNSET: u8 = 0;
-    /// `false`.
-    pub const OFF: u8 = 1;
-    /// `true`.
-    pub const ON: u8 = 2;
+    discriminants! {
+        u8;
+        /// Nothing to restore.
+        UNSET = 0,
+        /// `false`.
+        OFF = 1,
+        /// `true`.
+        ON = 2,
+    }
 }
 
 /// How long [`wolf_ffi_app_state_flush`] blocks waiting for the state writer
@@ -366,34 +424,40 @@ const STATE_FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// The scroll-direction discriminants packed into [`FfiScrollEvent::direction`],
 /// mirroring the variant order of [`wolf_core::ScrollDirection`].
 ///
-/// The single source of truth shared with the Swift ports and
+/// The single source of truth shared with the Swift `ScrollDir` and
 /// `tests/mouse_scroll.rs`, consumed by [`scroll_event_from_ffi`].
 mod scroll_dir {
-    /// Scroll up (decreases the viewport `topline`).
-    pub const UP: u8 = 0;
-    /// Scroll down (increases the viewport `topline`).
-    pub const DOWN: u8 = 1;
-    /// Scroll left.
-    pub const LEFT: u8 = 2;
-    /// Scroll right.
-    pub const RIGHT: u8 = 3;
+    discriminants! {
+        u8;
+        /// Scroll up (decreases the viewport `topline`).
+        UP = 0,
+        /// Scroll down (increases the viewport `topline`).
+        DOWN = 1,
+        /// Scroll left.
+        LEFT = 2,
+        /// Scroll right.
+        RIGHT = 3,
+    }
 }
 
 /// The captive-nvim liveness discriminants returned by
 /// [`WolfCoreHandle::liveness`], mirroring [`wolf_core::Liveness::to_u8`]
 /// (`Alive` / `NotResponding` / `Dead` = `0` / `1` / `2`).
 ///
-/// The single source of truth shared with the Swift front-end's
+/// The single source of truth shared with the Swift `NvimLiveness` and
 /// `NvimStatusOverlayView` (which drives the "crashed" / "not responding" overlay
 /// off this value). A shut-down core reads as [`DEAD`](liveness::DEAD).
 mod liveness {
-    /// The captive nvim is responding normally.
-    pub const ALIVE: u8 = 0;
-    /// The captive nvim has stalled (a synchronous RPC or an input batch outlasted
-    /// the timeout).
-    pub const NOT_RESPONDING: u8 = 1;
-    /// The captive nvim process has died (or the core is gone).
-    pub const DEAD: u8 = 2;
+    discriminants! {
+        u8;
+        /// The captive nvim is responding normally.
+        ALIVE = 0,
+        /// The captive nvim has stalled (a synchronous RPC or an input batch outlasted
+        /// the timeout).
+        NOT_RESPONDING = 1,
+        /// The captive nvim process has died (or the core is gone).
+        DEAD = 2,
+    }
 }
 
 /// The answer discriminants of [`WolfCoreHandle::request_close_tab`], mapped from
@@ -403,14 +467,17 @@ mod liveness {
 /// A shut-down core answers [`NO_ANSWER`](close_tab_answer::NO_ANSWER), the neutral
 /// fallback on which the front-end closes the tab unchecked.
 mod close_tab_answer {
-    /// The request failed or timed out, or the core is gone: close unchecked.
-    pub const NO_ANSWER: u8 = 0;
-    /// The tab has unsaved changes and showed E37 or E162: nothing closes.
-    pub const REFUSED: u8 = 1;
-    /// Nothing is unsaved: the tab closes on its drained `close_tab`.
-    pub const CLOSING: u8 = 2;
-    /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
-    pub const WAITING: u8 = 3;
+    discriminants! {
+        u8;
+        /// The request failed or timed out, or the core is gone: close unchecked.
+        NO_ANSWER = 0,
+        /// The tab has unsaved changes and showed E37 or E162: nothing closes.
+        REFUSED = 1,
+        /// Nothing is unsaved: the tab closes on its drained `close_tab`.
+        CLOSING = 2,
+        /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
+        WAITING = 3,
+    }
 }
 
 /// The answer discriminants of [`WolfCoreHandle::request_unsaved`], mapped from
@@ -420,133 +487,198 @@ mod close_tab_answer {
 /// A shut-down core answers [`NO_ANSWER`](unsaved_answer::NO_ANSWER), which the
 /// front-end counts as clean.
 mod unsaved_answer {
-    /// The request failed or timed out, or the core is gone: counted as clean.
-    pub const NO_ANSWER: u8 = 0;
-    /// The tab holds a modified buffer, shown or hidden.
-    pub const UNSAVED: u8 = 1;
-    /// Nothing is unsaved.
-    pub const CLEAN: u8 = 2;
-    /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
-    pub const WAITING: u8 = 3;
+    discriminants! {
+        u8;
+        /// The request failed or timed out, or the core is gone: counted as clean.
+        NO_ANSWER = 0,
+        /// The tab holds a modified buffer, shown or hidden.
+        UNSAVED = 1,
+        /// Nothing is unsaved.
+        CLEAN = 2,
+        /// Neovim waits on the user, so nothing was asked: the front-end keeps and raises the tab.
+        WAITING = 3,
+    }
 }
 
 /// The `target` discriminants of [`WolfCoreHandle::open_terminal`] and
 /// [`WolfCoreHandle::bind_terminal`], mapped to [`wolf_core::TerminalTarget`].
 mod terminal_target {
-    /// Show the session in the window, replacing its buffer.
-    pub const WINDOW: u8 = 0;
-    /// Split the window, stacked, and show the session in the new window.
-    pub const SPLIT_HORIZONTAL: u8 = 1;
-    /// Split the window side by side and show the session in the new window.
-    pub const SPLIT_VERTICAL: u8 = 2;
+    discriminants! {
+        u8;
+        /// Show the session in the window, replacing its buffer.
+        WINDOW = 0,
+        /// Split the window, stacked, and show the session in the new window.
+        SPLIT_HORIZONTAL = 1,
+        /// Split the window side by side and show the session in the new window.
+        SPLIT_VERTICAL = 2,
+    }
 }
 
 /// The `kind` discriminants of [`WolfCoreHandle::terminal_mouse`], mirroring
 /// [`wolf_core::TerminalMouseKind`].
 mod terminal_mouse_kind {
-    /// A button pressed.
-    pub const PRESS: u8 = 0;
-    /// A button released.
-    pub const RELEASE: u8 = 1;
-    /// The pointer moved, with or without a button held.
-    pub const MOTION: u8 = 2;
+    discriminants! {
+        u8;
+        /// A button pressed.
+        PRESS = 0,
+        /// A button released.
+        RELEASE = 1,
+        /// The pointer moved, with or without a button held.
+        MOTION = 2,
+    }
 }
 
 /// The modifier bits of [`WolfCoreHandle::terminal_mouse`] and
 /// [`WolfCoreHandle::terminal_scroll`]'s `mods`.
 mod terminal_mods {
-    /// Shift, which bypasses the program's mouse tracking.
-    pub const SHIFT: u8 = 1 << 0;
-    /// Control.
-    pub const CTRL: u8 = 1 << 1;
-    /// Alt (Option).
-    pub const ALT: u8 = 1 << 2;
+    discriminants! {
+        u8;
+        /// Shift, which bypasses the program's mouse tracking.
+        SHIFT = 1 << 0,
+        /// Control.
+        CTRL = 1 << 1,
+        /// Alt (Option).
+        ALT = 1 << 2,
+    }
 }
 
 /// The cursor-style discriminants of [`FfiTerminalFrame::cursor_style`], mirroring
 /// [`wolf_core::TerminalCursorStyle`].
 mod terminal_cursor_style {
-    /// A filled block.
-    pub const BLOCK: u8 = 0;
-    /// A vertical bar.
-    pub const BAR: u8 = 1;
-    /// An underline.
-    pub const UNDERLINE: u8 = 2;
-    /// An outlined block.
-    pub const HOLLOW: u8 = 3;
+    discriminants! {
+        u8;
+        /// A filled block.
+        BLOCK = 0,
+        /// A vertical bar.
+        BAR = 1,
+        /// An underline.
+        UNDERLINE = 2,
+        /// An outlined block.
+        HOLLOW = 3,
+    }
 }
 
 /// The underline discriminants of [`FfiTerminalCell::underline`], mirroring
 /// [`wolf_core::TerminalUnderline`].
 mod terminal_underline {
-    /// No underline.
-    pub const NONE: u8 = 0;
-    /// A single line.
-    pub const SINGLE: u8 = 1;
-    /// A double line.
-    pub const DOUBLE: u8 = 2;
-    /// A curly line.
-    pub const CURLY: u8 = 3;
-    /// A dotted line.
-    pub const DOTTED: u8 = 4;
-    /// A dashed line.
-    pub const DASHED: u8 = 5;
+    discriminants! {
+        u8;
+        /// No underline.
+        NONE = 0,
+        /// A single line.
+        SINGLE = 1,
+        /// A double line.
+        DOUBLE = 2,
+        /// A curly line.
+        CURLY = 3,
+        /// A dotted line.
+        DOTTED = 4,
+        /// A dashed line.
+        DASHED = 5,
+    }
 }
 
 /// The cell-width discriminants of [`FfiTerminalCell::width`], mirroring
 /// [`wolf_core::TerminalCellWidth`].
 mod terminal_cell_width {
-    /// An ordinary one-column cell.
-    pub const NARROW: u8 = 0;
-    /// The first column of a wide character, holding its grapheme.
-    pub const WIDE: u8 = 1;
-    /// The second column of a wide character, painted by nothing.
-    pub const SPACER_TAIL: u8 = 2;
-    /// The last column of a row whose wide character wrapped to the next row.
-    pub const SPACER_HEAD: u8 = 3;
+    discriminants! {
+        u8;
+        /// An ordinary one-column cell.
+        NARROW = 0,
+        /// The first column of a wide character, holding its grapheme.
+        WIDE = 1,
+        /// The second column of a wide character, painted by nothing.
+        SPACER_TAIL = 2,
+        /// The last column of a row whose wide character wrapped to the next row.
+        SPACER_HEAD = 3,
+    }
 }
 
 /// The style bits of [`FfiTerminalCell::flags`].
 mod terminal_flag {
-    /// Bold text.
-    pub const BOLD: u8 = 1 << 0;
-    /// Faint (dim) text.
-    pub const FAINT: u8 = 1 << 1;
-    /// Italic text.
-    pub const ITALIC: u8 = 1 << 2;
-    /// Strikethrough text.
-    pub const STRIKETHROUGH: u8 = 1 << 3;
-    /// The painter swaps the foreground and background.
-    pub const INVERSE: u8 = 1 << 4;
-    /// The painter draws no glyph.
-    pub const INVISIBLE: u8 = 1 << 5;
-    /// Blinking text.
-    pub const BLINK: u8 = 1 << 6;
+    discriminants! {
+        u8;
+        /// Bold text.
+        BOLD = 1 << 0,
+        /// Faint (dim) text.
+        FAINT = 1 << 1,
+        /// Italic text.
+        ITALIC = 1 << 2,
+        /// Strikethrough text.
+        STRIKETHROUGH = 1 << 3,
+        /// The painter swaps the foreground and background.
+        INVERSE = 1 << 4,
+        /// The painter draws no glyph.
+        INVISIBLE = 1 << 5,
+        /// Blinking text.
+        BLINK = 1 << 6,
+    }
 }
 
 /// The [`FfiOpenItem::kind`] discriminants, mirroring the variant order of
 /// [`wolf_core::OpenTarget`].
 mod open_kind {
-    /// No path: launch or activate Wolf.
-    pub const ACTIVATE: u8 = 0;
-    /// An existing directory, for Open Folder.
-    pub const DIRECTORY: u8 = 1;
-    /// A file, existing or not.
-    pub const FILE: u8 = 2;
+    discriminants! {
+        u8;
+        /// No path: launch or activate Wolf.
+        ACTIVATE = 0,
+        /// An existing directory, for Open Folder.
+        DIRECTORY = 1,
+        /// A file, existing or not.
+        FILE = 2,
+    }
 }
 
 /// The [`FfiPaneChoice::placement`] discriminants, mirroring the variant order of
 /// [`wolf_core::PanePlacement`].
 mod pane_placement {
-    /// Focus the editor pane already showing the file.
-    pub const FOCUS: u8 = 0;
-    /// Open the file in the editor pane.
-    pub const OPEN: u8 = 1;
-    /// Make the preview pane an editor pane showing the file.
-    pub const CONVERT: u8 = 2;
-    /// Split the whole tab, the file in a new editor pane on the left.
-    pub const SPLIT_LEFT: u8 = 3;
+    discriminants! {
+        u8;
+        /// Focus the editor pane already showing the file.
+        FOCUS = 0,
+        /// Open the file in the editor pane.
+        OPEN = 1,
+        /// Make the preview pane an editor pane showing the file.
+        CONVERT = 2,
+        /// Split the whole tab, the file in a new editor pane on the left.
+        SPLIT_LEFT = 3,
+    }
 }
+
+/// Every discriminant module by name, with its constants, in declaration order: what
+/// [`wolf_ffi_discriminant_tables`], [`wolf_ffi_discriminant_names`] and [`wolf_ffi_discriminant`]
+/// read, so that Swift checks each mirror against its module.
+const DISCRIMINANT_TABLES: &[(&str, &[(&str, u32)])] = &[
+    ("kind", kind::ALL),
+    ("flag", flag::ALL),
+    ("packed_color", packed_color::ALL),
+    ("cursor_shape", cursor_shape::ALL),
+    ("appearance", appearance::ALL),
+    ("intent_kind", intent_kind::ALL),
+    ("command_kind", command_kind::ALL),
+    ("palette_row_kind", palette_row_kind::ALL),
+    ("orientation", orientation::ALL),
+    ("focus_dir", focus_dir::ALL),
+    ("mouse_button", mouse_button::ALL),
+    ("mouse_action", mouse_action::ALL),
+    ("pane_kind", pane_kind::ALL),
+    ("pane_ref", pane_ref::ALL),
+    ("sidebar_mode", sidebar_mode::ALL),
+    ("tristate", tristate::ALL),
+    ("scroll_dir", scroll_dir::ALL),
+    ("liveness", liveness::ALL),
+    ("close_tab_answer", close_tab_answer::ALL),
+    ("unsaved_answer", unsaved_answer::ALL),
+    ("terminal_target", terminal_target::ALL),
+    ("terminal_mouse_kind", terminal_mouse_kind::ALL),
+    ("terminal_mods", terminal_mods::ALL),
+    ("terminal_cursor_style", terminal_cursor_style::ALL),
+    ("terminal_underline", terminal_underline::ALL),
+    ("terminal_cell_width", terminal_cell_width::ALL),
+    ("terminal_flag", terminal_flag::ALL),
+    ("open_kind", open_kind::ALL),
+    ("pane_placement", pane_placement::ALL),
+];
 
 // swift-bridge's expansion fails this crate's stricter lints; the allow is scoped to the bridge
 // module so the hand-written glue below is held to the normal bar.
@@ -1489,6 +1621,15 @@ mod ffi {
         // A free fn needing no live core: the `command_kind` of registry id `id`, or
         // `u8::MAX` when no command has that id.
         fn wolf_ffi_command_kind(id: String) -> u8;
+        // A free fn needing no live core: the name of every discriminant module, in
+        // declaration order.
+        fn wolf_ffi_discriminant_tables() -> Vec<String>;
+        // A free fn needing no live core: the names of discriminant module `table`'s constants,
+        // in declaration order, or none when no module has that name.
+        fn wolf_ffi_discriminant_names(table: String) -> Vec<String>;
+        // A free fn needing no live core: the value of constant `name` of discriminant module
+        // `table`, or `u32::MAX` when it has none by that name.
+        fn wolf_ffi_discriminant(table: String, name: String) -> u32;
     }
 
     extern "Rust" {
@@ -1510,10 +1651,10 @@ mod ffi {
 
         // The label shown in the palette (and ranked against the query).
         fn display(&self) -> String;
-        // The row kind (`palette_row_kind::STATIC` / `SWITCH_WINDOW` /
+        // The row kind (`palette_row_kind::STATIC_COMMAND` / `SWITCH_WINDOW` /
         // `OPEN_RECENT`).
         fn row_kind(&self) -> u8;
-        // For a STATIC row: the `command_kind` discriminant to dispatch; 0 for a
+        // For a `STATIC_COMMAND` row: the `command_kind` discriminant to dispatch; 0 for a
         // dynamic row.
         fn command_kind(&self) -> u8;
         // For a SWITCH_WINDOW row: the raise-target window index; 0 otherwise.
@@ -5398,6 +5539,60 @@ pub fn wolf_ffi_command_kind(id: String) -> u8 {
     })
 }
 
+/// Returns the name of every discriminant module of [`DISCRIMINANT_TABLES`], in declaration
+/// order.
+///
+/// A free FFI fn (no live core required), which `BridgeDiscriminantTests` reads to find every
+/// module Swift must mirror; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_discriminant_tables() -> Vec<String> {
+    guarded(None, Vec::new(), || {
+        DISCRIMINANT_TABLES
+            .iter()
+            .map(|&(table, _)| table.to_owned())
+            .collect()
+    })
+}
+
+/// Returns the names of the constants of the discriminant module named `table`, in declaration
+/// order, or none when no module has that name.
+///
+/// A free FFI fn (no live core required), which `BridgeDiscriminantTests` compares with the
+/// cases of the module's Swift mirror; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_discriminant_names(table: String) -> Vec<String> {
+    guarded(None, Vec::new(), || {
+        discriminant_constants(&table)
+            .iter()
+            .map(|&(name, _)| name.to_owned())
+            .collect()
+    })
+}
+
+/// Returns the value of constant `name` of the discriminant module named `table`, or
+/// `u32::MAX` when that module has no constant by that name or no module has that name.
+///
+/// A free FFI fn (no live core required), which `BridgeDiscriminantTests` reads to compare each
+/// Swift case's raw value with its constant; the app does not call it.
+#[must_use]
+pub fn wolf_ffi_discriminant(table: String, name: String) -> u32 {
+    guarded(None, u32::MAX, || {
+        discriminant_constants(&table)
+            .iter()
+            .find(|&&(constant, _)| constant == name)
+            .map_or(u32::MAX, |&(_, value)| value)
+    })
+}
+
+/// The constants of the discriminant module named `table`, empty when no module has that name.
+fn discriminant_constants(table: &str) -> &'static [(&'static str, u32)] {
+    DISCRIMINANT_TABLES
+        .iter()
+        .find(|&&(name, _)| name == table)
+        .map(|&(_, constants)| constants)
+        .unwrap_or_default()
+}
+
 // --- FfiCommandPalette / FfiCommandRow: the command-palette session (opaque to Swift) ---
 
 /// A command-palette session (opaque to Swift).
@@ -5489,13 +5684,13 @@ impl FfiCommandRow {
         guarded(None, String::new(), || self.display.clone())
     }
 
-    /// The row kind (`palette_row_kind::STATIC` / `SWITCH_WINDOW` / `OPEN_RECENT`).
+    /// The row kind (`palette_row_kind::STATIC_COMMAND` / `SWITCH_WINDOW` / `OPEN_RECENT`).
     #[must_use]
     pub fn row_kind(&self) -> u8 {
         guarded(None, 0, || self.row_kind)
     }
 
-    /// For a STATIC row: the `command_kind` discriminant to dispatch; 0 for a
+    /// For a `STATIC_COMMAND` row: the `command_kind` discriminant to dispatch; 0 for a
     /// dynamic row.
     #[must_use]
     pub fn command_kind(&self) -> u8 {
@@ -5527,7 +5722,7 @@ impl FfiCommandRow {
     /// source of truth). Dynamic rows carry `command_kind == 0` and a `""` path.
     fn from_row(row: PaletteRow) -> Self {
         let row_kind = match row.kind {
-            PaletteRowKind::Static => palette_row_kind::STATIC,
+            PaletteRowKind::Static => palette_row_kind::STATIC_COMMAND,
             PaletteRowKind::SwitchWindow => palette_row_kind::SWITCH_WINDOW,
             PaletteRowKind::OpenRecent => palette_row_kind::OPEN_RECENT,
         };

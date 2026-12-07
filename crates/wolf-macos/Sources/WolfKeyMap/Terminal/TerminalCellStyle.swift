@@ -4,11 +4,19 @@ import Foundation
 
 /// The cursor shapes of a terminal frame, mirroring `mod terminal_cursor_style` in
 /// `crates/wolf-ffi/src/lib.rs`.
-public enum TerminalCursorShape: UInt8 {
+public enum TerminalCursorShape: UInt8, BridgeDiscriminant {
   case block = 0
-  case bar
-  case underline
-  case hollow
+  case bar = 1
+  case underline = 2
+  case hollow = 3
+
+  public static let bridgeTable = "terminal_cursor_style"
+
+  /// Decodes `FfiTerminalFrame.cursor_style()`; an unknown value is reported and paints a
+  /// block.
+  public init(ffi: UInt8) {
+    self = Self.decoding(ffi) ?? .block
+  }
 }
 
 /// What one terminal cell paints: packed `0x00RRGGBB` colours after the defaults, inverse
@@ -26,32 +34,49 @@ public struct TerminalCellPaint: Equatable {
 /// Resolves the style a terminal frame packs per cell into a ``TerminalCellPaint``.
 public enum TerminalCellStyle {
   /// The `FfiTerminalCell.flags()` bits, mirroring `mod terminal_flag`.
-  public enum Flag {
-    public static let bold: UInt8 = 1 << 0
-    public static let faint: UInt8 = 1 << 1
-    public static let italic: UInt8 = 1 << 2
-    public static let strikethrough: UInt8 = 1 << 3
-    public static let inverse: UInt8 = 1 << 4
-    public static let invisible: UInt8 = 1 << 5
-    public static let blink: UInt8 = 1 << 6
+  public enum Flag: UInt8, BridgeDiscriminant {
+    case bold = 1
+    case faint = 2
+    case italic = 4
+    case strikethrough = 8
+    case inverse = 16
+    case invisible = 32
+    case blink = 64
+
+    public static let bridgeTable = "terminal_flag"
   }
 
   /// The `FfiTerminalCell.underline()` values, mirroring `mod terminal_underline`.
-  public enum Underline {
-    public static let none: UInt8 = 0
-    public static let single: UInt8 = 1
-    public static let double: UInt8 = 2
-    public static let curly: UInt8 = 3
-    public static let dotted: UInt8 = 4
-    public static let dashed: UInt8 = 5
+  public enum Underline: UInt8, BridgeDiscriminant {
+    case none = 0
+    case single = 1
+    case double = 2
+    case curly = 3
+    case dotted = 4
+    case dashed = 5
+
+    public static let bridgeTable = "terminal_underline"
+
+    /// Decodes `FfiTerminalCell.underline()`; an unknown value is reported and is `.none`,
+    /// so no underline is drawn.
+    public init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .none
+    }
   }
 
   /// The `FfiTerminalCell.width()` values, mirroring `mod terminal_cell_width`.
-  public enum Width {
-    public static let narrow: UInt8 = 0
-    public static let wide: UInt8 = 1
-    public static let spacerTail: UInt8 = 2
-    public static let spacerHead: UInt8 = 3
+  public enum Width: UInt8, BridgeDiscriminant {
+    case narrow = 0
+    case wide = 1
+    case spacerTail = 2
+    case spacerHead = 3
+
+    public static let bridgeTable = "terminal_cell_width"
+
+    /// Decodes `FfiTerminalCell.width()`; an unknown value is reported and is `.narrow`.
+    public init(ffi: UInt8) {
+      self = Self.decoding(ffi) ?? .narrow
+    }
   }
 
   /// The opacity faint text draws at.
@@ -67,13 +92,14 @@ public enum TerminalCellStyle {
   ) -> TerminalCellPaint {
     var foreground = fg.set ? fg.rgb : defaultFg.rgb
     var background = bg.set ? bg.rgb : defaultBg.rgb
-    if (flags & Flag.inverse != 0) != selected {
+    if (flags & Flag.inverse.rawValue != 0) != selected {
       swap(&foreground, &background)
     }
+    let cellWidth = Width(ffi: width)
     let drawsGlyph =
-      flags & Flag.invisible == 0 && width != Width.spacerTail && width != Width.spacerHead
-    let bold = flags & Flag.bold != 0
-    let italic = flags & Flag.italic != 0
+      flags & Flag.invisible.rawValue == 0 && cellWidth != .spacerTail && cellWidth != .spacerHead
+    let bold = flags & Flag.bold.rawValue != 0
+    let italic = flags & Flag.italic.rawValue != 0
     let face: GlyphFace =
       switch (bold, italic) {
       case (true, true): .boldItalic
@@ -82,20 +108,20 @@ public enum TerminalCellStyle {
       case (false, false): .regular
       }
     let line: GlyphUnderline? =
-      switch underline {
-      case Underline.none: nil
-      case Underline.curly: .wave
-      default: .straight
+      switch Underline(ffi: underline) {
+      case .none: nil
+      case .curly: .wave
+      case .single, .double, .dotted, .dashed: .straight
       }
     let decoration = FfiColor(rgb: foreground, set: true)
     return TerminalCellPaint(
       background: background,
       foreground: foreground,
-      foregroundAlpha: flags & Flag.faint != 0 ? faintAlpha : 1,
+      foregroundAlpha: flags & Flag.faint.rawValue != 0 ? faintAlpha : 1,
       drawsGlyph: drawsGlyph,
       style: GlyphStyle(
         face: face, underline: line, underlineColor: decoration,
-        strikethrough: flags & Flag.strikethrough != 0, strikethroughColor: decoration))
+        strikethrough: flags & Flag.strikethrough.rawValue != 0, strikethroughColor: decoration))
   }
 
   /// The cursor's fill, the cursor colour when set and else the default foreground, and
@@ -110,11 +136,11 @@ public enum TerminalCellStyle {
   /// an unknown style as a block, and a hollow block in every other pane whatever the
   /// program set.
   public static func cursorShape(style: UInt8, focused: Bool) -> TerminalCursorShape {
-    focused ? (TerminalCursorShape(rawValue: style) ?? .block) : .hollow
+    focused ? TerminalCursorShape(ffi: style) : .hollow
   }
 
   /// How many cells the cursor covers: both cells of a wide character, else one.
   public static func cursorSpan(width: UInt8) -> Int {
-    width == Width.wide ? 2 : 1
+    Width(ffi: width) == .wide ? 2 : 1
   }
 }

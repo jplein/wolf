@@ -1028,12 +1028,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// Close Tab's ask of the tab's Neovim, after raising the tab so its refusal, or the key it
-  /// waits on, shows; its drained `close_tab` then closes the window. A gone handle or an unknown
-  /// discriminant is `.noAnswer`.
+  /// waits on, shows; its drained `close_tab` then closes the window. A gone handle is
+  /// `.noAnswer`, and an unknown discriminant `.refused`.
   private func askCloseTab() -> CloseTabAnswer {
     raise()
     guard let handle else { return .noAnswer }
-    return CloseTabAnswer(rawValue: handle.request_close_tab()) ?? .noAnswer
+    return CloseTabAnswer(ffi: handle.request_close_tab())
   }
 
   /// `CloseScopeSeam`'s `.tab` decision, one tab's own close in a group of several: Close Tab's
@@ -1045,15 +1045,16 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).
-  /// A gone handle or an unknown discriminant is `.noAnswer`. An `.unreachable` answer marks the
-  /// tab, so its teardown kills its Neovim; Close Window and Quit ask every tab they close.
+  /// A gone handle is `.noAnswer`, and an unknown discriminant `.unsaved`. An `.unreachable`
+  /// answer marks the tab, so its teardown kills its Neovim; Close Window and Quit ask every tab
+  /// they close.
   func unsavedAnswer() -> TabUnsaved {
     let handle = self.handle
     let answer = WindowCloseSeam.tabUnsaved(
       liveness: liveness(),
       ask: {
         guard let handle else { return .noAnswer }
-        return UnsavedAnswer(rawValue: handle.request_unsaved()) ?? .noAnswer
+        return UnsavedAnswer(ffi: handle.request_unsaved())
       })
     closeGate.closeUnchecked = answer == .unreachable
     return answer
@@ -1069,7 +1070,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
 
   /// The tab's Neovim liveness, `.dead` once the handle is gone.
   private func liveness() -> NvimLiveness {
-    handle.map { NvimLiveness(rawValue: $0.liveness()) ?? .alive } ?? .dead
+    handle.map { NvimLiveness(ffi: $0.liveness()) } ?? .dead
   }
 
   func windowWillClose(_ notification: Notification) {

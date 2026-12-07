@@ -189,7 +189,7 @@ final class TabCore {
 
   /// The captive nvim's liveness. An unknown discriminant reads as `.alive`.
   private func currentLiveness() -> NvimLiveness {
-    NvimLiveness(rawValue: handle.liveness()) ?? .alive
+    NvimLiveness(ffi: handle.liveness())
   }
 
   /// Shows `overlay` on this tab.

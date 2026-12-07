@@ -5,9 +5,10 @@ import Foundation
 /// A no-parameter, no-return user action, decoded from the FFI discriminant.
 ///
 /// Each case is one `wolf_core::Command`, named the lowerCamelCase of its registry id
-/// (`go_to_file` is `goToFile`). The arms of `init?(ffi:)` are the Swift side's record of
-/// each discriminant, which `CommandSeamTests` checks over the FFI against the registry's
-/// count and `wolf-ffi`'s `mod command_kind`.
+/// (`go_to_file` is `goToFile`). The arms of `init?(ffi:)` and of `ffi` are the Swift side's
+/// two records of each discriminant: `CommandSeamTests` checks `init?(ffi:)` over the FFI
+/// against the registry's count and `wolf-ffi`'s `mod command_kind`, and
+/// `BridgeDiscriminantTests` checks `ffi` against that module.
 public enum CommandKind: CaseIterable {
   /// Open a new editor window.
   case newWindow
@@ -83,7 +84,8 @@ public enum CommandKind: CaseIterable {
   case closeTab
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
-  /// holds, guarding the contract shared with `wolf-ffi`'s `mod command_kind`.
+  /// holds, which is reported, so no command runs. Guards the contract shared with
+  /// `wolf-ffi`'s `mod command_kind`.
   public init?(ffi: UInt8) {
     switch ffi {
     case 0: self = .newWindow
@@ -118,7 +120,48 @@ public enum CommandKind: CaseIterable {
     case 29: self = .splitVertical
     case 30: self = .zoomPane
     case 31: self = .closeTab
-    default: return nil
+    default:
+      UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
+      return nil
+    }
+  }
+
+  /// This command's FFI command-kind discriminant, the one `init?(ffi:)` decodes to it. A menu
+  /// item carries it in its tag; `BridgeDiscriminantTests` checks it against `mod command_kind`.
+  public var ffi: UInt8 {
+    switch self {
+    case .newWindow: 0
+    case .closeWindow: 1
+    case .quitApplication: 2
+    case .hideApplication: 3
+    case .minimizeWindow: 4
+    case .goToFile: 5
+    case .openFile: 6
+    case .openFolder: 7
+    case .closePane: 8
+    case .newBuffer: 9
+    case .resetFontSize: 10
+    case .increaseFontSize: 11
+    case .decreaseFontSize: 12
+    case .commandPalette: 13
+    case .copy: 14
+    case .paste: 15
+    case .bufferPicker: 16
+    case .newTab: 17
+    case .preview: 18
+    case .edit: 19
+    case .terminal: 20
+    case .previewInBrowser: 21
+    case .fullWidth: 22
+    case .toggleSidebar: 23
+    case .sidebarShowProject: 24
+    case .searchInProject: 25
+    case .previewInOtherPane: 26
+    case .editInOtherPane: 27
+    case .splitHorizontal: 28
+    case .splitVertical: 29
+    case .zoomPane: 30
+    case .closeTab: 31
     }
   }
 }

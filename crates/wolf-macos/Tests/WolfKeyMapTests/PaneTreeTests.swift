@@ -592,21 +592,4 @@ final class PaneTreeTests: XCTestCase {
       rootWeights(tree), [1.0 / 3, 1.0 / 3, 1.0 / 3],
       "the row must re-equalize to thirds, as a same-orientation split does")
   }
-
-  // MARK: - FFI discriminant contract (NOT in layout.rs)
-  // Shared with wolf-ffi: orientation H=0 V=1, focus_dir L=0 R=1 U=2 D=3; out of range is nil.
-
-  func testOrientationFfiDiscriminants() {
-    XCTAssertEqual(Orientation(ffi: 0), .horizontal, "ffi 0 -> .horizontal")
-    XCTAssertEqual(Orientation(ffi: 1), .vertical, "ffi 1 -> .vertical")
-    XCTAssertNil(Orientation(ffi: 9), "an out-of-range orientation -> nil")
-  }
-
-  func testFocusDirFfiDiscriminants() {
-    XCTAssertEqual(FocusDir(ffi: 0), .left, "ffi 0 -> .left")
-    XCTAssertEqual(FocusDir(ffi: 1), .right, "ffi 1 -> .right")
-    XCTAssertEqual(FocusDir(ffi: 2), .up, "ffi 2 -> .up")
-    XCTAssertEqual(FocusDir(ffi: 3), .down, "ffi 3 -> .down")
-    XCTAssertNil(FocusDir(ffi: 9), "an out-of-range focus dir -> nil")
-  }
 }
