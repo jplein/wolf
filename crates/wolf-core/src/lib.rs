@@ -79,6 +79,7 @@ pub mod config;
 mod db;
 pub mod file_open;
 pub mod files;
+mod highlight_cache;
 pub mod input;
 pub mod layout;
 pub mod licenses;

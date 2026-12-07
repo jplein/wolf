@@ -20,6 +20,7 @@ use rmpv::Value;
 use tokio::process::ChildStdin;
 
 use crate::command::Command;
+use crate::highlight_cache::HighlightCache;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::open_channel::WaitRegistry;
 use crate::recency::{RecencyWrite, RecencyWriter};
@@ -377,6 +378,8 @@ pub struct RedrawHandler {
     fold: Arc<tokio::sync::Mutex<RedrawFold>>,
     /// The real path of each buffer name the last `wolf_open_files` carried, keyed by the name.
     real_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
+    /// The preview's code-block highlights, which a colour change drops.
+    highlight_cache: HighlightCache,
 }
 
 impl RedrawHandler {
@@ -386,7 +389,8 @@ impl RedrawHandler {
     /// folding per-pane navigation targets into `nav_history`, routing
     /// `wolf_fs_changed` events into `search_registry`, pushing the editor's colours and
     /// placeholder wipes into `terminals`, ending and checking the waits in `waits`, and waking
-    /// via `wake`.
+    /// via `wake`. The handler owns the preview's code-block highlight cache, which it drops at a
+    /// colour change.
     // One parameter per sibling cell the handler folds into; bundling them into a
     // struct would just rename the same things.
     #[allow(clippy::too_many_arguments)]
@@ -417,12 +421,18 @@ impl RedrawHandler {
             waits,
             wake,
             real_paths: Arc::default(),
+            highlight_cache: HighlightCache::default(),
         }
     }
 
     /// The core's wait registry, shared with this handler.
     pub(crate) fn waits(&self) -> WaitRegistry {
         self.waits.clone()
+    }
+
+    /// The core's cache of the preview's code-block highlights, which this handler drops.
+    pub(crate) fn highlight_cache(&self) -> HighlightCache {
+        self.highlight_cache.clone()
     }
 }
 
@@ -471,6 +481,7 @@ impl Handler for RedrawHandler {
             // Pushed after the snapshot lock dropped, which no session lock may nest in.
             if let Some(defaults) = outcome.defaults {
                 self.terminals.set_default_colours(defaults.fg, defaults.bg);
+                self.highlight_cache.set_default_colours(defaults);
             }
             if outcome.flushed {
                 (self.wake)();
@@ -544,6 +555,7 @@ impl Handler for RedrawHandler {
                 (self.wake)();
             }
             LuaNotification::Theme => {
+                self.highlight_cache.invalidate();
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_theme` changed it.
                 if self.apply_theme(args).await {
                     (self.wake)();

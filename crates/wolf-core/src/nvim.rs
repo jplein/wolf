@@ -22,6 +22,7 @@ use tokio::task::JoinHandle;
 
 use crate::buffer_picker::BufInfo;
 use crate::command::COMMAND_SPECS;
+use crate::highlight_cache::HighlightCache;
 use crate::input::Nvim;
 use crate::lua_helper::LuaHelper;
 use crate::redraw::{RedrawHandler, WakeFn};
@@ -462,8 +463,9 @@ impl NvimProcess {
     /// buffer, joins the lines with `\n`, and renders via
     /// [`crate::markdown::render_html_with_highlights`] with the fixed
     /// [`crate::markdown::PreviewTheme::Default`]. Fenced/indented code blocks
-    /// are treesitter-highlighted through the captive Neovim (see
-    /// [`render_source_html`] and [`highlight_code_blocks`]); any block that cannot
+    /// are highlighted through `highlights`, the core's cache, which asks the captive
+    /// Neovim only for the blocks it does not hold (see [`render_source_html`] and
+    /// [`HighlightCache::highlights`]); any block that cannot
     /// be highlighted falls back to plain `<pre><code>`. An RPC error (e.g. an
     /// unloaded/closed buffer) is propagated as [`NvimError::Rpc`]; the caller
     /// ([`crate::api::WolfCore::render_preview`]) maps that to an empty string.
@@ -486,13 +488,17 @@ impl NvimProcess {
     /// base64 `@font-face` data. It guards the premise by comparing head lengths and
     /// degrading to a full load when they differ, so adding a theme/width parameter
     /// here is safe — but it costs that optimization, so revisit the front-end too.
-    pub fn render_preview(
+    pub(crate) fn render_preview(
         &self,
         source_bufnr: i64,
+        highlights: HighlightCache,
     ) -> impl std::future::Future<Output = Result<String, NvimError>> + Send + 'static {
         // The in-app render is full width; `crate::markdown::WidthMode`'s doc says who caps it.
         let nvim = self.nvim.clone();
-        async move { render_source_html(&nvim, source_bufnr, crate::markdown::WidthMode::Full).await }
+        async move {
+            let full = crate::markdown::WidthMode::Full;
+            render_source_html(&nvim, source_bufnr, full, &highlights).await
+        }
     }
 
     /// Returns the number of the buffer currently being edited when it is a
@@ -1866,8 +1872,9 @@ pub(crate) async fn win_tabpage(nvim: Nvim, win: i64) -> Result<i64, NvimError> 
 ///
 /// Blocks on `nvim_buf_get_lines(source_bufnr, 0, -1, false)` to read the whole
 /// buffer, joins the lines with `\n`, enumerates its code blocks
-/// ([`crate::markdown::code_blocks`]), asks the captive Neovim to
-/// treesitter-highlight them ([`highlight_code_blocks`]), and renders via
+/// ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
+/// ([`HighlightCache::highlights`]), which asks the captive Neovim only for the
+/// blocks it does not hold, and renders via
 /// [`crate::markdown::render_html_with_highlights`] with the fixed
 /// [`crate::markdown::PreviewTheme::Default`] and the given `width_mode`
 /// (in-app callers pass [`crate::markdown::WidthMode::Full`] and let the front-end
@@ -1896,6 +1903,7 @@ pub(crate) async fn render_source_html(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
     width_mode: crate::markdown::WidthMode,
+    highlights: &HighlightCache,
 ) -> Result<String, NvimError> {
     let value = nvim
         .call(
@@ -1925,11 +1933,7 @@ pub(crate) async fn render_source_html(
     // Any failure (RPC error, or no parser and `highlights` query for that language) degrades
     // that block to `None`, the plain render; the gate is per language, not per platform.
     let blocks = crate::markdown::code_blocks(&source);
-    let highlights = if blocks.is_empty() {
-        Vec::new()
-    } else {
-        highlight_code_blocks(nvim, &blocks).await
-    };
+    let highlights = highlights.highlights(nvim, &blocks).await;
 
     Ok(crate::markdown::render_html_with_highlights(
         &source,
@@ -1951,20 +1955,16 @@ pub(crate) async fn render_source_html(
 ///
 /// The helper is defined at MODULE level, outside `init.lua`'s vendored-tree gate,
 /// so this call is live on every platform and the `false` decision is taken per
-/// LANGUAGE. On Linux/cargo the seven parsers the pinned Neovim ships (`c`, `lua`,
-/// `markdown`, `markdown_inline`, `query`, `vim`, `vimdoc`) highlight; anything
-/// else, `go` included, comes back `false`.
+/// LANGUAGE.
 ///
 /// This is TOTAL graceful fallback: any RPC error, a non-array reply, or a
-/// length mismatch yields `vec![None; blocks.len()]` (every block plain), and any
-/// individual malformed entry decodes to `None`. It never panics and never
-/// unwraps on the decode path.
-async fn highlight_code_blocks(
+/// length mismatch yields `None`, which the cache renders plain and does not
+/// store, and any individual malformed entry decodes to `None`. It never panics
+/// and never unwraps on the decode path.
+pub(crate) async fn highlight_code_blocks(
     nvim: &Neovim<Compat<ChildStdin>>,
     blocks: &[crate::markdown::CodeBlockInfo],
-) -> Vec<Option<crate::markdown::BlockHighlight>> {
-    let fallback = || vec![None; blocks.len()];
-
+) -> Option<Vec<Option<crate::markdown::BlockHighlight>>> {
     let lua_blocks: Vec<Value> = blocks
         .iter()
         .map(|b| {
@@ -1986,16 +1986,14 @@ async fn highlight_code_blocks(
         .await;
 
     let Ok(Ok(value)) = reply else {
-        return fallback();
+        return None;
     };
-    let Some(results) = value.as_array() else {
-        return fallback();
-    };
+    let results = value.as_array()?;
     if results.len() != blocks.len() {
-        return fallback();
+        return None;
     }
 
-    results.iter().map(decode_block_highlight).collect()
+    Some(results.iter().map(decode_block_highlight).collect())
 }
 
 /// Decodes one per-block reply entry from `wolf_highlight_code_blocks` into an

@@ -802,9 +802,9 @@ impl WolfCore {
     /// Blocks briefly on the captive nvim via
     /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
     /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to read the buffer lines and render them via
-    /// [`crate::markdown::render_html`] (see
-    /// [`crate::nvim::NvimProcess::render_preview`]). An RPC error (e.g. a
+    /// `WOLF_RPC_TIMEOUT_MS`) to read the buffer lines and render them through
+    /// [`crate::nvim::NvimProcess::render_preview`] with this core's code-block
+    /// highlight cache. An RPC error (e.g. a
     /// closed/unloaded buffer, a [`NvimError::Timeout`] on a wedged nvim, or after
     /// shutdown) is logged and yields an empty string, which the front-end web view
     /// loads as a blank document rather than failing.
@@ -813,7 +813,8 @@ impl WolfCore {
     #[must_use]
     pub fn render_preview(&self, source_bufnr: i64) -> String {
         let nvim = self.nvim.borrow();
-        match self.block_on_rpc("render_preview", nvim.render_preview(source_bufnr)) {
+        let render = nvim.render_preview(source_bufnr, self.handler.highlight_cache());
+        match self.block_on_rpc("render_preview", render) {
             Ok(html) => html,
             Err(e) => {
                 tracing::warn!("render_preview({source_bufnr}) failed: {e}");
@@ -887,6 +888,7 @@ impl WolfCore {
             self.shared_handle.read().nvim.clone(),
             self.snapshot.clone_handle(),
             target.clone(),
+            self.handler.highlight_cache(),
         ) {
             Ok(server) => {
                 let url = server.url(&target.pinned_relpath);

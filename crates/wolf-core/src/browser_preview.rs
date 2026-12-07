@@ -64,6 +64,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::runtime::Runtime;
 use tokio::task::AbortHandle;
 
+use crate::highlight_cache::HighlightCache;
 use crate::input::Nvim;
 use crate::nvim::render_source_html;
 use crate::open_channel::ACCEPT_BACKOFF;
@@ -106,11 +107,13 @@ pub(crate) struct Target {
     pub pinned_relpath: String,
 }
 
-/// What every connection of one server shares: the RPC handle and snapshot it
-/// renders from, the pinned target, and the `Host` and path prefix it answers.
+/// What every connection of one server shares: the RPC handle, snapshot and core's
+/// code-block highlight cache it renders from, the pinned target, and the `Host` and
+/// path prefix it answers.
 struct Server {
     nvim: Nvim,
     snapshot: SharedSnapshot,
+    highlights: HighlightCache,
     target: Arc<Mutex<Target>>,
     /// The one `Host` header value answered: `127.0.0.1:<port>`.
     host: String,
@@ -179,14 +182,16 @@ impl BrowserPreview {
 /// from `local_addr()`, draws the path prefix, and spawns the accept loop on
 /// `runtime`. `nvim` is a clone of the captive Neovim RPC handle (see
 /// [`crate::nvim::NvimProcess::handle`]) used to re-render the pinned buffer;
-/// `snapshot` supplies the live `changedtick`. A bind failure, or a failure to read
-/// the system's random source, is surfaced as an [`io::Error`] (the caller logs it
-/// and returns no URL).
+/// `snapshot` supplies the live `changedtick`; `highlights` is the core's code-block
+/// highlight cache, shared with the in-app preview. A bind failure, or a failure to
+/// read the system's random source, is surfaced as an [`io::Error`] (the caller logs
+/// it and returns no URL).
 pub(crate) fn spawn(
     runtime: &Runtime,
     nvim: Nvim,
     snapshot: SharedSnapshot,
     initial: Target,
+    highlights: HighlightCache,
 ) -> io::Result<BrowserPreview> {
     // Loopback ONLY, random port. NEVER 0.0.0.0.
     let listener = runtime.block_on(async { TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await })?;
@@ -199,6 +204,7 @@ pub(crate) fn spawn(
     let server = Arc::new(Server {
         nvim,
         snapshot,
+        highlights,
         target: target.clone(),
         host: format!("{}:{port}", Ipv4Addr::LOCALHOST),
         prefix: prefix.clone(),
@@ -336,7 +342,8 @@ async fn route(raw_target: &str, server: &Server) -> Vec<u8> {
     // else redirect to its root-relative URL.
     if rest == "/" {
         if pinned_relpath.is_empty() {
-            return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
+            return render_pinned_live(&server.nvim, &server.snapshot, bufnr, &server.highlights)
+                .await;
         }
         let location = format!("{}/{}", server.prefix, encode_url_path(&pinned_relpath));
         return redirect_response(&location);
@@ -347,7 +354,7 @@ async fn route(raw_target: &str, server: &Server) -> Vec<u8> {
     let no_query = rest.split(['?', '#']).next().unwrap_or("");
     let rel = percent_decode(no_query.trim_start_matches('/'));
     if !pinned_relpath.is_empty() && rel == pinned_relpath {
-        return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
+        return render_pinned_live(&server.nvim, &server.snapshot, bufnr, &server.highlights).await;
     }
     if has_dot_segment(&rel) {
         return not_found_response();
@@ -362,7 +369,7 @@ async fn route(raw_target: &str, server: &Server) -> Vec<u8> {
     };
     // Defensive: the pinned file reached by any other URL form is still live.
     if !pinned_abs.as_os_str().is_empty() && path == pinned_abs {
-        return render_pinned_live(&server.nvim, &server.snapshot, bufnr).await;
+        return render_pinned_live(&server.nvim, &server.snapshot, bufnr, &server.highlights).await;
     }
     if is_markdown_path(&path) {
         match std::fs::read_to_string(&path) {
@@ -394,9 +401,15 @@ fn has_dot_segment(path: &str) -> bool {
 
 /// Renders the pinned source buffer `bufnr` live (with the injected auto-reload
 /// script), falling back to [`fallback_page`] on a render error.
-async fn render_pinned_live(nvim: &Nvim, snapshot: &SharedSnapshot, bufnr: i64) -> Vec<u8> {
+async fn render_pinned_live(
+    nvim: &Nvim,
+    snapshot: &SharedSnapshot,
+    bufnr: i64,
+    highlights: &HighlightCache,
+) -> Vec<u8> {
     let tick = current_tick(snapshot, bufnr);
-    let body = match render_source_html(nvim, bufnr, crate::markdown::WidthMode::Capped).await {
+    let capped = crate::markdown::WidthMode::Capped;
+    let body = match render_source_html(nvim, bufnr, capped, highlights).await {
         Ok(html) => render_page(&html, tick),
         Err(e) => {
             tracing::warn!("browser preview render_source_html({bufnr}) failed: {e}");

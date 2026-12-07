@@ -407,9 +407,11 @@ const CAPPED_WIDTH_CSS: &str =
 /// One fenced or indented code block enumerated from a Markdown source, in
 /// document order, by [`code_blocks`].
 ///
-/// The caller (see [`crate::nvim`]) hands each block's `lang` + `text` to Neovim's
-/// treesitter highlighter and threads the per-block results back into
-/// [`render_html_with_highlights`], aligning them by document-order index.
+/// The caller (see [`crate::nvim`]) takes each block's highlights by `lang` and
+/// `text` from `crate::highlight_cache::HighlightCache`, which asks Neovim's
+/// treesitter highlighter only for the blocks it does not hold, and threads the
+/// per-block results back into [`render_html_with_highlights`], aligning them by
+/// document-order index.
 #[derive(Clone, Debug)]
 pub struct CodeBlockInfo {
     /// The block's language: the first whitespace-delimited token of a fenced
@@ -644,14 +646,11 @@ fn desired_markers(source: &str) -> Vec<(usize, u32, u32)> {
         // Column-zero marker for every hard line.
         markers.push((line_start, line_no, 0));
 
-        // `char_indices().nth(col)` is the byte offset of the `col`-th character; no marker sits
-        // at or past `char_len`.
-        let char_len = line.chars().count();
-        let mut col = MARKER_COLUMN_STRIDE;
-        while col < char_len {
-            let byte_in_line = line.char_indices().nth(col).map_or(line.len(), |(b, _)| b);
+        // One walk of the line finds every stride marker's byte offset: a walk from the line start
+        // for each marker makes a long line, such as an inline base64 image, quadratic.
+        let stride_chars = line.char_indices().enumerate().skip(MARKER_COLUMN_STRIDE);
+        for (col, (byte_in_line, _)) in stride_chars.step_by(MARKER_COLUMN_STRIDE) {
             markers.push((line_start + byte_in_line, line_no, col as u32));
-            col += MARKER_COLUMN_STRIDE;
         }
 
         // Advance past this line and its trailing '\n'. The extra +1 for the final
@@ -1000,9 +999,10 @@ where
 /// `block`'s spans.
 ///
 /// The text is split on `'\n'`; each row after the first is preceded by a literal
-/// `'\n'` (so line structure is preserved inside `<pre>`). Within a row, the row's
-/// spans are collected and sorted by `start_col`, then walked with a byte
-/// `cursor`: each span's `[start, end)` byte range is DEFENSIVELY clamped to
+/// `'\n'` (so line structure is preserved inside `<pre>`). The spans are sorted
+/// once by `(row, start_col)`, spans with equal keys keeping their listed order,
+/// and each row walks its own spans with a byte `cursor`: each span's
+/// `[start, end)` byte range is DEFENSIVELY clamped to
 /// `[cursor, line.len()]` and SKIPPED if it would be empty (`start >= end`) or
 /// overlap an earlier span (`start < cursor`). The gap before a span and its body
 /// are HTML-escaped ([`escape_html_into`]); the body is wrapped in
@@ -1011,19 +1011,22 @@ where
 /// columns (valid UTF-8 boundaries) via [`str::get`].
 fn build_highlighted_html(text: &str, block: &BlockHighlight) -> String {
     let mut out = String::new();
+    // Sorted once, so each row takes its spans off the front; filtering every span per row makes a
+    // long block quadratic. The sort is stable, so spans starting together keep their listed order.
+    let mut spans: Vec<&HighlightSpan> = block.spans.iter().collect();
+    spans.sort_by_key(|s| (s.row, s.start_col));
+    let mut rest = spans.as_slice();
 
     for (row_idx, line) in text.split('\n').enumerate() {
         if row_idx > 0 {
             out.push('\n');
         }
-
-        // Collect this row's spans, sorted by start column.
-        let mut row_spans: Vec<&HighlightSpan> = block
-            .spans
+        let in_row = rest
             .iter()
-            .filter(|s| s.row as usize == row_idx)
-            .collect();
-        row_spans.sort_by_key(|s| s.start_col);
+            .take_while(|s| s.row as usize == row_idx)
+            .count();
+        let (row_spans, after) = rest.split_at(in_row);
+        rest = after;
 
         let line_len = line.len();
         let mut cursor = 0usize;
