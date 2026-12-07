@@ -19,7 +19,7 @@ You will be given:
 
 **Read the `## Documentation` section of `CLAUDE.md` before you write anything.** It is the single source for how documentation works in this repo: which document holds what, what a source-directory README and its decisions file hold, the two-question test, the never-document list, how to edit an existing doc, and the format budgets. Follow it exactly. None of it is repeated here, deliberately — a second copy would drift from the first, which is the failure mode the rules exist to prevent.
 
-The ban on counts, the third bullet of `CLAUDE.md`'s "Never document", holds for every sentence you write, worded from the plan's facts or your own, and "set twice" or "in three ways" is as much a count as "the two faces".
+The ban on counts, `CLAUDE.md`'s "Never document" bullet on how many callers, routes or tests use a thing, holds for every sentence you write, worded from the plan's facts or your own, and "set twice" or "in three ways" is as much a count as "the two faces".
 
 For each source directory the change touches, bring its `README.md` and the decisions file it links in line with the source: the outside view of the directory, and each decision or convention the change adds, changes or makes false, its rationale going to the decisions file.
 

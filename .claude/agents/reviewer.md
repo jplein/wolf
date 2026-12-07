@@ -63,7 +63,7 @@ Under `### Notes for the user` goes each note that needs a design decision, or t
 - `wolf-core` must compile with no GUI toolkit in its dependency tree; how it is checked is in [`notes/crates-wolf-core-decisions.md#the-one-hard-rule`](../../notes/crates-wolf-core-decisions.md#the-one-hard-rule). A new dependency in `wolf-core/Cargo.toml` is worth reading the tree for.
 - A Cargo dependency or feature change needs `crate_universe` repinned and `Cargo.Bazel.lock` plus `MODULE.bazel.lock` committed with it.
 - A new asset that a module `include_str!`s needs the owning `rust_library`'s `compile_data` glob to cover it, or it builds under Cargo and fails under Bazel.
-- The `u8` discriminant tables in `crates/wolf-ffi/src/lib.rs` are the ABI Swift decodes. Append only — a renumbered or reused value changes behavior across the boundary without failing to compile.
+- The discriminant tables in `crates/wolf-ffi/src/lib.rs` are the ABI Swift decodes. Append only — a renumbered or reused value changes behavior across the boundary without failing to compile.
 - Lint suppressions (`#[allow(...)]`, `// swift-format-ignore`) added speculatively rather than in response to a rule that fires.
 
 ### Documentation
