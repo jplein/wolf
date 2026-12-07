@@ -1865,10 +1865,6 @@ exit 0
 #[test]
 fn escape_stops_a_search_still_producing_results_under_cage() {
     const SMOKE: &str = "escape_stops_a_search_still_producing_results_under_cage";
-    // rwxr-xr-x: the app execs the fake, so it must be executable.
-    const FAKE_RG_MODE: u32 = 0o755;
-
-    use std::os::unix::fs::PermissionsExt;
 
     let runtime_dir = require_smoke_env();
     let bin = env!("CARGO_BIN_EXE_wolf-gnome");
@@ -1881,19 +1877,7 @@ fn escape_stops_a_search_still_producing_results_under_cage() {
     for path in [&fake_rg, &log, &log_a, &log_b] {
         clear_evidence(path, SMOKE);
     }
-    std::fs::write(&fake_rg, STOP_RG_SCRIPT).unwrap_or_else(|e| {
-        panic!(
-            "{SMOKE}: failed to write the fake rg {}: {e}",
-            fake_rg.display()
-        )
-    });
-    std::fs::set_permissions(&fake_rg, std::fs::Permissions::from_mode(FAKE_RG_MODE))
-        .unwrap_or_else(|e| {
-            panic!(
-                "{SMOKE}: failed to make the fake rg {} executable: {e}",
-                fake_rg.display()
-            )
-        });
+    wolf_test_support::write_executable(&fake_rg, STOP_RG_SCRIPT.as_bytes());
 
     let status = cage_command(STOP_SEARCH_SCENARIO, &cwd, &runtime_dir)
         .env("WOLF_BIN", bin)

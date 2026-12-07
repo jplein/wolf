@@ -322,19 +322,7 @@ fn terminal_pane_paints_lighthouses_ansi_colours_under_cage() {
     let init_lua = stage_init_lua(SMOKE, &runtime_dir, TC_STAGE_NAME, &lighthouse);
 
     let shell = runtime_dir.join(TC_SHELL_NAME);
-    std::fs::write(&shell, colour_shell())
-        .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", shell.display()));
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap_or_else(
-            |e| {
-                panic!(
-                    "{SMOKE}: failed to make {} executable: {e}",
-                    shell.display()
-                )
-            },
-        );
-    }
+    wolf_test_support::write_executable(&shell, colour_shell().as_bytes());
 
     // Precondition: the derived grid origin lies in the band the probe-click measurement allows.
     let (origin_x, origin_y) = tc_grid_origin();

@@ -4,8 +4,9 @@
 //! wolf-gnome tests share live in the `wolf_test_support` crate and are re-exported here: the
 //! nvim, `init.lua` and runfile resolution, the temp cwd and the hermetic `WOLF_STATE_DIR`,
 //! [`config`] and [`config_in`], [`FlushWaiter`] and the wake channels, [`start_core_sized`],
-//! and the terminal-session helpers. [`require_nvim_bin`] panics when no pinned Neovim
-//! resolves, because these test bodies handle no skip.
+//! the terminal-session helpers, and [`write_executable`], through which a test writes each script
+//! or binary it runs. [`require_nvim_bin`] panics when no pinned Neovim resolves, because these
+//! test bodies handle no skip.
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
@@ -34,8 +35,8 @@ pub use wolf_test_support::{
     config, config_in, deescape, frame_of, frame_text, fresh_cwd, hermetic_state_dir,
     init_lua_path, open_session, pin_default_shell, poll_frame, recording_wake_channel,
     require_nvim_bin, resolve_test_runfile, rg_bin_or_skip, sh_script, start_core_sized,
-    wait_for_text, wake_channel, FlushWaiter, WakeLog, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
-    POLL_INTERVAL,
+    wait_for_text, wake_channel, write_executable, FlushWaiter, WakeLog, DEFAULT_COLS,
+    DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 
 /// Re-runs `observe` every [`POLL_INTERVAL`] until `done` accepts what it returned, and returns

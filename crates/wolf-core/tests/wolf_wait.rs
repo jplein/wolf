@@ -46,7 +46,7 @@ use std::time::{Duration, Instant};
 
 use common::{
     ex_command, key, probe_values, require_nvim_bin, resolve_test_runfile, settle_for,
-    start_core_at, type_str, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
+    start_core_at, type_str, write_executable, FlushWaiter, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{
     CloseTabAnswer, Command as CoreCommand, InputEvent, Key, Liveness, OpenListener, OpenTarget,
@@ -112,9 +112,9 @@ fn env() -> &'static Env {
         let dir = base.join("bin");
         std::fs::create_dir_all(&dir).expect("failed to create the binary's dir");
         let copy = dir.join("wolf");
-        std::fs::copy(&built, &copy).unwrap_or_else(|e| {
-            panic!("copying the wolf binary to {} failed: {e}", copy.display())
-        });
+        let file = std::fs::File::open(&built)
+            .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
+        write_executable(&copy, file);
         Env { bin: copy, base }
     })
 }

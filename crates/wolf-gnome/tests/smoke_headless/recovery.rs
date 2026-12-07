@@ -1958,14 +1958,10 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
     const SMOKE: &str = "crash_overlay_and_restart_button_recover_under_cage";
     // `line('.') col('.')`.
     const PROBE_TOKENS: usize = 2;
-    // rwxr-xr-x: the app execs this wrapper, so it must be executable.
-    const WRAPPER_MODE: u32 = 0o755;
     // The inclusive band of scenario exit codes this smoke adds on top of
     // `POINTER_PREAMBLE`'s shared 11-15, and which therefore need their own message.
     const CRASH_EXIT_FIRST: i32 = 16;
     const CRASH_EXIT_LAST: i32 = 20;
-
-    use std::os::unix::fs::PermissionsExt;
 
     let runtime_dir = require_smoke_env();
 
@@ -1989,17 +1985,7 @@ fn crash_overlay_and_restart_button_recover_under_cage() {
         fail_marker.display(),
         attempts.display()
     );
-    std::fs::write(&wrapper, wrapper_script)
-        .unwrap_or_else(|e| panic!("failed to write the wrapper {}: {e}", wrapper.display()));
-    let wrapper_mode = std::fs::Permissions::from_mode(WRAPPER_MODE);
-    std::fs::set_permissions(&wrapper, wrapper_mode).unwrap_or_else(|e| {
-        panic!(
-            "failed to make the failing-respawn wrapper {} executable: {e}. The app execs it as \
-             WOLF_NVIM_BIN, so a non-executable wrapper would fail EVERY spawn including the \
-             FIRST, and the app would never attach Neovim at all.",
-            wrapper.display()
-        )
-    });
+    wolf_test_support::write_executable(&wrapper, wrapper_script.as_bytes());
 
     let before = cwd.join("bufname_before.txt");
     let pos0 = cwd.join("probe_pos0.txt");

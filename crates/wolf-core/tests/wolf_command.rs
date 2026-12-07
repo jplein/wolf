@@ -28,7 +28,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use wolf_core::{OpenListener, OpenReply, OpenRequest, OpenTarget, TabId, TakenRequest, WakeFn};
-use wolf_test_support::resolve_test_runfile;
+use wolf_test_support::{resolve_test_runfile, write_executable};
 
 /// The variable Bazel names the `wolf` runfile in.
 const WOLF_BIN_ENV: &str = "WOLF_TEST_WOLF_BIN";
@@ -83,13 +83,9 @@ fn env() -> &'static Env {
 fn copy_wolf(built: &Path, dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).expect("failed to create the binary's dir");
     let copy = dir.join("wolf");
-    std::fs::copy(built, &copy).unwrap_or_else(|e| {
-        panic!(
-            "copying the wolf binary {} to {} failed: {e}",
-            built.display(),
-            copy.display()
-        )
-    });
+    let file = std::fs::File::open(built)
+        .unwrap_or_else(|e| panic!("failed to open the wolf binary {}: {e}", built.display()));
+    write_executable(&copy, file);
     copy
 }
 
@@ -465,15 +461,11 @@ fn launch_records(log: &Path) -> Vec<String> {
 #[cfg(target_os = "linux")]
 #[test]
 fn a_missing_listener_starts_the_wolf_gnome_beside_it() {
-    use std::os::unix::fs::PermissionsExt;
-
     let case = new_case();
     let case_dir = case.work.parent().expect("a case's work dir has a parent");
     let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
     let gnome = wolf.with_file_name("wolf-gnome");
-    std::fs::write(&gnome, FAKE_GNOME).expect("failed to write the fake wolf-gnome");
-    std::fs::set_permissions(&gnome, std::fs::Permissions::from_mode(0o755))
-        .expect("failed to make the fake wolf-gnome executable");
+    write_executable(&gnome, FAKE_GNOME.as_bytes());
     let log = case_dir.join("launch.log");
     let id = TabId::random();
 

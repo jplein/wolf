@@ -21,7 +21,7 @@
 
 mod common;
 
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -49,13 +49,10 @@ fn use_limited_nvim() {
             .expect("failed to create the wrapper's dir")
             .keep();
         let wrapper = dir.join("nvim");
-        std::fs::write(
+        common::write_executable(
             &wrapper,
-            format!("#!/bin/sh\nulimit -f 64\ntrap '' XFSZ\nexec '{real}' \"$@\"\n"),
-        )
-        .expect("failed to write the size-limited nvim wrapper");
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755))
-            .expect("failed to make the wrapper executable");
+            format!("#!/bin/sh\nulimit -f 64\ntrap '' XFSZ\nexec '{real}' \"$@\"\n").as_bytes(),
+        );
         std::env::set_var("WOLF_NVIM_BIN", &wrapper);
         wrapper
     });

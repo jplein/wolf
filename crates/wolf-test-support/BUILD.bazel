@@ -1,6 +1,6 @@
 # Bazel build for `wolf-test-support`, the test harness the wolf-core and wolf-ffi `rust_test`
 # targets list. `testonly`, so no shipped target can depend on it.
-load("@rules_rust//rust:defs.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_library", "rust_test")
 load("//tools/lint:defs.bzl", "comment_srcs")
 
 exports_files(["Cargo.toml"])
@@ -13,6 +13,17 @@ rust_library(
     testonly = True,
     visibility = ["//visibility:public"],
     deps = ["//crates/wolf-core:wolf_core"],
+)
+
+rust_test(
+    name = "write_executable",
+    srcs = ["tests/write_executable.rs"],
+    crate_root = "tests/write_executable.rs",
+    # Spawns `cp` and `/bin/sh`, which the macOS build sandbox does not allow.
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_test_support"],
 )
 
 # This package's sources and docs for //tools/lint, which cannot glob across packages.

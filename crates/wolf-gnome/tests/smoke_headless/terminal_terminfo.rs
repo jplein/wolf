@@ -114,8 +114,6 @@ pub(crate) struct TerminfoFiles {
 impl TerminfoFiles {
     /// Writes [`TERMINFO_SHELL`] as an executable under `runtime`, and clears the evidence.
     pub(crate) fn prepare(runtime: &Path, smoke: &str) -> Self {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let files = Self {
             shell: runtime.join(TERMINFO_SHELL_NAME),
             readback: runtime.join(TERMINFO_READBACK_NAME),
@@ -124,19 +122,7 @@ impl TerminfoFiles {
         for path in [&files.readback, &files.infocmp] {
             clear_evidence(path, smoke);
         }
-        std::fs::write(&files.shell, TERMINFO_SHELL).unwrap_or_else(|e| {
-            panic!(
-                "{smoke}: failed to write the shell {}: {e}",
-                files.shell.display()
-            )
-        });
-        std::fs::set_permissions(&files.shell, std::fs::Permissions::from_mode(0o755))
-            .unwrap_or_else(|e| {
-                panic!(
-                    "{smoke}: failed to make {} executable: {e}",
-                    files.shell.display()
-                )
-            });
+        wolf_test_support::write_executable(&files.shell, TERMINFO_SHELL.as_bytes());
         files
     }
 

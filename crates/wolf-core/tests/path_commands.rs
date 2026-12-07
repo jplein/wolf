@@ -45,7 +45,6 @@
 
 mod common;
 
-use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -156,30 +155,14 @@ fn start() -> Fixture {
     let base = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
     let payload = base.join(PAYLOAD);
     let marker = base.join(MARKER);
-    std::fs::write(
+    common::write_executable(
         &payload,
-        format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
-    )
-    .expect("failed to write the payload script");
-    std::fs::set_permissions(&payload, std::fs::Permissions::from_mode(0o755))
-        .expect("failed to make the payload script executable");
-
-    // A sibling test's fork can inherit the payload's write descriptor until it execs: ETXTBSY.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let status = loop {
-        match std::process::Command::new(&payload)
-            .current_dir(&base)
-            .status()
-        {
-            Err(err)
-                if err.kind() == std::io::ErrorKind::ExecutableFileBusy
-                    && Instant::now() < deadline =>
-            {
-                std::thread::sleep(POLL_INTERVAL);
-            }
-            other => break other.expect("failed to start the payload script"),
-        }
-    };
+        format!("#!/bin/sh\ntouch '{}'\n", marker.display()).as_bytes(),
+    );
+    let status = std::process::Command::new(&payload)
+        .current_dir(&base)
+        .status()
+        .expect("failed to start the payload script");
     assert!(
         status.success() && marker.exists(),
         "precondition: running {} from {} must create {MARKER} there (status {status:?}, marker \

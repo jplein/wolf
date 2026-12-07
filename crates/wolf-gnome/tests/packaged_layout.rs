@@ -1099,10 +1099,6 @@ const USER_GIO: &str = "/wolf-test/user-gio";
 /// The user's own `XDG_DATA_DIRS` the copy is launched with.
 const USER_SHARE: &str = "/wolf-test/user-share";
 
-/// What `strerror` prints for ETXTBSY, which the copy's shell writes to stderr when its `exec`
-/// of `print-env` finds that script busy.
-const TEXT_FILE_BUSY: &str = "Text file busy";
-
 /// The installed wrapper records, in `WOLF_LAUNCH_ENV`, every variable it changes, and
 /// keeps in `WOLF_LAUNCH_PRIOR_<name>` the value each held before it changed any, as
 /// `specs/terminal-panes.md`, "Terminal sessions", requires of the launcher.
@@ -1154,37 +1150,25 @@ fn the_packaged_wrapper_records_the_launch_environment_before_changing_it() {
     let dir = wolf_test_support::unique_temp_dir("wolf-wrapper-env");
     let interpreter = script.lines().next().unwrap_or_default();
     let print_env = dir.join("print-env");
-    write_executable(TEST, &print_env, &format!("{interpreter}\nexec env\n"));
+    wolf_test_support::write_executable(
+        &print_env,
+        format!("{interpreter}\nexec env\n").as_bytes(),
+    );
     let copy = dir.join("wolf-gnome");
     let print_env_text = print_env
         .to_str()
         .unwrap_or_else(|| panic!("{TEST}: the temp path {} is not UTF-8", print_env.display()));
-    write_executable(TEST, &copy, &script.replace(wrapped, print_env_text));
+    wolf_test_support::write_executable(&copy, script.replace(wrapped, print_env_text).as_bytes());
 
     let path = std::env::var_os("PATH")
         .unwrap_or_else(|| panic!("{TEST}: PATH is unset, so the copy cannot find `env`"));
-    // A sibling test's fork can inherit a script's write descriptor and hold it until it execs:
-    // ETXTBSY, from the spawn of the copy, or on the copy's stderr from its exec of print-env.
-    let deadline = std::time::Instant::now() + wolf_test_support::FLUSH_TIMEOUT;
-    let output = loop {
-        let run = std::process::Command::new(&copy)
-            .env_clear()
-            .env("PATH", &path)
-            .env("GIO_EXTRA_MODULES", USER_GIO)
-            .env("XDG_DATA_DIRS", USER_SHARE)
-            .output();
-        let busy = match &run {
-            Err(e) => e.kind() == std::io::ErrorKind::ExecutableFileBusy,
-            Ok(out) => {
-                !out.status.success()
-                    && String::from_utf8_lossy(&out.stderr).contains(TEXT_FILE_BUSY)
-            }
-        };
-        if !busy || std::time::Instant::now() >= deadline {
-            break run.unwrap_or_else(|e| panic!("{TEST}: failed to run {}: {e}", copy.display()));
-        }
-        std::thread::sleep(wolf_test_support::POLL_INTERVAL);
-    };
+    let output = std::process::Command::new(&copy)
+        .env_clear()
+        .env("PATH", &path)
+        .env("GIO_EXTRA_MODULES", USER_GIO)
+        .env("XDG_DATA_DIRS", USER_SHARE)
+        .output()
+        .unwrap_or_else(|e| panic!("{TEST}: failed to run {}: {e}", copy.display()));
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success(),
@@ -1247,14 +1231,4 @@ fn the_packaged_wrapper_records_the_launch_environment_before_changing_it() {
         "{TEST}: GIO_EXTRA_MODULES is still the user's {USER_GIO} after the wrapper, so the \
          wrapper prefixes nothing and the prior above shows no ordering at all."
     );
-}
-
-/// Writes `text` to `path` and makes it executable.
-fn write_executable(test: &str, path: &Path, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-
-    std::fs::write(path, text)
-        .unwrap_or_else(|e| panic!("{test}: failed to write {}: {e}", path.display()));
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-        .unwrap_or_else(|e| panic!("{test}: failed to make {} executable: {e}", path.display()));
 }

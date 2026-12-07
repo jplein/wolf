@@ -500,19 +500,7 @@ fn nerd_glyphs_paint_from_the_symbols_face_under_cage() {
     let bin = env!("CARGO_BIN_EXE_wolf-gnome");
 
     let shell = runtime_dir.join(SY_SHELL_NAME);
-    std::fs::write(&shell, SY_SHELL)
-        .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", shell.display()));
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap_or_else(
-            |e| {
-                panic!(
-                    "{SMOKE}: failed to make {} executable: {e}",
-                    shell.display()
-                )
-            },
-        );
-    }
+    wolf_test_support::write_executable(&shell, SY_SHELL.as_bytes());
 
     // --- Assertion 2 (precondition): the geometry the windows derive from ------
     let cell = cell_metrics_for_smoke();
