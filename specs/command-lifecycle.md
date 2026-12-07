@@ -41,7 +41,7 @@ For each pair the helper seeds `package.loaded["wolf"][id]` — the Lua face, an
 
 The native front-end never learns the ids; it speaks only the discriminant. Three ports keep it aligned with the registry.
 
-- `mod command_kind` in `crates/wolf-ffi/src/discriminants.rs` — the `u8` constants, in `wolf_core::Command` order ([the table](../crates/wolf-ffi/src/discriminants.rs)). `FfiCommand::from_command` in `crates/wolf-ffi/src/lib.rs` is an exhaustive match over `Command`, so adding or reordering a variant is a compile error here.
+- `mod command_kind` in `crates/wolf-ffi/src/discriminants.rs` — the `u8` constants, in `wolf_core::Command` order ([the table](../crates/wolf-ffi/src/discriminants.rs)). `FfiCommand::from_command` in `crates/wolf-ffi/src/commands.rs` is an exhaustive match over `Command`, so adding or reordering a variant is a compile error here.
 - `enum CommandKind` in `crates/wolf-macos/Sources/WolfKeyMap/CommandSeam.swift` — the AppKit-free Swift mirror. `init?(ffi:)` decodes the byte and returns `nil` for anything outside the contract, so an unrecognized discriminant is dropped rather than mis-dispatched.
 - `AppMenu`'s private `Tag` enum in `crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift` — the macOS menu is hardcoded rather than read from the registry over the FFI, and each tagged Wolf item carries its `command_kind` in `NSMenuItem.tag`. Item titles mirror `COMMAND_SPECS`, so a title change belongs in both places. See [`AppMenu.swift`](../crates/wolf-macos/Sources/WolfMacOS/AppMenu.swift).
 
@@ -82,7 +82,7 @@ Three entry points route here:
 Many commands only touch the front-end (§8a). Others must change editor state, and those loop back into the captive Neovim through a fixed chain:
 
 ```
-WolfCoreHandle::<method>            (crates/wolf-ffi/src/lib.rs)
+WolfCoreHandle::<method>            (crates/wolf-ffi/src/core_handle.rs)
   → WolfCore::<wrapper>             (crates/wolf-core/src/api.rs)
     → send_input(InputEvent::…)     (the ordered input channel)
       → input.rs::apply arm         (crates/wolf-core/src/input.rs)
@@ -125,7 +125,7 @@ The action lives entirely in AppKit and nvim is never touched, as with `Minimize
 
 Everything in (a), plus the round trip of §7, as `Terminal` and the split commands take:
 
-1. Add a `WolfCoreHandle` method — the bridge `extern "Rust"` declaration and its `impl` in `crates/wolf-ffi/src/lib.rs` — that calls the step-2 wrapper.
+1. Add a `WolfCoreHandle` method — the bridge `extern "Rust"` declaration in `crates/wolf-ffi/src/lib.rs` and its body in `crates/wolf-ffi/src/core_handle.rs` — that calls the step-2 wrapper.
 2. Add that public `WolfCore` wrapper in `api.rs`, which sends the `InputEvent` through `send_input`.
 3. Add the `InputEvent` variant and its `apply` arm in `input.rs`: a plain `nvim_command`, or an `nvim_exec_lua` call into a new `wolf_*` helper in `runtime/nvim/init.lua` when the logic is non-trivial.
 4. Point the dispatcher arm at the controller method that calls the handle.

@@ -1,5 +1,6 @@
 //! Guard: the guard rule. Every function `mod ffi` declares, and every `extern "C"` function a
-//! file under `src/` defines by hand, has a body that is one call of `wolf_ffi::guarded`.
+//! file under `src/` defines by hand, has a body that is one call of `wolf_ffi::guarded`, and each
+//! `WolfCoreHandle` method passes it `Some(self)`, so that a panic kills that core.
 //!
 //! A panic that unwinds out of an `extern "C"` function aborts the process, and with it every tab,
 //! so a bridged function whose body runs anything outside `guarded` is a crash waiting for its
@@ -12,17 +13,22 @@
 //! `        fn` line inside a `    extern "Rust" {` block of the column-0 `mod ffi {`, and that
 //! block's `        type` line names the type its `self` methods belong to. A method is defined
 //! as a `    pub fn` inside a column-0 `impl <Type> {`, a free function as a column-0 `pub fn`,
-//! and a hand-written entry point is any `extern "C" fn <name>(` line outside `mod ffi`. A body
-//! obeys the rule when its first line, at the `fn` line's indentation plus 4, starts with
-//! `guarded(`, every line after it is indented deeper, and only its last may return to that
-//! indentation, to close the call with `)` or `}`. Blank and `//` lines are skipped.
+//! and a hand-written entry point is any `extern "C" fn <name>(` line outside `mod ffi`.
+//!
+//! A body obeys the rule when its first line, at the `fn` line's indentation plus 4, starts with
+//! `guarded(`, or with `guarded(Some(self),` in a `WolfCoreHandle` method. A one-line body closes
+//! that parenthesis at the line's end or just before its `;`. A longer body leaves it open on its
+//! first line, indents every later line deeper but the last, and ends with a line at the first
+//! line's indentation that is exactly `)`, `})`, `);` or `});`. Blank and `//` lines are skipped,
+//! and a parenthesis inside a `"…"` string is not counted.
 //!
 //! The source directory is the parent of the `src/lib.rs` runfile Bazel names in
 //! `WOLF_TEST_BRIDGE_SRC`, whose target's `data` globs every `.rs` file under `src/`, else `src/`
 //! beside `CARGO_MANIFEST_DIR`.
 //!
 //! The fixture cases run the same scan over a scratch source directory, so that a file other
-//! than `lib.rs`, and one in a subdirectory, are shown to be read.
+//! than `lib.rs`, and one in a subdirectory, are shown to be read, and that a call of `guarded`
+//! that goes on past its closing parenthesis, on its first line or its last, breaks the rule.
 
 use std::path::{Path, PathBuf};
 
@@ -34,7 +40,7 @@ const BRIDGE_SRC_ENV: &str = "WOLF_TEST_BRIDGE_SRC";
 /// The rule this test checks, as its failure message states it.
 const RULE: &str = "the guard rule: every function `mod ffi` declares, and every `extern \"C\"` \
                     function a file under `src/` defines by hand, has a body that is one call of \
-                    `guarded`";
+                    `guarded`, and each `WolfCoreHandle` method passes it `Some(self)`";
 
 /// The file, relative to the source directory, whose `mod ffi` holds the declarations.
 const LIB_RS: &str = "lib.rs";
@@ -47,6 +53,15 @@ const EXTERN_RUST: &str = "    extern \"Rust\" {";
 
 /// The text that starts a hand-written C entry point, followed by its name.
 const EXTERN_C_FN: &str = "extern \"C\" fn ";
+
+/// The last lines a call of `guarded` that spans several lines may end with.
+const CLOSERS: [&str; 4] = [")", "})", ");", "});"];
+
+/// The type whose methods pass themselves to `guarded`, so that a panic in one kills its core.
+const CORE_HANDLE: &str = "WolfCoreHandle";
+
+/// The text a body of a [`CORE_HANDLE`] method opens with.
+const CORE_HANDLE_CALL: &str = "guarded(Some(self),";
 
 /// One bridged function: a declaration in `mod ffi`, or a hand-written `extern "C"` function.
 struct Entry {
@@ -150,6 +165,33 @@ fn extern_c_name(line: &str) -> Option<&str> {
     let rest = &line[line.find(EXTERN_C_FN)? + EXTERN_C_FN.len()..];
     let name = ident(rest);
     (!name.is_empty() && rest[name.len()..].starts_with('(')).then_some(name)
+}
+
+/// The byte offset in `text` of the `)` that closes its first `(`, or `None` when `text` leaves
+/// that parenthesis open. A parenthesis inside a `"…"` string is not counted.
+fn closing_paren(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (at, c) in text.char_indices() {
+        if in_string {
+            match c {
+                _ if escaped => escaped = false,
+                '\\' => escaped = true,
+                '"' => in_string = false,
+                _ => {}
+            }
+        } else {
+            match c {
+                '"' => in_string = true,
+                '(' => depth += 1,
+                ')' if depth == 1 => return Some(at),
+                ')' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// The declarations of `mod ffi`, whose lines are `lines[start..end]` of `lib.rs`, the scanned
@@ -290,8 +332,9 @@ fn definitions(
 }
 
 /// Why the body of the function whose `fn` line is `lines[at]` breaks the rule, or `None` when
-/// it is one call of `guarded`.
-fn body_breaks_rule(lines: &[&str], at: usize) -> Option<String> {
+/// it is one call of `guarded`. `owner` is the type whose method it is, if any: a method of
+/// [`CORE_HANDLE`] opens with [`CORE_HANDLE_CALL`].
+fn body_breaks_rule(lines: &[&str], at: usize, owner: Option<&str>) -> Option<String> {
     let fn_indent = indent(lines[at]);
     let mut open = at;
     loop {
@@ -328,30 +371,55 @@ fn body_breaks_rule(lines: &[&str], at: usize) -> Option<String> {
             first.trim()
         ));
     }
-    // A line back at the call's indentation ends the call when it opens with `)` or `}`; any
-    // line after the one that ends it runs outside it.
-    let outer = body
+    let call = first.trim();
+    if owner == Some(CORE_HANDLE) && !call.starts_with(CORE_HANDLE_CALL) {
+        return Some(format!(
+            "its body opens with line {}, `{call}`, which does not pass `Some(self)` to \
+             `guarded`, so a panic would leave its core running",
+            first_at + 1
+        ));
+    }
+    let closed = closing_paren(call);
+    let rest = &body[1..];
+    if rest.is_empty() {
+        // One line: the call closes at the line's end, or just before its `;`.
+        return match closed.map(|end| &call[end + 1..]) {
+            Some("" | ";") => None,
+            _ => Some(format!(
+                "line {}, `{call}`, does not end where its call of `guarded` closes",
+                first_at + 1
+            )),
+        };
+    }
+    if closed.is_some() {
+        return Some(format!(
+            "line {}, `{call}`, closes its call of `guarded` and the body goes on",
+            first_at + 1
+        ));
+    }
+    // The first line back at the call's indentation ends the call, and it must be exactly one of
+    // `CLOSERS`; any line after it runs outside the call.
+    let Some(end) = rest
         .iter()
-        .skip(1)
-        .position(|&(_, line)| indent(line) <= call_indent);
-    let outside = match outer.map(|n| n + 1) {
-        None => return None,
-        Some(n) => {
-            let t = body[n].1.trim_start();
-            let closer =
-                indent(body[n].1) == call_indent && (t.starts_with(')') || t.starts_with('}'));
-            match (closer, body.get(n + 1)) {
-                (true, None) => return None,
-                (true, Some(&after)) => after,
-                (false, _) => body[n],
-            }
-        }
+        .position(|&(_, line)| indent(line) <= call_indent)
+    else {
+        return Some("its call of `guarded` never returns to its indentation".to_string());
     };
-    Some(format!(
-        "line {}, `{}`, runs outside the call of `guarded`",
-        outside.0 + 1,
-        outside.1.trim()
-    ))
+    let (end_at, end_line) = rest[end];
+    if indent(end_line) != call_indent || !CLOSERS.contains(&end_line.trim()) {
+        return Some(format!(
+            "line {}, `{}`, ends its call of `guarded` with more than `)`, `}})`, `);` or `}});`",
+            end_at + 1,
+            end_line.trim()
+        ));
+    }
+    rest.get(end + 1).map(|&(after_at, after)| {
+        format!(
+            "line {}, `{}`, runs outside the call of `guarded`",
+            after_at + 1,
+            after.trim()
+        )
+    })
 }
 
 /// Reads every `.rs` file under `src`, takes the declarations from the `mod ffi` of its
@@ -445,7 +513,9 @@ fn scan(src: &Path) -> Scan {
     checked.extend(extern_c);
 
     for entry in &checked {
-        if let Some(reason) = body_breaks_rule(&files[entry.file], entry.line) {
+        if let Some(reason) =
+            body_breaks_rule(&files[entry.file], entry.line, entry.owner.as_deref())
+        {
             failures.push(format!(
                 "{} ({}): {reason}",
                 entry.label(),
@@ -617,5 +687,89 @@ fn an_unguarded_entry_point_in_a_subdirectory_breaks_the_rule() {
         failure.contains("not a call of `guarded`"),
         "the one failure should say the body is not a call of `guarded`, since deep.rs's body \
          opens with `let _ = token;`; it is: {failure}"
+    );
+}
+
+/// The one failure the scan reports over a fixture whose `second.rs`, `body`, defines the
+/// declared `wolf_ffi_probe` once, as a call of `guarded` in the shape `shape` describes, which
+/// goes on past the call's closing parenthesis. No failure means that shape passed as one call.
+fn probe_failure(body: &str, shape: &str) -> String {
+    let dir = fixture(&[(LIB_RS, FIXTURE_FFI), ("second.rs", body)]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.failures.len(),
+        1,
+        "the fixture defines `wolf_ffi_probe` once, in second.rs, as {shape}, so the scan should \
+         report one failure; it reported {}, where 0 means the shape passed as one call of \
+         `guarded`:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+    let failure = found.failures[0].clone();
+    assert!(
+        failure.contains("wolf_ffi_probe"),
+        "the one failure should name `wolf_ffi_probe`, the fixture's one function; it is: \
+         {failure}"
+    );
+    assert!(
+        failure.contains("second.rs"),
+        "the one failure should name second.rs, where the fixture defines `wolf_ffi_probe`; it \
+         is: {failure}"
+    );
+    failure
+}
+
+/// A one-line call of `guarded` that goes on past its closing parenthesis, as
+/// `guarded(…).len()` does, breaks the rule: the `.len()` runs outside the catch. No failure
+/// means the scan read only how the line starts.
+#[test]
+fn a_one_line_call_that_goes_on_breaks_the_rule() {
+    let failure = probe_failure(
+        "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, Vec::new(), || vec![1]).len()\n}\n",
+        "a one-line call of `guarded` followed by `.len()`",
+    );
+
+    assert!(
+        failure.contains("does not end where its call of `guarded` closes"),
+        "the one failure should say the line goes on past its call of `guarded`, since \
+         second.rs's body is `guarded(…).len()`; it is: {failure}"
+    );
+}
+
+/// A multi-line call of `guarded` whose last line goes on past its closing parenthesis, as
+/// `}).len()` does, breaks the rule. No failure means any line that opens with `)` or `}` passed
+/// as the call's end.
+#[test]
+fn a_last_line_that_goes_on_breaks_the_rule() {
+    let failure = probe_failure(
+        "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, Vec::new(), || {\n        vec![1]\n    \
+         }).len()\n}\n",
+        "a multi-line call of `guarded` whose last line is `}).len()`",
+    );
+
+    assert!(
+        failure.contains("ends its call of `guarded` with more than"),
+        "the one failure should say the call's last line holds more than its closer, since \
+         second.rs's last line is `}}).len()`; it is: {failure}"
+    );
+}
+
+/// A multi-line body whose call of `guarded` already closed on its first line, as
+/// `guarded(…).map_or(0, |v| {` … `})` does, breaks the rule: the closure runs outside the
+/// catch. No failure means a `})` last line passed though the call closed before it.
+#[test]
+fn a_call_closed_on_its_first_line_breaks_the_rule() {
+    let failure = probe_failure(
+        "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, None, || Some(1)).map_or(0, |v| {\n        \
+         v + 1\n    })\n}\n",
+        "a call of `guarded` closed on its first line and followed by a multi-line `.map_or`",
+    );
+
+    assert!(
+        failure.contains("closes its call of `guarded` and the body goes on"),
+        "the one failure should say the call closed on its first line before the body ended, \
+         since second.rs's first line is `guarded(None, None, || Some(1)).map_or(0, |v| {{`; it \
+         is: {failure}"
     );
 }

@@ -1,0 +1,108 @@
+//! The methods of [`FfiPreview`], one open preview pane.
+
+use crate::{guarded, FfiPreview};
+use wolf_core::{MarkdownCursor, PreviewInfo};
+
+impl FfiPreview {
+    /// The preview WINDOW handle (the pane the front-end overlays a web view on).
+    #[must_use]
+    pub fn win(&self) -> i64 {
+        guarded(None, 0, || self.win)
+    }
+
+    /// The SOURCE Markdown buffer's number (passed back to
+    /// [`WolfCoreHandle::render_preview`](crate::WolfCoreHandle::render_preview)).
+    #[must_use]
+    pub fn source_bufnr(&self) -> i64 {
+        guarded(None, 0, || self.source_bufnr)
+    }
+
+    /// The source file's BASENAME (e.g. `"alpha.md"`), for the `Preview: <name>`
+    /// pane statusbar.
+    #[must_use]
+    pub fn source_name(&self) -> String {
+        guarded(None, String::new(), || self.source_name.clone())
+    }
+
+    /// The source file's absolute path.
+    #[must_use]
+    pub fn source_path(&self) -> String {
+        guarded(None, String::new(), || self.source_path.clone())
+    }
+
+    /// The source file's cwd/home-relative DISPLAY path (e.g.
+    /// `"crates/wolf-macos/README.md"`), for the preview pane's secondary
+    /// statusbar line. Computed in
+    /// [`WolfCoreHandle::previews`](crate::WolfCoreHandle::previews) via
+    /// [`WolfCore::display_path`](wolf_core::WolfCore::display_path); empty for a
+    /// pathless source.
+    #[must_use]
+    pub fn source_display_path(&self) -> String {
+        guarded(None, String::new(), || self.source_display_path.clone())
+    }
+
+    /// The source buffer's current `changedtick` (`0` until the first
+    /// `wolf_markdown_dirty`); the front-end reloads the web view when it advances.
+    #[must_use]
+    pub fn source_tick(&self) -> u64 {
+        guarded(None, 0, || self.source_tick)
+    }
+
+    /// Whether the SOURCE Markdown buffer is in FULL-WIDTH mode
+    /// ([`PreviewInfo::source_full_width`]). The front-end lets this preview's content
+    /// fill the inset pane when `true`, or caps and centres it at ~90 characters inside
+    /// the page when `false`.
+    #[must_use]
+    pub fn source_full_width(&self) -> bool {
+        guarded(None, false, || self.source_full_width)
+    }
+
+    /// The SOURCE buffer's cursor LINE — 1-based, matching the `wl-{L}-{C}` position
+    /// markers `wolf_core::markdown` emits into the preview HTML. `0` until the
+    /// first `wolf_markdown_cursor`, which the front-end reads as "cursor unknown"
+    /// and does NOT scroll for.
+    #[must_use]
+    pub fn source_cursor_line(&self) -> u32 {
+        guarded(None, 0, || self.source_cursor_line)
+    }
+
+    /// The SOURCE buffer's cursor COLUMN — a 0-based CHARACTER column (NOT a byte
+    /// column), matching the marker scheme's `C`. The front-end rounds it DOWN to a
+    /// multiple of `wolf_core::markdown::MARKER_COLUMN_STRIDE` to build the anchor
+    /// id. `0` until the first `wolf_markdown_cursor`.
+    #[must_use]
+    pub fn source_cursor_col(&self) -> u32 {
+        guarded(None, 0, || self.source_cursor_col)
+    }
+
+    /// Projects one [`PreviewInfo`] (keyed by the preview window `win`) plus its
+    /// joined `source_tick`, its joined `cursor`, and its cwd/home-relative
+    /// `source_display_path` (computed by the caller via
+    /// [`WolfCore::display_path`](wolf_core::WolfCore::display_path)) into the
+    /// bridge-friendly flat row. The basename is derived from `source_path`'s final
+    /// component (empty for a pathless source).
+    pub(crate) fn from_preview(
+        win: i64,
+        info: &PreviewInfo,
+        source_tick: u64,
+        source_display_path: String,
+        cursor: MarkdownCursor,
+    ) -> Self {
+        let source_name = info
+            .source_path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        Self {
+            win,
+            source_bufnr: info.source_bufnr,
+            source_path: info.source_path.to_string_lossy().into_owned(),
+            source_name,
+            source_display_path,
+            source_tick,
+            source_full_width: info.source_full_width,
+            source_cursor_line: cursor.line,
+            source_cursor_col: cursor.col,
+        }
+    }
+}

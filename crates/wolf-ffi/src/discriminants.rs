@@ -17,7 +17,8 @@ macro_rules! discriminants {
 
 /// `FfiKeyEvent.kind` discriminants. These mirror the variant order of
 /// [`wolf_core::Key`] and MUST match the Swift `KeyKind` enum in `WolfKeyMap`. They are the
-/// single source of truth consumed by [`key_event_from_ffi`](crate::key_event_from_ffi).
+/// single source of truth consumed by
+/// [`key_event_from_ffi`](crate::core_handle::key_event_from_ffi).
 pub(crate) mod kind {
     discriminants! {
         u8;
@@ -269,7 +270,7 @@ pub(crate) mod focus_dir {
 ///
 /// The single source of truth shared with the Swift `MouseButton` and
 /// the `tests/mouse_scroll.rs` discriminant contract, consumed by
-/// [`mouse_event_from_ffi`](crate::mouse_event_from_ffi).
+/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
 pub(crate) mod mouse_button {
     discriminants! {
         u8;
@@ -289,7 +290,8 @@ pub(crate) mod mouse_button {
 /// [`wolf_core::MouseAction`].
 ///
 /// The single source of truth shared with the Swift `MouseAction` and
-/// `tests/mouse_scroll.rs`, consumed by [`mouse_event_from_ffi`](crate::mouse_event_from_ffi).
+/// `tests/mouse_scroll.rs`, consumed by
+/// [`mouse_event_from_ffi`](crate::core_handle::mouse_event_from_ffi).
 pub(crate) mod mouse_action {
     discriminants! {
         u8;
@@ -362,7 +364,8 @@ pub(crate) mod tristate {
 /// [`wolf_core::ScrollDirection`].
 ///
 /// The single source of truth shared with the Swift `ScrollDir` and
-/// `tests/mouse_scroll.rs`, consumed by [`scroll_event_from_ffi`](crate::scroll_event_from_ffi).
+/// `tests/mouse_scroll.rs`, consumed by
+/// [`scroll_event_from_ffi`](crate::core_handle::scroll_event_from_ffi).
 pub(crate) mod scroll_dir {
     discriminants! {
         u8;
