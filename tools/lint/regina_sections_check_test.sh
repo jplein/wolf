@@ -17,13 +17,37 @@ cleanup() {
 trap cleanup EXIT
 
 repo="${root}/repo"
+named="${root}/named"
 agents="${repo}/.claude/skills/regina/agents"
 all="architect coder test-writer technical-writer reviewer retrospective"
 
-# One paragraph per line, as prettier keeps them; only the listed sections are shared.
+# The reviewer bullets the script holds across regina's reviewer and `.claude/agents/reviewer.md`.
+reviewer_bullets() {
+  local indent=$1
+  printf '%s- A test that would pass with its feature removed. Removed.\n' "${indent}"
+  printf '%s- Mocks where a real Neovim would work. Mocks.\n' "${indent}"
+  printf '%s- Behavior and contracts asserted over details.\n' "${indent}"
+  printf '%s- A Cargo dependency or feature change repins.\n' "${indent}"
+  printf '%s- A new asset that a module includes.\n' "${indent}"
+  printf '%s- The discriminant tables in the ABI.\n' "${indent}"
+  printf '%s- Lint suppressions (allow) added speculatively.\n' "${indent}"
+  printf '%s- Documentation is the source of truth, either way.\n' "${indent}"
+}
+
+# One paragraph per line, as prettier keeps them; only the listed sections are shared. The opening
+# holds the shared paragraphs that lie outside every compared section.
 definition() {
   local name=$1
-  printf '# %s\n\nOpening of %s.\n\n## The project\n\nProject.\n\n' "${name}" "${name}"
+  printf '# %s\n\nOpening of %s.\n\nBefore you read a plan, measure it.\n\n' "${name}" "${name}"
+  case "${name}" in
+    technical-writer) printf 'The ban on counts, both copies.\n\n' ;;
+    reviewer)
+      printf '1. Coverage.\n\n'
+      reviewer_bullets '   '
+      printf '\n'
+      ;;
+  esac
+  printf '## The project\n\nProject.\n\n'
   printf '## In a regina worker\n\n'
   case "${name}" in
     architect | reviewer) printf 'Read-only worker.\n\n' ;;
@@ -43,23 +67,33 @@ definition() {
 
 fresh() {
   rm -rf "${repo}"
-  mkdir -p "${agents}" "${repo}/tools/lint"
+  mkdir -p "${agents}" "${repo}/tools/lint" "${repo}/.claude/agents"
   cp "${script}" "${repo}/tools/lint/regina_sections_check.sh"
   chmod +x "${repo}/tools/lint/regina_sections_check.sh"
   local name
   for name in ${all}; do
     definition "${name}" >"${agents}/${name}.md"
   done
+  printf '# technical-writer\n\nOrchestrate writer.\n\nThe ban on counts, both copies.\n' \
+    >"${repo}/.claude/agents/technical-writer.md"
+  {
+    printf '# reviewer\n\nOrchestrate reviewer.\n\n'
+    reviewer_bullets ''
+  } >"${repo}/.claude/agents/reviewer.md"
 }
 
-# edit OLD NEW NAME...: replaces the line OLD with NEW in each named definition.
+# edit OLD NEW NAME...: replaces the line OLD with NEW in each named definition. A NAME with a slash
+# is a path under the scratch checkout, as the script resolves it.
 edit() {
   local old=$1 new=$2 name file
   shift 2
   for name in "$@"; do
-    file="${agents}/${name}.md"
-    if ! grep -qxF "${old}" "${file}"; then
-      echo "FAIL: fixture: ${name}.md has no line '${old}' to mutate" >&2
+    case "${name}" in
+      */*) file="${repo}/${name}" ;;
+      *) file="${agents}/${name}.md" ;;
+    esac
+    if ! grep -qxF -- "${old}" "${file}"; then
+      echo "FAIL: fixture: ${file} has no line '${old}' to mutate" >&2
       exit 1
     fi
     awk -v o="${old}" -v n="${new}" '$0 == o { print n; next } { print }' "${file}" >"${file}.new"
@@ -81,9 +115,11 @@ fail() {
 }
 
 # From the scratch root, not the repository: the script must find the definitions beside itself.
+# Arguments pass to the script; a bare run checks the default root.
 run() {
   status=0
-  (cd "${root}" && bash "${repo}/tools/lint/regina_sections_check.sh") >"${log}" 2>&1 || status=$?
+  (cd "${root}" && bash "${repo}/tools/lint/regina_sections_check.sh" "$@") >"${log}" 2>&1 \
+    || status=$?
   grep '^FAIL: ' "${log}" >"${fails}" || true
 }
 
@@ -198,6 +234,80 @@ for name in coder test-writer technical-writer; do
       "match one another, so only the emptiness check reports the loss"
   fi
 done
+finish
+
+start "T10 plan paragraph dropped"
+fresh
+edit "Before you read a plan, measure it." "" coder
+run
+expect_fail "Before you read a plan," coder
+want='FAIL: coder.md has no paragraph "Before you read a plan,"'
+if ! grep -qxF "${want}" "${fails}"; then
+  fail "no line '${want}': a definition that lost the paragraph goes unreported"
+fi
+finish
+
+start "T11 count ban"
+fresh
+edit "The ban on counts, both copies." "The ban on counts, one copy." \
+  .claude/agents/technical-writer.md
+run
+expect_fail "The ban on counts," .claude/agents/technical-writer
+want='FAIL: paragraph "The ban on counts," in .claude/agents/technical-writer.md differs'
+want="${want} from its copy in technical-writer.md"
+if ! grep -qxF "${want}" "${fails}"; then
+  fail "no line '${want}': the /orchestrate copy is not compared with regina's, or is reported" \
+    "under another name"
+fi
+finish
+
+start "T12 reviewer pair"
+fresh
+edit "- Mocks where a real Neovim would work. Mocks." \
+  "- Mocks where a real Neovim would work. Stubs." .claude/agents/reviewer.md
+run
+expect_fail "- Mocks where a real Neovim would work." .claude/agents/reviewer
+finish
+
+# The named tree and the script's own tree differ, so the exit status tells which one was checked.
+start "T13 root names a clean tree"
+fresh
+cp -R "${repo}" "${named}"
+edit "Project." "Project, changed." retrospective
+run "${named}"
+if [[ "${status}" -ne 0 ]]; then
+  fail "exited ${status}, want 0: the named tree is clean and only the script's own tree differs," \
+    "so the check did not judge the tree its argument names alone"
+fi
+if [[ -s "${fails}" ]]; then
+  fail "a FAIL: line over a named tree whose shared sections all match"
+fi
+rm -rf "${named}"
+finish
+
+start "T14 root names a changed tree"
+fresh
+edit "Project." "Project, changed." retrospective
+cp -R "${repo}" "${named}"
+fresh
+run "${named}"
+expect_fail "## The project" retrospective
+rm -rf "${named}"
+finish
+
+start "T15 extra argument"
+fresh
+run "${repo}" extra
+if [[ "${status}" -ne 2 ]]; then
+  fail "exited ${status}, want 2: a second argument is not refused as a usage error"
+fi
+want="ERROR: usage: regina_sections_check.sh [ROOT]"
+if ! grep -qxF "${want}" "${log}"; then
+  fail "no line '${want}': the usage error does not say what the script takes"
+fi
+if [[ -s "${fails}" ]]; then
+  fail "a FAIL: line: the script checked a tree despite the usage error"
+fi
 finish
 
 if [[ "${failures}" -gt 0 ]]; then
