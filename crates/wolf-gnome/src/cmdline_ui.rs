@@ -81,8 +81,9 @@ pub const PUM_MAX_ROWS: usize = 10;
 /// stretch the popup past the window edge.
 pub const PUM_MAX_COLS: usize = 60;
 
-/// The column a byte offset into the command line lands on, counting from the
-/// strip's left edge.
+/// The column a byte offset into the command line lands on, counting from the line's
+/// first cell, the prompt's. It is the strip's column only until [`cmdline_view`]
+/// scrolls the line; from then on the strip's column is this one less its `first`.
 ///
 /// `Cmdline::pos` and a cmdline-anchored `Pum::col` are both BYTE offsets into
 /// `Cmdline::text()`, while the strip is painted in whole cells from its left edge
