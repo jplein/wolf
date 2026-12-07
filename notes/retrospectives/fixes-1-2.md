@@ -1,0 +1,24 @@
+# Retrospective: one `write_executable` helper for tests that write and run a script
+
+Last verified at commit `cea9a8cbc672408314224d6e76f2ca61ac018c88`.
+
+The task carried [doc-checks-3](doc-checks-3.md) recommendation 1. It added `write_executable` to `crates/wolf-test-support`, with a test of its own that makes a fork land while the helper reads its contents, and moved eleven sites in wolf-core and wolf-gnome onto it. It ran in one plan with no rejection, discrepancy or resume, and every gate run exited 0 on both workers the first time. The six invocations cost $13.56 in all, and `architect-1` was $6.94 of that (86 turns, 19.5 minutes).
+
+## What went well
+
+- **A shared test crate one re-export away from every caller.** `crates/wolf-core/tests/common/mod.rs` already re-exports `wolf_test_support`, and the wolf-gnome tests and smokes call it by path. So one function in one crate reached all eleven sites with no new dependency and no lockfile change (review 1 §5, measured: `git diff d79a409`). Keep `wolf-test-support` as the one home for such helpers.
+- **The test writer's `todo!()` stub compiled every moved site before the helper existed.** `test-writer.md` tells the test writer to append stubs of the plan's signatures inside a `regina on linux` command. `test-writer-1` did that once and ran the gate's own clippy, which compiled the Linux-only `packaged_layout.rs` and smokes clean in 30 s (its report). The implementation gate then passed on its first run on both workers.
+- **The Linux worker measured the premise the whole design rests on.** `architect-1` probed on Linux that a file held open for writing by a forked child is `Text file busy`, and that a file `cp` writes is not, and on macOS that the error never occurs (plan 1 P1, P2). `coder-1` then ran C1's disabling edit inside the Linux snapshot and got the `ExecutableFileBusy` red, with the local file's checksum unchanged (its report).
+- **Code drafted and formatted in the plan was used as written.** Plan 1 §2 gave `executable.rs` already passed through the pinned rustfmt and `doc-lint --files`, as `architect.md` asks. `coder-1` wrote it unchanged, and rustfmt left it alone (its report), so the coder cost $1.13.
+
+## What did not go well
+
+- **Both review notes came from wording the plan drafted.** Review 1 note 1 found that the decisions file said a helper writing the file in its own process fails the fork test every run, but one that reads the contents whole first passes. Note 2 found the `crates/wolf-core/tests/README.md` bullet left out the core as a runner. Both sentences are in plan 1 §5.2 and §5.4, and `technical-writer-1` copied them (measured: plan 1 against review 1). Nothing in the repository invited them, so there is no recommendation for them.
+- **The notes pass cost $0.39, all of it the technical writer's.** `technical-writer-2` fixed both notes in 9 turns and 56 s. The test writer and the coder had no note. `check-implementation-notes` skipped its gate, since the pass changed only Markdown and no second implementation log exists. `check-documentation-notes` ran the documentation gate, which exited 0 on both workers.
+- **The architect formatted and linted its drafts by hand again.** `//tools/lint:rustfmt_files.fix` refuses a file outside the checkout, so `architect-1` resolved the toolchain's `rustfmt` with `bazel cquery` as its definition says. To lint the drafted docs and code together it copied the whole checkout into a scratch tree with `tar` and ran `doc-lint --root` there (measured: its transcript). Each cost only a few calls here. They are the gaps of [gnome-tabs-preview-3](gnome-tabs-preview-3.md) recommendations 1 and 2, come up again.
+- **The C1 edit was base64-encoded to get through `regina on linux -- sh -c`.** The one-line replacement is full of `&`, `{` and `;`, so `coder-1` wrote a perl script, base64-encoded it and decoded it in the snapshot (its report, "What made the task harder"). It cost one extra command. It is the gap [split-frames-16](split-frames-16.md) recommendation 4, a shared falsifier driver, would close, come up again.
+
+## Recommendations
+
+1. **Carry [gnome-tabs-preview-3](gnome-tabs-preview-3.md) recommendations 1 and 2, which came up again.** Let `tools/lint/rustfmt_files.sh` check a path outside the checkout under `--check`, and let `doc-lint --files` resolve references against the workspace under `bazel run`. `architect-1` would then have checked its drafts in place, without resolving `rustfmt` by hand or copying the checkout into a scratch tree.
+2. **Carry [split-frames-16](split-frames-16.md) recommendation 4, which came up again.** A shared falsifier driver that takes a file, an exact old line and its new line would have spared `coder-1` the base64 round trip for C1. Here it saved one command, so it ranks below the earlier tasks that cost more.
