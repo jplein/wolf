@@ -33,6 +33,7 @@ A measured gap, something the code does that no test observes, is recorded in [W
 - A file that shares its cases with a Swift test keeps the Swift test's ids and bounds, and a case added on one side belongs on the other where the other can hold it. [Cases shared with wolf-gnome](../../wolf-macos/Tests/WolfKeyMapTests/README.md#cases-shared-with-wolf-gnome) lists the pairs.
 - A real-Neovim test builds every `CoreConfig` through `common::config` or `config_in`, which panic when no pinned Neovim resolves, with no opt-out like wolf-ffi's `WOLF_TEST_ALLOW_NVIM_SKIP`. A case that leaves insert mode drains, sleeps a settle window and drains again before it reads a snapshot, since leaving it sends follow-up flushes.
 - A missing tool or input fails a test rather than skipping it. A test whose precondition the default suite cannot meet is `#[ignore]`d, and the command that runs it provides the precondition first, as the package steps do for `packaged_layout.rs`.
+- A script or binary that a test or the app runs is written through `write_executable`, as [Executables a test runs](../../wolf-test-support/README.md#executables-a-test-runs) requires.
 - A key case builds a printable key from its glyph with a local `key_from_char`, since gdk4-rs has no `Key::from_unicode`. It asserts on letter case and named keys, never on shifted punctuation, which depends on the keyboard layout.
 - A paint test samples pixels and never hashes the whole image ([why](paint_golden.rs)).
 - A test adds no dependency that moves `Cargo.lock` ([why](release_profile.rs)).

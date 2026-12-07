@@ -25,13 +25,18 @@ A test binary that starts Neovims runs a bounded number of its tests at once, th
 
 The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `smoke_headless`, whose cage slots libtest's threads bound ([why](../../notes/crates-wolf-test-support-decisions.md#test-threads)).
 
+## Executables a test runs
+
+A test writes each script or binary that it, or the code under test, runs through `write_executable`, never through `std::fs::write` or `std::fs::copy`, so that a fork on another test thread cannot leave the file busy when it runs ([why](../../notes/crates-wolf-test-support-decisions.md#executables-a-test-runs)).
+
 ## Building and testing
 
-It has no tests of its own: the consumers' suites exercise it.
+[`tests/write_executable.rs`](tests/write_executable.rs) covers `write_executable`, and the consumers' suites exercise the rest.
 
 ```sh
-nix develop --command cargo clippy -p wolf-test-support -- -D warnings   # Linux
-bazel build //crates/wolf-test-support:wolf_test_support                 # macOS
+nix develop --command cargo test -p wolf-test-support                                   # Linux
+nix develop --command cargo clippy -p wolf-test-support --all-targets -- -D warnings   # Linux
+bazel test //crates/wolf-test-support:write_executable                                  # macOS
 ```
 
 On macOS, clippy and rustfmt reach the crate through `//tools/lint:clippy_test_support` and `:rustfmt_test_support`; see [`tools/lint`](../../tools/lint/README.md).

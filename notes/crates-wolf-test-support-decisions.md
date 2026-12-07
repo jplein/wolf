@@ -1,6 +1,6 @@
 # wolf-test-support decisions
 
-Last verified at commit `5d5497476da8981e2264f50cf41102bbd4b7d53c`.
+Last verified at commit `c7920b4c0caf9380743c7a5df3962f1a9b89e6f7`.
 
 The rationale behind the decisions of [`crates/wolf-test-support/README.md`](../crates/wolf-test-support/README.md).
 
@@ -23,3 +23,11 @@ Cargo documents `[env]` only for build scripts, rustc and `cargo run`. That it r
 On 2026-12-07, on an Apple M4 Pro with 12 CPUs, `bazel test --nocache_test_results //crates/wolf-core/... //crates/wolf-ffi/...` took 31 s and 40 s uncapped and 38 s and 36 s capped. No target timed out under the cap. `NVIM_TEST_THREADS` is the value tried first, kept because the capped runs stayed within a quarter of the uncapped time.
 
 The same day, on regina's Linux worker with 32 threads, `cargo test --locked --workspace --no-fail-fast` took 396 s with `RUST_TEST_THREADS=32` exported and 410 s under the Cargo value.
+
+## Executables a test runs
+
+On Linux, `execve` fails with `ETXTBSY` while any process holds the file open for writing. A fork copies every descriptor of the forking process, close-on-exec ones included, and the child holds them until it execs. libtest runs a binary's tests on parallel threads that spawn Neovim, `wolf`, shells and `cage`, so a script a test writes in its own process can be busy when the test, or a program it started, runs it. [review-1-1](retrospectives/review-1-1.md) and [doc-checks-3](retrospectives/doc-checks-3.md) record the failure in `path_commands.rs` and `packaged_layout.rs`.
+
+`write_executable` stages the contents in a scratch file and has `cp` write the file, so no descriptor of the test process ever writes it, and `cp` has exited before the helper returns. A bounded retry on `ExecutableFileBusy` would cover only an exec the test makes itself, never one inside `wolf`, the app, Neovim or a script's interpreter. Where the busy error comes from a shell, on its stderr, the command has already run partway, so a retry would run it twice.
+
+macOS ran a script held open for writing (measured on 2026-12-07), so the race is Linux's, and the helper serves both platforms so that one convention holds. Its test makes the fork land while the helper reads the contents, through a `pre_exec` hook that blocks, so on Linux a helper that wrote the file in its own process fails it on every run. On Linux the test also checks that a control script held open at that fork is busy, so a fork that holds no descriptor cannot pass it vacuously.

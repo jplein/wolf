@@ -45,4 +45,5 @@ A file with `mod common;` never defines a name the module defines or re-exports,
 - A case that sets process-global state, such as `WOLF_STATE_DIR`, `WOLF_FS_WATCH`, `WOLF_SEARCH_*`, `WOLF_RPC_TIMEOUT_MS`, `WOLF_START_TIMEOUT_MS`, `WOLF_BROWSER_PREVIEW_IDLE_MS`, `WOLF_RG_BIN`, `SIGPIPE`, the descriptor limit, a global `tracing` subscriber or a write lock on the binary's hermetic `wolf.sqlite`, holds its file's lock or owns its binary. A case that counts the whole process's threads, descriptors or child processes owns its binary ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
 - Cases assert membership, counts and round trips such as `grid_for_win`, never literal window or grid handles or map order.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.
+- A script or binary that a case, `wolf` or Neovim runs is written through `write_executable`, as [Executables a test runs](../../wolf-test-support/README.md#executables-a-test-runs) requires.
 - A missing premise or staged tool panics rather than skipping. `search.rs`'s `rg_bin_or_skip` is the exception.
