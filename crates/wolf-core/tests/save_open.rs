@@ -83,10 +83,11 @@ fn save_writes_file() {
     // Open an empty, named .md so `Save` (nvim `write`) has a target path.
     let (core, waiter, file) = common::start_core_with_temp_md("");
 
-    core.send_input(ch('i'));
-    common::type_str(&core, SAVE_TEXT);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        common::type_str(&core, SAVE_TEXT);
+        core.send_input(key(Key::Esc));
+    });
 
     core.send_input(InputEvent::Save);
 
@@ -104,10 +105,11 @@ fn save_as_new_path() {
     // Start with a bare core (no named buffer) and type into it.
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
 
-    core.send_input(ch('i'));
-    common::type_str(&core, SAVE_TEXT);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        common::type_str(&core, SAVE_TEXT);
+        core.send_input(key(Key::Esc));
+    });
 
     // SaveAs to a brand-new path that does not yet exist on disk.
     let (_dir, path) = common::temp_md_path();
@@ -229,10 +231,11 @@ fn start_core_over_an_existing_target() -> OverwriteFixture {
     // through the ordinary path so it carries a real name of its own.
     let (core, waiter, source) = common::start_core_with_temp_md("");
 
-    core.send_input(ch('i'));
-    common::type_str(&core, SAVE_TEXT);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        common::type_str(&core, SAVE_TEXT);
+        core.send_input(key(Key::Esc));
+    });
 
     OverwriteFixture {
         core,
@@ -424,11 +427,12 @@ const CURRENT_TEXT: &str = "current buffer words";
 #[test]
 fn save_buffer_as_writes_the_pinned_buffer() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
-    common::ex_command(&core, "enew");
-    core.send_input(ch('i'));
-    common::type_str(&core, PINNED_TEXT);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "enew");
+        core.send_input(ch('i'));
+        common::type_str(&core, PINNED_TEXT);
+        core.send_input(key(Key::Esc));
+    });
     let pinned = common::poll_until(
         &waiter,
         "premise: the unnamed buffer A of the typed `:enew` in win_buffers. A named buffer means \
@@ -704,10 +708,11 @@ fn save_buffer_as_pinned_without_a_restart_writes() {
     let pinned = focused_bufnr(&core, &waiter, "at startup");
     let generation = core.restart_generation();
 
-    core.send_input(ch('i'));
-    common::type_str(&core, UNRESTARTED_TEXT);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        common::type_str(&core, UNRESTARTED_TEXT);
+        core.send_input(key(Key::Esc));
+    });
 
     let (_dir, path) = common::temp_md_path();
     assert!(

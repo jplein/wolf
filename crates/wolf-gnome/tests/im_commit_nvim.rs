@@ -130,10 +130,10 @@ fn send_commit(core: &WolfCore, overlay_open: bool, text: &str) -> usize {
     }
 }
 
-/// Waits for a redraw flush after the last input, then drains brief follow-ups so
+/// Runs `send`, waits for a redraw flush after it, then drains brief follow-ups so
 /// the snapshot read afterwards is the SETTLED frame.
-fn settle(core: &WolfCore, waiter: &FlushWaiter) {
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT);
+fn settle(core: &WolfCore, waiter: &FlushWaiter, send: impl FnOnce()) {
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, send);
     waiter.drain();
     std::thread::sleep(SETTLE);
     waiter.drain();
@@ -173,8 +173,9 @@ fn a_committed_character_reaches_the_buffer() {
          here is that a failure of the buffer assertion below is about the TRANSPORT rather than \
          about the rulebook."
     );
-    core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
-    settle(&core, &waiter);
+    settle(&core, &waiter, || {
+        core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()))
+    });
 
     let row = row0(&core);
     assert_eq!(
@@ -215,8 +216,9 @@ fn a_multi_character_commit_arrives_in_order() {
         "{TEST}: the seam produced {sent} event(s) for the commit {WORD:?} rather than one per \
          character. A PRECONDITION, as in the single-character case."
     );
-    core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
-    settle(&core, &waiter);
+    settle(&core, &waiter, || {
+        core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()))
+    });
 
     let row = row0(&core);
     assert_ne!(
@@ -269,8 +271,9 @@ fn a_control_character_in_a_commit_never_reaches_neovim() {
          buffer assertion below is the end-to-end half of the same finding), and anything less \
          than 2 means a printable was dropped with it."
     );
-    core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
-    settle(&core, &waiter);
+    settle(&core, &waiter, || {
+        core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()))
+    });
 
     let row = row0(&core);
     assert_eq!(
@@ -338,8 +341,9 @@ fn a_commit_behind_an_open_overlay_sends_nothing() {
          widget the editor cannot see."
     );
 
-    core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
-    settle(&core, &waiter);
+    settle(&core, &waiter, || {
+        core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()))
+    });
 
     let row = row0(&core);
     assert!(
@@ -390,15 +394,16 @@ fn a_normal_mode_commit_is_a_command_and_not_text() {
 
     // Build two known lines: the text through the seam, as an input method commits it while typing,
     // and the mode and newline keys through `gdk_key`.
-    core.send_input(key_event(TEST, key_from_char('i'), ModifierType::empty()));
-    send_commit(&core, false, LINE_ONE);
-    core.send_input(key_event(TEST, gdk::Key::Return, ModifierType::empty()));
-    send_commit(&core, false, LINE_TWO);
-    core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
-    // Back to the first line, so the command below acts on a known one.
-    core.send_input(key_event(TEST, key_from_char('g'), ModifierType::empty()));
-    core.send_input(key_event(TEST, key_from_char('g'), ModifierType::empty()));
-    settle(&core, &waiter);
+    settle(&core, &waiter, || {
+        core.send_input(key_event(TEST, key_from_char('i'), ModifierType::empty()));
+        send_commit(&core, false, LINE_ONE);
+        core.send_input(key_event(TEST, gdk::Key::Return, ModifierType::empty()));
+        send_commit(&core, false, LINE_TWO);
+        core.send_input(key_event(TEST, gdk::Key::Escape, ModifierType::empty()));
+        // Back to the first line, so the command below acts on a known one.
+        core.send_input(key_event(TEST, key_from_char('g'), ModifierType::empty()));
+        core.send_input(key_event(TEST, key_from_char('g'), ModifierType::empty()));
+    });
 
     // --- Precondition: the buffer really holds the two lines, first one on top ----
     let before = row0(&core);
@@ -411,12 +416,12 @@ fn a_normal_mode_commit_is_a_command_and_not_text() {
          Return key rather than the commit path."
     );
 
-    let sent = send_commit(&core, false, COMMAND);
+    let mut sent = 0;
+    settle(&core, &waiter, || sent = send_commit(&core, false, COMMAND));
     assert_eq!(
         sent, 2,
         "{TEST}: the seam produced {sent} event(s) for the commit {COMMAND:?} rather than 2."
     );
-    settle(&core, &waiter);
 
     let after = row0(&core);
     assert!(

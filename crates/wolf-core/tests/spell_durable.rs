@@ -48,10 +48,11 @@ fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
 
 /// Opens `fixture` through the core and waits for the buffer to render.
 fn open_fixture(core: &WolfCore, waiter: &FlushWaiter, fixture: &Path) {
-    core.send_input(InputEvent::Open {
-        path: fixture.to_path_buf(),
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: fixture.to_path_buf(),
+        });
     });
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT);
 }
 
 /// A `zg`'d word must be readable by a SECOND core over the same state dir:
@@ -164,10 +165,11 @@ fn comma_state_dir_swap_and_spellfile_escaped() {
 
     // Swap part: an unsaved edit plus `:preserve` must land a swap under swap_dir_for(cwd), inside
     // the comma'd state dir, pinning the 'directory' escape.
-    core.send_input(ch('i'));
-    type_str(&core, "WOLFEDIT ");
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(&core, "WOLFEDIT ");
+        core.send_input(key(Key::Esc));
+    });
     common::ex_command(&core, "preserve");
 
     let swap_dir = wolf_core::state::swap_dir_for(&cwd)

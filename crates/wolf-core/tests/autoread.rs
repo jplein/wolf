@@ -157,10 +157,11 @@ fn external_change_reloads_unmodified_buffer() {
 
     // Open the fixture and confirm the ORIGINAL content is on the grid. Poll (a
     // single flush can land before the opened buffer's content is on the grid).
-    core.send_input(InputEvent::Open {
-        path: fixture.clone(),
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: fixture.clone(),
+        });
     });
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
     wait_for_row0_contains(&core, &waiter, "# Original");
 
     // Change the file on disk from OUTSIDE the editor. Sleep first (coarse mtime)
@@ -219,10 +220,11 @@ fn modified_buffer_is_not_reloaded_by_checktime() {
 
     let (core, waiter) = start_core_in(&cwd);
 
-    core.send_input(InputEvent::Open {
-        path: fixture.clone(),
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: fixture.clone(),
+        });
     });
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
     wait_for_row0_contains(&core, &waiter, "# Original");
 
     // Make an unsaved edit at the start of the heading. Poll for the marker: under parallel
@@ -315,10 +317,11 @@ fn a_save_in_one_core_reloads_in_another_after_the_focus_trigger() {
     let (core_a, waiter_a) = start_core_in(&cwd);
     let (core_b, waiter_b) = start_core_in(&cwd);
     for (core, waiter) in [(&core_a, &waiter_a), (&core_b, &waiter_b)] {
-        core.send_input(InputEvent::Open {
-            path: fixture.clone(),
+        waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+            core.send_input(InputEvent::Open {
+                path: fixture.clone(),
+            });
         });
-        waiter.wait_for_flush(core, FLUSH_TIMEOUT);
         wait_for_row0_contains(core, waiter, "# Original");
     }
     common::ex_command(&core_b, "set updatetime=3600000");

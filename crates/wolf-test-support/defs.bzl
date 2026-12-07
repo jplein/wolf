@@ -3,23 +3,29 @@
 load("@crates//:defs.bzl", "all_crate_deps")
 load("@rules_rust//rust:defs.bzl", "rust_test")
 
+# The tests a real-Neovim target runs at once. Bazel runs up to a test target per CPU at once,
+# and libtest a test per CPU by default. See crates/wolf-test-support/README.md#test-threads
+NVIM_TEST_THREADS = 4
+
 def wolf_nvim_test(name, size = "small", data = [], env = {}, deps = [], **kwargs):
     """Declares `tests/<name>.rs` of the calling package as a `rust_test` against a real Neovim.
 
     The test is compiled with `tests/common/mod.rs`, tagged `no-sandbox`, and staged with the
     pinned nvim tree and `init.lua`, which `WOLF_NVIM_BIN`, `WOLF_TEST_NVIM_DIR` and
-    `WOLF_TEST_INIT_LUA` name. It links the package's own library, named for its crate,
+    `WOLF_TEST_INIT_LUA` name. `RUST_TEST_THREADS` caps the tests it runs at once at
+    `NVIM_TEST_THREADS`. It links the package's own library, named for its crate,
     `wolf_test_support`, and the package's normal and dev crate deps.
 
     Args:
         name: the target name and the stem of the test file under `tests/`.
         size: the Bazel test size.
         data: further runfiles, each named by a `$(rootpath)` in `env`.
-        env: further variables, added to the three above.
+        env: further variables, added to those above; one of the same name replaces it.
         deps: further deps, such as a workspace crate the test names directly.
         **kwargs: passed to `rust_test`, such as `env_inherit`.
     """
     test_env = {
+        "RUST_TEST_THREADS": str(NVIM_TEST_THREADS),
         # Ignored by the harness, which trusts only an absolute value; see
         # `resolve.rs::resolve_nvim_bin`.
         "WOLF_NVIM_BIN": "$(rootpath //bazel/nvim:nvim_tree)/nvim/bin/nvim",

@@ -285,23 +285,6 @@ fn attach_and_first_window(core: &WolfCore, waiter: &FlushWaiter) -> i64 {
     .expect("poll_until returned only once the active window was Some")
 }
 
-/// Sends `event` and blocks until a redraw flush lands after it, read against a `seq` taken
-/// before the send so a flush that lands before the wait starts cannot be missed.
-fn send_and_wait_for_flush(core: &WolfCore, waiter: &FlushWaiter, event: InputEvent) {
-    let before = core.read_snapshot().seq;
-    core.send_input(event);
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while core.read_snapshot().seq <= before {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() || !waiter.wait_for_wake(remaining) {
-            panic!(
-                "timed out after {FLUSH_TIMEOUT:?} waiting for a flush after a key typed in \
-                 insert mode; seq stayed at {before}"
-            );
-        }
-    }
-}
-
 /// Drives at least `n` redraw flushes by typing and erasing one character in insert mode,
 /// then leaves insert mode.
 fn drive_flushes(core: &WolfCore, waiter: &FlushWaiter, n: u64) {
@@ -312,7 +295,7 @@ fn drive_flushes(core: &WolfCore, waiter: &FlushWaiter, n: u64) {
         } else {
             key(Key::Backspace)
         };
-        send_and_wait_for_flush(core, waiter, event);
+        waiter.wait_for_flush(core, FLUSH_TIMEOUT, || core.send_input(event));
     }
     core.send_input(key(Key::Esc));
 }
@@ -370,14 +353,16 @@ fn restart_respawns_and_reopens_open_files() {
     let canon_a = norm(file_a.path());
     let canon_b = norm(file_b.path());
 
-    core.send_input(InputEvent::Open {
-        path: file_a.path().to_path_buf(),
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: file_a.path().to_path_buf(),
+        });
     });
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
-    core.send_input(InputEvent::Open {
-        path: file_b.path().to_path_buf(),
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: file_b.path().to_path_buf(),
+        });
     });
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
 
     // The mirror reflects BOTH file paths AND the active path (b) for this tabpage.
     poll_until(
@@ -462,11 +447,12 @@ fn restart_respawns_and_reopens_open_files() {
     );
 
     // Drive the reopen the front-end performs off the captured set.
-    core.set_current_tabpage(fresh_tab);
-    for path in &reopen {
-        core.send_input(InputEvent::Open { path: path.clone() });
-    }
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.set_current_tabpage(fresh_tab);
+        for path in &reopen {
+            core.send_input(InputEvent::Open { path: path.clone() });
+        }
+    });
 
     // Both files are open again in the restarted nvim.
     poll_until(
@@ -519,10 +505,11 @@ fn open_files_omits_special_buffers() {
     // an empty answer cannot pass for a filtered one.
     let fixture = temp_md(DOC_A);
     let canon_fixture = norm(fixture.path());
-    core.send_input(InputEvent::Open {
-        path: fixture.path().to_path_buf(),
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: fixture.path().to_path_buf(),
+        });
     });
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
 
     // Baseline: the mirror is live and reports the fixture as the ACTIVE file.
     poll_until(

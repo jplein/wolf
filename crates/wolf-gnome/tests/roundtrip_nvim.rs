@@ -57,26 +57,26 @@ fn type_word_via_gdk_key_appears_in_grid() {
     // Wait for the initial attach flush, which lands during WolfCore::start.
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
-    // Enter insert mode: 'i'.
-    core.send_input(key_event(key_from_char('i'), ModifierType::empty()));
-
-    // The uppercase letter is fed uppercased with `SHIFT_MASK`, as GDK reports Shift+letter;
-    // gdk_key must drop the shift for printable chars and still produce the uppercase glyph.
-    for c in WORD.chars() {
-        let state = if c.is_ascii_uppercase() {
-            ModifierType::SHIFT_MASK
-        } else {
-            ModifierType::empty()
-        };
-        core.send_input(key_event(key_from_char(c), state));
-    }
-
-    // Leave insert mode: Escape.
-    core.send_input(key_event(gdk::Key::Escape, ModifierType::empty()));
-
     // Wait for the first post-typing flush, then drain brief follow-ups so we
     // observe the settled frame (insert -> normal emits a few flushes).
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        // Enter insert mode: 'i'.
+        core.send_input(key_event(key_from_char('i'), ModifierType::empty()));
+
+        // The uppercase letter is fed uppercased with `SHIFT_MASK`, as GDK reports Shift+letter;
+        // gdk_key must drop the shift for printable chars and still produce the uppercase glyph.
+        for c in WORD.chars() {
+            let state = if c.is_ascii_uppercase() {
+                ModifierType::SHIFT_MASK
+            } else {
+                ModifierType::empty()
+            };
+            core.send_input(key_event(key_from_char(c), state));
+        }
+
+        // Leave insert mode: Escape.
+        core.send_input(key_event(gdk::Key::Escape, ModifierType::empty()));
+    });
     waiter.drain();
     std::thread::sleep(SETTLE);
     waiter.drain();

@@ -278,6 +278,10 @@ wolf_nvim_test(name = "markdown_highlight_cache")
 
 wolf_nvim_test(name = "out_of_band_wakes")
 
+wolf_nvim_test(name = "flush_waiter")
+
+wolf_nvim_test(name = "test_threads")
+
 rust_test(
     name = "pane_status_unit",
     srcs = ["tests/pane_status_unit.rs"],

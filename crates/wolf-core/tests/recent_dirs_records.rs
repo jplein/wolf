@@ -55,13 +55,14 @@ fn cd_records_directory_at_top_of_recent_dirs() {
     // ends use, mirroring state_save.rs' `:cd` sequence.
     let (_dir_b, cwd_b) = temp_cwd();
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_b);
-    core.send_input(common::key(Key::Enter));
 
     // The launch cwd A is never recorded, so rank 0 must be the user-typed B.
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(&core, "cd ");
+        common::type_str(&core, path_b);
+        core.send_input(common::key(Key::Enter));
+    });
     wait_for_recent_top(&core, state_dir.path(), &cwd_b);
 
     // Once B has landed the startup emit has been processed, and A must still be absent: never
@@ -75,12 +76,12 @@ fn cd_records_directory_at_top_of_recent_dirs() {
     // Optional move-to-top: `:cd <C>` makes C rank 0 and B drops to rank 1.
     let (_dir_c, cwd_c) = temp_cwd();
     let path_c = cwd_c.to_str().expect("temp path C should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_c);
-    core.send_input(common::key(Key::Enter));
-
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(&core, "cd ");
+        common::type_str(&core, path_c);
+        core.send_input(common::key(Key::Enter));
+    });
     wait_for_recent_top(&core, state_dir.path(), &cwd_c);
 
     // Once C is on top, B must have dropped to rank 1 (moved down, not gone).

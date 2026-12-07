@@ -1,0 +1,4 @@
+# The tests a `cargo test` binary runs at once. Cargo runs one test binary at a time, and an
+# exported RUST_TEST_THREADS wins. See crates/wolf-test-support/README.md#test-threads
+[env]
+RUST_TEST_THREADS = "16"

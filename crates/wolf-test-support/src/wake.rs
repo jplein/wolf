@@ -22,22 +22,30 @@ pub struct FlushWaiter {
 }
 
 impl FlushWaiter {
-    /// Blocks until a genuine redraw flush lands, i.e. until `core`'s snapshot `seq` advances
-    /// beyond its value at the moment of this call. Out-of-band wakes are consumed and ignored
-    /// so they cannot be mistaken for a flush. Panics after `timeout`.
-    pub fn wait_for_flush(&self, core: &WolfCore, timeout: Duration) {
+    /// Runs `send`, then blocks until a genuine redraw flush lands, i.e. until `core`'s snapshot
+    /// `seq` advances beyond its value from before `send` ran. Out-of-band wakes are consumed and
+    /// ignored so they cannot be mistaken for a flush. Panics after `timeout`, counted from when
+    /// `send` returns.
+    ///
+    /// `send` sends the input whose flush the caller waits for. The baseline is read before it,
+    /// so a flush that lands while `send` runs, or before this wait first looks, still counts.
+    /// Any flush past the baseline counts, one from earlier work included, so a test that reads
+    /// a state its input produces polls for it.
+    pub fn wait_for_flush(&self, core: &WolfCore, timeout: Duration, send: impl FnOnce()) {
         let baseline = core.read_snapshot().seq;
+        send();
         let deadline = Instant::now() + timeout;
-        loop {
+        while core.read_snapshot().seq <= baseline {
             let remaining = deadline.saturating_duration_since(Instant::now());
-            match self.rx.recv_timeout(remaining) {
-                Ok(()) => {
-                    // A wake arrived; it is only a real flush if seq advanced.
-                    if core.read_snapshot().seq > baseline {
-                        return;
-                    }
-                    // Out-of-band wake (e.g. current_file): keep waiting.
-                }
+            // A zero `remaining` is a timeout, so a steady stream of wakes cannot outlast it.
+            let woke = if remaining.is_zero() {
+                Err(RecvTimeoutError::Timeout)
+            } else {
+                self.rx.recv_timeout(remaining)
+            };
+            match woke {
+                // Every snapshot change wakes after it is applied, so re-checking misses none.
+                Ok(()) => {}
                 Err(RecvTimeoutError::Timeout) => panic!(
                     "timed out after {timeout:?} waiting for a redraw flush from nvim \
                      (snapshot seq never advanced past {baseline})"

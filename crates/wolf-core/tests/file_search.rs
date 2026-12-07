@@ -540,14 +540,15 @@ fn file_search_root_follows_nvim_cd() {
     // Drive `:cd <B>` one key at a time, mirroring `current_file.rs`'s `:e` pattern:
     // ':' enters command-line mode, the path is typed literally, Enter executes.
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_b);
-    core.send_input(common::key(Key::Enter));
 
     // The root derives from `live_cwd()`, fed by the wake-less `wolf_cwd` notify, so
     // `wait_for_flush` alone does not prove the cwd landed: poll until it reports B.
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(&core, "cd ");
+        common::type_str(&core, path_b);
+        core.send_input(common::key(Key::Enter));
+    });
     common::poll_until(
         &waiter,
         "live_cwd() to follow the :cd into dir B before searching",
@@ -657,14 +658,15 @@ fn mru_seed_follows_nvim_cd() {
 
     // Drive `:cd <B>` one key at a time, mirroring the `:cd` root-follow test.
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_b);
-    core.send_input(common::key(Key::Enter));
 
     // The seed root derives from `live_cwd()`, fed by the wake-less `wolf_cwd` notify, so
     // `wait_for_flush` alone does not prove the cwd landed: poll until it reports B.
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(&core, "cd ");
+        common::type_str(&core, path_b);
+        core.send_input(common::key(Key::Enter));
+    });
     common::poll_until(
         &waiter,
         "live_cwd() to follow the :cd into dir B before seeding",

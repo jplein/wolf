@@ -149,10 +149,11 @@ struct SwapState {
 /// Inserts [`EDIT_MARKER`] at the buffer head (an in-memory edit differing from
 /// disk), then leaves insert mode and waits for the change to render.
 fn type_unsaved_edit(core: &WolfCore, waiter: &FlushWaiter) {
-    core.send_input(ch('i'));
-    type_str(core, EDIT_MARKER);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(core, EDIT_MARKER);
+        core.send_input(key(Key::Esc));
+    });
 }
 
 /// Starts a `WolfCore` rooted at `cwd` and waits for the initial attach flush.
@@ -175,10 +176,11 @@ fn start_core_in(cwd: &Path) -> (WolfCore, FlushWaiter) {
 
 /// Opens `fixture` through the core and waits for the buffer to render.
 fn open_fixture(core: &WolfCore, waiter: &FlushWaiter, fixture: &Path) {
-    core.send_input(InputEvent::Open {
-        path: fixture.to_path_buf(),
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: fixture.to_path_buf(),
+        });
     });
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT);
 }
 
 /// An owned, canonicalized temp dir under a short root, to use as a core cwd. Returned
@@ -709,10 +711,11 @@ fn restart_recovers_unsaved_untitled_buffer() {
 
     // Type an unsaved edit into Untitled.md, then force the swap to disk so the SIGKILL cannot race
     // the swap sync.
-    core.send_input(ch('i'));
-    type_str(&core, UNTITLED_MARKER);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(&core, UNTITLED_MARKER);
+        core.send_input(key(Key::Esc));
+    });
     ex_command(&core, "preserve");
     sleep(PRESERVE_SETTLE);
 
@@ -769,11 +772,12 @@ fn restart_recovers_unsaved_untitled_buffer() {
 
     // Reopening <cwd>/Untitled.md must recover the dead owner's swap. It is a real load only because
     // the fresh nvim named its startup buffer `Untitled 2.md`; otherwise that buffer would shadow it.
-    core.set_current_tabpage(fresh_tab);
-    for path in &reopen {
-        core.send_input(InputEvent::Open { path: path.clone() });
-    }
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.set_current_tabpage(fresh_tab);
+        for path in &reopen {
+            core.send_input(InputEvent::Open { path: path.clone() });
+        }
+    });
 
     // The recovered buffer must show the edit on row 0; under the restart shadow SwapExists never
     // fires and row 0 is empty.
@@ -873,10 +877,11 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
 
     // 4. Type into it and force the swap to disk deterministically, so the SIGKILL
     //    below cannot race the swap sync (mirrors the sibling tests).
-    core_a.send_input(ch('i'));
-    type_str(&core_a, STARTUP_MARKER);
-    core_a.send_input(key(Key::Esc));
-    waiter_a.wait_for_flush(&core_a, FLUSH_TIMEOUT);
+    waiter_a.wait_for_flush(&core_a, FLUSH_TIMEOUT, || {
+        core_a.send_input(ch('i'));
+        type_str(&core_a, STARTUP_MARKER);
+        core_a.send_input(key(Key::Esc));
+    });
     ex_command(&core_a, "preserve");
     sleep(PRESERVE_SETTLE);
 
@@ -1287,10 +1292,11 @@ fn rename_onto_a_short_path_with_a_stale_swap_keeps_swap_off() {
         },
         |&ok| ok,
     );
-    core.send_input(ch('i'));
-    type_str(&core, UNTITLED_MARKER);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(&core, UNTITLED_MARKER);
+        core.send_input(key(Key::Esc));
+    });
     ex_command(&core, "preserve");
     sleep(PRESERVE_SETTLE);
 
@@ -1491,8 +1497,7 @@ fn stale_truncated_swap_survives_a_reload_after_bdelete() {
         "nvim must be Alive after restart"
     );
     open_fixture(&core, &waiter, &fixture);
-    ex_command(&core, "bdelete");
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || ex_command(&core, "bdelete"));
     open_fixture(&core, &waiter, &fixture);
     let reloaded = current_swap_state(&core, &probe);
     // Let a SwapExists-scheduled delete run before looking for the stale swap.

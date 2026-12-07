@@ -213,19 +213,21 @@ fn start_core_in(cwd: &Path) -> (WolfCore, common::FlushWaiter) {
 /// presses Enter, then waits for nvim to process it (a redraw flush). Mirrors
 /// the `:cd` key-driving pattern in `file_search.rs`.
 fn send_ex(core: &WolfCore, waiter: &common::FlushWaiter, cmd: &str) {
-    core.send_input(common::ch(':'));
-    common::type_str(core, cmd);
-    core.send_input(common::key(Key::Enter));
-    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(core, cmd);
+        core.send_input(common::key(Key::Enter));
+    });
 }
 
 /// Enters insert mode, types `text`, and leaves insert mode, waiting for the
 /// resulting redraw flush so the edit has landed before the caller proceeds.
 fn insert_text(core: &WolfCore, waiter: &common::FlushWaiter, text: &str) {
-    core.send_input(common::ch('i'));
-    common::type_str(core, text);
-    core.send_input(common::key(Key::Esc));
-    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch('i'));
+        common::type_str(core, text);
+        core.send_input(common::key(Key::Esc));
+    });
 }
 
 /// Polls `search` until its view reports `complete`, then returns the collected entries.
@@ -430,10 +432,11 @@ fn deleted_file_disappears() {
     // Open via `InputEvent::Open` and wait for the MRU record, or the resurrection guard is vacuous;
     // then delete the file and `:bdelete!`, whose BufDelete forces a rescan.
     let doomed = cwd.join("doomed.md");
-    core.send_input(InputEvent::Open {
-        path: doomed.clone(),
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open {
+            path: doomed.clone(),
+        });
     });
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
     wait_for_mru_contains(&core, &doomed);
     fs::remove_file(&doomed).expect("failed to remove doomed.md");
     send_ex(&core, &waiter, "bdelete!");

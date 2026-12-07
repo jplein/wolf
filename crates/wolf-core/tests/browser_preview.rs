@@ -293,10 +293,11 @@ fn open_in_browser_serves_rendered_markdown_and_live_tick() {
     let tick_before = wait_for_tick_change(port, &prefix, 0);
 
     // Same mutation as save_open.rs: `i` + typed text + <Esc>, then a flush.
-    core.send_input(ch('i'));
-    type_str(&core, EDIT_TOKEN);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(&core, EDIT_TOKEN);
+        core.send_input(key(Key::Esc));
+    });
 
     let tick_after = wait_for_tick_change(port, &prefix, tick_before);
     assert_ne!(
@@ -816,8 +817,9 @@ fn non_markdown_buffer_returns_empty_url() {
     let dir = tempfile::tempdir().expect("failed to create temp dir");
     let txt = dir.path().join("notes.txt");
     std::fs::write(&txt, "plain text, not markdown\n").expect("failed to write notes.txt");
-    core.send_input(InputEvent::Open { path: txt });
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
+        core.send_input(InputEvent::Open { path: txt })
+    });
 
     // The markdown gate is fed by the out-of-band `wolf_current_file` notification,
     // so poll until it drops to false after the `.txt` open lands.

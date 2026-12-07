@@ -58,13 +58,14 @@ fn launch_cwd_is_not_recorded_but_real_cd_is() {
     // proving the suppression is scoped to the one-shot startup emit only.
     let (_dir_y, cwd_y) = temp_cwd();
     let path_y = cwd_y.to_str().expect("temp path Y should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_y);
-    core.send_input(common::key(Key::Enter));
 
     // The launch cwd X is never recorded, so rank 0 must be the user-typed Y.
-    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT);
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        core.send_input(common::ch(':'));
+        common::type_str(&core, "cd ");
+        common::type_str(&core, path_y);
+        core.send_input(common::key(Key::Enter));
+    });
     wait_for_recent_top(&core, state_dir.path(), &cwd_y);
 
     // By the time Y has landed, the setup-time initial emit has definitively been

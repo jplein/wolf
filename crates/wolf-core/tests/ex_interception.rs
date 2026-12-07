@@ -153,10 +153,11 @@ fn refused(
 
 /// Inserts `text` at the cursor, returns to normal mode and waits for the edit's flush.
 fn insert_text(core: &WolfCore, waiter: &FlushWaiter, text: &str) {
-    core.send_input(ch('i'));
-    type_str(core, text);
-    core.send_input(key(Key::Esc));
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT);
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(core, text);
+        core.send_input(key(Key::Esc));
+    });
 }
 
 /// Edits a new second file, types [`HIDDEN_MARKER`] into it, then edits `first` again, which

@@ -100,9 +100,9 @@
 //! suite command does not run is a silently-skipped test.
 //!
 //! They are, however, the slowest part of the suite: each drives a real
-//! compositor. They run [`smoke_jobs`] at a time, each in a [`CageSlots`] slot and a
-//! private runtime directory; `WOLF_SMOKE_JOBS=<n>` overrides the count, and `1` runs
-//! them one at a time.
+//! compositor. They run at most [`smoke_jobs`] at a time, each in a [`CageSlots`] slot
+//! and a private runtime directory; `WOLF_SMOKE_JOBS=<n>` overrides the count, and `1`
+//! runs them one at a time.
 //!
 //! ```text
 //! nix develop --command cargo test -p wolf-gnome --test smoke_headless
@@ -242,6 +242,9 @@ const DEFAULT_SMOKE_JOBS_CPUS_PER_CAGE: usize = 2;
 /// bounded by the slowest smokes rather than by the slots. The user time is the
 /// harness's own reaped children and undercounts the killed apps, so it shows only
 /// that the work does not grow with concurrency.
+///
+/// `.cargo/config.toml`'s `RUST_TEST_THREADS` must be no lower than this cap, or
+/// libtest's pool holds the default below it.
 const DEFAULT_SMOKE_JOBS_CAP: usize = 16;
 
 /// The cage-slot count for a [`SMOKE_JOBS_ENV`] value `raw` (`None` when unset) on
@@ -300,7 +303,9 @@ fn smoke_jobs() -> usize {
 /// - A smoke holds its slot for its whole body, OCR included, because `tesseract`
 ///   competes for the same cores as the next cage's fixed settles.
 /// - Concurrency is `min(`[`SMOKE_JOBS_ENV`]`, --test-threads)`: libtest's own
-///   thread pool is the outer bound, and a slot only throttles below it.
+///   thread pool is the outer bound, and a slot only throttles below it. The pool is
+///   `RUST_TEST_THREADS` from the root `.cargo/config.toml`, unless `--test-threads`
+///   or an exported `RUST_TEST_THREADS` overrides it.
 /// - A poisoned mutex is recovered with `into_inner`, so one panicking smoke does
 ///   not fail the rest; the counter is only ever changed under the lock.
 struct CageSlots {
