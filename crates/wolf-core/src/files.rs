@@ -1304,10 +1304,12 @@ fn canonical_event_path(path: PathBuf) -> PathBuf {
 /// drop it.
 ///
 /// A remove or rename may take a listed file away, which no `seen` check can
-/// see, so it forces. A create or modify does not: [`needs_rescan`]'s `seen`
-/// check already rescans for a path the listing lacks. An access is dropped,
-/// because on inotify a walk's own directory and `.gitignore` opens report
-/// `Access(Open)`, and forwarding them would make each rescan trigger the next.
+/// see, so it forces. A create or modify does not: in an untruncated session
+/// [`needs_rescan`]'s `seen` check already rescans for a path the listing
+/// lacks, and a truncated session takes in a created file only at a forced
+/// event. An access is dropped, because on inotify a walk's own directory and
+/// `.gitignore` opens report `Access(Open)`, and forwarding them would make
+/// each rescan trigger the next.
 fn event_force(kind: &EventKind) -> Option<bool> {
     match kind {
         EventKind::Access(_) => None,

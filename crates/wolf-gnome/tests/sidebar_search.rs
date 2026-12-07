@@ -178,8 +178,8 @@ fn search_options_follow_the_toggles() {
                     options.all_files, all_files,
                     "with {toggles:?} all_files must be the All toggle's state. A constant here \
                      means `All` changes nothing rg is asked: stuck on, the panel searches every \
-                     file with `All` off; stuck off, core keeps its `*.md` and `*.markdown` globs \
-                     and turning `All` on never reaches a .txt"
+                     file with `All` off; stuck off, core keeps its Markdown-only search and \
+                     turning `All` on never reaches a .txt"
                 );
             }
         }

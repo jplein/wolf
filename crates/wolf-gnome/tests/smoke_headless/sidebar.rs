@@ -28,8 +28,8 @@ pub(crate) const TREE_OCR: &str = "treenode";
 /// sole line `PROJSEARCH_QUERY` matches.
 ///
 /// A `.txt`, and that is load-bearing rather than incidental. The panel opens with
-/// its `All` toggle off, which keeps `wolf_core`'s `--glob '*.md' --glob
-/// '*.markdown'`, so this file is found only because the scenarios turn `All` on
+/// its `All` toggle off, which restricts `wolf_core`'s search to its Markdown
+/// extensions, so this file is found only because the scenarios turn `All` on
 /// before they type the query. A toggle that never reaches
 /// `search_panel::search_options_for` leaves the panel empty, the second Enter
 /// activates nothing, and the smokes go red: the toggle is an end-to-end

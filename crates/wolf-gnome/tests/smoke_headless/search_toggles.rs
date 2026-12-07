@@ -379,8 +379,8 @@ struct Shot {
 /// [`ST_ALL_QUERY`] both of its lines.
 ///
 /// It also asserts the premise the all-files smoke's first capture rests on: [`ST_ALL_MD_FILE`]
-/// ends in one of core's Markdown-only globs, `*.md` and `*.markdown`, and [`ST_ALL_TXT_FILE`]
-/// in neither, so only the scope tells the two apart.
+/// ends in `md` or `markdown`, which core's Markdown-only search covers, and [`ST_ALL_TXT_FILE`]
+/// ends in neither, so only the scope tells the two apart.
 fn assert_search_toggle_fixtures(smoke: &str) {
     let lines = [
         (ST_CASE_LOWER_FILE, ST_CASE_LOWER_LINE, ST_OCR_CASE_LOWER),
@@ -488,9 +488,9 @@ fn assert_search_toggle_fixtures(smoke: &str) {
     assert!(
         matches!(md_extension, Some("md" | "markdown")),
         "{smoke}: ST_ALL_MD_FILE = {ST_ALL_MD_FILE:?} has extension {md_extension:?}, which must \
-         be `md` or `markdown`, core's Markdown-only globs. Any other file goes unsearched with \
-         `All` off, so the all-files smoke's capture 0 would find nothing and could not show the \
-         panel opening Markdown-only."
+         be `md` or `markdown`, extensions core's Markdown-only search covers. Any other file \
+         goes unsearched with `All` off, so the all-files smoke's capture 0 would find nothing \
+         and could not show the panel opening Markdown-only."
     );
     let txt_extension = extension(ST_ALL_TXT_FILE).map(str::to_ascii_lowercase);
     assert!(

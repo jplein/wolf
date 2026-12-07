@@ -2321,10 +2321,11 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
         matches!(target_extension.as_deref(), Some(ext) if ext != "md" && ext != "markdown"),
         "PROJSEARCH_FILE_TARGET = {PROJSEARCH_FILE_TARGET:?} has extension {target_extension:?}, \
          which must be present and must be neither `md` nor `markdown`. Core's DEFAULT \
-         SearchOptions restricts the search to those two globs, so a Markdown target would be \
-         searched whatever `search_panel::search_options_for` set `all_files` to — and a build \
-         whose `All` toggle never reaches `search_options_for`, which leaves the panel empty and \
-         reddens the panel smokes' first sidebar assertion, would stop reddening anything."
+         SearchOptions restricts the search to core's Markdown extensions, `md` and `markdown` \
+         among them, so a Markdown target would be searched whatever \
+         `search_panel::search_options_for` set `all_files` to — and a build whose `All` toggle \
+         never reaches `search_options_for`, which leaves the panel empty and reddens the panel \
+         smokes' first sidebar assertion, would stop reddening anything."
     );
 
     // The panel smokes' tree-row exemption: PROJSEARCH_FILE_START's NAME is the subject, so it is
