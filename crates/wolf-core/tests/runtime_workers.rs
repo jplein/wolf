@@ -12,9 +12,10 @@
 //!
 //! - tokio starts each worker through its blocking pool, and every pool thread takes the
 //!   builder's `thread_name`, so the workers and the blocking threads share the name. Right after
-//!   `start` no blocking task has run: core runs the file walks, the rescans and `rg` on
-//!   `spawn_blocking`, and `start` triggers none of them. So the named threads are the workers
-//!   alone; a count above two with the runtime built for two names a blocking thread.
+//!   `start` no blocking task has run: core runs the file walks, the rescans, `rg` and the
+//!   recency records on `spawn_blocking`, and `start` triggers none of them. So the named threads
+//!   are the workers alone; a count above two with the runtime built for two names a blocking
+//!   thread.
 //! - A thread's name is set by the thread itself as it starts. `start` returns after Neovim's
 //!   first flush, long after the runtime was built, so every worker has named itself by then.
 //! - Linux lists each thread's name in `/proc/self/task/<tid>/comm`, cut to 15 bytes, which the

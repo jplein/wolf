@@ -22,7 +22,7 @@ use tokio::process::ChildStdin;
 use crate::command::Command;
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::open_channel::WaitRegistry;
-use crate::recent_dirs::RecentDirs;
+use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::render::{
     Cell, Cmdline, CmdlineChunk, CursorShape, DefaultColors, HlAttr, MarkdownCursor, Message,
     ModeInfo, PendingConfirm, PreviewInfo, Pum, PumItem, Rgb, SharedSnapshot, Snapshot, TabFiles,
@@ -366,7 +366,7 @@ pub struct RedrawHandler {
     intents: IntentQueue,
     commands: CommandQueue,
     cwd: TrackedCwd,
-    recent_dirs: RecentDirs,
+    recency: RecencyWriter,
     nav_history: NavHistoryCell,
     search_registry: Arc<crate::files::SearchRegistry>,
     terminals: Arc<TerminalRegistry>,
@@ -375,12 +375,14 @@ pub struct RedrawHandler {
     /// Async because [`RedrawFold::apply`] awaits the write lock. A restart's clone of the
     /// handler shares it, once the dead process's loop has ended.
     fold: Arc<tokio::sync::Mutex<RedrawFold>>,
+    /// The real path of each buffer name the last `wolf_open_files` carried, keyed by the name.
+    real_paths: Arc<Mutex<HashMap<String, PathBuf>>>,
 }
 
 impl RedrawHandler {
     /// Creates a handler writing into `snapshot`, pushing layout intents onto
     /// `intents`, pushing user-triggered commands onto `commands`, tracking nvim's
-    /// cwd into `cwd` (recording it into the always-on global `recent_dirs` MRU),
+    /// cwd into `cwd` (handing each directory change to `recency`, the core's recency writer),
     /// folding per-pane navigation targets into `nav_history`, routing
     /// `wolf_fs_changed` events into `search_registry`, pushing the editor's colours and
     /// placeholder wipes into `terminals`, ending and checking the waits in `waits`, and waking
@@ -394,7 +396,7 @@ impl RedrawHandler {
         intents: IntentQueue,
         commands: CommandQueue,
         cwd: TrackedCwd,
-        recent_dirs: RecentDirs,
+        recency: RecencyWriter,
         nav_history: NavHistoryCell,
         search_registry: Arc<crate::files::SearchRegistry>,
         terminals: Arc<TerminalRegistry>,
@@ -408,12 +410,13 @@ impl RedrawHandler {
             intents,
             commands,
             cwd,
-            recent_dirs,
+            recency,
             nav_history,
             search_registry,
             terminals,
             waits,
             wake,
+            real_paths: Arc::default(),
         }
     }
 
@@ -421,6 +424,30 @@ impl RedrawHandler {
     pub(crate) fn waits(&self) -> WaitRegistry {
         self.waits.clone()
     }
+}
+
+/// The real path of the buffer name `name`, `None` for an empty one: taken from `carried`, the
+/// real paths of the `wolf_open_files` being applied, else moved from `known`, those of the
+/// notification before it, else resolved by [`std::fs::canonicalize`], falling back to `name`
+/// itself. Either way it ends in `carried`.
+fn real_path(
+    name: &str,
+    known: &mut HashMap<String, PathBuf>,
+    carried: &mut HashMap<String, PathBuf>,
+) -> Option<PathBuf> {
+    if name.is_empty() {
+        return None;
+    }
+    if let Some(path) = carried.get(name) {
+        return Some(path.clone());
+    }
+    // A name that fails to resolve is kept unresolved: Neovim names it by its directory's real path.
+    // See notes/crates/wolf-core/src/redraw.rs.md#open-file-real-paths
+    let path = known
+        .remove(name)
+        .unwrap_or_else(|| std::fs::canonicalize(name).unwrap_or_else(|_| PathBuf::from(name)));
+    carried.insert(name.to_owned(), path.clone());
+    Some(path)
 }
 
 /// The wait ids in `value`, an array of integers; anything else is skipped.
@@ -1097,9 +1124,12 @@ impl RedrawHandler {
     /// files]` triples, one per tabpage. Each `tabpage_handle` decodes via
     /// [`ext_handle`]; `active_path` is the tabpage's active buffer's name (empty →
     /// `None`); `files` is an array of the file-backed (non-empty, non-preview)
-    /// buffer names open in the tabpage. Paths are canonicalized (to match the
-    /// canonical paths the rest of core keys on), falling back to the raw path if
-    /// canonicalization fails. A triple missing its handle is SKIPPED.
+    /// buffer names open in the tabpage. A triple missing its handle is SKIPPED.
+    ///
+    /// Each name becomes its real path through [`real_path`], to match the canonical paths the
+    /// rest of core keys on. A name the previous notification carried keeps the real path
+    /// resolved then, so a buffer is resolved once while it stays listed under one name, and
+    /// again only once it is renamed or listed anew.
     ///
     /// Special buffers never arrive: the `init.lua` emitter drops every buffer whose
     /// `buftype` is set from `files` and reports an empty `active_path` for one,
@@ -1112,37 +1142,36 @@ impl RedrawHandler {
     /// closed tabpages. Returns whether it changed the snapshot, through
     /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
     async fn apply_open_files(&self, args: Vec<Value>) -> bool {
-        /// Canonicalizes a non-empty path string, raw fallback; empty → `None`.
-        fn canon(s: &str) -> Option<PathBuf> {
-            if s.is_empty() {
-                None
-            } else {
-                Some(std::fs::canonicalize(s).unwrap_or_else(|_| PathBuf::from(s)))
-            }
-        }
-
         let mut map: HashMap<i64, TabFiles> = HashMap::new();
-        if let Some(triples) = args.first().and_then(Value::as_array) {
-            for triple in triples {
-                let Some(triple) = triple.as_array() else {
-                    continue;
-                };
-                let Some(tp) = triple.first().and_then(ext_handle) else {
-                    continue;
-                };
-                let active = triple.get(1).and_then(Value::as_str).and_then(canon);
-                let files = triple
-                    .get(2)
-                    .and_then(Value::as_array)
-                    .map(|arr| {
-                        arr.iter()
-                            .filter_map(Value::as_str)
-                            .filter_map(canon)
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                map.insert(tp, TabFiles { active, files });
+        {
+            let mut known = self.real_paths.lock();
+            let mut carried = HashMap::new();
+            if let Some(triples) = args.first().and_then(Value::as_array) {
+                for triple in triples {
+                    let Some(triple) = triple.as_array() else {
+                        continue;
+                    };
+                    let Some(tp) = triple.first().and_then(ext_handle) else {
+                        continue;
+                    };
+                    let active = triple
+                        .get(1)
+                        .and_then(Value::as_str)
+                        .and_then(|name| real_path(name, &mut known, &mut carried));
+                    let files = triple
+                        .get(2)
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .filter_map(|name| real_path(name, &mut known, &mut carried))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    map.insert(tp, TabFiles { active, files });
+                }
             }
+            *known = carried;
         }
 
         self.snapshot
@@ -1297,16 +1326,17 @@ impl RedrawHandler {
     /// the snapshot lock, and does NOT bump `seq` (cwd is not a redraw frame).
     ///
     /// The (already-canonical) target is then recorded into the always-on
-    /// global [`RecentDirs`] MRU, so every directory the user changes into with a
+    /// global recent-directories MRU, so every directory the user changes into with a
     /// typed `:cd` is moved-or-added to the top of the `folder_mru` table. A folder
     /// a front-end opens starts its Neovim there, and is recorded through
-    /// [`crate::WolfCore::record_recent_dir`] instead. That record is fire-and-forget (a brief internal mutex,
-    /// self-healing on corruption) and never bumps `seq` or wakes the front-end.
+    /// [`crate::WolfCore::record_recent_dir`] instead. The record goes to the core's
+    /// [`RecencyWriter`], which makes it off this handler, so a busy database holds back no
+    /// notification behind it; it never bumps `seq` or wakes the front-end.
     ///
     /// The one-shot INITIAL `wolf_cwd` emit (the startup/launch cwd, before any
     /// real `:cd`) is flagged with a `true` second arg by `init.lua`. For that
     /// emit the tracked cwd cell is STILL updated (so `live_cwd` reflects nvim's
-    /// working directory), but the [`RecentDirs`] record is skipped: the passive
+    /// working directory), but the record is skipped: the passive
     /// launch cwd is not a directory the user opened, so it must not pollute the
     /// recent-dirs MRU. Only genuine `DirChanged` events (unflagged) record.
     ///
@@ -1329,7 +1359,7 @@ impl RedrawHandler {
             if is_initial {
                 return;
             }
-            self.recent_dirs.record(&target);
+            self.recency.send(RecencyWrite::Dir(target));
         }
     }
 }

@@ -35,6 +35,7 @@ use crate::nav_history::{MenuRow, NavHistory, NavMove, NavTarget, MAX_MENU_ROWS}
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
 use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
+use crate::recency::RecencyWriter;
 use crate::recent_dirs::RecentDirs;
 use crate::redraw::{CommandQueue, IntentQueue, NavHistoryCell, RedrawHandler, TrackedCwd, WakeFn};
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
@@ -205,7 +206,7 @@ pub struct WolfCore {
     /// project `directory` it was recorded under; both the picker seed (read) and
     /// the input pump's record (write) pass nvim's LIVE cwd as that directory, so
     /// the recent list follows `:cd`/`:lcd`/`:tcd`. Cloned (cheaply, it is
-    /// `Arc`-backed) into the input pump so opens record under the right directory.
+    /// `Arc`-backed) into the core's [`RecencyWriter`], which makes the pump's records.
     mru: MruStore,
     /// The captive Neovim's live working directory, tracked out-of-band via the
     /// `wolf_cwd` notification (the `WolfDir` `DirChanged` autocmd). Read
@@ -217,8 +218,8 @@ pub struct WolfCore {
     /// The always-on GLOBAL recent-directories MRU (`folder_mru` in `<state_dir>/wolf.sqlite`).
     /// Constructed once at [`WolfCore::start`] from [`state_dir`] (or
     /// [`RecentDirs::disabled`] when it cannot be resolved) and cloned into the
-    /// redraw handler, which records each `wolf_cwd` directory change into it. Read
-    /// back via [`WolfCore::recent_dirs`].
+    /// core's [`RecencyWriter`], which records each `wolf_cwd` directory change the
+    /// redraw handler hands it. Read back via [`WolfCore::recent_dirs`].
     recent_dirs: RecentDirs,
     /// Every pane's navigation history (back/forward), keyed by nvim WINDOW handle.
     /// Created once at [`WolfCore::start`] and cloned into the redraw handler, which
@@ -468,9 +469,10 @@ impl WolfCore {
             Arc::new(Mutex::new(crate::nav_history::NavHistory::default()));
 
         crate::state::keep_state_private();
-        // The pump records opens into `mru` under nvim's live cwd, the redraw handler cwd changes
-        // into `recent_dirs`; only palette activation records into `command_mru`.
+        // The pump hands opens to `recency` and the redraw handler cwd changes; only palette
+        // activation records into `command_mru`, on its caller's thread.
         let (mru, recent_dirs, command_mru) = open_stores();
+        let recency = RecencyWriter::spawn(runtime.handle(), mru.clone(), recent_dirs.clone());
 
         // Routed `wolf_fs_changed` by the redraw handler; owns the `wolf-fs-watch` thread. Built on
         // this runtime's handle so rescan walks share the traversal's blocking pool.
@@ -494,7 +496,7 @@ impl WolfCore {
             intents.clone(),
             commands.clone(),
             tracked_cwd.clone(),
-            recent_dirs.clone(),
+            recency.clone(),
             nav_history.clone(),
             search_registry.clone(),
             terminals.clone(),
@@ -557,7 +559,7 @@ impl WolfCore {
         let pump = Pump {
             rx: input_rx,
             shared_handle: shared_handle.clone(),
-            mru: mru.clone(),
+            recency,
             tracked_cwd: tracked_cwd.clone(),
             fallback_cwd: cwd.clone(),
             snapshot: snapshot.clone_handle(),

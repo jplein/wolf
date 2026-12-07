@@ -26,6 +26,8 @@
 
 use std::path::{Path, PathBuf};
 
+use rusqlite::{Transaction, TransactionBehavior};
+
 use crate::db::{Table, TablePolicy, TableSpec};
 
 /// Maximum number of entries [`RecentDirs::recent`] returns (and the on-disk row
@@ -77,31 +79,33 @@ impl RecentDirs {
     /// Records `path` as the most-recently-used directory (fire-and-forget).
     ///
     /// `path` is stored as-given via `to_string_lossy` (its callers canonicalize
-    /// it, so it is NOT re-canonicalized here). Three autocommit statements read
-    /// a monotonic `MAX(seq)+1` stamp, upsert the row with it to the top, and
-    /// prune any rows beyond [`RECENT_DIRS_LIMIT`].
+    /// it, so it is NOT re-canonicalized here). One immediate transaction reads a
+    /// monotonic `MAX(seq)+1` stamp, upserts the row with it to the top, and prunes
+    /// any rows beyond [`RECENT_DIRS_LIMIT`], so two connections recording at once
+    /// never stamp one `seq` twice.
     /// Errors are swallowed (self-healing on corruption); a directory change is
     /// never blocked by a cache hiccup.
     pub fn record(&self, path: &Path) {
         let stored = path.to_string_lossy().into_owned();
         let limit = i64::try_from(RECENT_DIRS_LIMIT).unwrap_or(i64::MAX);
         let _ = self.table.with_conn(|conn| {
-            let seq: i64 = conn.query_row(
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            let seq: i64 = tx.query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM folder_mru",
                 [],
                 |row| row.get(0),
             )?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO folder_mru (path, seq) VALUES (?1, ?2) \
                  ON CONFLICT(path) DO UPDATE SET seq = excluded.seq",
                 rusqlite::params![stored.as_str(), seq],
             )?;
-            conn.execute(
+            tx.execute(
                 "DELETE FROM folder_mru WHERE path NOT IN \
                  (SELECT path FROM folder_mru ORDER BY seq DESC LIMIT ?1)",
                 rusqlite::params![limit],
             )?;
-            Ok(())
+            tx.commit()
         });
     }
 

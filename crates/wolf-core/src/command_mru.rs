@@ -30,6 +30,8 @@
 
 use std::path::Path;
 
+use rusqlite::{Transaction, TransactionBehavior};
+
 use crate::db::{Table, TablePolicy, TableSpec};
 
 /// Maximum number of entries [`CommandMru::recent`] returns (and the on-disk row
@@ -81,30 +83,32 @@ impl CommandMru {
     /// Records `key` as the most-recently-used command (fire-and-forget).
     ///
     /// `key` is stored as-given (an opaque palette key: a registry `id`, or a
-    /// dynamic `switch_window:<cwd>` / `open_recent:<path>` key). Three autocommit
-    /// statements read a monotonic `MAX(seq)+1` stamp, upsert the row with it to
-    /// the top, and prune any rows beyond [`COMMAND_MRU_LIMIT`]. Errors are
-    /// swallowed (self-healing on corruption); a palette activation is never
-    /// blocked by a cache hiccup.
+    /// dynamic `switch_window:<cwd>` / `open_recent:<path>` key). One immediate
+    /// transaction reads a monotonic `MAX(seq)+1` stamp, upserts the row with it to
+    /// the top, and prunes any rows beyond [`COMMAND_MRU_LIMIT`], so two connections
+    /// recording at once never stamp one `seq` twice. Errors are swallowed
+    /// (self-healing on corruption); a palette activation is never blocked by a
+    /// cache hiccup.
     pub fn record(&self, key: &str) {
         let limit = i64::try_from(COMMAND_MRU_LIMIT).unwrap_or(i64::MAX);
         let _ = self.table.with_conn(|conn| {
-            let seq: i64 = conn.query_row(
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            let seq: i64 = tx.query_row(
                 "SELECT COALESCE(MAX(seq), 0) + 1 FROM command_mru",
                 [],
                 |row| row.get(0),
             )?;
-            conn.execute(
+            tx.execute(
                 "INSERT INTO command_mru (key, seq) VALUES (?1, ?2) \
                  ON CONFLICT(key) DO UPDATE SET seq = excluded.seq",
                 rusqlite::params![key, seq],
             )?;
-            conn.execute(
+            tx.execute(
                 "DELETE FROM command_mru WHERE key NOT IN \
                  (SELECT key FROM command_mru ORDER BY seq DESC LIMIT ?1)",
                 rusqlite::params![limit],
             )?;
-            Ok(())
+            tx.commit()
         });
     }
 

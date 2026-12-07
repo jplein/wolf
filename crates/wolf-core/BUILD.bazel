@@ -325,6 +325,10 @@ wolf_nvim_test(name = "recent_dirs_records")
 
 wolf_nvim_test(name = "recent_dirs_launch")
 
+wolf_nvim_test(name = "open_files_paths")
+
+wolf_nvim_test(name = "recency_writer")
+
 wolf_nvim_test(name = "nvim_liveness")
 
 wolf_nvim_test(name = "nvim_restart")

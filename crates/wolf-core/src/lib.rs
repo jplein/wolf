@@ -94,6 +94,7 @@ pub mod palette;
 pub mod pane_status;
 mod pump;
 pub mod rank;
+mod recency;
 pub mod recent_dirs;
 pub mod redraw;
 pub mod render;

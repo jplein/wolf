@@ -25,8 +25,8 @@ use tokio::task::{JoinError, JoinHandle};
 
 use crate::input::{self, CallResult, InputEvent, Nvim, Rpc};
 use crate::liveness;
-use crate::mru::MruStore;
 use crate::nvim::decode_waits_on_user;
+use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::{TrackedCwd, WakeFn};
 use crate::render::{SharedSnapshot, Snapshot};
 
@@ -99,8 +99,8 @@ pub(crate) struct Pump {
     pub(crate) rx: UnboundedReceiver<QueuedInput>,
     /// The current handle and generation, which a restart swaps.
     pub(crate) shared_handle: Arc<RwLock<PumpTarget>>,
-    /// The global recent-files store, which records every `Open` and `OpenAt`.
-    pub(crate) mru: MruStore,
+    /// The core's recency writer, to which every `Open` and `OpenAt` hands its record.
+    pub(crate) recency: RecencyWriter,
     /// Neovim's live cwd, the directory an open is recorded under.
     pub(crate) tracked_cwd: TrackedCwd,
     /// The directory an open is recorded under before Neovim first reports its cwd.
@@ -185,7 +185,7 @@ impl Pump {
         }
     }
 
-    /// Applies one batch's inputs, taking input meanwhile into `queue`, and records its opens.
+    /// Applies one batch's inputs, taking input meanwhile into `queue`, and queues the records of its opens.
     async fn apply_inputs(
         &mut self,
         queue: &mut VecDeque<QueuedInput>,
@@ -220,16 +220,18 @@ impl Pump {
             liveness::clear_not_responding(&self.liveness, &self.wake);
         }
 
-        // Record opens under nvim's live cwd, resolved per batch to follow `:cd`/`:tcd`;
-        // the path is cloned out so the guard is not held across the record.
+        // Each open is recorded under nvim's live cwd, read per batch to follow `:cd`/`:tcd`.
         for ev in batch {
             if let InputEvent::Open { path } | InputEvent::OpenAt { path, .. } = ev {
-                let record_cwd = self
+                let directory = self
                     .tracked_cwd
                     .read()
                     .clone()
                     .unwrap_or_else(|| self.fallback_cwd.clone());
-                self.mru.record(&record_cwd, path);
+                self.recency.send(RecencyWrite::File {
+                    directory,
+                    file: path.clone(),
+                });
             }
         }
     }

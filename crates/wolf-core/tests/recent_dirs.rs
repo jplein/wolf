@@ -18,9 +18,12 @@
 //!
 //! Ordering is deterministic via a monotonic `seq` column (NOT a timestamp), so
 //! entries recorded in the same millisecond still order by insertion recency —
-//! hence NO sleeps between records anywhere in this file.
+//! hence NO sleeps between records anywhere in this file. The one sleep, in
+//! `two_connections_recording_at_once_stamp_distinct_seqs`, holds another
+//! connection's write lock while two records wait on it, not an order between them.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use wolf_core::{RecentDirs, RECENT_DIRS_LIMIT};
 
@@ -32,6 +35,11 @@ const DB_NAME: &str = "wolf.sqlite";
 /// How many distinct dirs the cap test records — comfortably beyond the limit so
 /// the oldest few must be pruned.
 const OVER_LIMIT: usize = 25;
+
+/// How long the stamp case's blocker holds the write lock while both records wait on it. Under
+/// `BUSY_TIMEOUT_MS` in wolf-core's `db.rs`, so both waiting records still land, and long enough
+/// that both reach their wait before the release.
+const LOCK_HOLD: Duration = Duration::from_millis(500);
 
 /// Compares two paths by their canonical form when resolvable, else raw equality
 /// — robust to the macOS `/var` -> `/private/var` (and `/tmp` -> `/private/tmp`)
@@ -263,5 +271,65 @@ fn disabled_store_is_a_noop() {
     assert!(
         store.recent().is_empty(),
         "a disabled store must report no recent dirs"
+    );
+}
+
+/// Takes `wolf.sqlite`'s write lock on a connection of its own, and checks that another
+/// connection cannot begin a write while it is held.
+fn take_write_lock(db: &Path) -> rusqlite::Connection {
+    let blocker = rusqlite::Connection::open(db).expect("failed to open the blocker connection");
+    blocker
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("failed to take the write lock");
+    let probe = rusqlite::Connection::open(db).expect("failed to open the probe connection");
+    probe
+        .busy_timeout(Duration::ZERO)
+        .expect("failed to clear the probe's busy timeout");
+    assert!(
+        probe.execute_batch("BEGIN IMMEDIATE").is_err(),
+        "premise: another connection's BEGIN IMMEDIATE must fail while the blocker holds the \
+         write lock; it succeeded, so neither record waits and the records cannot race"
+    );
+    blocker
+}
+
+/// Two stores on two connections to one `wolf.sqlite`, recording at once behind another
+/// connection's write lock, stamp their records with distinct `seq`s.
+#[test]
+fn two_connections_recording_at_once_stamp_distinct_seqs() {
+    let dir = tempfile::tempdir().expect("failed to create tempdir");
+    let first = RecentDirs::open(dir.path());
+    let second = RecentDirs::open(dir.path());
+    let blocker = take_write_lock(&dir.path().join(DB_NAME));
+
+    let record_a = std::thread::spawn(move || first.record(Path::new("/stamp/a")));
+    let record_b = std::thread::spawn(move || second.record(Path::new("/stamp/b")));
+    std::thread::sleep(LOCK_HOLD);
+    blocker
+        .execute_batch("ROLLBACK")
+        .expect("failed to release the write lock");
+    record_a.join().expect("the first record panicked");
+    record_b.join().expect("the second record panicked");
+
+    let rows: Vec<(String, i64)> = blocker
+        .prepare("SELECT path, seq FROM folder_mru")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect()
+        })
+        .expect("failed to read the folder_mru rows back");
+    let seq_of = |path: &str| rows.iter().find(|row| row.0 == path).map(|row| row.1);
+    let (seq_a, seq_b) = (seq_of("/stamp/a"), seq_of("/stamp/b"));
+
+    assert!(
+        seq_a.is_some() && seq_b.is_some(),
+        "both records must land once the lock is released; /stamp/a has seq {seq_a:?} and \
+         /stamp/b has {seq_b:?}, None being a record that waited on another connection's write \
+         and was lost. Rows: {rows:?}"
+    );
+    assert_ne!(
+        seq_a, seq_b,
+        "two connections recording at once must stamp distinct seqs; both stamped {seq_a:?}, so \
+         the read of MAX(seq) and the write are not one transaction. Rows: {rows:?}"
     );
 }
