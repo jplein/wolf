@@ -10,6 +10,8 @@ The two treesitter trees resolve sibling first and environment second, which kee
 
 Channel ids and arguments travel as Lua varargs to `nvim_exec_lua`, never interpolated into the code string.
 
+A send to core names its notification or request as a string literal after the channel, which [`lua_contract.rs`](../../crates/wolf-core/tests/lua_contract.rs) reads from this file.
+
 ## Decisions
 
 **Swap files are on**, as [architecture.md §8](../../specs/architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only) gives, so core launches Neovim without `-n`. Swaps live in `WOLF_SWAP_DIR`, a durable per-project directory, and `'directory'` is that directory alone with a trailing `//`, which names each swap by its file's full path ([why](../../notes/runtime-nvim-decisions.md#swap-files)).

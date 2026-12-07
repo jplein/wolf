@@ -95,7 +95,7 @@ Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](../cra
 
 ### A7. One contract in two languages, checked by neither
 
-Open.
+Partly done: the name-list test by pre-session task 7. The one `wolf_windows` notification is left to the session plan's b2.
 
 **Low to medium. Reported; the arity check is the reviewer's.**
 

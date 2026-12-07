@@ -514,7 +514,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from(LuaHelper::PinBrowserPreview.call_returning()),
+                        Value::from(LuaHelper::PinBrowserPreview.call_returning_without_args()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -581,7 +581,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from(LuaHelper::OpenPreview.call_returning()),
+                        Value::from(LuaHelper::OpenPreview.call_returning_without_args()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -651,7 +651,10 @@ impl NvimProcess {
             let value = nvim
                 .call(
                     "nvim_exec_lua",
-                    vec![Value::from(helper.call_returning()), Value::Array(vec![])],
+                    vec![
+                        Value::from(helper.call_returning_without_args()),
+                        Value::Array(vec![]),
+                    ],
                 )
                 .await
                 .map_err(|e| NvimError::Rpc(e.to_string()))?
@@ -681,7 +684,7 @@ impl NvimProcess {
                 .call(
                     "nvim_exec_lua",
                     vec![
-                        Value::from(LuaHelper::EditSource.call_returning()),
+                        Value::from(LuaHelper::EditSource.call_returning_without_args()),
                         Value::Array(vec![]),
                     ],
                 )
@@ -1314,7 +1317,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from(LuaHelper::SetupViewTracking.call()),
+                    Value::from(LuaHelper::SetupViewTracking.call_without_args()),
                     Value::Array(vec![]),
                 ],
             )

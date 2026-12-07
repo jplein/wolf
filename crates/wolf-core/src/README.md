@@ -16,7 +16,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 - `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
 - An enum that crosses the FFI by discriminant is append-only: `Command`, whose `COMMAND_SPECS` row index is its discriminant, `PaletteRowKind` and `Liveness`. Reordering or removing a variant breaks wolf-ffi's constants and their Swift ports.
-- `RedrawFold` and `FoldOutcome` are public for the headless tests alone.
+- `RedrawFold` and `FoldOutcome` are public for the headless tests alone, and `LuaHelper`, `LuaNotification` and `LuaRequest` for [`tests/lua_contract.rs`](../tests/lua_contract.rs).
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
 ## Threads and locks
@@ -35,7 +35,8 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - While a call is unanswered the pump keeps receiving, and passes held keys, mouse and scroll events to Neovim only while it waits on the user; §7 of the spec says which input passes.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
-- Every request an input event makes logs Neovim's error answer and echoes it as a message toast ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
+- Core calls an `init.lua` helper only through the Lua code a `LuaHelper` variant gives, never a helper name typed into a string, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, whose variants `RedrawHandler` matches with no wildcard arm. [`tests/lua_contract.rs`](../tests/lua_contract.rs) checks both name lists against a live Neovim ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
+- Every request an input event makes logs Neovim's error answer and echoes the Ex error in it as a message toast ([§7](../../../specs/architecture.md#7-ui-extensions-native-command-line--messages--completion-with-ext_multigrid-for-native-panes)).
 
 ## Liveness and restart
 

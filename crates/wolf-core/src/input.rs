@@ -1022,7 +1022,7 @@ async fn new_untitled(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from(LuaHelper::NewUntitled.call()),
+            Value::from(LuaHelper::NewUntitled.call_without_args()),
             Value::Array(vec![]),
         ],
     )
@@ -1037,7 +1037,7 @@ async fn close_pane(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from(LuaHelper::ClosePane.call()),
+            Value::from(LuaHelper::ClosePane.call_without_args()),
             Value::Array(vec![]),
         ],
     )
@@ -1055,7 +1055,7 @@ async fn name_untitled_current(nvim: &mut impl Rpc) -> Result<(), Box<CallError>
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from(LuaHelper::NameUntitledCurrent.call()),
+            Value::from(LuaHelper::NameUntitledCurrent.call_without_args()),
             Value::Array(vec![]),
         ],
     )
@@ -1072,7 +1072,7 @@ async fn toggle_full_width(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
         nvim,
         "nvim_exec_lua",
         vec![
-            Value::from(LuaHelper::ToggleFullWidth.call()),
+            Value::from(LuaHelper::ToggleFullWidth.call_without_args()),
             Value::Array(vec![]),
         ],
     )

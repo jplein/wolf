@@ -83,6 +83,14 @@ The terminal session registry calls Neovim through the pump's handle cell, never
 
 The licence texts are committed as `.txt`, not `.md`, so prettier's Markdown gate cannot reformat a third party's licence.
 
+## The `init.lua` name lists
+
+A drift between the two sides of the `init.lua` contract shows the user nothing. A call of a helper `_G` lacks comes back as an error answer with no Ex error in it, measured on Neovim 0.12.6, so an input event's call of it is logged and echoes nothing, and a notification core does not decode is dropped.
+
+So [`tests/lua_contract.rs`](../crates/wolf-core/tests/lua_contract.rs) checks both name lists, and takes core's from the code rather than from a list of its own. `LuaHelper` and its `ALL` come from one list, so a new call takes a variant `ALL` holds. Each name `from_name` decodes reaches an arm of a match with no wildcard, so a name the test passes always has a decoder.
+
+The test reads the sends from `init.lua`'s source rather than recording them as Neovim sends them, so a send that only a rare path takes is checked too, and a send whose name it cannot read fails it.
+
 ## Present limitations
 
 - A browser-preview server spawned before a `restart_nvim` keeps the RPC handle it captured at spawn time, so its live render goes blank after a restart. Running the command again re-points that same server, so the render stays blank until the server stops idle and the next run starts another.

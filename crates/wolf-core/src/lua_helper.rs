@@ -4,6 +4,10 @@
 //! variant, never from a name typed into the code, so
 //! `crates/wolf-core/tests/lua_contract.rs` checks each name against a live Neovim's `_G`. What
 //! each helper does is its entry in `specs/init-lua-contract.md`.
+//!
+//! A call with arguments passes them as `...`, and a call with none names the helper bare, as
+//! `wolf_toggle_full_width()`. Both run the helper the same way, but the bare form is the code
+//! string `specs/command-lifecycle.md` quotes for a call with no arguments.
 
 /// Emits [`LuaHelper`] and its name tables from one list, so [`LuaHelper::ALL`] holds every
 /// variant; do not unwrap it into a plain `enum`.
@@ -43,6 +47,22 @@ macro_rules! declare_helpers {
             pub(crate) const fn call_returning(self) -> &'static str {
                 match self {
                     $(Self::$variant => concat!("return ", $name, "(...)"),)+
+                }
+            }
+
+            /// The `nvim_exec_lua` code that calls the helper with no arguments and discards
+            /// what it returns.
+            pub(crate) const fn call_without_args(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!($name, "()"),)+
+                }
+            }
+
+            /// The `nvim_exec_lua` code that calls the helper with no arguments and returns
+            /// what it returns.
+            pub(crate) const fn call_returning_without_args(self) -> &'static str {
+                match self {
+                    $(Self::$variant => concat!("return ", $name, "()"),)+
                 }
             }
         }
