@@ -20,7 +20,8 @@
 //! that parenthesis at the line's end or just before its `;`. A longer body leaves it open on its
 //! first line, indents every later line deeper but the last, and ends with a line at the first
 //! line's indentation that is exactly `)`, `})`, `);` or `});`. Blank and `//` lines are skipped,
-//! and a parenthesis inside a `"…"` string is not counted.
+//! and a parenthesis inside a `"…"` string or a `'…'` char literal is not counted; the `'` of a
+//! lifetime or a label opens no char literal.
 //!
 //! The source directory is the parent of the `src/lib.rs` runfile Bazel names in
 //! `WOLF_TEST_BRIDGE_SRC`, whose target's `data` globs every `.rs` file under `src/`, else `src/`
@@ -28,7 +29,10 @@
 //!
 //! The fixture cases run the same scan over a scratch source directory, so that a file other
 //! than `lib.rs`, and one in a subdirectory, are shown to be read, and that a call of `guarded`
-//! that goes on past its closing parenthesis, on its first line or its last, breaks the rule.
+//! that goes on past its closing parenthesis, on its first line or its last, breaks the rule, as
+//! does a `WolfCoreHandle` method that passes it `None`. They also show that a parenthesis inside
+//! a string or a char literal is not counted, that an escaped `'\"'` opens no string, and that a
+//! parenthesis after a lifetime is counted.
 
 use std::path::{Path, PathBuf};
 
@@ -168,12 +172,17 @@ fn extern_c_name(line: &str) -> Option<&str> {
 }
 
 /// The byte offset in `text` of the `)` that closes its first `(`, or `None` when `text` leaves
-/// that parenthesis open. A parenthesis inside a `"…"` string is not counted.
+/// that parenthesis open. A parenthesis inside a `"…"` string or a `'…'` char literal is not
+/// counted.
 fn closing_paren(text: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut in_string = false;
     let mut escaped = false;
+    let mut literal_end = 0;
     for (at, c) in text.char_indices() {
+        if at < literal_end {
+            continue;
+        }
         if in_string {
             match c {
                 _ if escaped => escaped = false,
@@ -184,6 +193,7 @@ fn closing_paren(text: &str) -> Option<usize> {
         } else {
             match c {
                 '"' => in_string = true,
+                '\'' => literal_end = at + char_literal_len(&text[at..]),
                 '(' => depth += 1,
                 ')' if depth == 1 => return Some(at),
                 ')' => depth = depth.saturating_sub(1),
@@ -192,6 +202,20 @@ fn closing_paren(text: &str) -> Option<usize> {
         }
     }
     None
+}
+
+/// The byte length of the char literal `text` opens with, as `'('` or `'\''` does, or 0 when its
+/// leading `'` opens none, as a lifetime's or a label's does.
+fn char_literal_len(text: &str) -> usize {
+    let mut chars = text.chars().skip(1);
+    match chars.next() {
+        Some('\\') => text
+            .get(3..)
+            .and_then(|rest| rest.find('\''))
+            .map_or(0, |end| end + 4),
+        Some(c) if chars.next() == Some('\'') => c.len_utf8() + 2,
+        _ => 0,
+    }
 }
 
 /// The declarations of `mod ffi`, whose lines are `lines[start..end]` of `lib.rs`, the scanned
@@ -771,5 +795,132 @@ fn a_call_closed_on_its_first_line_breaks_the_rule() {
         "the one failure should say the call closed on its first line before the body ended, \
          since second.rs's first line is `guarded(None, None, || Some(1)).map_or(0, |v| {{`; it \
          is: {failure}"
+    );
+}
+
+/// Asserts that the scan reports no failure over a fixture whose `second.rs`, `body`, defines
+/// the declared `wolf_ffi_probe` once, as one call of `guarded` in the shape `shape` describes.
+fn probe_keeps_rule(body: &str, shape: &str) {
+    let dir = fixture(&[(LIB_RS, FIXTURE_FFI), ("second.rs", body)]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.declared, 1,
+        "the fixture's `mod ffi` declares one function, `wolf_ffi_probe`; the scan read {}",
+        found.declared
+    );
+    assert!(
+        found.failures.is_empty(),
+        "the fixture defines `wolf_ffi_probe` once, in second.rs, as {shape}, which is one call \
+         of `guarded`, so the scan should report no failure; it reported {}:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+}
+
+/// A one-line call of `guarded` whose first line holds a `)` inside a `"…"` string keeps the
+/// rule, since the call closes at the line's end. A "does not end where its call of `guarded`
+/// closes" failure means the string's `)` was counted as the call's.
+#[test]
+fn a_string_paren_on_the_first_line_keeps_the_rule() {
+    probe_keeps_rule(
+        "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, 0, || \")\".len() as u32)\n}\n",
+        "a one-line call of `guarded` whose first line holds `\")\"`",
+    );
+}
+
+/// A call of `guarded` that closes on its first line, past a `(` inside a `'…'` char literal,
+/// and goes on into a multi-line `.map_or` breaks the rule. No failure means the char literal's
+/// `(` was counted and held the call open to the `})` last line.
+#[test]
+fn a_closed_call_with_a_char_literal_paren_breaks_the_rule() {
+    let failure = probe_failure(
+        "pub fn wolf_ffi_probe() -> u32 {\n    \
+         guarded(None, None, || Some('(')).map_or(0, |v| {\n        u32::from(v)\n    })\n}\n",
+        "a call of `guarded` that holds `'('`, closes on its first line and goes on into a \
+         multi-line `.map_or`",
+    );
+
+    assert!(
+        failure.contains("closes its call of `guarded` and the body goes on"),
+        "the one failure should say the call closed on its first line before the body ended, \
+         since second.rs's first line is `guarded(None, None, || Some('(')).map_or(0, |v| {{`; \
+         it is: {failure}"
+    );
+}
+
+/// A one-line call of `guarded` whose first line holds a lifetime keeps the rule, since the
+/// lifetime's `'` opens no char literal and the parentheses after it are counted. A "does not
+/// end where its call of `guarded` closes" failure means the `'` was read as opening one.
+#[test]
+fn a_lifetime_on_the_first_line_keeps_the_rule() {
+    probe_keeps_rule(
+        "pub fn wolf_ffi_probe() -> u32 {\n    \
+         guarded(None, 0, || size_of::<&'static str>() as u32)\n}\n",
+        "a one-line call of `guarded` whose first line holds `&'static str`",
+    );
+}
+
+/// A one-line call of `guarded` whose first line holds the escaped char literal `'\"'` keeps the
+/// rule, since the literal ends at its closing `'` and opens no string. A "does not end where its
+/// call of `guarded` closes" failure means its `"` was read as opening a string.
+#[test]
+fn an_escaped_char_literal_on_the_first_line_keeps_the_rule() {
+    probe_keeps_rule(
+        "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, 0, || u32::from('\\\"'))\n}\n",
+        "a one-line call of `guarded` whose first line holds `'\\\"'`",
+    );
+}
+
+/// The `mod ffi` of a fixture `lib.rs`, in the layout the scan reads: [`CORE_HANDLE`] and one
+/// method of it, `wolf_ffi_probe`.
+const FIXTURE_CORE_HANDLE_FFI: &str = "mod ffi {
+    extern \"Rust\" {
+        type WolfCoreHandle;
+        fn wolf_ffi_probe(&self) -> u32;
+    }
+}
+";
+
+/// A [`CORE_HANDLE`] method whose body, in a file other than `lib.rs`, is one call of `guarded`
+/// that passes `None` breaks the rule, since a panic in it would leave its core running. No
+/// failure means the scan checked the call's shape alone; a "no definition was found" failure
+/// means the method was not tied to its `impl` block.
+#[test]
+fn a_core_handle_method_passing_none_breaks_the_rule() {
+    let dir = fixture(&[
+        (LIB_RS, FIXTURE_CORE_HANDLE_FFI),
+        (
+            "core_handle.rs",
+            "impl WolfCoreHandle {\n    pub fn wolf_ffi_probe(&self) -> u32 {\n        \
+             guarded(None, 0, || 1)\n    }\n}\n",
+        ),
+    ]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.failures.len(),
+        1,
+        "the fixture declares `WolfCoreHandle::wolf_ffi_probe` and defines it once, in \
+         core_handle.rs, as `guarded(None, 0, || 1)`, so the scan should report one failure; it \
+         reported {}:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+    let failure = &found.failures[0];
+    assert!(
+        failure.contains("WolfCoreHandle::wolf_ffi_probe"),
+        "the one failure should name `WolfCoreHandle::wolf_ffi_probe`, the fixture's one method; \
+         it is: {failure}"
+    );
+    assert!(
+        failure.contains("core_handle.rs"),
+        "the one failure should name core_handle.rs, where the fixture defines the method; it \
+         is: {failure}"
+    );
+    assert!(
+        failure.contains("does not pass `Some(self)`"),
+        "the one failure should say the body does not pass `Some(self)` to `guarded`, since \
+         core_handle.rs's body is `guarded(None, 0, || 1)`; it is: {failure}"
     );
 }
