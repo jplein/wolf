@@ -6,7 +6,7 @@ The rationale for the decisions below is in [the pane view's decisions](../../..
 
 ## Decisions
 
-- The command-line strip is one grid row, and the message toast and the completion popup are painted children of the window's `gtk::Overlay`, each sized to its content. A scroll on the toast moves the toast and never reaches core ([why](../../../../notes/crates-wolf-gnome-src-pane_view-decisions.md#the-command-line-the-message-toast-and-the-completion-popup)).
+- The command-line strip is one grid row, and the message toast and the completion popup are painted children of the tab page's `gtk::Overlay`, each sized to its content. The strip, the toast and the popup draw their text on grid cells, and a command line wider than the strip scrolls so its caret stays on it. A scroll on the toast moves the toast and never reaches core ([why](../../../../notes/crates-wolf-gnome-src-pane_view-decisions.md#the-command-line-the-message-toast-and-the-completion-popup)).
 - Everything `paint.rs`'s `draw_pane` paints that a wake can change is read through `read_pane`, and so lands in the pane's paint sample: a value read anywhere else is one the render wake's redraw decision never sees ([why](../../../../notes/crates-wolf-gnome-src-decisions.md#what-a-render-wake-redraws)).
 - A dragged divider writes the tree's weights, or the tab's `DrawerShare` for the drawer's, since a rebuild destroys every paned, and a resize's clamp is refused ([why](../../../../notes/wolf-gnome/pane-weights-and-dividers.md)).
 - A preview's web view cancels every navigation the pane did not issue through `load_preview_document` ([Preview trust](../../../../specs/preview-trust.md)), and a clicked link is acted on out of band ([why](../../../../notes/wolf-gnome/following-a-link-in-the-preview.md)).

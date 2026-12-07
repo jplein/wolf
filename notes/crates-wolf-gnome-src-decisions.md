@@ -166,3 +166,9 @@ The selected tab also waits for a drawer its restore reopened to bind, and for e
 **Triggers.** The predicate is checked at the end of each wake, on the seat's `device-added` and after each frame-clock paint, all wired only in a window built while the probe is pending; there is no timer. Each change of the unmet condition is reported on stderr as `wolf-ready: waiting on <condition>`, through the same never-panic write the frame-time instrument uses.
 
 **Lifetime and format.** The probe fires once per process and is never re-armed, so a Neovim restart or a later New Window is not covered. The file holds the pid and a newline, written through a `.tmp` and a rename, so a reader never sees a partial pid and a scenario's two launches can share one path. There is no margin after the write: a keystroke still lost means a condition is missing, and a sleep would hide which.
+
+## Stderr writes
+
+Rust's runtime ignores `SIGPIPE` before `main`, and core ignores it for the whole process ([Liveness and restart](wolf-core/threading.md#liveness-and-restart)), so a write to a stderr whose reader is gone fails with `EPIPE` rather than killing the app. `eprintln!` and `println!` turn that failure into a panic. gtk4 0.11.3 runs a callback, such as a `set_draw_func` closure, behind an `extern "C"` trampoline with no `catch_unwind`, so a panic there aborts the process, and glib 0.22.7 catches one inside a future it polls and ends that future. A lost diagnostic costs less than either.
+
+The rule is clippy's `print_stderr` and `print_stdout` rather than a script under `tools/lint/`, because they match the expanded macro: a comment or a string naming one passes, and `std::eprintln!` fails. They are attributes of the crate roots rather than a `[lints]` table in `Cargo.toml`, which would reach `tests/`, whose harness prints through libtest's capture.

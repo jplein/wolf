@@ -13,12 +13,12 @@ The devShell is not optional: it supplies GTK, exports `WOLF_NVIM_BIN` and `WOLF
 
 Each file's `//!` doc says what it covers.
 
-Most test the library's pure code, with no display, Neovim or compositor: keys; the drawer's share, zoom, the other pane, a requested pane's focus, pane damage and a wake's passes; the preview's link policy, navigation, width and scroll report; the sidebar's search panel and toggles; the overlay list's scrolling and the file picker's rows; tabs' titles, focus, bar placement, closing and moving, and Close Window and Quit; the titlebar's background; the saved state, the launch restore and its caps, window stacking, Open Folder and a request from outside Wolf; terminal panes; Save As; the About text; and the frame-time instrument with nothing armed.
+Most test the library's pure code, with no display, Neovim or compositor: keys; the drawer's share, zoom, the other pane, a requested pane's focus, pane damage and a wake's passes; the preview's link policy, navigation, width and scroll report; the sidebar's search panel and toggles; the overlay list's scrolling and the file picker's rows; tabs' titles, focus, bar placement, closing and moving, and Close Window and Quit; the titlebar's background; the command line's scroll; the saved state, the launch restore and its caps, window stacking, Open Folder and a request from outside Wolf; terminal panes; Save As; the About text; and the frame-time instrument with nothing armed.
 
 The rest cover what pure code cannot reach:
 
 - **A real Neovim**, with no display: GDK keys and input-method commits typed into it, the pointer seams' clicks, drags and scrolls, the refusal toast, the automatic restart's limit, and the guard that keeps every real-Neovim test off the user's Wolf state.
-- **An offscreen paint** onto a Cairo image surface, in the pinned fonts: the grid's paint and its backing canvas, the toast's and the popup's text on their cells, a terminal pane's canvas over a real session, and the symbols face's fallback.
+- **An offscreen paint** onto a Cairo image surface, in the pinned fonts: the grid's paint and its backing canvas, the text of the toast, the popup and the command line on their cells, with the command line's caret, a terminal pane's canvas over a real session, and the symbols face's fallback.
 - **Files in the repository**: the release profile and the binary it builds, and `flake.nix` against the Bazel side's vendored pins and treesitter languages and the packaged smokes' scrub lists.
 - **The installed package**: `packaged_layout.rs` reads the tree `nix build .#wolf-gnome` installs, a different artifact from the checkout build. Its tests are `#[ignore]`d, and the commands of [The Nix package](../../../build.md#the-nix-package) build the package and run them.
 - **The real window**: [`smoke_headless/`](smoke_headless/README.md) launches the built app under `cage`.

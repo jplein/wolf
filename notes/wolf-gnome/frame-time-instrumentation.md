@@ -18,7 +18,7 @@ Two consequences, stated rather than hidden. A report covering the final interva
 
 **Diagnostic counters are the one carve-out from this crate's no-process-global-state rule.** That rule exists so two `WolfCore`s in one process are independent, which counters no application behaviour reads cannot threaten. With the flag unset the whole instrument is one acquire load and a branch per call site, and the accumulator is never allocated.
 
-**A report may never take the application down.** `eprintln!` panics when the write to stderr fails, so every write goes through `write_all` with the `Result` discarded; a lost diagnostic beats a diagnostic that aborts. Nothing on the emit path touches Cairo, a widget or the core.
+**A report may never take the application down.** Every write goes through `write_all` with the `Result` discarded, as [Stderr writes](../crates-wolf-gnome-src-decisions.md#stderr-writes) explains. Nothing on the emit path touches Cairo, a widget or the core.
 
 ## The measured reading
 
