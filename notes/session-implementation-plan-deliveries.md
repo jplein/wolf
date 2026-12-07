@@ -1,8 +1,8 @@
 # Session implementation plan: deliveries
 
-Last verified at commit `122412ea2cc62a0599769b43150c146933df9b33`.
+Last verified at commit `71a2a7464a3689f2844b8a5178f3aa3b9d862a8f`.
 
-The deliveries, spikes, open questions and documents to write of the [session implementation plan](session-implementation-plan.md).
+The deliveries, the review findings they take up, the spikes, the open questions and the documents to write of the [session implementation plan](session-implementation-plan.md).
 
 ## Deliveries
 
@@ -33,7 +33,7 @@ a1 also rewrites the terminal spec's lifetime, drawer and restore sections.
 
 b3 covers the tree, bindings, focus, zoom, the drawer, intents, restore as an explicit state machine, restart rebinding, and the other-pane and file-open targets. Its tests are headless, on a real Neovim.
 
-b8 sorts the blocking methods into three classes. Those whose answer the snapshot already carries read the replica, and `full_width_for_win` is a candidate. Those on a hot path, `resize_grid` and `set_background`, become fire-and-forget. The rest stay requests, being one per user action.
+b8 sorts the blocking methods into three classes. Those whose answer the snapshot already carries read the replica, as `full_width_for_win` reads the snapshot. Those on a hot path become fire-and-forget on core's ordered input channel, as `resize_grid` and `set_background` are. The rest stay requests, being one per user action.
 
 Group B is the largest part of the plan and the riskiest, because it rewrites the glue the review found untested on both platforms. It is done in process, before any server exists, so that a regression is a pane bug and not a protocol bug.
 
@@ -90,6 +90,36 @@ Remote tests point a `WOLF_SSH_BIN` override at a stand-in that runs the remote 
 
 The command line's grammar, its JSON and its `list-` and `get-` answers are tested in core with no display, against a stand-in for the application's side of the listener. Session commands run against real servers. `new-`, `close-` and `focus-` need a running application and get a manual pass on each platform.
 
+## The cleanup and the review
+
+Each finding of the [2026-11-27 review](recommendations-2026-11-27.md) still open is taken up by a delivery, made moot by the plan, or left outside it. The review's status lines and table cells say which, as "Open; folded into the session plan's b2." or "Superseded: session plan, Quit detaches.".
+
+**Folded into a delivery.**
+
+- **a1:** R4's dead-pane and spawn-colour rows, and D3's row on spawning, binding and removing a session, since a1 rewrites how a terminal starts and is shown in a window.
+- **b1:** A8.
+- **b2:** A4's `redraw.rs` row, A7's one `wolf_windows` notification, and R4's stale-preview row. That row is emit timing rather than the preview b7 renders: `wolf_preview` fires on `WinClosed` and `wolf_open_files` on `BufDelete`, each before its state changes, and b2's `wolf_windows` is scheduled.
+- **b3 to b5:** A5; A2's terminal-key row; R3's `PendingFocus` seams; C7's per-leaf error isolation in `wolf_rebuild_layout`; D1's pane-tree, pane-model, arithmetic and terminal-frame hoists; C11's divider, smallest-pane and dead-pane rows; the rest of A4's `PaneContainerView.swift` and `pane_view.rs` rows, in b4 and b5; and P9's GNOME resize row in b5.
+- **b6:** D1's restore hoists, A2's restart-directory and saved-session rows, and P9's GNOME re-gather row, since b6 stops the front-ends gathering the saved tab.
+- **b7:** P8's open rows, C11's three preview rows, and A2's and D1's preview rows, the document's byte shape, `MARKER_COLUMN_STRIDE` and link classification, which are what b7 moves into core.
+- **b8:** C11's "A timed-out call still runs later", and D3's GNOME liveness-gate row, since b8 decides which calls still block.
+- **c1:** A4's `api.rs` row, since c1 puts `WolfCore`'s surface behind the API the client also satisfies.
+- **c2:** A2's and D1's close-gate rows, since Close detaches and ending a session asks Neovim in the server.
+- **c4:** A4's `AppDelegate.swift` row, C11's "Prefer tabs: Always" row and P9's macOS title row, which sit in the classes whose close, open and launch paths c4 rewrites.
+
+R3 is done and keeps its status. b3 lifts its `PendingFocus` seams into core with focus, and can end a request on the `FocusWin`'s outcome, which neither seam reads: a `focus_win` Neovim refuses keeps the requested pane active until Neovim's window next moves.
+
+**Superseded.**
+
+- A3, and with it P1's process-wide services: a session is a process, so sessions share no watcher, listing or store in memory.
+- C1's change 4, a modified-buffer mirror for Quit: Quit detaches.
+- C3, and C4's working directory: one pane model restores on both platforms.
+- P5: attaching is asynchronous, and Close Window and Quit detach.
+- A6's application-state builder row: c3 replaces the state model it builds.
+- C11's "GNOME handles no termination signal": Quit detaches, so the unsaved check moves to End Session.
+
+**Outside the plan.** No delivery changes or removes S7's signing row, A4's `lib.rs` and `init.lua` rows, D3's other open rows, or the open parts of T3 and T5 to T10, so they stay open.
+
 ## Spikes
 
 Each is a measurement to take before the delivery that depends on it.
@@ -111,9 +141,13 @@ Each is a measurement to take before the delivery that depends on it.
 ## Specs and docs to write
 
 - A new `specs/sessions.md`: the server, the registry, the protocol's contract, attach and end, the driver, and remote.
-- [`application-state.md`](../specs/application-state.md): the state split, sections 4 to 6, and section 9's move to End Session.
+- [`application-state.md`](../specs/application-state.md): the state split, sections 4 to 6, section 8's Neovim that outlives its tab, and section 9's move to End Session.
 - [`terminal-panes.md`](../specs/terminal-panes.md): lifetime, the one-pane rule, the drawer, restore, and what a Neovim crash does.
 - A new `specs/wolf-command.md`: the grammar, each command, its JSON keys and the exit statuses.
 - [`cli-and-file-open.md`](../specs/cli-and-file-open.md): `WOLF_SESSION_ID` and the saved ids in section 3, the in-session route, and the listener's requests and replies.
 - [`architecture.md`](../specs/architecture.md): a client component, the contract as the client presents it, and the pane model as core's.
-- `wolf-core-decisions.md`: the install-layout revision and the decisions each delivery makes.
+- [`init-lua-contract.md`](../specs/init-lua-contract.md): the terminal helpers a1 changes, the tabpage helpers b1 deletes, and b2's `wolf_windows` notification.
+- [`preview-trust.md`](../specs/preview-trust.md): the image URL scheme as a preview's base in place of `file://`, and its traversal guard.
+- [`crates/wolf-core/src/README.md`](../crates/wolf-core/src/README.md), whose directory holds `bin/wolf.rs`: the install-layout revision, with its rationale in [the `src/` decisions](crates-wolf-core-src-decisions.md#how-core-embeds-neovim) beside the rules it revises.
+- For every delivery, the README of each source directory it changes, with the rationale in that directory's decisions file, `notes/<flattened directory>-decisions.md`.
+- [`build.md`](../build.md): the package with no GTK, and how to build and test it.

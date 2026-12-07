@@ -52,12 +52,12 @@ Partly done: the `Done` column gives each row.
 | --- | --- | --- | --- |
 | **A cancelled search can leave ripgrep running.** `cancel` kills only a child already published; the worker checks the flag only after ripgrep emits a line. A session dropped during spawn, with a query that matches nothing, runs to completion on every core. | `crates/wolf-core/src/search.rs:191`, `:286` | Verified | pre-session task 15 |
 | **A blocking query overtakes queued input.** Input reaches Neovim at least 8 ms late; a blocking query is written at once. Copy can yank before the last selection key lands, and `open_preview` after a queued focus move acts on the previous window. `wait_on` and `bind_terminal` were already moved onto the queue for this reason. | `crates/wolf-core/src/api.rs`, 25 `block_on_rpc` sites | Reported | review-1 task 3 |
-| **A session that exits before its placeholder binds leaves a dead pane,** in which even `<C-w>c` does nothing. The queued bind neither rechecks liveness nor reads its result. | `crates/wolf-core/src/terminal.rs:662`, `input.rs:866` | Reported | Open |
-| **A colour change during a terminal spawn is lost** for the new session, and the equality guard stops a later identical push from repairing it. | `crates/wolf-core/src/terminal.rs:324` | Reported | Open |
+| **A session that exits before its placeholder binds leaves a dead pane,** in which even `<C-w>c` does nothing. The queued bind neither rechecks liveness nor reads its result. | `crates/wolf-core/src/terminal.rs:662`, `input.rs:866` | Reported | Open; folded into the session plan's a1. |
+| **A colour change during a terminal spawn is lost** for the new session, and the equality guard stops a later identical push from repairing it. | `crates/wolf-core/src/terminal.rs:324` | Reported | Open; folded into the session plan's a1. |
 | **Close-on-exec is set after `openpty` and `pipe`,** so another thread's fork in between inherits the pair. Linux has atomic forms. | `crates/wolf-core/src/terminal/pty.rs:78`, `:327` | Verified | pre-session task 15 |
 | **The pump's probe ignores `blocking`.** Any reply to `nvim_get_mode` is read as "waiting on a key", so a call that pumps the event loop without waiting releases a key past held state events. | `crates/wolf-core/src/pump.rs:306` | Verified (code), Suspected (effect) | review-1 task 3 |
 | **The recency stores document one transaction and run three statements,** so two connections can stamp the same sequence number. | `crates/wolf-core/src/recent_dirs.rs:84`, `command_mru.rs:87` | Verified | pre-session task 9 |
-| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer | Open |
+| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer | Open; folded into the session plan's b2. |
 
 ## Scale: windows, tabs and panes
 
@@ -65,7 +65,7 @@ Every tab owns a Neovim, a core and a runtime. That choice is documented and sou
 
 ### P1. What one tab costs
 
-Partly done: the three small steps by review-2 task 1. The process-wide services (A3) are open.
+Partly done: the three small steps by review-2 task 1. The process-wide services (A3): Superseded: session plan, a session is a process.
 
 **Medium to high. Verified for the counts; the descriptor limit is suspected.**
 
@@ -127,7 +127,7 @@ libghostty-vt offers a dirty-row iterator that Wolf does not use. Scrollback is 
 
 ### P5. Everything per tab is serial on the UI thread
 
-Open.
+Superseded: session plan, attaching is asynchronous.
 
 **Medium. Verified.**
 
@@ -172,7 +172,7 @@ Done: pre-session task 8.
 
 ### P8. The Markdown preview
 
-Partly done: the renderer loops and the highlight cache by pre-session task 10; the rest is the session plan's b7.
+Partly done: the renderer loops and the highlight cache by pre-session task 10. The rest: Open; folded into the session plan's b7.
 
 **Medium. Verified for the cadence and the loop; the rest reported.**
 
@@ -187,12 +187,12 @@ Partly done: the renderer loops and the highlight cache by pre-session task 10; 
 
 ### P9. Per-wake work that grows with tabs or buffers
 
-Partly done: the core rows by pre-session task 9; the front-end rows are left to the session plan's groups B and C.
+Partly done: the core rows by pre-session task 9. The front-end rows: Open; folded into the session plan's b5, b6 and c4.
 
 | Cost | Grows with | Where | Status |
 | --- | --- | --- | --- |
-| macOS rewrites the title and proxy icon of every tab in the group on every wake of any tab. | Tabs in the group | `WolfWindowController.swift:371`, `AppDelegate.swift:1068` | Verified |
-| GNOME re-gathers every tab of the window on every wake, with a `stat` per terminal pane on the main thread. A shell whose directory sits on a dead network mount freezes every window. | Tabs, terminal panes | `crates/wolf-gnome/src/shell.rs:1807`, `crates/wolf-core/src/terminal/session.rs:430` | Reported |
+| macOS rewrites the title and proxy icon of every tab in the group on every wake of any tab. | Tabs in the group | `WolfWindowController.swift:371`, `AppDelegate.swift:1068` | Verified. Open; folded into the session plan's c4. |
+| GNOME re-gathers every tab of the window on every wake, with a `stat` per terminal pane on the main thread. A shell whose directory sits on a dead network mount freezes every window. | Tabs, terminal panes | `crates/wolf-gnome/src/shell.rs:1807`, `crates/wolf-core/src/terminal/session.rs:430` | Reported. The `stat`: done by review-2 task 12. The re-gather: Open; folded into the session plan's b6. |
 | Each focus or buffer event resolves the real path of every listed buffer on core's notification loop, twice. A reviewer measured 68 ms per switch in Neovim alone at 2,000 buffers. | Buffers ever opened in the tab | `crates/wolf-core/src/redraw.rs:923`, `runtime/nvim/init.lua:1639` | Measured by a reviewer. Done: pre-session task 9; the emitter's own sweep of the listed buffers in Neovim stays per event |
-| GNOME sends an undeduplicated global resize for every pane's resize signal, so a divider drag queues at least two per frame ahead of the next keystrokes. | Panes | `crates/wolf-gnome/src/pane_view.rs:3352` | Verified |
+| GNOME sends an undeduplicated global resize for every pane's resize signal, so a divider drag queues at least two per frame ahead of the next keystrokes. | Panes | `crates/wolf-gnome/src/pane_view.rs:3352` | Verified. Open; folded into the session plan's b5. |
 | Recency writes run synchronously on the redraw handler and the input pump, each able to wait 2 s on a busy database. | Tabs writing at once | `crates/wolf-core/src/redraw.rs:1132`, `pump.rs:154` | Reported. Done: pre-session task 9 |

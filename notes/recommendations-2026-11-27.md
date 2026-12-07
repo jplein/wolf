@@ -15,6 +15,8 @@ Each finding carries a status:
 
 Each finding also has a status line, the first paragraph under its heading, and the tables of S7, C11, R4, A4, A6 and the tests have a `Done` column. Each records what closed the finding or row, "Partly done" with what is left, or "Open". It names a task by its label, and its number when it has one, as "review-2 task 16", with no link and no commit, and names a commit only where it names no task. The findings themselves still describe the commit above.
 
+A finding, row or part that the [session implementation plan](session-implementation-plan-deliveries.md#the-cleanup-and-the-review) takes up reads "Open; folded into the session plan's" and its delivery, and one the plan makes moot "Superseded: session plan," and the reason. A part's status follows its name and a colon.
+
 Line numbers are those of the commit above. A bare Swift file name is under `crates/wolf-macos/Sources/WolfMacOS/` or `WolfKeyMap/`, a bare Rust file name is in the directory of the path before it, and a bare `:123` continues the file before it.
 
 The findings are in parts beside this file:

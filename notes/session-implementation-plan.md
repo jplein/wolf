@@ -1,10 +1,10 @@
 # Session implementation plan
 
-Last verified at commit `122412ea2cc62a0599769b43150c146933df9b33`.
+Last verified at commit `71a2a7464a3689f2844b8a5178f3aa3b9d862a8f`.
 
 A plan for four linked pieces of work: a terminal in any pane, sessions that outlive the application, sessions on another machine over ssh, and a command line that manages sessions, windows and tabs. It is a planning report. No source file changes with it, and each claim about the code was checked against the tree at the commit above.
 
-The plan assumes both cleanup requests are merged before work starts, so it names modules and not line numbers. It names the specs to write and writes none.
+It names modules and not line numbers, and names the specs to write but writes none. The deliveries, the review findings they take up, the spikes, the open questions and the specs and docs to write are in [the second part](session-implementation-plan-deliveries.md).
 
 ## Terms
 
@@ -116,13 +116,13 @@ One connection per client per session carries five kinds of traffic.
 | Input and layout operations | client to server | Ordered, fire-and-forget                                        |
 | Requests                    | client to server | A reply each, with the neutral fallback on timeout              |
 
-**Editor events are replicated, not re-encoded.** At attach the server sends its whole snapshot, taken under the write lock, and from that point forwards each notification its handler folds. The client folds the same events with the same code into a replica snapshot, and the front-end reads the replica through the accessors it uses today. Neovim's own encoding is kept because it is compact where it matters: a scroll is one `grid_scroll` event, while a row-diff protocol would resend the screen.
+**Editor events are replicated, not re-encoded.** At attach the server sends its fold's whole state, the published snapshot and the working copy, taken between two notifications, and from that point forwards each notification the fold applies. The client folds the same events with the same code into a replica, which publishes grid frames at `flush` as core does, and the front-end reads the replica through the accessors it uses today. Neovim's own encoding is kept because it is compact where it matters: a scroll is one `grid_scroll` event, while a row-diff protocol would resend the screen.
 
-**Terminal frames are state, not a byte stream.** The server keeps publishing a `TerminalFrame` per terminal ([terminal-panes.md](../specs/terminal-panes.md#the-render-contract)). For each client it remembers the version last sent and, when the connection can take more, sends the rows newer than that. A flood of output therefore costs the link one frame at a time, and a key pressed during it is not queued behind megabytes of text.
+**Terminal frames are state, not a byte stream.** The server keeps publishing a `TerminalFrame` per shown terminal ([terminal-panes.md](../specs/terminal-panes.md#the-render-contract)). For each client it remembers the version last sent and, when the connection can take more, sends the rows newer than that. A flood of output therefore costs the link one frame at a time, and a key pressed during it is not queued behind megabytes of text.
 
 **A slow client is resynchronized, not fed a backlog.** Editor events cannot be skipped, so a client that falls behind a set bound is sent a fresh snapshot. A late-joining client and a reconnecting one take the same path, so there is one attach procedure.
 
-**Requests keep the blocking-query contract.** About thirty `WolfCore` methods block on Neovim today, behind `block_on_rpc` and its 5 s budget. Each becomes a request the server runs as core runs it today, and a timeout returns the same neutral value. Over a remote link a request costs a round trip on the client's main thread, which [the blocking-call audit](session-implementation-plan-deliveries.md#b-core-owns-the-pane-model) addresses.
+**Requests keep the blocking-query contract.** The `WolfCore` methods that block on Neovim today, through `block_on_queued` or `block_on_rpc` within core's RPC timeout, each become a request the server runs as core runs it, so a timeout and a Neovim waiting on the user answer as they do today. Over a remote link a request costs a round trip on the client's main thread, which [the blocking-call audit](session-implementation-plan-deliveries.md#b-core-owns-the-pane-model) addresses.
 
 The wire is length-prefixed msgpack, so a Neovim notification passes through as the `rmpv` value `nvim-rs` already produced. The hello and the end-session message are frozen across versions, so any client can identify and end any server.
 
@@ -130,7 +130,7 @@ The wire is length-prefixed msgpack, so a Neovim notification passes through as 
 
 1. **Routing.** Neovim merges every client's input into one queue, so it cannot say whose key raised a command such as the file picker. The server knows the driver and sends the command to that client alone. Two clients each attached to Neovim would both open the picker.
 2. **The layout is session state.** The pane tree sits in the server beside Neovim, and the server applies split intents and closes to it. A client attaching later receives the tree. Neither front-end can rebuild a tree from a running Neovim today: they build one only from intents or from a saved tab.
-3. **Ordering.** Core's ordering rules span Neovim and the terminals: a terminal bind queued behind earlier opens, the `wolf_barrier` request, and the pump holding typing behind a stalled call (`wolf-core-decisions.md`). They hold because one process orders both sides. A client talking to Neovim and to a server separately would put a network between the two halves.
+3. **Ordering.** Core's ordering rules span Neovim and the terminals: a terminal bind queued behind earlier opens, the `wolf_barrier` request, and the pump holding typing behind a stalled call ([threading and locking](wolf-core/threading.md#threading-and-locking)). They hold because one process orders both sides. A client talking to Neovim and to a server separately would put a network between the two halves.
 4. **One supervisor.** Liveness, crash detection and restart stay where they are, and a restart serves every client.
 
 The cost is one local socket hop in each direction and a second fold of each redraw batch. That should add well under a millisecond to a keystroke on one machine, but it is not measured. Spike 1 measures it, and a benchmark in the gates holds it. A remote session pays nothing extra, because the same single stream crosses ssh either way.
@@ -159,7 +159,7 @@ Ranking runs on the client so that typing in a picker costs no round trip.
 
 ### Finding the runtime
 
-A server started by `ssh` has no application to hand it paths. Today the front-ends supply them: `wolf-gnome`'s wrapper sets `WOLF_NVIM_BIN` and its siblings, `TabCore.swift` sets them from the bundle, and `bin/wolf` is deliberately unwrapped. The `wolf` binary must resolve the runtime itself: an exported variable first, then a default relative to its own resolved path. That revises the rule that core assumes no install layout (`wolf-core-decisions.md`), and the revision belongs to the binary and not to the library.
+A server started by `ssh` has no application to hand it paths. Today the front-ends supply them: `wolf-gnome`'s wrapper sets `WOLF_NVIM_BIN` and its siblings, `TabCore.swift` sets them from the bundle, and `bin/wolf` is deliberately unwrapped. The `wolf` binary must resolve the runtime itself: an exported variable first, then a default relative to its own resolved path. That revises core's rules that Neovim is found only through `WOLF_NVIM_BIN` ([why](crates-wolf-core-src-decisions.md#how-core-embeds-neovim)) and that core assumes no install layout ([why](wolf-core/terminal-sessions.md#terminal-sessions)), and the revision belongs to the binary and not to the library.
 
 A session must survive an upgrade, and on macOS an upgrade replaces the bundle a running server loads Neovim's runtime files from. Servers should therefore run from a per-version copy outside the bundle, made on first use with a copy-on-write clone and removed once no server uses it. Nix store paths are immutable and in-use paths are garbage-collection roots, so Linux should need nothing. Spike 4 confirms both.
 
@@ -197,18 +197,18 @@ This part needs neither a server nor a protocol, and ships first on today's arch
 
 Open Folder keeps its three steps ([application-state.md](../specs/application-state.md#6-opening-a-folder)), with "attach to a running session" placed between focusing an open tab and restoring saved state. An empty tab keeps a server so that it has a Neovim to take its colours from, as today. Opening a folder in it either turns that server into the folder's session or replaces it with the folder's existing one.
 
-The unsaved-changes refusal of [§9](../specs/application-state.md#9-closing-a-window-and-quitting) moves from closing and quitting to ending. Review finding C1, that Close and Quit can discard unsaved work while Neovim is busy, stops applying to close and quit and applies to End Session alone.
+The unsaved-changes refusal of [§9](../specs/application-state.md#9-closing-a-window-and-quitting) moves from closing and quitting to ending, keeping its guards: a Neovim waiting on the user refuses unasked, and one that gives no answer is killed, so its swap files survive.
 
 ### Failures
 
-| Failure                     | Effect                                                                 | Recovery                                               |
-| --------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------ |
-| The client quits or crashes | None on the session                                                    | The next launch reattaches                             |
-| Neovim crashes              | The server marks it dead; terminals keep running                       | Restart from the overlay, as today                     |
-| The server crashes          | Neovim exits and the shells are hung up; swap files keep unsaved edits | The client offers a cold start                         |
-| The connection drops        | None on the session                                                    | An overlay, then automatic reattach                    |
-| The machine restarts        | Every session is gone                                                  | Cold start                                             |
-| The application is upgraded | Servers keep running the version that started them                     | Compatible: attach. Otherwise offer to end and restart |
+| Failure                     | Effect                                                                 | Recovery                                                       |
+| --------------------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------- |
+| The client quits or crashes | None on the session                                                    | The next launch reattaches                                     |
+| Neovim crashes              | The server marks it dead; terminals keep running                       | By itself within core's limit, else from the overlay, as today |
+| The server crashes          | Neovim exits and the shells are hung up; swap files keep unsaved edits | The client offers a cold start                                 |
+| The connection drops        | None on the session                                                    | An overlay, then automatic reattach                            |
+| The machine restarts        | Every session is gone                                                  | Cold start                                                     |
+| The application is upgraded | Servers keep running the version that started them                     | Compatible: attach. Otherwise offer to end and restart         |
 
 A server crash is the new failure. On macOS a core panic inside a bridged call takes down only that tab's core, so a server that dies of a panic is worse placed than the client it serves. It should catch a panic at its message loop where it can, since it holds the user's shells.
 
@@ -218,7 +218,7 @@ State splits by who owns it. The server writes its session's saved tab to a `ses
 
 Keeping the tab on the server is what makes two clients agree, and what lets a cold start restore the layout the last client left. Keeping it per session, and not only per directory, is what lets two tabs on one directory come back differently after a restart, as they do today.
 
-A session id is durable. A terminal carries it as `WOLF_SESSION_ID`, which replaces the `WOLF_TAB_ID` of [cli-and-file-open.md](../specs/cli-and-file-open.md#3-tab-ids) §3: a shell outlives the tab that started it, and its session can have several tabs or none. Several servers write one database, which `db.rs` allows through its busy timeout and immediate transactions. Its heal of a corrupt file unlinks the database under every other live connection, a gotcha its README records, and c3 must settle that for many processes.
+A session id is durable. A terminal carries it as `WOLF_SESSION_ID`, which replaces the `WOLF_TAB_ID` of [cli-and-file-open.md](../specs/cli-and-file-open.md#3-tab-ids) §3: a shell outlives the tab that started it, and its session can have several tabs or none. Several servers write one database, which `db.rs` allows through its busy timeout and immediate transactions. Its heal of a corrupt file holds across processes: it deletes the file only while the path names the file that failed, and every connection checks the path before each use and reopens a replaced file ([the heal guard](wolf-core/layout-and-state.md#the-heal-guard)).
 
 A session's row outlives its server and is deleted when the session ends. A session that lost its server, as in a restart, is therefore a saved session: it is listed, it keeps its id, and Open Folder cold-starts the directory's most recent one.
 
@@ -226,7 +226,7 @@ Existing state migrates in place: each saved tab becomes a `session_state` row w
 
 ### The `wolf` command
 
-The application keeps its listener for requests from outside any session: Finder, GNOME Files and `wolf` in another terminal. A `wolf FILE` typed in a session's terminal goes to that session's server instead, found through `WOLF_SESSION_ID`. The server places the file with its own pane model, and `--wait` waits in the server, where the wait registry already lives.
+The application keeps its listener for `wolf` run outside any session, GNOME Files' opens included, and macOS hands Finder's opens to the same handling ([§7](../specs/cli-and-file-open.md#7-finder-and-gnome-files)). A `wolf FILE` typed in a session's terminal goes to that session's server instead, found through `WOLF_SESSION_ID`. The server places the file with its own pane model, and `--wait` waits in the server, where the wait registry already lives.
 
 `wolf DIR` and a bare `wolf` in a session's terminal go to the application's listener on the same machine. A remote session has none there, so they fail with a message, which is the agreed scope. The commands that manage sessions, windows and tabs are in [The command line](#the-command-line).
 
@@ -248,7 +248,7 @@ The stdio relay is preferred to ssh's own socket forwarding, which a hardened `s
 
 **Latency.** A keystroke costs one round trip, with no local prediction. Ranking in a picker is local. A terminal under heavy output stays responsive because frames are latest-wins. What remains is the blocking requests, which the audit in group B reduces.
 
-**Trust.** Nothing listens on a network port. A session's socket is mode `0600` in a `0700` directory, so reaching a server means being that user, locally or through ssh. Review finding S1, a file name that becomes an Ex command, should be fixed before remote ships, since a remote path is typed text.
+**Trust.** A session server listens on no network port. A session's socket is mode `0600` in a `0700` directory, so reaching a server means being that user, locally or through ssh. A remote path is typed text, and it reaches Neovim as an argument through `wolf_path_cmd`, never as Ex text (review finding S1).
 
 **macOS as the remote machine.** A server started from an ssh login runs in that login's security context. It has the file access macOS grants remote logins, and its shells cannot reach the pasteboard or `open` a window. A session started that way and later attached locally keeps those limits. Spike 3 measures what they are.
 
@@ -289,7 +289,7 @@ wolf [VERB-NOUN] help
 
 Session, window and tab ids are version-4 UUIDs, always written in full: no command accepts a prefix. They must be unique across machines, because a session server lists the tabs attached to it and those come from several applications.
 
-Tab ids exist today but are random per launch, and windows have none. Both are saved in the window state, so a restored window or tab keeps its id, as does a tab moved to another window. The spec's reason for never saving a tab id, a stale `WOLF_TAB_ID` in a shell that outlived its tab, goes away with `WOLF_SESSION_ID`. A client's hello carries its tab id and its machine's name, which is what `get-session` reports.
+Tab ids exist today but are random per launch, and a window has only the per-launch index the command palette raises it by. Tab and window ids are saved in the window state, so a restored window or tab keeps its id, as does a tab moved to another window. The spec's reason for never saving a tab id, a stale `WOLF_TAB_ID` in a shell that outlived its tab, goes away with `WOLF_SESSION_ID`. A client's hello carries its tab id and its machine's name, which is what `get-session` reports.
 
 `--session` defaults to `WOLF_SESSION_ID` when the command runs in a Wolf terminal. `--window` and `--tab` never default on a command that acts on an existing window or tab, because outside a Wolf terminal nothing says which one is meant.
 
@@ -358,26 +358,3 @@ The JSON keys of each command:
 - `close-tab`, `focus-tab`: `window` and `tab`.
 
 `window` and `tab` name the local application's tab on the session. They are `null` when there is none, as when `open-file` runs in a session's terminal on a machine with no desktop.
-
-## The cleanup and the review
-
-**The queued cleanup.** Tasks t08 and t09 split `PaneContainerView.swift` and `pane_view.rs` by concern. Group B below moves much of what those files hold into core. The splits are still worth running first: they are moves, group A edits both files before group B, and a file per concern makes it plain what group B takes.
-
-**Review items this plan needs.**
-
-| Item                                                | Role here                                                                       |
-| --------------------------------------------------- | ------------------------------------------------------------------------------- |
-| A5, one pane model                                  | Required. The server cannot share a layout that each front-end owns             |
-| A2, front-end knowledge core should hold            | Required for the preview cluster and the restore rules                          |
-| A4, split `redraw.rs` into decode, fold and effects | Required. The client runs the fold without the effects                          |
-| A8, delete the multi-tabpage model                  | Wanted first. It removes several methods and two input events from the protocol |
-| S1, file names as Ex commands                       | Before remote                                                                   |
-
-**Review items this plan changes.**
-
-- **A3, process-wide services.** Superseded. A session is a process, so sessions cannot share a watcher or a listing in memory. The three small steps of P1 matter more than before, since each server is a process: two runtime workers, a raised descriptor limit, and one database connection for the three stores.
-- **A1, published editor frames.** Still worth doing, and local to the client. It is not a prerequisite, and the wire does not use it.
-- **C3 and C4, restore rules that differ by platform.** Resolved by group B, since one pane model restores for both.
-- **P5, per-tab work serial on the main thread.** Attaching is asynchronous, so a launch with many tabs stops blocking on each in turn.
-
-The deliveries, the spikes, the open questions and the specs and docs to write are in [the second part](session-implementation-plan-deliveries.md).

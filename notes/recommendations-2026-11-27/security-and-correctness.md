@@ -122,7 +122,7 @@ Three things were checked and are sound: the privileged install of the `wolf` co
 
 ### C1. Close and Quit can discard unsaved work when Neovim is busy or waiting on the user
 
-Partly done: changes 1 to 3 by review-1 task 2. Change 4, a modified-buffer mirror for Quit, is open.
+Partly done: changes 1 to 3 by review-1 task 2. Change 4, a modified-buffer mirror for Quit: Superseded: session plan, Quit detaches.
 
 **High. Verified; found independently by four reviewers. Both platforms.**
 
@@ -161,7 +161,7 @@ Around this sit two wider patterns. Every blocking query flattens failure to a n
 
 ### C3. Launch restore follows different rules on each platform, and GNOME's loses tabs
 
-Open. Review-2 task 16 states GNOME's caps in [`application-state.md`](../../specs/application-state.md#5-restoring-at-launch) §5.
+Superseded: session plan, one pane model restores on both platforms. Review-2 task 16 states GNOME's caps in [`application-state.md`](../../specs/application-state.md#5-restoring-at-launch) §5.
 
 **Medium to high. Verified.**
 
@@ -175,7 +175,7 @@ macOS has no cap at all (`RestoreSeam.swift:130`): every saved tab starts a Neov
 
 ### C4. Crash recovery: a lost working directory on GNOME, and a restart loop on both
 
-Partly done: the restart limit by review-2 task 4. GNOME still restores no working directory.
+Partly done: the restart limit by review-2 task 4. GNOME's lost working directory: Superseded: session plan, one pane model restores.
 
 **Medium. Verified.**
 
@@ -211,7 +211,7 @@ Done: review-2 task 14. Input-method composition in an editor pane is recorded i
 
 ### C7. The captive Neovim's command interception is leaky
 
-Done for the interception and its first two holes: review-2 task 10. A leaf's `:edit` in `wolf_rebuild_layout` runs under `wolf_path_cmd`'s `pcall`, from review-1 task 1.
+Done for the interception and its first two holes: review-2 task 10. A leaf's `:edit` in `wolf_rebuild_layout` runs under `wolf_path_cmd`'s `pcall`, from review-1 task 1. The rest of the third hole, per-leaf error isolation in `wolf_rebuild_layout`: Open; folded into the session plan's b3.
 
 **Medium. Tested by the `init.lua` reviewer.**
 
@@ -275,18 +275,18 @@ Partly done: the `Done` column gives each row.
 | **GNOME overlays act on a stale list.** The picker, palette and buffer picker re-rank on `search-changed`, which GTK delays by 150 ms, and activate on Enter. Enter inside that window activates the previous list's top row; in the palette that is the most recently used command, which can be Close Tab. | `crates/wolf-gnome/src/palette.rs:636`, `picker.rs:415`, `buffer_picker.rs:469` | Verified | review-2 task 15 |
 | **A close confirmation sticks.** macOS sets `closeConfirmed` before `performClose` and never clears it, so a declined close leaves every later close of that tab unchecked. GNOME confirms the tab that queued `close_tab` and then closes the selected one. | `WolfWindowController.swift:460`, `crates/wolf-gnome/src/shell.rs:1875` | Verified | review-2 task 15, split-frames task 4 |
 | **File opens can be stranded.** On macOS a restored drawer that fails to start leaves `pendingDrawerRestore` set for good, so every later `wolf FILE` for that tab queues and `wolf --wait` never returns. | `PaneContainerView.swift:2704`, `:2532` | Verified | review-2 task 15 |
-| **Closing a pane resets every divider on GNOME.** `normalize` re-equalizes each split in the tree; macOS keeps proportions and its note says that is what lets a resized layout survive a close. The Swift doc comment still says "re-equalize". | `crates/wolf-gnome/src/layout.rs:656`, `PaneTree.swift:436` | Verified | Open; review-2 task 16 fixes the Swift doc comment |
-| **Smallest pane.** A divider drag stops at 10 columns by 3 rows on macOS and at one cell on GNOME, and that weight persists. | `PaneContainerView.swift:82`, `crates/wolf-gnome/src/editor_inset.rs:247` | Verified | Open |
+| **Closing a pane resets every divider on GNOME.** `normalize` re-equalizes each split in the tree; macOS keeps proportions and its note says that is what lets a resized layout survive a close. The Swift doc comment still says "re-equalize". | `crates/wolf-gnome/src/layout.rs:656`, `PaneTree.swift:436` | Verified | Open; folded into the session plan's b3 to b5. Review-2 task 16 fixes the Swift doc comment |
+| **Smallest pane.** A divider drag stops at 10 columns by 3 rows on macOS and at one cell on GNOME, and that weight persists. | `PaneContainerView.swift:82`, `crates/wolf-gnome/src/editor_inset.rs:247` | Verified | Open; folded into the session plan's b3 to b5. |
 | **Save As is not pinned to its buffer on GNOME.** The dialog's completion writes whatever buffer is current then, always with `saveas!`. Paste already pins its target at the press. | `crates/wolf-gnome/src/shell.rs:1433` | Reported | review-2 task 15 |
-| **A dead pane can never be removed.** Both front-ends detect a closed pane only through a bound grid, so a pane whose window closed before its grid resolved stays, and the last leaf can become a zombie. | `PaneContainerView.swift:2877`, `crates/wolf-gnome/src/pane_view.rs:1965` | Suspected | Open |
+| **A dead pane can never be removed.** Both front-ends detect a closed pane only through a bound grid, so a pane whose window closed before its grid resolved stays, and the last leaf can become a zombie. | `PaneContainerView.swift:2877`, `crates/wolf-gnome/src/pane_view.rs:1965` | Suspected | Open; folded into the session plan's b3 to b5. |
 | **A tab dragged to another window on GNOME.** No `page-attached` handler exists, while the tab registry is per window; comments in `tab_bar_slot.rs` acknowledge the drag. The reviewer traced keys swallowed and a leaked core. | `crates/wolf-gnome/src/tab_view.rs` | Suspected | regina-land-gnome-tabs-preview |
-| **"Prefer tabs: Always" on macOS** may merge every restored window into one tab group, which is then saved. | `WolfWindowController.swift:300` | Suspected | Open |
-| **The preview covers the command line.** A web view is added above the command-line, toast and banner overlays; terminal views are placed below them. | `PaneContainerView.swift:2058` | Suspected | Open |
-| **A failed preview render blanks the pane** and is recorded as loaded, so it stays blank until the next edit. Both platforms. | `PaneContainerView.swift:1911`, `crates/wolf-gnome/src/pane_view.rs:2445` | Reported | Open |
-| **A preview keeps its first source path.** After Save As on a new file, the preview pane still names the old path and restores empty. | `runtime/nvim/init.lua:1971` | Tested by a reviewer | Open |
+| **"Prefer tabs: Always" on macOS** may merge every restored window into one tab group, which is then saved. | `WolfWindowController.swift:300` | Suspected | Open; folded into the session plan's c4. |
+| **The preview covers the command line.** A web view is added above the command-line, toast and banner overlays; terminal views are placed below them. | `PaneContainerView.swift:2058` | Suspected | Open; folded into the session plan's b7. |
+| **A failed preview render blanks the pane** and is recorded as loaded, so it stays blank until the next edit. Both platforms. | `PaneContainerView.swift:1911`, `crates/wolf-gnome/src/pane_view.rs:2445` | Reported | Open; folded into the session plan's b7. |
+| **A preview keeps its first source path.** After Save As on a new file, the preview pane still names the old path and restores empty. | `runtime/nvim/init.lua:1971` | Tested by a reviewer | Open; folded into the session plan's b7. |
 | **The buffer picker jumps to line 1** when Enter is pressed on the current buffer, which it lists first. | `runtime/nvim/init.lua:1714` | Tested by a reviewer | pre-session task 2 |
 | **Search and the picker disagree on what a project contains.** The walk ignores `.gitignore` outside a repository and ripgrep does not; six Markdown extensions preview, two are searched. | `crates/wolf-core/src/files.rs:328`, `search.rs:230` | Reported | pre-session task 8 |
 | **The GNOME command line drifts.** It is drawn as one Pango run with a cell-positioned caret, and a long command is clipped with the caret off screen. | `crates/wolf-gnome/src/pane_view.rs:3909` | Reported | pre-session task 16 |
 | **`eprintln!` can abort GNOME.** `SIGPIPE` is ignored, so a write to a closed stderr panics inside a GTK callback. `frame_metrics.rs` states the rule that about 70 other sites ignore. | `crates/wolf-gnome/src/frame_metrics.rs:44` | Verified (count) | pre-session task 16 |
-| **GNOME handles no termination signal,** so logout or `kill` skips the unsaved check. | `crates/wolf-gnome/src/app.rs` | Verified | Open |
-| **A timed-out call still runs later.** The request is already in Neovim's queue, so a timed-out terminal bind, history move or layout rebuild takes effect after the caller has taken its fallback. | `crates/wolf-core/src/api.rs:1842` | Reported | Open |
+| **GNOME handles no termination signal,** so logout or `kill` skips the unsaved check. | `crates/wolf-gnome/src/app.rs` | Verified | Superseded: session plan, Quit detaches. |
+| **A timed-out call still runs later.** The request is already in Neovim's queue, so a timed-out terminal bind, history move or layout rebuild takes effect after the caller has taken its fallback. | `crates/wolf-core/src/api.rs:1842` | Reported | Open; folded into the session plan's b8. |

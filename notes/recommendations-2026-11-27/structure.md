@@ -20,7 +20,7 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 
 ### A2. The front-ends know things only core should know
 
-Open.
+Open; folded into the session plan's b3 to b7 and c2.
 
 **Medium. Verified for the cases checked.**
 
@@ -42,7 +42,7 @@ Each row is a rule with a precedent for hoisting next door: `file_open::choose_p
 
 ### A3. Process-wide things are owned per tab
 
-Open.
+Superseded: session plan, a session is a process.
 
 **Medium. Verified.**
 
@@ -58,17 +58,17 @@ Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines
 
 | Unit | Size | What it holds | Split along | Done |
 | --- | --- | --- | --- | --- |
-| `crates/wolf-gnome/src/pane_view.rs` | 5,409 non-test lines; `PaneInner` has 36 fields | Twelve responsibilities, from the wake order to file placement. Pane kind is encoded as optional fields, re-branched in every handler. | Message surfaces; the `Paned` tree and divider guards; the preview; pointer; terminal glue; and a pure pane model (A5). | Partly: six `pane_view_*` child modules, cleanup task 10 |
-| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. | Partly: nine extensions, cleanup task 9 |
+| `crates/wolf-gnome/src/pane_view.rs` | 5,409 non-test lines; `PaneInner` has 36 fields | Twelve responsibilities, from the wake order to file placement. Pane kind is encoded as optional fields, re-branched in every handler. | Message surfaces; the `Paned` tree and divider guards; the preview; pointer; terminal glue; and a pure pane model (A5). | Partly: six `pane_view_*` child modules, cleanup task 10. The rest: Open; folded into the session plan's b5. |
+| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. | Partly: nine extensions, cleanup task 9. The rest: Open; folded into the session plan's b4. |
 | `crates/wolf-ffi/src/lib.rs` | 6,653 lines in one file | About 650 lines of logic among 5,000 of adapters. Each call is described three times: in the bridge module, on the method, and in the README. | Keep the single bridge module so generated output stays byte-identical; move the glue into submodules. `BUILD.bazel` names `src/lib.rs` and needs a glob. | Open |
-| `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. | Open |
-| `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. | Open |
-| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. | Open |
+| `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. | Open; folded into the session plan's c4. |
+| `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. | Open; folded into the session plan's c1. |
+| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. | Open; folded into the session plan's b2. |
 | `runtime/nvim/init.lua` | 2,352 lines, about 60 globals | Internal state is global; some globals exist only after their setup step ran. | A `lua/wolf/` tree along the existing seams, which the bundle already supports for the colorschemes. | Open |
 
 ### A5. The pane model is written on both platforms and tested in none of its glue
 
-Open.
+Open; folded into the session plan's b3 to b5.
 
 **Medium. Reported by three reviewers independently.**
 
@@ -80,13 +80,13 @@ That untested band is where R3, the zombie panes and the stranded file opens of 
 
 ### A6. The bridge's contract has four gaps
 
-Done: review-2 task 6 and pre-session tasks 5 and 6; the application-state builder row is superseded by the session plan's c3.
+Done: review-2 task 6 and pre-session tasks 5 and 6. The application-state builder row: Superseded: session plan, c3 replaces the state model it builds.
 
 | Gap | Detail | Status | Done |
 | --- | --- | --- | --- |
 | **A panic aborts every tab.** | The release profile is `panic = "unwind"`, the shims are `extern "C"`, and no crate uses `catch_unwind`. A panic in any of 98 bridged methods is `SIGABRT` for every window. No reachable panic was found except C5. Funnel the methods through one helper that catches, logs, marks the core dead and returns the neutral value. | Verified | pre-session task 5 |
 | **Nothing checks the committed bindings.** | Swift compiles against the committed header, and C linkage carries no types. A signature changed in `lib.rs` without regenerating still compiles and links, then corrupts arguments. Generate into a temporary directory in a test and compare. | Verified | review-2 task 6 |
-| **Application state crosses through a process-global builder.** | About 860 lines, 16 free functions and five discriminant tables feed a scratch tree post-order, and three pure queries read it. It is safe only because every caller re-feeds first. A serialized value would cross as one string. | Reported | Open |
+| **Application state crosses through a process-global builder.** | About 860 lines, 16 free functions and five discriminant tables feed a scratch tree post-order, and three pure queries read it. It is safe only because every caller re-feeds first. A serialized value would cross as one string. | Reported | Superseded: session plan, c3 replaces the state model it builds. |
 | **Discriminants are kept by hand in four places.** | Only `command_kind` is checked mechanically. Swift's decoders fail open: an unknown close answer decodes to "no answer", which closes unchecked. `AppMenu.Tag` is an unchecked fifth copy for menu items. | Reported | pre-session task 6 |
 
 The decisions note also says the wake fires on a tokio worker. It can fire synchronously on the main thread inside a bridged call, which is safe only because the Swift thunk always defers. That invariant should be written down.
@@ -95,7 +95,7 @@ Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](../cra
 
 ### A7. One contract in two languages, checked by neither
 
-Partly done: the name-list test by pre-session task 7. The one `wolf_windows` notification is left to the session plan's b2.
+Partly done: the name-list test by pre-session task 7. The one `wolf_windows` notification: Open; folded into the session plan's b2.
 
 **Low to medium. Reported; the arity check is the reviewer's.**
 
@@ -107,7 +107,7 @@ The per-window state arrives as three notifications with three delivery discipli
 
 ### A8. A multi-tabpage model nothing uses
 
-Open.
+Open; folded into the session plan's b1.
 
 **Low. Verified by search.**
 
@@ -119,7 +119,7 @@ Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` stil
 
 ### D1. Two thirds of the macOS seam logic has a Rust twin
 
-Open.
+Open; folded into the session plan's b3 to b7 and c2.
 
 **Medium, structural. Reported in detail; the cases cited were verified.**
 
@@ -157,7 +157,7 @@ On macOS the file picker, the command palette and the buffer picker share their 
 
 ### D3. Smaller duplication
 
-Partly done: the real-Neovim test-target row, by the `wolf_nvim_test` macro of cleanup task 5.
+Partly done: the real-Neovim test-target row, by the `wolf_nvim_test` macro of cleanup task 5. The spawn-and-bind row: Open; folded into the session plan's a1. The GNOME liveness-gate row: Open; folded into the session plan's b8.
 
 | What                                                   | Copies                                                                                                            | Where                                                                        |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
@@ -197,14 +197,14 @@ The repository's rule is that such a disagreement is a defect in one of the two.
 | --- | --- | --- | --- |
 | [`architecture.md`](../../specs/architecture.md), decision 10 | No user-config source path is added | `init.lua` loads `init_user.lua` last | Fixed in review-2 task 16 |
 | [`architecture.md`](../../specs/architecture.md) | The snapshot is a complete, paint-ready frame | Not between redraw batches (R1) | Fixed in review-2 task 16; R1 by split-frames task 13 |
-| [`application-state.md`](../../specs/application-state.md) §5 | Launch recreates every window | GNOME caps it (C3) | Fixed in review-2 task 16; C3 stays open |
+| [`application-state.md`](../../specs/application-state.md) §5 | Launch recreates every window | GNOME caps it (C3) | Fixed in review-2 task 16; C3 is superseded by the session plan |
 | [`wolf-core-decisions.md`](../crates-wolf-core-src-decisions.md) | The browser preview is blank after a restart until the command is run again | Re-running reuses the server and its stale handle, so it never recovers. The code is wrong; give the server the shared handle | No longer holds: review-1 task 6 records the spawn-time handle as a present limitation. The server is not given the shared handle |
 | [`wolf-core-decisions.md`](../crates-wolf-core-src-decisions.md) | Cancelling a search kills ripgrep | Not before the child is published (R4) | Fixed in review-2 task 16; R4's cancelled search by pre-session task 15 |
 | [`wolf-ffi-decisions.md`](../crates-wolf-ffi-src-decisions.md) | The wake fires on a tokio worker | Also on the main thread inside a bridged call | Fixed in review-2 task 16 |
 | [`wolf-gnome-decisions.md`](../crates-wolf-gnome-src-decisions.md#threading-and-the-wake) | Three one-shot timers exist | Four | Fixed in review-2 task 16: the crash banner's auto-dismiss is the fifth |
 | `crates/wolf-gnome/src/README.md` | Tabs never move to another window | Comments in `tab_bar_slot.rs` describe a tab dragged in | No longer holds: `af25493` removed "never move", and `995959d` added the move between windows |
 | `crates/wolf-macos/Sources/WolfKeyMap/README.md` | The scrollbar thumb follows the same rules as GNOME's | Different insets | Fixed in review-2 task 16 |
-| `notes/feat-list.md` | macOS restores no more than GNOME after a crash | macOS restores the directory (C4) | Fixed in review-2 task 16; C4's working directory stays open |
+| `notes/feat-list.md` | macOS restores no more than GNOME after a crash | macOS restores the directory (C4) | Fixed in review-2 task 16; C4's working directory is superseded by the session plan |
 | `crates/wolf-core/src/input.rs` | `fnameescape` mirrors Vim's; a failed `saveas` is logged | Neither (S1, C2) | No longer holds: `af6019d` deleted `fnameescape`, and `bd3f7e9` reports a failed `saveas` |
 | `crates/wolf-core/src/browser_preview.rs` | `abort` is the path `shutdown` uses | `abort` has no caller | No longer holds: `c8f62b0` removed `abort` |
 | `crates/wolf-core/src/recent_dirs.rs`, `command_mru.rs` | One transaction | Three statements. The code is wrong | No longer holds: `c4e239c` rewrote both docs to three autocommit statements; R4's race by pre-session task 9 |
