@@ -405,7 +405,7 @@ WOLF_LOG=wolf_core=debug bazel run //crates/wolf-macos:Wolf                  # m
 WOLF_LOG=wolf_core=debug nix develop --command cargo run -p wolf-gnome    # Linux
 ```
 
-The default `warn` level surfaces the RPC-timeout warning naming the wedged call, and every error Neovim answers an input event's request with. `wolf_core=debug` adds per-RPC timing and file-search root resolution; `trace` adds the file-traversal batch markers.
+The default `warn` level surfaces the RPC-timeout warning naming the wedged call, and every error Neovim answers an input event's request with. `wolf_core=debug` adds per-RPC timing and file-search root resolution.
 
 ## Frame-time instrumentation
 

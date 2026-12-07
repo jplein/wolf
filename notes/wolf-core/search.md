@@ -1,6 +1,6 @@
 # wolf-core/src decisions: search
 
-Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+Last verified at commit `e9fb1676390d0e2831cd37dc2512a0dfff18624b`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -18,16 +18,40 @@ Core holds every content-search match and projects them into the rows both front
 
 ## The file-search rescan: a watcher and nvim events, walk-then-swap
 
-A live `FileSearch` session rescans on three sources: a `notify` filesystem watcher, which is the immediate path for any change on disk, the `wolf_fs_changed` notification from nvim, and a core terminal pane losing focus. All three feed `SearchRegistry::notify_fs_changed`, and the registry is the seam the watcher plugs into without touching the sessions. Its targeted invalidation spares the rescan both a refocus-edge dependency and a walk per refocus.
+A live `FileSearch` session rescans on a `notify` filesystem watcher, which is the immediate path for any change on disk, on the `wolf_fs_changed` notification from nvim, and on a core terminal pane losing focus. Each feeds `SearchRegistry::notify_fs_changed`, and the registry is the seam the watcher plugs into without touching the sessions. Its targeted invalidation spares the rescan both a refocus-edge dependency and a walk per refocus.
 
 The watcher watches a root recursively while a live registry entry has it. The watched set is re-derived from the live entries on every register and every prune rather than counted separately, for the same reason the registry has no unregister handshake (below). When a root's watch goes live it forwards that root once, because the session's walk may have started before the watch existed and a change in that gap would be lost.
 
-A watcher remove or rename forces a rescan, since it may take a listed file away. A create or modify relies on `needs_rescan`'s `seen` check, and a `.gitignore` edit forces, since it changes what the walk lists. Every event is first judged by the walk's own rules — the excluded names, the depth cap, `skip_dirs` and the gitignore chain ([how the filter replays it](../crates/wolf-core/src/files.rs.md#the-gitignore-chain)). A `cargo build` under an ignored `target/` would otherwise cause a stream of re-walks, and judging by the walk's rules means a dropped event is never one the walk would list.
+A watcher remove or rename forces a rescan, since it may take a listed file away. A create or modify relies on `needs_rescan`'s `seen` check in an untruncated session, and a `.gitignore` edit forces, since it changes what the walk lists. Every event is first judged by the walk's own rules — the excluded names, the depth cap, `skip_dirs` and the gitignore chain ([how the filter replays it](../crates/wolf-core/src/files.rs.md#the-gitignore-chain)). A `cargo build` under an ignored `target/` would otherwise cause a stream of re-walks, and judging by the walk's rules means a dropped event is never one the walk would list.
 
-The nvim triggers are two classes. Path-carrying buffer events (`BufWritePost` conditional, `BufFilePost`/`BufDelete` force) cover changes nvim makes itself; path-less refocus-edge force events (`ShellCmdPost`/`FocusGained`) catch mutations that fire no buffer event — a `:!git mv`, an external terminal or Finder while the app is unfocused. Core adds a path-less force of its own, a terminal pane losing focus (`terminal_focus(id, false)`), which covers a command run in a terminal pane, the drawer's included: every exit from one passes a focus loss.
+Of the nvim triggers, path-carrying buffer events (`BufWritePost` conditional, `BufFilePost`/`BufDelete` force) cover changes nvim makes itself; path-less refocus-edge force events (`ShellCmdPost`/`FocusGained`) catch mutations that fire no buffer event — a `:!git mv`, an external terminal or Finder while the app is unfocused. Core adds a path-less force of its own, a terminal pane losing focus (`terminal_focus(id, false)`), which covers a command run in a terminal pane, the drawer's included: every exit from one passes a focus loss.
+
+A session whose walk stopped at its entry cap or time budget rescans only on a forced event. Its listing lacks files by design, so a file absent from it is no news of a new file, and its re-walk would reproduce the same truncated list: under a home-directory root, every write of an unlisted file would cost a full walk. A forced event still rescans it, because a remove or rename can take a listed file away.
+
+The debounce is a trailing edge: the registry decides a burst once it has gone the debounce window without an event. A window fixed from a burst's first event would split a burst longer than the window, such as a `git checkout`, into back-to-back walks in every session it touches. A pure trailing edge re-arms on every event, though, so a listed file written steadily, such as a log under a home root, would postpone a pending delete's rescan for as long as the writes go on. So the decision falls due at the latest `RESCAN_MAX_WAIT_WINDOWS` windows after the burst's first event.
 
 The refocus-edge triggers stay beside the watcher because the edges are human-paced and the debounce plus the equality skip bound each to at most one no-op walk, and because they are the only path when the watcher cannot run (see [the limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
 
 A rescan is walk-then-swap, never streaming: a delete can only be expressed by wholesale replacement, so the re-walk collects into a local vec and replaces the session's list under one short write lock, bumping `version`. A result equal to the current listing skips both the swap and the version bump, so a no-op event — a `:bdelete` of a still-existing file — causes no UI churn.
 
 The registry holds strong handles to each session's state; its liveness signal is the session's existing `cancel` flag, which `Drop` sets. Dead entries are pruned on every register and every notify, so a closed picker or sidebar stops costing walks after at most one more event. Do not add a separate unregister handshake — the flag is already the single cancellation truth, and a second signal could disagree with it.
+
+## Publishing a file search
+
+The walk publishes on a timer, every `SearchBounds::flush`, rather than every fixed count of entries. A count publishes in proportion to the listing, so a walk at the entry cap bumps the version hundreds of times, and each bump costs every front-end a refresh on its UI thread. A timer bounds the publishes by the walk's duration, and a fast walk of a small project publishes once.
+
+The tree index is built on the walk's thread and published with each version as `FileSearchState::tree`, so no front-end builds one on its UI thread, and the macOS bridge and GNOME's tree read the same index. The walk keeps a `TreeIndexBuilder` and extends it by each batch, re-sorting only the directories the batch added to: rebuilding the whole index on every publish would cost the walk the whole listing per flush, against its own time budget.
+
+Each publish clones the index into a new `Arc` before it takes the write lock, which only swaps the `Arc` in, so the lock stays short and a reader holding the previous index keeps it unchanged. A rescan, which swaps once, builds its index whole before its swap.
+
+## What a project contains
+
+The picker's walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, and the Markdown-only search and the browser preview one set of extensions, `markdown::MARKDOWN_EXTENSIONS`, so a file one lists the other searches.
+
+`rg` follows the walk, not the other way round. The walk reads `.gitignore` outside a repository too (`require_git(false)`), and `WatchFilter`'s replay of [the gitignore chain](../crates/wolf-core/src/files.rs.md#the-gitignore-chain), the rescan tests that prime through `.git/info/exclude` in a directory that is not a repository, and the non-repository fixtures all rest on that. Moving `rg` takes only `--no-require-git` and `--no-ignore-dot`.
+
+Measured on the pinned ripgrep 15.2.0, outside any repository: by default `rg` reads `.gitignore` only inside a repository, and reads `.ignore` and `.rgignore`. `--no-require-git` makes it read `.gitignore` as the walk does, and `--no-ignore-dot` turns off both `.ignore` and `.rgignore`, neither of which the walk reads. Its other defaults already read the global excludes, `info/exclude` and the parents' rules, as the walk does.
+
+The extensions are the ones the pinned Neovim's filetype detection names `markdown`. It names none in upper case, but every reader compares case-insensitively, so a linked `README.MD` renders as a page in the browser preview and is searched. `mkdown` and `mdx` get no filetype and `rmd` gets `rmd`, so none of them is Markdown here.
+
+The Markdown-only search passes one `--iglob` per extension, so an upper-case extension is searched as the preview renders it. `rg` applies every `--iglob` after every `--glob` (ripgrep's `crates/core/flags/hiargs.rs`, `fn globs`), so the `EXCLUDED_DIR_NAMES` exclusions do not come last; they still prune, because each matches the directory itself and `rg` never descends into it. The exclusions stay case-sensitive `--glob`s, as the walk's `EXCLUDED_DIR_NAMES` comparison is.

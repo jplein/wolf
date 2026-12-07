@@ -1,6 +1,6 @@
 # `crates/wolf-gnome/src/sidebar/tree_view.rs`
 
-Last verified at commit `c4d76e113e348d7e5df0ef75b90c1a2c9ad8068e`.
+Last verified at commit `e9fb1676390d0e2831cd37dc2512a0dfff18624b`.
 
 ## Unbinding the current-file label
 

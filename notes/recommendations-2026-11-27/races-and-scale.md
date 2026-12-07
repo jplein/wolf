@@ -158,7 +158,7 @@ Regex is on by default, so `.` with all files on is enough to hang the window.
 
 ### P7. The file listing is walked, held and re-derived more than once
 
-Partly done: the macOS picker's icons by pre-session task 2, and the GNOME picker's ranker by pre-session task 3.
+Done: pre-session task 8.
 
 **Medium. Reported, with the rescan rule verified.**
 

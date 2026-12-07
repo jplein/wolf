@@ -69,6 +69,8 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 
 - File search (`files.rs`), content search (`search.rs`) and terminal sessions (`terminal.rs`) follow the snapshot-and-wake pattern, which a new streaming capability adopts ([why](../../../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern)).
 - The first walk and the rescan run `walk_files`, and `WatchFilter` replays its rules, so a change to the walk's options needs the same change to the filter ([the gitignore chain](../../../notes/crates/wolf-core/src/files.rs.md#the-gitignore-chain), [the rescan](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
+- The walk and content search's `rg` take their ignore rules from `files::PROJECT_IGNORE`, and the Markdown-only search and the browser preview take their extensions from `markdown::MARKDOWN_EXTENSIONS`, so search and the picker agree on what a project contains ([why](../../../notes/wolf-core/search.md#what-a-project-contains)).
+- A file search publishes every `SearchBounds::flush` and once at its end, each publish carrying `FileSearchState::tree`, which the walk's thread builds ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)). A truncated session rescans only on a forced event, and the registry decides a burst of events once it has been quiet for the debounce window, or `RESCAN_MAX_WAIT_WINDOWS` windows after its first event ([why](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 - `rg` runs with `--no-config`, the query after `-e` and the root after `--` ([why](../../../notes/crates-wolf-core-src-decisions.md#ripgrep-arguments)), and core bounds what it holds by [the content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling). A front-end draws `SearchSession::projection`, never projecting `matches` itself.
 - [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract, and [the terminal-sessions part](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions) the decisions behind core's half. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
 - Both ends of a session's pty are close-on-exec. Every pty write, the emulator's replies included, goes through the session's writer thread, and its reader thread does the rest: another thread changes state under the lock and pokes the reader, which builds every frame but the first at spawn ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
@@ -78,7 +80,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 
 - `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status` and `nav_history` do no IO, so they are tested headlessly.
 - One matcher, `rank::rank_matches`, ranks the file picker, the buffer picker and the palette, each projecting its candidates into `FileEntry`s.
-- A tree view whose callbacks fire per child goes through `TreeIndexCache`, never the free `children_of`.
+- A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 
 ## Preview
 
