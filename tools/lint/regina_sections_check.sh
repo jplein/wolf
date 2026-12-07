@@ -79,4 +79,4 @@ check paragraph "- Documentation is the source of truth," ${reviewer_pair}
 if [[ "${status}" -ne 0 ]]; then
   exit 1
 fi
-echo "regina_sections_check: every copy of each shared section matches"
+echo "regina_sections_check: every copy of each shared section and paragraph matches"

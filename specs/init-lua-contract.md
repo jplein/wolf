@@ -124,7 +124,7 @@ wolf-core drives these over `nvim_exec_lua`. They take no channel id.
 
 #### `wolf_highlight_code_blocks(blocks)`
 
-Highlights the Markdown preview's fenced and indented code blocks. Takes one array of `{ text, lang }` pairs (`lang` is `""` when the fence declares none) and returns an array of the same length, so a whole batch costs one round-trip.
+Highlights the Markdown preview's code blocks. Takes one array of `{ text, lang }` pairs and returns an array of the same length, so a whole batch costs one round-trip. Core sends only the fenced blocks whose info string names a language, with `lang` its first word lowercased, and of those only the ones its [highlight cache](../crates/wolf-core/src/highlight_cache.rs) does not hold. An indented block or a bare fence is never sent and renders plain, but the helper still answers `false` for a `lang` of `""`.
 
 `results[i]` is either the scalar `false`, never an empty array, which msgpack cannot tell from an empty map — unknown language, missing parser or `highlights` query, parse failure, or no resolved spans — or an array of 7-element span tuples `{ row, start_col, end_col, fg, bold, italic, underline }`. A span is a single-line, non-overlapping run: `row` is 0-based within the block text, `start_col` and `end_col` are 0-based half-open byte columns, `fg` is a packed `0xRRGGBB` integer or `-1`, and the three attributes are booleans. Capture names resolve through `@`-prefixed groups with dotted-prefix fallback, and later or higher-priority captures win a byte, matching nvim's precedence.
 
@@ -196,7 +196,7 @@ Close Window's and Quit's silent ask: whether [`wolf_refuse_unsaved`](#wolf_refu
 
 #### `wolf_switch_buffer(win, buf)`
 
-Binds `buf` into `win` with a window-scoped `nvim_win_set_buf` — never `:edit`, so there is no disk re-read and no MRU churn — then restores that pane's saved view for that buffer, forcing the top of the buffer when the pane has never shown it.
+Binds `buf` into `win` with a window-scoped `nvim_win_set_buf` — never `:edit`, so there is no disk re-read and no MRU churn — then restores that pane's saved view for that buffer, forcing the top of the buffer when the pane has never shown it. A `win` that already shows `buf` is left as it is, and its live view wins over a saved one, which predates it.
 
 The body is `pcall`-wrapped and the helper returns that `ok` flag, so a bind that throws after the caller's validity checks (an open cmdwin, a `'winfixbuf'` window, an unabandonable modified buffer) is reportable rather than silent.
 

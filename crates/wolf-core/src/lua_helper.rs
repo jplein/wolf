@@ -6,8 +6,7 @@
 //! each helper does is its entry in `specs/init-lua-contract.md`.
 //!
 //! A call with arguments passes them as `...`, and a call with none names the helper bare, as
-//! `wolf_toggle_full_width()`. Both run the helper the same way, but the bare form is the code
-//! string `specs/command-lifecycle.md` quotes for a call with no arguments.
+//! `wolf_toggle_full_width()`. Both run the helper the same way.
 
 /// Emits [`LuaHelper`] and its name tables from one list, so [`LuaHelper::ALL`] holds every
 /// variant; do not unwrap it into a plain `enum`.
