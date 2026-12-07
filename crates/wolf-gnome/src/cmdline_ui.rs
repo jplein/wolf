@@ -6,9 +6,9 @@
 //! do. `pane_view` paints the rectangles these functions describe and decides
 //! nothing itself.
 //!
-//! Its pure seams are `cmdline_columns`, the `toast_*` rules with `carried_scroll` and
-//! `prompt_answered`, the `pum_*` rules, and the cell rules `text_cells`, `cell_clusters`
-//! and `clip_to_cells`.
+//! Its pure seams are `cmdline_columns` and `cmdline_view`, the `toast_*` rules with
+//! `carried_scroll` and `prompt_answered`, the `pum_*` rules, and the cell rules `text_cells`,
+//! `cell_clusters` and `clip_to_cells`.
 //!
 //! ## Three surfaces, one strip's worth of layout space
 //!
@@ -47,10 +47,11 @@
 //!
 //! Every width here is in grid cells by GLib's tables, the ones VTE uses: a wide
 //! character is two cells and a zero-width one is none. `crate::render::draw_cells`
-//! draws the toast and the popup on those same cells, so a box sized here holds what
-//! is drawn; a Pango run would advance by its own rounded glyph widths instead. GLib
-//! rather than a width crate because this crate already links it, and a new crate
-//! would move `Cargo.lock` and the Bazel lockfiles for a crate Bazel never builds.
+//! draws the command-line strip, the toast and the popup on those same cells, so a box
+//! sized here holds what is drawn and a caret counted here sits on the glyph it marks; a
+//! Pango run would advance by its own rounded glyph widths instead. GLib rather than a
+//! width crate because this crate already links it, and a new crate would move
+//! `Cargo.lock` and the Bazel lockfiles for a crate Bazel never builds.
 
 use gtk::glib::Unichar;
 use wolf_core::{PumItem, ToastChunk};
@@ -94,15 +95,57 @@ pub const PUM_MAX_COLS: usize = 60;
 /// for here.
 ///
 /// An offset inside a multi-byte character is snapped DOWN to a character boundary,
-/// and one past the end is clamped, so no input panics the paint path. Column
-/// counting is by character, which makes it approximate for a double-width glyph.
+/// and one past the end is clamped, so no input panics the paint path. Columns are
+/// cells, as [`text_cells`] counts them, so a wide character before the offset counts two.
 #[must_use]
 pub fn cmdline_columns(prefix: &str, text: &str, byte: usize) -> usize {
     let mut b = byte.min(text.len());
     while b > 0 && !text.is_char_boundary(b) {
         b -= 1;
     }
-    prefix.chars().count() + text[..b].chars().count()
+    text_cells(prefix) + text_cells(&text[..b])
+}
+
+/// What the one-row strip shows of a command line, and where its caret sits.
+///
+/// Every column is in grid cells, as [`text_cells`] counts them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CmdlineView<'a> {
+    /// The line's column at the strip's left edge.
+    pub first: usize,
+    /// The whole clusters the strip draws, from `first` up to its right edge.
+    pub shown: &'a str,
+    /// The strip column `shown` starts at: one when a wide character straddles `first`, else zero.
+    pub shown_col: usize,
+    /// The strip column the caret is drawn at.
+    pub caret_col: usize,
+}
+
+/// What a strip `cols` cells wide shows of `line`, the prompt, `firstc` and the text as one
+/// string, with the caret at the line's column `caret`, as [`cmdline_columns`] gives it.
+///
+/// The strip shows the line from its start until the caret would pass its last cell, and from
+/// then on scrolls so the caret sits on that cell, so a command longer than the strip keeps its
+/// caret in view. A wide character `first` falls inside is dropped rather than drawn half off
+/// the strip, and `shown` ends at the last whole cluster that fits, as [`clip_to_cells`] cuts.
+#[must_use]
+pub fn cmdline_view(line: &str, caret: usize, cols: usize) -> CmdlineView<'_> {
+    let first = caret.saturating_sub(cols.saturating_sub(1));
+    let mut byte = 0;
+    let mut shown_col = 0;
+    for (col, cluster) in cell_clusters(line) {
+        if col >= first {
+            shown_col = col - first;
+            break;
+        }
+        byte += cluster.len();
+    }
+    CmdlineView {
+        first,
+        shown: clip_to_cells(&line[byte..], cols.saturating_sub(shown_col)),
+        shown_col,
+        caret_col: caret - first,
+    }
 }
 
 /// The cells one character takes: none when zero-width, two when wide, else one.

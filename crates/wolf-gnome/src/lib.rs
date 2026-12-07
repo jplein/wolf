@@ -115,6 +115,22 @@
 //! rather than growing the strip. The seams above stay free functions and plain
 //! value types, so they remain testable without a display.
 
+#![deny(clippy::print_stderr, clippy::print_stdout)]
+
+/// Writes one line to stderr as `eprintln!` does, and discards a failed write.
+///
+/// `eprintln!` panics when the write fails, as it does once a pipe's reader is gone, and a panic
+/// cannot unwind out of a GTK callback, so it aborts the application. The crate denies clippy's
+/// `print_stderr` and `print_stdout`, so every line it prints goes through here or a discarded
+/// `write_all`. Defined ahead of every `mod`, since a `macro_rules!` macro is in scope only after
+/// its definition.
+macro_rules! stderr_line {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr(), $($arg)*);
+    }};
+}
+
 pub mod about;
 pub mod actions;
 pub mod app;

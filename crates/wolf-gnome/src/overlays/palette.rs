@@ -362,7 +362,7 @@ fn activate_row(
     // Unreachable while `palette_rows`' filter stands, but never silent — and
     // refused BEFORE the record, so an unperformable row leaves no MRU trace.
     if let PaletteAction::Unsupported(reason) = action {
-        eprintln!("wolf-gnome: palette row {mru_key:?} not activated: {reason}");
+        stderr_line!("wolf-gnome: palette row {mru_key:?} not activated: {reason}");
         return Activation::Stay;
     }
 

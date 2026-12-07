@@ -32,7 +32,7 @@
 use wolf_core::{Grid, HighlightTable, ResolvedStyle, Rgb};
 
 use crate::cell_metrics_math;
-use crate::cmdline_ui;
+use crate::cmdline_ui::{self, CmdlineView};
 use crate::glyph_style;
 
 /// Divisor to convert an 8-bit channel (0–255) to Cairo's 0.0–1.0 range.
@@ -49,6 +49,9 @@ const RGB_MAX: f64 = 255.0;
 /// no HiDPI handling and assumes 96 dpi; this constant is where that assumption
 /// stops being implicit.
 const PANGO_DEFAULT_DPI: f64 = 96.0;
+
+/// Width of the command-line caret, in pixels.
+const CMDLINE_CARET_WIDTH: f64 = 2.0;
 
 /// Points per inch, for converting a point size to device pixels.
 const POINTS_PER_INCH: f64 = 72.0;
@@ -415,8 +418,8 @@ impl GlyphPainter {
 /// Lays out and draws one cell's text in `fg` through a painter of its own.
 ///
 /// The one-shot form, for the callers that draw a single piece of text per frame
-/// — the cursor's inverted glyph, the cmdline strip, the drawer. [`paint`] uses
-/// [`GlyphPainter`] directly instead, because the layout is the expensive part
+/// — the editor cursor's inverted glyph and a terminal pane's cursor glyph. [`paint`]
+/// uses [`GlyphPainter`] directly instead, because the layout is the expensive part
 /// and the grid has thousands of cells.
 pub(crate) fn draw_glyph(
     cr: &cairo::Context,
@@ -433,12 +436,12 @@ pub(crate) fn draw_glyph(
 /// Draws `text` on the grid from `(x, y)`, one cluster per cell at
 /// `x + col * metrics.cell_w`, and returns the cells it covered.
 ///
-/// The text paint of the surfaces sized in cells by [`crate::cmdline_ui`], the message
-/// toast and the completion popup. A string laid out as one Pango run advances by
-/// Pango's whole-pixel-rounded glyph widths rather than `metrics.cell_w`, so where the
-/// face's advance rounds up the run outgrows a box sized in cells and its last
-/// character is cut off. Drawing cell by cell keeps the text on the cells the box was
-/// sized for, as [`paint`] does for the grid.
+/// The text paint of the surfaces sized in cells by [`crate::cmdline_ui`]: the message
+/// toast, the completion popup, and the command-line strip through [`draw_cmdline_row`].
+/// A string laid out as one Pango run advances by Pango's whole-pixel-rounded glyph
+/// widths rather than `metrics.cell_w`, so where the face's advance rounds up the run
+/// outgrows a box sized in cells and its last character is cut off. Drawing cell by cell
+/// keeps the text on the cells the box was sized for, as [`paint`] does for the grid.
 ///
 /// Widths follow [`crate::cmdline_ui::text_cells`]: a wide character covers two
 /// cells, and a zero-width one is drawn with the character before it.
@@ -466,6 +469,26 @@ pub fn draw_cells(
     cmdline_ui::text_cells(text)
 }
 
+/// Draws a command-line strip's row from the context's origin: `view.shown` on its cells
+/// through [`draw_cells`], and the caret on the cell `view.caret_col`, both in `fg`.
+///
+/// The caret's cell is the one the character after it is drawn on, since both are counted in
+/// cells; a caret placed by cells beside a Pango run would drift from the text it marks.
+pub fn draw_cmdline_row(
+    cr: &cairo::Context,
+    metrics: &CellMetrics,
+    view: &CmdlineView<'_>,
+    fg: Rgb,
+    style: &ResolvedStyle,
+) {
+    let x = view.shown_col as f64 * metrics.cell_w;
+    draw_cells(cr, metrics, x, 0.0, view.shown, fg, style);
+    set_source(cr, fg);
+    let caret_x = view.caret_col as f64 * metrics.cell_w;
+    cr.rectangle(caret_x, 0.0, CMDLINE_CARET_WIDTH, metrics.cell_h);
+    cr.fill().expect("cairo cmdline caret fill failed");
+}
+
 /// Lays out and draws ONE line of free text in `fg`, with the layout's TOP at `y`.
 ///
 /// A sibling of [`draw_glyph`] rather than a widening of it. `draw_glyph` centres a
@@ -473,8 +496,8 @@ pub fn draw_cells(
 /// [`CellMetrics::font`]; the per-pane statusbar has no cells, needs two different
 /// font sizes, and gets its line tops from `crate::statusbar_layout`, which already
 /// reserves a whole line box — so no baseline centring applies here. Widening
-/// `draw_glyph` instead would touch [`paint`], the cursor and the cmdline strip for
-/// nothing.
+/// `draw_glyph` instead would touch [`paint`] and the editor's and a terminal pane's cursor
+/// glyphs for nothing.
 ///
 /// Weight and size ride on the caller's `font`, which is why there is no `style`
 /// argument: `crate::pane_view` builds its three descriptions once and picks

@@ -295,7 +295,7 @@ impl Coordinator {
             // A row resolves through its command, as the `win.` half does; one classifying to `Deferred` or
             // `NoGnomeEquivalent` is never installed, so the menu never shows an item that does nothing.
             let Some(command) = binding.command else {
-                eprintln!(
+                stderr_line!(
                     "wolf-gnome: app-scoped action {:?} carries no command; not installed",
                     binding.action
                 );
@@ -333,7 +333,7 @@ impl Coordinator {
             UiAction::NewWindow => self.open_new_window(app),
             UiAction::QuitApplication => self.quit(app.upcast_ref()),
             other => {
-                eprintln!(
+                stderr_line!(
                     "wolf-gnome: app-scoped ui action not performed: {other:?} needs a window and \
                      belongs in the win. namespace"
                 );
@@ -381,7 +381,6 @@ impl Coordinator {
         };
         let verdict = if moved { "moved" } else { "refused" };
         let line = format!("{SMOKE_TAB_MOVE_PREFIX}{verdict} {target}\n");
-        // Not `eprintln!`, for the reason `check_ready` gives.
         let _ = std::io::stderr().write_all(line.as_bytes());
     }
 
@@ -445,7 +444,7 @@ impl Coordinator {
         }
         let opened: Vec<WindowId> = seeded.iter().map(|(id, _)| *id).collect();
         if opened.is_empty() {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: no window could be opened for any of the {} restored plans; exiting",
                 plans.len()
             );
@@ -482,7 +481,9 @@ impl Coordinator {
         // `restore_plans` never returns an empty vec, so an empty one is a broken invariant, not a
         // condition to handle silently.
         let Some(mut plan) = plans.into_iter().next() else {
-            eprintln!("wolf-gnome: restore_plans returned no plan for a new window; none opened");
+            stderr_line!(
+                "wolf-gnome: restore_plans returned no plan for a new window; none opened"
+            );
             return;
         };
         plan.window_size = state_seam::new_window_size(plan.window_size, self.active_size());
@@ -608,7 +609,9 @@ impl Coordinator {
     /// and a main-loop task drains the listener on each message.
     pub fn listen(&self, app: &adw::Application) {
         let Some(state) = wolf_core::state_dir() else {
-            eprintln!("wolf-gnome: no state directory, so the wolf command cannot reach this app");
+            stderr_line!(
+                "wolf-gnome: no state directory, so the wolf command cannot reach this app"
+            );
             return;
         };
         let (wake_tx, wake_rx) = async_channel::bounded::<()>(1);
@@ -618,7 +621,7 @@ impl Coordinator {
         match OpenListener::bind(&state, wake) {
             Ok(listener) => *self.inner.listener.borrow_mut() = Some(listener),
             Err(err) => {
-                eprintln!("wolf-gnome: the wolf command cannot reach this app: {err}");
+                stderr_line!("wolf-gnome: the wolf command cannot reach this app: {err}");
                 return;
             }
         }
@@ -707,7 +710,7 @@ impl Coordinator {
             .handle(window)
             .is_some_and(|handle| handle.open_file(tab, file.clone(), wait));
         if !opened {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: {} not opened: its tab has closed",
                 file.display()
             );
@@ -1209,7 +1212,7 @@ impl Coordinator {
             return;
         };
         if !store.flush(STATE_FLUSH_TIMEOUT) {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: timed out after {STATE_FLUSH_TIMEOUT:?} waiting for the window state \
                  to be written; the last session may not have been saved"
             );

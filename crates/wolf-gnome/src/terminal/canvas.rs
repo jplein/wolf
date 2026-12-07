@@ -124,7 +124,7 @@ fn backing_surface(
             Some(surface)
         }
         Err(err) => {
-            eprintln!("wolf-gnome: no {width}x{height} terminal surface: {err}");
+            stderr_line!("wolf-gnome: no {width}x{height} terminal surface: {err}");
             None
         }
     }

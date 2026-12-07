@@ -509,7 +509,7 @@ pub fn build_empty_state() -> gtk::Widget {
     button.add_css_class("pill");
     button.connect_clicked(|button| {
         if let Err(err) = button.activate_action(OPEN_FOLDER_ACTION, None) {
-            eprintln!("wolf-gnome: failed to activate {OPEN_FOLDER_ACTION}: {err}");
+            stderr_line!("wolf-gnome: failed to activate {OPEN_FOLDER_ACTION}: {err}");
         }
     });
 
@@ -683,7 +683,7 @@ impl AppShell {
                 None => match ui_action_for_front_end_action(binding.action) {
                     Some(ui_action) => ui_action,
                     None => {
-                        eprintln!(
+                        stderr_line!(
                             "wolf-gnome: action {:?} carries no command and no front-end \
                              classification; not installed",
                             binding.action
@@ -693,7 +693,7 @@ impl AppShell {
                 },
             };
             let Some(("win", name)) = binding.action.split_once('.') else {
-                eprintln!(
+                stderr_line!(
                     "wolf-gnome: action {:?} has no `app.`/`win.` namespace prefix; not installed",
                     binding.action
                 );
@@ -777,7 +777,7 @@ impl AppShell {
             if let Err(err) =
                 gtk::prelude::WidgetExt::activate_action(&shell.inner.window, action, None)
             {
-                eprintln!("wolf-gnome: failed to activate {action}: {err}");
+                stderr_line!("wolf-gnome: failed to activate {action}: {err}");
                 return glib::Propagation::Proceed;
             }
             glib::Propagation::Stop
@@ -1983,7 +1983,7 @@ impl AppShell {
             PaletteAction::OpenRecentFolder(path) => self.open_folder(path),
             PaletteAction::SwitchWindow(index) => self.raise_window(index),
             PaletteAction::Unsupported(reason) => {
-                eprintln!("wolf-gnome: palette activation not performed: {reason}");
+                stderr_line!("wolf-gnome: palette activation not performed: {reason}");
             }
         }
     }
@@ -1996,7 +1996,7 @@ impl AppShell {
     /// [`crate::coordinator::Coordinator::raise`]'s to answer.
     fn raise_window(&self, index: WindowId) {
         let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) else {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: Switch to Window not performed: the coordinator is gone, so no \
                  window can be looked up to raise"
             );
@@ -2092,7 +2092,7 @@ impl AppShell {
             // Unreachable through an installed action (install_actions skips these)
             // and already reported by the drain, but never silent either way.
             UiAction::Deferred(reason) | UiAction::NoGnomeEquivalent(reason) => {
-                eprintln!("wolf-gnome: ui action not performed: {reason}");
+                stderr_line!("wolf-gnome: ui action not performed: {reason}");
             }
         }
     }
@@ -2199,7 +2199,7 @@ impl AppShell {
         let home = workspace::home_dir();
         let plans = state_seam::restore_plans(None, None, home.as_deref(), std::path::Path::is_dir);
         let Some(tab) = plans.first().and_then(|plan| plan.tabs.first()) else {
-            eprintln!("wolf-gnome: restore_plans returned no tab for a new tab; none opened");
+            stderr_line!("wolf-gnome: restore_plans returned no tab for a new tab; none opened");
             return;
         };
         let parts = TabParts {
@@ -2303,14 +2303,14 @@ impl AppShell {
     /// fallback here: closing or opening nothing is the only honest answer.
     fn new_window(&self) {
         let Some(app) = self.inner.window.application() else {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: New Window not performed: this window belongs to no application, so \
                  there is nothing to open a second window on"
             );
             return;
         };
         let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) else {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: New Window not performed: the coordinator is gone, so nothing would \
                  own the new window's state"
             );
@@ -2409,11 +2409,11 @@ impl AppShell {
     fn open_folder(&self, path: PathBuf) {
         let path = std::fs::canonicalize(&path).unwrap_or(path);
         let Some(app) = self.inner.window.application() else {
-            eprintln!("wolf-gnome: Open Folder not performed: the window has no application");
+            stderr_line!("wolf-gnome: Open Folder not performed: the window has no application");
             return;
         };
         let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) else {
-            eprintln!("wolf-gnome: Open Folder not performed: the coordinator is gone");
+            stderr_line!("wolf-gnome: Open Folder not performed: the coordinator is gone");
             return;
         };
         let current = self

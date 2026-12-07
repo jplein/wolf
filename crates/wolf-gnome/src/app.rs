@@ -129,7 +129,7 @@ fn pin_unset_xft_dpi() {
     };
     if settings.gtk_xft_dpi() <= 0 {
         settings.set_gtk_xft_dpi(FALLBACK_XFT_DPI);
-        eprintln!("{XFT_DPI_PINNED_PREFIX}{FALLBACK_XFT_DPI}");
+        stderr_line!("{XFT_DPI_PINNED_PREFIX}{FALLBACK_XFT_DPI}");
     }
 }
 
@@ -155,7 +155,7 @@ fn font_pt_override() -> Option<f64> {
 #[must_use]
 pub(crate) fn load_config() -> WolfConfig {
     let Some(dir) = wolf_core::preferences_dir() else {
-        eprintln!(
+        stderr_line!(
             "wolf-gnome: no preferences directory could be resolved; using the built-in defaults"
         );
         return wolf_core::default_config();
@@ -252,7 +252,7 @@ pub(crate) fn smoke_terminal_command() -> Option<TerminalCommand> {
 #[must_use]
 pub(crate) fn open_state_store() -> Option<AppStateStore> {
     let Some(dir) = wolf_core::state_dir() else {
-        eprintln!(
+        stderr_line!(
             "wolf-gnome: no state directory could be resolved; state will not be saved or restored"
         );
         return None;

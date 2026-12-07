@@ -704,7 +704,7 @@ impl PaneInner {
             .as_ref()
             .and_then(|core| core.open_terminal(TerminalTarget::Window(win), Some(command)));
         if opened.is_none() {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: {SMOKE_TERMINAL_ENV} could not open a session running {program}"
             );
         }
@@ -801,7 +801,7 @@ impl PaneInner {
         }
         let leaves = self.tree.borrow().leaves();
         let Some(placement) = open_request::placement(choice.placement, &leaves) else {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: {} not opened: its pane is past the tab's {} panes",
                 path.display(),
                 leaves.len()
@@ -869,7 +869,7 @@ impl PaneInner {
             (current, win)
         };
         if win == 0 {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: {} not opened: Neovim made no window left of the tab",
                 path.display()
             );
@@ -1044,7 +1044,7 @@ impl PaneInner {
             return false;
         };
         if pane_count != 1 {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: {pane_count} panes already exist at restore time; \
                  dropping the saved pane layout"
             );
@@ -1159,7 +1159,9 @@ impl PaneInner {
         };
         let first_id = self.next_pane_id.get();
         let Some((tree, leaf_ids)) = pane_layout::decode(root, first_id) else {
-            eprintln!("wolf-gnome: saved pane layout is unusable; keeping the fresh single pane");
+            stderr_line!(
+                "wolf-gnome: saved pane layout is unusable; keeping the fresh single pane"
+            );
             return;
         };
         let Some(spec) = wolf_core::app_state::tab_rebuild_spec(content) else {
@@ -1173,7 +1175,7 @@ impl PaneInner {
             core.rebuild_layout(&spec)
         };
         if handles.len() != leaf_ids.len() {
-            eprintln!(
+            stderr_line!(
                 "wolf-gnome: rebuild_layout returned {} window handles for {} saved leaves; \
                  keeping the fresh single pane",
                 handles.len(),

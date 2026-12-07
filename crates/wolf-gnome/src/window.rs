@@ -627,7 +627,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
                 .map(|tab| tabs.open_tab(tab_parts(tab)))
                 .collect();
             let Some(first) = tabs.entries().first().cloned() else {
-                eprintln!(
+                stderr_line!(
                     "wolf-gnome: no tab of the window could start its core; the window is not \
                      opened"
                 );
@@ -815,7 +815,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
             if let Err(err) =
                 gtk::prelude::WidgetExt::activate_action(&window, HISTORY_BACK_ACTION, None)
             {
-                eprintln!("wolf-gnome: failed to activate {HISTORY_BACK_ACTION}: {err}");
+                stderr_line!("wolf-gnome: failed to activate {HISTORY_BACK_ACTION}: {err}");
             }
         });
     }
@@ -825,7 +825,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
             if let Err(err) =
                 gtk::prelude::WidgetExt::activate_action(&window, HISTORY_FORWARD_ACTION, None)
             {
-                eprintln!("wolf-gnome: failed to activate {HISTORY_FORWARD_ACTION}: {err}");
+                stderr_line!("wolf-gnome: failed to activate {HISTORY_FORWARD_ACTION}: {err}");
             }
         });
     }
@@ -976,8 +976,6 @@ fn wire_ready_triggers(handle: &WindowHandle, coordinator: Weak<CoordinatorInner
         });
     }
     let Some(clock) = handle.inner.window.frame_clock() else {
-        // Not `eprintln!`, which panics on a failed stderr write: a diagnostic must
-        // never take the application down.
         let _ = std::io::stderr().write_all(
             b"wolf-gnome: the window has no frame clock after present(); the readiness file \
               will never be written\n",
@@ -1024,7 +1022,6 @@ fn wire_geometry_log(
         let line = geometry_log_line(window.upcast_ref(), id, &header, &tab_bar, &overlay);
         let mut last = last.borrow_mut();
         if *last != line {
-            // Not `eprintln!`, for the reason `wire_ready_triggers` gives.
             let _ = std::io::stderr().write_all(line.as_bytes());
             *last = line;
         }
@@ -1130,7 +1127,7 @@ fn wire_keys(
                 || search.owns_keyboard();
             match im_ui::commit_decision(overlay_open, text) {
                 im_ui::CommitDecision::Refuse(reason) => {
-                    eprintln!("wolf-gnome: commit not forwarded: {reason}");
+                    stderr_line!("wolf-gnome: commit not forwarded: {reason}");
                 }
                 im_ui::CommitDecision::Send(events) => {
                     let Some(core) = tabs.selected_core() else {

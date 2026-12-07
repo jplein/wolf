@@ -644,7 +644,7 @@ impl TabHandle {
             if self.inner.close_unchecked.get() {
                 core.kill();
             } else if let Err(err) = core.shutdown() {
-                eprintln!("wolf-gnome: core shutdown error: {err}");
+                stderr_line!("wolf-gnome: core shutdown error: {err}");
             }
         }
     }
@@ -776,7 +776,7 @@ impl TabsInner {
     /// Opens one tab at page `position`, appended when `None`; see [`TabsHandle::open_tab`].
     fn open_tab(self: &Rc<Self>, parts: TabParts, position: Option<i32>) -> Option<TabHandle> {
         if self.closing.get() {
-            eprintln!("wolf-gnome: new tab not opened: the window is closing");
+            stderr_line!("wolf-gnome: new tab not opened: the window is closing");
             return None;
         }
 
@@ -987,7 +987,7 @@ impl TabsInner {
                             }
                         }
                     }
-                    None => eprintln!(
+                    None => stderr_line!(
                         "wolf-gnome: last tab closed but the tab view has no toplevel to close; \
                          the tab keeps its captive Neovim"
                     ),
@@ -1082,7 +1082,7 @@ impl TabsInner {
             .and_then(|root| root.downcast::<gtk::Window>().ok())
         {
             Some(window) => window.close(),
-            None => eprintln!(
+            None => stderr_line!(
                 "wolf-gnome: the window's last tab moved away but its tab view has no toplevel \
                  to close"
             ),

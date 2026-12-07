@@ -24,7 +24,7 @@ use crate::cmdline_ui::{self, PumView, ToastView};
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::mouse;
-use crate::render::{draw_cells, draw_glyph, FALLBACK_BG, FALLBACK_FG};
+use crate::render::{draw_cells, draw_cmdline_row, FALLBACK_BG, FALLBACK_FG};
 use crate::statusbar_layout;
 use crate::CellMetrics;
 
@@ -32,9 +32,6 @@ use super::{px, PaneInner, RGB_MAX};
 
 /// Height of the cmdline strip, in grid rows.
 const CMDLINE_STRIP_ROWS: f64 = 1.0;
-
-/// Width of the command-line caret, in pixels.
-const CMDLINE_CARET_WIDTH: f64 = 2.0;
 
 /// Width of the edge drawn around the toast and the completion popup, in pixels.
 const SURFACE_EDGE_PX: f64 = 1.0;
@@ -49,8 +46,9 @@ impl PaneInner {
     /// Under `ext_messages` (which implicitly enables `ext_cmdline` and sets
     /// `cmdheight=0`) the outer grid 1 empties, so this paints from the folded
     /// [`Snapshot::cmdline`] rather than grid 1's last row: the dialog `prompt`,
-    /// then `firstc`, then the flattened cmdline text, with a caret at the byte
-    /// position `pos`.
+    /// then `firstc`, then the flattened cmdline text, drawn on its cells with a caret at
+    /// the byte position `pos`. [`cmdline_ui::cmdline_view`] scrolls a line wider than the
+    /// strip so the caret stays on it.
     ///
     /// **The `prompt` is drawn, and that is what makes a `confirm()` dialog
     /// answerable.** A confirm's question is a `confirm`-kind message and its options
@@ -90,21 +88,9 @@ impl PaneInner {
         if !snap.cmdline.active {
             return;
         }
-        let prefix = format!("{}{}", snap.cmdline.prompt, snap.cmdline.firstc);
-        let text = snap.cmdline.text();
-        let line = format!("{prefix}{text}");
-        if !line.is_empty() {
-            draw_glyph(cr, metrics, 0.0, 0.0, &line, fg, &style);
-        }
-        let caret_cols = cmdline_ui::cmdline_columns(&prefix, &text, snap.cmdline.pos);
-        let caret_x = caret_cols as f64 * metrics.cell_w;
-        cr.set_source_rgb(
-            f64::from(fg.r) / RGB_MAX,
-            f64::from(fg.g) / RGB_MAX,
-            f64::from(fg.b) / RGB_MAX,
-        );
-        cr.rectangle(caret_x, 0.0, CMDLINE_CARET_WIDTH, metrics.cell_h);
-        cr.fill().expect("cairo cmdline caret fill failed");
+        let (line, _, caret) = cmdline_line(&snap);
+        let view = cmdline_ui::cmdline_view(&line, caret, strip_cols(width, metrics.cell_w));
+        draw_cmdline_row(cr, metrics, &view, fg, &style);
     }
 
     /// The line count, budget and view the toast surface would draw this frame.
@@ -228,7 +214,8 @@ impl PaneInner {
     /// Two anchors, both reusing arithmetic that already exists.
     /// `Pum::grid == -1` anchors to the command line, whose `col` is a BYTE offset
     /// into the cmdline text — [`cmdline_ui::cmdline_columns`] converts it, the same
-    /// call the caret makes. Any other grid anchors to that pane's cell, which is
+    /// call the caret makes, less the strip's scroll, [`cmdline_ui::cmdline_view`]'s
+    /// `first`. Any other grid anchors to that pane's cell, which is
     /// [`crate::editor_inset::grid_rect`]'s rectangle (the centring offset, in the one place
     /// it lives) offset by the pane's own position inside the container.
     fn place_pum(&self, snap: &Snapshot) {
@@ -274,10 +261,14 @@ impl PaneInner {
     /// to the command line and belongs directly above the strip.
     fn pum_anchor(&self, snap: &Snapshot, metrics: &CellMetrics) -> (f64, Option<f64>) {
         if snap.pum.grid < 0 {
-            let prefix = format!("{}{}", snap.cmdline.prompt, snap.cmdline.firstc);
+            let (line, prefix_len, caret) = cmdline_line(snap);
+            let width = f64::from(self.cmdline_area.width());
+            let first =
+                cmdline_ui::cmdline_view(&line, caret, strip_cols(width, metrics.cell_w)).first;
             let byte = usize::try_from(snap.pum.col).unwrap_or(0);
-            let cols = cmdline_ui::cmdline_columns(&prefix, &snap.cmdline.text(), byte);
-            return (cols as f64 * metrics.cell_w, None);
+            let (prefix, text) = line.split_at(prefix_len);
+            let col = cmdline_ui::cmdline_columns(prefix, text, byte).saturating_sub(first);
+            return (col as f64 * metrics.cell_w, None);
         }
         let grid = u64::try_from(snap.pum.grid).unwrap_or(0);
         let panes = self.panes.borrow();
@@ -459,6 +450,29 @@ fn fill_surface(cr: &cairo::Context, width: f64, height: f64, fg: Rgb, bg: Rgb) 
         (height - SURFACE_EDGE_PX).max(0.0),
     );
     cr.stroke().expect("cairo surface edge stroke failed");
+}
+
+/// The strip's whole line, the prompt and `firstc` and then the text, with the byte length of
+/// the prompt and `firstc`, and the caret's column in the line.
+///
+/// One function, with [`strip_cols`], so the strip's paint and the popup's command-line anchor
+/// scroll the same line alike.
+fn cmdline_line(snap: &Snapshot) -> (String, usize, usize) {
+    let prefix = format!("{}{}", snap.cmdline.prompt, snap.cmdline.firstc);
+    let text = snap.cmdline.text();
+    let caret = cmdline_ui::cmdline_columns(&prefix, &text, snap.cmdline.pos);
+    (format!("{prefix}{text}"), prefix.len(), caret)
+}
+
+/// The whole cells across a strip `width` pixels wide, or none when that is not finite and
+/// positive.
+fn strip_cols(width: f64, cell_w: f64) -> usize {
+    let cols = (width / cell_w).floor();
+    if cols.is_finite() && cols > 0.0 {
+        cols as usize
+    } else {
+        0
+    }
 }
 
 /// Computes the cmdline strip's pixel height from the cell height.

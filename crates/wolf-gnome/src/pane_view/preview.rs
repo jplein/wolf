@@ -289,7 +289,9 @@ impl PaneInner {
                 &[],
             ));
             if !content.register_script_message_handler(preview_ui::SCROLL_REPORT_HANDLER, None) {
-                eprintln!("wolf-gnome: the preview scroll report handler could not be registered");
+                stderr_line!(
+                    "wolf-gnome: the preview scroll report handler could not be registered"
+                );
             }
             {
                 let weak = Rc::downgrade(self);
@@ -535,7 +537,7 @@ impl PaneInner {
         if let Some((view, script)) = restyle {
             view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
                 if let Err(err) = result {
-                    eprintln!("wolf-gnome: preview root style failed: {err}");
+                    stderr_line!("wolf-gnome: preview root style failed: {err}");
                 }
             });
         }
@@ -559,7 +561,7 @@ impl PaneInner {
         let script = preview_ui::scroll_to_fraction_js(fraction);
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
             if let Err(err) = result {
-                eprintln!("wolf-gnome: preview scroll restore failed: {err}");
+                stderr_line!("wolf-gnome: preview scroll restore failed: {err}");
             }
         });
     }
@@ -595,11 +597,11 @@ impl PaneInner {
             Ok(script) => {
                 view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
                     if let Err(err) = result {
-                        eprintln!("wolf-gnome: preview fragment scroll failed: {err}");
+                        stderr_line!("wolf-gnome: preview fragment scroll failed: {err}");
                     }
                 })
             }
-            Err(err) => eprintln!(
+            Err(err) => stderr_line!(
                 "wolf-gnome: preview fragment {fragment:?} could not be encoded ({err}); \
                  no scroll issued"
             ),
@@ -648,7 +650,7 @@ impl PaneInner {
         *p.root_style.borrow_mut() = style;
         view.evaluate_javascript(&script, None, None, gio::Cancellable::NONE, |result| {
             if let Err(err) = result {
-                eprintln!("wolf-gnome: preview root style failed: {err}");
+                stderr_line!("wolf-gnome: preview root style failed: {err}");
             }
         });
     }
@@ -792,14 +794,14 @@ impl PaneInner {
                         // A failed swap leaves the previous document and prints; no re-arm, as the next edit reloads.
                         |result| {
                             if let Err(err) = result {
-                                eprintln!("wolf-gnome: preview body swap failed: {err}");
+                                stderr_line!("wolf-gnome: preview body swap failed: {err}");
                             }
                         },
                     );
                     return;
                 }
                 Err(err) => {
-                    eprintln!(
+                    stderr_line!(
                         "wolf-gnome: preview body could not be encoded ({err}); \
                          falling back to a full load"
                     );
