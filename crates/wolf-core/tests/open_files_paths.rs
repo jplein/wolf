@@ -9,16 +9,18 @@
 //!
 //! ## Premises about Neovim
 //!
-//! Measured on the pinned Neovim, on macOS and Linux, and checked by each case through
-//! `expand('%:p')` before it relies on them:
+//! Measured on the pinned Neovim, on macOS and Linux. Through `expand('%:p')`, the focus case
+//! checks that a buffer listed and edited through a link is named by the link's path, before the
+//! retarget, and the rename case checks that `:file b.txt` names the buffer by the link's path.
 //!
 //! - A buffer listed or edited through a link to a file is named by the link's path, not its
-//!   target's, and a loaded buffer keeps that name after the link is retargeted and the buffer
-//!   is entered again.
+//!   target's, and a listed buffer first loaded after its link is retargeted keeps the link's
+//!   name, as the focus case's `:bnext` loads its second buffer.
 //! - `:file <link>` renames the current buffer to the link's path and fires `BufFilePost`, so the
 //!   mirror gets the new name.
-//! - `:badd` of a link to a file another listed buffer already names adds no buffer, so a case
-//!   lists only the links and never their targets.
+//!
+//! The focus case lists only the links and never their targets, because `:badd` of a link to a
+//! file another listed buffer already names adds no buffer.
 
 mod common;
 
