@@ -32,7 +32,7 @@ Prettier's scope, on both platforms, is `**/*.md` minus `.prettierignore`. The g
 
 `prettier-claude` runs `tools/lint/prettier_claude.sh`, the same script both documentation gates of `regina.conf.template` run, over the Markdown of `.claude/skills/regina/`, `.claude/agents/` and `.claude/commands/`, which `.prettierignore`'s `.claude/` entry keeps out of the `prettier` step: that entry is there for `/orchestrate`'s scratch, whose dirty copies must never fail a gate. Why the script passes `--ignore-path .gitignore` is in [the decisions of `tools/lint/`](tools-lint-decisions.md#prettier-over-claude).
 
-`regina-sections` runs `tools/lint/regina_sections_check.sh`, which fails when two copies of a section shared by the regina agent definitions differ. `rust-version` runs `tools/lint/rust_version_check.sh`, which fails when `MODULE.bazel`, `flake.nix` and the Cargo manifests name different Rust versions.
+`regina-sections` runs `tools/lint/regina_sections_check.sh`, which fails when two copies of a section or paragraph that [the agent definitions share](../.claude/skills/regina/README.md#agents) differ. `rust-version` runs `tools/lint/rust_version_check.sh`, which fails when `MODULE.bazel`, `flake.nix` and the Cargo manifests name different Rust versions.
 
 `markdown-size` runs `tools/lint/markdown_size_check.sh`, after `markdown` on Linux and after `rust-version` on macOS. It runs git in the checkout, which a Bazel test action has not, so it is a step of its own on both platforms rather than a member of `//tools/lint:check`. It judges the working tree against `HEAD`, tracked and untracked files alike, so a run on a clean tree checks nothing.
 
