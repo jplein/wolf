@@ -95,6 +95,15 @@ wolf_nvim_test(
 # threads. rg is deliberately absent from `data` and `env`.
 wolf_nvim_test(name = "search_no_rg")
 
+# Own binary: it compares the process's child processes with a baseline.
+wolf_nvim_test(
+    name = "search_cancel",
+    data = ["//bazel/rg:rg_tree"],
+    env = {
+        "WOLF_RG_BIN": "$(rootpath //bazel/rg:rg_tree)/rg/rg",
+    },
+)
+
 rust_test(
     name = "search_projection",
     srcs = ["tests/search_projection.rs"],
@@ -615,6 +624,10 @@ wolf_nvim_test(
     name = "terminal_env",
     size = "medium",
 )
+
+# Own binary: it reads the close-on-exec flag of every descriptor of the process.
+# Unsandboxed also for the real shell in a pty.
+wolf_nvim_test(name = "terminal_cloexec")
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(

@@ -53,7 +53,7 @@ Both platforms link the static archive, `libghostty-vt.a`, so no dylib ships and
 
 A terminal session is a pty master, the child shell, a `wolf_vt::Terminal`, a reader thread named `wolf-term-<id>`, a writer, and a published frame. Each is named by a `TerminalId`, a `u64` from 1, allocated per `WolfCore`, never reused, and stable across Neovim restarts.
 
-Core spawns the shell with `libc::openpty` and `std::process::Command`, whose `pre_exec` calls `setsid` and sets the controlling terminal with `TIOCSCTTY`. There is no pty crate, following the wolf-core decisions' preference for a small hand-rolled module over a dependency.
+Core opens the pty pair through `libc` with each end close-on-exec from the call that opens it: `posix_openpt` with `O_CLOEXEC`, then `grantpt` and `unlockpt`, and the other end through `TIOCGPTPEER` with `O_CLOEXEC` on Linux, or on macOS by opening the name `TIOCPTYGNAME` gives with `O_CLOEXEC`. It spawns the shell with `std::process::Command`, whose `pre_exec` calls `setsid` and sets the controlling terminal with `TIOCSCTTY`. There is no pty crate, following the wolf-core decisions' preference for a small hand-rolled module over a dependency.
 
 - The program is `$SHELL`, else the shell in the user's passwd entry, else `/bin/sh`. The API takes an explicit command as well, so tests run `/bin/sh`.
 - macOS starts a login shell (`-l`), as its terminals do; Linux starts an interactive non-login shell, as GNOME's do.

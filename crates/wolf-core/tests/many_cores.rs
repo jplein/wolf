@@ -86,11 +86,6 @@ const QUIET: Duration = Duration::from_secs(1);
 #[cfg(target_os = "macos")]
 const DESCRIPTORS_MAX: usize = 16384;
 
-/// Room in the macOS child buffer, far above the children of [`CORES`] cores. A reading that
-/// fills it may have missed some, which the reader asserts against.
-#[cfg(target_os = "macos")]
-const CHILDREN_MAX: usize = 1024;
-
 /// One live core and what it keeps open: its file search, whose watch stays live until the core
 /// shuts down, and that search's wake receiver.
 struct Tab {
@@ -218,7 +213,7 @@ impl Reading {
         Self {
             threads: common::thread_names(),
             descriptors: descriptor_labels(),
-            children: child_labels(),
+            children: common::child_labels(),
         }
     }
 
@@ -321,72 +316,6 @@ fn fd_kind(kind: u32) -> &'static str {
         libc::PROX_FDTYPE_FSEVENTS => "fsevents",
         _ => "other",
     }
-}
-
-/// A label, `<pid> <comm> <state>`, for each child of this process, zombies included, from a scan
-/// of every `/proc/<pid>/stat`.
-#[cfg(target_os = "linux")]
-fn child_labels() -> Vec<String> {
-    let me = std::process::id().to_string();
-    std::fs::read_dir("/proc")
-        .expect("failed to list /proc")
-        .filter_map(|entry| {
-            let name = entry.ok()?.file_name().into_string().ok()?;
-            if !name.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            // A process that ended since the listing is skipped.
-            let stat = std::fs::read_to_string(Path::new("/proc").join(&name).join("stat")).ok()?;
-            let open = stat.find('(')?;
-            let close = stat.rfind(')')?;
-            let mut fields = stat[close + 1..].split_whitespace();
-            let state = fields.next()?;
-            let parent = fields.next()?;
-            (parent == me).then(|| format!("{name} {} {state}", &stat[open + 1..close]))
-        })
-        .collect()
-}
-
-/// A label, `<pid> <name>`, for each child of this process, zombies included, through
-/// `proc_listchildpids`. `proc_name` names no zombie, so a zombie's label reads `<no name>`.
-#[cfg(target_os = "macos")]
-fn child_labels() -> Vec<String> {
-    use std::ffi::c_int;
-
-    let pid = std::process::id()
-        .try_into()
-        .expect("the process id fits a pid_t");
-    let mut pids: Vec<libc::pid_t> = vec![0; CHILDREN_MAX];
-    let capacity = c_int::try_from(std::mem::size_of_val(pids.as_slice()))
-        .expect("the child buffer's size fits a c_int");
-    // SAFETY: `pids` is valid for `capacity` bytes, which the call writes at most.
-    let listed = unsafe { libc::proc_listchildpids(pid, pids.as_mut_ptr().cast(), capacity) };
-    let count = usize::try_from(listed).unwrap_or_else(|_| {
-        panic!(
-            "proc_listchildpids failed: {}",
-            std::io::Error::last_os_error()
-        )
-    });
-    assert!(
-        count < CHILDREN_MAX,
-        "proc_listchildpids filled all {CHILDREN_MAX} slots, so the reading may have missed \
-         children and no count from it means anything"
-    );
-    pids.truncate(count);
-
-    pids.iter()
-        .map(|&child| {
-            let mut name = [0u8; 256];
-            let room = u32::try_from(name.len()).expect("the name buffer's size fits a u32");
-            // SAFETY: `name` is valid for `room` bytes, which the call writes at most.
-            let len = unsafe { libc::proc_name(child, name.as_mut_ptr().cast(), room) };
-            let len = usize::try_from(len).unwrap_or(0).min(name.len());
-            if len == 0 {
-                return format!("{child} <no name>");
-            }
-            format!("{child} {}", String::from_utf8_lossy(&name[..len]))
-        })
-        .collect()
 }
 
 /// The names of the three counts, in the order [`Reading::lists`] gives them.

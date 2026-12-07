@@ -65,27 +65,8 @@ pub(crate) fn spawn(
     (cols, rows): (u16, u16),
     cell_px: (u32, u32),
 ) -> io::Result<Spawned> {
-    let mut size = winsize(cols, rows, cell_px);
-    let mut master: RawFd = -1;
-    let mut slave: RawFd = -1;
-    // SAFETY: the out-pointers are valid, `name` and `termp` may be NULL, and `size` outlives
-    // the call (it is `*const` on Linux and `*mut` on macOS; `*mut` coerces to both).
-    let rc = unsafe {
-        libc::openpty(
-            &mut master,
-            &mut slave,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::addr_of_mut!(size),
-        )
-    };
-    if rc != 0 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: openpty succeeded, so both are fresh descriptors this function now owns.
-    let (master, slave) = unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
-    set_cloexec(&master)?;
-    set_cloexec(&slave)?;
+    let (master, slave) = open_pty()?;
+    set_window_size(&master, (cols, rows), cell_px)?;
 
     let mut cmd = Command::new(&command.program);
     cmd.args(&command.args).current_dir(cwd);
@@ -129,6 +110,60 @@ pub(crate) fn spawn(
     drop(cmd);
     set_nonblocking(&master)?;
     Ok(Spawned { child, master })
+}
+
+/// A fresh pty pair, `(master, slave)`, each end close-on-exec from the call that opens it, so
+/// that no fork on another thread can inherit either. See
+/// `specs/terminal-panes.md#terminal-sessions`.
+fn open_pty() -> io::Result<(OwnedFd, OwnedFd)> {
+    // SAFETY: posix_openpt takes only flags.
+    let master = unsafe { libc::posix_openpt(libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC) };
+    if master == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: posix_openpt succeeded, so this function owns the descriptor.
+    let master = unsafe { OwnedFd::from_raw_fd(master) };
+    // SAFETY: both take an open pty master.
+    if unsafe { libc::grantpt(master.as_raw_fd()) } == -1
+        || unsafe { libc::unlockpt(master.as_raw_fd()) } == -1
+    {
+        return Err(io::Error::last_os_error());
+    }
+    let slave = open_slave(&master)?;
+    Ok((master, slave))
+}
+
+/// The slave end of the unlocked `master`, close-on-exec, through `TIOCGPTPEER`.
+#[cfg(target_os = "linux")]
+fn open_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: TIOCGPTPEER takes the flags of the descriptor it opens and returns.
+    let slave = unsafe { libc::ioctl(master.as_raw_fd(), libc::TIOCGPTPEER as _, flags) };
+    if slave == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the ioctl succeeded, so this function owns the descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(slave) })
+}
+
+/// The slave end of the unlocked `master`, close-on-exec, opened by the name `TIOCPTYGNAME`
+/// gives.
+#[cfg(target_os = "macos")]
+fn open_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
+    let mut name = [0 as libc::c_char; 128];
+    let fd = master.as_raw_fd();
+    // SAFETY: TIOCPTYGNAME writes a NUL-terminated name of at most 128 bytes into `name`.
+    if unsafe { libc::ioctl(fd, libc::TIOCPTYGNAME as _, name.as_mut_ptr()) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    let flags = libc::O_RDWR | libc::O_NOCTTY | libc::O_CLOEXEC;
+    // SAFETY: `name` is NUL-terminated.
+    let slave = unsafe { libc::open(name.as_ptr(), flags) };
+    if slave == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: open succeeded, so this function owns the descriptor.
+    Ok(unsafe { OwnedFd::from_raw_fd(slave) })
 }
 
 /// The changes that undo the launcher's: for each name in [`LAUNCH_ENV`], its prior value or
@@ -373,6 +408,7 @@ fn winsize(cols: u16, rows: u16, (cell_w, cell_h): (u32, u32)) -> libc::winsize 
     }
 }
 
+#[cfg(target_os = "macos")]
 fn set_cloexec(fd: &OwnedFd) -> io::Result<()> {
     // SAFETY: F_GETFD and F_SETFD on a descriptor this process owns.
     unsafe {
@@ -398,7 +434,22 @@ pub(crate) fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
 }
 
 /// A close-on-exec, non-blocking pipe: `(read end, write end)`.
+#[cfg(target_os = "linux")]
 pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds: [RawFd; 2] = [-1; 2];
+    // SAFETY: `fds` holds the two descriptors pipe2 writes.
+    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } == -1 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: pipe2 succeeded, so both are fresh descriptors this function now owns.
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
+}
+
+/// A close-on-exec, non-blocking pipe: `(read end, write end)`.
+#[cfg(target_os = "macos")]
+pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
+    // pipe2 needs macOS 27, above the app's minimum, so a fork on another thread before
+    // set_cloexec below inherits the pair.
     let mut fds: [RawFd; 2] = [-1; 2];
     // SAFETY: `fds` holds the two descriptors pipe writes.
     if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {

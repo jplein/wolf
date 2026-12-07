@@ -19,9 +19,9 @@
 //! Matches accumulate in rg EMISSION order (per-file grouped, ascending line
 //! within a file, but not cross-file sorted); the display order is imposed later,
 //! at projection time, by [`crate::search_tree::project`]. Dropping (or
-//! [`SearchSession::cancel`]-ing) a session kills the rg subprocess once the worker
-//! has published it. A cancel before the publish is seen at rg's next output line, so
-//! a search that finds nothing runs rg to its end. The worker reaps rg either way.
+//! [`SearchSession::cancel`]-ing) a session kills the rg subprocess, even one the
+//! worker spawns after the cancel, and rg's exit ends the worker's read, so a search
+//! that has printed nothing stops too. The worker reaps rg either way.
 //!
 //! rg takes the picker walk's ignore rules from [`crate::files::PROJECT_IGNORE`],
 //! so dot-directories such as `.github/` are searched, `.gitignore` applies
@@ -193,8 +193,8 @@ pub(crate) struct SearchHandles {
 /// [`projection`](Self::projection), the capped rows a panel draws.
 ///
 /// Dropping a [`SearchSession`] cancels its streaming task AND kills the rg
-/// subprocess once published (see the [module docs](crate::search)), so closing the panel,
-/// or starting a new search, stops the old rg promptly.
+/// subprocess (see the [module docs](crate::search)), so closing the panel, or starting a
+/// new search, stops the old rg promptly.
 pub struct SearchSession {
     handles: SearchHandles,
     projection: Mutex<SearchProjectionCache>,
@@ -229,8 +229,9 @@ impl SearchSession {
         }
     }
 
-    /// Cancels the streaming task, and kills the rg subprocess if the worker has
-    /// published it. Idempotent; also fired on `Drop`.
+    /// Cancels the streaming task and kills the rg subprocess, or, when the worker
+    /// has yet to publish it, has the worker kill it as it does. Idempotent; also
+    /// fired on `Drop`.
     pub fn cancel(&self) {
         self.handles.cancel.store(true, Ordering::SeqCst);
         if let Some(child) = self.handles.child.lock().as_mut() {
@@ -250,7 +251,8 @@ impl Drop for SearchSession {
 /// The rg subprocess + line-oriented stdout read is blocking IO, so it runs on
 /// `spawn_blocking`. rg's JSON match events are parsed and appended to `state` in
 /// [`SEARCH_BATCH`]-sized chunks (and on every `end` event), bumping `version` and
-/// calling `wake` after the write lock is dropped; `cancel` is checked each line
+/// calling `wake` after the write lock is dropped; `cancel` is checked under the
+/// child slot's lock as the child is published (killing it), and then each line
 /// (breaking + killing the child). On EOF the remainder is appended, `complete`
 /// is set (unless cancelled), any abnormal exit / spawn error is recorded in
 /// `state.error`, and a final `wake` fires. A matching line past
@@ -325,8 +327,15 @@ pub(crate) fn spawn_search(
                 }
             });
         }
-        // Publish the child so a concurrent cancel() can kill it.
-        *child_slot.lock() = Some(child);
+        // Checked under the lock cancel() takes, so a cancel before the publish kills rg here
+        // and one after it finds rg to kill. rg's exit ends the read below either way.
+        let mut slot = child_slot.lock();
+        let cancelled_at_spawn = cancel.load(Ordering::SeqCst);
+        if cancelled_at_spawn {
+            let _ = child.kill();
+        }
+        *slot = Some(child);
+        drop(slot);
 
         let mut batch: Vec<SearchMatch> = Vec::new();
         let mut kept: usize = 0;

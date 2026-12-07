@@ -355,7 +355,7 @@ impl TerminalRegistry {
     }
 
     /// The drawer's running session, or a new one of the user's shell in tabpage `tab`'s
-    /// cwd when it has none. Spawning is `openpty` and fork/exec, never an RPC.
+    /// cwd when it has none. Spawning opens a pty and forks and execs, never an RPC.
     pub(crate) fn drawer_session(&self, tab: Option<i64>) -> std::io::Result<TerminalId> {
         let mut drawer = self.drawer.lock();
         if let Some(id) = drawer.filter(|id| self.is_live(*id)) {

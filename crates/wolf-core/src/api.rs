@@ -1917,8 +1917,8 @@ impl WolfCore {
     /// panicking. Otherwise the rg subprocess is spawned on the core's tokio
     /// runtime; it streams matches into the shared state, bumping `version` and
     /// calling `wake` after each batch and once more when `complete`. Dropping (or
-    /// [`SearchSession::cancel`]-ing) the returned handle kills the rg subprocess
-    /// once the worker has published it, as the [`crate::search`] module docs say.
+    /// [`SearchSession::cancel`]-ing) the returned handle kills the rg subprocess,
+    /// as the [`crate::search`] module docs say.
     #[must_use]
     pub fn start_search(&self, opts: SearchOptions, wake: WakeFn) -> SearchSession {
         let rg_bin = std::env::var("WOLF_RG_BIN")
