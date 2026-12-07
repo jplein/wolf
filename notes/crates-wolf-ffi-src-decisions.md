@@ -1,12 +1,24 @@
 # wolf-ffi/src decisions
 
-Last verified at commit `4fb7537e754f6c190e146c5db7a0fd34f19fffd5`.
+Last verified at commit `2cbbfc92004a8c73500ab2bb4a94db483c7b5836`.
 
 The rationale behind the conventions of [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md). Most of the bridge is an ABI contract, so a change that compiles can still break a consumer silently.
 
 ## Opaque types and transparent structs
 
 swift-bridge emits `Vec` support only for opaque types, and a transparent `swift_repr = "struct"` cannot hold a `String`. So anything returned inside a `Vec`, or carrying an owned `String`, crosses as an opaque type read through accessors.
+
+## Every bridged call is guarded
+
+A panic that unwinds out of an `extern "C"` function aborts the process. Measured with rustc 1.96.1, an `extern "C" fn` that panics bare exits 134 with `panic in a function that cannot unwind`, while one whose body runs the panic under `catch_unwind` returns its neutral value. Every swift-bridge shim is `extern "C"`, and one macOS process holds every window, so a panic in any bridged call would end every tab. The guard needs rustc's default unwinding panic strategy, which the Bazel build of the library keeps by setting none.
+
+swift-bridge generates the shims, so the guard wraps the body each shim calls: a body that is one call of `guarded` leaves nothing outside the catch. A call with no core is only logged and answered. A panic in a `WolfCoreHandle` method leaves that core's state unknown, so the guard takes the core out of the handle, and every later call takes the branch a shut-down core already has. That needs no dead flag beside it, and the front-end shows the core as it shows a Neovim that died.
+
+The guard kills the core rather than shutting it down, because `shutdown` sends `qa!`, which deletes the swap files of unsaved buffers, and a kill keeps them, as an unchecked close does. A killed core fires no wake of its own, so the guard fires it, and the front-end reads `DEAD` at once rather than at an unrelated wake.
+
+`guarded` is public so that `crates/wolf-ffi/tests/panic_guard.rs` can declare its own panicking `extern "C"` entry point: `cfg(test)` never reaches an integration test, and a Cargo feature would need a second Bazel library target and be off under `cargo test --workspace`. So no build of the library holds a deliberate panic.
+
+`//crates/wolf-ffi:guard_rule` checks the rule over the text of `lib.rs`, in the layout rustfmt gives, because the crate has no Rust parser among its dependencies and adding one would move both lockfiles. The `_free` and `Vec` shims swift-bridge generates per opaque type are outside the rule: they run no function `lib.rs` defines, since no type there implements `Drop`, and a macOS tab runs `kill` or `shutdown` before it drops its handle.
 
 ## The wake is a registered C function pointer, not `extern "Swift"`
 
@@ -18,7 +30,7 @@ The obvious design is an `extern "Swift"` symbol, and it is wrong here: a Rust-o
 
 Each per-core callback carries the firing core's wake token, a `u64` minted in `wolf_ffi_start`, so one process-global callback routes each wake to the right core without clobbering. The token identifies one core, which on macOS is one tab's captive Neovim, and the front-end hands the wake to that tab.
 
-The wake fires on whichever thread made the change: a tokio worker for a redraw, the caller's thread for a liveness change inside `block_on_rpc` or `restart_nvim` and for a content search started with no `WOLF_RG_BIN`, which on macOS is the main thread, and a terminal session's `wolf-term-<id>` reader thread for its frames. So the registered thunk always defers to the main queue and never runs the pass inline: off the main thread the pass would touch AppKit, and on it the pass would run in the middle of the core call that fired the wake.
+The wake fires on whichever thread made the change: a tokio worker for a redraw, the caller's thread for a liveness change inside `block_on_rpc` or `restart_nvim`, for a content search started with no `WOLF_RG_BIN` and for a `WolfCoreHandle` call that panicked, which on macOS is the main thread, and a terminal session's `wolf-term-<id>` reader thread for its frames. So the registered thunk always defers to the main queue and never runs the pass inline: off the main thread the pass would touch AppKit, and on it the pass would run in the middle of the core call that fired the wake.
 
 The wake must not touch the `!Send` handle, which is precisely why identity crosses the boundary as a plain `Send` scalar rather than a pointer. The registered thunk must stay `@convention(c)`, so it can capture nothing but globals.
 

@@ -18,6 +18,13 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate: it failed once in a Linux gate in [round-3-11](retrospectives/round-3-11.md), then passed 5 of 5 runs alone. On 2026-11-27 it failed 0 of 20 with `pick_initial_window`'s lowest-grid fallback and 0 of 20 without it, 4 test processes at a time.
 - Cause: unknown. round-3-11's lead, a first pane binding the previous tab's window after `:tabnew`, cannot occur here: each GNOME tab runs its own Neovim, and no `wolf-gnome` code opens a Neovim tabpage.
 
+## `tabpages`: `tabpage_lifecycle_over_the_bridge`
+
+- Target: `cargo test -p wolf-ffi --test tabpages`, Linux.
+- Signature: the test's `poll` at `tabpages.rs:70` panics with `timed out after … waiting for: …` once `FLUSH_TIMEOUT` passes; which wait timed out was not recorded.
+- Rate: it failed once under a whole `cargo test -p wolf-ffi` in pre-session task 5, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
+- Cause: unknown. A guess, not measured: load from the crate's other real-Neovim binaries running alongside it slowed a flush past `FLUSH_TIMEOUT`.
+
 ## `paint_golden`: a crash before any test reports
 
 - Target: `cargo test -p wolf-gnome --test paint_golden`, Linux.

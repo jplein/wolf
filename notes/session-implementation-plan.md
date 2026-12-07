@@ -210,7 +210,7 @@ The unsaved-changes refusal of [§9](../specs/application-state.md#9-closing-a-w
 | The machine restarts        | Every session is gone                                                  | Cold start                                             |
 | The application is upgraded | Servers keep running the version that started them                     | Compatible: attach. Otherwise offer to end and restart |
 
-A server crash is the new failure. A core panic today takes the whole application down, so the server is no worse placed. It should still catch a panic at its message loop where it can, since it holds the user's shells.
+A server crash is the new failure. On macOS a core panic inside a bridged call takes down only that tab's core, so a server that dies of a panic is worse placed than the client it serves. It should catch a panic at its message loop where it can, since it holds the user's shells.
 
 ### Saved state
 

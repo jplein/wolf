@@ -11,10 +11,10 @@ The rationale for the conventions below is in [the decisions of wolf-ffi's tests
 
 ## What the tests cover
 
-Each file's `//!` doc says what it covers. Together they cover the handle's lifecycle, frames and wake routing; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, tabpages and the statusbar; commands, the command palette and the close answers; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview and its other-pane commands; terminal sessions; the theme and the vendored colorscheme, plugin and treesitter trees; the open channel and Open Folder; and, headlessly, frame packing, config, licence notices and the application state.
+Each file's `//!` doc says what it covers. Together they cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, tabpages and the statusbar; commands, the command palette and the close answers; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview and its other-pane commands; terminal sessions; the theme and the vendored colorscheme, plugin and treesitter trees; the open channel and Open Folder; and, headlessly, frame packing, config, licence notices and the application state.
 
 - `bridge_smoke.rs` is the baseline: a core from start to shutdown with no Swift.
-- `generated_bindings.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings and the harness.
+- `generated_bindings.rs`, `guard_rule.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings, the [guard rule](../src/README.md#crossing-the-boundary) and the harness.
 - `terminal_lighthouse.rs` prints its colour table on stderr on every run, which `--nocapture`, or Bazel's `--test_output=all`, shows.
 - `orlando_bg_stress.rs` takes its seed and iteration count from `WOLF_STRESS_SEED` and `WOLF_STRESS_ITERS`.
 
