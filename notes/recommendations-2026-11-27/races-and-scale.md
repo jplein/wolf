@@ -172,7 +172,7 @@ Done: pre-session task 8.
 
 ### P8. The Markdown preview
 
-Open.
+Partly done: the renderer loops and the highlight cache by pre-session task 10; the rest is the session plan's b7.
 
 **Medium. Verified for the cadence and the loop; the rest reported.**
 

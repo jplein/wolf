@@ -40,3 +40,17 @@ What the markers cost the stylesheet is in [the decisions of `src/markdown/`](..
 The font licence notices go in the document head, as an HTML comment before `<style>`, never in the body. An element child of `body.wolf-markdown` would take `:last-child` and satisfy `:not(.wolf-src)`, so the real last block would start matching `:has(~ *:not(.wolf-src))` and lose its bottom-margin reset; prepending one breaks the first-block rule the same way ([the edge rules](../../specs/markdown-stylesheet.md#edge-rules)).
 
 It is measured, not reasoned: moving the comment into the body reddens `first_child_margin_reset_reaches_the_opening_heading`, `first_child_margin_reset_survives_a_multi_anchor_leading_run` and `last_child_margin_reset_reaches_the_closing_block` in [`markdown_render.rs`](../../crates/wolf-core/tests/markdown_render.rs).
+
+## The code-block highlight cache
+
+Neovim's answer for a code block depends on the block's language and text, the highlight groups and the runtimepath. The cache keys on the language and text, and drops every answer when core sees the groups change. It does not see the runtimepath, nor a group change that fires no `ColorScheme` and leaves the default colours alone ([Present limitations](../crates-wolf-core-src-decisions.md#present-limitations)).
+
+`init.lua` sends `wolf_theme` from a `ColorScheme` autocmd, which fires at `:colorscheme`, at a background flip under a named colorscheme such as Lighthouse, and at `:doautocmd ColorScheme`. Neovim's built-in colorscheme, which a checkout without the vendored Lighthouse runs, recolours its groups at a background flip and fires no `ColorScheme`: this was measured on the pinned Neovim with `tools/nvim-probe.sh`. The only sign core gets of that flip is a `default_colors_set` with new colours, so the cache drops at that too.
+
+The redraw fold reports every `default_colors_set`, changed or not, so the cache compares its colours with the last ones and drops only on a difference. Dropping at every one would re-ask Neovim for every block after an event that recoloured nothing.
+
+A render reads the cache, asks Neovim for its misses outside the lock, then stores. A drop can land while it waits, and the answer it gets may be in the old colours, so each drop advances an epoch, and a render whose epoch is stale stores nothing.
+
+A block whose language Neovim cannot highlight is answered `false`, and that answer is kept as `None` too, so such a block is not re-asked at every render. A block with no language is never asked, since the helper answers `false` for an empty language.
+
+A render keeps only its own blocks' answers, which bounds the cache to one document. The cost is that when a core's in-app and browser previews render different documents in turn, each render asks again for every block of its own.

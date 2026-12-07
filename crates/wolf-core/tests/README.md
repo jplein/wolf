@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers. Together they cover attaching to Neov
 
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.
-- `many_cores.rs` prints its per-core costs on stderr even on a pass; under Bazel, `--test_output=all` shows them.
+- `many_cores.rs` prints its per-core costs, and `markdown_render_scale.rs` its render times, on stderr even on a pass; under Bazel, `--test_output=all` shows them.
 
 ## Adding a test file
 

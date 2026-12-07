@@ -85,6 +85,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment ca
 ## Preview
 
 - `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and carries the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
+- `highlight_cache.rs` keeps the code-block highlights of the latest preview render by language and text, shared by a core's in-app and browser previews, and drops them at every `wolf_theme` and every change of the default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - The browser preview's loopback bind, `Host` check, random prefix and path guards are security requirements ([why](../../../notes/wolf-core/preview.md#browser-preview-security), [Preview trust](../../../specs/preview-trust.md#6-the-browser-preview-server)).
 - The browser preview's reload script is the constant `RELOAD_SCRIPT`, which `PREVIEW_CSP`'s hash admits, so no byte of it changes without re-hashing ([Preview trust](../../../specs/preview-trust.md#4-the-browser-preview)); [`tests/browser_preview.rs`](../tests/browser_preview.rs) compares the hash.
 - A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.

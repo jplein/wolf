@@ -9,7 +9,7 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Threading](wolf-core/threading.md): liveness and restart, and threading and locking.
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
 - [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan, publishing a file search, and what a project contains.
-- [Preview](wolf-core/preview.md): browser preview security, the preview position-marker contract and the licence notices in the document head.
+- [Preview](wolf-core/preview.md): browser preview security, the preview position-marker contract, the licence notices in the document head and the code-block highlight cache.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind core's half of the `wolf` command and opening files.
 
@@ -101,4 +101,5 @@ The test reads the sends from `init.lua`'s source rather than recording them as 
 - A file search stopped at its entry cap or time budget takes in a file created after its walk only at the next forced event: a watcher remove or rename, a `.gitignore` edit the watcher judges, a `BufFilePost` or `BufDelete`, a `ShellCmdPost` or `FocusGained`, or a terminal pane losing focus ([why](wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
 - An edit to `.git/info/exclude`, to the global excludes file, or to a `.gitignore` above the session root changes what the walk lists without forcing a rescan. The watcher's filter can also go on judging events by the rules it read before such an edit until the root stops being watched.
 - A launched app that exits before it listens leaves the command polling until `LAUNCH_TIMEOUT`, then exiting `2` saying Wolf is not running.
+- A highlight change that fires no `ColorScheme` and leaves the default colours alone, such as a plain `:hi`, or a parser added while Wolf runs, reaches a preview's code block only when that block's text changes ([why](wolf-core/preview.md#the-code-block-highlight-cache)).
 - Programs the captive Neovim starts, such as `:!` commands, inherit the launcher's variables: Neovim keeps the app's environment, from which `init.lua` reads the treesitter directories.
