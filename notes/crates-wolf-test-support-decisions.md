@@ -30,4 +30,8 @@ On Linux, `execve` fails with `ETXTBSY` while any process holds the file open fo
 
 `write_executable` stages the contents in a scratch file and has `cp` write the file, so no descriptor of the test process ever writes it, and `cp` has exited before the helper returns. A bounded retry on `ExecutableFileBusy` would cover only an exec the test makes itself, never one inside `wolf`, the app, Neovim or a script's interpreter. Where the busy error comes from a shell, on its stderr, the command has already run partway, so a retry would run it twice.
 
-macOS ran a script held open for writing (measured on 2026-12-07), so the race is Linux's, and the helper serves both platforms so that one convention holds. Its test makes the fork land while the helper reads the contents, through a `pre_exec` hook that blocks, so on Linux a helper that wrote the file in its own process fails it on every run. On Linux the test also checks that a control script held open at that fork is busy, so a fork that holds no descriptor cannot pass it vacuously.
+macOS ran a script held open for writing (measured on 2026-12-07), so the race is Linux's, and the helper serves both platforms so that one convention holds.
+
+The helper's test makes the fork land while the helper reads the contents, through a `pre_exec` hook that blocks, so on Linux a helper that holds the file open for writing while it reads the contents fails it on every run. On Linux the test also checks that a control script held open at that fork is busy, so a fork that holds no descriptor cannot pass it vacuously.
+
+A helper that reads the contents whole and only then writes the file in its own process, as `read_to_end` followed by `std::fs::write` would, passes the test, since no fork the reader starts can land after its last read. The helper's doc comment, not its test, guards against that form.
