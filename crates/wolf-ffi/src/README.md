@@ -1,8 +1,8 @@
 # wolf-ffi/src
 
-`lib.rs` is the crate root: one `#[swift_bridge::bridge] mod ffi`, the Rust glue behind it, the wake registrations and the discriminant modules. It builds as a `staticlib`, which the app links through the generated Swift, and as an `rlib`, which the Rust tests drive with no Swift runtime present. `bin/gen_bindings.rs` is the codegen behind `bazel run //crates/wolf-ffi:gen_bindings`, and its `//!` doc says how it lays out `generated/`.
+`lib.rs` is the crate root: one `#[swift_bridge::bridge] mod ffi`, the Rust glue behind it and the wake registrations. `discriminants.rs` holds the discriminant modules, and `mod ffi` stays in `lib.rs`, the one file `gen_bindings` parses. The crate builds as a `staticlib`, which the app links through the generated Swift, and as an `rlib`, which the Rust tests drive with no Swift runtime present. `bin/gen_bindings.rs` is the codegen behind `bazel run //crates/wolf-ffi:gen_bindings`, and its `//!` doc says how it lays out `generated/`.
 
-The doc comment on each public item of `lib.rs` carries its contract. What a call does to the editor is `WolfCore`'s, and the contracts both front-ends consume are in [`architecture.md`](../../../specs/architecture.md#the-corefront-end-contract).
+The doc comment on each public item carries its contract. What a call does to the editor is `WolfCore`'s, and the contracts both front-ends consume are in [`architecture.md`](../../../specs/architecture.md#the-corefront-end-contract).
 
 The rationale for these conventions is in [the bridge's decisions](../../../notes/crates-wolf-ffi-src-decisions.md); the crate's own decisions are in [`../README.md`](../README.md).
 
@@ -10,7 +10,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 
 - Anything returned inside a `Vec`, or carrying an owned `String`, is an opaque `extern "Rust"` type read through accessors. The transparent `swift_repr = "struct"` structs carry scalars and are re-exported at the crate root, so rlib consumers can name them ([why](../../../notes/crates-wolf-ffi-src-decisions.md#opaque-types-and-transparent-structs)).
 - Every entry point is infallible across the boundary. A shut-down core yields an empty-backed value — a `0x0` frame, an empty `Vec`, `""`, `false`, `0` — so Swift needs no error channel.
-- Every function `mod ffi` declares, and every `extern "C"` function in `lib.rs`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A panic in a `WolfCoreHandle` method also kills that core as `kill` does and fires its wake, so `liveness` reads `DEAD`, as for a Neovim that died, and `restart` answers `false`. `//crates/wolf-ffi:guard_rule` checks the rule ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
+- Every function `mod ffi` declares, and every `extern "C"` function in `src/`, is one call of `guarded`, which catches a panic, logs it and returns the call's neutral value: what the call returns when it has nothing to give, as for a shut-down core. A panic in a `WolfCoreHandle` method also kills that core as `kill` does and fires its wake, so `liveness` reads `DEAD`, as for a Neovim that died, and `restart` answers `false`. `//crates/wolf-ffi:guard_rule` checks the rule over every `.rs` file in `src/` ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-bridged-call-is-guarded)).
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
 - `WolfCoreHandle` is main-thread-only, since `WolfCore` is not `Send`, and so are the session handles `FfiFileSearch`, `FfiSearch`, `FfiCommandPalette` and `FfiBufferPicker`.
@@ -34,7 +34,7 @@ A site that needs only a grid's size, the default colours, the cursor's grid or 
 
 ## Discriminants
 
-The constants of the discriminant modules in `lib.rs`, such as `mod kind` and `mod command_kind`, are the ABI: Swift decodes raw integers and mirrors each table by value. Values are appended, never renumbered or reused, and each module's doc comment says what it packs or mirrors ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
+The constants of the discriminant modules in `discriminants.rs`, such as `mod kind` and `mod command_kind`, are the ABI: Swift decodes raw integers and mirrors each table by value. Values are appended, never renumbered or reused, and each module's doc comment says what it packs or mirrors ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
 
 A discriminant module declares its constants through `discriminants!`, which also lists them in the module's `ALL`, and `DISCRIMINANT_TABLES` names every module. `BridgeDiscriminantTests` checks every Swift mirror against its module, name for name and value for value, through `wolf_ffi_discriminant_tables`, `wolf_ffi_discriminant_names` and `wolf_ffi_discriminant`, which the app does not call. A module missing from `DISCRIMINANT_TABLES` leaves its `ALL` unused, which clippy fails as dead code ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-mirror-is-checked-over-the-bridge)).
 

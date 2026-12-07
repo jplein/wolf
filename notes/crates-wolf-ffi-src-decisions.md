@@ -18,7 +18,7 @@ The guard kills the core rather than shutting it down, because `shutdown` sends 
 
 `guarded` is public so that `crates/wolf-ffi/tests/panic_guard.rs` can declare its own panicking `extern "C"` entry point: `cfg(test)` never reaches an integration test, and a Cargo feature would need a second Bazel library target and be off under `cargo test --workspace`. So no build of the library holds a deliberate panic.
 
-`//crates/wolf-ffi:guard_rule` checks the rule over the text of `lib.rs`, in the layout rustfmt gives, because the crate has no Rust parser among its dependencies and adding one would move both lockfiles. The `_free` and `Vec` shims swift-bridge generates per opaque type are outside the rule: they run no function `lib.rs` defines, since no type there implements `Drop`, and a macOS tab runs `kill` or `shutdown` before it drops its handle.
+`//crates/wolf-ffi:guard_rule` checks the rule over the text of every `.rs` file in `src/`, in the layout rustfmt gives, because the crate has no Rust parser among its dependencies and adding one would move both lockfiles. It reads every file so that a definition split out of `lib.rs` stays checked. The `_free` and `Vec` shims swift-bridge generates per opaque type are outside the rule: they run no function the crate defines, since no type in `src/` implements `Drop`, and a macOS tab runs `kill` or `shutdown` before it drops its handle.
 
 ## The wake is a registered C function pointer, not `extern "Swift"`
 
@@ -52,7 +52,7 @@ This distinction governs regeneration. An additive `WolfCoreHandle` method rides
 
 ## Discriminant tables are append-only
 
-The discriminant modules in [`src/lib.rs`](../crates/wolf-ffi/src/lib.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
+The discriminant modules in [`src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
 
 Append at the end, never renumber or reuse. `command_kind` is contiguous from `0` and is the Rust side's record of each `wolf_core::Command` discriminant. The `//crates/wolf-ffi:commands` test requires every `COMMAND_SPECS` row to drain as its index, which turns a renumbering or a reorder into a test failure, and `CommandSeamTests` checks Swift's decode against it over the bridge.
 

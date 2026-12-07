@@ -13,7 +13,7 @@ The rationale for this directory's decisions is in [wolf-ffi's decisions](../../
 
 | Path                        | Contents                                                                                |
 | --------------------------- | --------------------------------------------------------------------------------------- |
-| [`src/`](src/README.md)     | `lib.rs`, the whole bridge surface, plus the codegen binary.                            |
+| [`src/`](src/README.md)     | The bridge surface, rooted at `lib.rs`, plus the codegen binary.                        |
 | `generated/`                | Committed swift-bridge output plus the hand-written `module.modulemap` and wake header. |
 | [`tests/`](tests/README.md) | Integration tests, most driving a real pinned Neovim.                                   |
 
