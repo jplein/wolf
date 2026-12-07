@@ -8,13 +8,14 @@
 doc-lint --root <dir>            # every rule over the tree under <dir>
 doc-lint --root <dir> --skip-doc-anchor   # every rule but doc-anchor
 doc-lint --files <path>...       # the rules not marked under --root, relative to the cwd
+doc-lint --root <dir> --files <path>...   # the same, relative to <dir>
 doc-lint strip <file>            # the file with every comment removed
 doc-lint same-code <old> <new>   # exit 0 when the two differ only in comments
 ```
 
 `--skip-doc-anchor` drops that rule's findings and may be given once; an unknown or repeated flag is a usage error.
 
-Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, and 2 is a usage or I/O error. Paths are root-relative under `--root` and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped, and one that is not a regular file exits 2 before any file is linted.
+Findings go to stdout as `path:line: [rule] message`, sorted by path and then line, and a clean run prints nothing there. Exit status 0 is clean, 1 is findings or, for `same-code`, a code difference, and 2 is a usage or I/O error. Paths are root-relative under `--root` alone and printed as given, less a leading `./`, under `--files`; a `--files` path with no language is skipped, and one that is not a regular file exits 2 before any file is linted.
 
 `strip` removes every comment, doc comments included, and keeps strings verbatim; outside strings it trims trailing whitespace and drops blank lines, so deleting a comment block and the blank lines around it changes nothing. `same-code` strips both files with the language of `<new>`'s name and prints the first differing stripped line.
 
@@ -93,7 +94,7 @@ The candidates are the walked `.rs` files whose root-relative path is the span's
 
 A reference starts at a line start, whitespace or one of `` ` ' " ( [ < ``, begins with `notes/`, `specs/`, `crates/`, `tools/`, `runtime/`, `bazel/` or `resources/`, runs over `[A-Za-z0-9_.@+/-]`, and is cut back to its last `.md` or `.swift` that no word char follows, so `X.swift.md` is a Markdown path. An `#anchor` directly after a `.md` path counts; a `.swift` path is checked for existence alone. A token with no `.md` or `.swift` path, such as the placeholder `notes/<crate>-decisions.md`, is not a reference.
 
-A path into an excluded prefix is no reference. References resolve against the root, or the cwd under `--files`. Anchors follow GitHub over `#`-style headings outside fenced code, as `heading_slug` computes them, and a repeated anchor takes `-1`, `-2` and so on.
+A path into an excluded prefix is no reference. References resolve against `--root`'s dir, or the cwd under `--files` without it. Anchors follow GitHub over `#`-style headings outside fenced code, as `heading_slug` computes them, and a repeated anchor takes `-1`, `-2` and so on.
 
 Under `--root`, the anchored Markdown paths, `<path>.md#<anchor>`, in every string literal of a source file and on every line of a walked file that has no language, is not Markdown and holds no `\0` byte are references too. An anchorless path there is no reference, and the strings of files under `tools/doc-lint/` are never read. A Markdown file gets `md-link` and `md-anchor` instead, and its prose and code spans are not read for anchored paths.
 
