@@ -23,7 +23,7 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Target: `cargo test -p wolf-ffi --test tabpages`, Linux.
 - Signature: the test's `poll` at `tabpages.rs:70` panics with `timed out after … waiting for: …` once `FLUSH_TIMEOUT` passes; which wait timed out was not recorded.
 - Rate: it failed once under a whole `cargo test -p wolf-ffi` in pre-session task 5, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
-- Cause: unknown. A guess, not measured: load from the crate's other real-Neovim binaries running alongside it slowed a flush past `FLUSH_TIMEOUT`.
+- Cause: unknown. A guess, not measured: other load on the shared Linux worker slowed a flush past `FLUSH_TIMEOUT`.
 
 ## `paint_golden`: a crash before any test reports
 
