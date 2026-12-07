@@ -97,7 +97,7 @@ const ONE_PANE: usize = 1;
 /// The two-pane window count reached after a typed `:vsplit`.
 const TWO_PANES: usize = 2;
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
+// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
 /// The Escape key (leaves insert mode back to normal mode).
 const KIND_ESC: u8 = 2;
 

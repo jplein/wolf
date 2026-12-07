@@ -4,9 +4,9 @@ import XCTest
 
 @testable import WolfKeyMap
 
-/// Every Swift mirror of a discriminant module of `crates/wolf-ffi/src/lib.rs`, checked against
-/// the module the linked Rust reports, name for name and value for value; the safe answer each
-/// decoder gives a value no case of its mirror holds; and how such a value is reported.
+/// Every Swift mirror of a discriminant module of `crates/wolf-ffi/src/discriminants.rs`, checked
+/// against the module the linked Rust reports, name for name and value for value; the safe answer
+/// each decoder gives a value no case of its mirror holds; and how such a value is reported.
 ///
 /// A red in the mirror check names the module and the names or values on each side, so it says
 /// which side moved: a name on the Rust side only is a constant with no case, one on the Swift

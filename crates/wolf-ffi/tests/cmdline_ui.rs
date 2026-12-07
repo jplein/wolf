@@ -33,7 +33,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// the sibling tests' `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
+// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
 /// The Esc key (aborts the command line).
 const KIND_ESC: u8 = 2;
 /// The Tab key (triggers cmdline completion).

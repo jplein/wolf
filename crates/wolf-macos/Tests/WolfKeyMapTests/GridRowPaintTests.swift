@@ -6,13 +6,13 @@ import XCTest
 
 final class GridRowPaintTests: XCTestCase {
 
-  // `mod flag` bits in `crates/wolf-ffi/src/lib.rs`, as `GlyphStyleTests` mirrors them.
+  // `mod flag` bits in `crates/wolf-ffi/src/discriminants.rs`, as `GlyphStyleTests` mirrors them.
   private let bold: UInt8 = 1 << 0
   private let underline: UInt8 = 1 << 2
   private let strikethrough: UInt8 = 1 << 4
 
-  /// `mod packed_color`'s is-set bit in `crates/wolf-ffi/src/lib.rs`, written out as the tests'
-  /// input.
+  /// `mod packed_color`'s is-set bit in `crates/wolf-ffi/src/discriminants.rs`, written out as the
+  /// tests' input.
   private let set: UInt32 = 1 << 24
   /// The row's background, and the colour an unset background takes, in `columns`.
   private let rowBg: UInt32 = 0xAA

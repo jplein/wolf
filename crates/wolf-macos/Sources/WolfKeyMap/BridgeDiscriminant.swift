@@ -3,8 +3,8 @@
 
 import Foundation
 
-/// A Swift mirror of one discriminant module of `crates/wolf-ffi/src/lib.rs`: one case per
-/// constant, named its lowerCamelCase, whose raw value is the constant's value.
+/// A Swift mirror of one discriminant module of `crates/wolf-ffi/src/discriminants.rs`: one case
+/// per constant, named its lowerCamelCase, whose raw value is the constant's value.
 /// `BridgeDiscriminantTests` checks every mirror against its module over the bridge.
 public protocol BridgeDiscriminant: CaseIterable, RawRepresentable
 where RawValue: FixedWidthInteger {

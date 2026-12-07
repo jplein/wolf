@@ -37,16 +37,16 @@ const OUTER_GRID: u64 = 1;
 /// A grid id no window draws into.
 const ABSENT_GRID: u64 = 9_999;
 
-/// Mirrors `src/lib.rs`'s `mod packed_color`: the is-set bit above a packed `0x00RRGGBB`.
+/// Mirrors `src/discriminants.rs`'s `mod packed_color`: the is-set bit above a packed `0x00RRGGBB`.
 const SET: u32 = 1 << 24;
 
 /// The `0x00RRGGBB` part of a packed colour.
 const RGB_MASK: u32 = 0x00FF_FFFF;
 
-/// Bold bit, copied from `src/lib.rs`'s `mod flag`.
+/// Bold bit, copied from `src/discriminants.rs`'s `mod flag`.
 const BOLD: u8 = 1 << 0;
 
-/// The vertical-bar cursor shape, copied from `src/lib.rs`'s `mod cursor_shape`.
+/// The vertical-bar cursor shape, copied from `src/discriminants.rs`'s `mod cursor_shape`.
 const SHAPE_VERTICAL: u8 = 2;
 
 /// How long insert mode is left to finish drawing before the baseline frame is taken, as core's

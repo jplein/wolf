@@ -34,7 +34,7 @@ pub use wolf_test_support::{
     PLATFORM_STATE_REL,
 };
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
+// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
 /// A printable character (`ch` carries the Unicode scalar).
 pub const KIND_CHAR: u8 = 0;
 /// The Enter / Return key (executes the typed Ex command).

@@ -40,9 +40,14 @@ _WOLF_FFI_DEPS = [
     "@crates//:tracing",
 ]
 
+_WOLF_FFI_SRCS = glob(
+    ["src/**/*.rs"],
+    exclude = ["src/bin/**"],
+)
+
 rust_library(
     name = "wolf_ffi",
-    srcs = ["src/lib.rs"],
+    srcs = _WOLF_FFI_SRCS,
     crate_name = "wolf_ffi",
     edition = "2021",
     proc_macro_deps = all_crate_deps(proc_macro = True),
@@ -52,7 +57,7 @@ rust_library(
 
 rust_static_library(
     name = "wolf_ffi_staticlib",
-    srcs = ["src/lib.rs"],
+    srcs = _WOLF_FFI_SRCS,
     crate_name = "wolf_ffi",
     edition = "2021",
     proc_macro_deps = all_crate_deps(proc_macro = True),
@@ -328,18 +333,19 @@ rust_test(
     deps = ["//crates/wolf-test-support:wolf_test_support"] + all_crate_deps(normal_dev = True),
 )
 
-# Headless: reads src/lib.rs and checks that every bridged function's body is one guarded call.
+# Headless: reads every .rs file under src/ and checks that every bridged function's body is one
+# guarded call.
 rust_test(
     name = "guard_rule",
     srcs = ["tests/guard_rule.rs"],
     crate_root = "tests/guard_rule.rs",
     size = "small",
     edition = "2021",
-    data = ["src/lib.rs"],
+    data = glob(["src/**/*.rs"]),
     env = {
         "WOLF_TEST_BRIDGE_SRC": "$(rootpath src/lib.rs)",
     },
-    deps = ["//crates/wolf-test-support:wolf_test_support"],
+    deps = ["//crates/wolf-test-support:wolf_test_support"] + all_crate_deps(normal_dev = True),
 )
 
 wolf_nvim_test(name = "rebuild_tab")

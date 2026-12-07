@@ -21,7 +21,7 @@
 //!
 //! Intent kind: SPLIT = 0, FOCUS_DIR = 1. Orientation: HORIZONTAL = 0,
 //! VERTICAL = 1. These MUST match `mod intent_kind` / `mod orientation` in
-//! `wolf-ffi/src/lib.rs` and the Swift `Orientation` / `FocusDir` ports.
+//! `wolf-ffi/src/discriminants.rs` and the Swift `Orientation` / `FocusDir` ports.
 //!
 //! ## What this asserts
 //!

@@ -38,7 +38,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const RESIZE_COLS: u16 = 100;
 const RESIZE_ROWS: u16 = 40;
 
-/// `FfiKeyEvent.kind` of the Insert key; mirrors `INSERT` in `wolf-ffi/src/lib.rs` `mod kind`.
+/// `FfiKeyEvent.kind` of the Insert key; mirrors `INSERT` in `wolf-ffi/src/discriminants.rs`
+/// `mod kind`.
 const KIND_INSERT: u8 = 15;
 
 /// Flattens the current frame's cell texts (row-major) into one string, for a

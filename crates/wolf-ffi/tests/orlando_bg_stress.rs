@@ -71,7 +71,7 @@ const IDLE_STREAK: usize = 3;
 /// Give up waiting for idle after this long (the check then runs anyway).
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/lib.rs` `mod kind`) --
+// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
 const KIND_CHAR: u8 = 0;
 const KIND_ESC: u8 = 2;
 

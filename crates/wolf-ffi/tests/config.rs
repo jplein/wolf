@@ -40,7 +40,7 @@ const CUSTOM_FONT_SIZE: i64 = 16;
 /// A distinct, non-default line-height for the round-trip case.
 const CUSTOM_LINE_HEIGHT: i64 = 150;
 
-// -- Appearance discriminants (mirror `wolf-ffi/src/lib.rs` `mod appearance`) ---
+// -- Appearance discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod appearance`) ---
 /// `appearance: auto` -> `FfiConfig::appearance()` discriminant (the default).
 const APPEARANCE_AUTO: u8 = 0;
 /// `appearance: dark` -> `FfiConfig::appearance()` discriminant.

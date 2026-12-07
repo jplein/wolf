@@ -9,7 +9,7 @@
 //! recent-dirs MRU), reusing `tests/common/mod.rs`.
 //!
 //! The `//crates/wolf-ffi:command_palette` `rust_test` target runs this file under
-//! Bazel. Bridge surface (row kinds mirror `mod palette_row_kind` in `src/lib.rs`):
+//! Bazel. Bridge surface (row kinds mirror `mod palette_row_kind` in `src/discriminants.rs`):
 //!   * `WolfCoreHandle::command_palette(&self) -> FfiCommandPalette`
 //!   * `FfiCommandPalette::add_window(&self, index: u16, cwd: String)`
 //!   * `FfiCommandPalette::record(&self, key: String)`

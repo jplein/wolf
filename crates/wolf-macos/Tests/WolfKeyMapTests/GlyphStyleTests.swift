@@ -6,7 +6,7 @@ import XCTest
 
 final class GlyphStyleTests: XCTestCase {
 
-  // Style-flag bits, mirroring `mod flag` in `crates/wolf-ffi/src/lib.rs` (the
+  // Style-flag bits, mirroring `mod flag` in `crates/wolf-ffi/src/discriminants.rs` (the
   // single source of truth — keep in lock-step).
   private let bold: UInt8 = 1 << 0
   private let italic: UInt8 = 1 << 1

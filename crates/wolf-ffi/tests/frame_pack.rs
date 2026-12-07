@@ -33,7 +33,7 @@ const COLS: usize = 4;
 /// Rows in the default test grid.
 const ROWS: usize = 2;
 
-// Style-flag bit layout, copied verbatim from `src/lib.rs`'s `mod flag` (the
+// Style-flag bit layout, copied verbatim from `src/discriminants.rs`'s `mod flag` (the
 // single source of truth the test asserts against — do not diverge).
 /// Bold bit.
 const BOLD: u8 = 1 << 0;
@@ -46,12 +46,12 @@ const UNDERCURL: u8 = 1 << 3;
 /// Strikethrough bit.
 const STRIKETHROUGH: u8 = 1 << 4;
 
-/// Mirrors `src/lib.rs`'s `mod packed_color`: the is-set bit above a packed `0x00RRGGBB`.
+/// Mirrors `src/discriminants.rs`'s `mod packed_color`: the is-set bit above a packed `0x00RRGGBB`.
 const SET: u32 = 1 << 24;
 /// The `0x00RRGGBB` part of a packed colour.
 const RGB_MASK: u32 = 0x00FF_FFFF;
 
-// Cursor-shape `u8` discriminants, copied verbatim from `src/lib.rs`'s
+// Cursor-shape `u8` discriminants, copied verbatim from `src/discriminants.rs`'s
 // `mod cursor_shape`.
 /// Block cursor discriminant.
 const SHAPE_BLOCK: u8 = 0;

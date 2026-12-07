@@ -3,7 +3,7 @@
 import Foundation
 
 /// The cursor shapes of a terminal frame, mirroring `mod terminal_cursor_style` in
-/// `crates/wolf-ffi/src/lib.rs`.
+/// `crates/wolf-ffi/src/discriminants.rs`.
 public enum TerminalCursorShape: UInt8, BridgeDiscriminant {
   case block = 0
   case bar = 1

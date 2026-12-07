@@ -32,7 +32,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 /// tests' `POLL_INTERVAL`.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-// -- Style-flag bit layout, copied verbatim from `src/lib.rs`'s `mod flag` (the
+// -- Style-flag bit layout, copied verbatim from `src/discriminants.rs`'s `mod flag` (the
 // single source of truth the test asserts against — do not diverge). --
 /// Bold bit.
 const BOLD: u8 = 1 << 0;

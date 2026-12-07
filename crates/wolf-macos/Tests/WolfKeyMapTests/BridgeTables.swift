@@ -4,8 +4,8 @@ import Foundation
 
 @testable import WolfKeyMap
 
-/// The name of every discriminant module of `crates/wolf-ffi/src/lib.rs`, as the linked Rust
-/// reports them.
+/// The name of every discriminant module of `crates/wolf-ffi/src/discriminants.rs`, as the linked
+/// Rust reports them.
 func rustDiscriminantTables() -> [String] {
   wolf_ffi_discriminant_tables().map { $0.as_str().toString() }
 }

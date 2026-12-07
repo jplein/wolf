@@ -105,7 +105,7 @@ A command is a no-parameter, no-return user action, invocable from inside Neovim
 
 One canonical snake_case id derives both faces. `wolf-core`'s `COMMAND_SPECS` maps each id to a PascalCase Ex-command such as `:WolfCloseWindow` (Neovim forces the uppercase first letter) and to an idiomatic Lua function `require('wolf').close_window()`. The mapping is stored explicitly as data rather than computed by a transform, so the registry is the single source of truth.
 
-The registry stays canonical in core, and the front-end maps a discriminant to an action. Only the `command_kind` byte crosses the FFI — the front-end never learns the ids — and the `Command` enum's variant order is that byte, append-only for the reason every discriminant table here is. See [the bridge's decisions](../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only), with the table itself in [`crates/wolf-ffi/src/lib.rs`](../crates/wolf-ffi/src/lib.rs).
+The registry stays canonical in core, and the front-end maps a discriminant to an action. Only the `command_kind` byte crosses the FFI — the front-end never learns the ids — and the `Command` enum's variant order is that byte, append-only for the reason every discriminant table here is. See [the bridge's decisions](../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only), with the table itself in [`crates/wolf-ffi/src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs).
 
 The captive Neovim stays hermetic, and that shapes what a command can be. The `wolf` Lua module and the `:Wolf*` Ex-commands exist for Wolf's own bundled configuration, not as a user keybinding hook. The captive Neovim's one user-config source is `init_user.lua` in `runtime_user/` under Wolf's state directory, which `init.lua` runs as its last statement ([`runtime/nvim/README.md`](../runtime/nvim/README.md#decisions)).
 
@@ -131,7 +131,7 @@ A `wolf_*` notification wakes the front-end when it changes something a front-en
 - `wolf_terminal_open` only hands the window to a runtime task, whose bind wakes the front-end through its own `wolf_buffers` emit.
 - `wolf_cwd` changes `live_cwd`, but the `:cd` that fires it produces its own redraw flush, which arrives after it and wakes.
 
-The FFI-level shape of each contract — the Swift-facing signatures, the opaque handle types, and the discriminant tables that are the ABI — is in [`crates/wolf-ffi/src/lib.rs`](../crates/wolf-ffi/src/lib.rs). What follows is the language-neutral form both front-ends consume.
+The FFI-level shape of each contract — the Swift-facing signatures and the opaque handle types — is in [`crates/wolf-ffi/src/lib.rs`](../crates/wolf-ffi/src/lib.rs), and the discriminant tables that are the ABI are in [`crates/wolf-ffi/src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs). What follows is the language-neutral form both front-ends consume.
 
 ### Output: render state (core → front-end)
 
@@ -204,7 +204,7 @@ Rebuilding a saved layout runs the other way and is a three-party contract rathe
 
 A `Command` is a no-parameter, no-return user action, and its registry is canonical in core: one `CommandSpec { command, id, ex_command, title, menu }` per row of `COMMAND_SPECS`. A single snake_case id derives both faces — the Ex-command `:Wolf<Pascal>` and the Lua function `require('wolf').<snake>()` — and invoking either `rpcnotify`s [`wolf_command`](init-lua-contract.md#wolf_setup_commandschan-commands), which core folds onto the queue behind `drain_commands()` (decision 10). Commands are user-triggered only: nothing is emitted on attach, so a freshly attached core drains empty.
 
-The `Command` variant order is the FFI `command_kind` discriminant and is append-only; the value table lives in [`crates/wolf-ffi/src/lib.rs`](../crates/wolf-ffi/src/lib.rs). Only that discriminant crosses the FFI, so a native menu keeps its own item list while the command palette reads titles and groups from the registry through its own session.
+The `Command` variant order is the FFI `command_kind` discriminant and is append-only; the value table lives in [`crates/wolf-ffi/src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs). Only that discriminant crosses the FFI, so a native menu keeps its own item list while the command palette reads titles and groups from the registry through its own session.
 
 Where a command lands is a front-end decision, and there are three answers: entirely in the shell (the font-size and sidebar commands issue no `InputEvent` at all), in a shell overlay (the pickers and the palette), or back into Neovim as an input event (Terminal, Use full width for content, Close Pane). [Command lifecycle](command-lifecycle.md) walks one end to end and lists what adding a command touches.
 

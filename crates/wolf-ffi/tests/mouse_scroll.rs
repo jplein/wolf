@@ -16,7 +16,7 @@
 //!
 //! The `grid: u64` threads through `wolf_core::{MouseEvent, ScrollEvent}` to
 //! `nvim_input_mouse`; the discriminants live in the `mod mouse_button` /
-//! `mod mouse_action` / `mod scroll_dir` tables in `src/lib.rs`. The
+//! `mod mouse_action` / `mod scroll_dir` tables in `src/discriminants.rs`. The
 //! `//crates/wolf-ffi:mouse_scroll` `rust_test` target runs this file under Bazel.
 //!
 //! ## What this EMPIRICALLY confirms
@@ -45,7 +45,7 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 // -- Mouse/scroll discriminants: mirror `mod mouse_button` / `mouse_action` / `scroll_dir` in
-// `crates/wolf-ffi/src/lib.rs`, in `wolf_core` variant order.
+// `crates/wolf-ffi/src/discriminants.rs`, in `wolf_core` variant order.
 /// `mouse_button::LEFT` — the left button (the only one this test sends).
 const MOUSE_BUTTON_LEFT: u8 = 0;
 /// `mouse_action::PRESS` — button down (positions the cursor under `mouse=a`).

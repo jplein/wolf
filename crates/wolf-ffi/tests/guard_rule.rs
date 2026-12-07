@@ -1,9 +1,12 @@
-//! Guard: the guard rule. Every function `mod ffi` declares, and every `extern "C"` function
-//! `src/lib.rs` defines by hand, has a body that is one call of `wolf_ffi::guarded`.
+//! Guard: the guard rule. Every function `mod ffi` declares, and every `extern "C"` function a
+//! file under `src/` defines by hand, has a body that is one call of `wolf_ffi::guarded`.
 //!
 //! A panic that unwinds out of an `extern "C"` function aborts the process, and with it every tab,
 //! so a bridged function whose body runs anything outside `guarded` is a crash waiting for its
-//! first panic. This test reads `src/lib.rs` as text and lists every body that breaks the rule.
+//! first panic. This test reads every `.rs` file under `src/` as text, its subdirectories
+//! included, so that a split of the crate cannot hide a body from it, and lists every body that
+//! breaks the rule. The declarations come from the `mod ffi` of `src/lib.rs`, and a declaration
+//! may be defined in any of the files.
 //!
 //! The scan reads the layout rustfmt gives, which the format gate holds: a declaration is an
 //! `        fn` line inside a `    extern "Rust" {` block of the column-0 `mod ffi {`, and that
@@ -14,20 +17,27 @@
 //! `guarded(`, every line after it is indented deeper, and only its last may return to that
 //! indentation, to close the call with `)` or `}`. Blank and `//` lines are skipped.
 //!
-//! The source is the `src/lib.rs` runfile Bazel names in `WOLF_TEST_BRIDGE_SRC`, else the file
+//! The source directory is the parent of the `src/lib.rs` runfile Bazel names in
+//! `WOLF_TEST_BRIDGE_SRC`, whose target's `data` globs every `.rs` file under `src/`, else `src/`
 //! beside `CARGO_MANIFEST_DIR`.
+//!
+//! The fixture cases run the same scan over a scratch source directory, so that a file other
+//! than `lib.rs`, and one in a subdirectory, are shown to be read.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wolf_test_support::resolve_test_runfile;
 
-/// The variable Bazel names the `src/lib.rs` runfile in.
+/// The variable Bazel names the `src/lib.rs` runfile in; the scan reads its directory.
 const BRIDGE_SRC_ENV: &str = "WOLF_TEST_BRIDGE_SRC";
 
 /// The rule this test checks, as its failure message states it.
 const RULE: &str = "the guard rule: every function `mod ffi` declares, and every `extern \"C\"` \
-                    function `src/lib.rs` defines by hand, has a body that is one call of \
+                    function a file under `src/` defines by hand, has a body that is one call of \
                     `guarded`";
+
+/// The file, relative to the source directory, whose `mod ffi` holds the declarations.
+const LIB_RS: &str = "lib.rs";
 
 /// The line that opens the bridge module.
 const MOD_FFI: &str = "mod ffi {";
@@ -43,7 +53,9 @@ struct Entry {
     /// The type whose method it is, or `None` for a free function.
     owner: Option<String>,
     name: String,
-    /// The 0-based index of its `fn` line in `src/lib.rs`.
+    /// The index of the file it is in, among the files the scan read.
+    file: usize,
+    /// The 0-based index of its `fn` line in that file.
     line: usize,
 }
 
@@ -57,10 +69,51 @@ impl Entry {
     }
 }
 
-/// The `src/lib.rs` this build compiled.
-fn lib_rs() -> PathBuf {
+/// What [`scan`] found under one source directory.
+struct Scan {
+    /// The number of functions `mod ffi` declares.
+    declared: usize,
+    /// The number of hand-written `extern "C"` functions.
+    extern_c: usize,
+    /// The 1-based lines of `lib.rs` that open and close `mod ffi`.
+    ffi_lines: (usize, usize),
+    /// Every break of the rule, and every entry the scan could not map to one definition.
+    failures: Vec<String>,
+}
+
+/// The `src/` directory this build compiled.
+fn src_dir() -> PathBuf {
     resolve_test_runfile(BRIDGE_SRC_ENV)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/lib.rs"))
+        .and_then(|lib| lib.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src"))
+}
+
+/// Every `.rs` file under `dir`, in its subdirectories too, sorted by path. Bazel's runfiles are
+/// symlinks, so an entry is a directory when the path it names is one.
+fn rust_sources(dir: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(next) = pending.pop() {
+        let entries = std::fs::read_dir(&next)
+            .unwrap_or_else(|e| panic!("failed to list {}: {e}", next.display()));
+        for entry in entries {
+            let path = entry
+                .unwrap_or_else(|e| panic!("failed to read an entry of {}: {e}", next.display()))
+                .path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// `<file> line <n>`, the 1-based place of `line` in the file `names[file]` names.
+fn place(names: &[String], file: usize, line: usize) -> String {
+    format!("{} line {}", names[file], line + 1)
 }
 
 /// The number of leading spaces of `line`.
@@ -99,10 +152,12 @@ fn extern_c_name(line: &str) -> Option<&str> {
     (!name.is_empty() && rest[name.len()..].starts_with('(')).then_some(name)
 }
 
-/// The declarations of `mod ffi`, whose lines are `lines[start..end]`, with every failure of
-/// the declarations' own shape pushed onto `failures`.
+/// The declarations of `mod ffi`, whose lines are `lines[start..end]` of `lib.rs`, the scanned
+/// file at index `file`, with every failure of the declarations' own shape pushed onto
+/// `failures`.
 fn declarations(
     lines: &[&str],
+    file: usize,
     start: usize,
     end: usize,
     failures: &mut Vec<String>,
@@ -145,8 +200,8 @@ fn declarations(
         }
         if types.len() > 1 {
             failures.push(format!(
-                "the `extern \"Rust\"` block at line {} declares {} types ({}), so its methods \
-                 cannot be told apart",
+                "the `extern \"Rust\"` block at {LIB_RS} line {} declares {} types ({}), so its \
+                 methods cannot be told apart",
                 block,
                 types.len(),
                 types.join(", ")
@@ -159,8 +214,8 @@ fn declarations(
                     Some(ty) => Some(ty.clone()),
                     None => {
                         failures.push(format!(
-                            "{name} (line {}): a method in an `extern \"Rust\"` block that \
-                             declares no type",
+                            "{name} ({LIB_RS} line {}): a method in an `extern \"Rust\"` block \
+                             that declares no type",
                             line + 1
                         ));
                         continue;
@@ -169,28 +224,39 @@ fn declarations(
             } else {
                 None
             };
-            entries.push(Entry { owner, name, line });
+            entries.push(Entry {
+                owner,
+                name,
+                file,
+                line,
+            });
         }
     }
     entries
 }
 
-/// The function definitions outside `mod ffi`, keyed by owner and name, and the hand-written
-/// `extern "C"` functions, which are entry points of their own.
-fn definitions(lines: &[&str], ffi_start: usize, ffi_end: usize) -> (Vec<Entry>, Vec<Entry>) {
+/// The function definitions of the scanned file at index `file`, whose lines are `lines`, keyed
+/// by owner and name, and its hand-written `extern "C"` functions, which are entry points of
+/// their own. The lines in `skip`, `mod ffi`'s in `lib.rs`, are passed over.
+fn definitions(
+    lines: &[&str],
+    file: usize,
+    skip: std::ops::Range<usize>,
+) -> (Vec<Entry>, Vec<Entry>) {
     let mut defs = Vec::new();
     let mut extern_c = Vec::new();
     // The type of the column-0 `impl <Type> {` being read; `None` outside one, or inside any
     // other column-0 `impl`.
     let mut owner: Option<String> = None;
     for (i, line) in lines.iter().enumerate() {
-        if (ffi_start..=ffi_end).contains(&i) {
+        if skip.contains(&i) {
             continue;
         }
         if let Some(name) = extern_c_name(line) {
             extern_c.push(Entry {
                 owner: None,
                 name: name.to_string(),
+                file,
                 line: i,
             });
         }
@@ -207,11 +273,13 @@ fn definitions(lines: &[&str], ffi_start: usize, ffi_end: usize) -> (Vec<Entry>,
                 0 => defs.push(Entry {
                     owner: None,
                     name: name.to_string(),
+                    file,
                     line: i,
                 }),
                 4 if owner.is_some() => defs.push(Entry {
                     owner: owner.clone(),
                     name: name.to_string(),
+                    file,
                     line: i,
                 }),
                 _ => {}
@@ -286,17 +354,33 @@ fn body_breaks_rule(lines: &[&str], at: usize) -> Option<String> {
     ))
 }
 
-#[test]
-fn every_bridged_function_is_one_guarded_call() {
-    let path = lib_rs();
-    let source = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+/// Reads every `.rs` file under `src`, takes the declarations from the `mod ffi` of its
+/// `lib.rs`, and checks the rule over every definition and hand-written entry point.
+fn scan(src: &Path) -> Scan {
+    let paths = rust_sources(src);
+    let names: Vec<String> = paths
+        .iter()
+        .map(|path| path.strip_prefix(src).unwrap_or(path).display().to_string())
+        .collect();
+    let sources: Vec<String> = paths
+        .iter()
+        .map(|path| {
+            std::fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("failed to read {}: {e}", path.display()))
+        })
+        .collect();
+    let files: Vec<Vec<&str>> = sources.iter().map(|s| s.lines().collect()).collect();
+
+    let lib = names.iter().position(|n| n == LIB_RS).unwrap_or_else(|| {
         panic!(
-            "failed to read {}: {e}. Under Bazel {BRIDGE_SRC_ENV} must name the src/lib.rs \
-             runfile; under Cargo it is read beside CARGO_MANIFEST_DIR.",
-            path.display()
+            "{} holds no {LIB_RS} among its .rs files ({}), so no declaration could be read. \
+             Under Bazel {BRIDGE_SRC_ENV} must name the src/lib.rs runfile, whose directory is \
+             read; under Cargo src/ is read beside CARGO_MANIFEST_DIR.",
+            src.display(),
+            names.join(", ")
         )
     });
-    let lines: Vec<&str> = source.lines().collect();
+    let lines = &files[lib];
 
     let ffi_start = lines.iter().position(|l| *l == MOD_FFI);
     let ffi_start = ffi_start.unwrap_or_else(|| {
@@ -304,7 +388,7 @@ fn every_bridged_function_is_one_guarded_call() {
             "{} has no column-0 `{MOD_FFI}` line, so no declaration could be read and the rule \
              was checked over nothing. The bridge module was renamed, moved or reformatted, and \
              this scan must follow it.",
-            path.display()
+            paths[lib].display()
         )
     });
     let ffi_end = (ffi_start + 1..lines.len())
@@ -312,23 +396,20 @@ fn every_bridged_function_is_one_guarded_call() {
         .unwrap_or_else(|| panic!("`{MOD_FFI}` at line {} never closes", ffi_start + 1));
 
     let mut failures = Vec::new();
-    let declared = declarations(&lines, ffi_start + 1, ffi_end, &mut failures);
-    let (defs, extern_c) = definitions(&lines, ffi_start, ffi_end);
-
-    assert!(
-        !declared.is_empty(),
-        "no `        fn` declaration was found inside the `{EXTERN_RUST}` blocks of `mod ffi` \
-         (lines {}..{}), so the rule was checked over nothing: the declarations' layout changed \
-         and this scan must follow it.",
-        ffi_start + 1,
-        ffi_end + 1
-    );
-    assert!(
-        !extern_c.is_empty(),
-        "no `{EXTERN_C_FN}<name>(` line was found outside `mod ffi`, though the wake \
-         registrations are hand-written `extern \"C\"` functions, so the hand-written entry \
-         points were checked over nothing: their layout changed and this scan must follow it."
-    );
+    let declared = declarations(lines, lib, ffi_start + 1, ffi_end, &mut failures);
+    let mut defs = Vec::new();
+    let mut extern_c = Vec::new();
+    for (file, lines) in files.iter().enumerate() {
+        let skip = if file == lib {
+            ffi_start..ffi_end + 1
+        } else {
+            0..0
+        };
+        let (file_defs, file_extern_c) = definitions(lines, file, skip);
+        defs.extend(file_defs);
+        extern_c.extend(file_extern_c);
+    }
+    let extern_c_count = extern_c.len();
 
     let mut checked = Vec::new();
     for decl in &declared {
@@ -340,21 +421,22 @@ fn every_bridged_function_is_one_guarded_call() {
             [def] => checked.push(Entry {
                 owner: decl.owner.clone(),
                 name: decl.name.clone(),
+                file: def.file,
                 line: def.line,
             }),
             [] => failures.push(format!(
-                "{} (declared at line {}): no definition was found",
+                "{} (declared at {}): no definition was found",
                 decl.label(),
-                decl.line + 1
+                place(&names, decl.file, decl.line)
             )),
             several => failures.push(format!(
-                "{} (declared at line {}): {} definitions were found, at lines {}",
+                "{} (declared at {}): {} definitions were found, at {}",
                 decl.label(),
-                decl.line + 1,
+                place(&names, decl.file, decl.line),
                 several.len(),
                 several
                     .iter()
-                    .map(|d| (d.line + 1).to_string())
+                    .map(|d| place(&names, d.file, d.line))
                     .collect::<Vec<_>>()
                     .join(", ")
             )),
@@ -363,21 +445,177 @@ fn every_bridged_function_is_one_guarded_call() {
     checked.extend(extern_c);
 
     for entry in &checked {
-        if let Some(reason) = body_breaks_rule(&lines, entry.line) {
+        if let Some(reason) = body_breaks_rule(&files[entry.file], entry.line) {
             failures.push(format!(
-                "{} (line {}): {reason}",
+                "{} ({}): {reason}",
                 entry.label(),
-                entry.line + 1
+                place(&names, entry.file, entry.line)
             ));
         }
     }
 
+    Scan {
+        declared: declared.len(),
+        extern_c: extern_c_count,
+        ffi_lines: (ffi_start + 1, ffi_end + 1),
+        failures,
+    }
+}
+
+#[test]
+fn every_bridged_function_is_one_guarded_call() {
+    let src = src_dir();
+    let found = scan(&src);
+
     assert!(
-        failures.is_empty(),
+        found.declared > 0,
+        "no `        fn` declaration was found inside the `{EXTERN_RUST}` blocks of `mod ffi` \
+         ({LIB_RS} lines {}..{}), so the rule was checked over nothing: the declarations' layout \
+         changed and this scan must follow it.",
+        found.ffi_lines.0,
+        found.ffi_lines.1
+    );
+    assert!(
+        found.extern_c > 0,
+        "no `{EXTERN_C_FN}<name>(` line was found outside `mod ffi`, though the wake \
+         registrations are hand-written `extern \"C\"` functions, so the hand-written entry \
+         points were checked over nothing: their layout changed and this scan must follow it."
+    );
+    assert!(
+        found.failures.is_empty(),
         "{} breaks {RULE}. Each entry below is a bridged function whose body runs something \
          outside `guarded`, so a panic there aborts every tab, or one this scan could not map \
          to a single definition:\n{}",
-        path.display(),
-        failures.join("\n")
+        src.display(),
+        found.failures.join("\n")
+    );
+}
+
+/// The `mod ffi` of a fixture `lib.rs`, in the layout the scan reads: one free function,
+/// `wolf_ffi_probe`.
+const FIXTURE_FFI: &str = "mod ffi {
+    extern \"Rust\" {
+        fn wolf_ffi_probe() -> u32;
+    }
+}
+";
+
+/// A scratch source directory holding `files`, each a path relative to it and its text.
+fn fixture(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("failed to create the fixture's source directory");
+    for (name, text) in files {
+        let path = dir.path().join(name);
+        let parent = path
+            .parent()
+            .expect("a fixture file has a parent directory");
+        std::fs::create_dir_all(parent)
+            .unwrap_or_else(|e| panic!("failed to create {}: {e}", parent.display()));
+        std::fs::write(&path, text)
+            .unwrap_or_else(|e| panic!("failed to write {}: {e}", path.display()));
+    }
+    dir
+}
+
+/// A declared function whose one definition, unguarded, is in a file other than `lib.rs` breaks
+/// the rule, and the failure names that file. A "no definition was found" failure, which names
+/// `lib.rs` alone, means `second.rs` was not read; no failure means its body passed as guarded.
+#[test]
+fn an_unguarded_function_in_another_file_breaks_the_rule() {
+    let dir = fixture(&[
+        (LIB_RS, FIXTURE_FFI),
+        (
+            "second.rs",
+            "pub fn wolf_ffi_probe() -> u32 {\n    let answer = 1;\n    answer\n}\n",
+        ),
+    ]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.failures.len(),
+        1,
+        "the fixture declares `wolf_ffi_probe` and defines it once, unguarded, in second.rs, so \
+         the scan should report one failure; it reported {}:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+    let failure = &found.failures[0];
+    assert!(
+        failure.contains("wolf_ffi_probe"),
+        "the one failure should name `wolf_ffi_probe`, the fixture's one function; it is: \
+         {failure}"
+    );
+    assert!(
+        failure.contains("second.rs"),
+        "the one failure should name second.rs, where the fixture defines `wolf_ffi_probe`; it \
+         is: {failure}"
+    );
+    assert!(
+        failure.contains("not a call of `guarded`"),
+        "the one failure should say the body is not a call of `guarded`, since second.rs's body \
+         opens with `let answer = 1;`; it is: {failure}"
+    );
+}
+
+/// A declared function whose one definition, guarded, is in a file other than `lib.rs` keeps
+/// the rule. A "no definition was found" failure means `second.rs` was not read.
+#[test]
+fn a_guarded_function_in_another_file_keeps_the_rule() {
+    let dir = fixture(&[
+        (LIB_RS, FIXTURE_FFI),
+        (
+            "second.rs",
+            "pub fn wolf_ffi_probe() -> u32 {\n    guarded(None, 0, || 1)\n}\n",
+        ),
+    ]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.declared, 1,
+        "the fixture's `mod ffi` declares one function, `wolf_ffi_probe`; the scan read {}",
+        found.declared
+    );
+    assert!(
+        found.failures.is_empty(),
+        "the fixture defines `wolf_ffi_probe` once, in second.rs, as one call of `guarded`, so \
+         the scan should report no failure; it reported {}:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+}
+
+/// A hand-written `extern "C"` function in a subdirectory of the source directory is an entry
+/// point the rule checks. No failure means the subdirectory was not read.
+#[test]
+fn an_unguarded_entry_point_in_a_subdirectory_breaks_the_rule() {
+    let lib =
+        format!("{FIXTURE_FFI}pub fn wolf_ffi_probe() -> u32 {{\n    guarded(None, 0, || 1)\n}}\n");
+    let dir = fixture(&[
+        (LIB_RS, &lib),
+        (
+            "nested/deep.rs",
+            "#[no_mangle]\npub extern \"C\" fn wolf_ffi_set_probe_wake(token: u64) {\n    \
+             let _ = token;\n}\n",
+        ),
+    ]);
+    let found = scan(dir.path());
+
+    assert_eq!(
+        found.failures.len(),
+        1,
+        "the fixture's lib.rs is guarded, and nested/deep.rs defines one unguarded `extern \"C\"` \
+         function, so the scan should report one failure; it reported {}:\n{}",
+        found.failures.len(),
+        found.failures.join("\n")
+    );
+    let failure = &found.failures[0];
+    assert!(
+        failure.contains("deep.rs"),
+        "the one failure should name nested/deep.rs, where the fixture defines \
+         `wolf_ffi_set_probe_wake`; it is: {failure}"
+    );
+    assert!(
+        failure.contains("not a call of `guarded`"),
+        "the one failure should say the body is not a call of `guarded`, since deep.rs's body \
+         opens with `let _ = token;`; it is: {failure}"
     );
 }

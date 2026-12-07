@@ -18,7 +18,7 @@
 //!
 //! For every row of `wolf_core::COMMAND_SPECS`, typing `:<ex_command><CR>` drains an
 //! `FfiCommand` whose `kind()` is the row's index, and `wolf_ffi_command_kind` of the
-//! row's id is that index too. The `command_kind` constants in `src/lib.rs` are the
+//! row's id is that index too. The `command_kind` constants in `src/discriminants.rs` are the
 //! Rust side's record of each discriminant, so a moved, reordered or inserted value
 //! fails here, while an appended command passes with no edit to this file.
 //!
