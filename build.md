@@ -61,7 +61,7 @@ On macOS the same example runs as `bazel run //crates/wolf-core:grid_dump`, stag
 
 These select cargo's default profiles — `dev` for a build or a run, `test` for a test target — and write into `target/debug`; [the optimized build](#the-optimized-build) is a separate command and a separate output directory.
 
-Most tests spawn the pinned Neovim as a real child process rather than a mock, and they stay headless: `nvim --embed` speaks msgpack-RPC over stdio and needs no TTY, so the suite is safe to run unattended. Cargo discovers every `tests/*.rs`, so nothing needs wiring on this path.
+Most tests spawn the pinned Neovim as a real child process rather than a mock, and they stay headless: `nvim --embed` speaks msgpack-RPC over stdio and needs no TTY, so the suite is safe to run unattended. Cargo discovers every `tests/*.rs`, so nothing needs wiring on this path. Each test binary runs at most the root `.cargo/config.toml`'s `RUST_TEST_THREADS` of its tests at once, and an exported value wins ([test threads](crates/wolf-test-support/README.md#test-threads)).
 
 `cargo test` also runs the rustdoc doctests in `src/**`, which `rust_test` does not. A doctest is therefore Linux-only coverage, the exact mirror of the Bazel wiring gap under [Running the tests](#running-the-tests): a fenced or indented block in a `//!` or `///` comment compiles as Rust unless it is tagged `text` or `ignore`, and a prose list that only looks like code fails there and nowhere else.
 
@@ -70,6 +70,8 @@ The file-open smokes run the `wolf` command beside the app binary, `target/debug
 What each target covers lives with the tests: [`wolf-core/tests`](crates/wolf-core/tests/README.md), [`wolf-ffi/tests`](crates/wolf-ffi/tests/README.md), [`wolf-gnome/tests`](crates/wolf-gnome/tests/README.md). The GTK end-to-end smokes run in that suite rather than opting in: they launch the real window under `cage`, a headless Wayland compositor, and drive it with `wtype`, `grim`, `tesseract`, `wlr-randr`, which resizes the headless output, and [`wolf-pointer-inject`](tools/wolf-pointer-inject/README.md), each scenario under `dbus-run-session`. All of them come from the devShell, and the smokes fail loudly rather than skipping when one is missing, since absence means the suite is running outside `nix develop`.
 
 Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially; unset, the count is `available_parallelism` divided by `DEFAULT_SMOKE_JOBS_CPUS_PER_CAGE`, clamped to between 1 and `DEFAULT_SMOKE_JOBS_CAP`, whose doc comment in `crates/wolf-gnome/tests/smoke_headless/main.rs` carries the measured wall times. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so never overlap them: together they oversubscribe the CPU and stretch the scenarios' fixed settles.
+
+libtest's threads bound the cages too, so a `WOLF_SMOKE_JOBS` above that `RUST_TEST_THREADS` runs no more cages unless `RUST_TEST_THREADS` is exported as high.
 
 Where `TMPDIR` shares a journalled filesystem with `target/`, as on regina's Linux secondary, a real-Neovim wait in a `cargo test` started right after a relinking build can time out while that build's output is written back. Run `sync` between building and testing, as the gate does, for example `cargo test --no-run && sync && cargo test`. [The gate's notes](notes/gates.sh.md#linux-gates) have the measurement.
 
@@ -334,6 +336,8 @@ bazel test //crates/wolf-macos:WolfKeyMapTests --test_output=all \
 ```
 
 `--test_filter=<Class>/<method>` selects one XCTest method, and `--test_filter=<Class>` one class; `--test_arg=--exact` filters no XCTest. rules_swift treats the filter as a regular expression and runs every test whose `<Class>/<method>` contains a match, so `PaneTree` also selects `PaneTreeWeightsTests`. A comma-separated list matches nothing: it fails with `ERROR: No tests were executed` and exits 3. Select several classes with an alternation, as `'--test_filter=^(CellMetricsMathTests|FrameStatsTests)/'`.
+
+A real-Neovim target runs at most `NVIM_TEST_THREADS` of its tests at once ([test threads](crates/wolf-test-support/README.md#test-threads)).
 
 Targets tagged `manual` are excluded from wildcard expansion: the optimized `//crates/wolf-macos:WolfRelease` build with `:InstallWolf`, which is built on it, and the `//tools/lint` fix targets. A plain `bazel test //...` therefore never pulls in an opt rebuild or rewrites a file, while it does run every `//tools/lint` check. Run the `manual` targets explicitly.
 

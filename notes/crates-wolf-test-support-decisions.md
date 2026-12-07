@@ -1,0 +1,25 @@
+# wolf-test-support decisions
+
+Last verified at commit `5d5497476da8981e2264f50cf41102bbd4b7d53c`.
+
+The rationale behind the decisions of [`crates/wolf-test-support/README.md`](../crates/wolf-test-support/README.md).
+
+## Test threads
+
+libtest runs one test per CPU unless told otherwise, and Bazel, at its default `--jobs` and `--local_test_jobs` of `auto`, runs up to one test target per CPU at once. Uncapped, a Bazel host can run the square of its CPUs as Neovim-starting tests at once, 144 on a 12-CPU Mac; capped, at most `NVIM_TEST_THREADS` times its CPUs. Cargo runs one test binary at a time, so its value bounds the whole run, and the two values differ because the runners do.
+
+The cap answers [T6 of the 2026-11-27 review](recommendations-2026-11-27/structure.md#tests-gates-and-build).
+
+The cap sits in `wolf_nvim_test` and the root `.cargo/config.toml` rather than in `gates.sh`, so that it holds for every `bazel test` and `cargo test` in the checkout, the gate's included: the CPUs-squared load comes with any `bazel test //...`. The harness's Rust code cannot set it, because libtest fixes its thread count before any test code runs.
+
+The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `crates/wolf-gnome/tests/smoke_headless/main.rs`. libtest's threads bound the cage slots, as `CageSlots`' doc says, so a lower value would hold the smokes below their measured default, whose wall times that constant's doc gives.
+
+No `cpu:<n>` tag reserves a CPU per thread. The tests mostly wait, and the reservation would cut the targets Bazel runs at once to the CPUs divided by `NVIM_TEST_THREADS`, at a cost no run measured.
+
+Cargo documents `[env]` only for build scripts, rustc and `cargo run`. That it reaches `cargo test`'s binaries is measured by `crates/wolf-core/tests/test_threads.rs`, which fails when the variable is missing. crate_universe never reads the file: in rules_rust 0.71.3, `splicing/splicer.rs`'s `setup_cargo_config` deletes any `.cargo/config.toml` in the spliced workspace, and `MODULE.bazel` sets no `cargo_config`. The Nix package's `wolfPackageSourceFilter` leaves `.cargo/` out.
+
+### The measured cost
+
+On 2026-12-07, on an Apple M4 Pro with 12 CPUs, `bazel test --nocache_test_results //crates/wolf-core/... //crates/wolf-ffi/...` took 31 s and 40 s uncapped and 38 s and 36 s capped. No target timed out under the cap. `NVIM_TEST_THREADS` is the value tried first, kept because the capped runs stayed within a quarter of the uncapped time.
+
+The same day, on regina's Linux worker with 32 threads, `cargo test --locked --workspace --no-fail-fast` took 396 s with `RUST_TEST_THREADS=32` exported and 410 s under the Cargo value.

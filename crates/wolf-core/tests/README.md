@@ -11,7 +11,7 @@ The rationale for the conventions below is in [the decisions of wolf-core's test
 
 ## What the tests cover
 
-Each file's `//!` doc says what it covers. Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception and the pane layout; the name lists of the `init.lua` contract; liveness, restart and saving; the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk; the Markdown and browser previews; opening files and the `wolf` command; the pure modules and config, headlessly; and the process's descriptors, threads and workers.
+Each file's `//!` doc says what it covers. Together they cover attaching to Neovim and the render state folded from its `redraw` stream; input and the blocking queries; commands, Ex interception and the pane layout; the name lists of the `init.lua` contract; liveness, restart and saving; the captive runtime's behaviour, such as autoread, modelines, spell and the user's runtime and parsers; the file search, content search and terminal sessions; the state on disk; the Markdown and browser previews; opening files and the `wolf` command; the pure modules and config, headlessly; the shared harness's flush wait and [test-thread cap](../../wolf-test-support/README.md#test-threads); and the process's descriptors, threads and workers.
 
 - `spawn.rs` is the suite's smoke test: when it fails, nothing else in the real-nvim set is meaningful.
 - The in-source `#[cfg(test)]` tests, `db.rs`'s state-table migration among them, run in `//crates/wolf-core:wolf_core_lib_test`.

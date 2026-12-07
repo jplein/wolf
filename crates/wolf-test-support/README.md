@@ -19,6 +19,12 @@ wolf-core's own `#[cfg(test)]` modules cannot use it: it links wolf-core's libra
 
 `wolf_nvim_test` in [`defs.bzl`](defs.bzl) declares each real-Neovim integration test of wolf-core and wolf-ffi: a `no-sandbox` `rust_test` over `tests/common/mod.rs` and `tests/<name>.rs`, staged with the pinned Neovim and `init.lua`. Its docstring gives its arguments and what it stages and links, and its comments the reasons.
 
+## Test threads
+
+A test binary that starts Neovims runs a bounded number of its tests at once, through libtest's `RUST_TEST_THREADS`, where libtest's default is one per CPU. Under Bazel, `wolf_nvim_test` sets it to `NVIM_TEST_THREADS` in [`defs.bzl`](defs.bzl) for every real-Neovim target of wolf-core and wolf-ffi, and a call's `env` can replace it. Under Cargo, the root [`.cargo/config.toml`](../../.cargo/config.toml) sets it for every `cargo test` in the checkout, wolf-gnome's cage smokes included, and a value already in the environment wins.
+
+The Cargo value is no lower than `DEFAULT_SMOKE_JOBS_CAP` in `smoke_headless`, whose cage slots libtest's threads bound ([why](../../notes/crates-wolf-test-support-decisions.md#test-threads)).
+
 ## Building and testing
 
 It has no tests of its own: the consumers' suites exercise it.
