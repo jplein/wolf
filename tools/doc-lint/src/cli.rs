@@ -11,6 +11,8 @@ const USAGE: &str = "usage:
   doc-lint --root <dir> --skip-doc-anchor
                                    the same, less doc-anchor
   doc-lint --files <path>...       comment rules and doc paths, relative to the cwd
+  doc-lint --root <dir> --files <path>...
+                                   the same, relative to <dir>
   doc-lint strip <file>            the file with every comment removed
   doc-lint same-code <old> <new>   exit 0 when the two differ only in comments";
 
@@ -22,11 +24,12 @@ const USAGE: &str = "usage:
 pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
     let strs: Vec<&str> = args.iter().map(String::as_str).collect();
     match strs.as_slice() {
+        ["--root", dir, "--files", files @ ..] => files_mode(Path::new(dir), files, out, err),
         ["--root", dir, flags @ ..] => match skipped_rules(flags) {
             Some(skipped) => root_mode(Path::new(dir), &skipped, out, err),
             None => usage_error(err),
         },
-        ["--files", files @ ..] => files_mode(files, out, err),
+        ["--files", files @ ..] => files_mode(Path::new("."), files, out, err),
         ["strip", file] => strip_mode(file, out, err),
         ["same-code", old, new] => same_code_mode(old, new, out, err),
         ["-h" | "--help"] => {
@@ -69,13 +72,19 @@ fn root_mode(dir: &Path, skipped: &[Rule], out: &mut dyn Write, err: &mut dyn Wr
     report(&findings, out, err)
 }
 
-fn files_mode(files: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
-    if let Some(missing) = files.iter().find(|f| !Path::new(f).is_file()) {
+/// `--files` over `files`, each read relative to `base`, against which its references resolve:
+/// `--root`'s dir, or else the cwd.
+fn files_mode(base: &Path, files: &[&str], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
+    if !base.is_dir() {
+        let _ = writeln!(err, "doc-lint: {}: not a directory", base.display());
+        return 2;
+    }
+    if let Some(missing) = files.iter().find(|f| !base.join(f).is_file()) {
         let _ = writeln!(err, "doc-lint: {missing}: no such file");
         return 2;
     }
     let paths: Vec<PathBuf> = files.iter().map(PathBuf::from).collect();
-    match check_files(Path::new("."), &paths, &WalkConfig::repo_default()) {
+    match check_files(base, &paths, &WalkConfig::repo_default()) {
         Ok(findings) => report(&findings, out, err),
         Err(e) => {
             let _ = writeln!(err, "doc-lint: {e}");

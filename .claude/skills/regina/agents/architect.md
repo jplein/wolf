@@ -89,11 +89,11 @@ Read a dependency's source on macOS, where Bazel fetches a crate `Cargo.Bazel.lo
 
 Check text the plan quotes in `p`, in a scratch copy of the file it goes into with every edit the plan makes there in place, never alone: rustfmt wraps a statement by its nesting, and a sentence that passes alone can push its paragraph past the markdown checker's limit.
 
-`//tools/lint:rustfmt_files.fix` refuses a file outside the checkout, so run the rustfmt it runs, resolved with `rustfmt=$(nix develop --command sh -c 'bazel build --symlink_prefix=/ @rules_rust//rust/toolchain:current_rustfmt_toolchain && echo "$(bazel info output_base)/$(bazel cquery --output=files @rules_rust//rust/toolchain:current_rustfmt_toolchain)"')`, as `"$rustfmt" --edition 2021 --config skip_children=true --check "$p/q.rs"`. Without `skip_children` it fails on a copy that declares a module in a file of its own, which it looks for beside the copy.
+Check Rust the plan quotes with `nix develop --command bazel run --symlink_prefix=/ //tools/lint:rustfmt_files.fix -- --check "$p/q.rs"`. Under `--check` it takes a file outside the checkout, and checks it without the modules it declares, which rustfmt would look for beside the copy.
 
-Check a comment with `nix develop --command bazel run --symlink_prefix=/ //tools/doc-lint:doc_lint -- --files "$p/q.rs"`, where a `doc-ref` finding means nothing, since it resolves a path against Bazel's runfiles. Check Markdown with `nix develop --command prettier --config .prettierrc --check "$p/q.md"` and `./tools/lint/markdown_check.sh "$p/q.md"`.
+Check a comment with `nix develop --command bazel run --symlink_prefix=/ //tools/doc-lint:doc_lint -- --root "$PWD" --files "$p/q.rs"`, which resolves the paths it names against the checkout and leaves their anchors to `--root` without `--files`. Check Markdown with `nix develop --command prettier --config .prettierrc --check "$p/q.md"` and `./tools/lint/markdown_check.sh "$p/q.md"`.
 
-Check the links of drafted Markdown with the `doc_lint` run above, given `--root "$p/tree"` in place of `--files`: a copy of the checkout with every draft in place, made by `mkdir "$p/tree" && git ls-files -z -co --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$p/tree"`. Only `--root` runs `md-link`, `md-anchor` and `decisions-link`: a README that links another directory's decisions file needs that file to link back, and the plan assigns both links.
+Check the links of drafted Markdown, and a comment's anchors, with the `doc_lint` run above given `--root "$p/tree"` and no `--files`, where `$p/tree` is a copy of the checkout with every draft in place, made by `mkdir "$p/tree" && git ls-files -z -co --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$p/tree"`. Only `--root` without `--files` runs `md-link`, `md-anchor` and `decisions-link`: a README that links another directory's decisions file needs that file to link back, and the plan assigns both links.
 
 ## How much plan
 

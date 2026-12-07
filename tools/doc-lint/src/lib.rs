@@ -230,11 +230,11 @@ pub fn lint_source(display_path: &str, text: &str, lang: Language) -> Vec<Findin
 }
 
 /// The comment limits, `workflow-ref`, `code-count`, `history-word`, `registry-range` and
-/// `doc-ref` for `files`, against `cwd`; no `doc-anchor` or `item-ref`, which `check_root` alone
-/// reports.
+/// `doc-ref` for `files`, with a relative path and every reference resolved against `base`; no
+/// `doc-anchor` or `item-ref`, which `check_root` alone reports.
 ///
 /// Files with no language are skipped. An unreadable file is an error, not a finding.
-pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Result<Vec<Finding>> {
+pub fn check_files(base: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Result<Vec<Finding>> {
     let mut cache = markdown::SlugCache::default();
     let mut findings = Vec::new();
     for file in files {
@@ -242,11 +242,11 @@ pub fn check_files(cwd: &Path, files: &[PathBuf], cfg: &WalkConfig) -> io::Resul
         let Some(lang) = language_for(file) else {
             continue;
         };
-        let bytes = fs::read(cwd.join(file))
+        let bytes = fs::read(base.join(file))
             .map_err(|e| io::Error::new(e.kind(), format!("{display}: {e}")))?;
         let text = String::from_utf8_lossy(&bytes);
         findings.extend(source_findings(
-            cwd, &display, &text, lang, cfg, &mut cache, None,
+            base, &display, &text, lang, cfg, &mut cache, None,
         ));
     }
     sort_findings(&mut findings);

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs rustdoc_links.sh over scratch crates: a broken link in a private item must fail the run,
-# and links between a public and a private item must pass. Must run under /bin/bash 3.2.
+# and links between a public and a private item must pass unwarned. Must run under /bin/bash 3.2.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -79,6 +79,10 @@ fn private() {}
 if [[ "${status}" -ne 0 ]]; then
   fail "${label}: exit ${status}, want 0 (a resolvable link fails the run: warnings are denied" \
     "beside broken links, or cargo doc cannot run here, which leaves the broken case unproven)"
+fi
+if grep -qF -e 'links to private item' <<<"${output}"; then
+  fail "${label}: a private_intra_doc_links warning in the output (the script must allow the" \
+    "lint, since with private items documented such a link resolves)"
 fi
 done_case
 

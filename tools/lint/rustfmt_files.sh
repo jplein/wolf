@@ -38,6 +38,7 @@ fi
 # Both sides are resolved, because a checkout can sit behind a symlink such as /var.
 ROOT="$(realpath "${BUILD_WORKSPACE_DIRECTORY}")"
 FILES=()
+OUTSIDE=()
 refused=0
 for arg in "$@"; do
   # Never the cwd, which under `bazel run` is the runfiles tree.
@@ -55,8 +56,8 @@ for arg in "$@"; do
     real="$(realpath "${path}")"
     if [[ "${real}" != *.rs ]]; then
       reason="not a .rs file"
-    elif [[ "${real}" != "${ROOT}"/* ]]; then
-      reason="not under the checkout ${ROOT}"
+    elif [[ "${real}" != "${ROOT}"/* && "${#CHECK[@]}" -eq 0 ]]; then
+      reason="not under the checkout ${ROOT}, and only --check takes such a file"
     fi
   fi
   if [[ -n "${reason}" ]]; then
@@ -66,10 +67,16 @@ for arg in "$@"; do
   fi
 
   seen=0
-  for f in ${FILES[@]+"${FILES[@]}"}; do
+  for f in ${FILES[@]+"${FILES[@]}"} ${OUTSIDE[@]+"${OUTSIDE[@]}"}; do
     if [[ "${f}" == "${real}" ]]; then seen=1; fi
   done
-  if [[ "${seen}" -eq 0 ]]; then FILES+=("${real}"); fi
+  if [[ "${seen}" -eq 1 ]]; then
+    continue
+  elif [[ "${real}" == "${ROOT}"/* ]]; then
+    FILES+=("${real}")
+  else
+    OUTSIDE+=("${real}")
+  fi
 done
 
 if [[ "${refused}" -ne 0 ]]; then
@@ -77,4 +84,13 @@ if [[ "${refused}" -ne 0 ]]; then
   exit 1
 fi
 
-exec "${RUSTFMT}" --edition 2021 ${CHECK[@]+"${CHECK[@]}"} "${FILES[@]}"
+# A file outside the checkout, which only --check takes, is checked without the modules it
+# declares, since rustfmt would look for them beside it.
+status=0
+if [[ "${#OUTSIDE[@]}" -gt 0 ]]; then
+  "${RUSTFMT}" --edition 2021 --check --config skip_children=true "${OUTSIDE[@]}" || status=$?
+fi
+if [[ "${#FILES[@]}" -gt 0 ]]; then
+  "${RUSTFMT}" --edition 2021 ${CHECK[@]+"${CHECK[@]}"} "${FILES[@]}" || status=$?
+fi
+exit "${status}"

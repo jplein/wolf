@@ -1,5 +1,5 @@
-//! Tests over trees written at run time: the flag that drops a rule from `--root`, and anchored
-//! paths in string literals and in files with no language.
+//! Tests over trees written at run time: the flag that drops a rule from `--root`, anchored paths
+//! in string literals and in files with no language, and `--files` under a `--root`.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -215,4 +215,58 @@ fn anchored_paths_in_strings_and_plain_text_are_checked() {
     );
 
     let _ = fs::remove_dir_all(&root);
+}
+
+/// `--root <dir> --files` reads a relative path under `<dir>` and resolves every reference against
+/// `<dir>`, even in a file outside it, as in a scratch copy of a source file. The copy's directory
+/// holds a decoy of the one target the root lacks, and the cwd holds neither target.
+#[test]
+fn files_under_a_root_resolve_against_that_root() {
+    let scratch = scratch_dir("files-root");
+    let root = scratch.join("root");
+    let outside = scratch.join("outside");
+    let text = "// See notes/kept.md\nfn kept() {}\n\n// See notes/gone.md\nfn gone() {}\n";
+    write_file(&root.join("notes/kept.md"), "# Kept\n");
+    write_file(&root.join("src/q.rs"), text);
+    write_file(&outside.join("q.rs"), text);
+    write_file(&outside.join("notes/gone.md"), "# Gone\n");
+    let dir = root.to_string_lossy().into_owned();
+    let copy = outside.join("q.rs").to_string_lossy().into_owned();
+    let unresolved = "line 1: references resolve against the file's own directory or the cwd, \
+                      not the root: outside/ holds only the decoy, src/ and the cwd neither target";
+
+    let gone = format!("{copy}:4: [doc-ref] notes/gone.md does not exist");
+    assert_run(
+        "--root --files with a path outside the root",
+        &["--root", &dir, "--files", &copy],
+        1,
+        &[(
+            gone.as_str(),
+            "the root's missing target is not reported, or exit 2: --files after --root is \
+             refused",
+        )],
+        unresolved,
+    );
+    assert_run(
+        "--root --files with a path relative to the root",
+        &["--root", &dir, "--files", "src/q.rs"],
+        1,
+        &[(
+            "src/q.rs:4: [doc-ref] notes/gone.md does not exist",
+            "the root's missing target is not reported, or exit 2: the path is read relative to \
+             the cwd, not the root",
+        )],
+        unresolved,
+    );
+
+    let missing = scratch.join("missing").to_string_lossy().into_owned();
+    let (code, out, err) = run_cli(&["--root", &missing, "--files", &copy]);
+    assert!(
+        code == 2 && out.is_empty() && err.contains("not a directory"),
+        "--root naming no directory: want exit 2, empty stdout and `not a directory` on stderr; \
+         got exit {code}. Exit 1 with doc-ref lines means references resolved against a \
+         directory that does not exist.\nstdout:\n{out}stderr:\n{err}"
+    );
+
+    let _ = fs::remove_dir_all(&scratch);
 }

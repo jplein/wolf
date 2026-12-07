@@ -8,6 +8,8 @@ fixer="${here}/rustfmt_files.sh"
 data="${here}/testdata/rustfmt_files"
 formatted="${data}/formatted.rs"
 misformatted="${data}/misformatted.rs"
+# Formatted, and declares a module no copy has a file for, which rustfmt must not look for.
+declares_mod="${data}/declares_mod.rs"
 
 # Made absolute before any cd: Bazel's rootpath is relative to the runfiles root the test starts in.
 if [[ "$#" -gt 0 ]]; then
@@ -32,7 +34,7 @@ if [[ ! -f "${fixer}" ]]; then
   echo "FAIL: ${fixer} not found (under Bazel it must be in the sh_test data)" >&2
   exit 1
 fi
-for fixture in "${formatted}" "${misformatted}"; do
+for fixture in "${formatted}" "${misformatted}" "${declares_mod}"; do
   if [[ ! -f "${fixture}" ]]; then
     echo "FAIL: ${fixture} not found (under Bazel, glob testdata/rustfmt_files into data)" >&2
     exit 1
@@ -41,6 +43,10 @@ done
 # Equal fixtures would make every "formatted" and "untouched" check below pass at once.
 if cmp -s "${formatted}" "${misformatted}"; then
   echo "FAIL: misformatted.rs equals formatted.rs, so no case can tell a change apart" >&2
+  exit 1
+fi
+if ! grep -qx 'mod child;' "${declares_mod}"; then
+  echo "FAIL: declares_mod.rs declares no module, so no case shows its module skipped" >&2
   exit 1
 fi
 
@@ -65,15 +71,18 @@ t="${ws}/${t_rel}"
 d="${scratch}/outside/d.rs"
 # Its path starts with "${ws}", so only a check for "${ws}/" as a prefix refuses it.
 e="${scratch}/ws-sibling/e.rs"
+m="${scratch}/outside/m.rs"
 
 # Regular copies, never runfiles symlinks, which rustfmt would write through.
 reset_tree() {
   rm -rf "${ws}" "${scratch}/outside" "${scratch}/ws-sibling"
   local file
-  for file in "${a}" "${b}" "${t}" "${d}" "${e}" "${f}"; do
+  for file in "${a}" "${b}" "${t}" "${d}" "${e}" "${f}" "${m}"; do
     mkdir -p "$(dirname "${file}")"
     if [[ "${file}" == "${f}" ]]; then
       cp "${formatted}" "${file}"
+    elif [[ "${file}" == "${m}" ]]; then
+      cp "${declares_mod}" "${file}"
     else
       cp "${misformatted}" "${file}"
     fi
@@ -166,6 +175,9 @@ expect_only_formatted() {
   if ! cmp -s "${f}" "${formatted}"; then
     fail "ws/${f_rel} changed although it was already formatted"
   fi
+  if ! cmp -s "${m}" "${declares_mod}"; then
+    fail "outside/m.rs changed although it was already formatted"
+  fi
 }
 
 # R1. A checkout-relative argument from another cwd is formatted in place, and only it.
@@ -251,6 +263,41 @@ if ! grep -q '^ERROR:' "${err}"; then
   fail "no ERROR: line for the missing RUSTFMT"
 fi
 expect_only_formatted
+done_case
+
+# R6. --check writes nothing, so it takes a file outside the checkout and leaves it as it is...
+run "--check ${d#"${scratch}"/}" --check "${d}"
+expect_status 1 "rustfmt --check's status for a file it would change"
+expect_only_formatted
+if ! grep -qF "outside/d.rs" "${out}"; then
+  fail "stdout never names outside/d.rs, so rustfmt did not check it (a refusal also exits 1)"
+fi
+if grep -q '^ERROR:' "${err}"; then
+  fail "the fixer refused a file outside the checkout under --check"
+fi
+done_case
+
+# ...without the modules it declares, which rustfmt would look for beside it.
+run "--check ../outside/m.rs" --check "../outside/m.rs"
+expect_status 0 "1 means it was refused, or rustfmt looked for its module beside it"
+expect_only_formatted
+done_case
+
+# R7. Beside a checkout file, each file is checked and each failure counts.
+run "--check ${f_rel} ${d#"${scratch}"/}" --check "${f_rel}" "${d}"
+expect_status 1 "0 means the outside file's failed check was dropped"
+expect_only_formatted
+if ! grep -qF "outside/d.rs" "${out}"; then
+  fail "stdout never names outside/d.rs, so rustfmt did not check it (a refusal also exits 1)"
+fi
+done_case
+
+run "--check ${a_rel} ${m#"${scratch}"/}" --check "${a_rel}" "${m}"
+expect_status 1 "0 means the checkout file went unchecked beside an outside one"
+expect_only_formatted
+if ! grep -qF "${a_rel}" "${out}"; then
+  fail "stdout never names ${a_rel}, so rustfmt did not check it"
+fi
 done_case
 
 if [[ "${failures}" -gt 0 ]]; then
