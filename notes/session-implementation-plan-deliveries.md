@@ -118,7 +118,7 @@ R3 is done and keeps its status. b3 lifts its `PendingFocus` seams into core wit
 - A6's application-state builder row: c3 replaces the state model it builds.
 - C11's "GNOME handles no termination signal": Quit detaches, so the unsaved check moves to End Session.
 
-**Outside the plan.** No delivery changes or removes S7's signing row, A4's `lib.rs` and `init.lua` rows, D3's other open rows, or the open parts of T3 and T5 to T10, so they stay open.
+**Outside the plan.** No delivery changes or removes S7's signing row, A4's `init.lua` row, D3's other open rows, or the open parts of T3 and T5 to T10, so they stay open.
 
 ## Spikes
 

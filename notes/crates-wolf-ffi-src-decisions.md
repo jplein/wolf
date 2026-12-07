@@ -1,8 +1,12 @@
 # wolf-ffi/src decisions
 
-Last verified at commit `50d0ae1b0162cc8d26a226827dfc965f88525a0c`.
+Last verified at commit `9514d5ecf40094f3ccd2f5c26358f8280b60674e`.
 
 The rationale behind the conventions of [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md). Most of the bridge is an ABI contract, so a change that compiles can still break a consumer silently.
+
+## The crate root keeps the bridge's shape
+
+[`architecture.md`](../specs/architecture.md#the-corefront-end-contract) places the FFI-level shape of each contract, the Swift-facing signatures and the opaque handle types, in `lib.rs`. So `lib.rs` keeps `mod ffi` and the definition of every opaque type and free function it names, and the methods of the opaque types live in modules of their own. A struct defined at the crate root lends its private fields to every module of the crate, so a method in another module builds and reads it with no field widened.
 
 ## Opaque types and transparent structs
 
