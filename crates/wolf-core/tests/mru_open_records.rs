@@ -11,7 +11,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use wolf_core::{InputEvent, Key, MruStore, WolfCore};
+use wolf_core::{InputEvent, MruStore, WolfCore};
 
 /// Markdown opened by the test.
 const DOC: &str = "# mru open test\nbody\n";
@@ -123,12 +123,9 @@ fn open_after_cd_records_in_nvim_cwd_mru() {
     // Start nvim in A, retaining the waiter so we can confirm the `:cd` landed.
     let (core, waiter) = start_core_in_with_waiter(&cwd_a);
 
-    // Drive `:cd <B>` one key at a time, mirroring the file_search `:cd` tests.
+    // Drive `:cd <B>` one key at a time.
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(&core, "cd ");
-    common::type_str(&core, path_b);
-    core.send_input(common::key(Key::Enter));
+    common::ex_command(&core, &format!("cd {path_b}"));
 
     // The pump records an `Open` under its tracked cwd, fed by the wake-less `wolf_cwd` notify,
     // so poll until it reports B: a flush alone may be a late frame that is not the `:cd`'s.

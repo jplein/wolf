@@ -1,11 +1,11 @@
 //! Tests for the pure seams behind the transient overlays: `wolf_gnome::overlay_list`'s
 //! scroll rule, which keeps a selected row in view, and `wolf_gnome::picker::picker_rows`,
-//! the file picker's rows.
+//! the file picker's rows. A guard over the picker's source holds it to the bounded ranker.
 //!
 //! Pure: no display, no Neovim and no compositor. Whether the list applies the scroll rule
 //! when the selection moves is `smoke_headless/editor.rs`'s scroll smoke.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use wolf_core::FileEntry;
 use wolf_gnome::overlay_list::scroll_to_show;
@@ -131,5 +131,55 @@ fn picker_rows_are_the_bounded_rankers_best_rows() {
         "picker_rows(\"\") must give the input's first rows in its order, f0999.md downward, \
          since no entry is in the MRU. Rows from f0000.md upward mean the empty query was \
          sorted by display"
+    );
+}
+
+/// The file picker's source, relative to this crate's root.
+const PICKER_SOURCE: &str = "src/overlays/picker.rs";
+
+/// The lines of [`PICKER_SOURCE`] that are code: every line but those whose text starts with
+/// `//`, so a comment or a doc that names a ranker counts for nothing.
+fn picker_code_lines() -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(PICKER_SOURCE);
+    let text = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "could not read {}: {e}. That path is CARGO_MANIFEST_DIR joined with \
+             `{PICKER_SOURCE}`, so an error here means the picker moved, not that it ranks \
+             differently",
+            path.display()
+        )
+    });
+    text.lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The file picker ranks with `wolf_core::rank_matches_top_n` and never with
+/// `wolf_core::rank_matches`.
+///
+/// The two give the same rows (`crates/wolf-core/tests/rank_bounded.rs`), so no output of
+/// [`picker_rows`] tells them apart, and only the source can. The scan reads the layout rustfmt
+/// gives, in which a call is the name directly followed by `(`.
+#[test]
+fn picker_ranks_with_rank_matches_top_n_and_never_rank_matches() {
+    let code = picker_code_lines();
+    let unbounded: Vec<&String> = code
+        .iter()
+        .filter(|line| {
+            line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+                .any(|word| word == "rank_matches")
+        })
+        .collect();
+    assert!(
+        unbounded.is_empty(),
+        "{PICKER_SOURCE} names `rank_matches`, which sorts and clones every match on each \
+         keystroke, on {unbounded:?}. The picker must rank with `rank_matches_top_n`"
+    );
+    assert!(
+        code.iter().any(|line| line.contains("rank_matches_top_n(")),
+        "{PICKER_SOURCE} calls no `rank_matches_top_n(` outside its comments: the picker's rows \
+         do not come from the bounded ranker in this file, so the check that it never names \
+         `rank_matches` checks nothing"
     );
 }

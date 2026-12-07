@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, ctrl, ex_command, key, poll_until, probe_values, settle_for, type_str, FlushWaiter,
+    ch, ctrl, ex_command, insert_text, poll_until, probe_values, settle_for, type_str, FlushWaiter,
     FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::{Command, Key, LayoutIntent, Liveness, SplitOrientation, WolfCore};
@@ -149,15 +149,6 @@ fn refused(
         std::thread::sleep(POLL_INTERVAL);
     }
     (toast, drained)
-}
-
-/// Inserts `text` at the cursor, returns to normal mode and waits for the edit's flush.
-fn insert_text(core: &WolfCore, waiter: &FlushWaiter, text: &str) {
-    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
-        core.send_input(ch('i'));
-        type_str(core, text);
-        core.send_input(key(Key::Esc));
-    });
 }
 
 /// Edits a new second file, types [`HIDDEN_MARKER`] into it, then edits `first` again, which

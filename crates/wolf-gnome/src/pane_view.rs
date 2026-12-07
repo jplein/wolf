@@ -2555,7 +2555,7 @@ pub struct PaneHandle {
 
 impl PaneHandle {
     /// Returns the pane view's root widget (the vertical box of pane area + cmdline
-    /// strip) for placement in the app's editor overlay.
+    /// strip), the child of the tab page's `gtk::Overlay`.
     #[must_use]
     pub fn widget(&self) -> gtk::Widget {
         self.inner.container.clone().upcast::<gtk::Widget>()
@@ -2569,7 +2569,7 @@ impl PaneHandle {
         self.inner.cmdline_area.clone()
     }
 
-    /// The message toast surface, for placement in the app's editor overlay.
+    /// The message toast surface, a child of the tab page's `gtk::Overlay`.
     ///
     /// An overlay child rather than a taller strip, because the strip's height is
     /// subtracted from the pane area: a strip that grew with its content would issue
@@ -2579,7 +2579,7 @@ impl PaneHandle {
         self.inner.toast_area.clone()
     }
 
-    /// The completion popup surface, for placement in the app's editor overlay.
+    /// The completion popup surface, a child of the tab page's `gtk::Overlay`.
     #[must_use]
     pub fn pum_widget(&self) -> gtk::DrawingArea {
         self.inner.pum_area.clone()

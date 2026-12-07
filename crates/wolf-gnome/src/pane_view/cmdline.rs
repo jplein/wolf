@@ -11,8 +11,9 @@
 //! implicitly enables `ext_cmdline` and sets `cmdheight=0`, so grid 1 is EMPTY and
 //! painting its last row would draw nothing.
 //!
-//! The other two are overlay surfaces above the strip, handed to `app.rs` for
-//! placement by [`super::PaneHandle::toast_widget`] / [`super::PaneHandle::pum_widget`]:
+//! The other two are overlay surfaces above the strip, which `tab_view.rs` adds to the tab
+//! page's `gtk::Overlay` through [`super::PaneHandle::toast_widget`] /
+//! [`super::PaneHandle::pum_widget`]:
 //! [`PaneInner::toast_area`] paints [`Snapshot::toast`] ([`PaneInner::draw_toast`])
 //! and [`PaneInner::pum_area`] paints [`Snapshot::pum`] ([`PaneInner::draw_pum`]).
 

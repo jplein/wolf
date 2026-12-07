@@ -23,6 +23,7 @@
 //! [`assert_search_toggle_fixtures`] checks that, and what each query matches, before a launch.
 
 use wolf_core::app_state::{Sidebar, SidebarMode, Tab, TabContent};
+use wolf_core::MARKDOWN_EXTENSIONS;
 
 use super::extras::{canonical_project, plant_window_state, planted_window};
 use super::sidebar::projsearch_sidebar_band;
@@ -379,8 +380,8 @@ struct Shot {
 /// [`ST_ALL_QUERY`] both of its lines.
 ///
 /// It also asserts the premise the all-files smoke's first capture rests on: [`ST_ALL_MD_FILE`]
-/// ends in `md` or `markdown`, which core's Markdown-only search covers, and [`ST_ALL_TXT_FILE`]
-/// ends in neither, so only the scope tells the two apart.
+/// ends in one of [`wolf_core::MARKDOWN_EXTENSIONS`], which core's Markdown-only search covers,
+/// and [`ST_ALL_TXT_FILE`] in none of them, so only the scope tells the two apart.
 fn assert_search_toggle_fixtures(smoke: &str) {
     let lines = [
         (ST_CASE_LOWER_FILE, ST_CASE_LOWER_LINE, ST_OCR_CASE_LOWER),
@@ -484,21 +485,28 @@ fn assert_search_toggle_fixtures(smoke: &str) {
          rather than the toggle."
     );
     let extension = |file: &'static str| Path::new(file).extension().and_then(OsStr::to_str);
+    let is_markdown = |ext: &str| {
+        MARKDOWN_EXTENSIONS
+            .iter()
+            .any(|md| ext.eq_ignore_ascii_case(md))
+    };
     let md_extension = extension(ST_ALL_MD_FILE);
     assert!(
-        matches!(md_extension, Some("md" | "markdown")),
+        md_extension.is_some_and(is_markdown),
         "{smoke}: ST_ALL_MD_FILE = {ST_ALL_MD_FILE:?} has extension {md_extension:?}, which must \
-         be `md` or `markdown`, extensions core's Markdown-only search covers. Any other file \
-         goes unsearched with `All` off, so the all-files smoke's capture 0 would find nothing \
-         and could not show the panel opening Markdown-only."
+         be one of MARKDOWN_EXTENSIONS = {MARKDOWN_EXTENSIONS:?}, the extensions core's \
+         Markdown-only search covers. A file with none of them goes unsearched with `All` off, \
+         so the all-files smoke's capture 0 would find nothing and could not show the panel \
+         opening Markdown-only."
     );
-    let txt_extension = extension(ST_ALL_TXT_FILE).map(str::to_ascii_lowercase);
+    let txt_extension = extension(ST_ALL_TXT_FILE);
     assert!(
-        matches!(txt_extension.as_deref(), Some(ext) if ext != "md" && ext != "markdown"),
+        txt_extension.is_some_and(|ext| !is_markdown(ext)),
         "{smoke}: ST_ALL_TXT_FILE = {ST_ALL_TXT_FILE:?} has extension {txt_extension:?}, which \
-         must be present and neither `md` nor `markdown`. A Markdown file is searched with `All` \
-         off too, so the all-files smoke's capture 0 would hold its word whichever scope the \
-         panel opens with, and capture 2 could not show `All` widening the search."
+         must be present and none of MARKDOWN_EXTENSIONS = {MARKDOWN_EXTENSIONS:?}. A file with \
+         one of them is searched with `All` off too, so the all-files smoke's capture 0 would \
+         hold its word whichever scope the panel opens with, and capture 2 could not show `All` \
+         widening the search."
     );
 }
 

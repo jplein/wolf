@@ -18,7 +18,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use wolf_core::{Key, RecentDirs, WolfCore};
+use wolf_core::{RecentDirs, WolfCore};
 
 /// The cwd record rides the async `wolf_cwd` notification through `apply_cwd`, so
 /// the recorded row trails the visible redraw flush slightly. Poll rather than
@@ -51,17 +51,13 @@ fn cd_records_directory_at_top_of_recent_dirs() {
          expected an empty MRU before any `:cd`, got {before_any_cd:?}"
     );
 
-    // Drive `:cd <B>` one key at a time through the same input path the front
-    // ends use, mirroring state_save.rs' `:cd` sequence.
+    // Drive `:cd <B>` one key at a time through the same input path the front ends use.
     let (_dir_b, cwd_b) = temp_cwd();
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
 
     // The launch cwd A is never recorded, so rank 0 must be the user-typed B.
     waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(&core, "cd ");
-        common::type_str(&core, path_b);
-        core.send_input(common::key(Key::Enter));
+        common::ex_command(&core, &format!("cd {path_b}"));
     });
     wait_for_recent_top(&core, state_dir.path(), &cwd_b);
 
@@ -77,10 +73,7 @@ fn cd_records_directory_at_top_of_recent_dirs() {
     let (_dir_c, cwd_c) = temp_cwd();
     let path_c = cwd_c.to_str().expect("temp path C should be valid UTF-8");
     waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(&core, "cd ");
-        common::type_str(&core, path_c);
-        core.send_input(common::key(Key::Enter));
+        common::ex_command(&core, &format!("cd {path_c}"));
     });
     wait_for_recent_top(&core, state_dir.path(), &cwd_c);
 

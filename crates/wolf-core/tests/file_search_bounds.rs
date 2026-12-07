@@ -7,15 +7,15 @@
 //! here mutates PROCESS-GLOBAL env vars (`WOLF_SEARCH_MAX_ENTRIES` /
 //! `WOLF_SEARCH_BUDGET_MS` / `WOLF_SEARCH_MAX_DEPTH`) that tune the traversal
 //! caps. A separate binary is a separate process, so those mutations cannot
-//! disturb the 11 existing `file_search.rs` tests (which assume the DEFAULT
-//! caps). Within THIS binary the tests still run concurrently, so a
-//! module-level [`BOUNDS_ENV_LOCK`] serializes the `{set_var; start_file_search;
+//! disturb `file_search.rs`'s tests (which assume the DEFAULT caps). Within
+//! THIS binary the tests still run concurrently, so a module-level
+//! [`BOUNDS_ENV_LOCK`] serializes the `{set_var; start_file_search;
 //! remove_var}` critical section (the caps are read SYNCHRONOUSLY inside
 //! `start_file_search`, so holding the lock across that call is sufficient — no
 //! `serial_test` dependency needed).
 //!
 //! Surface exercised (`files.rs` / `api.rs` `start_file_search`):
-//! - `SearchBounds::from_env()` reads the 3 env vars (defaults 50_000 / 5s / 64).
+//! - `SearchBounds::from_env()` reads those env vars (defaults 50_000 / 5s / 64).
 //! - `FileSearchState.truncated: bool` — set true when the walk stops early at
 //!   the entry cap or the time budget. A cap-/budget-truncated search STILL sets
 //!   `complete = true` (post-loop `!cancel`). Depth pruning does NOT set

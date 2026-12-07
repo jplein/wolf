@@ -103,15 +103,12 @@ fn start_core_in_with_waiter(cwd: &Path) -> (WolfCore, FlushWaiter) {
     (core, waiter)
 }
 
-/// Drives `:cd <dir>` one key at a time through the input pump (mirrors
-/// `file_search.rs`'s `:cd` keystroke pattern). The tempdir paths here are ASCII
-/// and space-free, so the absolute path types literally without `fnameescape`.
+/// Drives `:cd <dir>` one key at a time through [`common::ex_command`]. The
+/// tempdir paths here are ASCII and space-free, so the absolute path types
+/// literally without `fnameescape`.
 fn drive_cd(core: &WolfCore, dir: &Path) {
     let path = dir.to_str().expect("temp path should be valid UTF-8");
-    core.send_input(common::ch(':'));
-    common::type_str(core, "cd ");
-    common::type_str(core, path);
-    core.send_input(common::key(Key::Enter));
+    common::ex_command(core, &format!("cd {path}"));
 }
 
 /// Wedges the captive nvim with a FINITE `vim.uv.sleep`, then settles so nvim is

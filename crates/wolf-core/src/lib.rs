@@ -135,7 +135,8 @@ pub use logging::init_tracing;
 pub use lua_helper::LuaHelper;
 pub use markdown::{
     code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
-    CodeBlockInfo, HighlightSpan, HighlightStyle, PreviewTheme, WidthMode, MARKER_COLUMN_STRIDE,
+    CodeBlockInfo, HighlightSpan, HighlightStyle, PreviewTheme, WidthMode, MARKDOWN_EXTENSIONS,
+    MARKER_COLUMN_STRIDE,
 };
 pub use mru::{MruStore, MRU_LIMIT};
 pub use nav_history::{

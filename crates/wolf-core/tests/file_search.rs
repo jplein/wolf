@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use wolf_core::{FileEntry, FileSearch, Key, MruStore, WolfCore};
+use wolf_core::{FileEntry, FileSearch, MruStore, WolfCore};
 
 /// Settle window used by the cancel test: time to let any in-flight batch land,
 /// and the window over which we assert the version has stopped advancing.
@@ -537,17 +537,13 @@ fn file_search_root_follows_nvim_cd() {
     // FlushWaiter (needed to confirm the `:cd` has been applied before searching).
     let (core, waiter) = start_core_in_with_waiter(&cwd_a);
 
-    // Drive `:cd <B>` one key at a time, mirroring `current_file.rs`'s `:e` pattern:
-    // ':' enters command-line mode, the path is typed literally, Enter executes.
+    // Drive `:cd <B>` one key at a time.
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
 
     // The root derives from `live_cwd()`, fed by the wake-less `wolf_cwd` notify, so
     // `wait_for_flush` alone does not prove the cwd landed: poll until it reports B.
     waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(&core, "cd ");
-        common::type_str(&core, path_b);
-        core.send_input(common::key(Key::Enter));
+        common::ex_command(&core, &format!("cd {path_b}"));
     });
     common::poll_until(
         &waiter,
@@ -656,16 +652,13 @@ fn mru_seed_follows_nvim_cd() {
     // Start nvim in A, retaining the waiter so we can confirm the `:cd` landed.
     let (core, waiter) = start_core_in_with_waiter(&cwd_a);
 
-    // Drive `:cd <B>` one key at a time, mirroring the `:cd` root-follow test.
+    // Drive `:cd <B>` one key at a time.
     let path_b = cwd_b.to_str().expect("temp path B should be valid UTF-8");
 
     // The seed root derives from `live_cwd()`, fed by the wake-less `wolf_cwd` notify, so
     // `wait_for_flush` alone does not prove the cwd landed: poll until it reports B.
     waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(&core, "cd ");
-        common::type_str(&core, path_b);
-        core.send_input(common::key(Key::Enter));
+        common::ex_command(&core, &format!("cd {path_b}"));
     });
     common::poll_until(
         &waiter,

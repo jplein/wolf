@@ -12,6 +12,8 @@
 //! `an_empty_tabs_view_takes_its_neovims_normal_background_under_cage`, keeps the rows it has,
 //! and the check returns at once for it.
 
+use wolf_core::MARKDOWN_EXTENSIONS;
+
 use super::editor::{
     BUFPICK_FILE_CURRENT, BUFPICK_FILE_PRESELECT, BUFPICK_FILE_TARGET, BUFPICK_OCR_ABSENT,
     BUFPICK_OCR_CURRENT, BUFPICK_OCR_PRESENT, BUFPICK_READBACK_NAME, CONFIRM_OCR_OPTIONS,
@@ -2318,14 +2320,16 @@ fn restore_fixture_names_cannot_satisfy_their_own_assertions() {
         .and_then(OsStr::to_str)
         .map(str::to_ascii_lowercase);
     assert!(
-        matches!(target_extension.as_deref(), Some(ext) if ext != "md" && ext != "markdown"),
+        target_extension
+            .as_deref()
+            .is_some_and(|ext| !MARKDOWN_EXTENSIONS.contains(&ext)),
         "PROJSEARCH_FILE_TARGET = {PROJSEARCH_FILE_TARGET:?} has extension {target_extension:?}, \
-         which must be present and must be neither `md` nor `markdown`. Core's DEFAULT \
-         SearchOptions restricts the search to core's Markdown extensions, `md` and `markdown` \
-         among them, so a Markdown target would be searched whatever \
-         `search_panel::search_options_for` set `all_files` to — and a build whose `All` toggle \
-         never reaches `search_options_for`, which leaves the panel empty and reddens the panel \
-         smokes' first sidebar assertion, would stop reddening anything."
+         which must be present and none of MARKDOWN_EXTENSIONS = {MARKDOWN_EXTENSIONS:?}. Core's \
+         DEFAULT SearchOptions restricts the search to those extensions, so a Markdown target \
+         would be searched whatever `search_panel::search_options_for` set `all_files` to — and \
+         a build whose `All` toggle never reaches `search_options_for`, which leaves the panel \
+         empty and reddens the panel smokes' first sidebar assertion, would stop reddening \
+         anything."
     );
 
     // The panel smokes' tree-row exemption: PROJSEARCH_FILE_START's NAME is the subject, so it is

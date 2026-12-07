@@ -39,7 +39,7 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use wolf_core::files::FileSearchState;
-use wolf_core::{FileEntry, FileSearch, InputEvent, Key, WakeFn, WolfCore};
+use wolf_core::{FileEntry, FileSearch, InputEvent, WakeFn, WolfCore};
 
 /// Upper bound for the MRU and settling polls, [`wait_for_mru_contains`] and [`wait_until`].
 const SEARCH_TIMEOUT: Duration = Duration::from_secs(10);
@@ -209,27 +209,6 @@ fn start_core_in(cwd: &Path) -> (WolfCore, common::FlushWaiter) {
     (core, waiter)
 }
 
-/// Types `cmd` as an Ex command (WITHOUT the leading `:`, which this adds) and
-/// presses Enter, then waits for nvim to process it (a redraw flush). Mirrors
-/// the `:cd` key-driving pattern in `file_search.rs`.
-fn send_ex(core: &WolfCore, waiter: &common::FlushWaiter, cmd: &str) {
-    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(core, cmd);
-        core.send_input(common::key(Key::Enter));
-    });
-}
-
-/// Enters insert mode, types `text`, and leaves insert mode, waiting for the
-/// resulting redraw flush so the edit has landed before the caller proceeds.
-fn insert_text(core: &WolfCore, waiter: &common::FlushWaiter, text: &str) {
-    waiter.wait_for_flush(core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch('i'));
-        common::type_str(core, text);
-        core.send_input(common::key(Key::Esc));
-    });
-}
-
 /// Polls `search` until its view reports `complete`, then returns the collected entries.
 fn wait_for_search_complete(search: &FileSearch, wakes: &common::FlushWaiter) -> Vec<FileEntry> {
     common::poll_until(
@@ -368,9 +347,13 @@ fn new_file_appears_after_write() {
 
     // Create fresh.md entirely through the captive nvim: the `:w` fires
     // BufWritePost -> wolf_fs_changed -> debounced rescan.
-    send_ex(&core, &waiter, "e fresh.md");
-    insert_text(&core, &waiter, "hello");
-    send_ex(&core, &waiter, "w");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "e fresh.md")
+    });
+    common::insert_text(&core, &waiter, "hello");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "w")
+    });
 
     let entries = poll_search_until(&search, &wakes, "fresh.md to appear after :w", |view| {
         view.entries.iter().any(|e| e.display == "fresh.md")
@@ -439,7 +422,9 @@ fn deleted_file_disappears() {
     });
     wait_for_mru_contains(&core, &doomed);
     fs::remove_file(&doomed).expect("failed to remove doomed.md");
-    send_ex(&core, &waiter, "bdelete!");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "bdelete!")
+    });
 
     let entries = poll_search_until(
         &search,
@@ -485,8 +470,12 @@ fn saveas_lists_new_name_and_keeps_old() {
         displays(&baseline)
     );
 
-    send_ex(&core, &waiter, "e orig.md");
-    send_ex(&core, &waiter, "saveas renamed.md");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "e orig.md")
+    });
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "saveas renamed.md")
+    });
 
     let entries = poll_search_until(
         &search,
@@ -545,12 +534,16 @@ fn write_of_existing_file_does_not_bump_version() {
 
     // Open the listed file FIRST, then capture the version: `:e` itself must not
     // move it (only rescans do), and capturing after the open isolates the `:w`.
-    send_ex(&core, &waiter, "e stable.md");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "e stable.md")
+    });
     let v0 = search.read().version;
 
     // `:w` always writes (even an unmodified buffer), so BufWritePost fires —
     // but the path is already in `seen`, so no rescan may follow.
-    send_ex(&core, &waiter, "w");
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, "w")
+    });
 
     std::thread::sleep(DEBOUNCE_SETTLE);
     let v1 = search.read().version;
@@ -589,8 +582,12 @@ fn burst_of_new_files_all_appear_deduped() {
     // empty buffer creates the file and fires BufWritePost, so no insert is needed.
     let names = ["burst_a.md", "burst_b.md", "burst_c.md"];
     for name in names {
-        send_ex(&core, &waiter, &format!("e {name}"));
-        send_ex(&core, &waiter, "w");
+        waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+            common::ex_command(&core, &format!("e {name}"))
+        });
+        waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+            common::ex_command(&core, "w")
+        });
     }
 
     let entries = poll_search_until(
@@ -655,7 +652,9 @@ fn shell_cmd_post_rescans() {
     // The absolute path keeps the command independent of nvim's cwd; a temp-dir
     // path carries no spaces or shell metacharacters, so no quoting is needed.
     let doomed = cwd.join("doomed.md");
-    send_ex(&core, &waiter, &format!("silent !rm {}", doomed.display()));
+    waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
+        common::ex_command(&core, &format!("silent !rm {}", doomed.display()))
+    });
 
     let entries = poll_search_until(
         &search,

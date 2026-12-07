@@ -21,7 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use wolf_core::{Key, RecentDirs, WolfCore};
+use wolf_core::{RecentDirs, WolfCore};
 
 /// The cwd record rides the async `wolf_cwd` notification through `apply_cwd`, so
 /// the recorded row trails the visible redraw flush slightly. Poll rather than
@@ -61,10 +61,7 @@ fn launch_cwd_is_not_recorded_but_real_cd_is() {
 
     // The launch cwd X is never recorded, so rank 0 must be the user-typed Y.
     waiter.wait_for_flush(&core, common::FLUSH_TIMEOUT, || {
-        core.send_input(common::ch(':'));
-        common::type_str(&core, "cd ");
-        common::type_str(&core, path_y);
-        core.send_input(common::key(Key::Enter));
+        common::ex_command(&core, &format!("cd {path_y}"));
     });
     wait_for_recent_top(&core, state_dir.path(), &cwd_y);
 

@@ -159,10 +159,11 @@ fn a_focus_change_resolves_no_listed_buffer_again() {
     assert!(
         retargeted.is_empty(),
         "no listed buffer's path may be under {retargets:?} after `:bnext`: {} of the {} files \
-         are, so core resolved those listed buffers' real paths again on a focus change: \
-         {retargeted:?}",
+         are, the first {:?}, so core resolved those listed buffers' real paths again on a \
+         focus change",
         retargeted.len(),
-        switched.files.len()
+        switched.files.len(),
+        retargeted.first()
     );
 
     let kept = switched
@@ -174,10 +175,10 @@ fn a_focus_change_resolves_no_listed_buffer_again() {
         kept,
         LISTED,
         "all {LISTED} listed links must keep their first targets' real paths after `:bnext`; \
-         {kept} of the {} files are under {first:?}, so core resolved listed buffers again on a \
-         focus change or dropped them from the mirror; files: {:?}",
+         {kept} of the {} files are under {first:?}, the first other {:?}, so core resolved \
+         listed buffers again on a focus change or dropped them from the mirror",
         switched.files.len(),
-        switched.files
+        switched.files.iter().find(|path| !path.starts_with(&first))
     );
 
     core.shutdown().expect("shutdown should be Ok");

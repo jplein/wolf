@@ -263,7 +263,7 @@ use pulldown_latex::{
 /// browser preview renders as a page and what content search's Markdown-only
 /// mode searches. They are the extensions the pinned Neovim's filetype detection
 /// names `markdown`.
-pub(crate) const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
+pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
 
 /// The column stride for the per-100-column markers: for any hard line whose
 /// character length is `>= MARKER_COLUMN_STRIDE`, an extra marker is emitted at

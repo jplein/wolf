@@ -10,9 +10,9 @@
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
 //! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
-//! [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the notification counter
-//! [`count_notifications`] and [`notification_count`], the terminal extras built
-//! on the shared session helpers, [`thread_names`] and [`child_labels`], and the browser
+//! [`insert_text`], [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the
+//! notification counter [`count_notifications`] and [`notification_count`], the terminal extras
+//! built on the shared session helpers, [`thread_names`] and [`child_labels`], and the browser
 //! preview's loopback HTTP client:
 //! [`HttpResponse`], [`own_host`], [`loopback_connect`], [`http_request`], [`http_get`], the URL
 //! splitters [`port_from_url`], [`path_from_url`] and [`prefix_from_url`], and
@@ -387,6 +387,15 @@ pub fn ex_command(core: &WolfCore, cmd: &str) {
     core.send_input(ch(':'));
     type_str(core, cmd);
     core.send_input(key(Key::Enter));
+}
+
+/// Inserts `text` at the cursor, returns to normal mode and waits for the edit's flush.
+pub fn insert_text(core: &WolfCore, waiter: &FlushWaiter, text: &str) {
+    waiter.wait_for_flush(core, FLUSH_TIMEOUT, || {
+        core.send_input(ch('i'));
+        type_str(core, text);
+        core.send_input(key(Key::Esc));
+    });
 }
 
 /// SIGKILLs the captive nvim's own pid through [`ex_command`]: a crash. nvim deletes none of
