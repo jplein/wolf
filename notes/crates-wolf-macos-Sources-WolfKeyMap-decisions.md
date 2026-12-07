@@ -1,12 +1,20 @@
 # wolf-macos/Sources/WolfKeyMap decisions
 
-Last verified at commit `64c5d1eaed06a53fce7aaa76c6b9eb98ae596e87`.
+Last verified at commit `50d0ae1b0162cc8d26a226827dfc965f88525a0c`.
 
 The rationale behind the decisions of [`crates/wolf-macos/Sources/WolfKeyMap/README.md`](../crates/wolf-macos/Sources/WolfKeyMap/README.md).
 
 ## Non-finite inputs
 
 A non-finite value that reaches an `Int` conversion traps and aborts the app: a zero or NaN cell height in `PaneContainerView`'s global grid size, or a non-finite size or origin in `PaneGeometry`'s init or `cellAt`. So `CellMetricsMath`, `EditorInset`, `DrawerLayout` and `StatusbarLayout` stop such a value at the seam, and a guard tests `isFinite` as well as `> 0`, because `+inf` passes a bare `> 0`. A zero-height statusbar strip leaves a usable pane, where an infinite one leaves no grid at all.
+
+## Decoders fail closed
+
+A value no case of a mirror holds reaches a decoder only when the mirror is out of step with Rust, which `BridgeDiscriminantTests` exists to stop. The decoder cannot know what such a value means, so it takes the answer that loses nothing. Close Tab's answer is `.refused`, which keeps the tab, rather than `.noAnswer`, which closes it unchecked; the answer to Close Window's and Quit's silent ask is `.unsaved`, so they refuse and show the tab; and a command, palette row or layout intent decodes to `nil` and is skipped.
+
+Liveness decodes to `.alive`, though that reads as the permissive answer. Every permissive branch keyed on liveness, the unchecked close and the automatic restart, needs a reading other than `.alive`, so `.alive` keeps the tab's Neovim asked before a close and leaves it running.
+
+Underline and width are decoded per cell on every paint, so a skewed build would log once per cell per paint. So `UnknownDiscriminant.sink` passes each distinct line to `NSLog` once, and a test swaps the sink to read every report.
 
 ## The dormant chord predicates
 

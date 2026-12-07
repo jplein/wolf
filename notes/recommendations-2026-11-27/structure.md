@@ -80,14 +80,14 @@ That untested band is where R3, the zombie panes and the stranded file opens of 
 
 ### A6. The bridge's contract has four gaps
 
-Partly done: the `Done` column gives each row, and the paragraph below the table gives the wake.
+Done: review-2 task 6 and pre-session tasks 5 and 6; the application-state builder row is superseded by the session plan's c3.
 
 | Gap | Detail | Status | Done |
 | --- | --- | --- | --- |
 | **A panic aborts every tab.** | The release profile is `panic = "unwind"`, the shims are `extern "C"`, and no crate uses `catch_unwind`. A panic in any of 98 bridged methods is `SIGABRT` for every window. No reachable panic was found except C5. Funnel the methods through one helper that catches, logs, marks the core dead and returns the neutral value. | Verified | pre-session task 5 |
 | **Nothing checks the committed bindings.** | Swift compiles against the committed header, and C linkage carries no types. A signature changed in `lib.rs` without regenerating still compiles and links, then corrupts arguments. Generate into a temporary directory in a test and compare. | Verified | review-2 task 6 |
 | **Application state crosses through a process-global builder.** | About 860 lines, 16 free functions and five discriminant tables feed a scratch tree post-order, and three pure queries read it. It is safe only because every caller re-feeds first. A serialized value would cross as one string. | Reported | Open |
-| **Discriminants are kept by hand in four places.** | Only `command_kind` is checked mechanically. Swift's decoders fail open: an unknown close answer decodes to "no answer", which closes unchecked. `AppMenu.Tag` is an unchecked fifth copy for menu items. | Reported | Open |
+| **Discriminants are kept by hand in four places.** | Only `command_kind` is checked mechanically. Swift's decoders fail open: an unknown close answer decodes to "no answer", which closes unchecked. `AppMenu.Tag` is an unchecked fifth copy for menu items. | Reported | pre-session task 6 |
 
 The decisions note also says the wake fires on a tokio worker. It can fire synchronously on the main thread inside a bridged call, which is safe only because the Swift thunk always defers. That invariant should be written down.
 

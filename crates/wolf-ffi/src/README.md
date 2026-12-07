@@ -34,7 +34,9 @@ A site that needs only a grid's size, the default colours, the cursor's grid or 
 
 ## Discriminants
 
-The `u8` constants of the discriminant modules in `lib.rs`, such as `mod kind` and `mod command_kind`, are the ABI: Swift decodes raw integers and mirrors each table by value. Values are appended, never renumbered or reused, and each module's doc comment says what it packs or mirrors ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
+The constants of the discriminant modules in `lib.rs`, such as `mod kind` and `mod command_kind`, are the ABI: Swift decodes raw integers and mirrors each table by value. Values are appended, never renumbered or reused, and each module's doc comment says what it packs or mirrors ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
+
+A discriminant module declares its constants through `discriminants!`, which also lists them in the module's `ALL`, and `DISCRIMINANT_TABLES` names every module. `BridgeDiscriminantTests` checks every Swift mirror against its module, name for name and value for value, through `wolf_ffi_discriminant_tables`, `wolf_ffi_discriminant_names` and `wolf_ffi_discriminant`, which the app does not call. A module missing from `DISCRIMINANT_TABLES` leaves its `ALL` unused, which clippy fails as dead code ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-mirror-is-checked-over-the-bridge)).
 
 `mod command_kind` is contiguous from 0 and is the Rust side's record of each `wolf_core::Command` discriminant. `//crates/wolf-ffi:commands` drains each `COMMAND_SPECS` row as its index, and `CommandSeamTests` checks Swift's decode through `wolf_ffi_command_count` and `wolf_ffi_command_kind`, which the app does not call.
 

@@ -1,6 +1,6 @@
 # wolf-ffi/src decisions
 
-Last verified at commit `2cbbfc92004a8c73500ab2bb4a94db483c7b5836`.
+Last verified at commit `50d0ae1b0162cc8d26a226827dfc965f88525a0c`.
 
 The rationale behind the conventions of [`crates/wolf-ffi/src/README.md`](../crates/wolf-ffi/src/README.md). Most of the bridge is an ABI contract, so a change that compiles can still break a consumer silently.
 
@@ -52,9 +52,17 @@ This distinction governs regeneration. An additive `WolfCoreHandle` method rides
 
 ## Discriminant tables are append-only
 
-The `u8` discriminant modules in [`src/lib.rs`](../crates/wolf-ffi/src/lib.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
+The discriminant modules in [`src/lib.rs`](../crates/wolf-ffi/src/lib.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
 
 Append at the end, never renumber or reuse. `command_kind` is contiguous from `0` and is the Rust side's record of each `wolf_core::Command` discriminant. The `//crates/wolf-ffi:commands` test requires every `COMMAND_SPECS` row to drain as its index, which turns a renumbering or a reorder into a test failure, and `CommandSeamTests` checks Swift's decode against it over the bridge.
+
+## Every mirror is checked over the bridge
+
+Swift cannot import a Rust module, so only a test that reads Rust's values over the bridge can compare a mirror with its module, as `CommandSeamTests` reads `command_kind`. `DISCRIMINANT_TABLES` and the free functions that read it extend that check to every module, with no text scan, codegen or build step beside it.
+
+The check is only as complete as its two lists. `discriminants!` declares each constant and its `ALL` entry from one list, so no constant escapes `ALL`. A module `DISCRIMINANT_TABLES` does not name leaves its `ALL` unused, which clippy's `dead_code` fails under `-D warnings`: measured with rustc 1.96.1 and clippy 0.1.96, an unregistered module failed and a registered one passed. On the Swift side a mirror is a `CaseIterable` enum, so the test enumerates its cases as `ALL` enumerates Rust's.
+
+The macro's `$name as u32` stays a cast: `u32::from($name)` inside a `const` fails with `E0658`, since `From` is not const, measured with the same rustc.
 
 ## Editor frames cross shared, a row at a time
 
