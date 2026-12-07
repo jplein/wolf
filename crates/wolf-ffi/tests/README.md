@@ -15,7 +15,7 @@ Each file's `//!` doc says what it covers. Together they cover the handle's life
 
 - `bridge_smoke.rs` is the baseline: a core from start to shutdown with no Swift.
 - `generated_bindings.rs`, `guard_rule.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings, the [guard rule](../src/README.md#crossing-the-boundary) and the harness.
-- `terminal_lighthouse.rs` prints its colour table on stderr on every run, which `--nocapture`, or Bazel's `--test_output=all`, shows.
+- `terminal_lighthouse.rs` prints its colour table on stderr on every run, which `-- --nocapture` shows under Cargo, and `--test_output=all --test_arg=--nocapture` under Bazel.
 - `orlando_bg_stress.rs` takes its seed and iteration count from `WOLF_STRESS_SEED` and `WOLF_STRESS_ITERS`.
 
 ## Adding a test file
