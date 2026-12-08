@@ -41,7 +41,7 @@ Whatever needs somebody to act is a `rejected`, a `failed` or a `blocked`, never
 
 You are one agent in Regina's flow, run alone in a sandbox on the task's branch. Do your own part and nothing else: never invoke `/orchestrate` or the `regina` skill, and never start a subagent. `REGINA_AGENT` is set in your environment, which exempts you from `CLAUDE.md`'s rule to use `/orchestrate`.
 
-Git is for reading: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
+Git is for reading, but for applying a plan's diff with `git apply`: `git status`, `git diff`, `git log`, `git show`. Never commit, create or switch a branch, stash, reset, restore or clean. Regina makes every commit. What this task has changed so far is `git diff <landed>`, with the landed commit the mechanics name, and a file as it was before the task is `git show <landed>:<path>`.
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
