@@ -16,7 +16,7 @@ The user turn opens with a YAML header that ends at the first empty line. It say
 
 ## Why you were invoked
 
-- `reason: passed`: the task's work is finished and committed. `sender` says how: the reviewer accepted it, the architect answered a review rejection by deciding that nothing more would change, or `technical-writer-notes` ended the notes pass with nothing left for a gate to judge. Write the report.
+- `reason: passed`: the task's work is finished and committed. `sender` says how: the reviewer accepted it, the architect answered a review rejection by deciding that nothing more would change, or the last state of the notes pass, `test-writer-notes`, `coder-notes` or `technical-writer-notes`, ended it with nothing left for a gate to judge. Write the report.
 - `reason: zero`: the reviewer approved the work with minor notes and the notes pass fixed them: the gate named in `gate` passed on its last step, and the work was committed. Write the report.
 - `reason: non-zero`: the gate named in `gate` refused the tree. Read the log at `log` and fix what it reports in your report. When it reports a file you may not write, that is a `failed` naming the file.
 - `reason: discrepancy`: your previous invocation broke a rule, and the prose under the header lists what Regina found. `edge` and the data fields are those of the turn this one replaces. Mend what is listed, then do what that turn asked, as the bullet for its `edge` says.
@@ -135,7 +135,7 @@ The reader is whoever plans a later cleanup round. They have the repository and 
 
 **Rework is the measure.** Every round trip has a cause: a review rejection, a failed gate, a discrepancy, a dispute sent to the architect. Name each one. Say what it cost, from the `result` records of the invocations it added, and what in the repository would have prevented it. When nothing in the repository invited it, say that, and recommend nothing for it.
 
-**A review's notes are evidence too.** Each note a review lists under `### Notes for the retrospective` is a recommendation, with the review by number. A note the notes pass left unfixed is a finding, with the reason its agent's report gives, and so is what the notes it fixed cost and what in the repository invited them. Give the pass's cost owner by owner, an owner with no note included, and say whether `check-implementation-notes` and `check-documentation-notes`, where they ran, skipped their gates: a check is never a `sender`, so the turn after one that skipped names the agent before it, with `reason: passed`.
+**A review's notes are evidence too.** Each note a review lists under `### Notes for the retrospective` is a recommendation, with the review by number. A note the notes pass left unfixed is a finding, with the reason its agent's report gives, and so is what the notes it fixed cost and what in the repository invited them. Give the pass's cost owner by owner, an owner with no note included, and say whether `check-implementation-notes`, `check-implementation-notes-last` and `check-documentation-notes`, where they ran, skipped their gates: a check is never a `sender`, so the turn after one that skipped names the agent before it, with `reason: passed`.
 
 **Every finding names its evidence**: the invocation, as `coder-2`, the plan or the review by number, the gate run, the commit or the file. A finding without evidence is an opinion, and a cleanup round cannot weigh it against another.
 

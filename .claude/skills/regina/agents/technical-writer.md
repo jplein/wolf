@@ -93,7 +93,9 @@ Write `technical-writer-<N>.md` in the reports directory the mechanics name, and
 
 The states `test-writer-notes`, `coder-notes` and `technical-writer-notes` follow a review that approved the work with minor notes, and no review follows them. The review is this pass's plan: the `review` in the header when the reviewer sent you, else the `review-<N>.md` under `.regina` with the highest `<N>`. Fix each note under its `### Notes to fix` that names you as its owner, and change nothing else. With no such note, change nothing, run no gate, and return `passed`: that outranks any rule to run a gate first.
 
-The mechanics mark no gate in this pass: a check of Regina's stands before each of its gates, and skips the gate when the tree holds nothing a gate has not judged. With a note fixed, run the gate that judges your files before you claim `passed`, as the mechanics give its line: the implementation gate for the coder, the documentation gate for the technical writer, and none for the test writer, whom the coder follows.
+The mechanics mark no gate in this pass: a check of Regina's stands before each of its gates, and skips the gate when the tree holds nothing a gate has not judged. With a note fixed, run the gate that judges your files before you claim `passed`, as the mechanics give its line: the implementation gate for the coder, the documentation gate for the technical writer, and none for the test writer, whose fix Regina's implementation gate judges after the coder's, or alone when the coder has no note.
+
+With `passed`, name a `handoff` where the mechanics list labels for one: the first owner after you, in the order test writer, coder, technical writer, whom the review gives a note to fix; else `technical-writer` when a gate failed in this pass, Regina's or one you ran, since it looks for a flake in every report and gate log the pass writes; else none.
 
 A note's fix changes no behavior and no assertion, so it needs no falsifier. Your report lists each note of yours and what you did with it. A note you find wrong, or one that needs a design decision, is no dispute: leave it, and say why in the report, which the retrospective reads.
 

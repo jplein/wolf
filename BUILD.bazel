@@ -5,10 +5,11 @@ exports_files([
     "Cargo.lock",
 ])
 
-# The regina skill's run script and tools/plan-diff.sh, which //tools/lint's tests stage as data.
+# The root's scripts that //tools/lint's tests stage as data.
 exports_files(
     [
         ".claude/skills/regina/regina-run.sh",
+        "gates.sh",
         "tools/plan-diff.sh",
     ],
     visibility = ["//tools/lint:__pkg__"],

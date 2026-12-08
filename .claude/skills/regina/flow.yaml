@@ -55,6 +55,8 @@ agents:
     counter: implementation
     writes: { only: [tests, test-notes, wiring] }
     results: [passed, rejected, failed]
+    # Read in the notes pass alone, where each owner names the next owner of a note.
+    handoff: read
     commands: allowed
   coder:
     definition: agents/coder.md
@@ -63,6 +65,7 @@ agents:
     counter: implementation
     writes: { except: [tests, test-notes, protected] }
     results: [passed, rejected, failed]
+    handoff: read
     commands: allowed
   technical-writer:
     definition: agents/technical-writer.md
@@ -179,17 +182,27 @@ states:
   # Its `rejected` and `failed` go to `architect`, so that work is planned and reviewed again.
   test-writer-notes:
     agent: test-writer
-    next: { passed: coder-notes, rejected: architect, failed: architect }
+    next:
+      passed:
+        handoff:
+          coder: coder-notes
+          technical-writer: check-implementation-notes
+          none: check-implementation-notes-last
+      rejected: architect
+      failed: architect
 
   coder-notes:
     agent: coder
     next:
-      passed: check-implementation-notes
+      passed:
+        handoff:
+          technical-writer: check-implementation-notes
+          none: check-implementation-notes-last
       rejected: architect
       failed: architect
 
   # Each gate of the notes pass waits on a check, which skips it when nothing is dirty and every
-  # committed path is judged, as after owners with no note: the gate would have nothing new to judge.
+  # committed path is judged, as after an owner that changed nothing: it would have nothing to judge.
   check-implementation-notes:
     check: changes-covered
     next:
@@ -203,6 +216,21 @@ states:
   commit-implementation-notes:
     commit: all-dirty-files
     next: technical-writer-notes
+
+  # The same gate when no owner's note follows, so that the pass ends at the retrospective.
+  check-implementation-notes-last:
+    check: changes-covered
+    next:
+      covered: retrospective
+      uncovered: gate-implementation-notes-last
+
+  gate-implementation-notes-last:
+    gate: implementation
+    next: { zero: commit-implementation-notes-last, non-zero: coder-notes }
+
+  commit-implementation-notes-last:
+    commit: all-dirty-files
+    next: retrospective
 
   technical-writer-notes:
     agent: technical-writer

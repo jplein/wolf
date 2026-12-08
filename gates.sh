@@ -75,6 +75,14 @@ if [ "$platform" = darwin ] && ! xcrun --find swift-format >/dev/null 2>&1; then
   exit 2
 fi
 
+# A change of Markdown alone since WOLF_GATES_BASE runs only the steps that read Markdown.
+# See notes/gates.sh.md#markdown-only-changes
+markdown_only=0
+if [ -n "${WOLF_GATES_BASE:-}" ] && ./tools/lint/markdown_only.sh "$WOLF_GATES_BASE"; then
+  markdown_only=1
+fi
+markdown_steps=" prettier prettier-claude regina-sections markdown markdown-size doc-lint "
+
 status=0
 failed=""
 
@@ -84,6 +92,15 @@ run() {
   local log="$logs/$name.log"
   local start=$SECONDS
   local rc
+  if [ "$markdown_only" = 1 ]; then
+    case "$markdown_steps" in
+      *" $name "*) ;;
+      *)
+        echo "$name skipped"
+        return 0
+        ;;
+    esac
+  fi
   echo "gates.sh: $name: $*" >"$log"
   "$@" </dev/null >>"$log" 2>&1
   rc=$?
@@ -139,6 +156,7 @@ package_build() {
 # A package step's store path or libtest result lines, on stdout even when it passes, so the log
 # names the package and each packaged test that ran. See notes/gates.sh.md#package-gates
 print_packaged() {
+  [ -f "$logs/$1.log" ] || return 0
   grep -E '^(WOLF_PACKAGE_OUT=|test .* \.\.\. |test result: )' "$logs/$1.log" | sed "s/^/$1: /"
 }
 
@@ -174,6 +192,7 @@ if [ "$platform" = linux ]; then
   run regina-sections-check-test ./tools/lint/regina_sections_check_test.sh
   run rust-version-check-test ./tools/lint/rust_version_check_test.sh
   run doc-lint-scope-test ./tools/lint/doc_lint_scope_test.sh
+  run markdown-only-test ./tools/lint/markdown_only_test.sh
   run wolf-core-deps-check-test ./tools/lint/wolf_core_deps_check_test.sh
   run wolf-gnome-wording ./tools/lint/wolf_gnome_wording_check.sh
   run wolf-gnome-wording-check-test ./tools/lint/wolf_gnome_wording_check_test.sh
@@ -221,6 +240,10 @@ else
   run prettier-claude ./tools/lint/prettier_claude.sh
   run regina-sections ./tools/lint/regina_sections_check.sh
   run rust-version ./tools/lint/rust_version_check.sh
+  # The markdown checker runs inside lint, which a Markdown-only change skips.
+  if [ "$markdown_only" = 1 ]; then
+    run markdown bazel test "${bazel_flags[@]}" "${test_flags[@]}" //tools/lint:markdown
+  fi
   run markdown-size ./tools/lint/markdown_size_check.sh
   run doc-lint bazel run --lockfile_mode=error --color=no --curses=no //tools/doc-lint:doc_lint \
     -- "${doc_lint_scope[@]}"

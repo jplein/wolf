@@ -48,6 +48,18 @@ Regina's `gate-implementation` sets the variable. A README heading is written af
 
 The choice lives in `tools/lint/doc_lint_scope.sh` so that its test, the `doc-lint-scope-test` step on Linux and a member of `//tools/lint:check` on macOS, reaches it without running the gates. The `doc_lint_scope` array holds `--root` and `$PWD` beside what the script prints, so it is never empty ([why](#dev-shell-entry)). The root is absolute because on macOS `bazel run` starts doc-lint in its runfiles tree.
 
+## Markdown-only changes
+
+With `WOLF_GATES_BASE` set, `gates.sh` runs `tools/lint/markdown_only.sh` with it before the first step. When every path changed since that commit is Markdown, `run` skips each step that `markdown_steps` does not name and prints `<name> skipped` in place of its exit status, and `print_packaged` prints nothing for a step that left no log.
+
+The steps it names are the ones that read the checkout's Markdown: `prettier`, `prettier-claude`, `regina-sections`, `markdown`, `markdown-size` and `doc-lint`. On macOS the markdown checker is a member of `lint`, so only a Markdown-only run has a `markdown` step of its own.
+
+Markdown under a `testdata/` or `fixtures/` directory counts as a change of another kind, because tests read it: `markdown_check_test` and `wolf_gnome_wording_check_test` read `tools/lint/testdata/`, and doc-lint's tests `tools/doc-lint/tests/fixtures/`.
+
+No other target reads the checkout's Markdown but `:markdown` and `:comments`, and the `doc-lint` step's `--root` run reports what `:comments` would: at commit `dbc67ff02f5917b3c568db73108e210439a6715f`, `rdeps(//..., …, 1)` over every checkout Markdown file in `deps(//...)` found those tests, their fixture filegroups and the `markdown_srcs` filegroups that the two read. No crate includes a Markdown file, and the scripts' tests write theirs in scratch repositories.
+
+The helper lists the tracked paths that differ from the base with `git diff --no-renames`, so a file renamed to `.md` still lists its old name, then the untracked ones, which on macOS hold a new file until regina commits it. An empty change counts as Markdown alone. A base that names no commit makes the helper exit 2, and `gates.sh` then runs every step. Its test, the `markdown-only-test` step on Linux and a member of `//tools/lint:check` on macOS, runs the helper on scratch repositories and a copy of `gates.sh` with its tools stubbed.
+
 ## Lockfiles
 
 Every Bazel command a gate runs passes `--lockfile_mode=error`, and every cargo command that reads a lockfile passes `--locked`, so a gate fails on a lockfile it would rewrite rather than passing on the rewrite. Under regina the Linux gate runs in a remote snapshot, where a rewritten `Cargo.lock` never reaches the commit the gate passed.

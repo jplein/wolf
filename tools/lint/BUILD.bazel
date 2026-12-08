@@ -456,6 +456,21 @@ sh_test(
     data = ["doc_lint_scope.sh"],
 )
 
+# ---- Markdown-only gate ----
+
+# git is the client PATH's, not a Bazel input: `external` keeps a cached pass from hiding a change
+# to it.
+sh_test(
+    name = "markdown_only_test",
+    srcs = ["markdown_only_test.sh"],
+    data = [
+        "markdown_only.sh",
+        "//:gates.sh",
+    ],
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
 # ---- aggregates ----
 
 test_suite(
@@ -472,6 +487,7 @@ test_suite(
         ":markdown",
         ":markdown_all_test",
         ":markdown_check_test",
+        ":markdown_only_test",
         ":markdown_size_check_test",
         ":nvim_test_macro",
         ":nvim_test_macro_check_test",

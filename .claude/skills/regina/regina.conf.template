@@ -20,9 +20,9 @@ base = @BASE@
 workflow = nix
 # Read from the starting checkout, as the definitions it names are: part of the tool.
 flow = @ORIGIN@/.claude/skills/regina/flow.yaml
-# gates.sh in regina's nix develop, anchors left to the documentation gate, then the optimized
-# bundle, whatever gates.sh gave. See notes/.claude-skills-regina-decisions.md#the-release-bundle
-gate-implementation = s=0; WOLF_GATES_DOCS_PENDING=1 ./gates.sh || s=1; bazel build --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error //crates/wolf-macos:WolfRelease || s=1; exit $s
+# gates.sh on the change since the landed commit, then the bundle, whatever gates.sh gave, unless
+# that change is Markdown alone. See notes/.claude-skills-regina-decisions.md#the-release-bundle
+gate-implementation = s=0; WOLF_GATES_BASE=refs/regina/integration WOLF_GATES_DOCS_PENDING=1 ./gates.sh || s=1; ./tools/lint/markdown_only.sh refs/regina/integration || bazel build --keep_going --color=no --curses=no --show_progress_rate_limit=30 --lockfile_mode=error //crates/wolf-macos:WolfRelease || s=1; exit $s
 # Prettier, the Markdown rules and doc-lint's checkout-wide rules, each run whatever the last gave.
 gate-documentation = s=0; prettier --check "**/*.md" || s=1; ./tools/lint/prettier_claude.sh || s=1; bazel test --color=no --curses=no --test_output=errors //tools/lint:markdown || s=1; ./tools/lint/markdown_size_check.sh || s=1; bazel run --color=no --curses=no //tools/doc-lint:doc_lint -- --root "$PWD" || s=1; exit $s
 
@@ -40,7 +40,8 @@ profile = host
 # A cold image build after a flake change plus a cold gate.
 # See notes/.claude-skills-regina-decisions.md#timeout
 timeout = 3600
-# The project's line less the optimized bundle, a macOS app.
-gate-implementation = WOLF_GATES_DOCS_PENDING=1 ./gates.sh
+# The project's line less the bundle, a macOS app, on the change since the task's base commit,
+# a remote snapshot's parent. See notes/.claude-skills-regina-decisions.md#markdown-only-changes
+gate-implementation = WOLF_GATES_BASE=HEAD^ WOLF_GATES_DOCS_PENDING=1 ./gates.sh
 # The same checks without Bazel: every Markdown file git knows of, and doc-lint through Cargo.
 gate-documentation = s=0; prettier --check "**/*.md" || s=1; ./tools/lint/prettier_claude.sh || s=1; ./tools/lint/markdown_all.sh || s=1; ./tools/lint/markdown_size_check.sh || s=1; cargo run --quiet --manifest-path tools/doc-lint/Cargo.toml -- --root . || s=1; exit $s
