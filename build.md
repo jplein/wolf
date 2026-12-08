@@ -511,9 +511,9 @@ The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a
 
 ### Under regina
 
-`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, and regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
+`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, which on macOS then builds `//crates/wolf-macos:WolfRelease`. Regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
 
-On macOS the Xcode a worker reads, regina's `xcode` key or else whatever `xcode-select -p` names, must resolve to `/Applications/Xcode.app`, the one the dev shell and `.bazelrc` name, or `gates.sh` exits 2. Regina gives each task its own Bazel output root, so a task's first gate builds cold, while the repository cache is shared. Bazel's `darwin-sandbox` cannot nest inside Seatbelt and falls back to the process-wrapper sandbox by itself, so no sandbox flag is needed.
+On macOS the Xcode a worker reads, regina's `xcode` key or else whatever `xcode-select -p` names, must resolve to `/Applications/Xcode.app`, the one the dev shell and `.bazelrc` name, or `gates.sh` exits 2. Regina gives each task its own Bazel output root and shares the repository cache and a disk cache between tasks, so a task's first gate starts from an empty output root and takes from the disk cache what an earlier task built. Bazel's `darwin-sandbox` cannot nest inside Seatbelt and falls back to the process-wrapper sandbox by itself, so no sandbox flag is needed.
 
 On the Linux secondary `gates.sh` runs under rootless Podman with no device nodes.
 
