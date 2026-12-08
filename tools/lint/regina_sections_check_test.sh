@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs regina_sections_check.sh over scratch agent definitions, one mutation per case, and asserts
+# Runs regina_sections_check.sh over scratch agent definitions, one mutation per run, and asserts
 # the exit status and the FAIL: lines. bash 3.2 and BSD awk safe.
 set -euo pipefail
 
@@ -104,6 +104,23 @@ edit() {
     awk -v o="${old}" -v n="${new}" '$0 == o { print n; next } { print }' "${file}" >"${file}.new"
     mv "${file}.new" "${file}"
   done
+}
+
+# carries KIND TEXT FILE: whether the script's extractor KIND finds TEXT in FILE.
+carries() {
+  case "$1" in
+    section) grep -qxF -- "$2" "$3" ;;
+    *) awk -v p="$2" '{ sub(/^[ \t]+/, "") } index($0, p) == 1 { f = 1 } END { exit !f }' "$3" ;;
+  esac
+}
+
+# drop KIND TEXT FILE: renames the heading TEXT, or deletes each line that opens the paragraph TEXT.
+drop() {
+  case "$1" in
+    section) awk -v h="$2" '$0 == h { print "## Dropped"; next } { print }' "$3" >"$3.new" ;;
+    *) awk -v p="$2" '{ l = $0; sub(/^[ \t]+/, "", l) } index(l, p) != 1' "$3" >"$3.new" ;;
+  esac
+  mv "$3.new" "$3"
 }
 
 log="${root}/log.txt"
@@ -322,6 +339,48 @@ edit "When the current plan carries a diff for you, apply it." \
 run
 expect_fail "When the current plan carries a diff for you," technical-writer
 finish
+
+# T17 drops each check line's text, read from the script, from each definition here that carries it.
+# A line that leaves out a member is caught only when the fixture gives that member the text too.
+start "T17 check lines read"
+lines="$(grep -c '^check ' "${script}" || true)"
+readable="$(grep -cE '^check (section|paragraph) "[^"]+" ' "${script}" || true)"
+if [[ "${lines}" -eq 0 ]]; then
+  fail "no line of ${script} opens with 'check ', so this case drops nothing"
+elif [[ "${readable}" -ne "${lines}" ]]; then
+  fail "${readable} of the script's ${lines} check lines read as 'check KIND \"TEXT\" NAME...'"
+fi
+checks="${root}/checks.txt"
+awk -F'"' '/^check / && !seen[$1 $2]++ { split($1, w, " "); print w[2]; print $2 }' "${script}" \
+  >"${checks}"
+while IFS= read -r kind <&3 && IFS= read -r what <&3; do
+  fresh
+  carriers=""
+  for path in $(cd "${repo}" && find . -name '*.md' | sort); do
+    if carries "${kind}" "${what}" "${repo}/${path#./}"; then
+      carriers="${carriers} ${path#./}"
+    fi
+  done
+  if [[ -z "${carriers}" ]]; then
+    start "T17 ${kind} \"${what}\""
+    fail "no definition here carries it, so this case drops it from none"
+  fi
+  for path in ${carriers}; do
+    case "${repo}/${path}" in
+      "${agents}"/*) name="${path##*/}" ;;
+      *) name="${path}" ;;
+    esac
+    start "T17 ${kind} \"${what}\" dropped from ${name}"
+    fresh
+    drop "${kind}" "${what}" "${repo}/${path}"
+    run
+    want="FAIL: ${name} has no ${kind} \"${what}\""
+    if ! grep -qxF -- "${want}" "${fails}"; then
+      fail "no line '${want}': no check line holds the ${kind} in ${name}, which carries it"
+    fi
+    finish
+  done
+done 3<"${checks}"
 
 if [[ "${failures}" -gt 0 ]]; then
   echo "regina_sections_check_test: ${failures} failure(s)" >&2
