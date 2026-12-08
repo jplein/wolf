@@ -705,9 +705,10 @@ pub(crate) fn with_nvim_pid_helper(scenario: &str) -> String {
 /// proves `:preserve` ran, and only then does step 6 burst-and-kill. That ordering is
 /// load-bearing in both directions:
 ///
-///  * WITHOUT `:preserve`, "the edit survived" would be a race. `specs/architecture.md:22`
-///    records that a SIGKILL skips `preserve_exit`, leaving "a bounded loss window
-///    since the last swap sync", and `runtime/nvim/init.lua` deliberately keeps
+///  * WITHOUT `:preserve`, "the edit survived" would be a race.
+///    `runtime/nvim/README.md#limitations` records that a SIGKILL skips `preserve_exit`,
+///    so only edits synced to the swap before the kill are recoverable, and
+///    `runtime/nvim/init.lua` deliberately keeps
 ///    Neovim's default `'updatecount'` — 200 TYPED CHARACTERS between automatic swap
 ///    syncs. A 13-character edit is nowhere near that, so the swap would usually NOT
 ///    hold it at kill time and the assertion would be genuinely flaky.

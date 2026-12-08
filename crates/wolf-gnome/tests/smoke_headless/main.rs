@@ -4453,9 +4453,9 @@ const EXPECT_SMOKE_APPEARANCE: &str = "dark";
 ///
 /// ## The premise, and why it needs a guard rather than a comment
 ///
-/// Every OCR smoke reads a light-on-dark grid, which is what
-/// `crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions` records as
-/// the premise for sparse-text segmentation. That grid is the captive Neovim's
+/// Every OCR smoke reads a light-on-dark grid, which
+/// `notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#fixtures-and-ocr` records
+/// as the reason the smokes keep sparse-text segmentation. That grid is the captive Neovim's
 /// default colorscheme responding to `&background`, and the front-end pushes
 /// `&background` from the configured `appearance`. So the seeded value sits
 /// upstream of every OCR assertion at once — and it is written in [`write_smoke_config`], in a
