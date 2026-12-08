@@ -448,7 +448,7 @@ pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
 /// A close-on-exec, non-blocking pipe: `(read end, write end)`.
 #[cfg(target_os = "macos")]
 pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    // pipe2 needs macOS 27, above the app's minimum, so a fork on another thread before
+    // The libc crate declares no pipe2 for Apple targets, so a fork on another thread before
     // set_cloexec below inherits the pair.
     let mut fds: [RawFd; 2] = [-1; 2];
     // SAFETY: `fds` holds the two descriptors pipe writes.

@@ -172,7 +172,7 @@ copy_to_directory(
 
 macos_application(
     name = "Wolf",
-    # actool compiles `Wolf.icon/` into Assets.car; at minimum_os_version 26.0 an `.icon` bundle
+    # actool compiles `Wolf.icon/` into Assets.car; at this minimum_os_version an `.icon` bundle
     # is the only route rules_apple accepts, and a legacy .appiconset fails the build.
     app_icons = [
         ":wolf_icon_json",
@@ -182,7 +182,7 @@ macos_application(
     bundle_id = "org.wolf.WolfMacOS",
     bundle_name = "Wolf",
     infoplists = ["Info.plist"],
-    minimum_os_version = "26.0",
+    minimum_os_version = "27.0",
     # Each tree lands under Contents/Resources/; the font trees merge into one fonts/ dir.
     # See crates/wolf-macos/README.md#bundle-contents
     resources = [

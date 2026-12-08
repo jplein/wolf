@@ -6,7 +6,7 @@ The rationale for this directory's decisions is in [wolf-macos's decisions](../.
 
 ## Decisions
 
-- The foundations are locked: Tahoe (macOS 26) and newer, AppKit and never SwiftUI, Swift with Xcode 26 and newer, and Bazel as the authoritative build, with the generated Xcode project for debugging alone ([details](../../notes/crates-wolf-macos-decisions.md#platform-and-build)).
+- The foundations are locked: macOS 27 and newer, AppKit and never SwiftUI, Swift with Xcode 27 and newer, and Bazel as the authoritative build, with the generated Xcode project for debugging alone ([details](../../notes/crates-wolf-macos-decisions.md#platform-and-build)).
 - `Sources/WolfKeyMap/` is Foundation and the generated FFI glue, never AppKit, and holds every decision that can be expressed as a function of values; `Sources/WolfMacOS/` holds only what needs a window ([why](../../notes/crates-wolf-macos-decisions.md#the-pure-seam)).
 - `Sources/WolfMain/main.swift` is alone in its module, `:wolf_macos_main`, so `WolfMacOS` has no `main` and a `swift_test` can link it ([why](../../notes/crates-wolf-macos-decisions.md#the-entry-module)).
 - `:WolfRelease` is `release.bzl`'s `opt_bundle`, a transition to `-c opt` and never an alias; it and the targets built on it are `manual` ([why](../../notes/crates-wolf-macos-decisions.md#why-wolfrelease-is-a-custom-rule)).

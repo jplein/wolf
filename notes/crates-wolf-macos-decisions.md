@@ -6,7 +6,11 @@ The rationale behind the decisions of [`crates/wolf-macos/README.md`](../crates/
 
 ## Platform and build
 
-The platform, the UI toolkit, the language and the build are locked, because each is load-bearing rather than incidental. The minimum macOS version is set as `LSMinimumSystemVersion` in `Info.plist` and as `minimum_os_version` on `:Wolf` in `BUILD.bazel`, and they change together.
+The platform, the UI toolkit, the language and the build are locked, because each is load-bearing rather than incidental.
+
+Wolf is tested only on macOS 27 and built only with Xcode 27, so the minimum is the version that is tested rather than an older one nothing runs on. The UI is AppKit, never SwiftUI, because AppKit is the more stable interface and performs better.
+
+The minimum macOS version is set as `LSMinimumSystemVersion` in `Info.plist` and as `minimum_os_version` on `:Wolf` in `BUILD.bazel`, and they change together.
 
 ## The pure seam
 

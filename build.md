@@ -1,6 +1,6 @@
 # Building Wolf
 
-Wolf builds one way per platform. On Linux (NixOS) Cargo builds the [`wolf-core`](crates/wolf-core/README.md) Rust core and the [`wolf-gnome`](crates/wolf-gnome/README.md) GTK front-end inside the flake devShell. On macOS, Bazel — driven by bazelisk against the host Xcode SDK — builds `wolf-core`, the [`wolf-ffi`](crates/wolf-ffi/README.md) swift-bridge crate, and the [`wolf-macos`](crates/wolf-macos/README.md) AppKit `.app`, which requires macOS Tahoe (26) or newer and Xcode 26+. Both platforms also build [`wolf-vt`](crates/wolf-vt/README.md), the binding over libghostty-vt.
+Wolf builds one way per platform. On Linux (NixOS) Cargo builds the [`wolf-core`](crates/wolf-core/README.md) Rust core and the [`wolf-gnome`](crates/wolf-gnome/README.md) GTK front-end inside the flake devShell. On macOS, Bazel — driven by bazelisk against the host Xcode SDK — builds `wolf-core`, the [`wolf-ffi`](crates/wolf-ffi/README.md) swift-bridge crate, and the [`wolf-macos`](crates/wolf-macos/README.md) AppKit `.app`, which requires macOS 27 or newer and Xcode 27 or newer. Both platforms also build [`wolf-vt`](crates/wolf-vt/README.md), the binding over libghostty-vt.
 
 Bazel is authoritative for everything it builds. The generated Xcode project is a debugging aid and never the build of record.
 
@@ -150,7 +150,7 @@ None of this can be built or verified from the Linux devShell. The cross-platfor
 
 ### Prerequisites
 
-- macOS Tahoe (26) or newer with Xcode 26+ installed at `/Applications/Xcode.app`. The Bazel C and link toolchain (apple_support) drives the host Xcode SDK through `DEVELOPER_DIR`, which both `.bazelrc` and the dev shell set. This matters because `rusqlite`'s bundled SQLite is compiled from C through `cc`.
+- macOS 27 or newer with Xcode 27 or newer installed at `/Applications/Xcode.app`. The Bazel C and link toolchain (apple_support) drives the host Xcode SDK through `DEVELOPER_DIR`, which both `.bazelrc` and the dev shell set. This matters because `rusqlite`'s bundled SQLite is compiled from C through `cc`.
 - Nix with flakes, plus `direnv` and `nix-direnv`, as on Linux.
 
 ### Activating the dev environment
@@ -184,7 +184,7 @@ Commit the updated `Cargo.Bazel.lock`, and `MODULE.bazel.lock` when the repin mo
 
 ## Building the macOS app
 
-Two targets produce the same `Wolf.app`, code-signed ad-hoc for development, with a minimum OS of 26.0. They differ only in configuration.
+Two targets produce the same `Wolf.app`, code-signed ad-hoc for development, with a minimum OS of 27.0. They differ only in configuration.
 
 ### The development build
 
