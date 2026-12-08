@@ -41,7 +41,9 @@ The constants of the discriminant modules in `discriminants.rs`, such as `mod ki
 
 A discriminant module declares its constants through `discriminants!`, which also lists them in the module's `ALL`, and `DISCRIMINANT_TABLES` names every module. `BridgeDiscriminantTests` checks every Swift mirror against its module, name for name and value for value, through `wolf_ffi_discriminant_tables`, `wolf_ffi_discriminant_names` and `wolf_ffi_discriminant`, which the app does not call. A module missing from `DISCRIMINANT_TABLES` leaves its `ALL` unused, which clippy fails as dead code ([why](../../../notes/crates-wolf-ffi-src-decisions.md#every-mirror-is-checked-over-the-bridge)).
 
-`mod command_kind` is contiguous from 0 and is the Rust side's record of each `wolf_core::Command` discriminant. `//crates/wolf-ffi:commands` drains each `COMMAND_SPECS` row as its index, and `CommandSeamTests` checks Swift's decode through `wolf_ffi_command_count` and `wolf_ffi_command_kind`, which the app does not call.
+`mod command_kind` is the Rust side's record of each `wolf_core::Command` discriminant, contiguous from 0 but for its retired values. A removed command's value is retired: it joins `command_kind::RETIRED`, is never renumbered or reused, and Swift decodes it as it decodes any unknown value ([why](../../../notes/crates-wolf-ffi-src-decisions.md#discriminant-tables-are-append-only)).
+
+`//crates/wolf-ffi:commands` drains the `COMMAND_SPECS` rows as the values in order, past the retired ones, and `CommandSeamTests` checks Swift's decode through `wolf_ffi_command_kind_end`, `wolf_ffi_command_kind_retired` and `wolf_ffi_command_kind`, which the app does not call.
 
 `mod flag`, `mod terminal_flag` and `mod terminal_mods` are bitsets, not enums. `mod packed_color`'s `SET` is the is-set bit above an `FfiGridRow` colour's `0x00RRGGBB`.
 

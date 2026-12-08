@@ -25,6 +25,13 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Rate: it failed once under a whole `cargo test -p wolf-ffi` in pre-session task 5, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
 - Cause: unknown. A guess, not measured: other load on the shared Linux worker slowed a flush past `FLUSH_TIMEOUT`.
 
+## `editorconfig`: `a_text_file_is_still_trimmed_on_save`
+
+- Target: `cargo test -p wolf-core --test editorconfig`, Linux.
+- Signature: `probe_values` (`crates/wolf-core/tests/common/mod.rs`) times out after `FLUSH_TIMEOUT` waiting for its probe file; which probe of the test timed out was not recorded.
+- Rate: it failed once under a whole `cargo test --workspace --no-fail-fast` on 2026-12-07, in a task that touched neither the test nor the code it runs, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
+- Cause: unknown. A guess, not measured: the whole workspace's load slowed Neovim's answer past `FLUSH_TIMEOUT`.
+
 ## `paint_golden`: a crash before any test reports
 
 - Target: `cargo test -p wolf-gnome --test paint_golden`, Linux.

@@ -13,7 +13,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
-- An enum that crosses the FFI by discriminant is append-only: `Command`, whose `COMMAND_SPECS` row index is its discriminant, `PaletteRowKind` and `Liveness`. Reordering or removing a variant breaks wolf-ffi's constants and their Swift ports.
+- An enum that crosses the FFI by discriminant is append-only: `Command`, `PaletteRowKind` and `Liveness`. Reordering a variant breaks wolf-ffi's constants and their Swift ports, and so does removing one, but for a `Command`, whose `command_kind` value is then retired ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
 - `RedrawFold`, `FoldOutcome`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
@@ -65,7 +65,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - File search (`files.rs`), content search (`search.rs`) and terminal sessions (`terminal.rs`) follow the snapshot-and-wake pattern, which a new streaming capability adopts ([why](../../../notes/crates-wolf-core-src-decisions.md#the-snapshot-and-wake-session-pattern)).
 - The first walk and the rescan run `walk_files`, and `WatchFilter` replays its rules, so a change to the walk's options needs the same change to the filter ([the gitignore chain](../../../notes/crates/wolf-core/src/files.rs.md#the-gitignore-chain), [the rescan](../../../notes/wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).
-- The walk and content search's `rg` take their ignore rules from `files::PROJECT_IGNORE`, and the Markdown-only search and the browser preview take their extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#what-a-project-contains)).
+- The walk and content search's `rg` take their ignore rules from `files::PROJECT_IGNORE`, and the Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#what-a-project-contains)).
 - A file search publishes every `SearchBounds::flush` and once at its end, each publish carrying `FileSearchState::tree`, which the walk's thread builds ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)).
 - `rg` runs with `--no-config`, the query after `-e` and the root after `--` ([why](../../../notes/crates-wolf-core-src-decisions.md#ripgrep-arguments)), and core bounds what it holds by [the content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling). A front-end draws `SearchSession::projection`, never projecting `matches` itself.
 - [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract, and [the terminal-sessions part](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions) the decisions behind core's half. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
@@ -80,11 +80,11 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## Preview
 
 - `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
-- `highlight_cache.rs` keeps the code-block highlights of the latest preview render by language and text, shared by a core's in-app and browser previews, and drops them at every `wolf_theme` and every change of the default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
+- `highlight_cache.rs` keeps the code-block highlights of the latest preview render by language and text, shared by a core's preview windows, and drops them at every `wolf_theme` and every change of the default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
 - A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.
 
 ## Opening files from outside Wolf
 
 - [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) owns the contract, and [the opening-files part](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf) the decisions behind core's half. `bin/wolf.rs` is the command.
-- One `OpenListener` serves an app process, on std threads rather than a core's runtime. Both accept loops, its and the browser preview's, wait `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
+- One `OpenListener` serves an app process, on std threads rather than a core's runtime. Its accept loop waits `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.

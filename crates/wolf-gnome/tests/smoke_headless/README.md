@@ -37,7 +37,7 @@ A smoke asserts on OCR of a capture or a crop of it, on raw pixels, or, for a cl
 - The seeded config carries no `gtk-titlebar-style`, so a two-tab smoke keeps the one-tab pane origin, which `titlebar_tabs.rs` checks. A smoke that clicks or reads the tab bar's own row, or a size that includes it, pins `native` through `titlebar_pinned_config_dir`, and its pane area then starts at `OVERLAY_ORIGIN_Y_EXPECTED + TAB_BAR_HEIGHT_EXPECTED`.
 - A smoke resizes the window only by resizing the output, through `main.rs`'s `RESIZE_OUTPUT_FRAGMENT`, and injects no pointer event after it.
 - A smoke that can reach a native `gtk::FileDialog`, on its red path or its green one, exports `GDK_DEBUG=no-portals`, which keeps GTK's in-process chooser.
-- No palette query separates `Preview` from `Preview in Browser`, so no smoke activates Preview in Browser, and a smoke that needs the preview beside its source types `prvan`.
+- No palette query separates `Preview` from `Preview in Another Pane`, so no smoke activates Preview in Another Pane before it types `prv`, and a smoke that needs the preview beside its source types `prvan`.
 - A scenario whose quit only ends its run, a one-window relaunch's first run included, calls `quit_app "<label>"`, whose doc in `main.rs` gives what it clears and its exit codes.
 
 ### Fixtures and OCR

@@ -20,7 +20,7 @@ The rule is `visibility: hidden` because a hidden element still generates a box 
 
 ## The font sidecars
 
-Both faces are embedded as base64 `data:` URIs rather than linked, so the document depends on no host-installed font and no external request, and looks the same in the app's web view and in the browser preview. The base64 is a committed sidecar folded in at compile time, so there is no runtime encoding and no base64 crate in the dependency tree.
+Both faces are embedded as base64 `data:` URIs rather than linked, so the document depends on no host-installed font and no external request. The base64 is a committed sidecar folded in at compile time, so there is no runtime encoding and no base64 crate in the dependency tree.
 
 A sidecar is one line with no trailing newline because `include_str!` copies it verbatim into a CSS `url('…')` string, where a newline breaks the data URI. The committed raw woff2 is what makes the sidecar reproducible, and what lets its bytes be checked against upstream.
 

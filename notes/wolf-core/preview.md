@@ -40,4 +40,4 @@ A render reads the cache, asks Neovim for its misses outside the lock, then stor
 
 A block whose language Neovim cannot highlight is answered `false`, and that answer is kept as `None` too, so such a block is not re-asked at every render. A block with no language is never asked, since the helper answers `false` for an empty language.
 
-A render keeps only its own blocks' answers, which bounds the cache to one document. The cost is that when any two of a core's previews, in-app windows or the browser preview, render different documents in turn, each render asks again for every block of its own.
+A render keeps only its own blocks' answers, which bounds the cache to one document. The cost is that when any two of a core's preview windows render different documents in turn, each render asks again for every block of its own.

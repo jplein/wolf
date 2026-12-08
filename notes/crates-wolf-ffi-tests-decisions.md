@@ -16,7 +16,7 @@ The harness keeps tests off the user's Wolf state dir by publishing a throwaway 
 
 Swift mirrors each discriminant table by value, so the values are what is under test. A test that read the bridge's own constant would move with a renumbering instead of failing, so a test writes the value as a literal or a local constant.
 
-A `command_kind` is pinned once, in `commands.rs`, which checks each drained kind and each `wolf_ffi_command_kind` lookup against the row's index in `COMMAND_SPECS`, so a renumbered or reordered kind fails there. The other tests read the kind through the bridge's lookup, so an appended command needs no edit to them.
+A `command_kind` is pinned once, in `commands.rs`, which checks each drained kind and each `wolf_ffi_command_kind` lookup against the value its `COMMAND_SPECS` row takes, from `0` in order past each retired value, which the test writes as a literal, so a renumbered or reordered kind fails there. The other tests read the kind through the bridge's lookup, so an appended command needs no edit to them.
 
 ## The bundle layout
 

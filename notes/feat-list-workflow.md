@@ -2,7 +2,7 @@ Last verified at commit `be8e74e4dc492e761dc082a8805c91695ae380b6`.
 
 You're bringing the Linux application up to feature parity with the macOS application.
 
-The list of features to implement is in [feat-list](feat-list.md). Use the "Suggested order" section at the bottom of the section as a guide to the implementation order.
+The list of features to implement is in [feat-list](feat-list.md).
 
 - Start a new subagent, the orchestrator. This is what the orchestrator will do:
     - Create a new branch, `linux/test-fixes`

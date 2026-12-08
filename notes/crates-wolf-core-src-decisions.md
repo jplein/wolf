@@ -9,7 +9,7 @@ The parts under `notes/wolf-core/` hold the rest:
 - [Threading](wolf-core/threading.md): liveness and restart, and threading and locking.
 - [Terminal sessions](wolf-core/terminal-sessions.md): the decisions behind core's half of the terminal-pane contract.
 - [Search](wolf-core/search.md): the content-search ceiling, the file-search rescan, publishing a file search, and what a project contains.
-- [Preview](wolf-core/preview.md): browser preview security, the preview position-marker contract, the licence notices in the document head and the code-block highlight cache.
+- [Preview](wolf-core/preview.md): the preview position-marker contract, the licence notices in the document head and the code-block highlight cache.
 - [Layout and state](wolf-core/layout-and-state.md): the rebuild-layout wire format, saved views, the persisted zoom mark, the application-state store, the recency stores' connection and their records' transaction, and the heal guard.
 - [Opening files](wolf-core/opening-files.md): the decisions behind core's half of the `wolf` command and opening files.
 
@@ -59,7 +59,7 @@ An app launchd starts on macOS gets a soft limit of 256, and each tab holds desc
 
 `DESCRIPTOR_SOFT_LIMIT` is macOS's `OPEN_MAX`, the value setrlimit(2) tells a caller to use there. Linux takes the same cap rather than its hard limit, which can be hundreds of thousands, because Neovim, `rg` and the terminals' shells inherit the raised limit, and a program that loops over every descriptor number up to its limit, as some do to close them before an `exec`, slows in proportion. The cap is what many tabs need, and no more.
 
-Both accept loops, the open listener's and the browser preview's, wait `ACCEPT_BACKOFF` after a failed accept before they accept again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The open listener waits by polling its stop end alone, so a drop still stops it at once.
+The open listener's accept loop waits `ACCEPT_BACKOFF` after a failed accept before it accepts again. On Linux an accept that finds the descriptor table full leaves the connection queued, so the listener stays readable and an immediate retry spins; macOS drops the connection instead. The open listener waits by polling its stop end alone, so a drop still stops it at once.
 
 ## The snapshot-and-wake session pattern
 
@@ -93,9 +93,7 @@ The test reads the sends from `init.lua`'s source rather than recording them as 
 
 ## Present limitations
 
-- A browser-preview server spawned before a `restart_nvim` keeps the RPC handle it captured at spawn time, so its live render goes blank after a restart. Running the command again re-points that same server, so the render stays blank until the server stops idle and the next run starts another.
 - Content search skips a non-UTF-8 path or line, because `rg --json` sends those as a `bytes` payload and decoding it would add a base64 dependency.
-- Linked Markdown pages in the browser preview are static snapshots rendered from disk. The tick endpoint tracks only the pinned buffer, so only that one page live-reloads.
 - The Tier-1 open-file mirror reports the instance-global buflisted file set per tabpage rather than a genuinely per-tabpage set, which over-reopens on restore. The active path is genuinely per-tabpage.
 - The file-search watcher does not cover a root it cannot watch, a session started with `WOLF_FS_WATCH=0` whose root no watched session shares, or any root when the watcher cannot start. A recursive inotify watch adds one watch per directory, ignored and skipped trees included, so a root as large as `$HOME` can exhaust `max_user_watches`. An FSEvents stream that fails to start is silent, because notify 8.2.0 ignores `FSEventStreamStart`'s result. An external change under such a root waits for an nvim trigger, such as the `FocusGained` of a tab regaining focus.
 - A file search stopped at its entry cap or time budget takes in a file created after its walk only at the next forced event: a watcher remove or rename, a `.gitignore` edit the watcher judges, a `BufFilePost` or `BufDelete`, a `ShellCmdPost` or `FocusGained`, or a terminal pane losing focus ([why](wolf-core/search.md#the-file-search-rescan-a-watcher-and-nvim-events-walk-then-swap)).

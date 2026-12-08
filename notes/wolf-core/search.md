@@ -46,12 +46,12 @@ Each publish clones the index into a new `Arc` before it takes the write lock, w
 
 ## What a project contains
 
-The picker's walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, and the Markdown-only search and the browser preview one set of extensions, `markdown::MARKDOWN_EXTENSIONS`, so a file one lists the other searches.
+The picker's walk and content search's `rg` follow one set of ignore rules, `files::PROJECT_IGNORE`, so a file one lists the other searches, and the Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS`.
 
 `rg` follows the walk, not the other way round. The walk reads `.gitignore` outside a repository too (`require_git(false)`), and `WatchFilter`'s replay of [the gitignore chain](../crates/wolf-core/src/files.rs.md#the-gitignore-chain), the rescan tests that prime through `.git/info/exclude` in a directory that is not a repository, and the non-repository fixtures all rest on that. Moving `rg` takes only `--no-require-git` and `--no-ignore-dot`.
 
 Measured on the pinned ripgrep 15.2.0, outside any repository: by default `rg` reads `.gitignore` only inside a repository, and reads `.ignore` and `.rgignore`. `--no-require-git` makes it read `.gitignore` as the walk does, and `--no-ignore-dot` turns off both `.ignore` and `.rgignore`, neither of which the walk reads. Its other defaults already read the global excludes, `info/exclude` and the parents' rules, as the walk does.
 
-The extensions are the ones the pinned Neovim's filetype detection names `markdown`. It names none in upper case, but every reader compares case-insensitively, so a linked `README.MD` renders as a page in the browser preview and is searched. `mkdown` and `mdx` get no filetype and `rmd` gets `rmd`, so none of them is Markdown here.
+The extensions are the ones the pinned Neovim's filetype detection names `markdown`. It names none in upper case, but the Markdown-only search matches them case-insensitively, so a `README.MD` is searched. `mkdown` and `mdx` get no filetype and `rmd` gets `rmd`, so none of them is Markdown here.
 
 The Markdown-only search passes one `--iglob` per extension, so an upper-case extension is searched as the preview renders it. `rg` applies every `--iglob` after every `--glob` (ripgrep's `crates/core/flags/hiargs.rs`, `fn globs`), so the `EXCLUDED_DIR_NAMES` exclusions do not come last; they still prune, because each matches the directory itself and `rg` never descends into it. The exclusions stay case-sensitive `--glob`s, as the walk's `EXCLUDED_DIR_NAMES` comparison is.

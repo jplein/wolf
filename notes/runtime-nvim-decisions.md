@@ -58,7 +58,7 @@ One `:edit` of an unloaded file fires three of `wolf_current_file`'s events with
 
 ## Markdown notifications
 
-Nothing but a preview reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The browser preview's pin counts because its `tick` route reads `markdown_ticks`. The opening sends so that a preview starts from the current tick and cursor, not ones that went stale while nothing was sent.
+Nothing but a preview reads the Markdown cursor and dirty notifications, and each would cost core a write lock and a wake per keystroke. The opening sends so that a preview starts from the current tick and cursor, not ones that went stale while nothing was sent.
 
 ## Cursor emit
 

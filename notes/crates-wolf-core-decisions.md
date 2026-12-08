@@ -32,9 +32,8 @@ Every dependency here was chosen partly because it is GUI-free:
 | Random tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
-| Browser preview | none | Hand-rolled HTTP/1.1 on the existing tokio runtime, `net` and `time` features |
 
-The last two are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
+The `wolf` command's channel and content search are the pattern to follow when adding a capability: prefer a subprocess or a hand-rolled implementation over a crate that might drag a toolkit in.
 
 ## Re-exports at the crate root
 

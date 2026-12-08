@@ -58,7 +58,9 @@ This distinction governs regeneration. An additive `WolfCoreHandle` method rides
 
 The discriminant modules in [`src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs) are the ABI, and each module's doc comment says what it packs or mirrors. Swift decodes raw integers, so renumbering an existing value silently changes behavior on the other side of the boundary rather than failing to compile.
 
-Append at the end, never renumber or reuse. `command_kind` is contiguous from `0` and is the Rust side's record of each `wolf_core::Command` discriminant. The `//crates/wolf-ffi:commands` test requires every `COMMAND_SPECS` row to drain as its index, which turns a renumbering or a reorder into a test failure, and `CommandSeamTests` checks Swift's decode against it over the bridge.
+Append at the end, never renumber or reuse. `command_kind` is the Rust side's record of each `wolf_core::Command` discriminant, contiguous from `0` but for its retired values. The `//crates/wolf-ffi:commands` test requires the `COMMAND_SPECS` rows to drain as the values in order, past the retired ones, which it writes as a literal, so a renumbering or a reorder fails it, and `CommandSeamTests` checks Swift's decode against it over the bridge.
+
+A removed command's value is retired rather than reclaimed: `command_kind::RETIRED` holds it, no constant takes it again, and Swift decodes it as it decodes any value no case holds, reporting and refusing it. Renumbering every later command at each removal would move every menu tag and every value Swift mirrors, which is worse than a gap in the values.
 
 ## Every mirror is checked over the bridge
 
