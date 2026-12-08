@@ -496,6 +496,17 @@ impl Session {
             .or_else(|| pty::process_cwd(self.pid))
     }
 
+    /// Whether a program other than the shell holds the pty's foreground: its foreground
+    /// process group is not the shell's, which `setsid` made a group leader. `false` once
+    /// the hang-up closed the master.
+    pub(super) fn runs_program(&self) -> bool {
+        let control = self.control.lock();
+        let Some(master) = control.as_ref() else {
+            return false;
+        };
+        pty::foreground_group(master).is_some_and(|group| i64::from(group) != i64::from(self.pid))
+    }
+
     /// Sends typed bytes, first snapping the viewport back to the bottom.
     fn send_input(&self, bytes: Vec<u8>) {
         if bytes.is_empty() {

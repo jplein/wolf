@@ -19,6 +19,7 @@ use parking_lot::{Mutex, RwLock};
 use crate::files::SearchRegistry;
 use crate::input::{KeyEvent, MouseButton, Nvim, ScrollDirection};
 use crate::layout::{LayoutIntent, SplitOrientation};
+use crate::nvim::NvimError;
 use crate::pump::PumpTarget;
 use crate::redraw::{IntentQueue, TrackedCwd, WakeFn};
 use crate::render::{Rgb, SharedSnapshot};
@@ -87,6 +88,38 @@ pub enum TerminalTarget {
         win: i64,
         orientation: SplitOrientation,
     },
+}
+
+impl TerminalTarget {
+    /// The `win` and `split` arguments of `wolf_terminal_bind`.
+    pub(crate) fn bind_args(self) -> (i64, &'static str) {
+        match self {
+            TerminalTarget::Window(win) => (win, ""),
+            TerminalTarget::Split { win, orientation } => (
+                win,
+                match orientation {
+                    SplitOrientation::Horizontal => "h",
+                    SplitOrientation::Vertical => "v",
+                },
+            ),
+        }
+    }
+}
+
+/// One live terminal, as [`crate::WolfCore::terminal_list`] reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TerminalInfo {
+    pub id: TerminalId,
+    /// The basename of the terminal's program, as [`TerminalFrame::shell`].
+    pub program: String,
+    /// The directory its shell is in, as [`crate::WolfCore::terminal_cwd`] answers.
+    pub cwd: Option<PathBuf>,
+    /// Whether a program other than the shell holds the pty's foreground.
+    pub running: bool,
+    /// The window showing it, `None` while it is hidden.
+    pub win: Option<i64>,
+    /// Whether that window is the drawer.
+    pub in_drawer: bool,
 }
 
 /// The program a session runs. `None` where one is taken means the user's shell.
@@ -251,7 +284,8 @@ pub(crate) struct TerminalColours {
 pub(crate) struct TerminalRegistry {
     me: Weak<TerminalRegistry>,
     sessions: Mutex<BTreeMap<TerminalId, Arc<Session>>>,
-    /// The drawer's session, which may have exited; see [`drawer`](Self::drawer).
+    /// The terminal the drawer shows or last showed, which may have exited or moved to a pane;
+    /// see [`drawer`](Self::drawer).
     drawer: Mutex<Option<TerminalId>>,
     next_id: AtomicU64,
     colours: Mutex<TerminalColours>,
@@ -350,15 +384,26 @@ impl TerminalRegistry {
             self.wake.clone(),
             self.me.clone(),
         )?;
-        self.sessions.lock().insert(id, session);
+        self.register(session, colours);
         Ok(id)
     }
 
-    /// The drawer's running session, or a new one of the user's shell in tabpage `tab`'s
-    /// cwd when it has none. Spawning opens a pty and forks and execs, never an RPC.
-    pub(crate) fn drawer_session(&self, tab: Option<i64>) -> std::io::Result<TerminalId> {
+    /// Inserts a started session, then gives it the current colours when they changed since
+    /// `started`, under the colours lock, so a change made during the start is never lost.
+    fn register(&self, session: Arc<Session>, started: TerminalColours) {
+        self.sessions.lock().insert(session.id, session.clone());
+        let colours = self.colours.lock();
+        if *colours != started {
+            session.set_colours(&colours);
+        }
+    }
+
+    /// The terminal Toggle Terminal shows: the drawer's, while it runs and no pane shows it,
+    /// else a new one of the user's shell in tabpage `tab`'s cwd, which becomes the drawer's.
+    /// Spawning opens a pty and forks and execs, never an RPC.
+    pub(crate) fn drawer_pick(&self, tab: Option<i64>) -> std::io::Result<TerminalId> {
         let mut drawer = self.drawer.lock();
-        if let Some(id) = drawer.filter(|id| self.is_live(*id)) {
+        if let Some(id) = drawer.filter(|id| self.is_live(*id) && !self.in_pane(*id)) {
             return Ok(id);
         }
         let id = self.spawn(None, &self.tab_cwd(tab))?;
@@ -366,7 +411,21 @@ impl TerminalRegistry {
         Ok(id)
     }
 
-    /// The drawer's session while it runs.
+    /// Whether a window other than the drawer shows terminal `id`.
+    fn in_pane(&self, id: TerminalId) -> bool {
+        self.snapshot
+            .read()
+            .win_buffers
+            .values()
+            .any(|buffer| buffer.terminal == Some(id) && !buffer.is_drawer)
+    }
+
+    /// Records `id` as the terminal the drawer shows.
+    pub(crate) fn note_drawer(&self, id: TerminalId) {
+        *self.drawer.lock() = Some(id);
+    }
+
+    /// The terminal the drawer shows or last showed, while it runs.
     pub(crate) fn drawer(&self) -> Option<TerminalId> {
         let drawer = *self.drawer.lock();
         drawer.filter(|id| self.is_live(*id))
@@ -400,6 +459,36 @@ impl TerminalRegistry {
             .filter(|session| !session.has_exited())
             .map(|session| session.id)
             .collect()
+    }
+
+    /// Every live terminal, ascending, with where it shows.
+    pub(crate) fn list(&self) -> Vec<TerminalInfo> {
+        let sessions: Vec<Arc<Session>> = self.sessions.lock().values().cloned().collect();
+        sessions
+            .into_iter()
+            .filter(|session| !session.has_exited())
+            .map(|session| {
+                let win = self.placeholder_win(session.id);
+                let in_drawer = win.is_some_and(|win| self.is_drawer_win(win));
+                TerminalInfo {
+                    id: session.id,
+                    program: session.shell.clone(),
+                    cwd: session.shell_cwd(),
+                    running: session.runs_program(),
+                    win,
+                    in_drawer,
+                }
+            })
+            .collect()
+    }
+
+    /// Whether window `win` is the drawer, by the snapshot.
+    fn is_drawer_win(&self, win: i64) -> bool {
+        self.snapshot
+            .read()
+            .win_buffers
+            .get(&win)
+            .is_some_and(|buffer| buffer.is_drawer)
     }
 
     /// The session's shell name, for a terminal pane's status bar.
@@ -484,8 +573,8 @@ impl TerminalRegistry {
         self.get(id)?.selection_text()
     }
 
-    /// Hangs a running session up, after which its exit closes its panes; removes an exited
-    /// one.
+    /// Hangs a running session up, shown or hidden, after which its exit closes its panes;
+    /// removes an exited one.
     pub(crate) fn close(&self, id: TerminalId) {
         let Some(session) = self.get(id) else { return };
         if session.has_exited() {
@@ -504,11 +593,6 @@ impl TerminalRegistry {
                 session.request_hangup();
             }
         }
-    }
-
-    /// Neovim wiped a session's placeholder buffer.
-    pub(crate) fn on_wiped(&self, id: TerminalId) {
-        self.remove(id);
     }
 
     /// The editor's default colours changed; every session and every later one takes them.
@@ -591,18 +675,9 @@ impl TerminalRegistry {
             return;
         };
         self.runtime.spawn(async move {
-            let tab = crate::nvim::win_tabpage(nvim.clone(), win).await.ok();
-            let cwd = registry.tab_cwd(tab);
-            let id = match registry.spawn(None, &cwd) {
-                Ok(id) => id,
-                Err(e) => {
-                    tracing::warn!("`:terminal` could not start a session: {e}");
-                    return;
-                }
-            };
-            match crate::nvim::terminal_bind(nvim, id.0, win, "").await {
-                Ok(bound) if bound != 0 => {}
-                _ => registry.remove(id),
+            let target = TerminalTarget::Window(win);
+            if let Err(e) = spawn_and_bind(registry, nvim, None, None, target).await {
+                tracing::warn!("`:terminal` could not show its terminal: {e}");
             }
         });
     }
@@ -628,11 +703,9 @@ impl TerminalRegistry {
 
     /// `<C-w>s`, `<C-w>v` or a split command: a new session running the origin's program
     /// again, in the origin shell's directory, shown in a split of the origin's pane. Ignored
-    /// in the drawer, which the front-ends keep outside their pane trees.
+    /// for the terminal the drawer shows, since the front-ends keep the drawer outside their
+    /// pane trees.
     fn router_split(&self, origin: Arc<Session>, orientation: SplitOrientation) {
-        if *self.drawer.lock() == Some(origin.id) {
-            return;
-        }
         let (Some(registry), Some(win), Some(nvim)) = (
             self.me.upgrade(),
             self.placeholder_win(origin.id),
@@ -640,24 +713,15 @@ impl TerminalRegistry {
         ) else {
             return;
         };
+        if self.is_drawer_win(win) {
+            return;
+        }
         self.runtime.spawn(async move {
-            let cwd = match origin.shell_cwd().filter(|dir| dir.is_dir()) {
-                Some(cwd) => cwd,
-                None => {
-                    let tab = crate::nvim::win_tabpage(nvim.clone(), win).await.ok();
-                    registry.tab_cwd(tab)
-                }
-            };
-            let Ok(id) = registry.spawn(Some(origin.command.clone()), &cwd) else {
-                return;
-            };
-            let split = match orientation {
-                SplitOrientation::Horizontal => "h",
-                SplitOrientation::Vertical => "v",
-            };
-            match crate::nvim::terminal_bind(nvim, id.0, win, split).await {
-                Ok(bound) if bound != 0 => {}
-                _ => registry.remove(id),
+            let cwd = origin.shell_cwd().filter(|dir| dir.is_dir());
+            let command = Some(origin.command.clone());
+            let target = TerminalTarget::Split { win, orientation };
+            if let Err(e) = spawn_and_bind(registry, nvim, command, cwd, target).await {
+                tracing::warn!("a terminal split could not show its terminal: {e}");
             }
         });
     }
@@ -674,8 +738,8 @@ impl TerminalRegistry {
         });
     }
 
-    /// A session's shell exited: closes every window showing it, or removes the session
-    /// when none does or Neovim cannot be reached.
+    /// A session's shell exited: closes every window showing it and deletes its placeholder,
+    /// then removes the session, whatever Neovim answered.
     fn session_exited(&self, id: TerminalId) {
         if self.shutting_down.load(Ordering::SeqCst) {
             return;
@@ -685,12 +749,62 @@ impl TerminalRegistry {
             return;
         };
         self.runtime.spawn(async move {
-            match crate::nvim::terminal_exited(nvim, id.0).await {
-                Ok(closed) if closed > 0 => {}
-                _ => registry.remove(id),
+            if let Err(e) = crate::nvim::terminal_exited(nvim, id.0).await {
+                tracing::warn!("closing exited terminal {}'s windows failed: {e}", id.0);
             }
+            registry.remove(id);
         });
     }
+}
+
+/// Starts `command` (the user's shell for `None`) and shows it in `target`, returning its id.
+/// It starts in `cwd`, else in the target window's tabpage cwd. `Ok(None)` when it could not
+/// start, which is logged, or Neovim bound nothing; the terminal is removed then and on an
+/// error. Spawning is a pty and a fork on the calling task, never an RPC.
+pub(crate) async fn spawn_and_bind(
+    registry: Arc<TerminalRegistry>,
+    nvim: Nvim,
+    command: Option<TerminalCommand>,
+    cwd: Option<PathBuf>,
+    target: TerminalTarget,
+) -> Result<Option<TerminalId>, NvimError> {
+    let (win, _) = target.bind_args();
+    let cwd = match cwd {
+        Some(cwd) => cwd,
+        None => {
+            let tab = crate::nvim::win_tabpage(nvim.clone(), win).await.ok();
+            registry.tab_cwd(tab)
+        }
+    };
+    let id = match registry.spawn(command, &cwd) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!("a terminal could not start: {e}");
+            return Ok(None);
+        }
+    };
+    match bind(nvim, id, target).await {
+        Ok(true) => Ok(Some(id)),
+        Ok(false) => {
+            registry.remove(id);
+            Ok(None)
+        }
+        Err(e) => {
+            registry.remove(id);
+            Err(e)
+        }
+    }
+}
+
+/// Shows terminal `id` in `target` through `wolf_terminal_bind`, which moves it from any
+/// other window; whether Neovim bound it.
+pub(crate) async fn bind(
+    nvim: Nvim,
+    id: TerminalId,
+    target: TerminalTarget,
+) -> Result<bool, NvimError> {
+    let (win, split) = target.bind_args();
+    Ok(crate::nvim::terminal_bind(nvim, id.0, win, split).await? != 0)
 }
 
 impl Drop for TerminalRegistry {

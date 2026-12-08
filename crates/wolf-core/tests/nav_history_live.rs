@@ -723,7 +723,7 @@ fn terminal_panes_and_the_drawer_have_no_history() {
     );
     assert!(
         !core.history_can_back(term_win),
-        "a terminal pane can never go back: Back would replace, and wipe, its placeholder"
+        "a terminal pane can never go back: Back would replace its placeholder, hiding its terminal"
     );
     assert!(
         !core.history_entries(win_a).is_empty(),

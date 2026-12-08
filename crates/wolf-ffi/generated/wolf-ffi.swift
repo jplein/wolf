@@ -877,6 +877,14 @@ extension WolfCoreHandleRef {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$live_terminals(ptr))
     }
 
+    public func show_terminal(_ id: UInt64) -> Bool {
+        __swift_bridge__$WolfCoreHandle$show_terminal(ptr, id)
+    }
+
+    public func terminal_list() -> RustVec<FfiTerminalInfo> {
+        RustVec(ptr: __swift_bridge__$WolfCoreHandle$terminal_list(ptr))
+    }
+
     public func terminal_selection_text(_ id: UInt64) -> RustString {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$terminal_selection_text(ptr, id))
     }
@@ -1107,6 +1115,106 @@ extension FfiTerminalFrame: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiTerminalFrame$len(vecPtr)
+    }
+}
+
+
+public class FfiTerminalInfo: FfiTerminalInfoRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiTerminalInfo$_free(ptr)
+        }
+    }
+}
+public class FfiTerminalInfoRefMut: FfiTerminalInfoRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiTerminalInfoRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiTerminalInfoRef {
+    public func id() -> UInt64 {
+        __swift_bridge__$FfiTerminalInfo$id(ptr)
+    }
+
+    public func program() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiTerminalInfo$program(ptr))
+    }
+
+    public func cwd() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiTerminalInfo$cwd(ptr))
+    }
+
+    public func running() -> Bool {
+        __swift_bridge__$FfiTerminalInfo$running(ptr)
+    }
+
+    public func win() -> Int64 {
+        __swift_bridge__$FfiTerminalInfo$win(ptr)
+    }
+
+    public func in_drawer() -> Bool {
+        __swift_bridge__$FfiTerminalInfo$in_drawer(ptr)
+    }
+}
+extension FfiTerminalInfo: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiTerminalInfo$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiTerminalInfo$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiTerminalInfo) {
+        __swift_bridge__$Vec_FfiTerminalInfo$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiTerminalInfo$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiTerminalInfo(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiTerminalInfoRef> {
+        let pointer = __swift_bridge__$Vec_FfiTerminalInfo$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiTerminalInfoRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiTerminalInfoRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiTerminalInfo$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiTerminalInfoRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiTerminalInfoRef> {
+        UnsafePointer<FfiTerminalInfoRef>(OpaquePointer(__swift_bridge__$Vec_FfiTerminalInfo$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiTerminalInfo$len(vecPtr)
     }
 }
 

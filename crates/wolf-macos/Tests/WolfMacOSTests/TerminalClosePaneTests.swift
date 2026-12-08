@@ -19,6 +19,9 @@ import XCTest
 @MainActor
 final class TerminalClosePaneTests: XCTestCase {
 
+  /// How long a hidden terminal is watched for an end it must not come to.
+  private let settleSeconds: TimeInterval = 1
+
   /// The windows Neovim reports, as handles.
   private func windows(_ fixture: TerminalViewFixture) -> [Int64] {
     fixture.handle.windows().map { $0.win() }
@@ -58,8 +61,8 @@ final class TerminalClosePaneTests: XCTestCase {
   }
 
   /// Close Pane on a focused terminal split closes its placeholder window, removes the pane
-  /// from the tree, keeps the editor, and hangs up the split's session.
-  func testCloseClosesAFocusedTerminalSplitAndHangsUpItsSession() {
+  /// from the tree, keeps the editor, and keeps the split's terminal running, hidden.
+  func testCloseClosesAFocusedTerminalSplitAndKeepsItsTerminalRunning() {
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
     let handle = fixture.handle
@@ -126,12 +129,14 @@ final class TerminalClosePaneTests: XCTestCase {
       "the editor window \(editorWin) must survive; Neovim reports \(windows(fixture)), so"
         + " :close closed the editor rather than the terminal pane")
 
-    let hungUp = fixture.wake { !Array(handle.live_terminals()).contains(session) }
+    fixture.live.waitFor(timeout: settleSeconds) {
+      container.onRenderWake()
+      return false
+    }
     XCTAssertTrue(
-      hungUp,
-      "closing a split terminal pane must hang up its session \(session): live"
-        + " \(Array(handle.live_terminals())). Still live means its placeholder was hidden, not"
-        + " wiped, so the session outlived its pane")
+      Array(handle.live_terminals()).contains(session),
+      "closing a split terminal pane must keep its terminal \(session) running, hidden: live"
+        + " \(Array(handle.live_terminals())). Gone means closing its pane ended it")
   }
 
   /// Close Pane on the focused drawer closes the drawer window and keeps its session, so the
@@ -172,7 +177,7 @@ final class TerminalClosePaneTests: XCTestCase {
     XCTAssertTrue(
       Array(handle.live_terminals()).contains(session),
       "closing the drawer must keep its session \(session) live, as <C-w>c does: live"
-        + " \(Array(handle.live_terminals())). Gone means its placeholder was wiped")
+        + " \(Array(handle.live_terminals())). Gone means the close hung it up")
 
     handle.toggle_terminal()
     let reopened = fixture.wake {
@@ -244,8 +249,7 @@ final class TerminalClosePaneTests: XCTestCase {
     XCTAssertTrue(
       Array(handle.live_terminals()).contains(session),
       "asking to close the tab must leave session \(session) live until the tab shuts down:"
-        + " live \(Array(handle.live_terminals())). Gone means the pane closed as a split and"
-        + " hung it up")
+        + " live \(Array(handle.live_terminals())). Gone means the tab's shutdown ran early")
   }
 
   /// Close Pane on the tree's last editor leaf, with the drawer open beside it, asks to close

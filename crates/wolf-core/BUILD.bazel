@@ -431,6 +431,16 @@ wolf_nvim_test(
 
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
+    name = "terminal_show",
+    # Medium: the cases wait out settles after moves that must hold.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(name = "terminal_list")
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
     name = "terminal_rescan",
     # Medium: the cases wait out real timeouts (prefix, render hold, hang-up grace, debounce).
     size = "medium",

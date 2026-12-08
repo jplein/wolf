@@ -358,18 +358,18 @@ pub enum InputEvent {
         /// `true` selects `background=dark`, `false` selects `background=light`.
         dark: bool,
     },
-    /// Open, focus or hide the terminal drawer on session `id` (delegated to the init.lua
-    /// `wolf_toggle_terminal` helper, which shows the session's placeholder in a bottom
+    /// Open, focus or hide the terminal drawer on terminal `id` (delegated to the init.lua
+    /// `wolf_toggle_terminal` helper, which shows the terminal's placeholder in a bottom
     /// split, makes that split current when it shows it and another window is current, or
     /// closes it when it shows it and is current). Sent by
-    /// [`crate::WolfCore::toggle_terminal`], which starts the session first.
+    /// [`crate::WolfCore::toggle_terminal`], which picks or starts the terminal first.
     ToggleTerminal {
-        /// The drawer's session.
+        /// The drawer's terminal.
         id: TerminalId,
     },
     /// Show running session `id` in `target` (delegated to the init.lua
-    /// `wolf_terminal_bind` helper). Sent by [`crate::WolfCore::queue_bind_terminal`], so it
-    /// lands behind every input queued before it.
+    /// `wolf_terminal_bind` helper). Sent by [`crate::WolfCore::queue_bind_terminal`] and
+    /// [`crate::WolfCore::show_terminal`], so it lands behind every input queued before it.
     BindTerminal {
         /// The session to show.
         id: TerminalId,
@@ -964,11 +964,11 @@ async fn set_window_cursor(
     .await
 }
 
-/// Toggles the terminal drawer on session `id` via the init.lua `wolf_toggle_terminal`
-/// helper, invoked over `nvim_exec_lua`. The helper shows the session's placeholder in a
+/// Toggles the terminal drawer on terminal `id` via the init.lua `wolf_toggle_terminal`
+/// helper, invoked over `nvim_exec_lua`. The helper shows the terminal's placeholder in a
 /// bottom split of the current tabpage; when that split already shows it, the helper makes it
 /// current if another window is, and closes it if it is current. The placeholder is
-/// `bufhidden=hide`, so the session outlives the window.
+/// `bufhidden=hide`, so the terminal outlives the window.
 async fn toggle_terminal(nvim: &mut impl Rpc, id: TerminalId) -> Result<(), Box<CallError>> {
     send(
         nvim,
@@ -988,16 +988,7 @@ async fn bind_terminal(
     id: TerminalId,
     target: TerminalTarget,
 ) -> Result<(), Box<CallError>> {
-    let (win, split) = match target {
-        TerminalTarget::Window(win) => (win, ""),
-        TerminalTarget::Split { win, orientation } => (
-            win,
-            match orientation {
-                SplitOrientation::Horizontal => "h",
-                SplitOrientation::Vertical => "v",
-            },
-        ),
-    };
+    let (win, split) = target.bind_args();
     send(
         nvim,
         "nvim_exec_lua",

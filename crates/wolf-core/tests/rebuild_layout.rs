@@ -67,7 +67,7 @@ use common::{poll_until, run_line, win_terminal, FlushWaiter, FLUSH_TIMEOUT, POL
 use wolf_core::app_state::{
     tab_rebuild_spec, Layout, Node, Pane, PaneOrientation, PaneRef, TabContent,
 };
-use wolf_core::{TerminalId, WolfCore};
+use wolf_core::{SplitOrientation, TerminalId, TerminalTarget, WolfCore};
 
 /// Placeholder content for the temp markdown files these tests open.
 const DOC: &str = "# Rebuild Layout\nbody\n";
@@ -758,6 +758,192 @@ fn a_terminal_leaf_without_a_directory_starts_in_the_tabpage_cwd() {
     }
 
     core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The window flagged `is_drawer`, with the terminal it shows.
+fn drawer_window(core: &WolfCore) -> Option<(i64, Option<TerminalId>)> {
+    core.read_snapshot()
+        .win_buffers
+        .iter()
+        .find(|(_, buffer)| buffer.is_drawer)
+        .map(|(win, buffer)| (*win, buffer.terminal))
+}
+
+/// The tab a front-end saves from `core`'s windows, as `(root, drawer open)`: one leaf per
+/// window but the drawer, by ascending handle, under one vertical split. A window showing a
+/// terminal is a terminal pane in the directory `terminal_cwd` reports, and any other an edit
+/// pane on its file. Both front-ends gather their leaves from their pane trees this way, and
+/// only a shown terminal is in a tree.
+fn gather_saved_tab(core: &WolfCore) -> (Node, bool) {
+    let (windows, drawer_open) = {
+        let snap = core.read_snapshot();
+        let mut windows: Vec<(i64, Option<TerminalId>, Option<PathBuf>)> = snap
+            .win_buffers
+            .iter()
+            .filter(|(_, buffer)| !buffer.is_drawer)
+            .map(|(win, buffer)| (*win, buffer.terminal, buffer.path.clone()))
+            .collect();
+        windows.sort_by_key(|(win, _, _)| *win);
+        let drawer_open = snap.win_buffers.values().any(|buffer| buffer.is_drawer);
+        (windows, drawer_open)
+    };
+    let leaves: Vec<Node> = windows
+        .into_iter()
+        .map(|(_, terminal, path)| match terminal {
+            Some(id) => terminal_pane(
+                core.terminal_cwd(id)
+                    .as_deref()
+                    .and_then(Path::to_str)
+                    .unwrap_or(""),
+            ),
+            None => edit_pane(path.as_deref().and_then(Path::to_str).unwrap_or("")),
+        })
+        .collect();
+    let weights = vec![1.0 / leaves.len() as f64; leaves.len()];
+    (
+        split(PaneOrientation::Vertical, weights, leaves),
+        drawer_open,
+    )
+}
+
+/// Runs `cd` to `dir` in terminal `id` and waits for its shell to report being there.
+fn cd_terminal(core: &WolfCore, waiter: &FlushWaiter, id: TerminalId, dir: &Path) {
+    run_line(core, id, &format!("cd '{}'", dir.display()));
+    poll_until(
+        waiter,
+        &format!("terminal {id:?}'s shell to be in {}", dir.display()),
+        || core.terminal_cwd(id),
+        |cwd| cwd.as_deref() == Some(dir),
+    );
+}
+
+/// Opens an interactive shell in a vertical split of the current window and waits for that
+/// split to be current.
+fn open_split_terminal(core: &WolfCore, waiter: &FlushWaiter) -> TerminalId {
+    let id = common::open_session(
+        core,
+        TerminalTarget::Split {
+            win: 0,
+            orientation: SplitOrientation::Vertical,
+        },
+        common::interactive_sh(),
+    );
+    poll_until(
+        waiter,
+        "the split terminal's window to be current",
+        || {
+            let active = core.read_snapshot().active_win;
+            active.filter(|win| win_terminal(core, *win) == Some(id))
+        },
+        Option::is_some,
+    );
+    id
+}
+
+/// (l) A cold start restores the terminals the tab showed and its open drawer, with fresh
+/// shells, and not a terminal hidden before the save: a core's tab is gathered as a front-end
+/// saves it, the core shut down, and the tab rebuilt on a second core.
+#[test]
+fn a_cold_start_restores_visible_terminals_and_not_hidden_ones() {
+    common::pin_default_shell();
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (_shown_guard, shown_dir) = leaf_dir();
+    let (_hidden_guard, hidden_dir) = leaf_dir();
+
+    let (core, waiter) = common::start_core_at(cwd.clone());
+    let shown = open_split_terminal(&core, &waiter);
+    cd_terminal(&core, &waiter, shown, &shown_dir);
+    let hidden = open_split_terminal(&core, &waiter);
+    cd_terminal(&core, &waiter, hidden, &hidden_dir);
+    common::ex_command(&core, "close");
+    poll_until(
+        &waiter,
+        "`:close` to hide the second terminal, so no window shows it",
+        || {
+            core.read_snapshot()
+                .win_buffers
+                .values()
+                .any(|buffer| buffer.terminal == Some(hidden))
+        },
+        |any| !*any,
+    );
+    core.toggle_terminal();
+    poll_until(
+        &waiter,
+        "the drawer to open on a terminal",
+        || drawer_window(&core),
+        |drawer| matches!(drawer, Some((_, Some(_)))),
+    );
+    let (root, drawer_open) = gather_saved_tab(&core);
+    let mut saved: Vec<&str> = Vec::new();
+    collect_terminal_leaves(&root, &mut saved);
+    assert!(
+        drawer_open && saved == vec![shown_dir.to_str().expect("UTF-8 path")],
+        "premise: the saved tab must hold the drawer open and one terminal leaf, in {}; it holds \
+         drawer {drawer_open} and terminal leaves {saved:?}",
+        shown_dir.display()
+    );
+    let terminal_leaf = leaf_index_of_terminal(&root);
+    let spec = rebuild_spec(root, None, None);
+    core.shutdown().expect("shutdown should be Ok");
+
+    let (core, waiter) = common::start_core_at(cwd);
+    let handles = core.rebuild_layout(&spec);
+    let restored = poll_win_session(
+        &core,
+        &waiter,
+        handles[terminal_leaf],
+        "the terminal leaf's window to carry a terminal after the rebuild",
+    );
+    assert_session_cwd(
+        &core,
+        &waiter,
+        restored,
+        &shown_dir,
+        "the restored terminal leaf",
+    );
+    core.toggle_terminal();
+    poll_until(
+        &waiter,
+        "the saved open drawer to reopen on a terminal",
+        || drawer_window(&core),
+        |drawer| matches!(drawer, Some((_, Some(_)))),
+    );
+    let live = core.live_terminals();
+    let dirs: Vec<Option<PathBuf>> = live.iter().map(|id| core.terminal_cwd(*id)).collect();
+    assert!(
+        live.len() == 2 && !dirs.contains(&Some(hidden_dir.clone())),
+        "the cold start must run two terminals, the leaf's and the drawer's, and none in the \
+         hidden terminal's directory {}: live {live:?} in {dirs:?}",
+        hidden_dir.display()
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// Appends the path of each terminal leaf under `node`, in leaf order.
+fn collect_terminal_leaves<'a>(node: &'a Node, out: &mut Vec<&'a str>) {
+    match node {
+        Node::Pane(Pane::Terminal { path }) => out.push(path.as_str()),
+        Node::Pane(_) => {}
+        Node::Layout(layout) => {
+            for child in &layout.children {
+                collect_terminal_leaves(child, out);
+            }
+        }
+    }
+}
+
+/// The depth-first index of the first terminal leaf of a one-level split.
+fn leaf_index_of_terminal(root: &Node) -> usize {
+    match root {
+        Node::Layout(layout) => layout
+            .children
+            .iter()
+            .position(|child| matches!(child, Node::Pane(Pane::Terminal { .. })))
+            .expect("the saved split holds a terminal leaf"),
+        Node::Pane(_) => panic!("the saved tab's root must be a split, not one leaf"),
+    }
 }
 
 /// Rebuilds `vertical[a, b, c]` over three fresh files on a fresh core, with leaf `zoomed` (if

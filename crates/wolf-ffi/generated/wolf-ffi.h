@@ -39,6 +39,18 @@ void* __swift_bridge__$Vec_FfiTerminalFrame$get_mut(void* vec_ptr, uintptr_t ind
 uintptr_t __swift_bridge__$Vec_FfiTerminalFrame$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiTerminalFrame$as_ptr(void* vec_ptr);
 
+typedef struct FfiTerminalInfo FfiTerminalInfo;
+void __swift_bridge__$FfiTerminalInfo$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiTerminalInfo$new(void);
+void __swift_bridge__$Vec_FfiTerminalInfo$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiTerminalInfo$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiTerminalInfo$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiTerminalInfo$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiTerminalInfo$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiTerminalInfo$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiTerminalInfo$as_ptr(void* vec_ptr);
+
 typedef struct FfiTerminalCell FfiTerminalCell;
 void __swift_bridge__$FfiTerminalCell$_free(void* self);
 
@@ -605,6 +617,8 @@ void __swift_bridge__$WolfCoreHandle$set_terminal_shown(void* self, uint64_t id,
 void __swift_bridge__$WolfCoreHandle$resize_terminal(void* self, uint64_t id, uint16_t cols, uint16_t rows, uint32_t cell_w_px, uint32_t cell_h_px);
 void __swift_bridge__$WolfCoreHandle$close_terminal(void* self, uint64_t id);
 void* __swift_bridge__$WolfCoreHandle$live_terminals(void* self);
+bool __swift_bridge__$WolfCoreHandle$show_terminal(void* self, uint64_t id);
+void* __swift_bridge__$WolfCoreHandle$terminal_list(void* self);
 void* __swift_bridge__$WolfCoreHandle$terminal_selection_text(void* self, uint64_t id);
 uint64_t __swift_bridge__$FfiTerminalFrame$version(void* self);
 uint16_t __swift_bridge__$FfiTerminalFrame$cols(void* self);
@@ -632,6 +646,12 @@ void* __swift_bridge__$FfiTerminalFrame$pwd(void* self);
 void* __swift_bridge__$FfiTerminalFrame$shell(void* self);
 bool __swift_bridge__$FfiTerminalFrame$has_exited(void* self);
 int32_t __swift_bridge__$FfiTerminalFrame$exit_code(void* self);
+uint64_t __swift_bridge__$FfiTerminalInfo$id(void* self);
+void* __swift_bridge__$FfiTerminalInfo$program(void* self);
+void* __swift_bridge__$FfiTerminalInfo$cwd(void* self);
+bool __swift_bridge__$FfiTerminalInfo$running(void* self);
+int64_t __swift_bridge__$FfiTerminalInfo$win(void* self);
+bool __swift_bridge__$FfiTerminalInfo$in_drawer(void* self);
 void* __swift_bridge__$FfiTerminalCell$text(void* self);
 struct __swift_bridge__$FfiColor __swift_bridge__$FfiTerminalCell$fg(void* self);
 struct __swift_bridge__$FfiColor __swift_bridge__$FfiTerminalCell$bg(void* self);

@@ -1249,9 +1249,8 @@ impl NvimProcess {
     /// Installs the terminal placeholder tracking inside the captive nvim.
     ///
     /// Calls `_G.wolf_setup_terminals` (defined in `runtime/nvim/init.lua`) with this
-    /// channel's id. Its `BufWipeout` autocmd `rpcnotify`s `wolf_terminal_wiped` with the id
-    /// of a wiped placeholder buffer, which hangs that session up; a quitting Neovim sends
-    /// none.
+    /// channel's id. It installs the `BufWinEnter` guard that keeps a placeholder in one
+    /// window, and the `:terminal` abbreviations, which notify `wolf_terminal_open`.
     pub async fn setup_terminals(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

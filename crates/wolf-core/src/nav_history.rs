@@ -23,8 +23,8 @@
 //!
 //! Every terminal pane, the drawer included, is EXCLUDED (it produces no entry at all): a
 //! terminal is not a document, and its session may have exited by the time Back reaches it.
-//! A window that becomes a terminal pane loses its stack, so Back can never replace (and
-//! wipe) a session's placeholder. Unnamed buffers are tracked by bufnr as
+//! A window that becomes a terminal pane loses its stack, so Back can never replace a
+//! terminal's placeholder. Unnamed buffers are tracked by bufnr as
 //! [`NavTarget::Untitled`]. [`NavTarget`] is the dedup key, so `Edit(B)` and `Preview(B)`
 //! are DISTINCT entries.
 //!

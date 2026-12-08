@@ -86,8 +86,9 @@ use super::terminal::{
     DRAWER_VSPLIT_WINS_NAME, NEAR_FIXTURE_FILE, NEAR_FIXTURE_LINE_COUNT, NEAR_G1_PID_NAME,
     NEAR_G2_NVIM_NAME, NEAR_G3_PID_NAME, NEAR_G4_NVIM_NAME, NEAR_G5_PID_NAME, NEAR_G5_TAB_NAME,
     NEAR_G6_NVIM_NAME, NEAR_G7_NVIM_NAME, NEAR_G7_PID_NAME, NEAR_OCR_FILL, TERMRESTART_OCR_DRAWER,
-    TERMRESTART_OCR_PANE, TERMRESTART_PID_AFTER_NAME, TERMRESTART_PID_DRAWER_NAME,
-    TERMRESTART_PID_SPLIT_NAME, TOAST_OCR_TERM, TOAST_PROBE_NAME, TP_OCR_WORD,
+    TERMRESTART_OCR_HIDDEN, TERMRESTART_OCR_PANE, TERMRESTART_PID_AFTER_NAME,
+    TERMRESTART_PID_DRAWER_NAME, TERMRESTART_PID_HIDDEN_NAME, TERMRESTART_PID_SPLIT_NAME,
+    TOAST_OCR_TERM, TOAST_PROBE_NAME, TP_OCR_WORD,
 };
 use super::titlebar::TB_READ_NAME;
 use super::titlebar_tabs::{HT_DIR, HT_OCR_DIR};
@@ -800,6 +801,11 @@ const ASSERTED_OCR_TERMS: &[(&str, &str, &str)] = &[
         "TERMRESTART_OCR_DRAWER",
         "terminals_survive_a_neovim_restart_under_cage",
     ),
+    (
+        TERMRESTART_OCR_HIDDEN,
+        "TERMRESTART_OCR_HIDDEN",
+        "terminals_survive_a_neovim_restart_under_cage",
+    ),
     // Each native-tabs term is present in one capture and absent from another, so one row per term
     // guards both halves of the "exactly one page on screen" claim.
     (
@@ -1032,6 +1038,7 @@ const RELAUNCH_FIXTURE_NAMES: &[(&str, &str, &str)] = fixture_rows! {
         TERMRESTART_PID_SPLIT_NAME,
         TERMRESTART_PID_DRAWER_NAME,
         TERMRESTART_PID_AFTER_NAME,
+        TERMRESTART_PID_HIDDEN_NAME,
     ],
     // Native-tabs fixtures need no exemption, as every OCR term is content. TABS_SECOND_FILE is a path
     // so TABS_SUBDIR is in the loop; the readbacks are drawn as rows and echoed in the cmdline.
@@ -1160,7 +1167,8 @@ pub(crate) fn assert_fixture_registered(smoke: &str, name: &str) {
 /// `zzunsavedromeo` ([`UNSAVED_OCR_MARKER`]) and
 /// `zzcoversierra` ([`UNSAVED_OCR_COVER`]); `zzdrawermark` ([`DRAWER_OCR_MARKER`])
 /// and `zzeditorfill` ([`DRAWER_OCR_EDITOR_ABSENT`]); `zzpanekilo`
-/// ([`TERMRESTART_OCR_PANE`]) and `zzdrawerlima` ([`TERMRESTART_OCR_DRAWER`]); and `zztabalfa`
+/// ([`TERMRESTART_OCR_PANE`]), `zzdrawerlima` ([`TERMRESTART_OCR_DRAWER`]) and `zzhidemike`
+/// ([`TERMRESTART_OCR_HIDDEN`]); and `zztabalfa`
 /// ([`TABS_OCR_FIRST`]) and `zztabbravo` ([`TABS_OCR_SECOND`]), which are asserted
 /// in BOTH directions across three captures of one smoke. None is a substring of any
 /// [`SIDEBAR_FILLER_FILES`] entry, and no filler may be renamed to make one so.

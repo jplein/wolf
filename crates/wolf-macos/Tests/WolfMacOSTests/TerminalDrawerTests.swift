@@ -73,7 +73,7 @@ final class TerminalDrawerTests: XCTestCase {
       hidden, "a second toggle must hide the drawer: its terminal view must go")
     XCTAssertTrue(
       Array(handle.live_terminals()).contains(session),
-      "hiding the drawer must keep its session live; gone means its placeholder was wiped")
+      "hiding the drawer must keep its session live; gone means hiding hung it up")
 
     handle.toggle_terminal()
     let reopened = fixture.wake {

@@ -13,8 +13,8 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize, FfiHistoryEntry,
     FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenFiles, FfiOpenItem, FfiPaneStatus,
-    FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame, FfiToast, FfiViewport,
-    FfiWinBuffer, FfiWinInfo, FfiWindowCursor, WolfCoreHandle,
+    FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
+    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::{
@@ -1738,7 +1738,8 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Hangs session `id` up. A no-op once the core is shut down.
+    /// Kill Terminal's call: hangs terminal `id` up, shown or hidden, through
+    /// [`WolfCore::close_terminal`]. A no-op once the core is shut down.
     pub fn close_terminal(&self, id: u64) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {
@@ -1753,6 +1754,33 @@ impl WolfCoreHandle {
         guarded(Some(self), Vec::new(), || {
             self.core.borrow().as_ref().map_or_else(Vec::new, |core| {
                 core.live_terminals().into_iter().map(|id| id.0).collect()
+            })
+        })
+    }
+
+    /// Show Terminal's call: shows running terminal `id` in the active pane through
+    /// [`WolfCore::show_terminal`]. `false` for an id with no running terminal or a shut-down
+    /// core. Never blocks.
+    #[must_use]
+    pub fn show_terminal(&self, id: u64) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.show_terminal(TerminalId(id)))
+        })
+    }
+
+    /// Each running terminal, ascending by id, through [`WolfCore::terminal_list`]; empty once
+    /// the core is shut down.
+    #[must_use]
+    pub fn terminal_list(&self) -> Vec<FfiTerminalInfo> {
+        guarded(Some(self), Vec::new(), || {
+            self.core.borrow().as_ref().map_or_else(Vec::new, |core| {
+                core.terminal_list()
+                    .into_iter()
+                    .map(FfiTerminalInfo::from_info)
+                    .collect()
             })
         })
     }

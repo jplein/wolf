@@ -1600,10 +1600,11 @@ function _G.wolf_close_tabpage(handle)
 	pcall(vim.cmd, n .. "tabclose")
 end
 
--- A session's placeholder: unlisted, unnamed and nofile, so the path trackers never see it.
-local function placeholder_buf(id, bufhidden)
+-- A terminal's placeholder: unlisted, unnamed and nofile, so the path trackers never see it.
+-- bufhidden=hide: closing its window hides the terminal, which keeps running.
+local function placeholder_buf(id)
 	local buf = vim.api.nvim_create_buf(false, true)
-	vim.bo[buf].bufhidden = bufhidden
+	vim.bo[buf].bufhidden = "hide"
 	vim.bo[buf].modifiable = false
 	vim.bo[buf].swapfile = false
 	vim.b[buf].wolf_terminal_id = id
@@ -1611,7 +1612,7 @@ local function placeholder_buf(id, bufhidden)
 	return buf
 end
 
--- The buffer bound to session id, or nil.
+-- The buffer bound to terminal id, or nil.
 local function find_placeholder(id)
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		if vim.api.nvim_buf_is_valid(b) and vim.b[b].wolf_terminal_id == id then
@@ -1621,8 +1622,35 @@ local function find_placeholder(id)
 	return nil
 end
 
--- Opens, focuses or hides the drawer on session id. See specs/terminal-panes.md#the-drawer.
+-- Ids wolf_terminal_exited has handled. Ids are never reused, so a bind or toggle of one is late.
+local exited_terminals = {}
+
+-- Keeps placeholder buf in window keep alone: every other window showing it falls back to its
+-- alternate buffer, or a new empty one, and a drawer closes. See specs/terminal-panes.md
+local function release_terminal(buf, keep)
+	for _, w in ipairs(vim.api.nvim_list_wins()) do
+		if w ~= keep and vim.api.nvim_win_is_valid(w) and vim.api.nvim_win_get_buf(w) == buf then
+			if vim.w[w].wolf_drawer == true then
+				pcall(vim.api.nvim_win_close, w, false)
+			else
+				local alt = vim.api.nvim_win_call(w, function()
+					return vim.fn.bufnr("#")
+				end)
+				-- A placeholder alternate would show, or move, another terminal unasked.
+				if alt <= 0 or alt == buf or not vim.api.nvim_buf_is_valid(alt) or vim.b[alt].wolf_terminal_id ~= nil then
+					alt = vim.api.nvim_create_buf(true, false)
+				end
+				pcall(vim.api.nvim_win_set_buf, w, alt)
+			end
+		end
+	end
+end
+
+-- Opens, focuses or hides the drawer on terminal id. See specs/terminal-panes.md#the-drawer.
 function _G.wolf_toggle_terminal(id)
+	if exited_terminals[id] then
+		return
+	end
 	local drawer = nil
 	for _, w in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
 		if vim.w[w].wolf_drawer == true then
@@ -1632,7 +1660,7 @@ function _G.wolf_toggle_terminal(id)
 	end
 	if drawer ~= nil and vim.b[vim.api.nvim_win_get_buf(drawer)].wolf_terminal_id == id then
 		if drawer == vim.api.nvim_get_current_win() then
-			-- Hiding keeps the session: the drawer's placeholder is bufhidden=hide.
+			-- Hiding keeps the terminal: its placeholder is bufhidden=hide.
 			pcall(vim.api.nvim_win_close, drawer, false)
 		else
 			-- As a FocusWin does: its WinEnter reports it, and both front-ends follow the current window.
@@ -1648,7 +1676,8 @@ function _G.wolf_toggle_terminal(id)
 			vim.cmd("botright " .. math.max(1, math.floor(vim.o.lines / 3)) .. "split")
 			vim.w.wolf_drawer = true
 		end
-		local buf = find_placeholder(id) or placeholder_buf(id, "hide")
+		local buf = find_placeholder(id) or placeholder_buf(id)
+		release_terminal(buf, vim.api.nvim_get_current_win())
 		vim.api.nvim_win_set_buf(0, buf)
 	end)
 	-- This intent is what makes the drawer visible; guarded until wolf_setup_layout has run.
@@ -1664,22 +1693,29 @@ function _G.wolf_toggle_terminal(id)
 	end
 end
 
--- Core terminal sessions show in placeholder windows; core owns the pty and the shell.
+-- Core terminals show in placeholder windows; core owns the pty and the shell.
 -- See specs/terminal-panes.md#terminal-panes-in-the-pane-tree.
 function _G.wolf_setup_terminals(chan)
 	local group = vim.api.nvim_create_augroup("WolfTerminals", { clear = true })
-	vim.api.nvim_create_autocmd("BufWipeout", {
+	-- Keeps a terminal shown by :buffer, or any route that bypasses the helpers, in one window.
+	vim.api.nvim_create_autocmd("BufWinEnter", {
 		group = group,
 		callback = function(args)
-			local id = vim.b[args.buf].wolf_terminal_id
-			-- A quitting Neovim hangs up no session: core's own shutdown does.
-			if id == nil or vim.v.dying > 0 or vim.v.exiting ~= vim.NIL then
+			local buf = args.buf
+			if vim.b[buf].wolf_terminal_id == nil then
 				return
 			end
-			pcall(vim.rpcnotify, chan, "wolf_terminal_wiped", id)
+			local win = vim.api.nvim_get_current_win()
+			-- Deferred: closing the drawer inside the BufWinEnter of nvim_win_set_buf into another window
+			-- leaves Neovim's current buffer stale, so a later :buffer does nothing.
+			vim.schedule(function()
+				if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == buf then
+					release_terminal(buf, win)
+				end
+			end)
 		end,
 	})
-	-- Core starts a session in this window's tabpage cwd and binds it here.
+	-- Core starts a terminal in this window's tabpage cwd and binds it here.
 	function _G.wolf_open_terminal()
 		pcall(vim.rpcnotify, chan, "wolf_terminal_open", vim.api.nvim_get_current_win())
 	end
@@ -1697,6 +1733,9 @@ end
 -- Returns the window the placeholder went into, or 0. Ends with wolf_sync_buffers, so core's
 -- snapshot holds the binding when the RPC answers.
 function _G.wolf_terminal_bind(id, win, split)
+	if exited_terminals[id] then
+		return 0
+	end
 	if win == 0 then
 		win = vim.api.nvim_get_current_win()
 	end
@@ -1708,7 +1747,7 @@ function _G.wolf_terminal_bind(id, win, split)
 	local ok = pcall(wolf_suppress_buffers, function()
 		local buf = find_placeholder(id)
 		if buf == nil then
-			buf = placeholder_buf(id, "wipe")
+			buf = placeholder_buf(id)
 			created = buf
 		end
 		local into = win
@@ -1717,6 +1756,7 @@ function _G.wolf_terminal_bind(id, win, split)
 			_G.wolf_do_split(split)
 			into = vim.api.nvim_get_current_win()
 		end
+		release_terminal(buf, into)
 		vim.api.nvim_win_set_buf(into, buf)
 		target = into
 	end)
@@ -1739,9 +1779,10 @@ function _G.wolf_terminal_bind(id, win, split)
 	return target
 end
 
--- A session's shell exited: close its windows, but give the tab's last pane, the drawer not
+-- A terminal's shell exited: close its windows, but give the tab's last pane, the drawer not
 -- counting, an empty buffer.
 function _G.wolf_terminal_exited(id)
+	exited_terminals[id] = true
 	local count = 0
 	for _, win in ipairs(vim.api.nvim_list_wins()) do
 		if vim.api.nvim_win_is_valid(win) and vim.b[vim.api.nvim_win_get_buf(win)].wolf_terminal_id == id then
@@ -1759,7 +1800,7 @@ function _G.wolf_terminal_exited(id)
 			end
 		end
 	end
-	-- A hidden drawer placeholder outlives its windows; the wipe tells core the session is gone.
+	-- A hidden placeholder outlives its windows; deleting it leaves none naming an exited terminal.
 	for _, b in ipairs(vim.api.nvim_list_bufs()) do
 		if vim.api.nvim_buf_is_valid(b) and vim.b[b].wolf_terminal_id == id then
 			pcall(vim.api.nvim_buf_delete, b, { force = true })

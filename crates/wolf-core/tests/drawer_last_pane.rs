@@ -1087,9 +1087,9 @@ fn ctrl_w_c_on_a_lone_terminal_pane_beside_the_drawer_is_refused() {
         (common::win_terminal(&f.core, pane), live),
         (Some(session), want),
         "<C-w>c in the terminal pane {pane}, the tab's only pane beside the drawer {drawer}, \
-         must be refused: (the pane's session, live sessions). No session in the window, and \
-         {session:?} gone from the live ones, means wolf_terminal_close counted the drawer and \
-         closed the last pane, wiping its placeholder."
+         must be refused: (the pane's session, live sessions). No session in the window means \
+         wolf_terminal_close counted the drawer and closed the last pane, hiding its terminal; \
+         {session:?} gone from the live ones means the chord ended it."
     );
     f.shutdown();
 }
@@ -1126,9 +1126,9 @@ fn close_pane_on_a_lone_terminal_pane_beside_the_drawer_closes_the_tab() {
         (true, Some(session), want),
         "ClosePane in the terminal pane {pane}, the tab's only pane beside the drawer {drawer}, \
          must drain Command::CloseTab and leave the pane and both sessions to the front-end's \
-         close of the tab: (CloseTab, the pane's session, live sessions). (false, None, without \
-         {session:?}) means the drawer was counted as a pane and the terminal pane closed as a \
-         split; (false, Some, both) means the close was refused, as wolf_terminal_close refuses \
+         close of the tab: (CloseTab, the pane's session, live sessions). (false, None, both) means \
+         the drawer was counted as a pane and the terminal pane closed as a split, its terminal \
+         hidden; (false, Some, both) means the close was refused, as wolf_terminal_close refuses \
          the last pane."
     );
     f.shutdown();
@@ -1190,7 +1190,7 @@ fn exit_in_a_lone_terminal_pane_beside_the_drawer_keeps_the_tab() {
         &f.waiter,
         &format!(
             "the live sessions to be the drawer's {drawer_id:?} alone once the pane's {session:?} \
-             exited; {session:?} staying means its placeholder was never wiped, and no session \
+             exited; {session:?} staying means core never saw its shell exit, and no session \
              means the drawer's ended too"
         ),
         || f.core.live_terminals(),

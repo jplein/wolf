@@ -225,8 +225,8 @@ fn ctrl_w_v_splits_vertically_with_a_new_session() {
     router_split_makes_a_new_session('v', SplitOrientation::Vertical);
 }
 
-/// `<C-w>c` and `<C-w>q` close the placeholder window of a two-window tabpage, and its session
-/// leaves the registry.
+/// `<C-w>c` and `<C-w>q` close the placeholder window of a two-window tabpage, and its terminal
+/// keeps running, hidden.
 #[test]
 fn ctrl_w_c_and_q_close_the_pane_beside_another() {
     for key in ['c', 'q'] {
@@ -245,8 +245,9 @@ fn ctrl_w_c_and_q_close_the_pane_beside_another() {
         poll_until(
             &waiter,
             &format!(
-                "<C-w>{key} to close window {placeholder} and end its session; the window staying \
-                 means the chord went to the shell"
+                "<C-w>{key} to close window {placeholder} and keep its terminal; the window staying \
+                 means the chord went to the shell, and the terminal gone means closing its pane \
+                 ended it"
             ),
             || {
                 let snap = core.read_snapshot();
@@ -257,8 +258,16 @@ fn ctrl_w_c_and_q_close_the_pane_beside_another() {
                 )
             },
             |(placeholder_left, other_left, session_left)| {
-                !*placeholder_left && *other_left && !*session_left
+                !*placeholder_left && *other_left && *session_left
             },
+        );
+        settle_for(&waiter, NEGATIVE_SETTLE);
+        assert_eq!(
+            (core.live_terminals(), core.terminal_frame(id).is_some()),
+            (vec![id], true),
+            "after <C-w>{key} closed its pane, (live terminals, frame present) must stay \
+             ([{id:?}], true): the terminal keeps running, hidden. Without {id:?} means closing \
+             the pane ended the terminal."
         );
         core.shutdown().expect("shutdown should be Ok");
     }

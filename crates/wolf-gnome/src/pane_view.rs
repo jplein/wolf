@@ -2738,6 +2738,23 @@ impl PaneHandle {
         self.inner.toggle_terminal();
     }
 
+    /// The terminals the panes of this tab's tree show, the drawer's pane not being one,
+    /// ascending. A restart reads them before it drops the bindings, so a hidden terminal
+    /// stays hidden.
+    #[must_use]
+    pub fn tree_terminals(&self) -> Vec<TerminalId> {
+        let tree = self.inner.tree.borrow();
+        let panes = self.inner.panes.borrow();
+        let mut terminals: Vec<TerminalId> = tree
+            .leaves()
+            .into_iter()
+            .filter_map(|id| panes.get(&id)?.terminal.get())
+            .collect();
+        terminals.sort_unstable();
+        terminals.dedup();
+        terminals
+    }
+
     /// Whether this tab's terminal drawer is open, which a restart captures before it
     /// drops every window.
     #[must_use]

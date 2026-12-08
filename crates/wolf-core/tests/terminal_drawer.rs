@@ -201,7 +201,7 @@ fn toggle_opens_the_drawer_on_a_core_session() {
         values,
         vec!["nofile".to_owned(), "hide".to_owned(), "1".to_owned()],
         "the drawer placeholder must read (buftype, bufhidden, b:wolf_full_width) as (nofile, \
-         hide, 1). bufhidden wipe hangs the drawer's session up whenever it is hidden; buftype \
+         hide, 1). bufhidden wipe throws the placeholder away on each hide; buftype \
          terminal means Neovim's own :terminal made the drawer; 0 means it does not default to \
          full width."
     );
@@ -235,8 +235,7 @@ fn hiding_keeps_the_session_and_reopening_reuses_it() {
     assert_eq!(
         core.live_terminals(),
         vec![id],
-        "hiding the drawer must keep its session; gone means the placeholder was wiped with its \
-         window (bufhidden=wipe), which hangs the session up."
+        "hiding the drawer must keep its session; gone means hiding the drawer hung it up."
     );
 
     let (_reopened, again) = open_drawer(&core, &waiter, "the drawer to reopen");
@@ -362,8 +361,8 @@ fn the_drawer_shell_exiting_closes_it_and_the_next_toggle_starts_anew() {
     assert_eq!(
         placeholder_count(&core, &cwd, id),
         "0",
-        "no buffer may still carry the exited drawer session's id {}: a hidden placeholder left \
-         behind (bufhidden=hide) is never wiped, so the session it names is never removed.",
+        "no buffer may still carry the exited drawer session's id {}: a placeholder left behind \
+         means wolf_terminal_exited did not delete the exited terminal's buffers.",
         id.0
     );
     assert_eq!(

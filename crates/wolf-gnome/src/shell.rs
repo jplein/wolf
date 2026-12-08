@@ -1652,6 +1652,7 @@ impl AppShell {
         restart.restarting.set(true);
 
         let captured = self.capture_open_files(tab);
+        let terminals = tab.panes().tree_terminals();
         let drawer_open = tab.panes().drawer_is_open();
         let respawned = self.perform_restart(tab);
         let fresh = tab.liveness();
@@ -1674,7 +1675,7 @@ impl AppShell {
             RestartOutcome::Respawned => {
                 tab.panes().reset_after_restart();
                 self.reopen_captured(tab, captured.as_ref());
-                self.restore_terminals(tab, drawer_open);
+                self.restore_terminals(tab, &terminals, drawer_open);
                 if tab.is_selected() {
                     self.apply_overlay(OverlayMode::Hidden);
                     self.inner.crash_overlay.flash_banner();
@@ -1707,27 +1708,20 @@ impl AppShell {
         core_ref.as_ref()?.open_files_for_tabpage(tabpage)
     }
 
-    /// Hands `tab`, the one restarted, the steps that put its live terminal sessions
-    /// back: every one but the drawer's as a split, then the drawer when it was open.
-    /// RPC-free; the tab runs them on its first wake with a pane.
-    /// See notes/crates/wolf-gnome/src/pane_view.rs.md#terminal-restore
-    fn restore_terminals(&self, tab: &TabHandle, drawer_open: bool) {
-        let (splits, live) = {
+    /// Hands `tab`, the one restarted, the steps that put its terminals back: each of
+    /// `terminals`, the ones its tree's panes showed before the restart, that still runs as a
+    /// split, then the drawer when it was open. RPC-free; the tab runs them on its first wake
+    /// with a pane. See notes/crates/wolf-gnome/src/pane_view.rs.md#terminal-restore
+    fn restore_terminals(&self, tab: &TabHandle, terminals: &[TerminalId], drawer_open: bool) {
+        let live = {
             let core_ref = tab.core().borrow();
             let Some(core) = core_ref.as_ref() else {
                 return;
             };
-            let live = core.live_terminals();
-            let drawer = core.drawer_terminal();
-            let splits: Vec<TerminalId> = live
-                .iter()
-                .copied()
-                .filter(|id| Some(*id) != drawer)
-                .collect();
-            (splits, live)
+            core.live_terminals()
         };
         tab.panes()
-            .request_terminal_restore(terminal_restore(&splits, drawer_open, &live));
+            .request_terminal_restore(terminal_restore(terminals, drawer_open, &live));
     }
 
     /// Calls [`WolfCore::restart_nvim`] on `tab`'s core under a short borrow and

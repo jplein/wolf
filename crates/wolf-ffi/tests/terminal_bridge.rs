@@ -1,7 +1,8 @@
 //! Integration tests of the `wolf-ffi` terminal-session bridge: `WolfCoreHandle`'s
-//! `open_terminal`, `bind_terminal`, `terminal_frame`, the input calls, `resize_terminal`,
-//! `close_terminal`, `live_terminals`, `terminal_selection_text`, `set_terminal_shown` and
-//! `has_pending_intents`, the opaque `FfiTerminalFrame` and `FfiTerminalCell` read path, and
+//! `open_terminal`, `bind_terminal`, `show_terminal`, `terminal_frame`, the input calls,
+//! `resize_terminal`, `close_terminal`, `live_terminals`, `terminal_list`,
+//! `terminal_selection_text`, `set_terminal_shown` and `has_pending_intents`, the opaque
+//! `FfiTerminalFrame`, `FfiTerminalCell` and `FfiTerminalInfo` read paths, and
 //! `FfiWinBuffer::terminal`.
 //!
 //! Each test starts a real, hermetic Neovim through `wolf_ffi_start` and a real `/bin/sh` in
@@ -568,6 +569,114 @@ fn split_target_and_bind() {
     poll("the original window to show the bound session", || {
         handle.win_buffer(original).terminal() == id
     });
+
+    handle.shutdown();
+}
+
+/// One row of `terminal_list`, read through every `FfiTerminalInfo` accessor, as (id, program,
+/// cwd, running, window, in the drawer).
+type ListRow = (u64, String, String, bool, i64, bool);
+
+/// `terminal_list`, row by row.
+fn list_rows(handle: &WolfCoreHandle) -> Vec<ListRow> {
+    handle
+        .terminal_list()
+        .iter()
+        .map(|info| {
+            (
+                info.id(),
+                info.program(),
+                info.cwd(),
+                info.running(),
+                info.win(),
+                info.in_drawer(),
+            )
+        })
+        .collect()
+}
+
+/// The row of `id` in `terminal_list`, if it lists `id`.
+fn list_row(handle: &WolfCoreHandle, id: u64) -> Option<ListRow> {
+    list_rows(handle).into_iter().find(|row| row.0 == id)
+}
+
+/// `terminal_list` carries each live terminal's every field, and `show_terminal` moves a
+/// terminal into the current window: the list then reports it there and the terminal it
+/// replaced in no window. A toggled drawer's terminal is listed as the drawer's.
+#[test]
+fn the_terminal_list_and_show_cross_the_bridge() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    common::pin_default_shell();
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let cwd_text = cwd.to_string_lossy().into_owned();
+    let handle = start_attached(&cwd);
+    let original = active_window(&handle);
+
+    let a = open(&handle, original, TARGET_WINDOW, "exec /bin/sh");
+    let b = open(&handle, 0, TARGET_SPLIT_VERTICAL, "exec /bin/sh");
+    poll(
+        "the split's window to be current and show the second terminal",
+        || {
+            let win = handle.active_win();
+            win != original && handle.win_buffer(win).terminal() == b
+        },
+    );
+    let new_win = handle.active_win();
+    sleep(NEGATIVE_SETTLE);
+    let want = vec![
+        (a, "sh".to_owned(), cwd_text.clone(), false, original, false),
+        (b, "sh".to_owned(), cwd_text, false, new_win, false),
+    ];
+    let rows = list_rows(&handle);
+    assert_eq!(
+        rows, want,
+        "terminal_list() must read, ascending by id(), as (id, program, cwd, running, win, \
+         in_drawer): {a} in window {original} and {b} in window {new_win}, both `sh` in the \
+         core's cwd at a prompt. A 0 or an empty string where the core has a value means that \
+         accessor drops it."
+    );
+
+    handle.terminal_text(a, "sleep 600\n".to_owned());
+    let row = poll_last(
+        || list_row(&handle, a),
+        |row| row.as_ref().is_some_and(|row| row.3),
+    );
+    assert!(
+        row.as_ref().is_some_and(|row| row.3),
+        "running() of {a} must turn true while `sleep` holds its foreground; its row reads \
+         {row:?}"
+    );
+
+    assert!(
+        handle.show_terminal(a),
+        "show_terminal of a live terminal must return true"
+    );
+    let wins = poll_last(
+        || {
+            (
+                list_row(&handle, a).map(|row| row.4),
+                list_row(&handle, b).map(|row| row.4),
+            )
+        },
+        |wins| *wins == (Some(new_win), Some(0)),
+    );
+    assert_eq!(
+        wins,
+        (Some(new_win), Some(0)),
+        "after show_terminal({a}) from window {new_win}, the list's win() of ({a}, {b}) must \
+         read ({new_win}, 0): {a} moved into the current window and {b} hidden. {a} still in \
+         {original} means the show never reached core."
+    );
+
+    handle.toggle_terminal();
+    let rows = poll_last(|| list_rows(&handle), |rows| rows.iter().any(|row| row.5));
+    assert!(
+        rows.iter().any(|row| row.5 && row.4 != 0),
+        "after toggle_terminal() opened the drawer, a row must read in_drawer() true with its \
+         window; the list reads {rows:?}"
+    );
 
     handle.shutdown();
 }

@@ -108,7 +108,7 @@ When the window scan finds a preview of a buffer that the scan before it did not
 
 #### `wolf_setup_terminals(chan)`
 
-A `BufWipeout` autocmd notifies **`wolf_terminal_wiped`** with the id of a wiped buffer carrying `b:wolf_terminal_id`, a core terminal session's placeholder, and core hangs that session up. It is silent while Neovim quits (`v:dying` or `v:exiting` set), so quitting hangs up no session, and it has no initial emit.
+A `BufWinEnter` autocmd keeps a terminal in one window, as [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) gives, for a placeholder shown without [`wolf_terminal_bind`](#wolf_terminal_bindid-win-split) or [`wolf_toggle_terminal`](#wolf_toggle_terminalid), such as by `:buffer` with its number. Through `vim.schedule`, every other window showing that placeholder then falls back as under `wolf_terminal_bind`, so the terminal stays in the window it entered last. The guard sends nothing, and it has no initial emit.
 
 It also defines `_G.wolf_open_terminal()`, which notifies **`wolf_terminal_open`** with the current window, and the whole-word `:terminal` abbreviations [the spec](terminal-panes.md#what-goes-away) gives, which call it. The word expands even when arguments follow, so a typed `:terminal <cmd>` fails as Lua and opens nothing, and only a scripted `:terminal` makes a Neovim terminal.
 
@@ -214,17 +214,17 @@ It rebinds an ordinary file buffer whose name equals or `resolve()`s to `path` b
 
 #### `wolf_toggle_terminal(id)`
 
-Opens, focuses or hides the drawer on core session `id`, which `WolfCore::toggle_terminal` starts before it queues the call, by the rules of [The drawer](terminal-panes.md#the-drawer); the drawer window is per-tabpage and tagged `w:wolf_drawer`. A focus emits nothing, since the drawer's own `WinEnter` reports it, and an open emits `drawer_open`, the intent that makes the drawer visible.
+Opens, focuses or hides the drawer on core terminal `id`, which `WolfCore::toggle_terminal` picks or starts before it queues the call, by the rules of [The drawer](terminal-panes.md#the-drawer); the drawer window is per-tabpage and tagged `w:wolf_drawer`. Before the drawer shows `id`, any other window showing it falls back as under [`wolf_terminal_bind`](#wolf_terminal_bindid-win-split), and an `id` `wolf_terminal_exited` has handled changes nothing. A focus emits nothing, since the drawer's own `WinEnter` reports it, and an open emits `drawer_open`, the intent that makes the drawer visible.
 
 The helper, not a front-end, decides whether the drawer is the active pane, by Neovim's current window. Every focus change a view makes is a `focus_win` on core's ordered input channel ahead of the toggle, so the current window is the active pane when the call runs, where a front-end check would race the asynchronous `wolf_active_win`.
 
 #### `wolf_terminal_bind(id, win, split)`
 
-Shows core terminal session `id` in window `win` (`0` for the current one), splitting it first through `wolf_do_split` when `split` is `"h"` or `"v"`, and returns the window or `0`. It reuses a buffer already tagged with `id`, or creates the placeholder [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) specifies with `bufhidden=wipe`. It ends with `wolf_sync_buffers`, so core's snapshot holds the binding when the call returns.
+Shows core terminal `id` in window `win` (`0` for the current one), splitting it first through `wolf_do_split` when `split` is `"h"` or `"v"`, and returns the window or `0`. It reuses a buffer already tagged with `id`, or creates the placeholder [Terminal panes](terminal-panes.md#terminal-panes-in-the-pane-tree) specifies, but returns `0` and changes nothing for an `id` [`wolf_terminal_exited`](#wolf_terminal_exitedid) has handled, since ids are never reused. Before it shows the placeholder, every other window showing it falls back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and a drawer window showing it closes instead. It ends with `wolf_sync_buffers`, so core's snapshot holds the binding and each fallback when the call returns.
 
 #### `wolf_terminal_exited(id)`
 
-Closes every window showing session `id`, giving the tab's last pane, the drawer not counting, a new empty buffer instead, and returns how many it closed or emptied. It then deletes every buffer still tagged with `id`, so a hidden drawer placeholder goes too: its wipe tells core the session is gone, and the next toggle starts a new shell.
+Records `id` as exited, so a later bind or toggle of it is refused, then closes every window showing terminal `id`, giving the tab's last pane, the drawer not counting, a new empty buffer instead, and returns how many it closed or emptied. It then deletes every buffer still tagged with `id`, so no hidden placeholder names an exited terminal. Core removes the terminal from its registry when the call ends.
 
 #### `wolf_terminal_close(win)`
 

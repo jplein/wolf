@@ -222,13 +222,6 @@ const OPEN_FILES_EVENT: &str = "wolf_open_files";
 /// wake fires when its rescan swaps).
 const FS_CHANGED_EVENT: &str = "wolf_fs_changed";
 
-/// Name of the out-of-band notification carrying the id of a terminal session whose
-/// placeholder buffer Neovim wiped, emitted by the `WolfTerminals` `BufWipeout` autocmd in
-/// `runtime/nvim/init.lua`. Routed into the terminal registry, which hangs the session up.
-/// It touches no snapshot state (no snapshot lock, no `seq` bump), and it wakes the front-end
-/// once the registry has dropped the session.
-const TERMINAL_WIPED_EVENT: &str = "wolf_terminal_wiped";
-
 /// Name of the out-of-band notification `_G.wolf_open_terminal` in `runtime/nvim/init.lua`
 /// sends for a typed `:terminal` or any shorter form down to `:te`, carrying the current window.
 /// Routed into the terminal registry, which starts a session in the window's tabpage cwd and
@@ -298,8 +291,6 @@ pub enum LuaNotification {
     OpenFiles,
     /// [`FS_CHANGED_EVENT`].
     FsChanged,
-    /// [`TERMINAL_WIPED_EVENT`].
-    TerminalWiped,
     /// [`TERMINAL_OPEN_EVENT`].
     TerminalOpen,
     /// [`TERMINAL_SPLIT_EVENT`].
@@ -328,7 +319,6 @@ impl LuaNotification {
             TAB_CWDS_EVENT => Some(Self::TabCwds),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
-            TERMINAL_WIPED_EVENT => Some(Self::TerminalWiped),
             TERMINAL_OPEN_EVENT => Some(Self::TerminalOpen),
             TERMINAL_SPLIT_EVENT => Some(Self::TerminalSplit),
             WAIT_ENDED_EVENT => Some(Self::WaitEnded),
@@ -387,7 +377,7 @@ impl RedrawHandler {
     /// cwd into `cwd` (handing each directory change to `recency`, the core's recency writer),
     /// folding per-pane navigation targets into `nav_history`, routing
     /// `wolf_fs_changed` events into `search_registry`, pushing the editor's colours and
-    /// placeholder wipes into `terminals`, ending and checking the waits in `waits`, and waking
+    /// the drawer's terminal into `terminals`, ending and checking the waits in `waits`, and waking
     /// via `wake`. The handler owns the preview's code-block highlight cache, which it drops at a
     /// colour change.
     // One parameter per sibling cell the handler folds into; bundling them into a
@@ -559,14 +549,6 @@ impl Handler for RedrawHandler {
                 if self.apply_theme(args).await {
                     (self.wake)();
                 }
-            }
-            LuaNotification::TerminalWiped => {
-                // No snapshot write, no `seq` bump; wakes because `live_terminals` and
-                // `terminal_frame` change once `on_wiped` has dropped the session.
-                if let Some(id) = args.first().and_then(Value::as_u64).filter(|id| *id > 0) {
-                    self.terminals.on_wiped(TerminalId(id));
-                }
-                (self.wake)();
             }
             LuaNotification::TerminalOpen => {
                 // No snapshot write, no `seq` bump, no wake: the registry spawns and binds on the
@@ -909,7 +891,8 @@ impl RedrawHandler {
 
         let mut hist = self.nav_history.lock();
         for win in wins {
-            // A window that became a terminal pane drops its stack, so Back cannot wipe a session.
+            // A window that became a terminal pane drops its stack, so Back cannot replace a
+            // terminal's placeholder.
             if snap
                 .win_buffers
                 .get(&win)
@@ -1067,7 +1050,12 @@ impl RedrawHandler {
             }
         }
 
-        self.snapshot
+        let drawer = win_map
+            .values()
+            .find(|buffer| buffer.is_drawer)
+            .and_then(|buffer| buffer.terminal);
+        let changed = self
+            .snapshot
             .publish_changed(
                 |snap| snap.buffers == map && snap.win_buffers == win_map,
                 |snap| {
@@ -1078,7 +1066,12 @@ impl RedrawHandler {
                     self.fold_nav_targets(snap);
                 },
             )
-            .await
+            .await;
+        // After the write: the toggle reads the snapshot while it holds the drawer lock.
+        if let Some(id) = drawer {
+            self.terminals.note_drawer(id);
+        }
+        changed
     }
 
     /// Applies a `wolf_tab_cwds` notification: WHOLESALE-REPLACES the snapshot's

@@ -1,7 +1,8 @@
 //! Integration tests of a terminal session's lifetime in `wolf-core`: the shell exiting, its
-//! placeholder window closing from Neovim, `close_terminal`, `shutdown`, a session surviving a
-//! Neovim crash and restart, and a queued rebind landing behind input sent before it. A real
-//! `/bin/sh` runs in a real pty beside a real, hermetic Neovim that holds the placeholder
+//! pane closing from Neovim, which hides it, `close_terminal` on a shown and a hidden terminal,
+//! `shutdown`, a session surviving a Neovim crash and restart, a queued rebind landing behind
+//! input sent before it, and a show queued behind a prompt for a terminal that exits meanwhile.
+//! A real `/bin/sh` runs in a real pty beside a real, hermetic Neovim that holds the placeholder
 //! windows.
 //!
 //! Shells are checked for by pid with `kill -0`, which succeeds on a zombie, so a pid that is
@@ -19,15 +20,22 @@
 //!   core reports as `Liveness::Dead`, as `nvim_restart.rs` does.
 //! - `init.lua` routes a typed `:close` to `wolf_do_close()`, which refuses the tab's last
 //!   pane and closes any other.
+//! - `InputEvent::Save` on a file changed on disk since Neovim read it holds the pump's request
+//!   open behind `:write`'s `(y/n)` question, as `prompt_input.rs` measures. `BindTerminal` and
+//!   `ToggleTerminal` are not fast input, so the pump sends them only once the question is
+//!   answered, while a shell's exit reaches Neovim from core's runtime, outside the pump.
+//! - Nothing between the rewrite of the file and `InputEvent::Save` enters a buffer, so
+//!   `WolfAutoRead`'s `BufEnter` `:checktime` cannot find the conflict before `:write` does.
 
 mod common;
 
 use std::time::{Duration, Instant};
 
 use common::{
-    active_window, ex_command, frame_of, frame_text, interactive_sh, open_session, pid_alive,
-    poll_frame, poll_until, run_line, settle_for, sh_script, start_core_at, temp_md, term_key,
-    terminal_windows, wait_for_pid, wait_for_pid_gone, wait_for_text, win_terminal, FlushWaiter,
+    active_window, ch, ex_command, frame_of, frame_text, interactive_sh, open_conflicted_note,
+    open_session, pid_alive, poll_frame, poll_until, probe_values, run_line, settle_for, sh_script,
+    start_core_at, temp_md, term_key, terminal_windows, wait_for_pid, wait_for_pid_gone,
+    wait_for_text, win_terminal, FlushWaiter,
 };
 use wolf_core::{
     InputEvent, Key, Liveness, SplitOrientation, TerminalId, TerminalTarget, WolfCore,
@@ -42,6 +50,16 @@ const WEDGE_SETTLE: Duration = Duration::from_millis(300);
 
 /// How long after a restart before the snapshot's bindings are read.
 const RESTART_SETTLE: Duration = Duration::from_secs(1);
+
+/// How long after a terminal is hidden, or a queued show lands, before its state is read again.
+const HIDDEN_SETTLE: Duration = Duration::from_secs(1);
+
+/// How long after a shell's exit is published before a prompt is answered, so core has sent
+/// Neovim the exit's `wolf_terminal_exited` call by then.
+const EXIT_CALL_SETTLE: Duration = Duration::from_millis(500);
+
+/// Makes an interactive shell print `PID=<its pid>`; the quotes keep `PID=` out of the echo.
+const PRINT_PID_LINE: &str = "echo PI''D=$$";
 
 /// A vertical split of Neovim's current window.
 const SPLIT_CURRENT: TerminalTarget = TerminalTarget::Split {
@@ -183,29 +201,81 @@ fn a_shell_exiting_in_the_last_window_leaves_an_empty_buffer() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// Closing the placeholder window from Neovim wipes its buffer, which hangs the session up:
-/// it leaves the registry and its shell is gone.
+/// Closing a terminal's pane from Neovim hides the terminal: its shell keeps running, the list
+/// reports it in no window, and it runs what it is typed while hidden. Shown again in another
+/// window, its screen holds what it printed before and while hidden.
 #[test]
-fn closing_the_placeholder_from_neovim_hangs_the_session_up() {
+fn closing_its_pane_hides_a_terminal_that_keeps_running_and_its_output() {
     let (core, waiter) = start_core();
-    let (id, win) = open_in_split(&core, &waiter, sh_script("echo PID=$$; exec sleep 1000"));
+    let other = active_window(&core, &waiter);
+    let marker_dir = tempfile::tempdir().expect("failed to create the marker's directory");
+    let marker = marker_dir.path().join("ran-while-hidden");
+    let (id, win) = open_in_split(&core, &waiter, interactive_sh());
+    run_line(&core, id, "echo before-$((2+3))");
+    wait_for_text(&core, &waiter, id, "before-5");
+    run_line(&core, id, PRINT_PID_LINE);
     let pid = wait_for_pid(&core, &waiter, id);
 
     ex_command(&core, "close");
     poll_until(
         &waiter,
-        "`:close` to close the placeholder window",
+        "`:close` to close the terminal's window",
         || core.read_snapshot().win_buffers.contains_key(&win),
         |present| !*present,
     );
+    settle_for(&waiter, HIDDEN_SETTLE);
+    let listed_win = core
+        .terminal_list()
+        .into_iter()
+        .find(|info| info.id == id)
+        .map(|info| info.win);
+    assert_eq!(
+        (core.live_terminals(), pid_alive(pid), listed_win),
+        (vec![id], true, Some(None)),
+        "after :close, (live terminals, shell pid {pid} alive, the list's window for {id:?}) must \
+         be ([{id:?}], true, Some(None)): live and pid alive after :close, listed in no window. \
+         Without {id:?}, or the pid gone, means closing the pane ended the terminal; None means \
+         the list leaves out a hidden terminal; Some(Some(_)) means it reports a window that \
+         closed."
+    );
+
+    core.set_terminal_shown(id, false);
+    run_line(
+        &core,
+        id,
+        &format!("echo hidden-$((3+4)); touch '{}'", marker.display()),
+    );
     poll_until(
         &waiter,
-        "the session to leave the registry once its placeholder is wiped; staying means the \
-         wipe is never reported or the registry ignores it",
-        || core.terminal_frame(id).is_some(),
-        |present| !*present,
+        "the hidden terminal's shell to run a typed line, which touches the marker file; no file \
+         means it ended or stopped reading its pty while hidden",
+        || marker.exists(),
+        |exists| *exists,
     );
-    wait_for_pid_gone(pid, "the shell of a session whose placeholder was closed");
+
+    assert!(
+        core.show_terminal(id),
+        "show_terminal of a live hidden terminal must return true."
+    );
+    poll_until(
+        &waiter,
+        "the window shows the terminal again: show_terminal must put it in the current window",
+        || win_terminal(&core, other),
+        |shown| *shown == Some(id),
+    );
+    core.set_terminal_shown(id, true);
+    poll_frame(
+        &core,
+        &waiter,
+        id,
+        "the reshown frame to hold both before-5, printed while shown, and hidden-7, printed \
+         while hidden; before-5 missing means the screen was lost while hidden, hidden-7 missing \
+         means output while hidden never reached the screen",
+        |frame| {
+            let text = frame_text(frame);
+            text.contains("before-5") && text.contains("hidden-7")
+        },
+    );
 
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -229,6 +299,60 @@ fn close_terminal_hangs_up_and_closes_the_pane() {
             )
         },
         |state| *state == (false, false),
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// `close_terminal` hangs up a hidden terminal too: its shell is gone, it leaves the registry
+/// and the list, and no buffer names it.
+#[test]
+fn close_terminal_hangs_up_a_hidden_terminal() {
+    let (core, waiter) = start_core();
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe's directory");
+    let (id, win) = open_in_split(&core, &waiter, sh_script("echo PID=$$; exec sleep 1000"));
+    let pid = wait_for_pid(&core, &waiter, id);
+    ex_command(&core, "close");
+    poll_until(
+        &waiter,
+        "`:close` to close the terminal's window",
+        || core.read_snapshot().win_buffers.contains_key(&win),
+        |present| !*present,
+    );
+
+    core.close_terminal(id);
+    wait_for_pid_gone(
+        pid,
+        "the shell of a hidden terminal close_terminal was called on",
+    );
+    poll_until(
+        &waiter,
+        "the killed terminal to leave (live terminals, the list, the registry) as (false, false, \
+         false); a true last element means core kept the exited terminal",
+        || {
+            (
+                core.live_terminals().contains(&id),
+                core.terminal_list().iter().any(|info| info.id == id),
+                core.terminal_frame(id).is_some(),
+            )
+        },
+        |state| *state == (false, false, false),
+    );
+    let expr = format!(
+        "len(filter(getbufinfo(), {{_, b -> get(b.variables, 'wolf_terminal_id', 0) == {}}}))",
+        id.0
+    );
+    let placeholders = probe_values(
+        &core,
+        &[expr.as_str()],
+        &probe_dir.path().join("placeholder-count.txt"),
+    );
+    assert_eq!(
+        placeholders,
+        vec!["0".to_owned()],
+        "no buffer may still carry the killed terminal's id {}, read as the count of buffers \
+         tagged with it; a nonzero count means its hidden placeholder outlived its exit.",
+        id.0
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -338,7 +462,7 @@ fn a_session_survives_a_neovim_restart() {
 /// another the session, which keeps running with its output. An unknown id queues nothing.
 ///
 /// A bind that skipped the queue would reach Neovim before the `Open`, whose `:edit` would
-/// then land in the new split, replace the placeholder and wipe it, hanging the session up.
+/// then land in the new split and replace the placeholder, hiding the terminal again.
 #[test]
 fn queue_bind_terminal_lands_behind_earlier_input() {
     let (core, waiter) = start_core();
@@ -384,8 +508,9 @@ fn queue_bind_terminal_lands_behind_earlier_input() {
     };
     poll_until(
         &waiter,
-        "one window to show the fixture and another the session; (true, 0, false) means the \
-         bind reached Neovim before the Open, whose :edit replaced and wiped the placeholder",
+        "one window to show the fixture and another the session; (true, 0, true) means the \
+         bind reached Neovim before the Open, whose :edit replaced the placeholder and hid the \
+         terminal",
         shown,
         |state| *state == (true, 1, true),
     );
@@ -412,4 +537,194 @@ fn queue_bind_terminal_lands_behind_earlier_input() {
 
     core.shutdown().expect("shutdown should be Ok");
     drop(fixture);
+}
+
+/// How many windows show terminal `id`.
+fn windows_showing(core: &WolfCore, id: TerminalId) -> usize {
+    core.read_snapshot()
+        .win_buffers
+        .values()
+        .filter(|buffer| buffer.terminal == Some(id))
+        .count()
+}
+
+/// The window flagged `is_drawer` in `win_buffers`, with the terminal it shows.
+fn drawer_window(core: &WolfCore) -> Option<(i64, Option<TerminalId>)> {
+    core.read_snapshot()
+        .win_buffers
+        .iter()
+        .find(|(_, buffer)| buffer.is_drawer)
+        .map(|(win, buffer)| (*win, buffer.terminal))
+}
+
+/// Whether `:write`'s `(y/n)` question is up on the command line.
+fn save_prompt_showing(core: &WolfCore) -> bool {
+    let snap = core.read_snapshot();
+    snap.cmdline.active && snap.cmdline.prompt.contains("(y/n)")
+}
+
+/// Sends `InputEvent::Save` on the conflicted current buffer and waits for `:write`'s question,
+/// which holds the pump's request open until it is answered.
+fn raise_save_prompt(core: &WolfCore, waiter: &FlushWaiter) {
+    core.send_input(InputEvent::Save);
+    poll_until(
+        waiter,
+        "`:write`'s (y/n) prompt for a file changed on disk (premise: the pump holds later \
+         input behind it)",
+        || save_prompt_showing(core),
+        |showing| *showing,
+    );
+}
+
+/// Waits for terminal `id`'s exit to be published, or for core to have removed it already.
+fn wait_for_exit(core: &WolfCore, waiter: &FlushWaiter, id: TerminalId) {
+    poll_until(
+        waiter,
+        &format!("terminal {id:?}'s shell exit to be published"),
+        || core.terminal_frame(id).map(|frame| frame.exited),
+        |seen| !matches!(seen, Some(None)),
+    );
+}
+
+/// Answers `:write`'s question with `n`, which is fast input, and waits for it to go.
+fn answer_no(core: &WolfCore, waiter: &FlushWaiter) {
+    core.send_input(ch('n'));
+    poll_until(
+        waiter,
+        "`:write`'s prompt to close after `n`",
+        || save_prompt_showing(core),
+        |showing| !*showing,
+    );
+}
+
+/// A hidden terminal whose shell exits while its `show_terminal` waits behind a prompt is not
+/// shown when the show lands: no window shows it, the current window keeps its file, and the
+/// terminal leaves the registry.
+#[test]
+fn a_terminal_that_exits_before_its_queued_show_lands_leaves_no_dead_pane() {
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (core, waiter) = start_core_at(cwd.clone());
+    let (id, win) = open_in_split(
+        &core,
+        &waiter,
+        sh_script("stty -echo; printf ready; read x; exit 0"),
+    );
+    wait_for_text(&core, &waiter, id, "ready");
+    ex_command(&core, "close");
+    poll_until(
+        &waiter,
+        "`:close` to close the terminal's window (premise: the terminal is hidden)",
+        || core.read_snapshot().win_buffers.contains_key(&win),
+        |present| !*present,
+    );
+    let note = open_conflicted_note(&core, &waiter, &cwd);
+    raise_save_prompt(&core, &waiter);
+
+    assert!(
+        core.show_terminal(id),
+        "show_terminal of a live hidden terminal must return true."
+    );
+    core.terminal_key(id, term_key(Key::Enter));
+    wait_for_exit(&core, &waiter, id);
+    settle_for(&waiter, EXIT_CALL_SETTLE);
+    answer_no(&core, &waiter);
+
+    let state = || {
+        let current = {
+            let snap = core.read_snapshot();
+            snap.active_win
+                .and_then(|active| snap.win_buffers.get(&active))
+                .and_then(|buffer| buffer.path.clone())
+        };
+        (
+            windows_showing(&core, id),
+            current,
+            core.terminal_frame(id).is_some(),
+        )
+    };
+    let want = (0, Some(note.clone()), false);
+    poll_until(
+        &waiter,
+        "(windows showing the exited terminal, the current window's file, terminal in the \
+         registry) to be (0, note.txt, false)",
+        state,
+        |seen| *seen == want,
+    );
+    settle_for(&waiter, HIDDEN_SETTLE);
+    assert_eq!(
+        state(),
+        want,
+        "once the queued show has landed, (windows showing {id:?}, the current window's file, \
+         {id:?} in the registry) must stay (0, {}, false). 1 window and no file means the show \
+         put the exited terminal's placeholder in the current window, a dead pane; true means \
+         core kept the exited terminal.",
+        note.display()
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// The drawer's hidden terminal exiting while a toggle that would show it waits behind a prompt
+/// opens no drawer when the toggle lands.
+#[test]
+fn a_drawer_terminal_that_exits_before_its_queued_toggle_lands_leaves_no_dead_drawer() {
+    common::pin_default_shell();
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (core, waiter) = start_core_at(cwd.clone());
+    let editor = active_window(&core, &waiter);
+    assert!(
+        core.toggle_terminal(),
+        "toggle_terminal must start the drawer's terminal"
+    );
+    let (_win, drawer) = poll_until(
+        &waiter,
+        "the drawer to open on a terminal",
+        || drawer_window(&core),
+        |drawer| matches!(drawer, Some((_, Some(_)))),
+    )
+    .expect("poll_until returned only once a drawer window existed");
+    let drawer = drawer.expect("poll_until returned only once the drawer showed a terminal");
+    core.toggle_terminal();
+    poll_until(
+        &waiter,
+        "the second toggle to hide the drawer (premise: its terminal is hidden)",
+        || drawer_window(&core),
+        Option::is_none,
+    );
+    core.focus_win(editor);
+    poll_until(
+        &waiter,
+        "the editor window to be current",
+        || core.read_snapshot().active_win,
+        |active| *active == Some(editor),
+    );
+    open_conflicted_note(&core, &waiter, &cwd);
+    raise_save_prompt(&core, &waiter);
+
+    assert!(
+        core.toggle_terminal(),
+        "toggle_terminal with the drawer's terminal live and hidden must queue a toggle."
+    );
+    run_line(&core, drawer, "exit");
+    wait_for_exit(&core, &waiter, drawer);
+    settle_for(&waiter, EXIT_CALL_SETTLE);
+    answer_no(&core, &waiter);
+
+    let state = || (drawer_window(&core), windows_showing(&core, drawer));
+    poll_until(
+        &waiter,
+        "(drawer window, windows showing the exited drawer terminal) to be (None, 0)",
+        state,
+        |seen| *seen == (None, 0),
+    );
+    settle_for(&waiter, HIDDEN_SETTLE);
+    assert_eq!(
+        state(),
+        (None, 0),
+        "once the queued toggle has landed, (drawer window, windows showing {drawer:?}) must stay \
+         (None, 0). A drawer window means the toggle opened the drawer on the exited terminal's \
+         placeholder, a dead drawer."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
 }

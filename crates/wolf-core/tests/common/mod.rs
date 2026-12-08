@@ -9,10 +9,11 @@
 //! test bodies handle no skip.
 //!
 //! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
-//! `.md` files and the `start_core_with_*` starters, the input constructors, [`ex_command`],
-//! [`insert_text`], [`self_sigkill`], [`probe_values`] and [`shipped_en_spell_file`], the
-//! notification counter [`count_notifications`] and [`notification_count`], the terminal extras
-//! built on the shared session helpers, [`thread_names`] and [`child_labels`].
+//! `.md` files, the `start_core_with_*` starters and [`open_conflicted_note`], the input
+//! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
+//! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
+//! [`notification_count`], the terminal extras built on the shared session helpers,
+//! [`thread_names`] and [`child_labels`].
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
@@ -234,20 +235,20 @@ pub fn start_core_with_temp_md_sized(
 
 // --- A modified buffer whose file changed on disk ---------------------------
 
-/// What `note.txt` holds when [`start_core_with_disk_conflict`] opens it.
+/// What `note.txt` holds when [`open_conflicted_note`] opens it.
 pub const CONFLICT_ORIGINAL: &str = "first draft line\n";
 
-/// The word [`start_core_with_disk_conflict`] appends to line 1 in Neovim and never saves.
+/// The word [`open_conflicted_note`] appends to line 1 in Neovim and never saves.
 pub const CONFLICT_EDIT: &str = "EDITED";
 
-/// What [`start_core_with_disk_conflict`] writes to `note.txt` behind Neovim's back.
+/// What [`open_conflicted_note`] writes to `note.txt` behind Neovim's back.
 ///
 /// Its byte length differs from [`CONFLICT_ORIGINAL`]'s, so Neovim's size check sees the change
 /// whatever the filesystem's mtime granularity, and it shares no word with either that text or
 /// [`CONFLICT_EDIT`], so a test can tell the three apart on the grid and on disk.
 pub const CONFLICT_DISK: &str = "rewritten outside Wolf by the test\n";
 
-/// How far ahead of now [`start_core_with_disk_conflict`] sets the rewritten file's mtime, so
+/// How far ahead of now [`open_conflicted_note`] sets the rewritten file's mtime, so
 /// Neovim sees it as changed without the test sleeping out a coarse mtime clock.
 const CONFLICT_MTIME_AHEAD: Duration = Duration::from_secs(10);
 
@@ -264,15 +265,8 @@ pub struct DiskConflict {
     pub file: PathBuf,
 }
 
-/// Starts a core in a fresh canonical temp dir, opens `note.txt` there, appends
-/// [`CONFLICT_EDIT`] to its line 1 without saving, then rewrites the file on disk with
-/// [`CONFLICT_DISK`] and an mtime [`CONFLICT_MTIME_AHEAD`] in the future.
-///
-/// Neovim has not looked at the file again when this returns, so the next thing that checks it
-/// (`:write`, or the `FocusGained` check of `nvim_ui_set_focus`) finds both sides changed.
-///
-/// It raises `updatetime` first, so `CursorHold`'s `:checktime` from `WolfAutoRead` cannot find
-/// the conflict on Neovim's main loop before the test's own trigger does.
+/// Starts a core in a fresh canonical temp dir and gives it the conflict
+/// [`open_conflicted_note`] makes there.
 ///
 /// It calls no blocking query of the core (`current_tabpage`, `list_buffers` and the like),
 /// because `nvim_liveness.rs` uses it in a case that asserts the input pump's own stall
@@ -280,31 +274,54 @@ pub struct DiskConflict {
 pub fn start_core_with_disk_conflict() -> DiskConflict {
     let dir = tempfile::tempdir().expect("failed to create the conflict test's temp dir");
     let cwd = std::fs::canonicalize(dir.path()).expect("failed to canonicalize the temp dir");
-    let file = cwd.join("note.txt");
-    std::fs::write(&file, CONFLICT_ORIGINAL).expect("failed to write note.txt");
 
     let (wake, waiter) = wake_channel();
-    let core = WolfCore::start(config_in(cwd, DEFAULT_COLS, DEFAULT_ROWS), wake)
+    let core = WolfCore::start(config_in(cwd.clone(), DEFAULT_COLS, DEFAULT_ROWS), wake)
         .expect("WolfCore::start failed (is WOLF_NVIM_BIN a valid nvim?)");
     waiter.wait_for_initial_flush(&core, FLUSH_TIMEOUT);
 
-    ex_command(&core, "set updatetime=600000");
+    let file = open_conflicted_note(&core, &waiter, &cwd);
+    DiskConflict {
+        core,
+        waiter,
+        dir,
+        file,
+    }
+}
+
+/// Writes `note.txt` in `cwd`, the core's canonical cwd, opens it in Neovim's current window,
+/// appends [`CONFLICT_EDIT`] to its line 1 without saving, then rewrites the file on disk with
+/// [`CONFLICT_DISK`] and an mtime [`CONFLICT_MTIME_AHEAD`] in the future. Returns its path.
+///
+/// Neovim has not looked at the file again when this returns, so the next thing that checks it
+/// (`:write`, or the `FocusGained` check of `nvim_ui_set_focus`) finds both sides changed.
+///
+/// It raises `updatetime` first, so `CursorHold`'s `:checktime` from `WolfAutoRead` cannot find
+/// the conflict on Neovim's main loop before the test's own trigger does.
+///
+/// It calls no blocking query of the core, for the reason [`start_core_with_disk_conflict`]
+/// gives.
+pub fn open_conflicted_note(core: &WolfCore, waiter: &FlushWaiter, cwd: &Path) -> PathBuf {
+    let file = cwd.join("note.txt");
+    std::fs::write(&file, CONFLICT_ORIGINAL).expect("failed to write note.txt");
+
+    ex_command(core, "set updatetime=600000");
 
     core.send_input(InputEvent::Open { path: file.clone() });
     let original = CONFLICT_ORIGINAL.trim_end();
     poll_until(
-        &waiter,
+        waiter,
         "row 0 to show note.txt's original text after the open",
         || core.read_snapshot().active_grid().row_text(0),
         |row0| row0.contains(original),
     );
 
     core.send_input(ch('A'));
-    type_str(&core, &format!(" {CONFLICT_EDIT}"));
+    type_str(core, &format!(" {CONFLICT_EDIT}"));
     core.send_input(key(Key::Esc));
     let edited = format!("{original} {CONFLICT_EDIT}");
     poll_until(
-        &waiter,
+        waiter,
         "row 0 to show the unsaved edit appended to line 1",
         || core.read_snapshot().active_grid().row_text(0),
         |row0| row0.contains(&edited),
@@ -316,13 +333,7 @@ pub fn start_core_with_disk_conflict() -> DiskConflict {
         .open(&file)
         .and_then(|f| f.set_modified(std::time::SystemTime::now() + CONFLICT_MTIME_AHEAD))
         .expect("failed to move note.txt's mtime ahead");
-
-    DiskConflict {
-        core,
-        waiter,
-        dir,
-        file,
-    }
+    file
 }
 
 // --- Small input constructors to cut repetition ---------------------------

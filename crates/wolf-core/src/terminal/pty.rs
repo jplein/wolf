@@ -380,6 +380,13 @@ pub(crate) fn has_window_size(
         == (want.ws_col, want.ws_row, want.ws_xpixel, want.ws_ypixel))
 }
 
+/// The pty's foreground process group, from `tcgetpgrp`; `None` when the call fails.
+pub(crate) fn foreground_group(master: &OwnedFd) -> Option<libc::pid_t> {
+    // SAFETY: tcgetpgrp takes an open descriptor and reads nothing else.
+    let group = unsafe { libc::tcgetpgrp(master.as_raw_fd()) };
+    (group != -1).then_some(group)
+}
+
 /// Sends `signal` to the process group `pid` leads.
 pub(crate) fn signal_group(pid: u32, signal: libc::c_int) {
     if let Ok(pid) = i32::try_from(pid) {

@@ -50,7 +50,8 @@ public enum TerminalGeometry {
 
   /// The pane that sizes a session among the panes of one view `showing` it: the active
   /// pane, else the pane that sized it last, else the lowest id; `nil` when none shows it.
-  /// This is the spec's "most recently focused of its panes" within one view.
+  /// A terminal shows in one pane at a time, so this decides only while a move lands or a
+  /// scripted split leaves it in two.
   public static func sizer(showing: [PaneId], active: PaneId?, previous: PaneId?) -> PaneId? {
     if let active, showing.contains(active) { return active }
     if let previous, showing.contains(previous) { return previous }

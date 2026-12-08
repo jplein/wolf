@@ -17,8 +17,9 @@
 //! - [`FfiTerminalFrame`] — an opaque handle on one terminal session's published
 //!   frame, read row by row through [`FfiTerminalFrame::row_cells`]; the session calls
 //!   are `WolfCoreHandle` methods named `terminal_*`, plus `open_terminal`,
-//!   `bind_terminal`, `queue_bind_terminal`, `resize_terminal`, `close_terminal` and
-//!   `live_terminals`.
+//!   `bind_terminal`, `queue_bind_terminal`, `show_terminal`, `resize_terminal`,
+//!   `close_terminal` and `live_terminals`; `terminal_list` returns an [`FfiTerminalInfo`]
+//!   per live terminal.
 //! - [`FfiGridFrame`] — an opaque handle on one editor grid's published frame, taken in
 //!   constant time; its rows are read through [`FfiGridFrame::row`], each an [`FfiGridRow`]
 //!   of flat per-cell arrays, and its cursor through [`FfiGridFrame::cursor`].
@@ -480,10 +481,15 @@ mod ffi {
         fn set_terminal_shown(&self, id: u64, shown: bool);
         // Sizes session `id` and its pty from the pane's content area, in cells and pixels.
         fn resize_terminal(&self, id: u64, cols: u16, rows: u16, cell_w_px: u32, cell_h_px: u32);
-        // Hangs session `id` up.
+        // Kill Terminal's call: hangs terminal `id` up, shown or hidden.
         fn close_terminal(&self, id: u64);
         // The running sessions, ascending; empty when the core is gone.
         fn live_terminals(&self) -> Vec<u64>;
+        // Show Terminal's call: `queue_bind_terminal` into the active pane, the drawer included,
+        // moving it from any other window; false for an id with no running terminal or a gone core.
+        fn show_terminal(&self, id: u64) -> bool;
+        // Each running terminal, ascending, for the terminal picker; empty when the core is gone.
+        fn terminal_list(&self) -> Vec<FfiTerminalInfo>;
         // The text of session `id`'s selection; "" when nothing is selected.
         fn terminal_selection_text(&self, id: u64) -> String;
     }
@@ -528,6 +534,22 @@ mod ffi {
         fn has_exited(&self) -> bool;
         // The exit code, or 128 plus the signal; 0 while running.
         fn exit_code(&self) -> i32;
+    }
+
+    extern "Rust" {
+        type FfiTerminalInfo;
+
+        fn id(&self) -> u64;
+        // The basename of the terminal's program.
+        fn program(&self) -> String;
+        // The directory its shell is in; "" when unknown.
+        fn cwd(&self) -> String;
+        // Whether a program other than the shell holds the pty's foreground.
+        fn running(&self) -> bool;
+        // The window showing it; 0 while it is hidden.
+        fn win(&self) -> i64;
+        // Whether that window is the drawer.
+        fn in_drawer(&self) -> bool;
     }
 
     extern "Rust" {
@@ -2497,6 +2519,19 @@ pub struct FfiWindowCursor {
 /// `""` or an unset colour out of range and on the empty frame.
 pub struct FfiTerminalFrame {
     frame: Option<Arc<TerminalFrame>>,
+}
+
+// --- FfiTerminalInfo: one row of the terminal list (opaque to Swift) ---
+
+/// One live terminal, as [`WolfCoreHandle::terminal_list`] reports it: a projection of
+/// [`wolf_core::TerminalInfo`] with `""` for no directory and `0` for no window.
+pub struct FfiTerminalInfo {
+    id: u64,
+    program: String,
+    cwd: String,
+    running: bool,
+    win: i64,
+    in_drawer: bool,
 }
 
 // --- FfiTerminalCell: one cell of a terminal frame (opaque to Swift) ---

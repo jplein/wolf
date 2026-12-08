@@ -573,7 +573,7 @@ fn assert_terminal_target_rejected(
         handle.win_buffer(target_win).terminal(),
         session,
         "the {what} window {target_win} must still show session {session}; another value means \
-         the preview replaced, and wiped, its placeholder"
+         the preview replaced its placeholder"
     );
 
     // Focus rule unchanged: the source editor stays focused after the fallback.

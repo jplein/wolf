@@ -1,13 +1,67 @@
 //! The methods of a terminal session's published frame, [`FfiTerminalFrame`], and its
-//! [`FfiTerminalCell`]s.
+//! [`FfiTerminalCell`]s, and of a terminal list row, [`FfiTerminalInfo`].
 
 use crate::discriminants::{
     terminal_cell_width, terminal_cursor_style, terminal_flag, terminal_underline,
 };
-use crate::{guarded, FfiColor, FfiTerminalCell, FfiTerminalFrame};
+use crate::{guarded, FfiColor, FfiTerminalCell, FfiTerminalFrame, FfiTerminalInfo};
 use wolf_core::{
-    TerminalCell, TerminalCellWidth, TerminalCursor, TerminalCursorStyle, TerminalUnderline,
+    TerminalCell, TerminalCellWidth, TerminalCursor, TerminalCursorStyle, TerminalInfo,
+    TerminalUnderline,
 };
+
+impl FfiTerminalInfo {
+    /// The terminal's id.
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        guarded(None, 0, || self.id)
+    }
+
+    /// The basename of the terminal's program, such as `zsh`.
+    #[must_use]
+    pub fn program(&self) -> String {
+        guarded(None, String::new(), || self.program.clone())
+    }
+
+    /// The directory its shell is in; empty when unknown.
+    #[must_use]
+    pub fn cwd(&self) -> String {
+        guarded(None, String::new(), || self.cwd.clone())
+    }
+
+    /// Whether a program other than the shell holds the pty's foreground.
+    #[must_use]
+    pub fn running(&self) -> bool {
+        guarded(None, false, || self.running)
+    }
+
+    /// The window showing it; `0` while it is hidden.
+    #[must_use]
+    pub fn win(&self) -> i64 {
+        guarded(None, 0, || self.win)
+    }
+
+    /// Whether the window showing it is the drawer.
+    #[must_use]
+    pub fn in_drawer(&self) -> bool {
+        guarded(None, false, || self.in_drawer)
+    }
+
+    /// Projects one of core's list rows.
+    pub(crate) fn from_info(info: TerminalInfo) -> Self {
+        Self {
+            id: info.id.0,
+            program: info.program,
+            cwd: info
+                .cwd
+                .map(|cwd| cwd.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            running: info.running,
+            win: info.win.unwrap_or(0),
+            in_drawer: info.in_drawer,
+        }
+    }
+}
 
 impl FfiTerminalFrame {
     /// The frame's version, monotonic per session; `0` for the empty frame.

@@ -46,8 +46,8 @@ use crate::state::{
 };
 use crate::tab_id::TabId;
 use crate::terminal::{
-    RegistryParts, TerminalCommand, TerminalFrame, TerminalId, TerminalMouseEvent,
-    TerminalRegistry, TerminalScrollEvent, TerminalTarget,
+    self, RegistryParts, TerminalCommand, TerminalFrame, TerminalId, TerminalInfo,
+    TerminalMouseEvent, TerminalRegistry, TerminalScrollEvent, TerminalTarget,
 };
 
 /// Default budget for a single interactive synchronous nvim RPC issued through
@@ -469,7 +469,7 @@ impl WolfCore {
         // this runtime's handle so rescan walks share the traversal's blocking pool.
         let search_registry = files::SearchRegistry::new(runtime.handle().clone());
 
-        // Built before the handler, which pushes the editor's colours and placeholder wipes in.
+        // Built before the handler, which pushes the editor's colours and the drawer's terminal in.
         let terminals = TerminalRegistry::new(RegistryParts {
             wake: wake.clone(),
             runtime: runtime.handle().clone(),
@@ -1318,23 +1318,15 @@ impl WolfCore {
             let Some(&win) = handles.get(index) else {
                 continue;
             };
-            let cwd = match path.filter(|dir| dir.is_dir()) {
-                Some(dir) => dir,
-                None => {
-                    let handle = self.nvim.borrow().handle();
-                    let tab = self
-                        .block_on_rpc("terminal_tabpage", nvim::win_tabpage(handle, win))
-                        .ok();
-                    self.terminals.tab_cwd(tab)
-                }
-            };
-            match self.terminals.spawn(None, &cwd) {
-                Ok(id) => {
-                    if !self.bind_placeholder(id, TerminalTarget::Window(win)) {
-                        self.terminals.remove(id);
-                    }
-                }
-                Err(e) => tracing::warn!("a terminal leaf could not start its session: {e}"),
+            let open = terminal::spawn_and_bind(
+                self.terminals.clone(),
+                self.nvim.borrow().handle(),
+                None,
+                path.filter(|dir| dir.is_dir()),
+                TerminalTarget::Window(win),
+            );
+            if let Err(e) = self.block_on_rpc("terminal_bind", open) {
+                tracing::warn!("a terminal leaf could not show its terminal: {e}");
             }
         }
         handles
@@ -1446,32 +1438,31 @@ impl WolfCore {
     /// Opens, focuses or hides the terminal drawer in the current tabpage (fire-and-forget via
     /// [`InputEvent::ToggleTerminal`]), by the cases `specs/terminal-panes.md#the-drawer` gives.
     ///
-    /// Starts the drawer's session first when none is live: the user's shell, in the
-    /// current tabpage's cwd. That is a pty and a fork/exec on the calling thread, never an
-    /// RPC, so it does not wait on Neovim; the toggle's pump event carries the id because
-    /// the pump has no registry. The toggle is enqueued on the same ordered input channel
-    /// as keystrokes and applied via the init.lua `wolf_toggle_terminal` helper. Hiding the
-    /// drawer keeps its session, which lives until its shell exits; the next toggle after
-    /// that starts a new one.
+    /// Picks the drawer's terminal first: the one the drawer shows or last showed, while it
+    /// runs and no pane shows it, else a new one of the user's shell in the current tabpage's
+    /// cwd. Starting one is a pty and a fork/exec on the calling thread, never an RPC, so it
+    /// does not wait on Neovim; the toggle's pump event carries the id because the pump has
+    /// no registry. The toggle is enqueued on the same ordered input channel as keystrokes and
+    /// applied via the init.lua `wolf_toggle_terminal` helper.
     ///
-    /// `false` when the drawer had no live session and none could start, which is logged,
-    /// so no `drawer_open` follows.
+    /// `false` when a terminal was needed and none could start, which is logged, so no
+    /// `drawer_open` follows.
     pub fn toggle_terminal(&self) -> bool {
         let tab = Some(self.read_snapshot().current_tabpage).filter(|tab| *tab != 0);
-        match self.terminals.drawer_session(tab) {
+        match self.terminals.drawer_pick(tab) {
             Ok(id) => {
                 self.send_input(InputEvent::ToggleTerminal { id });
                 true
             }
             Err(e) => {
-                tracing::warn!("the terminal drawer could not start its session: {e}");
+                tracing::warn!("the terminal drawer could not start its terminal: {e}");
                 false
             }
         }
     }
 
-    /// The drawer's session while its shell runs, whether or not the drawer is open.
-    /// A brief lock, no RPC.
+    /// The terminal the drawer shows or last showed, while its shell runs, whether or not the
+    /// drawer is open. A brief lock, no RPC.
     #[must_use]
     pub fn drawer_terminal(&self) -> Option<TerminalId> {
         self.terminals.drawer()
@@ -1899,38 +1890,41 @@ impl WolfCore {
         target: TerminalTarget,
         command: Option<TerminalCommand>,
     ) -> Option<TerminalId> {
-        let win = match target {
-            TerminalTarget::Window(win) | TerminalTarget::Split { win, .. } => win,
-        };
-        let handle = self.nvim.borrow().handle();
-        let tab = self
-            .block_on_rpc("terminal_tabpage", nvim::win_tabpage(handle, win))
-            .ok();
-        let cwd = self.terminals.tab_cwd(tab);
-        let id = match self.terminals.spawn(command, &cwd) {
+        let open = terminal::spawn_and_bind(
+            self.terminals.clone(),
+            self.nvim.borrow().handle(),
+            command,
+            None,
+            target,
+        );
+        match self.block_on_rpc("open_terminal", open) {
             Ok(id) => id,
             Err(e) => {
-                tracing::warn!("open_terminal could not start the session: {e}");
-                return None;
+                tracing::warn!("open_terminal could not show its terminal: {e}");
+                None
             }
-        };
-        if self.bind_placeholder(id, target) {
-            Some(id)
-        } else {
-            self.terminals.remove(id);
-            None
         }
     }
 
     /// Shows running session `id` in `target`, reusing its placeholder buffer when this
-    /// Neovim has one. Returns whether it was bound; `false` for an id with no running
-    /// session. Front-ends rebind every [`live_terminals`](Self::live_terminals) entry this
+    /// Neovim has one, and moving it from any other window that shows it. Returns whether it
+    /// was bound; `false` for an id with no running session. Front-ends rebind every [`live_terminals`](Self::live_terminals) entry this
     /// way after a [`restart_nvim`](Self::restart_nvim). Blocks as
     /// [`open_terminal`](Self::open_terminal) does, reaching Neovim at once, ahead of queued
     /// input (notes/wolf-core/threading.md#threading-and-locking); [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
     #[must_use]
     pub fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
-        self.terminals.is_live(id) && self.bind_placeholder(id, target)
+        if !self.terminals.is_live(id) {
+            return false;
+        }
+        let handle = self.nvim.borrow().handle();
+        match self.block_on_rpc("terminal_bind", terminal::bind(handle, id, target)) {
+            Ok(bound) => bound,
+            Err(e) => {
+                tracing::warn!("binding terminal {} failed: {e}", id.0);
+                false
+            }
+        }
     }
 
     /// Queues a [`bind_terminal`](Self::bind_terminal) of running session `id` into `target`
@@ -1939,7 +1933,8 @@ impl WolfCore {
     ///
     /// Front-ends rebind sessions this way after a [`restart_nvim`](Self::restart_nvim):
     /// a blocking bind would reach Neovim ahead of the reopened files queued before it, and
-    /// the next `:edit` would replace (and wipe) the new placeholder.
+    /// the next `:edit` would replace the new placeholder, hiding the terminal again.
+    /// [`show_terminal`](Self::show_terminal) is this call into the current window.
     #[must_use]
     pub fn queue_bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
         if !self.terminals.is_live(id) {
@@ -1947,6 +1942,25 @@ impl WolfCore {
         }
         self.send_input(InputEvent::BindTerminal { id, target });
         true
+    }
+
+    /// Shows running terminal `id` in the active pane, as Show Terminal does: a
+    /// [`queue_bind_terminal`](Self::queue_bind_terminal) into Neovim's current window, which is
+    /// the active pane behind every queued `FocusWin`, so with the drawer active it fills the
+    /// drawer. A window that showed it falls back to its alternate buffer, or the drawer closes.
+    /// Returns `false`, queueing nothing, for an id with no running terminal.
+    #[must_use]
+    pub fn show_terminal(&self, id: TerminalId) -> bool {
+        self.queue_bind_terminal(id, TerminalTarget::Window(0))
+    }
+
+    /// Every running terminal, ascending by id, with its program, its shell's directory as
+    /// [`terminal_cwd`](Self::terminal_cwd) reads it, whether a program other than the shell
+    /// holds its foreground, and the window showing it. Brief locks and one `tcgetpgrp` per
+    /// terminal, no RPC.
+    #[must_use]
+    pub fn terminal_list(&self) -> Vec<TerminalInfo> {
+        self.terminals.list()
     }
 
     /// Gives this core's tab ID to the terminal sessions it starts after the call, panes and
@@ -1965,31 +1979,6 @@ impl WolfCore {
     #[must_use]
     pub fn terminal_cwd(&self, id: TerminalId) -> Option<PathBuf> {
         self.terminals.shell_cwd(id)
-    }
-
-    /// Binds session `id`'s placeholder into `target` through `wolf_terminal_bind`.
-    fn bind_placeholder(&self, id: TerminalId, target: TerminalTarget) -> bool {
-        let (win, split) = match target {
-            TerminalTarget::Window(win) => (win, ""),
-            TerminalTarget::Split { win, orientation } => (
-                win,
-                match orientation {
-                    crate::layout::SplitOrientation::Horizontal => "h",
-                    crate::layout::SplitOrientation::Vertical => "v",
-                },
-            ),
-        };
-        let handle = self.nvim.borrow().handle();
-        match self.block_on_rpc(
-            "terminal_bind",
-            nvim::terminal_bind(handle, id.0, win, split),
-        ) {
-            Ok(bound) => bound != 0,
-            Err(e) => {
-                tracing::warn!("binding terminal {} failed: {e}", id.0);
-                false
-            }
-        }
     }
 
     /// Session `id`'s latest published frame, or `None` for an id no session has. A
@@ -2063,7 +2052,8 @@ impl WolfCore {
             .resize(id, (cols, rows), (cell_w_px, cell_h_px));
     }
 
-    /// Hangs session `id` up, after which its exit closes its panes; forgets an exited one.
+    /// Kill Terminal's call: hangs terminal `id` up, shown or hidden, after which its exit
+    /// closes its pane and deletes its placeholder; forgets an exited one.
     pub fn close_terminal(&self, id: TerminalId) {
         self.terminals.close(id);
     }

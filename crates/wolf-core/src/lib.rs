@@ -171,8 +171,8 @@ pub use state::{
 pub use tab_id::{TabId, WOLF_TAB_ID_ENV};
 pub use terminal::{
     terminfo_dir_from_env, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
-    TerminalCursorStyle, TerminalFrame, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalScrollbar, TerminalTarget, TerminalUnderline,
+    TerminalCursorStyle, TerminalFrame, TerminalId, TerminalInfo, TerminalMouseEvent,
+    TerminalMouseKind, TerminalScrollEvent, TerminalScrollbar, TerminalTarget, TerminalUnderline,
     TERMINAL_HANGUP_GRACE, TERMINAL_PREFIX_TIMEOUT, TERMINAL_PUBLISH_INTERVAL,
     TERMINAL_RENDER_HOLD_MAX, TERMINAL_REPLY_QUEUE_MAX, TERMINAL_SCROLLBACK_LINES,
     TERMINFO_DIR_ENV,

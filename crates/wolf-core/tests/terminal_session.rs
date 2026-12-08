@@ -178,7 +178,7 @@ fn resize_at_open_reaches_the_shell_every_time() {
     let (core, waiter, _cwd) = start_core();
 
     for round in 0..RESIZE_AT_OPEN_ROUNDS {
-        // Each open replaces the last placeholder, whose `bufhidden=wipe` ends the last session.
+        // Each open replaces the last placeholder, hiding the last terminal, which keeps running.
         let id = open_session(&core, TerminalTarget::Window(0), interactive_sh());
         core.resize_terminal(id, 100, 30, 9, 18);
         poll_frame(
@@ -579,16 +579,16 @@ fn the_placeholder_is_bound_in_win_buffers() {
             "nofile".to_owned(),
             "0".to_owned(),
             "0".to_owned(),
-            "wipe".to_owned(),
+            "hide".to_owned(),
             "0".to_owned(),
             "1".to_owned(),
             id.0.to_string(),
             "name:".to_owned(),
         ],
         "the placeholder buffer must read (buftype, modifiable, buflisted, bufhidden, swapfile, \
-         b:wolf_full_width, b:wolf_terminal_id, name) as nofile, 0, 0, wipe, 0, 1, {}, empty. A \
-         bufhidden other than wipe leaves the buffer alive when its window closes, so the session \
-         is never hung up.",
+         b:wolf_full_width, b:wolf_terminal_id, name) as nofile, 0, 0, hide, 0, 1, {}, empty. A \
+         bufhidden of wipe throws the placeholder away with its window, so showing the terminal \
+         again makes another buffer.",
         id.0
     );
 

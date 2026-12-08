@@ -67,7 +67,7 @@ Core opens the pty pair through `libc` with each end close-on-exec from the call
 
 The reader thread feeds the pty's bytes into the terminal under a `parking_lot::Mutex`. Every write to the pty goes through the writer: none comes from a front-end thread, and none happens while the terminal lock is held. libghostty-vt's `WRITE_PTY` replies are queued to the same writer, so a full pty buffer cannot deadlock the reader.
 
-A split-pane session lives as long as its placeholder buffer, and the drawer's lives until its shell exits or the core shuts down. Shutdown sends `SIGHUP` to each session's process group, closes the master, and sends `SIGKILL` after a named grace constant.
+A terminal lives until its shell exits, it is killed through `close_terminal`, or its core shuts down. Closing the pane that shows it, or showing another buffer in that pane, hides it: it keeps running and keeps its screen and scrollback, and it can be shown again. A kill and a shutdown send `SIGHUP` to the shell's process group, close the master, and send `SIGKILL` after a named grace constant.
 
 When a shell exits, core closes every window showing its session except the tab's last pane, the drawer not counting, whose buffer is replaced by an empty one instead. The drawer closes, and its next toggle starts a new shell.
 
@@ -79,7 +79,7 @@ The placeholder buffer is created by an `init.lua` helper and is:
 
 - `buftype=nofile`, `noswapfile`, `nomodifiable`, unlisted and unnamed;
 - tagged `b:wolf_terminal_id = <id>` and `b:wolf_full_width = true`;
-- `bufhidden=wipe` for a split session and `bufhidden=hide` for the drawer's.
+- `bufhidden=hide`, so closing its window hides the terminal and keeps the buffer for the next time it is shown.
 
 Being unnamed and `nofile` keeps the path-based trackers (`current_file`, `buffers`, `open_files`) blind to it. `wolf_buffers` reports the id per window as `Snapshot.win_buffers[win].terminal: Option<TerminalId>`. A pane is a terminal pane exactly when its window has one; like preview mode, this is derived and never stored.
 
@@ -89,21 +89,27 @@ An `OSC 7` report counts only when its host is empty, `localhost` or the machine
 
 The front-end focuses a terminal pane like any other and sends `FocusWin` for its placeholder, which keeps Neovim's current window, `active_win` and every current-window command consistent.
 
-`<C-w>c` or `<C-w>q` in the pane, or `:close` from elsewhere, closes the placeholder window, and the tab's last pane is refused as `wolf_do_close` refuses it. Close Pane closes the window the same way, except on the tab's last pane, where it closes the tab as `:q` does there ([command-lifecycle.md](command-lifecycle.md#5-invocation--drain)), and the tab's shutdown hangs up its sessions. Core observes the close through `win_close`, and the buffer's wipe hangs up the session.
+`<C-w>c` or `<C-w>q` in the pane, or `:close` from elsewhere, closes the placeholder window, and the tab's last pane is refused as `wolf_do_close` refuses it. Close Pane closes the window the same way, except on the tab's last pane, where it closes the tab as `:q` does there ([command-lifecycle.md](command-lifecycle.md#5-invocation--drain)), and the tab's shutdown hangs up its terminals, the hidden ones included. Core observes the close through `win_close`, and the terminal the window showed keeps running, hidden.
 
-Terminal panes default to full width, and the existing full-width command toggles it. The front-end sizes the session from the pane's framed content area. A session shown in more than one pane is sized by the most recently focused of its panes, and the others paint it clipped or padded.
+Terminal panes default to full width, and the existing full-width command toggles it. The front-end sizes the terminal from the framed content area of the one pane that shows it.
+
+A terminal shows in one pane at a time, because its pty has one size. Showing it in a window while another window shows it moves it there: `wolf_terminal_bind` and `wolf_toggle_terminal`, the helpers core shows a terminal through, first make the other window fall back to its alternate buffer, or to a new empty buffer when that is missing, gone or a placeholder, and close it instead when it is the drawer. A `BufWinEnter` guard applies the same rule, on the next turn of Neovim's event loop, to a placeholder a route shows without those helpers, such as `:buffer` with its number, so the terminal stays in the window it entered last.
+
+A bare `:split` or `:vsplit` run in a placeholder window fires no `BufWinEnter` and leaves its terminal in both windows. No route of Wolf's leaves it there: a terminal pane's keys go to its shell, and the split commands and chords show a new terminal in the new window.
 
 ## The drawer
 
-There is one drawer session per core, and so one per tab on both front-ends. `WolfCore::toggle_terminal()` starts a drawer session if none is live, in the current tabpage's cwd, before it queues `ToggleTerminal { id }`; starting one is a pty and a fork, never an RPC, and the event carries the id because the input pump has no registry. `drawer_terminal()` names the live drawer session.
+The drawer is a slot, one per core and so one per tab on both front-ends: its window shows whichever terminal was put in it. Toggle Terminal, `WolfCore::toggle_terminal()`, picks the terminal before it queues `ToggleTerminal { id }`: the one the drawer shows or last showed, while that one is alive and no pane shows it, and otherwise a new one in the current tabpage's cwd. Starting one is a pty and a fork, never an RPC, and the event carries the id because the input pump has no registry. `drawer_terminal()` names the terminal the drawer shows or last showed, while it runs.
 
-`wolf_toggle_terminal(id)` then decides by the drawer window in the current tabpage and by Neovim's current window, which is the active pane on both front-ends. With no drawer window, it opens one and focuses it: a `botright` split a third of the height, tagged `w:wolf_drawer`, showing the drawer's placeholder, and emitting the `drawer_open` intent. With the drawer window open and current, it closes it. With the drawer window open and not current, it makes it the current window, as a `FocusWin` would, and leaves it open at its size, and the front-end then makes it the active pane, keyboard focus included. Closing the drawer window never ends the session.
+`wolf_toggle_terminal(id)` then decides by the drawer window in the current tabpage and by Neovim's current window, which is the active pane on both front-ends. With no drawer window, it opens one and focuses it: a `botright` split a third of the height, tagged `w:wolf_drawer`, showing the terminal's placeholder, and emitting the `drawer_open` intent. With the drawer window open and current, it closes it. With the drawer window open and not current, it makes it the current window, as a `FocusWin` would, and leaves it open at its size, and the front-end then makes it the active pane, keyboard focus included. Closing the drawer window hides its terminal and never ends it.
 
-Both front-ends keep the drawer outside their pane trees, as their existing decisions say. Core ignores a split of the drawer's session, whether a chord or a split command asks for it, and `<C-w>c` or `<C-w>q` in the drawer closes it.
+Showing a terminal while the drawer is the active pane puts it in the drawer, and hides the terminal the drawer showed. Moving the drawer's terminal to a pane, through `show_terminal` or `:buffer` on its placeholder, closes the drawer, and the next toggle starts a new terminal while that one stays in its pane.
+
+Both front-ends keep the drawer outside their pane trees, as their existing decisions say. Core ignores a split of the terminal the drawer shows, whether a chord or a split command asks for it, and `<C-w>c` or `<C-w>q` in the drawer closes it.
 
 A file the file picker, the sidebar or the Open dialog opens while the drawer is the active pane goes to the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, as a file from `wolf FILE` does, never into the drawer.
 
-The drawer opens at a third of the pane area. Dragging its top edge resizes it, and neither the drawer nor the editor tree goes below one pane's minimum height while the pane area holds two. The dragged share is remembered per tab for the session: closing and reopening the drawer, a tab switch, a window resize and a Neovim restart keep it, a new tab starts at a third, and a relaunch restores the tab's saved share ([application-state.md](application-state.md#tab)).
+The drawer opens at a third of the pane area. Dragging its top edge resizes it, and neither the drawer nor the editor tree goes below one pane's minimum height while the pane area holds two. The dragged share is remembered per tab: closing and reopening the drawer, a tab switch, a window resize and a Neovim restart keep it, a new tab starts at a third, and a relaunch restores the tab's saved share ([application-state.md](application-state.md#tab)).
 
 ## The render contract
 
@@ -171,11 +177,11 @@ Core keeps the pty at the size it last set. Each time a session's reader wakes, 
 
 ## When Neovim dies
 
-Sessions live in the core beside the Neovim process state, never in the snapshot. `kill_in_place` and `restart_nvim` leave them running, and the snapshot reset drops the placeholder bindings along with the windows. The crash overlay covers terminal panes while their sessions keep running and publishing. A dead Neovim sends no wipe, so a crash hangs up no session.
+Terminals live in the core beside the Neovim process state, never in the snapshot. `kill_in_place` and `restart_nvim` leave them running, and the snapshot reset drops the placeholder bindings along with the windows. The crash overlay covers terminal panes while their terminals keep running and publishing.
 
-After a respawn, the front-end puts every live session back through `live_terminals()` and `queue_bind_terminal(id, target)`, which queues the bind on the input pump and returns `false` for an id that is not live. Each live split session goes into a new vertical split of the restored view, in id order, and then the drawer reopens through `toggle_terminal()` if the view had it open. Pane topology does not survive a restart, a limitation every pane shares.
+After a respawn, the front-end puts back each terminal the view's panes showed through `queue_bind_terminal(id, target)`, which queues the bind on the input pump and returns `false` for an id that is not live. Each goes into a new vertical split of the restored view, in id order, and then the drawer reopens through `toggle_terminal()` if the view had it open. A terminal hidden before the crash stays hidden. Pane topology does not survive a restart, a limitation every pane shares.
 
-The bind is queued rather than blocking because a blocking bind reaches Neovim ahead of the reopened files queued before it, so the next `:edit` lands in the new split and wipes its placeholder. The front-end runs the steps only once the view's first pane is bound, because both front-ends bind their first pane to the active window, and a split or drawer opened before then would become the first pane in place of the editor window. GNOME puts `live_terminals()` minus `drawer_terminal()` back into the restarted tab, the only tab those sessions belong to. macOS captures each view's terminal leaves and drawer state before the restart and restores each view's own.
+The bind is queued rather than blocking because a blocking bind reaches Neovim ahead of the reopened files queued before it, so the next `:edit` lands in the new split in place of the terminal, which it hides again. The front-end runs the steps only once the view's first pane is bound, because both front-ends bind their first pane to the active window, and a split or drawer opened before then would become the first pane in place of the editor window. Each front-end captures the terminals of a view's tree leaves and whether its drawer is open before the restart, and restores each view's own.
 
 ## The pane status bar
 
@@ -187,11 +193,11 @@ Core replaces the `TermLeave` trigger. When a terminal pane loses focus, through
 
 ## Session restore
 
-Shells never survive a quit. A tab's drawer persists as its `drawer` ([application-state.md](application-state.md#tab)), so an open one restores with a fresh shell in the tab's directory.
+Shells never survive a quit, so a cold start restores the visible terminal panes and an open drawer with fresh shells. A hidden terminal is in no pane of the tree, so it is neither saved nor restored. A tab's drawer persists as its `drawer` ([application-state.md](application-state.md#tab)), so an open one restores with a fresh shell in the tab's directory.
 
-A split terminal pane persists as a pane of kind `terminal` ([application-state.md](application-state.md#pane)), whose `path` holds the directory to start in, chosen by the cwd rule under [Terminal panes in the pane tree](#terminal-panes-in-the-pane-tree). Its `abs_path` is `""`, so no file path is persisted for it. A zoomed terminal pane keeps its zoom at restore whether or not its directory exists, since the leaf restores either way, and a zoomed drawer restores zoomed when it restores open.
+A terminal pane persists as a pane of kind `terminal` ([application-state.md](application-state.md#pane)), whose `path` holds the directory to start in, chosen by the cwd rule under [Terminal panes in the pane tree](#terminal-panes-in-the-pane-tree). Its `abs_path` is `""`, so no file path is persisted for it. A zoomed terminal pane keeps its zoom at restore whether or not its directory exists, since the leaf restores either way, and a zoomed drawer restores zoomed when it restores open.
 
-The rebuild-layout document gains `{ leaf = true, terminal = true }`, for which `init.lua` opens nothing in the window. Once `rebuild_layout` returns the window handles, core starts a session per terminal leaf and binds it into that window. The session starts in `path` when it is an existing directory, else in the window's tabpage cwd. A front-end reads the cwd it persists through `terminal_cwd(id)`.
+The rebuild-layout document gains `{ leaf = true, terminal = true }`, for which `init.lua` opens nothing in the window. Once `rebuild_layout` returns the window handles, core starts a terminal per terminal leaf and binds it into that window. The terminal starts in `path` when it is an existing directory, else in the window's tabpage cwd. A front-end reads the cwd it persists through `terminal_cwd(id)`.
 
 ## What goes away
 
@@ -209,7 +215,7 @@ From core:
 - `WinBuffer.is_terminal`, replaced by `terminal`; `is_drawer` stays;
 - `redraw::TERMINAL_BUFFER_PREFIX`, `is_terminal_buffer_name` and the `open_files` `term://` filter; the `init.lua` open-files emitter filters on `buftype ~= ""` instead, for the files and for the tabpage's active path;
 - `pane_status`'s `term://` rule and `terminal_command_name`;
-- `NavTarget::Terminal`. Every terminal pane is excluded from navigation history, as the drawer is, because a terminal is not a document and its session may have exited. A window that becomes a terminal pane loses its stack, so Back never replaces, and so wipes, a session's placeholder.
+- `NavTarget::Terminal`. Every terminal pane is excluded from navigation history, as the drawer is, because a terminal is not a document and its session may have exited. A window that becomes a terminal pane loses its stack, so Back never replaces a terminal's placeholder.
 
 Scripted paths can still make a Neovim terminal (`termopen`, `jobstart({term=true})`, `:edit term://…`, and a scripted `:terminal` such as `vim.cmd("terminal")`, which no abbreviation reaches). It paints as an ordinary grid and gets no special treatment, a best-effort lockout like the tabpage one.
 

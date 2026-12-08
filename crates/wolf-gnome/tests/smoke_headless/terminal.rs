@@ -1291,6 +1291,9 @@ pub(crate) const TERMRESTART_PID_DRAWER_NAME: &str = "wolf_gnome_termrestart_pid
 /// S3: the file the focused shell writes its pid into once the restored view is up.
 pub(crate) const TERMRESTART_PID_AFTER_NAME: &str = "wolf_gnome_termrestart_pid_after.txt";
 
+/// S3: the file the pane `<C-w>v` opens writes its shell's pid into before it closes.
+pub(crate) const TERMRESTART_PID_HIDDEN_NAME: &str = "wolf_gnome_termrestart_pid_hidden.txt";
+
 /// The marker the terminal pane's shell prints before the kill: after the restart it
 /// can only be on screen if the same session was bound into a pane again.
 const TERMRESTART_MARKER_PANE: &str = "ZZPANEKILO";
@@ -1319,14 +1322,26 @@ pub(crate) const TERMRESTART_OCR_DRAWER: &str = "zzdrawerlima";
 /// size before and after the restart, so no resize redraws its row.
 const TERMRESTART_DRAWER_LINE: &str = "printf '%s%s' ZZDRAWER LIMA";
 
+/// The marker the terminal hidden before the kill prints: after the restart it can only be on
+/// screen if the restore showed a terminal no pane showed.
+const TERMRESTART_MARKER_HIDDEN: &str = "ZZHIDEMIKE";
+
+/// Lowercased [`TERMRESTART_MARKER_HIDDEN`], which OCR must NOT find above the drawer strip.
+pub(crate) const TERMRESTART_OCR_HIDDEN: &str = "zzhidemike";
+
+/// The line that prints [`TERMRESTART_MARKER_HIDDEN`] on a row of its own, in two halves, as
+/// [`TERMRESTART_PANE_LINE`] does and for its reasons.
+const TERMRESTART_HIDDEN_LINE: &str = "printf '%s%s' ZZHIDE MIKE; echo";
+
 /// The TERMINAL RESTART scenario for [`terminals_survive_a_neovim_restart_under_cage`],
 /// composed with [`with_nvim_pid_helper`], which supplies `wait_nvim_pid`,
 /// `wait_nvim_gone`, `wait_nvim_respawn`, `assert_app_alive` and their exit codes.
 ///
-/// A typed `:terminal` turns the editor window into a terminal pane and the chord
-/// opens the drawer below it. Each shell writes its pid, then prints its marker: the
-/// pane's sits on a row of its own above the prompt ([`TERMRESTART_PANE_LINE`]), and
-/// the drawer's shares the drawer's one row with the prompt. Then Neovim is SIGKILLed and
+/// A typed `:terminal` turns the editor window into a terminal pane, `<C-w>v` in it opens a
+/// second terminal pane, which prints its marker and is closed with Ctrl+Shift+W, hiding its
+/// terminal, and the chord opens the drawer below the first. Each shell writes its pid, then
+/// prints its marker: a pane's sits on a row of its own above the prompt
+/// ([`TERMRESTART_PANE_LINE`]), and the drawer's shares the drawer's one row with the prompt. Then Neovim is SIGKILLed and
 /// nothing more is typed until the restore has had [`TERMRESTART_SCENARIO`]'s
 /// `RESTORE_SETTLE`: the restart, the reopened files, the queued rebind of the split
 /// session and the drawer's toggle all ride render wakes, with no key involved.
@@ -1339,6 +1354,7 @@ const TERMRESTART_DRAWER_LINE: &str = "printf '%s%s' ZZDRAWER LIMA";
 /// * `11` — the app died before it was ready for input (the shared convention).
 /// * `13` — a shell's pid readback before the kill never appeared: typed `:terminal`
 ///   or the chord opened no focused session.
+/// * `14` — no shell answered after `<C-w>v` in the terminal pane.
 /// * `16` — THE APP DIED with its Neovim. See `FIND_NVIM_PID_HELPER`.
 /// * `17` — the Neovim child could not be identified uniquely, so nothing was killed.
 /// * `18` — the SIGKILLed Neovim never left the process table.
@@ -1387,6 +1403,11 @@ shell_pid() {
     wtype -k Return
 }
 
+chord_w() {
+    wtype -M ctrl -k w -m ctrl
+    wtype -k "$1"
+}
+
 # --- Step 1: identify the Neovim child, exactly one -------------------------
 wait_nvim_pid
 
@@ -1399,6 +1420,17 @@ wait_file "$PID_SPLIT" || exit 13
 wtype -- "$PANE_LINE"
 wtype -k Return
 sleep "$SETTLE"
+
+# --- Step 2b: a second terminal pane, printed into, then closed and hidden --
+chord_w v
+sleep "$DRAWER_SETTLE"
+shell_pid "$PID_HIDDEN"
+wait_file "$PID_HIDDEN" || exit 14
+wtype -- "$HIDDEN_LINE"
+wtype -k Return
+sleep "$SETTLE"
+wtype -M ctrl -M shift -k w -m shift -m ctrl
+sleep "$DRAWER_SETTLE"
 
 # --- Step 3: the drawer below it --------------------------------------------
 wtype -M ctrl -k grave -m ctrl
@@ -1429,14 +1461,15 @@ exit 0
 
 /// Both kinds of terminal survive the captive Neovim being killed: after the
 /// automatic restart, with no key pressed, the split terminal pane is back above the
-/// drawer strip with its output, the drawer is back with its output, and a line typed
-/// afterwards reaches the drawer's own shell.
+/// drawer strip with its output, the drawer is back with its output, a line typed
+/// afterwards reaches the drawer's own shell, and a terminal hidden before the kill stays
+/// hidden.
 ///
 /// ## What it is the only evidence for
 ///
 /// The restart path's terminal restore on GTK: `shell.rs` capturing the selected
-/// tab's drawer state, handing `terminal_restore(live − drawer_terminal(), …)` to the
-/// tab after `reopen_captured`, and `pane_view` running each step from a render wake
+/// tab's drawer state and the terminals its tree's panes showed, handing
+/// `terminal_restore(<those terminals>, …)` to the tab after `reopen_captured`, and `pane_view` running each step from a render wake
 /// once the first pane is bound — plus `reset_after_restart` clearing the drawer,
 /// whose stale `is_open()` would otherwise refuse the drawer's return.
 ///
@@ -1444,12 +1477,13 @@ exit 0
 ///
 /// | # | assertion | kind |
 /// | --- | --- | --- |
-/// | 0 | no typed line carries either OCR term, and each term is its marker lowercased | precondition |
+/// | 0 | no typed line carries an OCR term, and each term is its marker lowercased | precondition |
 /// | 1 | the scenario exits 0 and the capture exists | precondition |
-/// | 2 | two distinct shells wrote their pids before the kill | precondition |
+/// | 2 | three distinct shells wrote their pids before the kill | precondition |
 /// | 3 | OCR above the drawer strip finds [`TERMRESTART_OCR_PANE`] | discriminator |
 /// | 4 | OCR of the drawer band finds [`TERMRESTART_OCR_DRAWER`] | discriminator |
 /// | 5 | the line typed after the restore was run by the drawer's shell, the same pid | discriminator |
+/// | 6 | OCR above the drawer strip does not find [`TERMRESTART_OCR_HIDDEN`] | discriminator |
 #[test]
 fn terminals_survive_a_neovim_restart_under_cage() {
     const SMOKE: &str = "terminals_survive_a_neovim_restart_under_cage";
@@ -1465,6 +1499,11 @@ fn terminals_survive_a_neovim_restart_under_cage() {
             TERMRESTART_DRAWER_LINE,
             TERMRESTART_MARKER_DRAWER,
             TERMRESTART_OCR_DRAWER,
+        ),
+        (
+            TERMRESTART_HIDDEN_LINE,
+            TERMRESTART_MARKER_HIDDEN,
+            TERMRESTART_OCR_HIDDEN,
         ),
     ] {
         assert_eq!(
@@ -1493,6 +1532,7 @@ fn terminals_survive_a_neovim_restart_under_cage() {
     let pid_split = runtime_dir.join(TERMRESTART_PID_SPLIT_NAME);
     let pid_drawer = runtime_dir.join(TERMRESTART_PID_DRAWER_NAME);
     let pid_after = runtime_dir.join(TERMRESTART_PID_AFTER_NAME);
+    let pid_hidden = runtime_dir.join(TERMRESTART_PID_HIDDEN_NAME);
     for path in [
         &out_png,
         &pane_png,
@@ -1500,6 +1540,7 @@ fn terminals_survive_a_neovim_restart_under_cage() {
         &pid_split,
         &pid_drawer,
         &pid_after,
+        &pid_hidden,
     ] {
         clear_evidence(path, SMOKE);
     }
@@ -1514,9 +1555,11 @@ fn terminals_survive_a_neovim_restart_under_cage() {
         .env("OUT_PNG", &out_png)
         .env("PANE_LINE", TERMRESTART_PANE_LINE)
         .env("DRAWER_LINE", TERMRESTART_DRAWER_LINE)
+        .env("HIDDEN_LINE", TERMRESTART_HIDDEN_LINE)
         .env("PID_SPLIT", &pid_split)
         .env("PID_DRAWER", &pid_drawer)
-        .env("PID_AFTER", &pid_after);
+        .env("PID_AFTER", &pid_after)
+        .env("PID_HIDDEN", &pid_hidden);
     let status = cmd
         .status()
         .expect("failed to spawn `cage` for the headless terminal restart scenario");
@@ -1528,20 +1571,28 @@ fn terminals_survive_a_neovim_restart_under_cage() {
          the app died before it was ready for input. Exit 13: a shell never wrote its pid before \
          the kill — typed `:terminal` opened no focused session (no abbreviation, or Neovim's own \
          terminal), or the chord opened no focused drawer; nothing below is about the restart. \
-         Exit 16: THE APP DIED WITH ITS NEOVIM, which is this feature's worst outcome and must \
+         Exit 14: no shell answered after `<C-w>v` in the terminal pane, so the terminal to hide \
+         never opened. Exit 16: THE APP DIED WITH ITS NEOVIM, which is this feature's worst outcome and must \
          never be read as a slow restart. Exit 17: the Neovim child could not be identified \
          uniquely, so nothing was killed. Exit 18: the SIGKILLed Neovim never left the process \
          table."
     );
     assert_png_present(SMOKE, &out_png);
 
-    // --- Assertion 2 (precondition): two sessions existed before the kill -----
+    // --- Assertion 2 (precondition): three sessions existed before the kill ---
     let split = read_ints(&pid_split, 1, SMOKE)[0];
     let drawer = read_ints(&pid_drawer, 1, SMOKE)[0];
+    let hidden = read_ints(&pid_hidden, 1, SMOKE)[0];
     assert_ne!(
         split, drawer,
         "{SMOKE}: the terminal pane's and the drawer's shells wrote the same pid {split}, so the \
          chord did not open a drawer of its own and the restore below has one session, not two."
+    );
+    assert!(
+        hidden != split && hidden != drawer,
+        "{SMOKE}: the pane `<C-w>v` opened wrote pid {hidden}, which is the terminal pane's \
+         ({split}) or the drawer's ({drawer}), so no third terminal was hidden and its marker \
+         came from a terminal the restore shows."
     );
 
     // --- Assertion 3: the split session is shown above the drawer again -------
@@ -1587,6 +1638,15 @@ fn terminals_survive_a_neovim_restart_under_cage() {
          ran its `Split` step but not its `Drawer` step, which comes last and takes focus; \
          another pid means a NEW shell, so the drawer was re-opened on a fresh session instead of \
          the surviving one."
+    );
+
+    // --- Assertion 6: the terminal hidden before the kill stays hidden --------
+    assert!(
+        !pane_text.contains(TERMRESTART_OCR_HIDDEN),
+        "{SMOKE}: OCR of the pane area above the drawer strip contains {TERMRESTART_OCR_HIDDEN:?}, \
+         the marker of the terminal (pid {hidden}) whose pane was closed before the kill, so the \
+         restore showed a terminal that no pane showed. Crop kept at {}.\n\nOCR was:\n{pane_text}",
+        pane_png.display()
     );
 }
 
@@ -1822,7 +1882,7 @@ const TERMCLOSE_NVIM_CLOSED: &str = "1 0";
 /// * `43` — the drawer's shell was gone after the close: its session was hung up.
 /// * `44` — no shell answered after `:vsplit` and `:terminal`.
 /// * `45` — Neovim did not answer after Ctrl+Shift+W in the split terminal pane.
-/// * `46` — the split's shell was still alive after its pane closed: no hang-up.
+/// * `46` — the split's shell was gone after its pane closed: closing the pane ended it.
 /// * `47` — no `wolf.sqlite` existed to freeze.
 /// * `48` — no shell answered after Ctrl+` re-opened the drawer.
 const TERMCLOSE_SCENARIO: &str = r#"
@@ -1905,18 +1965,14 @@ sleep "$DRAWER_SETTLE"
 shell_pid "$PID_SPLIT" 44
 read -r split_pid < "$PID_SPLIT"
 
-# --- Step 4: Ctrl+Shift+W in the split closes it and hangs up its shell -----
+# --- Step 4: Ctrl+Shift+W in the split closes it and keeps its shell --------
 close_chord
 nvim_read "$NVIM_SPLIT" "printf('%d %d', winnr('\$'), getbufvar('%', 'wolf_terminal_id', 0))" 45
-t=0
-while pid_is_live "$split_pid"; do
-    t=$((t + 1))
-    if [ "$t" -ge "$FILE_TRIES" ]; then
-        echo "wolf-gnome terminal close smoke: the split's shell $split_pid is still alive." >&2
-        exit 46
-    fi
-    sleep "$WAIT_INTERVAL"
-done
+sleep "$SETTLE"
+if ! pid_is_live "$split_pid"; then
+    echo "wolf-gnome terminal close smoke: the split's shell $split_pid is gone." >&2
+    exit 46
+fi
 
 # --- Step 5: freeze the persisted layout ------------------------------------
 sleep "$SETTLE"
@@ -1933,8 +1989,8 @@ shell_pid "$PID_REOPEN" 48
 exit 0
 "#;
 
-/// Ctrl+Shift+W (`win.close-pane`) closes the focused drawer with its session kept, and a
-/// focused split terminal pane with its session hung up, leaving one editor pane.
+/// Ctrl+Shift+W (`win.close-pane`) closes the focused drawer and a focused split terminal pane,
+/// each with its terminal kept running, hidden, leaving one editor pane.
 ///
 /// It reads no pixel: where the keys go after each close, the shells' liveness and the
 /// persisted layout say everything the assertions need.
@@ -1946,7 +2002,7 @@ exit 0
 /// | 1 | the scenario exits 0 | discriminator |
 /// | 2 | after closing the drawer, Neovim reads `1 0` | discriminator |
 /// | 3 | after closing the split, Neovim reads `1 0` | discriminator |
-/// | 4 | the frozen layout holds one leaf, not a terminal leaf | discriminator |
+/// | 4 | the frozen layout holds one leaf, not the hidden terminal's | discriminator |
 /// | 5 | the re-opened drawer runs the first drawer's shell | discriminator |
 ///
 /// The exit status is asserted first, so an edit goes red at the first step that notices it.
@@ -2005,12 +2061,12 @@ fn terminal_close_chord_closes_the_drawer_and_a_split_under_cage() {
          not answer after Ctrl+Shift+W in the drawer, so focus stayed in it: `win.close-pane` \
          never reached `InputEvent::ClosePane`, `:close` closed another window, or the \
          front-end never unbound the closed drawer. Exit 43: the drawer's shell died with the \
-         close, so its placeholder was wiped rather than hidden. Exit 44: no shell answered \
+         close, so closing the drawer ended its terminal. Exit 44: no shell answered \
          after `:vsplit` and `:terminal`. Exit 45: Neovim did not answer after Ctrl+Shift+W in \
-         the split terminal pane, so focus stayed in it. Exit 46: the split's shell outlived \
-         its closed pane, so its placeholder was hidden rather than wiped and the session was \
-         never hung up. Exit 47: the app had created no wolf.sqlite. Exit 48: no shell \
-         answered after Ctrl+` re-opened the drawer."
+         the split terminal pane, so focus stayed in it. Exit 46: the split's shell died with \
+         its closed pane, so closing the pane ended its terminal rather than hiding it. Exit \
+         47: the app had created no wolf.sqlite. Exit 48: no shell answered after Ctrl+` \
+         re-opened the drawer."
     );
 
     let drawer = read_ints(&pid_drawer, 1, SMOKE)[0];
@@ -2062,7 +2118,8 @@ fn terminal_close_chord_closes_the_drawer_and_a_split_under_cage() {
         leaves.len() == 1 && !leaves[0].1,
         "{SMOKE}: after both closes the persisted pane tree must hold one editor pane; it holds \
          {leaves:?} (path, terminal). A terminal pane means the closed split stayed in the \
-         front-end's `PaneTree` after Neovim closed its window. File: {}",
+         front-end's `PaneTree` after Neovim closed its window, which saves its hidden terminal. \
+         File: {}",
         frozen_state_file.display()
     );
 
