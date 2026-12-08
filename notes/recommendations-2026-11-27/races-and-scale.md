@@ -57,7 +57,7 @@ Partly done: the `Done` column gives each row.
 | **Close-on-exec is set after `openpty` and `pipe`,** so another thread's fork in between inherits the pair. Linux has atomic forms. | `crates/wolf-core/src/terminal/pty.rs:78`, `:327` | Verified | pre-session task 15 and prep task 2 |
 | **The pump's probe ignores `blocking`.** Any reply to `nvim_get_mode` is read as "waiting on a key", so a call that pumps the event loop without waiting releases a key past held state events. | `crates/wolf-core/src/pump.rs:306` | Verified (code), Suspected (effect) | review-1 task 3 |
 | **The recency stores document one transaction and run three statements,** so two connections can stamp the same sequence number. | `crates/wolf-core/src/recent_dirs.rs:84`, `command_mru.rs:87` | Verified | pre-session task 9 |
-| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer | Open; folded into the session plan's b2. |
+| **Closing a window that is not current leaves a stale preview entry,** and a `:bd`-ed file stays in the open-file mirror, because both emits fire before the state changes. | `runtime/nvim/init.lua:2245`, `:1639` | Tested by a reviewer | Open; folded into the session plan's b2, both halves. |
 
 ## Scale: windows, tabs and panes
 

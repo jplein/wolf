@@ -1,6 +1,6 @@
 # Session implementation plan
 
-Last verified at commit `71a2a7464a3689f2844b8a5178f3aa3b9d862a8f`.
+Last verified at commit `e5f3b8c59e06ec3fa83e47b179637f5779edf4ea`.
 
 A plan for four linked pieces of work: a terminal in any pane, sessions that outlive the application, sessions on another machine over ssh, and a command line that manages sessions, windows and tabs. It is a planning report. No source file changes with it, and each claim about the code was checked against the tree at the commit above.
 
@@ -49,7 +49,7 @@ These were settled in the planning conversations of 2026-11-27 and 2026-11-28 an
 - A session server runs on Linux and on macOS, including a Linux machine with no desktop.
 - Wolf runs the system `ssh`, with key or agent authentication only.
 - In scope: the tree, the pickers, content search, the preview with images, and `wolf FILE` typed in a remote session's terminal.
-- Out of scope: Open in Browser, `wolf DIR` in a remote session's terminal, `wolf` run outside a session reaching a client on another machine, and a remote folder browser. A field for typing or pasting a remote path stands in for the browser.
+- Out of scope: `wolf DIR` in a remote session's terminal, `wolf` run outside a session reaching a client on another machine, and a remote folder browser. A field for typing or pasting a remote path stands in for the browser.
 
 **Several clients**
 
@@ -240,9 +240,9 @@ The stdio relay is preferred to ssh's own socket forwarding, which a hardened `s
 
 **Finding `wolf`.** A non-interactive ssh command gets a minimal `PATH`, which on macOS lacks `/usr/local/bin` and on a Nix machine can lack the user's profile. The remote command therefore runs through the user's login shell, with a per-machine override for the path in `wolf-config.yaml`. Spike 5 checks this on both platforms.
 
-**The interface.** Open Remote Folder takes a machine name and a path. Recent folders carry the machine. The titlebar or tab title shows the machine, and nothing else differs. In a remote tab, Open and Save As take a typed path, Open in Browser is absent, and a file dropped from the local machine is refused.
+**The interface.** Open Remote Folder takes a machine name and a path. Recent folders carry the machine. The titlebar or tab title shows the machine, and nothing else differs. In a remote tab, Open and Save As take a typed path, and a file dropped from the local machine is refused.
 
-**Preview images.** Both front-ends load a preview with a `file://` base today, so images come from the local disk. A remote session's images are on the other machine. Each front-end registers a URL scheme whose handler asks the server for the file, and the server answers under the traversal guard the browser preview already applies. Local sessions use the scheme too, which also takes `file://` access away from a previewed document.
+**Preview images.** Both front-ends load a preview with a `file://` base today, so images come from the local disk. A remote session's images are on the other machine. Each front-end registers a URL scheme whose handler asks the server for the file, and the server answers under a path-traversal guard. Local sessions use the scheme too, which also takes `file://` access away from a previewed document.
 
 **Disconnects.** A dropped link shows an overlay like the crash overlay, retries with a backoff, and reattaches with a fresh snapshot. Nothing in the session noticed.
 

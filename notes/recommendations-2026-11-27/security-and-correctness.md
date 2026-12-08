@@ -114,7 +114,7 @@ Partly done: the `Done` column gives each row.
 | Kitty graphics stay enabled although nothing paints them, so a probing program is told images work and each screen may hold the library's default image budget. | `crates/wolf-vt/src/lib.rs:581` | Reported | review-2 task 12 |
 | An `OSC 7` working-directory report ignores its host, so a remote shell's path is treated as local, and the path is `stat`ed on the UI thread. | `crates/wolf-core/src/terminal/pty.rs:184`, `session.rs:430` | Reported | review-2 task 12 |
 | The open-channel socket has the umask's mode between `bind` and `chmod`, and the state directory is created with the default mode, so `wolf.sqlite` is readable by anyone who can traverse the home directory on Linux. | `crates/wolf-core/src/open_channel.rs:383` | Reported | review-2 task 12 |
-| `Wolf.app` is ad-hoc signed with no hardened runtime and no entitlements. That is fine for a locally built app and blocks distribution as it stands. | `build.md` | Reported | Open |
+| `Wolf.app` is ad-hoc signed with no hardened runtime and no entitlements. That is fine for a locally built app and blocks distribution as it stands. | `build.md` | Reported | Out of scope while Wolf is built locally; revisit before distributing it. |
 
 Three things were checked and are sound: the privileged install of the `wolf` command quotes every path correctly, a paste cannot inject the bracketed-paste end sequence, and every string the apps build into their own scripts is escaped or passed as an argument.
 

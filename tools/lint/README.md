@@ -76,7 +76,7 @@ Only a top-level file counts, since one in a subdirectory is a module of a test,
 
 ### `falsifier_text`
 
-A disabling edit and its red belong to the plan and the coder's report, never the source, where both [go stale on the next change](../../crates/wolf-gnome/tests/smoke_headless/README.md#smoke-conventions).
+A disabling edit and its red belong to the plan and the coder's report, never the source, where both [go stale on the next change](../../notes/crates-wolf-gnome-tests-smoke_headless-decisions.md#evidence).
 
 - **Headers.** In a `.rs` file at any depth under `crates/*/tests/`, a comment-table header row, a `//`, `///` or `//!` row directly above a separator row, fails on a cell that is, in any case, `revert`, `edit`, `predicted red`, `measured red` or `measured`, or starts `falsif` or `expected red`. Body rows and `src/` tables are not read ([why](../../notes/tools-lint-decisions.md#the-test-source-checks)).
 - **Records.** Any line of a `.rs` file under `crates/*/tests/` or `crates/*/src/` fails on a record label, case-sensitively: `FALSIFYING EDIT`, `Falsify:`, `Falsifier:`, `Falsifiers:`, `Falsifying edit:` or `Falsifying edits:`, `PREDICTED:` or `RED:` as a word, `Red-run revert` and `Measured red run`. It matches labels, never the word, so a lowercase mention, a `MEASURED:` reading and a bare `## Falsifiers` heading pass.
