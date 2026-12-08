@@ -492,7 +492,7 @@ doc-lint runs standalone too: `doc-lint --files <files>` checks comments in the 
 
 ## The verification gate
 
-`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it; on Linux its last steps build [the Nix package](#the-nix-package) and run the packaged tests against it. Each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
+`./gates.sh`, at the repository root, is the definition of green on both platforms. It detects the host and runs every deterministic gate for it, but for a change of Markdown alone, as below; on Linux its last steps build [the Nix package](#the-nix-package) and run the packaged tests against it. Each platform's list, and why it runs in that order, is in [its notes](notes/gates.sh.md).
 
 ```sh
 ./gates.sh                          # inside the dev shell, or outside it with nix on PATH
@@ -501,17 +501,19 @@ nix develop --command ./gates.sh    # after a flake.nix edit
 
 Outside the dev shell it needs only `nix`, and enters the shell itself. Inside a direnv environment loaded before a `flake.nix` edit it runs with the stale tools, so after such an edit run it through `nix develop --command`. It takes no arguments, and runs every doc-lint rule; with `WOLF_GATES_DOCS_PENDING=1` in its environment, as regina's implementation gate sets it, the `doc-lint` step skips `doc-anchor` ([why](notes/gates.sh.md#doc-anchor)).
 
+With `WOLF_GATES_BASE` naming a commit, as regina's implementation gate sets it, `gates.sh` first runs `tools/lint/markdown_only.sh` on the change since that commit, tracked and untracked files alike. When every changed path is Markdown outside a `testdata/` or `fixtures/` directory, only the steps that read Markdown run: `prettier`, `prettier-claude`, `regina-sections`, `markdown`, `markdown-size` and `doc-lint`. Any other change, and a variable that is unset or names no commit, runs every step ([why](notes/gates.sh.md#markdown-only-changes)).
+
 Its `markdown-size` step judges the working tree against `HEAD`, so it sees a documentation change only before the change is committed, and on a clean tree it checks nothing ([why](notes/gates.sh.md#gate-order)).
 
 The gate refuses a lockfile it would rewrite, through Bazel's `--lockfile_mode=error` and cargo's `--locked`. After a dependency change, build once outside the gate and commit the refreshed lockfiles ([why](notes/gates.sh.md#lockfiles)).
 
-Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes. After each package step, passed or failed, stdout also carries its store path or libtest result lines, prefixed with the step's name ([why](notes/gates.sh.md#package-gates)). Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
+Every gate runs even after one fails, and stdout carries a `<gate> <exit-status>` line as each one finishes, or `<gate> skipped`. After each package step, passed or failed, stdout also carries its store path or libtest result lines, prefixed with the step's name ([why](notes/gates.sh.md#package-gates)). Then, for each failed gate, a block runs from `--- <gate> (exit <n>): <log> ---` to `--- end <gate> ---`, holding the gate's log, or for a long log an excerpt and its last 150 lines. The last line is `logs: <dir>`, and each gate's whole output is in `target/gates/<gate>.log`.
 
 The exit status is 0 when every gate passed and 1 when any failed. It is 2 for a setup error before any gate ran: an argument, an unknown platform, no `nix` outside the dev shell, a `nix develop` that failed or whose shell does not export the `WOLF_DEV_SHELL` marker, or, on macOS, an Xcode whose `xcrun` cannot find `swift-format`. An interrupt ends it with 130, and a `TERM` with 143.
 
 ### Under regina
 
-`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, which on macOS then builds `//crates/wolf-macos:WolfRelease`. Regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
+`WOLF_GATES_DOCS_PENDING=1 ./gates.sh` is the implementation gate of a regina run, with `WOLF_GATES_BASE` set to `refs/regina/integration` on macOS and to `HEAD^` on Linux; on macOS it then builds `//crates/wolf-macos:WolfRelease`, unless the change since that base is Markdown alone ([why](notes/.claude-skills-regina-decisions.md#markdown-only-changes)). Regina starts every gate of a `workflow = nix` project inside `nix develop`, so `gates.sh` runs its gates directly there. The base branch must hold `gates.sh` with mode `100755` and the `WOLF_DEV_SHELL` export in `flake.nix`. The harness that runs this repository's tasks through regina — its configuration, flow and agent definitions — is [`.claude/skills/regina`](.claude/skills/regina/README.md).
 
 On macOS the Xcode a worker reads, regina's `xcode` key or else whatever `xcode-select -p` names, must resolve to `/Applications/Xcode.app`, the one the dev shell and `.bazelrc` name, or `gates.sh` exits 2. Regina gives each task its own Bazel output root and shares the repository cache and a disk cache between tasks, so a task's first gate starts from an empty output root and takes from the disk cache what an earlier task built. Bazel's `darwin-sandbox` cannot nest inside Seatbelt and falls back to the process-wrapper sandbox by itself, so no sandbox flag is needed.
 
