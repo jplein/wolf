@@ -1908,10 +1908,10 @@ impl WolfCore {
 
     /// Shows running session `id` in `target`, reusing its placeholder buffer when this
     /// Neovim has one, and moving it from any other window that shows it. Returns whether it
-    /// was bound; `false` for an id with no running session. Front-ends rebind every [`live_terminals`](Self::live_terminals) entry this
-    /// way after a [`restart_nvim`](Self::restart_nvim). Blocks as
+    /// was bound; `false` for an id with no running session. Blocks as
     /// [`open_terminal`](Self::open_terminal) does, reaching Neovim at once, ahead of queued
-    /// input (notes/wolf-core/threading.md#threading-and-locking); [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
+    /// input (notes/wolf-core/threading.md#threading-and-locking);
+    /// [`queue_bind_terminal`](Self::queue_bind_terminal) is the ordered form.
     #[must_use]
     pub fn bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
         if !self.terminals.is_live(id) {

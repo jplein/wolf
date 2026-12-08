@@ -231,18 +231,24 @@ The treesitter trees arrive by a third route: the same gate falls back to two pa
 
 ## Terminal
 
-| Feature                               | Branch or commit                     | macOS | Linux |
-| ------------------------------------- | ------------------------------------ | ----- | ----- |
-| Terminal drawer (⌃\`)                 | `feat/terminal-drawer`               | [x]   | [x]   |
-| Terminal defaults to full width       | `feat/use-whole-width` (`0506e92`)   | [x]   | [x]   |
-| Terminal panes on core sessions       | `eb604cf` (macOS), `9627d9d` (Linux) | [x]   | [x]   |
-| `:terminal` opens a pane              | `0a9181d`                            | [x]   | [x]   |
-| Terminal panes restore after relaunch | `0a9181d`                            | [x]   | [x]   |
-| Terminals survive a Neovim restart    | `0a9181d`                            | [x]   | [x]   |
+| Feature                                | Branch or commit                     | macOS | Linux |
+| -------------------------------------- | ------------------------------------ | ----- | ----- |
+| Terminal drawer (⌃\`)                  | `feat/terminal-drawer`               | [x]   | [x]   |
+| Terminal defaults to full width        | `feat/use-whole-width` (`0506e92`)   | [x]   | [x]   |
+| Terminal panes on core sessions        | `eb604cf` (macOS), `9627d9d` (Linux) | [x]   | [x]   |
+| `:terminal` opens a pane               | `0a9181d`                            | [x]   | [x]   |
+| Terminal panes restore after relaunch  | `0a9181d`                            | [x]   | [x]   |
+| Terminals survive a Neovim restart     | `0a9181d`                            | [x]   | [x]   |
+| Terminals outlive their pane           | `ed235197`                           | [x]   | [x]   |
+| A terminal shows in one pane at a time | `ed235197`                           | [x]   | [x]   |
 
-Every terminal is a `wolf-core` session over libghostty-vt, shown in a Neovim placeholder window that the front-end paints from the session's frame; [Terminal panes](../specs/terminal-panes.md) owns the contract. A typed `:terminal`, or any shorter form down to `:te`, opens one in the current window. A split terminal pane persists as a terminal leaf and starts a new shell in its directory at the next launch, and after a Neovim restart the live sessions come back as new splits.
+Every terminal is a `wolf-core` session over libghostty-vt, shown in a Neovim placeholder window that the front-end paints from the session's frame; [Terminal panes](../specs/terminal-panes.md) owns the contract. A typed `:terminal`, or any shorter form down to `:te`, opens one in the current window. A terminal pane persists as a terminal leaf and starts a new shell in its directory at the next launch, and after a Neovim restart the terminals the panes showed come back as new splits, while a hidden one stays hidden.
 
-The drawer is the core's drawer session, which `WolfCore::toggle_terminal` starts before `init.lua`'s `wolf_toggle_terminal` shows its placeholder in a bottom split; hiding it keeps the session. On GTK it is a full-width strip below the editor tree, held outside the pane tree exactly as macOS holds it outside its own, bound to `<Control>grave` and reachable from the primary menu. The price is the backtick spelling of `<C-@>`, and `Ctrl+Shift+2` is the spelling that survives it; `notes/wolf-gnome/the-accelerator-namespace.md` owns that bargain and the ctrl-folding rule that makes claiming a control byte a declared act.
+Closing a pane hides its terminal, which keeps running until its shell exits, it is killed or its core shuts down, and `:buffer` with its placeholder's number shows it again. A terminal shows in one pane at a time: showing it in a window moves it there, and the window it left falls back to its alternate buffer. Neither front-end has a picker that shows or kills a terminal by name.
+
+The drawer is a slot in each core that shows whichever terminal was put in it. `WolfCore::toggle_terminal` picks the terminal before `init.lua`'s `wolf_toggle_terminal` shows its placeholder in a bottom split: the one the drawer last showed while it is alive and no pane shows it, else a new one. Hiding the drawer keeps its terminal.
+
+On GTK the drawer is a full-width strip below the editor tree, held outside the pane tree exactly as macOS holds it outside its own, bound to `<Control>grave` and reachable from the primary menu. The price is the backtick spelling of `<C-@>`, and `Ctrl+Shift+2` is the spelling that survives it; `notes/wolf-gnome/the-accelerator-namespace.md` owns that bargain and the ctrl-folding rule that makes claiming a control byte a declared act.
 
 Full width costs neither front-end any code: `init.lua` seeds `b:wolf_full_width` on every terminal placeholder, and it rides the ordinary `full_width_for_win` path both front-ends already consume, so neither special-cases a terminal. Measured under `cage`, the drawer shell's `stty size` reports more columns than the editor window's capped width.
 
