@@ -58,7 +58,7 @@ That walk relies on macOS `ps -o comm=`, which prints a process's executable as 
 
 ## The project
 
-Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green, and it is the implementation gate on both workers.
+Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green. The implementation gate runs it on both workers, and on macOS then builds `//crates/wolf-macos:WolfRelease`, the optimized app that `./gates.sh` leaves out.
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
