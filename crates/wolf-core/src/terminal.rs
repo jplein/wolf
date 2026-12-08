@@ -109,6 +109,7 @@ impl TerminalTarget {
 /// One live terminal, as [`crate::WolfCore::terminal_list`] reports it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TerminalInfo {
+    /// The terminal's id, as [`crate::WolfCore::live_terminals`] lists it.
     pub id: TerminalId,
     /// The basename of the terminal's program, as [`TerminalFrame::shell`].
     pub program: String,
