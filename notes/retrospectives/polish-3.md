@@ -1,0 +1,26 @@
+# Retrospective: pin every member of each sections check line (polish task 3)
+
+Last verified at commit `1b6b5a67d7b2a52bbdd8e902da0a902d71773efc`.
+
+The task carried [regina-land-harness-4](regina-land-harness-4.md) recommendation 2. It added case `T17` to `tools/lint/regina_sections_check_test.sh`, which reads every `check` line of `tools/lint/regina_sections_check.sh`, drops each text from every fixture definition that carries it, and expects a `has no` line naming that definition. No check line needed fixing. It ran once through: `architect-1`, `test-writer-1`, `coder-1`, both gates, `technical-writer-1` with no edit, and `reviewer-1`'s approval with two notes for the retrospective and none to fix, so there was no notes pass.
+
+There was no rejection, failed gate, discrepancy or resume. The five invocations cost $5.73: `architect-1` $2.54 (36 turns, 11 min 8 s), `test-writer-1` $0.53, `coder-1` $0.74, `technical-writer-1` $0.46 and `reviewer-1` $1.46 (measured: each transcript's `result` record). The task took 33 minutes from the architect's prompt to this one, by the files' write times.
+
+## What went well
+
+- **`tools/plan-diff.sh cut` had its first real use, and the hand-off held.** [polish-2](polish-2.md) noted that `cut` had run only in its test. `architect-1` found the script on the branch, since its system prompt does not name it, and cut the `test-writer` block with it. `test-writer-1` applied the block with the `awk` line its own definition gives rather than the plan's `extract` command, and review 1 §1 found the commit's blob ids equal to the block's header, so the two forms agree.
+- **The flat `check KIND "TEXT" MEMBERS...` line format made the script its own registry.** Every line of `tools/lint/regina_sections_check.sh` is one call on one line, so `T17` reads them with one `awk -F'"'` and covers a new line with no edit to the test. Plan 1 D5 guards the format, and falsifiers `C17d` and `C17e` show the guard turns red when it changes. A cleanup that wraps these lines or builds them in a loop would break that.
+- **The test's existing harness and wiring took the case as it was.** `T17` reuses the `fresh`, `start`, `run`, `finish` and `fail` helpers and the fixture's `definition()`, and needed no `BUILD.bazel` or `gates.sh` edit, because the file is already the `sh_test` in `:check` and the Linux step `regina-sections-check-test`. `test-writer-1` cost $0.53 and `technical-writer-1` $0.46, the latter because `tools/lint/README.md` describes no case of the test.
+
+## What did not go well
+
+- **Three agents checked the real definitions' carriers by hand.** `architect-1`, `coder-1` and `reviewer-1` each parsed the check lines and ran the script's matching over `.claude/skills/regina/agents/*.md` and `.claude/agents/*.md`, and each found every carrier listed (measured: plan 1 Summary, the coder's report, review 1 §1). They did it because `T17` runs over the synthetic fixture only (plan 1 D2), and nothing on the real tree compares a text's carriers with the members its lines list. That is review 1's first note; what the three probes cost is a guess, a few turns each.
+- **A failed read guard still feeds `T17`'s loop.** Review 1's second note: a line the parse cannot read yields an empty text, which every definition "carries", so `C17d`'s red carries eight noise rows beside the guard row (measured: the coder's report). It misleads no gate, but whoever meets that red has to sort the cause from the noise.
+- **The implementation gate took about 11 minutes for a change to one test script.** `coder-1`'s output was written at 10:17:41 and the gate logs at 10:28:57, a third of the task's time, while the Linux log shows the crate `build`, `test`, `package` and `package-smokes` steps run (measured: file times and the Linux log; that the crate steps took most of it is a guess). This is [polish-2](polish-2.md) recommendation 3, and [room-1](room-1.md) recommendation 2 before it, come up again.
+- **`T17` made the test six times slower.** `//tools/lint:regina_sections_check_test` went from about 2 s to 12.9 s under Bazel (measured: the coder's `target/gates/test.log`), from 60 script runs. It grows with each text and carrier, but at this size it costs nothing a gate notices, so this report recommends nothing for it.
+
+## Recommendations
+
+1. **Have `tools/lint/regina_sections_check.sh` fail on a carrier its lines leave out.** Review 1's first note: after its checks, let the script scan every definition in both directories for each distinct text with its own extractors, and print a `FAIL:` line for a definition that carries one but is listed by no line for it. It runs on the real tree in the `regina-sections` step on both workers, so it would close plan 1 D2's gap and spare this task's three hand probes. Plan 1's probe shows the tree passes such a check today; pin the new `FAIL:` line with a case in the test.
+2. **Stop `T17` after its read guard fails.** Review 1's second note: in `tools/lint/regina_sections_check_test.sh`, skip the loop when the guard calls `fail`, or skip a pair whose text is empty, so that `C17d`'s red is the guard row alone.
+3. **Carry [polish-2](polish-2.md) recommendation 3.** It came up again: a change to one script under `tools/lint/` paid for the Linux crate build, tests and packaging.
