@@ -140,9 +140,7 @@
 //! - The MARKDOWN PREVIEW's: [`AppShell::open_preview`] and
 //!   [`AppShell::edit_source`] funnel through `WolfCore::open_preview` /
 //!   `WolfCore::edit_source`, gated through [`crate::preview_ui`]
-//!   ([`preview_ui::preview_press`], [`preview_ui::edit_press`]), and
-//!   [`AppShell::preview_in_browser`] renders the document for the loopback server
-//!   through `WolfCore::open_in_browser`, gated by [`preview_ui::browser_press`].
+//!   ([`preview_ui::preview_press`], [`preview_ui::edit_press`]).
 //!   Neither press has an [`crate::actions`] accelerator row, so their only routes
 //!   are the command palette and the `:WolfPreview` / `:WolfEdit` Ex commands.
 //!
@@ -217,9 +215,8 @@ use crate::liveness_ui::{
 use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::other_pane_seam::Side;
 use crate::palette::{PaletteAction, PaletteHandle};
-use crate::pane_view;
 use crate::picker::PickerHandle;
-use crate::preview_ui::{self, BrowserPress, EditPress, PreviewPress};
+use crate::preview_ui::{self, EditPress, PreviewPress};
 use crate::refusal;
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
 use crate::search_panel::{self, SearchPanelHandle, ShowDecision};
@@ -1324,66 +1321,6 @@ impl AppShell {
             .and_then(|tab| tab.panes().other_pane_target(prefer))
     }
 
-    /// Serves the active Markdown buffer from core's loopback preview server and
-    /// hands its address to the platform's URI launcher, or says why it did not.
-    ///
-    /// **The render is a BLOCKING RPC on the GTK main thread**
-    /// (`WolfCore::open_in_browser` renders the document and binds the loopback
-    /// socket), so it is gated by [`preview_ui::browser_press`] exactly as
-    /// [`AppShell::open_preview`] is gated by `preview_press`; see the module docs.
-    ///
-    /// **The two refusal lines are deliberately DISTINGUISHABLE**, and that
-    /// separation is what makes a captured stderr log readable. A `BrowserPress::Refuse`
-    /// says the RPC was never issued and names the gate that stopped it; the
-    /// [`preview_ui::browser_url`] refusal says the RPC RAN and answered an empty
-    /// string, which core has already logged the real cause of at `warn`. Collapsing
-    /// them into one message would make "the gate declined" and "core failed" the same
-    /// observation.
-    ///
-    /// The launch itself is asynchronous and its failure is reported by
-    /// [`pane_view::launch_uri`], the same function an `http`, `https` or `mailto`
-    /// link a user clicked inside a preview goes through.
-    fn preview_in_browser(&self) {
-        let liveness = self.read_liveness();
-        let shape = self.preview_shape();
-
-        let press = preview_ui::browser_press(liveness, shape.is_some_and(|s| s.markdown_active));
-
-        match press {
-            BrowserPress::Refuse(reason) => {
-                refusal::refuse(
-                    Some(&self.selected_core()),
-                    &format!("preview in browser not opened: {reason}"),
-                );
-            }
-            BrowserPress::Open => {
-                // The core borrow is taken in a statement of its own and dropped
-                // before the launcher runs, `copy_selection`'s discipline.
-                let url = {
-                    let cell = self.selected_core();
-                    let core_ref = cell.borrow();
-                    core_ref.as_ref().map(WolfCore::open_in_browser)
-                };
-                let url = url.unwrap_or_default();
-                match preview_ui::browser_url(&url) {
-                    Some(url) => pane_view::launch_uri(
-                        Some(self.inner.window.upcast_ref::<gtk::Window>()),
-                        url,
-                        "preview in browser",
-                        &self.selected_core(),
-                    ),
-                    None => refusal::refuse(
-                        Some(&self.selected_core()),
-                        "preview in browser not opened: the loopback preview server \
-                         answered an empty address, which is what open_in_browser returns when the \
-                         render RPC failed, the buffer was not Markdown, or the socket could not \
-                         be bound — core has already logged which at warn",
-                    ),
-                }
-            }
-        }
-    }
-
     /// The whole buffer shape both save presses are decided against, read in ONE
     /// snapshot pass — or `None` when there is no core.
     ///
@@ -2088,7 +2025,6 @@ impl AppShell {
             UiAction::EditSource => self.edit_source(),
             UiAction::PreviewInOtherPane => self.preview_in_other_pane(),
             UiAction::EditInOtherPane => self.edit_in_other_pane(),
-            UiAction::OpenInBrowser => self.preview_in_browser(),
             // Unreachable through an installed action (install_actions skips these)
             // and already reported by the drain, but never silent either way.
             UiAction::Deferred(reason) | UiAction::NoGnomeEquivalent(reason) => {
@@ -2508,7 +2444,8 @@ impl AppShell {
         }
     }
 
-    /// Toggles the zoom of the selected tab's active pane ([`pane_view::PaneHandle::toggle_zoom`]).
+    /// Toggles the zoom of the selected tab's active pane
+    /// ([`crate::pane_view::PaneHandle::toggle_zoom`]).
     fn zoom_pane(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             tab.panes().toggle_zoom();
@@ -2518,7 +2455,7 @@ impl AppShell {
     /// Opens, focuses or hides the terminal drawer through [`WolfCore::toggle_terminal`], which
     /// starts its session (a pty and a fork, no RPC) before it queues the toggle. It unzooms
     /// the selected tab first unless the drawer is the zoomed pane
-    /// ([`pane_view::PaneHandle::toggle_terminal`]).
+    /// ([`crate::pane_view::PaneHandle::toggle_terminal`]).
     fn toggle_terminal(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             tab.panes().toggle_terminal();

@@ -21,7 +21,6 @@ use parking_lot::{Mutex, RwLock};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc::{self, UnboundedSender};
 
-use crate::browser_preview::{self, BrowserPreview};
 use crate::buffer_picker::BufInfo;
 use crate::command::Command;
 use crate::command_mru::CommandMru;
@@ -246,14 +245,6 @@ pub struct WolfCore {
     /// [`live_cwd`](Self::live_cwd) (see [`WolfCore::start_file_search`]); this path
     /// is used only before nvim first reports its cwd.
     cwd: PathBuf,
-    /// The lazily-started, loopback-only browser-preview HTTP server (one per
-    /// core). `None` until the user first runs the "Preview in Browser" command
-    /// ([`WolfCore::open_in_browser`]); it is reused while it runs (and re-pointed
-    /// at the active markdown buffer) and replaced once it stopped idle. Guarded by a
-    /// `Mutex` that is NEVER held across the slow/contended nvim RPC `block_on`
-    /// (bufnr resolution runs before the lock is taken); the only `block_on`
-    /// under the lock is the trivial, self-contained TCP bind during lazy spawn.
-    browser_preview: Mutex<Option<BrowserPreview>>,
     /// The per-RPC timeout budget for interactive synchronous nvim calls routed
     /// through [`block_on_rpc`](Self::block_on_rpc) or
     /// [`block_on_queued`](Self::block_on_queued), whose turn and call share the
@@ -582,7 +573,6 @@ impl WolfCore {
             nav_history,
             command_mru,
             cwd,
-            browser_preview: Mutex::new(None),
             rpc_timeout,
             liveness,
             wake,
@@ -818,85 +808,6 @@ impl WolfCore {
             Ok(html) => html,
             Err(e) => {
                 tracing::warn!("render_preview({source_bufnr}) failed: {e}");
-                String::new()
-            }
-        }
-    }
-
-    /// Opens (or reuses) the loopback-only browser-preview server rooted at the
-    /// project (a tiny static site) and returns the loopback URL of the pinned
-    /// Markdown buffer — `http://127.0.0.1:<port>/<prefix>/<relpath>` (or
-    /// `.../<prefix>/` when the buffer is unnamed), `<prefix>` the server's random
-    /// path segment — or the EMPTY string when the active buffer is not Markdown /
-    /// on error.
-    ///
-    /// All captive-nvim queries run via [`block_on_queued`](Self::block_on_queued),
-    /// behind input queued before them, FIRST — OUTSIDE the `browser_preview` lock — so no lock is ever held across
-    /// a `block_on` (the crate's locking invariant), each bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) ([`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) so a wedged nvim degrades to `""` (or, for the cwd
-    /// query, no root) on [`NvimError::Timeout`] rather than hanging: the pinned
-    /// bufnr
-    /// ([`crate::nvim::NvimProcess::pin_browser_preview`], non-positive → `""`),
-    /// the pinned file's absolute path
-    /// ([`crate::nvim::NvimProcess::buffer_path`]), and the captive nvim's cwd
-    /// ([`crate::nvim::NvimProcess::current_dir`]). These build the
-    /// [`browser_preview::Target`] (root + relpath) via
-    /// [`browser_preview::build_target`]. Then the `browser_preview` slot is
-    /// locked: a running server is re-pointed at the new target and reused (same
-    /// URL); otherwise, at first use or once the server has stopped idle, a server
-    /// is started (bound `127.0.0.1:0`, random port and prefix), so the URL then
-    /// changes. A bind failure is logged and yields `""`. The front-end opens the
-    /// returned URL in the system default browser; the browser resolves relative
-    /// links against it, and the server serves the linked files.
-    #[must_use]
-    pub fn open_in_browser(&self) -> String {
-        // Resolve everything from nvim before taking the browser_preview lock; each RPC binds its
-        // borrow to a local, so no `Ref` guard is held across the `.await`.
-        let bufnr = {
-            let nvim = self.nvim.borrow();
-            match self.block_on_queued("pin_browser_preview", nvim.pin_browser_preview()) {
-                Ok(bufnr) => bufnr,
-                Err(e) => {
-                    tracing::warn!("open_in_browser: pin_browser_preview failed: {e}");
-                    return String::new();
-                }
-            }
-        };
-        if bufnr <= 0 {
-            return String::new();
-        }
-
-        let pinned_raw = {
-            let nvim = self.nvim.borrow();
-            self.block_on_queued("buffer_path", nvim.buffer_path(bufnr))
-                .unwrap_or_default()
-        };
-        let cwd = {
-            let nvim = self.nvim.borrow();
-            self.block_on_queued("current_dir", nvim.current_dir()).ok()
-        };
-        let target = browser_preview::build_target(bufnr, cwd, &pinned_raw);
-
-        let mut slot = self.browser_preview.lock();
-        if let Some(server) = slot.as_ref().filter(|server| server.is_running()) {
-            server.set_target(target.clone());
-            return server.url(&target.pinned_relpath);
-        }
-        match browser_preview::spawn(
-            &self.runtime,
-            self.shared_handle.read().nvim.clone(),
-            self.snapshot.clone_handle(),
-            target.clone(),
-            self.handler.highlight_cache(),
-        ) {
-            Ok(server) => {
-                let url = server.url(&target.pinned_relpath);
-                *slot = Some(server);
-                url
-            }
-            Err(e) => {
-                tracing::warn!("open_in_browser: failed to start preview server: {e}");
                 String::new()
             }
         }

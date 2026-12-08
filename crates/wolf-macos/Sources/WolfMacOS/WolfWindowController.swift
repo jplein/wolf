@@ -988,27 +988,6 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// `PaneContainerView.refuse(_:)`. A no-op once the container is gone.
   func refuse(_ message: String) { paneContainer?.refuse(message) }
 
-  /// Renders the active Markdown buffer and opens it in the system default web
-  /// browser (`:WolfPreviewInBrowser`).
-  ///
-  /// Core lazily starts a loopback-only HTTP server pinned at the active markdown
-  /// buffer and returns its loopback URL (an empty string when
-  /// the active buffer is not markdown / on error). On a non-empty, parseable URL
-  /// the front-end hands it to `NSWorkspace.shared.open`, which opens the user's
-  /// default browser. A no-op when the handle is gone; an empty or invalid URL, and an
-  /// open no application took, are refused, saying why.
-  func openInBrowser() {
-    guard let handle else { return }
-    let url = handle.open_in_browser().toString()
-    guard !url.isEmpty, let u = URL(string: url) else {
-      paneContainer?.refuse(RefusalSeam.browserNotServed)
-      return
-    }
-    if !NSWorkspace.shared.open(u) {
-      paneContainer?.refuse(RefusalSeam.launchFailed(u))
-    }
-  }
-
   /// Raises and activates this window, selecting its tab in its group (the Window menu, Switch
   /// to Window and Open Folder's focus). A minimized window is deminiaturized first, since
   /// ordering it front alone leaves it in the Dock.

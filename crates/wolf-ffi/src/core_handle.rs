@@ -1245,24 +1245,6 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Opens (or reuses) the loopback-only browser-preview HTTP server pinned at
-    /// the active Markdown buffer and returns its `http://127.0.0.1:<port>/<token>/<relpath>`
-    /// URL (the pinned file's root-relative path), which the front-end opens in the
-    /// system default browser.
-    ///
-    /// Blocks briefly on the captive nvim to resolve the buffer. Returns the empty
-    /// string when the active buffer is not Markdown, on error, or once the core
-    /// has been shut down.
-    #[must_use]
-    pub fn open_in_browser(&self) -> String {
-        guarded(Some(self), String::new(), || {
-            self.core
-                .borrow()
-                .as_ref()
-                .map_or_else(String::new, WolfCore::open_in_browser)
-        })
-    }
-
     /// Repoints the preview window `win` at the Markdown file at absolute `path`
     /// (a linked file the user clicked in the preview), replacing that pane's preview
     /// with the linked file's, and returns the linked file's SOURCE bufnr.

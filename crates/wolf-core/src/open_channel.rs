@@ -42,9 +42,9 @@ pub const OPEN_REQUEST_MAX: u64 = 64 * 1024;
 /// How often [`OpenClient::connect_or_launch`] retries while a launched app starts.
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
 
-/// How long an accept loop, the open listener's or the browser preview's, waits after a failed
-/// accept before it accepts again. On Linux a full descriptor table leaves the connection queued
-/// and the listener readable, so an immediate retry spins.
+/// How long the open listener's accept loop waits after a failed accept before it accepts
+/// again. On Linux a full descriptor table leaves the connection queued and the listener
+/// readable, so an immediate retry spins.
 /// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 pub const ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
 

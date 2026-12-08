@@ -10,8 +10,8 @@
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
 //! Its pure seams are `preview_press`, `edit_press`, `may_render`, `preview_file_press`,
-//! `browser_press`, `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
-//! `scroll_to_fraction_js`, `browser_url`, `PreviewLoad` and `AppLoads`.
+//! `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
+//! `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
 //!
 //! ## What a previewed document may do
 //!
@@ -37,17 +37,17 @@
 //!
 //! ## The blocking calls
 //!
-//! `open_preview`, `edit_source`, `preview_file`, `open_in_browser` and the
-//! coalesced `render_preview` are all synchronous RPCs on the GTK main thread, so
-//! [`preview_press`], [`edit_press`], [`preview_file_press`], [`browser_press`] and
-//! [`may_render`] are liveness-gated exactly the way
+//! `open_preview`, `edit_source`, `preview_file` and the coalesced `render_preview`
+//! are all synchronous RPCs on the GTK main thread, so [`preview_press`],
+//! [`edit_press`], [`preview_file_press`] and [`may_render`] are liveness-gated exactly the way
 //! [`crate::nav_ui::nav_press`] and [`crate::clipboard_ui::copy_decision`] are. The
 //! inventory of this crate's blocking calls and the reasoning behind the gate live
 //! in `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
 //! deliberately not restated here.
 //!
-//! Beyond liveness, three of the five carry a second gate and two deliberately do
-//! not. [`preview_file_press`] has NONE, and that is a decision rather than an
+//! Beyond liveness, [`preview_press`] and [`edit_press`] carry a second gate, and
+//! [`preview_file_press`] and [`may_render`] deliberately do not.
+//! [`preview_file_press`] has NONE, and that is a decision rather than an
 //! omission: whether the file a clicked link names is Markdown is core's own
 //! `preview_file` gate, and this front end cannot answer it without touching the
 //! filesystem — which is the one thing a seam whose whole value is purity may not
@@ -61,8 +61,8 @@
 //!
 //! ## Totality is the contract
 //!
-//! [`preview_press`], [`edit_press`], [`preview_file_press`], [`browser_press`] and
-//! [`may_render`] each match `Option<Liveness>` with **no `_` arm**, so appending a
+//! [`preview_press`], [`edit_press`], [`preview_file_press`] and [`may_render`] each
+//! match `Option<Liveness>` with **no `_` arm**, so appending a
 //! variant to [`wolf_core::Liveness`] is an `E0004` compile error here until it is
 //! classified. `Option<Liveness>` (not `Liveness`) is the input type precisely so
 //! the ABSENT core, which the window's close handler leaves behind, is a classified
@@ -229,16 +229,6 @@ pub enum PreviewFilePress {
     Refuse(&'static str),
 }
 
-/// What choosing Preview in Browser does.
-#[derive(Debug, PartialEq, Eq)]
-pub enum BrowserPress {
-    /// Issue the BLOCKING `open_in_browser` and hand its URL to the platform's URI
-    /// launcher.
-    Open,
-    /// Do nothing and issue no RPC; the string names why, as a mid-sentence clause.
-    Refuse(&'static str),
-}
-
 /// Whether a Preview press may issue its BLOCKING `open_preview` at all.
 ///
 /// TOTAL by construction: a `match` over `Option<Liveness>` with **no `_` arm**,
@@ -332,66 +322,6 @@ pub fn preview_file_press(liveness: Option<Liveness>) -> PreviewFilePress {
             "the window is shutting down and the core has already been taken out, so there is no \
              preview window left to follow the link into",
         ),
-    }
-}
-
-/// Whether Preview in Browser may issue its BLOCKING `open_in_browser` at all.
-///
-/// TOTAL by construction, [`preview_press`]'s shape and its reason: liveness is read
-/// BEFORE the `markdown_active` gate, so a user whose Neovim has wedged is told
-/// their Neovim has wedged rather than being told about a buffer kind read out of a
-/// snapshot that stopped advancing when the editor did.
-#[must_use]
-pub fn browser_press(liveness: Option<Liveness>, markdown_active: bool) -> BrowserPress {
-    match liveness {
-        Some(Liveness::Alive) => {
-            if markdown_active {
-                BrowserPress::Open
-            } else {
-                BrowserPress::Refuse(
-                    "the buffer being edited is not Markdown, and open_in_browser renders nothing \
-                     for anything else, so the blocking RPC would be spent to be handed an empty \
-                     URL",
-                )
-            }
-        }
-        Some(Liveness::NotResponding) => BrowserPress::Refuse(
-            "the captive Neovim is not responding, and rendering the document for the loopback \
-             server is a blocking RPC that would freeze the window for another whole timeout \
-             budget",
-        ),
-        Some(Liveness::Dead) => BrowserPress::Refuse(
-            "the captive Neovim has crashed, so there is no buffer left for the loopback server \
-             to serve",
-        ),
-        None => BrowserPress::Refuse(
-            "the window is shutting down and the core has already been taken out, so there is \
-             nothing left to serve over loopback",
-        ),
-    }
-}
-
-/// The URL to hand the platform's URI launcher, or `None` to launch NOTHING.
-///
-/// [`crate::clipboard_ui::clipboard_write`]'s shape: a filter, and `None` means do
-/// not launch rather than launch something else. `WolfCore::open_in_browser` answers
-/// `""` on each of its three error paths — an RPC failure, a non-Markdown buffer,
-/// and a failure to bind the loopback socket — having already logged which; handing
-/// that empty string to a launcher asks the desktop to open the empty URI.
-///
-/// There is deliberately NO `http://127.0.0.1:` prefix check here. The loopback-only
-/// bind is core's own hard security requirement, stated in
-/// `notes/wolf-core/preview.md#browser-preview-security`, and restating it as a
-/// second gate would give one rule two owners that could drift apart — the more
-/// dangerous direction being the one where this copy is the laxer.
-#[must_use]
-pub fn browser_url(raw: &str) -> Option<&str> {
-    // Trimmed for the TEST, but the untrimmed string is what is returned: core
-    // produces the URL, and a launcher should be handed exactly what core built.
-    if raw.trim().is_empty() {
-        None
-    } else {
-        Some(raw)
     }
 }
 
@@ -912,219 +842,33 @@ mod tests {
         );
     }
 
-    // === browser_press ===
-
-    /// Pins Preview in Browser for every `(Option<Liveness>, markdown_active)` input.
-    ///
-    /// [`preview_press_table`]'s first two properties, mirrored, and for the same
-    /// reasons. There is no third: this seam carries no placement.
-    ///
-    /// 1. Only a live core with a Markdown buffer active may issue the BLOCKING
-    ///    `open_in_browser`; the other seven inputs refuse and issue nothing.
-    /// 2. LIVENESS IS READ FIRST. A dead or wedged core refuses with the SAME reason
-    ///    whether or not the Markdown gate is open, which is only true if the gate is
-    ///    never consulted on those arms.
-    ///
-    /// Falsifier for property 2: test `markdown_active` before the liveness match. The
-    /// two refusal reasons for a dead core then differ, and a user whose Neovim has
-    /// crashed is told their buffer is not Markdown — read out of a snapshot that
-    /// stopped advancing when the editor did.
-    ///
-    /// **No smoke exercises this seam's accepting arm, deliberately**, so this table is
-    /// the whole of its coverage. Under `cage` `gtk::UriLauncher::launch` reports
-    /// `Ok(())` and invokes no handler, so there is nothing to observe; and on a host
-    /// where it does work, `XDG_DATA_DIRS` reaches the system applications directory
-    /// even under the smoke harness's `HOME` redirect, so a smoke would open a tab in
-    /// the developer's real browser. Do not add one.
-    #[test]
-    fn browser_press_table() {
-        // --- 1: the decision itself ------------------------------------------
-        for case in PRESS_CASES {
-            let got = browser_press(case.liveness, case.gate);
-            match case.want {
-                WantPress::Act => assert_eq!(
-                    got,
-                    BrowserPress::Open,
-                    "browser_press({}, markdown_active = {}) returned {got:?}, but this input \
-                     MUST open. A refusal here makes the View menu's Preview in Browser row do \
-                     nothing at all on a healthy editor showing a Markdown file.",
-                    liveness_name(case.liveness),
-                    case.gate
-                ),
-                WantPress::Refuse => assert!(
-                    matches!(got, BrowserPress::Refuse(_)),
-                    "browser_press({}, markdown_active = {}) returned {got:?}, but this input \
-                     MUST refuse. `WolfCore::open_in_browser` RENDERS the document and binds a \
-                     loopback socket behind a blocking RPC on the GTK main thread, so an Open \
-                     against a core known not to answer freezes the window for another full \
-                     `rpc_timeout` budget; with the Markdown gate CLOSED it answers the empty \
-                     string, so the RPC is spent to be handed nothing.",
-                    liveness_name(case.liveness),
-                    case.gate
-                ),
-            }
-        }
-
-        // --- 2: liveness is read BEFORE the Markdown gate ---------------------
-        for liveness in ALL_LIVENESS_INPUTS {
-            if liveness == Some(Liveness::Alive) {
-                continue;
-            }
-            let with_gate = browser_press(liveness, true);
-            let without_gate = browser_press(liveness, false);
-            assert_eq!(
-                with_gate,
-                without_gate,
-                "browser_press for {} answered {with_gate:?} with the Markdown gate OPEN and \
-                 {without_gate:?} with it CLOSED. The two must be identical: liveness is read \
-                 first, so the gate is never consulted on this arm.",
-                liveness_name(liveness)
-            );
-        }
-        let alive_gate_shut = browser_press(Some(Liveness::Alive), false);
-        assert!(
-            matches!(alive_gate_shut, BrowserPress::Refuse(_)),
-            "a LIVE core with a non-Markdown buffer active returned {alive_gate_shut:?} rather \
-             than a refusal, so the clause above compares two refusals that mean nothing. This is \
-             the one arm where the Markdown gate must decide."
-        );
-    }
-
-    // === browser_url ===
-
-    /// A loopback URL to hand the launcher, taken from what `WolfCore::open_in_browser`
-    /// really answers.
-    const BROWSER_URL: &str = "http://127.0.0.1:33393/alpha.md";
-
-    /// One [`browser_url`] table row.
-    struct BrowserUrlCase {
-        desc: &'static str,
-        raw: &'static str,
-        want: Option<&'static str>,
-    }
-
-    /// How many named rows the browser-URL table carries, as a literal.
-    const NAMED_BROWSER_URL_ROWS: usize = 6;
-
-    /// Pins which strings reach the platform's URI launcher and which are dropped.
-    ///
-    /// Property 1: `None` for an empty or all-whitespace string, `Some(raw)` — the
-    /// UNTRIMMED input, verbatim — for everything else. Property 2 (non-vacuity): the
-    /// range over the sweep carries BOTH a `Some` and a `None`. As in
-    /// [`document_update_table`], property 2 is BELT-AND-BRACES against `browser_url`
-    /// — a function that launches everything fails property 1's `""` row long before
-    /// the range is compared, and one that launches nothing fails its first row — and
-    /// a live guard on this TABLE, catching a trim that deletes the last `Some` or the
-    /// last `None` row and lowers [`NAMED_BROWSER_URL_ROWS`] to match.
-    ///
-    /// The last row is the one that looks wrong and is not. There is deliberately NO
-    /// `http://127.0.0.1:` prefix check: the loopback-only bind is core's own hard
-    /// security requirement (`notes/wolf-core/preview.md#browser-preview-security`),
-    /// and restating it here would give one rule two owners that could drift apart —
-    /// the dangerous direction being the one where this copy is the laxer, since it is
-    /// the one the launcher actually consults. Deleting that row would turn its absence
-    /// back into something a reader could mistake for an oversight.
-    ///
-    /// The empty and all-whitespace rows keep the launcher from asking the desktop to
-    /// open the empty URI on each of core's three error paths — an RPC failure, a
-    /// non-Markdown buffer and a failure to bind the loopback socket — every one of
-    /// which it has already logged.
-    #[test]
-    fn browser_url_table() {
-        let cases = [
-            BrowserUrlCase {
-                desc: "the ordinary case: core's own address, passed straight through",
-                raw: BROWSER_URL,
-                want: Some(BROWSER_URL),
-            },
-            BrowserUrlCase {
-                desc: "core's THREE error paths all answer the empty string",
-                raw: "",
-                want: None,
-            },
-            BrowserUrlCase {
-                desc: "all-whitespace is the same nothing, spelled differently",
-                raw: "   ",
-                want: None,
-            },
-            BrowserUrlCase {
-                desc: "tabs and newlines are whitespace too",
-                raw: "\t\n ",
-                want: None,
-            },
-            BrowserUrlCase {
-                desc: "trimmed for the TEST, UNTRIMMED for the answer: the launcher is handed \
-                       exactly what core built",
-                raw: "  http://127.0.0.1:33393/alpha.md  ",
-                want: Some("  http://127.0.0.1:33393/alpha.md  "),
-            },
-            BrowserUrlCase {
-                desc: "a NON-loopback address passes: the loopback-only bind is core's rule and \
-                       is deliberately not restated here",
-                raw: "https://example.com/x",
-                want: Some("https://example.com/x"),
-            },
-        ];
-
-        assert_eq!(
-            cases.len(),
-            NAMED_BROWSER_URL_ROWS,
-            "the browser-URL table must carry its {NAMED_BROWSER_URL_ROWS} named rows, not {}.",
-            cases.len()
-        );
-
-        let mut answers: HashSet<bool> = HashSet::new();
-        for case in &cases {
-            let got = browser_url(case.raw);
-            assert_eq!(
-                got, case.want,
-                "browser_url({:?}) must be {:?}, got {got:?} — {}. A spurious `Some` asks the \
-                 desktop's URI launcher to open a string core has already logged as a failure; a \
-                 spurious `None` makes Preview in Browser silently do nothing on a perfectly good \
-                 address. A `Some` carrying a TRIMMED copy is the third failure and the quietest: \
-                 the launcher would then be handed a URL this seam edited rather than the one \
-                 core built.",
-                case.raw, case.want, case.desc
-            );
-            answers.insert(got.is_some());
-        }
-
-        let both: HashSet<bool> = [true, false].into_iter().collect();
-        assert_eq!(
-            answers, both,
-            "browser_url's range over all {NAMED_BROWSER_URL_ROWS} rows must contain BOTH a Some \
-             and a None. Only `Some` means the filter is gone and every error path reaches the \
-             launcher; only `None` means Preview in Browser can never launch anything at all."
-        );
-    }
-
     // === The refusal strings ===
 
     /// How many refusal reasons this module carries, as a LITERAL: four from each of
-    /// the three seams that have a buffer-kind gate ([`preview_press`], [`edit_press`],
-    /// [`browser_press`]) plus three from the one that has none
-    /// ([`preview_file_press`], whose `Alive` arm always follows).
+    /// the two seams that have a buffer-kind gate ([`preview_press`], [`edit_press`])
+    /// plus three from the one that has none ([`preview_file_press`], whose `Alive` arm
+    /// always follows).
     ///
     /// A literal rather than anything derived from the sweep below, for the reason
     /// [`NAMED_LIVENESS_INPUTS`] is one: a count computed from the probes shrinks with
     /// them, so a seam dropped from the sweep would leave the total agreeing with
     /// itself.
-    const NAMED_REFUSAL_REASONS: usize = 15;
+    const NAMED_REFUSAL_REASONS: usize = 11;
 
-    /// All fifteen refusal reasons this module can print are non-empty, read as a
+    /// All eleven refusal reasons this module can print are non-empty, read as a
     /// mid-sentence clause, and are pairwise DISTINCT.
     ///
-    /// Distinctness is the load-bearing half, and it is asserted ACROSS the four seams
+    /// Distinctness is the load-bearing half, and it is asserted ACROSS the three seams
     /// as well as within each. The reason is the whole of what a reader sees when a
     /// command appears to do nothing, and it is printed as `preview not opened:
     /// {reason}` / `source not edited: {reason}` / `Preview link not followed:
-    /// {reason}` / `preview in browser not opened: {reason}`. Two arms sharing a string
+    /// {reason}`. Two arms sharing a string
     /// make "the editor is wedged" indistinguishable from "the editor has crashed" —
     /// two states with completely different routes back, one of which resolves by
     /// itself — and one shared ACROSS seams makes a link that did nothing read exactly
     /// like a Preview that did nothing, which are different investigations.
     ///
-    /// All four seams are swept in ONE test rather than one test each, because
+    /// All three seams are swept in ONE test rather than one test each, because
     /// distinctness is a property of the whole module: a per-seam test checks a seam's
     /// strings against each other and leaves them free to collide with another seam's,
     /// which is the collision a reader is least able to spot — two files apart, two
@@ -1158,7 +902,7 @@ mod tests {
             "preview_file_press(Alive) refused. It has NO buffer-kind gate — the linked file's \
              Markdown-ness is core's own `preview_file` gate and this seam cannot answer it \
              without touching the filesystem — so its live arm must always follow. If it now \
-             refuses it contributes a SIXTEENTH reason and the count below is wrong for a reason \
+             refuses it contributes a TWELFTH reason and the count below is wrong for a reason \
              that has nothing to do with distinctness."
         );
 
@@ -1188,22 +932,8 @@ mod tests {
                      no longer selects the arm it names."
                 )
             };
-            let browser = browser_press(liveness, gate);
-            let browser_shown = format!("{browser:?}");
-            let BrowserPress::Refuse(browser_reason) = browser else {
-                panic!(
-                    "browser_press for {source} produced {browser_shown} rather than a refusal, so \
-                     this test cannot check the reason it exists to check. Either that arm now \
-                     issues the blocking open_in_browser (in which case `browser_press_table` is \
-                     also red) or the probe no longer selects the arm it names."
-                )
-            };
 
-            let mut reasons = vec![
-                ("preview", preview_reason),
-                ("edit", edit_reason),
-                ("preview in browser", browser_reason),
-            ];
+            let mut reasons = vec![("preview", preview_reason), ("edit", edit_reason)];
 
             // The link seam's `Alive` probe acts and gives no reason. Skipped by liveness, not probe index,
             // so a reordered probe list cannot silently drop a different arm.
@@ -1245,8 +975,8 @@ mod tests {
                      names the real blocker: a wedged Neovim is recoverable and a dead one is \
                      not, an absent core means the window is already tearing down, and a closed \
                      buffer-kind gate is not a core problem at all. Across seams the collapse is \
-                     worse still, because the four prefixes name four different surfaces — a \
-                     command, a menu row, its inverse and a CLICK inside a rendered document — \
+                     worse still, because the three prefixes name three different surfaces — a \
+                     command, its inverse and a CLICK inside a rendered document — \
                      and the reason is the only part of the line that says which one refused."
                 );
             }
@@ -1255,8 +985,8 @@ mod tests {
         assert_eq!(
             collected, NAMED_REFUSAL_REASONS,
             "the sweep collected {collected} refusal reason(s), not the \
-             {NAMED_REFUSAL_REASONS} this module carries (four each from preview_press, \
-             edit_press and browser_press, three from preview_file_press). FEWER means a seam \
+             {NAMED_REFUSAL_REASONS} this module carries (four each from preview_press and \
+             edit_press, three from preview_file_press). FEWER means a seam \
              stopped being probed and its strings are unguarded; MORE means one gained an arm \
              nothing here classified."
         );

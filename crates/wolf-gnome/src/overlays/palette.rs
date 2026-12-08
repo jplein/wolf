@@ -586,12 +586,11 @@ mod tests {
     /// [`palette_rows_for_the_preview_smoke_rank_the_named_command_first`] — which is
     /// also where the `prv` collision and its tie-break are pinned.
     ///
-    /// The two rows differ in both numbers, and the difference is the point. `prv` is
-    /// a subsequence of `Preview`, of `Preview in Browser` AND of
-    /// `Preview in Another Pane`, all three of which are DISPATCHED, so the
-    /// classification filter removes none: the query really shows three rows and the
-    /// smokes depend on the RANKING rather than on uniqueness. The floor of 2 states
-    /// that the collision is still there, which is what keeps "the top row carries
+    /// The `prv` row's two numbers mean different things, and the difference is the
+    /// point. `prv` is a subsequence of `Preview` AND of `Preview in Another Pane`, both
+    /// of which are DISPATCHED, so the classification filter removes neither: the query
+    /// really shows two rows and the smokes depend on the RANKING rather than on
+    /// uniqueness. The floor of 2 states that the collision is still there, which is what keeps "the top row carries
     /// `Command::Preview`" from silently becoming a claim about a query that matches
     /// one title. It is deliberately a FLOOR and not the row count: another
     /// `Preview…` command would raise the count and leave the collision the floor
@@ -603,7 +602,7 @@ mod tests {
             command: Command::Preview,
             id: "preview",
             unfiltered_floor: 2,
-            actionable_rows: 3,
+            actionable_rows: 2,
         },
         PreviewSmokeQuery {
             query: "prvan",
@@ -1514,7 +1513,7 @@ mod tests {
     /// says so: `score_entry` matches a term as a case-insensitive SUBSEQUENCE of
     /// `display`, and `New` is a PREFIX of both `New Tab` and `New Window`, so every
     /// query that matches one matches all three. No query separates them, exactly as
-    /// no query separates `Preview` from `Preview in Browser` (see
+    /// no query separates `Preview` from `Preview in Another Pane` (see
     /// [`palette_rows_for_the_preview_smoke_rank_the_named_command_first`], which
     /// this test is shaped like). Chasing uniqueness here is therefore work that
     /// cannot succeed.
@@ -1796,35 +1795,36 @@ mod tests {
     /// command MRU holds `preview` and `edit_in_other_pane` after the activations,
     /// which only means anything while those are the ids these rows record.
     ///
-    /// ## `prv` matches THREE rows, and NO query can separate them
+    /// ## `prv` matches TWO rows, and NO query can separate them
     ///
-    /// `Command::PreviewInBrowser` and `Command::PreviewInOtherPane` are both
-    /// dispatched, so [`palette_rows`]' classification filter removes neither and `prv`
-    /// selects `Preview`, `Preview in Browser` and `Preview in Another Pane` alike.
-    /// Uniqueness is unrecoverable and must not be chased: `rank_matches` matches a
-    /// term as a case-insensitive SUBSEQUENCE, and `Preview` is a PREFIX of both
-    /// others, so every subsequence of the first is a subsequence of them too. What
-    /// decides is therefore the tie-break — the rows tie on `mru_group`, `mru_rank`,
-    /// `score`, `match_start` and `span`, and separate only at `len`, where `Preview`'s
-    /// 7 characters sort ahead of the others' 18 and 22.
+    /// `Command::Preview` and `Command::PreviewInOtherPane` are both dispatched, so
+    /// [`palette_rows`]' classification filter removes neither and `prv` selects
+    /// `Preview` and `Preview in Another Pane` alike. Uniqueness is unrecoverable and
+    /// must not be chased: `rank_matches` matches a term as a case-insensitive
+    /// SUBSEQUENCE, and `Preview` is a PREFIX of `Preview in Another Pane`, so every
+    /// subsequence of the first is a subsequence of the second too. What decides is
+    /// therefore the tie-break — the rows tie on `mru_group`, `mru_rank`, `score`,
+    /// `match_start` and `span`, and separate only at `len`, where the shorter title
+    /// sorts first.
     ///
     /// ## The adversarial MRU INVERTS the order, and that is asserted, not hidden
     ///
     /// `mru_group` is the LEADING key of `MatchKey`, so a command MRU holding
-    /// `preview_in_browser` puts that row first however much better `Preview` matches —
-    /// and the smoke would then hand a document to the system browser instead of
-    /// opening a preview pane. The third block below asserts that inversion as a
+    /// `preview_in_other_pane` puts that row first however much better `Preview`
+    /// matches — and the smoke would then bind the preview into another pane rather
+    /// than the active one. The third block below asserts that inversion as a
     /// measured fact rather than weakening the first two to accommodate it, because it
     /// is precisely the condition the smokes' determinism rests on NOT holding: each
     /// runs against a fresh `WOLF_STATE_DIR` (`smoke_state_dir`) and neither ever
-    /// activates Preview in Browser, so the MRU they meet holds `preview` at most. If
+    /// activates Preview in Another Pane before typing `prv`, so the MRU they meet
+    /// there holds `preview` at most. If
     /// that block ever stops inverting, the tie-break has changed and the first two
     /// blocks have stopped being statements about ranking at all.
     ///
     /// The `len` tie-break is what the empty-MRU block rests on: a `Preview` title
-    /// longer than `Preview in Browser`'s 18 characters would invert it. The
-    /// `actionable_rows` clause is what catches a lost classification filter or a
-    /// `Command::PreviewInBrowser` demoted to `UiAction::Deferred`: `rank_palette` runs
+    /// longer than `Preview in Another Pane`'s would invert it. The `actionable_rows`
+    /// clause is what catches a lost classification filter or a
+    /// `Command::PreviewInOtherPane` demoted to `UiAction::Deferred`: `rank_palette` runs
     /// before the filter, so the unfiltered floor of 2 holds either way.
     #[test]
     fn palette_rows_for_the_preview_smoke_rank_the_named_command_first() {
@@ -1854,7 +1854,7 @@ mod tests {
                 unfiltered.len() >= unfiltered_floor,
                 "`rank_palette` matches only {} candidate(s) for {query:?} before the \
                  classification filter runs, below the floor of {unfiltered_floor} this query \
-                 claims. For a floor of 2 that means the `Preview` / `Preview in Browser` \
+                 claims. For a floor of 2 that means the `Preview` / `Preview in Another Pane` \
                  COLLISION is gone, so the top-row assertion below would hold for a query that \
                  matches one title and would no longer be a statement about ranking; for a floor \
                  of 1 it means the query matches NOTHING and the smokes would find an empty \
@@ -1866,8 +1866,8 @@ mod tests {
                     .collect::<Vec<_>>()
             );
 
-            // Both MRU states a smoke meets: fresh, and warmed by the first activation; `preview_in_browser`
-            // is pinned in the third block below.
+            // Both MRU states a smoke meets: fresh, and warmed by the first activation;
+            // `preview_in_other_pane` is pinned in the third block below.
             let mrus: [Vec<String>; 2] = [Vec::new(), vec![Command::Preview.spec().id.to_string()]];
             for recent in &mrus {
                 let rows = palette_rows(&[], &[], recent, query, PALETTE_MAX_ROWS);
@@ -1877,7 +1877,7 @@ mod tests {
                     "`palette_rows` returned {} actionable row(s) for {query:?} with command MRU \
                      {recent:?}, not the {actionable_rows} this query claims. FEWER means the \
                      classification filter removed a row that is dispatched today — for {query:?} \
-                     that is the `Preview in Browser` collision disappearing, which makes the \
+                     that is the `Preview in Another Pane` collision disappearing, which makes the \
                      top-row assertion below vacuous. MORE means a registry addition matched the \
                      query too, and whether it outranks the named row is then decided by a \
                      tie-break nobody chose. Rows were: {:?}",
@@ -1899,10 +1899,8 @@ mod tests {
                     "the TOP row for {query:?} (with command MRU {recent:?}) carries {:?}, not \
                      {command:?}. The smokes press Enter on the preselected first row, so they \
                      would drive a command they do not name. For {query:?} = \"prv\" the row that \
-                     displaces it is `Preview in Browser`, which serves the buffer over loopback \
-                     and hands the URL to the system browser — on a host where that launcher works \
-                     it opens a real browser tab, so this is a safety failure and not only a \
-                     ranking one. Rows were: {:?}",
+                     displaces it is `Preview in Another Pane`, which binds the preview into \
+                     another pane rather than the active one. Rows were: {:?}",
                     row.command,
                     rows.iter().map(|r| &r.display).collect::<Vec<_>>()
                 );
@@ -1929,26 +1927,26 @@ mod tests {
                      below has no query to invert and the fragility it records goes unstated."
                 )
             });
-        let browser_id = Command::PreviewInBrowser.spec().id;
-        let adversarial: Vec<String> = vec![browser_id.to_string()];
+        let other_pane_id = Command::PreviewInOtherPane.spec().id;
+        let adversarial: Vec<String> = vec![other_pane_id.to_string()];
         let inverted = palette_rows(&[], &[], &adversarial, preview_query, PALETTE_MAX_ROWS);
         let top = inverted.first().unwrap_or_else(|| {
             panic!(
                 "`palette_rows` returned NO rows for {preview_query:?} with command MRU \
-                 [{browser_id:?}], which contradicts the row count asserted above for the same \
+                 [{other_pane_id:?}], which contradicts the row count asserted above for the same \
                  query."
             )
         });
         assert_eq!(
             top.command,
-            Some(Command::PreviewInBrowser),
-            "with a command MRU holding {browser_id:?}, the top row for {preview_query:?} carries \
-             {:?} rather than Command::PreviewInBrowser. This test asserts the INVERSION on \
-             purpose: `MatchKey`'s leading field is `mru_group`, so an MRU hit outranks every \
-             match-quality key, and a state directory that had once run Preview in Browser would \
-             make the preview smokes launch a browser instead of opening a preview pane. Both \
-             smokes are safe from it only because `smoke_state_dir` is fresh per run and neither \
-             ever activates that command. If this assertion is what went red, the tie-break itself \
+            Some(Command::PreviewInOtherPane),
+            "with a command MRU holding {other_pane_id:?}, the top row for {preview_query:?} \
+             carries {:?} rather than Command::PreviewInOtherPane. This test asserts the \
+             INVERSION on purpose: `MatchKey`'s leading field is `mru_group`, so an MRU hit \
+             outranks every match-quality key, and a state directory that had activated Preview \
+             in Another Pane before a smoke typed `prv` would make it bind the preview into \
+             another pane. The smokes are safe from it only because `smoke_state_dir` is fresh \
+             per run and none activates that command before it types `prv`. If this assertion is what went red, the tie-break itself \
              changed — re-derive `rank_matches`' key order before touching either smoke, because \
              the two blocks above have stopped being statements about ranking. Rows were: {:?}",
             top.command,

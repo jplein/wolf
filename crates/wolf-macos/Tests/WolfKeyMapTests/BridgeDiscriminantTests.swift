@@ -384,12 +384,29 @@ final class BridgeDiscriminantTests: XCTestCase {
 
   /// L3.
   func testAnUnknownCommandKindIsReported() {
-    let count = wolf_ffi_command_count()
-    let got = reports { _ = CommandKind(ffi: count) }
+    let end = wolf_ffi_command_kind_end()
+    let got = reports { _ = CommandKind(ffi: end) }
     XCTAssertEqual(
-      got, [reportLine("command_kind", UInt64(count))],
-      "decoding command_kind \(count), the registry's count, must report it once: none means"
-        + " CommandKind's decoder drops an unknown command unlogged")
+      got, [reportLine("command_kind", UInt64(end))],
+      "decoding command_kind \(end), the end of its values, must report it once: none means"
+        + " CommandKind's decoder drops an unknown command unlogged, or decodes the value to a"
+        + " case")
+  }
+
+  /// L5.
+  func testARetiredCommandKindIsReported() {
+    let retired = (0..<wolf_ffi_command_kind_end()).filter { wolf_ffi_command_kind_retired($0) }
+    XCTAssertFalse(
+      retired.isEmpty,
+      "the FFI records no retired command_kind below the end of the values, so this test checks"
+        + " nothing")
+    for kind in retired {
+      let got = reports { _ = CommandKind(ffi: kind) }
+      XCTAssertEqual(
+        got, [reportLine("command_kind", UInt64(kind))],
+        "decoding retired command_kind \(kind) must report it once, as any value no case holds:"
+          + " none means the decoder drops it unlogged or decodes it to a case")
+    }
   }
 
   /// L4.

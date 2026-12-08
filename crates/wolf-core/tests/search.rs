@@ -30,8 +30,8 @@
 //!   built once for a version, so every read at one budget shares one `Arc`.
 //! - What a project contains: outside a repository, the content search and the file-search walk
 //!   (`WolfCore::start_file_search`) agree on which files `.gitignore`, `.ignore` and `.rgignore`
-//!   hide, and the Markdown-only search covers every extension the browser preview renders as
-//!   Markdown, in any case.
+//!   hide, and the Markdown-only search covers every extension the pinned Neovim's filetype
+//!   detection names `markdown`, in any case.
 //!
 //! ## rg-availability guard
 //!
@@ -1098,9 +1098,9 @@ fn walk_and_search_agree_on_ignore_files_outside_a_repository() {
     core.shutdown().expect("shutdown should be Ok");
 }
 
-/// (16) The Markdown-only search matches a file of every extension the browser preview renders
-/// as Markdown, in any case, and no other file. The names are written out here rather than
-/// taken from core, so a list that loses an extension fails.
+/// (16) The Markdown-only search matches a file of every extension the pinned Neovim's filetype
+/// detection names `markdown`, in any case, and no other file. The names are written out here
+/// rather than taken from core, so a list that loses an extension fails.
 #[test]
 fn markdown_mode_searches_every_markdown_extension() {
     let Some(_rg) = common::rg_bin_or_skip() else {

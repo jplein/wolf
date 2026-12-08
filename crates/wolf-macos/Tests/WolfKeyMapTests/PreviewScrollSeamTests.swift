@@ -1306,8 +1306,8 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   /// The scan finds the first `>` AFTER the first `<body`, so it must not depend on
   /// an attribute being present to terminate the open tag. `render_html` emits
-  /// `<body class="wolf-markdown">` today, but the browser-preview wrapper and any
-  /// future render change need not, and an attribute-dependent scan would fail by
+  /// `<body class="wolf-markdown">`, but a render change need not, and an
+  /// attribute-dependent scan would fail by
   /// returning a WRONG split rather than `nil` — the one failure mode rule 5's
   /// degrade-to-full-load safety net cannot catch.
   func testSplitDocumentHandlesABodyTagWithNoAttributes() {

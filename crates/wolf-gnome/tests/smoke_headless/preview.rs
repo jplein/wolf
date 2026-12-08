@@ -97,36 +97,30 @@ pub(crate) const PREVIEW_OCR_LIVE: &str = "zzlivekilo";
 ///
 /// `wolf_core::rank_matches` matches a term as a case-insensitive SUBSEQUENCE, and
 /// `prv` selects exactly TWO of the palette's actionable titles: `Preview` and
-/// `Preview in Browser`. Nothing else carries `p`, then `r`, then `v` —
-/// `Buffer Picker…` and `Search in project` have `p` then `r` with no later `v`;
-/// `Copy`, `Paste`, `Open File…` and `Open Folder…` have a `p` but no usable `r`; the
-/// rest have no `p` at all.
+/// `Preview in Another Pane`. No other title carries `p`, then `r`, then `v`.
 ///
 /// The literal `preview` would work too and is deliberately NOT used: it is
 /// [`PREVIEW_OCR_STATUS`], so a palette that failed to CLOSE would leave the typed
 /// query on screen and satisfy the statusbar assertion with no preview pane in
 /// existence. `prv` cannot.
 ///
-/// ## The three rows are NOT separable, so this query relies on the RANKING
+/// ## The two rows are NOT separable, so this query relies on the RANKING
 ///
-/// `Preview in Browser` and `Preview in Another Pane` are dispatched too, so the
-/// palette's classification filter removes no row, and no query can separate them:
-/// `Preview` is a PREFIX of both, so every subsequence of the first is a subsequence
-/// of the others. What makes the preview smokes deterministic is that `Preview` ranks
-/// FIRST — the rows tie on every ranking key down to display LENGTH, where 7
-/// characters beat 18 and 22 — and that Enter activates the preselected top row.
+/// `Preview in Another Pane` is dispatched too, so the palette's classification filter
+/// removes neither row, and no query can separate them: `Preview` is a PREFIX of the
+/// other, so every subsequence of the first is a subsequence of the second. What makes
+/// the preview smokes deterministic is that `Preview` ranks FIRST — the rows tie on
+/// every ranking key down to display LENGTH, where the shorter title wins — and that
+/// Enter activates the preselected top row.
 ///
 /// That premise is pinned executably in the fast suite by
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`,
 /// so a registry change reddens THAT rather than making these smokes stochastic. It
 /// also pins the one state that inverts the order: a command MRU holding
-/// `preview_in_browser` puts that row first, because an MRU hit outranks every
+/// `preview_in_other_pane` puts that row first, because an MRU hit outranks every
 /// match-quality key. These smokes are safe from it only because
-/// [`smoke_state_dir`] gives each run a fresh store and neither ever activates that
-/// command — which is also why no smoke here may EVER be extended to run it (on a host
-/// whose URI launcher works it opens a tab in the developer's real browser, since
-/// `XDG_DATA_DIRS` reaches the system applications directory even under
-/// [`cage_command`]'s `HOME` redirect).
+/// [`smoke_state_dir`] gives each run a fresh store and no scenario that types this
+/// query activates Preview in Another Pane before it.
 pub(crate) const PREVIEW_QUERY: &str = "prv";
 
 /// Typed into the palette's search entry to reach the `Preview in Another Pane` row.
@@ -139,8 +133,8 @@ pub(crate) const PREVIEW_QUERY: &str = "prv";
 /// scenarios is measured against.
 ///
 /// Unlike [`PREVIEW_QUERY`] this really is UNIQUE — `prvan` is a subsequence of
-/// `Preview in Another Pane` and of no other title, because neither `Preview` nor
-/// `Preview in Browser` carries an `a` after its `v`. It therefore rests on
+/// `Preview in Another Pane` and of no other title, because `Preview` carries no `a`
+/// after its `v`. It therefore rests on
 /// uniqueness rather than on a ranking, which is one fewer premise; the fast suite
 /// pins that in
 /// `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first`

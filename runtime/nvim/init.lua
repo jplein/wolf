@@ -2272,19 +2272,6 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	return preview_buf
 end
 
--- See specs/init-lua-contract.md#wolf_pin_browser_preview.
-function _G.wolf_pin_browser_preview()
-	if vim.bo.filetype ~= "markdown" then
-		return 0
-	end
-	local buf = vim.api.nvim_get_current_buf()
-	_G.wolf_browser_preview_buf = buf
-	if _G.wolf_emit_markdown_dirty then
-		_G.wolf_emit_markdown_dirty(buf)
-	end
-	return buf
-end
-
 -- See specs/init-lua-contract.md#wolf_open_preview.
 function _G.wolf_open_preview()
 	if vim.bo.filetype ~= "markdown" then
@@ -2566,9 +2553,6 @@ function _G.wolf_setup_preview(chan)
 	-- Only a previewed buffer's tick and cursor are sent, since nothing else reads them.
 	-- See specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent
 	local function previewed(buf)
-		if buf == _G.wolf_browser_preview_buf then
-			return true
-		end
 		local _, sources = sweep()
 		return sources[buf] == true
 	end
@@ -2578,9 +2562,6 @@ function _G.wolf_setup_preview(chan)
 			vim.rpcnotify(chan, "wolf_markdown_dirty", buf, vim.api.nvim_buf_get_changedtick(buf))
 		end
 	end
-
-	-- Ungated, for a buffer a preview is about to show; wolf_pin_browser_preview calls it.
-	_G.wolf_emit_markdown_dirty = emit_dirty
 
 	-- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
 	local function emit_cursor(buf, win)

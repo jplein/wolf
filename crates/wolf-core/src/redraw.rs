@@ -170,8 +170,7 @@ const PREVIEW_EVENT: &str = "wolf_preview";
 /// Name of the out-of-band notification carrying a `[source_bufnr, changedtick]`
 /// pair for a previewed Markdown source buffer, sent by the
 /// `TextChanged`/`TextChangedI`/`BufWritePost` autocmds in `runtime/nvim/init.lua` when it
-/// changes, by the preview window scan when a preview of it opens, and by the browser
-/// preview's pin. Core UPSERTS the tick into [`Snapshot::markdown_ticks`]. Routed
+/// changes, and by the preview window scan when a preview of it opens. Core UPSERTS the tick into [`Snapshot::markdown_ticks`]. Routed
 /// separately from `redraw` in [`RedrawHandler::handle_notify`].
 const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 

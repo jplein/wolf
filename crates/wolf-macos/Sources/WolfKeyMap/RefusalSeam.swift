@@ -39,11 +39,6 @@ public enum RefusalSeam {
   public static let sourceNotEditedInOtherPane =
     "Source not edited in another pane: the active pane is not a preview"
 
-  /// Preview in Browser refused: core's `open_in_browser` answered no usable URL.
-  public static let browserNotServed =
-    "Preview in browser not opened: the active buffer is not Markdown, or its server did not "
-    + "start"
-
   /// New Tab failed: the new tab's core did not start.
   public static let newTabNotOpened = "New tab not opened: its Neovim did not start"
 

@@ -32,7 +32,9 @@ use std::path::{Path, PathBuf};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_command_count, wolf_ffi_command_kind, wolf_ffi_start};
+use wolf_ffi::{
+    wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired, wolf_ffi_start,
+};
 
 /// Generous overall timeout for nvim `--embed` startup plus each async effect
 /// (the `chdir` notification round-trip and the fire-and-forget MRU write) to
@@ -166,20 +168,24 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
     let session = handle.command_palette();
     let rows = session.ranked(String::new(), RANKED_MAX);
 
-    let command_count = wolf_ffi_command_count();
+    let kind_end = wolf_ffi_command_kind_end();
     let palette_kind = wolf_ffi_command_kind(COMMAND_PALETTE_ID.to_string());
     assert!(
-        palette_kind < command_count,
-        "wolf_ffi_command_kind({COMMAND_PALETTE_ID:?}) is {palette_kind}, not a registry kind \
-         below {command_count}: the id is unknown, so the exclusion check below would be vacuous"
+        palette_kind < kind_end,
+        "wolf_ffi_command_kind({COMMAND_PALETTE_ID:?}) is {palette_kind}, not a command_kind \
+         below the end of the values, {kind_end}: the id is unknown, so the exclusion check \
+         below would be vacuous"
     );
 
-    // Every registry command_kind but the palette's own is present as a STATIC row.
-    for kind in (0..command_count).filter(|&k| k != palette_kind) {
+    // Every command_kind a command holds, but the palette's own, is present as a STATIC row.
+    let held = (0..kind_end).filter(|&k| k != palette_kind && !wolf_ffi_command_kind_retired(k));
+    for kind in held {
         assert!(
             has_static_command(&rows, kind),
-            "ranked(\"\") must include a STATIC row for command_kind {kind}: without one, the \
-             palette filters a command other than its own"
+            "ranked(\"\") must include a STATIC row for command_kind {kind}, a value below \
+             {kind_end} that the bridge does not record as retired: without one, the palette \
+             filters a command other than its own, a command's row carries another kind, or \
+             the value is retired and missing from the bridge's record"
         );
     }
     // The palette's own invoking command is EXCLUDED.

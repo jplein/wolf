@@ -82,7 +82,7 @@ Done: review-1 task 6.
 
 **Medium. Verified by reading.**
 
-[`wolf-core/preview.md`](../wolf-core/preview.md#browser-preview-security) calls the guard a hard requirement. `build_target` can produce an empty root: an unnamed Markdown buffer gives an empty pinned path, and when the working-directory query fails or that directory no longer exists, the fallback chain ends in `pinned_abs.clone()` (`crates/wolf-core/src/browser_preview.rs:429`). `resolve_path` then joins the request onto the empty root, canonicalizes it against the process's working directory, and tests `canonical.starts_with(root)`, which is true for an empty root (`:515`).
+`wolf-core/preview.md` calls the guard a hard requirement. `build_target` can produce an empty root: an unnamed Markdown buffer gives an empty pinned path, and when the working-directory query fails or that directory no longer exists, the fallback chain ends in `pinned_abs.clone()` (`crates/wolf-core/src/browser_preview.rs:429`). `resolve_path` then joins the request onto the empty root, canonicalizes it against the process's working directory, and tests `canonical.starts_with(root)`, which is true for an empty root (`:515`).
 
 The app's working directory is `/` when launched from Finder, so `GET /etc/passwd` is served. `build_target` has no test.
 

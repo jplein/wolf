@@ -137,9 +137,10 @@ pub(crate) mod intent_kind {
 /// The command-kind discriminants packed into [`FfiCommand::kind`](crate::FfiCommand::kind).
 ///
 /// The Rust side's record of each [`wolf_core::Command`] discriminant, append-only: a
-/// value never moves once shipped. `tests/commands.rs` requires each
-/// [`wolf_core::COMMAND_SPECS`] row to drain as its index, and the Swift `CommandKind`
-/// port is checked against these values over the bridge.
+/// value never moves once shipped, and a removed command's value joins [`command_kind::RETIRED`],
+/// never reused. The values run from `0` with no gap but the retired ones. `tests/commands.rs`
+/// requires the [`wolf_core::COMMAND_SPECS`] rows to drain as these values in order, and the
+/// Swift `CommandKind` port is checked against them over the bridge.
 pub(crate) mod command_kind {
     discriminants! {
         u8;
@@ -186,8 +187,6 @@ pub(crate) mod command_kind {
         EDIT = 19,
         /// Toggle the terminal drawer (a bottom split on the core's drawer session).
         TERMINAL = 20,
-        /// Render the active Markdown buffer and open it in the system web browser.
-        PREVIEW_IN_BROWSER = 21,
         /// Toggle the active buffer between the ~90-char default content width and full
         /// pane width (`b:wolf_full_width`).
         FULL_WIDTH = 22,
@@ -215,6 +214,10 @@ pub(crate) mod command_kind {
         /// finds nothing unsaved. Also what the `:q` and `:qa` families send.
         CLOSE_TAB = 31,
     }
+
+    /// The values no command holds: a removed command's, never reused. Swift decodes each as
+    /// it decodes any value no constant holds.
+    pub(crate) const RETIRED: &[u8] = &[21];
 }
 
 /// The palette-row-kind discriminants packed into

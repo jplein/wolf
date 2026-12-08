@@ -565,7 +565,7 @@ extension PaneContainerView {
   /// link). Asks core to `preview_file`; on success (`src > 0`) stashes any
   /// `fragment` to scroll after the reload and requests a coalesced reload. On `0`
   /// the file goes to `openDeclinedFile(_:inPane:)`, which never hands it to its
-  /// default application (specs/preview-trust.md#5-following-a-clicked-link).
+  /// default application (specs/preview-trust.md#4-following-a-clicked-link).
   func previewFile(win: Int64, path: String, fragment: String?) {
     let src = handle.preview_file(win, path)
     if src == 0 {

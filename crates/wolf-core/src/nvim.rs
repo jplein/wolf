@@ -304,36 +304,6 @@ impl NvimProcess {
         Ok(())
     }
 
-    /// Returns the captive nvim's current working directory via `getcwd()`.
-    ///
-    /// Calls `nvim_call_function("getcwd", [])` with NO arguments, so it honors
-    /// the window/tab-local cwd of the current window (`:cd`/`:lcd`/`:tcd`). The
-    /// result is extracted via [`Value::as_str`]; if it is missing or empty after
-    /// trimming, returns [`NvimError::Rpc`] so the caller can fall back to a
-    /// configured directory rather than rooting at an unusable path.
-    pub fn current_dir(
-        &self,
-    ) -> impl std::future::Future<Output = Result<PathBuf, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_call_function",
-                    vec![Value::from("getcwd"), Value::Array(vec![])],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            match value.as_str() {
-                Some(s) if !s.trim().is_empty() => Ok(PathBuf::from(s)),
-                _ => Err(NvimError::Rpc(format!(
-                    "getcwd returned no usable path: {value:?}"
-                ))),
-            }
-        }
-    }
-
     /// Returns the captive nvim's global `ignorecase` option via
     /// `nvim_get_option_value("ignorecase", {})`.
     ///
@@ -341,7 +311,7 @@ impl NvimProcess {
     /// "case sensitive" toggle's initial state (the toggle is inverted:
     /// `case_sensitive = !ignorecase`). The value is extracted via
     /// [`Value::as_bool`], defaulting to `false` when the result is missing or
-    /// not a boolean. Modeled on [`current_dir`](Self::current_dir).
+    /// not a boolean.
     pub fn ignorecase(
         &self,
     ) -> impl std::future::Future<Output = Result<bool, NvimError>> + Send + 'static {
@@ -356,31 +326,6 @@ impl NvimProcess {
                 .map_err(|e| NvimError::Rpc(e.to_string()))?
                 .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
             Ok(value.as_bool().unwrap_or(false))
-        }
-    }
-
-    /// Returns the absolute filesystem path of buffer `bufnr` via
-    /// `nvim_buf_get_name`, or the EMPTY string for an unnamed (never-saved)
-    /// buffer.
-    ///
-    /// Calls `nvim_buf_get_name([bufnr])` and reads the result via
-    /// [`Value::as_str`]; nvim returns `""` for a buffer with no associated file.
-    /// The browser-preview command ([`crate::api::WolfCore::open_in_browser`]) uses
-    /// this to root the loopback static-site server at the pinned file's location.
-    /// An RPC error is propagated as [`NvimError::Rpc`].
-    pub fn buffer_path(
-        &self,
-        bufnr: i64,
-    ) -> impl std::future::Future<Output = Result<String, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call("nvim_buf_get_name", vec![Value::from(bufnr)])
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            Ok(value.as_str().unwrap_or_default().to_string())
         }
     }
 
@@ -498,37 +443,6 @@ impl NvimProcess {
         async move {
             let full = crate::markdown::WidthMode::Full;
             render_source_html(&nvim, source_bufnr, full, &highlights).await
-        }
-    }
-
-    /// Returns the number of the buffer currently being edited when it is a
-    /// Markdown file, else `0`, and pins that buffer for the browser preview.
-    ///
-    /// Runs one static, mode-agnostic Lua snippet over `nvim_exec_lua` (no string
-    /// interpolation), `_G.wolf_pin_browser_preview`, which records the pin and sends the
-    /// buffer's `wolf_markdown_dirty` at once, so the loopback server's `tick` route reads the
-    /// current tick before the first edit. The browser-preview command
-    /// ([`crate::api::WolfCore::open_in_browser`]) uses this to PIN the source
-    /// buffer the loopback server re-renders, gating on markdown the same way the
-    /// in-app preview does. An RPC error is propagated as [`NvimError::Rpc`].
-    pub fn pin_browser_preview(
-        &self,
-    ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_exec_lua",
-                    vec![
-                        Value::from(LuaHelper::PinBrowserPreview.call_returning_without_args()),
-                        Value::Array(vec![]),
-                    ],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            Ok(value.as_i64().unwrap_or_default())
         }
     }
 
@@ -980,12 +894,11 @@ impl NvimProcess {
     ///
     /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
     /// any tabpage shows its preview scratch, as a sweep of the windows at that event
-    /// finds, or it is the browser preview's pinned buffer. Nothing else reads them,
-    /// and each costs core a write lock and a wake. When the window scan finds a
-    /// preview of a source that the scan before it did not, it sends that source's
-    /// dirty tick, and its cursor read from a normal window showing it, before its own
-    /// `wolf_preview`, so the preview starts current. `_G.wolf_emit_markdown_dirty` and
-    /// `_G.wolf_emit_markdown_cursor` send ungated, for a buffer a preview is about to
+    /// finds. Nothing else reads them, and each costs core a write lock and a wake.
+    /// When the window scan finds a preview of a source that the scan before it did
+    /// not, it sends that source's dirty tick, and its cursor read from a normal window
+    /// showing it, before its own `wolf_preview`, so the preview starts current.
+    /// `_G.wolf_emit_markdown_cursor` sends ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
     /// into a window, so a freshly opened preview has an anchor immediately.
     ///
@@ -1878,8 +1791,7 @@ pub(crate) async fn win_tabpage(nvim: Nvim, win: i64) -> Result<i64, NvimError> 
 /// [`crate::markdown::render_html_with_highlights`] with the fixed
 /// [`crate::markdown::PreviewTheme::Default`] and the given `width_mode`
 /// (in-app callers pass [`crate::markdown::WidthMode::Full`] and let the front-end
-/// cap the content inside the page; the browser preview passes
-/// [`crate::markdown::WidthMode::Capped`]).
+/// cap the content inside the page).
 /// The highlight pass degrades gracefully and PER FENCE: any block Neovim cannot
 /// highlight (no language on the fence, or no parser AND `highlights` query for it
 /// on the runtimepath) renders as plain `<pre><code>`. This is NOT a per-platform
@@ -1895,10 +1807,6 @@ pub(crate) async fn win_tabpage(nvim: Nvim, win: i64) -> Result<i64, NvimError> 
 /// `markdown_inline`, `query`, `vim`, `vimdoc`) are the FALLBACK set — what a host
 /// that satisfies neither route is left with. An RPC error (e.g. an unloaded/closed
 /// buffer) reading the buffer is propagated as [`NvimError::Rpc`].
-///
-/// Extracted from [`NvimProcess::render_preview`] so the loopback browser-preview
-/// server ([`crate::browser_preview`]) can re-render off a bare RPC handle
-/// ([`NvimProcess::handle`]) without borrowing the whole [`NvimProcess`].
 pub(crate) async fn render_source_html(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,

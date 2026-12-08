@@ -9,9 +9,9 @@ final class CommandSeamTests: XCTestCase {
   // MARK: - every registry discriminant decodes to its own case
 
   func testEveryRegistryDiscriminantDecodes() {
-    let count = wolf_ffi_command_count()
-    XCTAssertGreaterThan(count, 0, "the registry read over the FFI is empty")
-    for kind in 0..<count {
+    let end = wolf_ffi_command_kind_end()
+    XCTAssertGreaterThan(end, 0, "the command_kind values read over the FFI are empty")
+    for kind in 0..<end where !wolf_ffi_command_kind_retired(kind) {
       guard let decoded = CommandKind(ffi: kind) else {
         XCTFail(
           "core has a command at discriminant \(kind) that Swift cannot decode: "
@@ -29,14 +29,30 @@ final class CommandSeamTests: XCTestCase {
     }
   }
 
-  // MARK: - the first discriminant past the registry decodes to nil
+  // MARK: - a retired discriminant decodes to nil
+
+  func testRetiredDiscriminantsDecodeToNil() {
+    let retired = (0..<wolf_ffi_command_kind_end()).filter { wolf_ffi_command_kind_retired($0) }
+    XCTAssertFalse(
+      retired.isEmpty,
+      "the FFI records no retired command_kind below the end of the values, so this test checks"
+        + " nothing: the bridge lost its record, or the end over the FFI is short")
+    for kind in retired {
+      XCTAssertNil(
+        CommandKind(ffi: kind),
+        "retired discriminant \(kind), which no command holds, decodes to a case: an"
+          + " init?(ffi:) arm maps it, so a sender out of step with core would run that command")
+    }
+  }
+
+  // MARK: - the first discriminant past the values decodes to nil
 
   func testFirstOutOfRangeDiscriminantIsNil() {
-    let count = wolf_ffi_command_count()
+    let end = wolf_ffi_command_kind_end()
     XCTAssertNil(
-      CommandKind(ffi: count),
-      "discriminant \(count), the registry's count, decodes to a case: Swift maps a value "
-        + "core never sends, or the count over the FFI is short")
+      CommandKind(ffi: end),
+      "discriminant \(end), the end of command_kind's values, decodes to a case: Swift maps a"
+        + " value core never sends, or the end over the FFI is short")
     XCTAssertNil(CommandKind(ffi: .max), "a far out-of-range discriminant -> nil")
   }
 

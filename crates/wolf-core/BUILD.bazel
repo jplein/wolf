@@ -323,12 +323,6 @@ wolf_nvim_test(
     size = "medium",
 )
 
-# Unsandboxed also for the loopback socket the preview server binds.
-wolf_nvim_test(name = "browser_preview")
-
-# Own binary: it sets the process-global `WOLF_BROWSER_PREVIEW_IDLE_MS`.
-wolf_nvim_test(name = "browser_preview_idle")
-
 wolf_nvim_test(name = "empty_state_cwd")
 
 wolf_nvim_test(name = "rpc_timeout")
@@ -371,9 +365,6 @@ wolf_nvim_test(name = "store_connection")
 
 # Own binary: it sets the process-global `WOLF_START_TIMEOUT_MS`.
 wolf_nvim_test(name = "start_failure")
-
-# Own binary: it fills the process's descriptor table and installs a global `tracing` subscriber.
-wolf_nvim_test(name = "browser_preview_backoff")
 
 # Own binary: it counts every thread, descriptor and child process of the process.
 wolf_nvim_test(

@@ -32,7 +32,6 @@ enum AppMenu {
     static let preview = Int(CommandKind.preview.ffi)
     static let edit = Int(CommandKind.edit.ffi)
     static let terminal = Int(CommandKind.terminal.ffi)
-    static let previewInBrowser = Int(CommandKind.previewInBrowser.ffi)
     static let fullWidth = Int(CommandKind.fullWidth.ffi)
     static let previewInOtherPane = Int(CommandKind.previewInOtherPane.ffi)
     static let editInOtherPane = Int(CommandKind.editInOtherPane.ffi)
@@ -352,11 +351,6 @@ enum AppMenu {
       commandItem(
         title: "Terminal", tag: Tag.terminal, keyEquivalent: "`",
         target: target, modifiers: .control))
-    // View > Preview in Browser: opens the rendered buffer in the default browser. Markdown only.
-    menu.addItem(
-      commandItem(
-        title: "Preview in Browser", tag: Tag.previewInBrowser, keyEquivalent: "",
-        target: target))
     // View > Use full width for content: always enabled; its checkmark tracks isFullWidthActive.
     menu.addItem(
       commandItem(

@@ -52,10 +52,10 @@ macro_rules! declare_commands {
 declare_commands! {
     /// A no-parameter, no-return user action.
     ///
-    /// The variant ORDER is the discriminant contract shared with `wolf-ffi`'s
-    /// `command_kind` module and the Swift `CommandKind` port, and [`COMMAND_SPECS`] is the
-    /// registry that lists it. Adding a command is additive (append a variant + a
-    /// [`COMMAND_SPECS`] row); reordering is a breaking change.
+    /// The variant ORDER is the order of `wolf-ffi`'s `command_kind` values and of the
+    /// Swift `CommandKind` port, and [`COMMAND_SPECS`] is the registry that lists it. Adding
+    /// a command is additive (append a variant + a [`COMMAND_SPECS`] row); reordering is a
+    /// breaking change, and removing a variant retires its `command_kind` value.
     /// `CommandPalette` is the palette's own invoking command and is EXCLUDED from the
     /// palette's candidate list (a palette cannot dispatch itself).
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,10 +107,6 @@ declare_commands! {
         Edit,
         /// Toggle the terminal drawer (a bottom split showing the core's drawer session).
         Terminal,
-        /// Render the active Markdown buffer and open it in the system default web
-        /// browser, backed by a lazily-started loopback-only HTTP server owned by the
-        /// core (only available when the active buffer is a Markdown file).
-        PreviewInBrowser,
         /// Toggle the active buffer between the ~90-char default content width and full
         /// pane width (`b:wolf_full_width`).
         FullWidth,
@@ -344,13 +340,6 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         id: "terminal",
         ex_command: "WolfTerminal",
         title: "Terminal",
-        menu: MenuGroup::View,
-    },
-    CommandSpec {
-        command: Command::PreviewInBrowser,
-        id: "preview_in_browser",
-        ex_command: "WolfPreviewInBrowser",
-        title: "Preview in Browser",
         menu: MenuGroup::View,
     },
     CommandSpec {

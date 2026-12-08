@@ -130,11 +130,6 @@ pub enum UiAction {
     /// Bind the focused preview's source into ANOTHER pane and move focus there,
     /// leaving the preview on screen. Gated by [`crate::preview_ui::edit_press`].
     EditInOtherPane,
-    /// Serve the focused Markdown buffer from core's loopback preview server over a
-    /// BLOCKING RPC and hand the resulting `http://127.0.0.1:<port>/…` address to the
-    /// platform's URI launcher, at the gate
-    /// [`crate::preview_ui::browser_press`] gives.
-    OpenInBrowser,
     /// Present the About dialog carrying the bundled fonts' licence notices.
     ShowAbout,
     /// Write the focused buffer to its own path; a buffer with no file name at all
@@ -186,7 +181,6 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::Preview => UiAction::OpenPreview,
         Command::Edit => UiAction::EditSource,
         Command::Terminal => UiAction::ToggleTerminal,
-        Command::PreviewInBrowser => UiAction::OpenInBrowser,
         Command::FullWidth => UiAction::ToggleFullWidth,
         Command::ToggleSidebar => UiAction::ToggleSidebar,
         Command::SidebarShowProject => UiAction::ShowSidebarProject,
@@ -259,7 +253,6 @@ mod tests {
         "open_folder",
         "paste",
         "preview",
-        "preview_in_browser",
         "preview_in_other_pane",
         "quit_application",
         "search_in_project",
@@ -411,57 +404,52 @@ mod tests {
             want: Want::Exact(UiAction::ToggleTerminal),
         },
         Case {
-            desc: "21 PreviewInBrowser: serves the buffer over loopback and launches the URL",
-            command: Command::PreviewInBrowser,
-            want: Want::Exact(UiAction::OpenInBrowser),
-        },
-        Case {
-            desc: "22 FullWidth: toggles the focused buffer's content width",
+            desc: "21 FullWidth: toggles the focused buffer's content width",
             command: Command::FullWidth,
             want: Want::Exact(UiAction::ToggleFullWidth),
         },
         Case {
-            desc: "23 ToggleSidebar: shows or hides the file-tree sidebar",
+            desc: "22 ToggleSidebar: shows or hides the file-tree sidebar",
             command: Command::ToggleSidebar,
             want: Want::Exact(UiAction::ToggleSidebar),
         },
         Case {
-            desc: "24 SidebarShowProject: switches the sidebar to its file tree",
+            desc: "23 SidebarShowProject: switches the sidebar to its file tree",
             command: Command::SidebarShowProject,
             want: Want::Exact(UiAction::ShowSidebarProject),
         },
         Case {
-            desc: "25 SearchInProject: shows the sidebar's project-search panel",
+            desc: "24 SearchInProject: shows the sidebar's project-search panel",
             command: Command::SearchInProject,
             want: Want::Exact(UiAction::ShowSearchPanel),
         },
         Case {
-            desc: "26 PreviewInOtherPane: binds the preview into a pane other than the active one",
+            desc: "25 PreviewInOtherPane: binds the preview into a pane other than the active one",
             command: Command::PreviewInOtherPane,
             want: Want::Exact(UiAction::PreviewInOtherPane),
         },
         Case {
-            desc: "27 EditInOtherPane: binds the source into a pane other than the active one",
+            desc: "26 EditInOtherPane: binds the source into a pane other than the active one",
             command: Command::EditInOtherPane,
             want: Want::Exact(UiAction::EditInOtherPane),
         },
         Case {
-            desc: "28 SplitHorizontal: splits the focused pane, stacked",
+            desc: "27 SplitHorizontal: splits the focused pane, stacked",
             command: Command::SplitHorizontal,
             want: Want::Exact(UiAction::SplitHorizontal),
         },
         Case {
-            desc: "29 SplitVertical: splits the focused pane, side by side",
+            desc: "28 SplitVertical: splits the focused pane, side by side",
             command: Command::SplitVertical,
             want: Want::Exact(UiAction::SplitVertical),
         },
         Case {
-            desc: "30 ZoomPane: toggles the zoom of the selected tab's active pane",
+            desc: "29 ZoomPane: toggles the zoom of the selected tab's active pane",
             command: Command::ZoomPane,
             want: Want::Exact(UiAction::ZoomPane),
         },
         Case {
-            desc: "31 CloseTab: closes the selected tab once its Neovim finds nothing unsaved, and the window on its last tab",
+            desc: "30 CloseTab: closes the selected tab once its Neovim finds nothing unsaved, and the window on its last tab",
             command: Command::CloseTab,
             want: Want::Exact(UiAction::CloseTab),
         },
@@ -600,16 +588,7 @@ mod tests {
              classification. That demotion is NOT isolated in this module: `ui_action_table`'s \
              case 20 reddens beside this test, since one reclassification falsifies both, and the \
              pair moving together is what says the classification changed rather than the \
-             registry. A one-element diff naming \"preview_in_browser\" \
-             means the loopback-preview command was demoted back to Deferred, in which case \
-             `preview_ui::browser_press` and `shell::AppShell::preview_in_browser` are unreachable \
-             from any command AND the palette's `prv` collision disappears — so \
-             `palette::tests::palette_rows_for_the_preview_smoke_rank_the_named_command_first` \
-             reddens beside this one. MEASURED: it reddens on its `actionable_rows` clause, NOT \
-             on its unfiltered floor. `rank_palette` runs BEFORE the classification filter, so \
-             `Preview in Browser` is still among its candidates and the floor of 2 still holds; \
-             it is `palette_rows`, which applies the filter, that drops to one row. That pairing \
-             is how this failure is told apart from a registry change. A two-element diff naming \
+             registry. A two-element diff naming \
              \"preview\" and \"edit\" \
              means the Markdown preview pair was demoted back to Deferred, in which case \
              `preview_ui`'s press seams are unreachable from any command. A one-element diff \

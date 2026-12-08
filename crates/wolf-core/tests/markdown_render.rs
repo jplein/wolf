@@ -3156,21 +3156,6 @@ fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
     directives
 }
 
-/// Whether `source` is a `'sha256-…'` source: 43 base64 characters and one `=`, quoted.
-fn is_sha256_source(source: &str) -> bool {
-    let Some(digest) = source
-        .strip_prefix("'sha256-")
-        .and_then(|s| s.strip_suffix('\''))
-    else {
-        return false;
-    };
-    digest.len() == 44
-        && digest.ends_with('=')
-        && digest[..43]
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/')
-}
-
 #[test]
 fn hostile_document_renders_with_the_policy_in_its_head() {
     let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default, WidthMode::Full);
@@ -3213,14 +3198,17 @@ fn hostile_document_renders_with_the_policy_in_its_head() {
          document's own images. Policy: {directives:?}"
     );
     let script_src = script_src.unwrap_or_else(|| {
-        panic!("the policy has no `script-src`, so it restricts no script at all: {directives:?}")
+        panic!(
+            "the policy has no `script-src`, and it sets no `default-src`, so it admits every \
+             script a document carries: {directives:?}"
+        )
     });
-    assert!(
-        script_src.len() == 1 && is_sha256_source(&script_src[0]),
-        "`script-src` must hold exactly one source, a `'sha256-<44 base64>'` hash (the \
-         browser preview's reload script). A second source such as `'unsafe-inline'` \
-         re-admits every inline script a document carries, and a non-hash source admits \
-         scripts by origin: {script_src:?}"
+    assert_eq!(
+        script_src,
+        ["'none'"],
+        "`script-src` must hold exactly one source, `'none'`, so that no document script runs. \
+         Any other source admits a script, by its text (a hash, a nonce, `'unsafe-inline'`) \
+         or by its origin (`'self'`, a host, a scheme): {script_src:?}"
     );
 
     let lower_head = head.to_ascii_lowercase();

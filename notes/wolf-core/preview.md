@@ -4,21 +4,6 @@ Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
-## Browser preview security
-
-The `browser_preview` server's guards each look removable and are not. [Preview trust](../../specs/preview-trust.md#6-the-browser-preview-server) states its rules; these are the reasons.
-
-- The listener binds `127.0.0.1:0`, loopback only. Never `0.0.0.0`.
-- The `Host` check is what stops a rebound name. A page whose owner points its name at `127.0.0.1` reaches the loopback port through the user's own browser, so the bind alone does not stop it.
-- The random first path segment is what stops another local process, which can find the port by scanning. It comes from `/dev/urandom`, so it cannot be worked out from the time the server started.
-- Every request path is checked against the canonical root, and anything escaping it is refused. The bind being loopback-only is not a reason to drop the traversal guard.
-- No root is `None`, never an empty path. `Path::starts_with` is true for an empty root, so an empty root would turn the traversal guard off, and `resolve_path` refuses any root that is not absolute for the same reason.
-- Only Markdown and the image and font types are served, and no path with a dot segment, in the request or once canonical. Every file under the root shares the origin of a page that renders untrusted Markdown, so serving them all would put `.git/config` and `.env` one fetch away from any script that runs there.
-
-The reload script reads the path segment from its page's location rather than from its text, so the text, and the hash `PREVIEW_CSP` admits it by, stays constant.
-
-Each connection clones the current target under a short lock dropped before any `.await`, so no lock is held across an await. The `browser_preview` lock is never held across an nvim RPC.
-
 ## The preview position-marker contract
 
 `render_html` seeds every rendered document with position markers — `<span class="wolf-src" id="wl-{L}-{C}" data-line="{L}" data-col="{C}"></span>` — one per hard source line at column zero, plus one every `MARKER_COLUMN_STRIDE` characters along a longer line. `L` is a 1-based hard buffer line and `C` a 0-based character column, matching what `wolf_markdown_cursor` reports, so nothing along the path converts between bytes and characters. pulldown-cmark is chosen for `Parser::into_offset_iter`, which pairs each event with its source byte range; the placement rules are built on those ranges, so a plain event iterator is not a substitute.

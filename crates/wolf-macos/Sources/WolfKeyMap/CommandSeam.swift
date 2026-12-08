@@ -7,7 +7,7 @@ import Foundation
 /// Each case is one `wolf_core::Command`, named the lowerCamelCase of its registry id
 /// (`go_to_file` is `goToFile`). The arms of `init?(ffi:)` and of `ffi` are the Swift side's
 /// two records of each discriminant: `CommandSeamTests` checks `init?(ffi:)` over the FFI
-/// against the registry's count and `wolf-ffi`'s `mod command_kind`, and
+/// against `wolf-ffi`'s `mod command_kind`, its retired values included, and
 /// `BridgeDiscriminantTests` checks `ffi` against that module.
 public enum CommandKind: CaseIterable {
   /// Open a new editor window.
@@ -53,8 +53,6 @@ public enum CommandKind: CaseIterable {
   case edit
   /// Toggle the terminal drawer.
   case terminal
-  /// Render the active Markdown buffer and open it in the system web browser.
-  case previewInBrowser
   /// Toggle the active buffer between the ~90-char default content width and full
   /// pane width (`b:wolf_full_width`).
   case fullWidth
@@ -84,8 +82,8 @@ public enum CommandKind: CaseIterable {
   case closeTab
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
-  /// holds, which is reported, so no command runs. Guards the contract shared with
-  /// `wolf-ffi`'s `mod command_kind`.
+  /// holds, a retired one included, which is reported, so no command runs. Guards the
+  /// contract shared with `wolf-ffi`'s `mod command_kind`.
   public init?(ffi: UInt8) {
     switch ffi {
     case 0: self = .newWindow
@@ -109,7 +107,6 @@ public enum CommandKind: CaseIterable {
     case 18: self = .preview
     case 19: self = .edit
     case 20: self = .terminal
-    case 21: self = .previewInBrowser
     case 22: self = .fullWidth
     case 23: self = .toggleSidebar
     case 24: self = .sidebarShowProject
@@ -151,7 +148,6 @@ public enum CommandKind: CaseIterable {
     case .preview: 18
     case .edit: 19
     case .terminal: 20
-    case .previewInBrowser: 21
     case .fullWidth: 22
     case .toggleSidebar: 23
     case .sidebarShowProject: 24

@@ -11,7 +11,7 @@ use crate::nvim::highlight_code_blocks;
 use crate::render::DefaultColors;
 
 /// Neovim's highlight answers for the code blocks of the latest preview render, by language and
-/// text, shared by a core's in-app and browser previews.
+/// text, shared by a core's preview windows.
 ///
 /// An answer holds for one highlight state, so [`invalidate`](Self::invalidate) drops every answer
 /// at a `wolf_theme` notification, and [`set_default_colours`](Self::set_default_colours) when the

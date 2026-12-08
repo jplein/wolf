@@ -40,7 +40,6 @@ impl FfiCommand {
             Command::Preview => command_kind::PREVIEW,
             Command::Edit => command_kind::EDIT,
             Command::Terminal => command_kind::TERMINAL,
-            Command::PreviewInBrowser => command_kind::PREVIEW_IN_BROWSER,
             Command::FullWidth => command_kind::FULL_WIDTH,
             Command::ToggleSidebar => command_kind::TOGGLE_SIDEBAR,
             Command::SidebarShowProject => command_kind::SIDEBAR_SHOW_PROJECT,

@@ -259,10 +259,9 @@ use pulldown_latex::{
     Parser as LatexParser, Storage,
 };
 
-/// The extensions of a Markdown file, compared case-insensitively: what the
-/// browser preview renders as a page and what content search's Markdown-only
-/// mode searches. They are the extensions the pinned Neovim's filetype detection
-/// names `markdown`.
+/// The extensions of a Markdown file, compared case-insensitively: what content
+/// search's Markdown-only mode searches. They are the extensions the pinned
+/// Neovim's filetype detection names `markdown`.
 pub const MARKDOWN_EXTENSIONS: &[&str] = &["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"];
 
 /// The column stride for the per-100-column markers: for any hard line whose
@@ -332,11 +331,8 @@ const MATH_CSS: &str = include_str!("markdown/math.css");
 /// The content security policy every document [`render_html`] emits carries, first in its head
 /// after the charset: no page script, frame, plugin, form action or `<base>`, inline style and
 /// `data:` fonts only. See `specs/preview-trust.md`.
-///
-/// The one `script-src` hash is that of [`crate::browser_preview`]'s reload script, so editing
-/// that script's text means re-hashing it here.
 pub const PREVIEW_CSP: &str = concat!(
-    "script-src 'sha256-DyCd8amn/SGsG4MrgMJH26k2+ZAURtJRPl52mvohEts='; ",
+    "script-src 'none'; ",
     "object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; ",
     "style-src 'unsafe-inline'; font-src data:"
 );
@@ -371,15 +367,13 @@ pub fn theme_css(theme: PreviewTheme) -> &'static str {
 /// How the rendered Markdown body's content area is sized horizontally.
 ///
 /// A per-render choice threaded into [`render_html`]. The in-app preview renders
-/// [`WidthMode::Full`], and its front-end caps the content inside the page; the
-/// browser preview renders [`WidthMode::Capped`], whose document caps itself. The
+/// [`WidthMode::Full`], and its front-end caps the content inside the page. The
 /// "Content width" contract is in
 /// `specs/architecture.md#output-preview-core--front-end`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum WidthMode {
     /// Cap the content to [`CAPPED_WIDTH_CSS`] (`max-width: 45rem`, ≈ 90 proportional
-    /// Inter characters) and center it horizontally. Used by the always-capped
-    /// browser preview and static `.md` disk renders.
+    /// Inter characters) and center it horizontally, in the document itself.
     Capped,
     /// Full-bleed: no content `max-width` cap and no centering. The default.
     #[default]
@@ -1672,13 +1666,12 @@ mod tests {
         );
     }
 
-    /// `WidthMode::Capped` (the BROWSER preview's always-on mode) appends a
-    /// `body.wolf-markdown` rule that caps the content to `max-width:45rem` (≈ 90
-    /// proportional Inter chars) and centers it with `margin-left:auto` /
-    /// `margin-right:auto`. Only HORIZONTAL props are set, so the vertical baseline
-    /// grid is preserved (checked here by the presence of the horizontal-only cap
-    /// rule; a substring match for `max-width:45rem` + the auto side margins is
-    /// sufficient).
+    /// `WidthMode::Capped` appends a `body.wolf-markdown` rule that caps the content
+    /// to `max-width:45rem` (≈ 90 proportional Inter chars) and centers it with
+    /// `margin-left:auto` / `margin-right:auto`. Only HORIZONTAL props are set, so the
+    /// vertical baseline grid is preserved (checked here by the presence of the
+    /// horizontal-only cap rule; a substring match for `max-width:45rem` + the auto side
+    /// margins is sufficient).
     #[test]
     fn render_html_capped_centers() {
         let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Capped);
@@ -3144,7 +3137,7 @@ mod tests {
              `include_str!`'d VERBATIM into the `<style>` block of each rendered \
              document, so an element name in angle brackets — even inside a CSS \
              COMMENT — becomes literal text in the emitted HTML, ahead of the real \
-             `<body>`. Three consumers scan that HTML for the FIRST match of a \
+             `<body>`. These consumers scan that HTML for the FIRST match of a \
              fixed needle and are silently corrupted by it:\n\n\
              1. `PreviewScrollSeam.splitDocument` (`PreviewScrollSeam.swift`) does \
              `html.range(of: \"<body\")`. A `<body`-like string in the stylesheet \
@@ -3153,11 +3146,7 @@ mod tests {
              wrong split is CONSISTENTLY wrong, so the lengths still match and the \
              guard never trips. Instead of degrading to a safe full page load, the \
              preview swaps a wrong body into the live page on every keystroke.\n\n\
-             2. `browser_preview::render_page` does \
-             `html.replacen(\"</body>\", …, 1)` to inject the live-reload script. A \
-             `</body>`-like string in the stylesheet puts that `<script>` INSIDE the \
-             `<style>` block, silently killing browser-preview auto-reload.\n\n\
-             3. The integration tests in `tests/markdown_render.rs` scan for `<p>`, \
+             2. The integration tests in `tests/markdown_render.rs` scan for `<p>`, \
              `<pre`, `<table`, `<ul>`, `<li>`, `<em>` … over the whole document; a \
              match inside the stylesheet makes them assert against CSS instead of \
              rendered content. A previous edit of this kind broke ten of them at \
@@ -3184,8 +3173,8 @@ mod tests {
 
     /// No stylesheet that reaches the rendered `<style>` block may contain anything
     /// an HTML scanner could mistake for a tag — see
-    /// [`markup_in_stylesheet_failure`] for the full argument and the three
-    /// consumers it protects.
+    /// [`markup_in_stylesheet_failure`] for the full argument and the consumers it
+    /// protects.
     ///
     /// Scope: EVERY constant `render_html_with_highlights` concatenates into the
     /// `<style>` block, not just `base.css` — `MATH_CSS`, the theme CSS, both

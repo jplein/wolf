@@ -1196,8 +1196,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       return keyController?.canCopy ?? false
     case .preview:
       return keyController?.isMarkdownActive ?? false
-    case .previewInBrowser:
-      return keyController?.isMarkdownActive ?? false
     case .edit:
       return keyController?.isPreviewActive ?? false
     case .previewInOtherPane:

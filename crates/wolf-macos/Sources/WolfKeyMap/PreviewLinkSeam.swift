@@ -6,7 +6,7 @@ import Foundation
 public enum PreviewLinkSeam {
   /// The schemes handed to the system's handler, the browser or the mail client,
   /// lowercase. Every other scheme but `file` is refused with `schemeRefusal`: its
-  /// handler can be any installed application (`specs/preview-trust.md` §5).
+  /// handler can be any installed application (`specs/preview-trust.md` §4).
   public static let launchSchemes: Set<String> = ["http", "https", "mailto"]
 
   /// How many leading bytes `declinedFile(exists:isRegularFile:prefix:)` reads to tell
@@ -44,7 +44,7 @@ public enum PreviewLinkSeam {
   }
 
   /// What to do with a local file core declined to preview. It never opens with its
-  /// default application (`specs/preview-trust.md` §5).
+  /// default application (`specs/preview-trust.md` §4).
   public enum DeclinedFile: Equatable {
     /// A regular text file: open it for editing in the clicked pane.
     case openInEditor

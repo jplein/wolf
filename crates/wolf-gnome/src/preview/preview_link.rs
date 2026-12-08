@@ -94,7 +94,7 @@
 //! ## What this seam refuses
 //!
 //! What may reach the launcher, and why, is the policy in
-//! `specs/preview-trust.md#5-following-a-clicked-link`: a launch runs whatever claims
+//! `specs/preview-trust.md#4-following-a-clicked-link`: a launch runs whatever claims
 //! the link, and the document holding it is one the user merely previewed.
 //!
 //! **Row 3 REFUSES every scheme outside [`LAUNCH_SCHEMES`]**, since its handler can be
@@ -119,19 +119,12 @@
 //! hold for the refusal to mean anything, which is why it is stated in the module
 //! that produces the input as well as in the one that consumes the answer.
 //!
-//! ## A query string is NOT stripped, and copying the server's stripping would be a
-//! bug
+//! ## A query string is NOT stripped
 //!
 //! `file:///a/x.md?v=1` yields a path of `/a/x.md?v=1`. `?` is a legal byte in a
 //! Unix filename, so a file genuinely named that way must reach core; core answers
 //! `0` for the one that is not, and the click says why through the refusal surface,
 //! which is an honest failure rather than a wrong file opened quietly.
-//!
-//! `wolf_core::browser_preview`'s `resolve_path` DOES split on `?` and `#`, and
-//! copying that here would be a bug. It is a SERVER ROUTE parser: its input is an
-//! HTTP request target, where a query string is part of the grammar and cannot be
-//! part of the filename. This function's input is a link in a local document, where
-//! the opposite holds. The two look alike and solve different problems.
 //!
 //! ## The base URI names the FILE, and both trailing-slash mistakes are silent
 //!
@@ -175,7 +168,7 @@ const HEX_UPPER: [u8; 16] = *b"0123456789ABCDEF";
 /// The schemes [`classify`] hands to the platform launcher, matched case-insensitively.
 ///
 /// Every other scheme but `file` and `about` is refused with [`SCHEME_REFUSAL`]: its handler
-/// can be any installed application (`specs/preview-trust.md#5-following-a-clicked-link`).
+/// can be any installed application (`specs/preview-trust.md#4-following-a-clicked-link`).
 pub const LAUNCH_SCHEMES: &[&str] = &["http", "https", "mailto"];
 
 /// Row 3's refusal, for a scheme outside [`LAUNCH_SCHEMES`].

@@ -2938,18 +2938,10 @@ fn cell_floor(cell_px: f64) -> i32 {
 /// that has one, `xdg-open`'s equivalent otherwise — and on failure says why through
 /// [`crate::refusal::refuse`].
 ///
-/// Shared by the two places that ask the desktop to open something: this module's
-/// [`PaneInner::on_preview_link`], for an `http`, `https` or `mailto` link a user
-/// clicked inside a preview ([`crate::preview_link::PreviewLink::OpenExternally`]), and
-/// `shell::AppShell::preview_in_browser`, for core's loopback address. One function
-/// rather than two because the failure report is the whole observable behaviour
-/// on a host with no browser, and two copies would drift into two different
-/// reports for the same failure. It lives here rather than in a module of its
-/// own because `shell` already depends on `pane_view`, so the direction stays
-/// acyclic.
+/// [`PaneInner::on_preview_link`] hands it an `http`, `https` or `mailto` link a user
+/// clicked inside a preview ([`crate::preview_link::PreviewLink::OpenExternally`]).
 ///
-/// `what` names the caller in the reported line, which is what tells the two apart
-/// in a captured stderr log. The launch is ASYNCHRONOUS: `launch` returns as soon as
+/// `what` names the action in the reported line. The launch is ASYNCHRONOUS: `launch` returns as soon as
 /// the request is made, and the callback carries the portal's answer, so nothing on
 /// this path blocks the GTK main thread.
 ///

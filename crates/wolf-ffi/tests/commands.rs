@@ -8,6 +8,8 @@
 //!   * `WolfCoreHandle::drain_commands() -> Vec<FfiCommand>`
 //!   * opaque `FfiCommand` with a `kind() -> u8` accessor
 //!   * `wolf_ffi_command_kind(id: String) -> u8`, the bridge's lookup of an id's kind
+//!   * `wolf_ffi_command_kind_end() -> u8`, one past the highest `command_kind`, held or retired
+//!   * `wolf_ffi_command_kind_retired(kind: u8) -> bool`, whether no command may hold `kind`
 //!   * `WolfCoreHandle::request_close_tab() -> u8`, Close Tab's check
 //!   * `WolfCoreHandle::request_unsaved() -> u8` and `show_unsaved() -> bool`, the silent ask
 //!     and the echo of Close Window's and Quit's check
@@ -16,11 +18,14 @@
 //!
 //! ## What this asserts
 //!
-//! For every row of `wolf_core::COMMAND_SPECS`, typing `:<ex_command><CR>` drains an
-//! `FfiCommand` whose `kind()` is the row's index, and `wolf_ffi_command_kind` of the
-//! row's id is that index too. The `command_kind` constants in `src/discriminants.rs` are the
-//! Rust side's record of each discriminant, so a moved, reordered or inserted value
-//! fails here, while an appended command passes with no edit to this file.
+//! The rows of `wolf_core::COMMAND_SPECS` drain as the `command_kind` values in order, from `0`
+//! and past each retired one: typing a row's `:<ex_command><CR>` drains an `FfiCommand` whose
+//! `kind()` is the row's value, and `wolf_ffi_command_kind` of the row's id is that value too.
+//! After the last row, `wolf_ffi_command_kind_end` is the next value past the retired ones. The
+//! `command_kind` constants in `src/discriminants.rs` are the Rust side's record of each
+//! discriminant, so a moved, reordered or inserted value, or a retired one taken again, fails
+//! here, while an appended command passes with no edit to this file. The bridge's record of the
+//! retired values must match [`RETIRED_COMMAND_KINDS`].
 //!
 //! `WolfCoreHandle::request_close_tab() -> u8` answers with `mod close_tab_answer`'s
 //! discriminants: CLOSING on an unmodified tab, REFUSED on a modified one, and
@@ -40,7 +45,14 @@ use std::time::{Duration, Instant};
 
 use common::send_ex_command;
 use wolf_core::COMMAND_SPECS;
-use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_start};
+use wolf_ffi::{
+    wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired, wolf_ffi_start,
+};
+
+/// The `command_kind` values a removed command held, which no command may take again. Written
+/// out rather than read from the bridge, so that a renumbering that also drops a retired value
+/// from the bridge's record fails here rather than moving with it.
+const RETIRED_COMMAND_KINDS: &[u8] = &[21];
 
 /// Generous overall timeout for nvim `--embed` startup plus each command to
 /// surface on the drain queue. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
@@ -67,8 +79,16 @@ fn first_drained_kind(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> u8 {
     );
 }
 
+/// The first value from `kind` up that [`RETIRED_COMMAND_KINDS`] does not hold.
+fn past_retired(mut kind: u8) -> u8 {
+    while RETIRED_COMMAND_KINDS.contains(&kind) {
+        kind += 1;
+    }
+    kind
+}
+
 #[test]
-fn every_command_drains_as_its_registry_index() {
+fn every_command_drains_as_its_command_kind() {
     // Export the resolved binary so wolf-core launches it.
     let Some(nvim_bin) = common::nvim_bin_or_skip() else {
         return;
@@ -109,35 +129,77 @@ fn every_command_drains_as_its_registry_index() {
     // Commands are user-triggered only; discard any accidental startup drain before the real ones.
     let _ = handle.drain_commands();
 
-    // --- 2. Each row's Ex command drains as the row's index ------------------
+    // --- 2. Each row's Ex command drains as the row's value ------------------
+    let mut expected = 0_u8;
     for (index, spec) in COMMAND_SPECS.iter().enumerate() {
-        let index = u8::try_from(index).expect("COMMAND_SPECS has more rows than a u8 holds");
+        expected = past_retired(expected);
         let typed = format!(":{}", spec.ex_command);
 
         send_ex_command(&handle, &typed);
         let kind = first_drained_kind(&handle, &typed);
         assert_eq!(
-            kind, index,
-            "{typed} drained kind {kind}, but {:?} is COMMAND_SPECS row {index}: its command_kind \
-             constant moved, or a variant was inserted or reordered ahead of it, or a row other \
-             than its own drained first",
+            kind, expected,
+            "{typed} drained kind {kind}, but {:?} is COMMAND_SPECS row {index}, whose value is \
+             {expected} counting from 0 past the retired values {RETIRED_COMMAND_KINDS:?}: its \
+             command_kind constant moved, a variant was inserted or reordered ahead of it, a \
+             retired value was taken again or renumbered away, or a row other than its own \
+             drained first",
             spec.command
         );
 
         let looked_up = wolf_ffi_command_kind(spec.id.to_string());
         assert_eq!(
             looked_up,
-            index,
-            "wolf_ffi_command_kind({:?}) is {looked_up}, but the row's index is {index}; {} means \
-             the id is unknown, anything else that the lookup disagrees with the drain",
+            expected,
+            "wolf_ffi_command_kind({:?}) is {looked_up}, but the row's value is {expected}; {} \
+             means the id is unknown, anything else that the lookup disagrees with the drain",
             spec.id,
             u8::MAX
         );
+
+        expected = expected
+            .checked_add(1)
+            .expect("COMMAND_SPECS has more rows than a u8 holds");
     }
+
+    let end = wolf_ffi_command_kind_end();
+    let expected_end = past_retired(expected);
+    assert_eq!(
+        end, expected_end,
+        "wolf_ffi_command_kind_end() is {end}, but the value after the last row, past the retired \
+         values {RETIRED_COMMAND_KINDS:?}, is {expected_end}; 0 means the bridge's computation \
+         panicked, and anything else that it disagrees with the values the rows drained as"
+    );
 
     // --- 3. Shutdown: clean teardown ----------------------------------------
     handle.shutdown();
     drop(tmp);
+}
+
+/// The bridge's record of the retired `command_kind` values is [`RETIRED_COMMAND_KINDS`]: below
+/// `wolf_ffi_command_kind_end()`, `wolf_ffi_command_kind_retired` answers `true` for exactly
+/// those values, and each of them is below the end, so Swift, which reads them through the
+/// bridge, meets each one. Needs no Neovim.
+#[test]
+fn retired_command_kinds_cross_the_bridge() {
+    let end = wolf_ffi_command_kind_end();
+    for &kind in RETIRED_COMMAND_KINDS {
+        assert!(
+            kind < end,
+            "retired value {kind} is not below wolf_ffi_command_kind_end() = {end}, so a test \
+             that walks the values up to the end never meets it; 0 means the end panicked"
+        );
+    }
+    for kind in 0..end {
+        let bridge = wolf_ffi_command_kind_retired(kind);
+        let literal = RETIRED_COMMAND_KINDS.contains(&kind);
+        assert_eq!(
+            bridge, literal,
+            "wolf_ffi_command_kind_retired({kind}) is {bridge}, but this test's literal \
+             {RETIRED_COMMAND_KINDS:?} says {literal}: true against false means a held value \
+             is recorded as retired, false against true that a retired value left the record"
+        );
+    }
 }
 
 /// The buffer text the bridge test writes, built in Neovim from two halves so that the typed
@@ -175,11 +237,7 @@ fn request_close_tab_crosses_the_bridge() {
     );
     let _ = handle.drain_commands();
 
-    let close_tab = COMMAND_SPECS
-        .iter()
-        .position(|spec| spec.id == "close_tab")
-        .and_then(|index| u8::try_from(index).ok())
-        .expect("COMMAND_SPECS must hold a close_tab row within a u8's range");
+    let close_tab = wolf_ffi_command_kind("close_tab".to_string());
 
     let answer = handle.request_close_tab();
     assert_eq!(

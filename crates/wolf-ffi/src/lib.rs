@@ -77,7 +77,8 @@ use wolf_core::{
 };
 
 use discriminants::{
-    cursor_shape, flag, orientation, pane_kind, pane_ref, sidebar_mode, DISCRIMINANT_TABLES,
+    command_kind, cursor_shape, flag, orientation, pane_kind, pane_ref, sidebar_mode,
+    DISCRIMINANT_TABLES,
 };
 
 // Re-export the bridge's transparent structs so rlib consumers (the Rust tests) can name them;
@@ -402,9 +403,6 @@ mod ffi {
         // Renders Markdown buffer `source_bufnr` to the themed HTML document the web view loads.
         // Blocks briefly; empty on error or when the core is gone.
         fn render_preview(&self, source_bufnr: i64) -> String;
-        // Starts or reuses the loopback-only preview server pinned at the active Markdown buffer and
-        // returns its `http://127.0.0.1:<port>/<token>/<relpath>` URL. Blocks briefly; empty on failure.
-        fn open_in_browser(&self) -> String;
         // Repoints preview window `win` at the Markdown file at absolute `path` (a clicked link) and
         // returns its source bufnr. Blocks briefly; 0 on failure, and the front-end falls back.
         fn preview_file(&self, win: i64, path: String) -> i64;
@@ -1025,9 +1023,12 @@ mod ffi {
     }
 
     extern "Rust" {
-        // A free fn needing no live core: the number of registered commands,
-        // `wolf_core::COMMAND_SPECS.len()`, one past the highest `command_kind`.
-        fn wolf_ffi_command_count() -> u8;
+        // A free fn needing no live core: one past the highest `command_kind`, a command's or a
+        // retired one.
+        fn wolf_ffi_command_kind_end() -> u8;
+        // A free fn needing no live core: whether `kind` is a retired `command_kind`, one no
+        // command holds and none ever will.
+        fn wolf_ffi_command_kind_retired(kind: u8) -> bool;
         // A free fn needing no live core: the `command_kind` of registry id `id`, or
         // `u8::MAX` when no command has that id.
         fn wolf_ffi_command_kind(id: String) -> u8;
@@ -2234,20 +2235,32 @@ pub struct FfiCommand {
     kind: u8,
 }
 
-/// Returns the number of registered commands, [`wolf_core::COMMAND_SPECS`]'s length,
-/// which is one past the highest [`FfiCommand::kind`].
+/// Returns one past the highest `command_kind` value, whether a command holds it or it is
+/// retired, so every [`FfiCommand::kind`] and every retired value is below it.
 ///
 /// A free FFI fn (no live core required). Swift reads it to check that `CommandKind`
-/// decodes every command core can drain, and nothing past them.
+/// decodes every command core can drain, no retired value, and nothing past them.
 ///
-/// When the registry outgrows a `u8`, which the `command_kind` discriminants could not carry
+/// When the values outgrow a `u8`, which the `command_kind` discriminants could not carry
 /// either, the panic is caught by [`guarded`] and this returns `0`, its neutral value.
 #[must_use]
-pub fn wolf_ffi_command_count() -> u8 {
+pub fn wolf_ffi_command_kind_end() -> u8 {
     guarded(None, 0, || {
-        u8::try_from(wolf_core::COMMAND_SPECS.len())
-            .expect("COMMAND_SPECS outgrew a u8 discriminant")
+        let held = command_kind::ALL.iter().map(|&(_, value)| value);
+        let retired = command_kind::RETIRED.iter().map(|&value| u32::from(value));
+        let highest = held.chain(retired).max().unwrap_or_default();
+        u8::try_from(highest + 1).expect("command_kind outgrew a u8 discriminant")
     })
+}
+
+/// Returns whether `kind` is a retired `command_kind` value: one no command holds, never
+/// reused, which Swift decodes as it decodes any value no command holds.
+///
+/// A free FFI fn (no live core required), which Swift's and Rust's command tests read; the
+/// app does not call it.
+#[must_use]
+pub fn wolf_ffi_command_kind_retired(kind: u8) -> bool {
+    guarded(None, false, || command_kind::RETIRED.contains(&kind))
 }
 
 /// Returns the [`FfiCommand::kind`] that the command with registry id `id` drains as,

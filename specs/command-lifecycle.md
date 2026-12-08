@@ -11,13 +11,13 @@ One canonical `snake_case` id (`close_window`, `terminal`) is the single source 
 - **Face A, inside Neovim** — a PascalCase Ex-command `:WolfCloseWindow` (Neovim requires an uppercase-first user-command name) and an idiomatic Lua function `require('wolf').close_window()`.
 - **Face B, the native front-end** — a `command_kind` discriminant (a `u8`) carried across the FFI and, on macOS, stored in an `NSMenuItem.tag`.
 
-The `Command` enum's variant order is that discriminant contract, and it is append-only. A reorder silently remaps every menu tag and every drained command, so existing variants never move and a new command is appended last. The same integer means the same command in `command.rs`, in the FFI's `command_kind`, and in Swift's `CommandKind`; the table of values is in [`crates/wolf-ffi/src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs).
+The `Command` enum's variant order is the order of those discriminants, and it is append-only. A reorder silently remaps every menu tag and every drained command, so existing variants never move, a new command is appended last, and a removed command's value is retired, never reused. The same integer means the same command in the FFI's `command_kind` and in Swift's `CommandKind`; the table of values is in [`crates/wolf-ffi/src/discriminants.rs`](../crates/wolf-ffi/src/discriminants.rs).
 
 ## 2. The registry — `crates/wolf-core/src/command.rs`
 
 Everything starts here. The module is pure data and enums (no GUI toolkit, honoring wolf-core's one hard rule): `Command`, `CommandSpec`, the `COMMAND_SPECS` slice, `MenuGroup`, and the `Command::from_id` / `Command::spec` lookups. Their contracts are in [`command.rs`](../crates/wolf-core/src/command.rs).
 
-Two properties matter to the rest of this trace. `COMMAND_SPECS` holds one row per command in variant order, so **the slice index equals the FFI discriminant**. And the id → `ex_command` mapping is stored as data rather than computed by a snake-to-Pascal transform, so a command's Ex-command name is chosen in exactly one place. One row:
+Two properties matter to the rest of this trace. `COMMAND_SPECS` holds one row per command in variant order, so **the rows take the FFI discriminants in order**, from `0` and past each retired value. And the id → `ex_command` mapping is stored as data rather than computed by a snake-to-Pascal transform, so a command's Ex-command name is chosen in exactly one place. One row:
 
 ```rust
 CommandSpec {
@@ -73,9 +73,7 @@ Three entry points route here:
 - the nvim-drained path (`WolfWindowController.drainAndDispatchCommands`, passing `self` as the controller); and
 - the command palette (`WolfWindowController.activatePaletteRow`, whose `.staticCommand` rows decode `row.commandKind` and dispatch the same way).
 
-`.previewInBrowser` is worth calling out as a third shape alongside the flavors of §8. Like the `.preview` and `.edit` arms it invokes a blocking core method — `handle.open_in_browser()` returns the loopback preview server's URL for the pinned Markdown file — and the front-end then opens that URL with `NSWorkspace`. It touches the captive nvim but issues no `InputEvent`, so it is neither purely native nor an ordered-input editor-affecting command.
-
-`.previewInOtherPane` and `.editInOtherPane` add one more wrinkle: their core calls take a front-end-derived argument, where every other command's dispatch is argument-free. The controller delegates to `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`, which resolve the target window from the pane geometry (`0` to request a split) and pass it to the blocking `preview_in_other` / `edit_in_other` calls.
+`.previewInOtherPane` and `.editInOtherPane` add a wrinkle: their core calls take a front-end-derived argument, where every other command's dispatch is argument-free. The controller delegates to `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`, which resolve the target window from the pane geometry (`0` to request a split) and pass it to the blocking `preview_in_other` / `edit_in_other` calls.
 
 ## 7. The editor-affecting path back into nvim
 
@@ -139,8 +137,8 @@ Everything in (a); the dispatcher arm opens a Swift overlay (`openCommandPalette
 
 - **Append** the `Command` variant last, inside `declare_commands!`, and never reorder: the discriminant contract is append-only.
 - Append its `COMMAND_SPECS` row: id, ex_command, title, menu group. The table test in `command.rs` checks that every variant has one row at its discriminant and that its id round-trips, so nothing is bumped.
-- Add the `command_kind` constant, at the next value, and its `FfiCommand::from_command` arm. `//crates/wolf-ffi:commands` drains every row and requires the row's index, so a moved value fails it.
-- Add the Swift `CommandKind` case, named the lowerCamelCase of the id, its `init?(ffi:)` arm, and its arm of `CommandKind.ffi`, the discriminant `AppMenu`'s `Tag` reads. `CommandSeamTests` reads the registry's count and each id's `command_kind` over the FFI, so a missing case or a wrong `init?(ffi:)` arm fails it, and `BridgeDiscriminantTests` checks `ffi` against `mod command_kind`.
+- Add the `command_kind` constant, at the value after the highest one held or retired, and its `FfiCommand::from_command` arm. `//crates/wolf-ffi:commands` drains every row and requires each row's value in order, past the retired ones, so a moved value fails it.
+- Add the Swift `CommandKind` case, named the lowerCamelCase of the id, its `init?(ffi:)` arm, and its arm of `CommandKind.ffi`, the discriminant `AppMenu`'s `Tag` reads. `CommandSeamTests` reads the end of `command_kind`'s values, its retired values and each id's `command_kind` over the FFI, so a missing case or a wrong `init?(ffi:)` arm fails it, and `BridgeDiscriminantTests` checks `ffi` against `mod command_kind`.
 - Add the `wolf_gnome::command_action::ui_action_for` arm. That match has no catch-all, so a new variant fails to compile in `wolf-gnome` until it is classified as a dispatched action, deferred, or without a GNOME equivalent. A dispatched command also joins `EXPECTED_DISPATCHED_IDS` in that file's tests, and becomes a row in the GTK command palette; a deferred one, or one with no GNOME equivalent, does neither. To reach it from the primary menu or an accelerator, add its row in `crates/wolf-gnome/src/actions.rs` — see [The accelerator namespace](../notes/wolf-gnome/the-accelerator-namespace.md) for the invariant that `parse_accel` enforces.
 - Give the command its row in the `CASES` table of `crates/wolf-gnome/src/command_action.rs`'s tests, which pins its classification. `ui_action_table` requires one row per `COMMAND_SPECS` row, and `every_registered_command_maps` requires each command in exactly one row.
 - If the command needs a tagged menu item, add an `AppMenu` `Tag` value and the item itself, with any accelerator. To enable it only in some states, add a case to `AppDelegate.validateMenuItem` backed by a `Snapshot` predicate bridged onto `WolfCoreHandle` — the `is_visual_mode` / `is_markdown_active` / `is_preview_active` precedent. A case may also fold in view-local state the core cannot see, as Copy's does with a preview pane's cached selection. A command with no such case, `Terminal` among them, is always enabled.

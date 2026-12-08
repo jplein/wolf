@@ -17,8 +17,6 @@
 //!
 //! - [`render`]: the toolkit-agnostic render-state model and shared snapshot.
 //! - [`command`]: the canonical, GUI-free command registry ([`Command`]).
-//! - [`browser_preview`]: the lazily-started, loopback-only HTTP server that
-//!   serves the rendered current Markdown buffer to the system web browser.
 //! - [`command_mru`]: the global command-palette MRU cache (SQLite).
 //! - [`buffer_picker`]: pure candidate assembly + ranking for the buffer picker.
 //! - [`palette`]: pure candidate assembly + ranking for the command palette.
@@ -71,7 +69,6 @@
 pub mod api;
 pub mod app_state;
 pub mod app_state_store;
-pub mod browser_preview;
 pub mod buffer_picker;
 pub mod command;
 pub mod command_mru;
@@ -112,7 +109,6 @@ pub use api::{
     WolfCore, RUNTIME_THREAD_NAME,
 };
 pub use app_state_store::{AppStateStore, PROJECT_STATE_LIMIT};
-pub use browser_preview::BrowserPreview;
 pub use buffer_picker::{rank_buffers, BufInfo, BufferRow};
 pub use command::{Command, CommandSpec, MenuGroup, COMMAND_SPECS};
 pub use command_mru::{CommandMru, COMMAND_MRU_LIMIT};

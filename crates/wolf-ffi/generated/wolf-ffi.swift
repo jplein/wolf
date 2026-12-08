@@ -83,8 +83,11 @@ public func wolf_ffi_open_drain() -> RustVec<FfiOpenItem> {
 public func wolf_ffi_open_item<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString) -> FfiOpenItem {
     FfiOpenItem(ptr: __swift_bridge__$wolf_ffi_open_item({ let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
-public func wolf_ffi_command_count() -> UInt8 {
-    __swift_bridge__$wolf_ffi_command_count()
+public func wolf_ffi_command_kind_end() -> UInt8 {
+    __swift_bridge__$wolf_ffi_command_kind_end()
+}
+public func wolf_ffi_command_kind_retired(_ kind: UInt8) -> Bool {
+    __swift_bridge__$wolf_ffi_command_kind_retired(kind)
 }
 public func wolf_ffi_command_kind<GenericIntoRustString: IntoRustString>(_ id: GenericIntoRustString) -> UInt8 {
     __swift_bridge__$wolf_ffi_command_kind({ let rustString = id.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
@@ -748,10 +751,6 @@ extension WolfCoreHandleRef {
 
     public func render_preview(_ source_bufnr: Int64) -> RustString {
         RustString(ptr: __swift_bridge__$WolfCoreHandle$render_preview(ptr, source_bufnr))
-    }
-
-    public func open_in_browser() -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$open_in_browser(ptr))
     }
 
     public func preview_file<GenericIntoRustString: IntoRustString>(_ win: Int64, _ path: GenericIntoRustString) -> Int64 {

@@ -67,8 +67,6 @@ enum CommandDispatcher {
       controller?.editSource()
     case .terminal:
       controller?.toggleTerminal()
-    case .previewInBrowser:
-      controller?.openInBrowser()
     case .fullWidth:
       controller?.toggleFullWidth()
     case .toggleSidebar:
