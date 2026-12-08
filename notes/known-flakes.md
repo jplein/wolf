@@ -28,7 +28,7 @@ The tests that still fail intermittently, with what is known of each; an entry l
 ## `editorconfig`: `a_text_file_is_still_trimmed_on_save`
 
 - Target: `cargo test -p wolf-core --test editorconfig`, Linux.
-- Signature: `probe_values` (`crates/wolf-core/tests/common/mod.rs`) times out after `FLUSH_TIMEOUT` waiting for its probe file; which probe of the test timed out was not recorded.
+- Signature: `probe_values` (`crates/wolf-core/tests/common/mod.rs`) times out after `FLUSH_TIMEOUT` waiting for the test's one probe, `&filetype`, with `notes.txt` the active window's buffer at the timeout.
 - Rate: it failed once under a whole `cargo test --workspace --no-fail-fast` on 2026-12-07, in a task that touched neither the test nor the code it runs, then passed 3 of 3 runs alone and the Linux gate's `test` step after it.
 - Cause: unknown. A guess, not measured: the whole workspace's load slowed Neovim's answer past `FLUSH_TIMEOUT`.
 
