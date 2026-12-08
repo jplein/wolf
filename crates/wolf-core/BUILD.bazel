@@ -624,6 +624,10 @@ wolf_nvim_test(
 # Unsandboxed also for the real shell in a pty.
 wolf_nvim_test(name = "terminal_cloexec")
 
+# Own binary: it reads the flags of every pipe end of the process.
+# Unsandboxed also for the real shell in a pty.
+wolf_nvim_test(name = "terminal_self_pipe")
+
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "terminal_reports",

@@ -408,19 +408,6 @@ fn winsize(cols: u16, rows: u16, (cell_w, cell_h): (u32, u32)) -> libc::winsize 
     }
 }
 
-#[cfg(target_os = "macos")]
-fn set_cloexec(fd: &OwnedFd) -> io::Result<()> {
-    // SAFETY: F_GETFD and F_SETFD on a descriptor this process owns.
-    unsafe {
-        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFD);
-        if flags == -1 || libc::fcntl(fd.as_raw_fd(), libc::F_SETFD, flags | libc::FD_CLOEXEC) == -1
-        {
-            return Err(io::Error::last_os_error());
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
     // SAFETY: F_GETFL and F_SETFL on a descriptor this process owns.
     unsafe {
@@ -433,35 +420,26 @@ pub(crate) fn set_nonblocking(fd: &OwnedFd) -> io::Result<()> {
     Ok(())
 }
 
-/// A close-on-exec, non-blocking pipe: `(read end, write end)`.
 #[cfg(target_os = "linux")]
+use libc::pipe2;
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    /// `pipe2(2)`, which macOS has from 27.0, Wolf's minimum, and the pinned `libc` declares for
+    /// no Apple target.
+    fn pipe2(fds: *mut libc::c_int, flags: libc::c_int) -> libc::c_int;
+}
+
+/// A close-on-exec, non-blocking pipe: `(read end, write end)`. Each end is close-on-exec from
+/// the call that opens it, so that no program another thread starts can inherit either.
 pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
     let mut fds: [RawFd; 2] = [-1; 2];
     // SAFETY: `fds` holds the two descriptors pipe2 writes.
-    if unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } == -1 {
+    if unsafe { pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) } == -1 {
         return Err(io::Error::last_os_error());
     }
     // SAFETY: pipe2 succeeded, so both are fresh descriptors this function now owns.
     Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
-}
-
-/// A close-on-exec, non-blocking pipe: `(read end, write end)`.
-#[cfg(target_os = "macos")]
-pub(crate) fn pipe() -> io::Result<(OwnedFd, OwnedFd)> {
-    // The libc crate declares no pipe2 for Apple targets, so a fork on another thread before
-    // set_cloexec below inherits the pair.
-    let mut fds: [RawFd; 2] = [-1; 2];
-    // SAFETY: `fds` holds the two descriptors pipe writes.
-    if unsafe { libc::pipe(fds.as_mut_ptr()) } == -1 {
-        return Err(io::Error::last_os_error());
-    }
-    // SAFETY: pipe succeeded, so both are fresh descriptors this function now owns.
-    let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
-    for fd in [&read, &write] {
-        set_cloexec(fd)?;
-        set_nonblocking(fd)?;
-    }
-    Ok((read, write))
 }
 
 #[cfg(test)]
