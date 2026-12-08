@@ -46,7 +46,7 @@ Git is for reading, but for applying a plan's diff with `git apply`: `git status
 
 No dev shell is entered and `direnv` is not available. Run each command of `build.md` through the flake from the repository root, as `nix develop --command <command>`; `./gates.sh` enters the shell by itself. Your worker is macOS under Seatbelt: `bazel` is the dev shell's bazelisk shim, and there is no `cargo`, `rustc` or `rustfmt`.
 
-Regina writes `$HOME/.bazelrc`, which puts Bazel's output root in the task's home and shares the repository cache between tasks; never override `--output_user_root` or `--repository_cache`. Bazel's sandbox cannot nest inside Seatbelt and falls back to `processwrapper-sandbox` by itself, so pass no `--spawn_strategy`. The output root is the task's, so its first build compiles the whole graph cold; later builds in the task, the gate's included, reuse it. A build may rewrite `MODULE.bazel.lock` (`--lockfile_mode=update`); if `git status` lists it, it is the coder's file.
+Regina writes `$HOME/.bazelrc`, which puts Bazel's output root in the task's home and shares the repository cache and a disk cache between tasks; never override `--output_user_root`, `--repository_cache` or `--disk_cache`. Bazel's sandbox cannot nest inside Seatbelt and falls back to `processwrapper-sandbox` by itself, so pass no `--spawn_strategy`. A task's first build starts from an empty output root but takes from the disk cache what earlier tasks built; later builds in the task, the gate's included, reuse the root. A build may rewrite `MODULE.bazel.lock` (`--lockfile_mode=update`); if `git status` lists it, it is the coder's file.
 
 The Bash tool stops a foreground command after 10 minutes. Bound one more tightly with the tool's own timeout: the macOS worker has no `timeout` command outside `nix develop`. Start `./gates.sh`, and any build that may take longer, with the tool's background option and its output in a file under your scratch directory, as `./gates.sh >"$log" 2>&1; echo "exit $?" >>"$log"`. Nothing wakes you when it ends: ending your turn ends the invocation, and its background jobs are killed. So poll it in the foreground, as `until grep -q '^exit ' "$log"; do sleep 20; done` with the tool's longest timeout, and run the poll again until it returns. A command the tool stopped proved nothing.
 
@@ -74,7 +74,7 @@ The cage smokes in `crates/wolf-gnome/tests/smoke_headless/` need a short `TMPDI
 
 ## The project
 
-Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green. The implementation gate runs it on both workers, and on macOS then builds `//crates/wolf-macos:WolfRelease`, the optimized app that `./gates.sh` leaves out.
+Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green.
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
@@ -90,7 +90,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 Things `build.md` documents that bite during implementation:
 
-- **Bazel discovers no files.** A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and a new `*Tests.swift` only in the directory its target's `srcs` globs. The test writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
+- **Bazel discovers no files.** A new test file runs only once it is wired into its target, as [`notes/test-discovery.md`](../../../../notes/test-discovery.md) says for each suite. The test writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
 - **A new asset that a module `include_str!`s** needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 - **A Cargo dependency or feature change** needs `crate_universe` repinned before Bazel builds again, and the regenerated lockfiles committed. There is no `cargo` on your worker; a `Cargo.lock` change comes from `regina on linux -- sh -c 'cargo update --workspace 2>/dev/null && cat Cargo.lock'`, written back by you, or is a `rejected` naming the gap.
 

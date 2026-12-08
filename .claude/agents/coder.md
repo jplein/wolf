@@ -21,7 +21,7 @@ You will be given:
 
 Things `build.md` documents that bite during implementation:
 
-- **Bazel discovers no files.** A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and a new `*Tests.swift` only in the directory its target's `srcs` globs. The test-writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
+- **Bazel discovers no files.** A new test file runs only once it is wired into its target, as [`notes/test-discovery.md`](../../notes/test-discovery.md) says for each suite. The test-writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
 - **A new asset that a module `include_str!`s** needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 - **A Cargo dependency or feature change** needs `crate_universe` repinned before Bazel builds again, and the regenerated lockfiles committed.
 - **A change to the `#[swift_bridge::bridge]` module** in `crates/wolf-ffi/src/lib.rs` needs the committed bindings under `crates/wolf-ffi/generated/` regenerated on macOS, with `bazel run //crates/wolf-ffi:gen_bindings`. Until then `//crates/wolf-ffi:generated_bindings` fails, under `bazel test` and `cargo test` alike, and the Swift build can fail first on a member the glue lacks.

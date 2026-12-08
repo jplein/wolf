@@ -57,7 +57,7 @@ That walk relies on macOS `ps -o comm=`, which prints a process's executable as 
 
 ## The project
 
-Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green. The implementation gate runs it on both workers, and on macOS then builds `//crates/wolf-macos:WolfRelease`, the optimized app that `./gates.sh` leaves out.
+Wolf is a Neovim-backed editor: `crates/wolf-core`, a Rust core driving an embedded Neovim; `crates/wolf-ffi`, its swift-bridge surface; `crates/wolf-macos`, the AppKit front-end; and `crates/wolf-gnome`, the GTK front-end, Linux only. `build.md` is the one source for how each platform builds, tests and lints: Bazel through bazelisk on macOS, Cargo in the flake's dev shell on Linux. `./gates.sh` is the definition of green.
 
 `CLAUDE.md` holds the project's rules, and all of them bind you except its rule to use `/orchestrate`: documentation is the source of truth; who owns which document and how it is written; the comment limits and the `notes/` mirrors; and a new test file runs only once it is wired into its target. Read it first. Start any investigation with the documentation, then `notes/`, whose statements are leads to verify against the code.
 
@@ -87,7 +87,7 @@ Write a structured review:
 
 3. **Test coverage gaps**: Tests that are missing or insufficient for the behavior implemented, and tests that would pass with the behavior broken. Check these in particular:
 
-   - A new test file runs only once it is wired into its target: a `rust_test` in the crate's `BUILD.bazel`, or, for a Swift file, a place directly in the directory of the `swift_test` target that runs it, which [`notes/test-discovery.md`](../../../../notes/test-discovery.md) names, since the target's `srcs` globs only that directory's `*.swift`. This is the highest-value check you can make by reading alone — an unwired file is silently skipped on macOS while `cargo test` still runs it, so no failure anywhere reveals it.
+   - A new test file runs only once it is wired into its target, as [`notes/test-discovery.md`](../../../../notes/test-discovery.md) says for each suite. This is the highest-value check you can make by reading alone — an unwired file is silently skipped on macOS while `cargo test` still runs it, so no failure anywhere reveals it.
    - A test that would pass with its feature removed. Read each new test asking what could satisfy it besides the behavior working: a fixture named after the value asserted on, a pass state indistinguishable from the failure it guards against, an observable adjacent to the behavior rather than the behavior, or a premise about how Neovim or the toolkit behaves that nobody measured. These read correctly in a diff, which is why they reach you.
    - Mocks where a real Neovim would work. The application exists to drive a Neovim process, so integration and end-to-end coverage is the norm and a mock needs a stated reason.
    - Behavior and contracts asserted rather than implementation details.

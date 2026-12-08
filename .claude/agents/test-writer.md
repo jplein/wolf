@@ -49,10 +49,7 @@ Give every assertion a message that says what a failure would mean, enumerating 
 
 ## Wiring a new file
 
-Bazel discovers no test files, so a new one that is not wired into a target is silently skipped on macOS while Cargo still runs it — a green Linux run proves nothing about it. Wiring is part of writing the test, not a follow-up:
-
-- **Rust** — add a target in the crate's `BUILD.bazel` of the kind its tests README's "Adding a test file" names: a test that drives a real Neovim is a [`wolf_nvim_test`](../../crates/wolf-test-support/README.md#declaring-a-real-neovim-test) call, and any other a plain `rust_test`. The crate's `BUILD.bazel` shows which kind each existing target is. `wolf-gnome` is the exception: it has no Bazel target at all, so nothing needs wiring there.
-- **Swift** — put the file directly in the directory of the `swift_test` target that runs it, which [`notes/test-discovery.md`](../../notes/test-discovery.md) names. The target's `srcs` globs that directory's `*.swift`, so a file in a subdirectory runs in no target.
+Bazel discovers no test files, so a new one that is not wired into a target is silently skipped on macOS while Cargo still runs it — a green Linux run proves nothing about it. Wiring is part of writing the test, not a follow-up: wire each new file as [`notes/test-discovery.md`](../../notes/test-discovery.md) says for its suite.
 
 ## Your output
 
