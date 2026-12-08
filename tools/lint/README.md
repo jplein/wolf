@@ -83,7 +83,7 @@ A disabling edit and its red belong to the plan and the coder's report, never th
 
 ### `shared_helpers`
 
-A helper of `tests/common/` or of a Swift helper file is not defined again in a test file. There is no allowlist: a helper with another contract takes another name, as `history.rs`'s `wait_for_nonzero_active_win` does.
+A helper of `tests/common/` or of a Swift helper file is not defined again in a test file. There is no allowlist: a helper with another contract takes another name, as `terminal.rs`'s `wait_for_tabpage_windows` does beside the module's `wait_for_window_count`.
 
 - **Rust.** For each `crates/<c>/tests/common/mod.rs`, the covered names are its column-0 `pub fn`s and the lowercase names its `pub use` items re-export, after any `as`. A `.rs` file under that crate's `tests/`, outside `common/`, fails on an `fn` of a covered name at any indent, if it declares `mod common;`: only there is the helper in reach.
 - **Swift.** Each directory under `crates/wolf-macos/Tests/` is a target, and a file of it with no `: XCTestCase` line is a helper file. A column-0 `func` in a test file fails, and so does a `func` at any indent named after a helper file's column-0 `func` that is not `private` or `fileprivate`. A helper file's type members are not covered names ([why](../../notes/tools-lint-decisions.md#the-test-source-checks)).

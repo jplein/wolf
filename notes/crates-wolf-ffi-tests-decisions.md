@@ -1,6 +1,6 @@
 # wolf-ffi/tests decisions
 
-Last verified at commit `32f66c49e9edf4680013bb42a967fc97bcf92dac`.
+Last verified at commit `8e640dcc651285bf851bd7ae3295c52bd126af3c`.
 
 The rationale behind the conventions of [`crates/wolf-ffi/tests/README.md`](../crates/wolf-ffi/tests/README.md).
 
@@ -25,3 +25,7 @@ A `command_kind` is pinned once, in `commands.rs`, which checks each drained kin
 ## Settling before an absence
 
 The failure an absence check guards against, such as a stray split or a focus move, arrives asynchronously, so a check made at once passes vacuously. The check waits a settle pause first.
+
+## Shared waits
+
+Every wait goes through the polls of `common/mod.rs`, so the suite's timeout and poll cadence are wolf-test-support's `FLUSH_TIMEOUT` and `POLL_INTERVAL`, and a retune of either reaches every test. A deadline loop in a test file would carry its own copy of both, which a retune misses. A check held throughout a settle pause is not a wait, since only the pause ends it, so it keeps its own loop. `orlando_bg_stress.rs`'s `settle` keeps one too: it counts a frame idle after a streak of identical reads at its own `IDLE_POLL`, so the shared cadence would change how long a frame must hold still.

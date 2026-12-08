@@ -11,7 +11,7 @@ Key-window routing, event delivery, menu validation, real clicks and real focus 
 
 ## Adding a test file
 
-A test of a `WolfKeyMap` seam goes in `WolfKeyMapTests/`, and one of a `WolfMacOS` view in `WolfMacOSTests/`. Each target's `srcs` in [`../BUILD.bazel`](../BUILD.bazel) is a hand-kept list, not a glob, so a file missing from it never compiles and never runs. Each suite's README has its other conventions.
+A test of a `WolfKeyMap` seam goes directly in `WolfKeyMapTests/`, and one of a `WolfMacOS` view directly in `WolfMacOSTests/`. Each target's `srcs` in [`../BUILD.bazel`](../BUILD.bazel) globs its directory's `*.swift`, so a new file there compiles and runs with no edit to it, and a file in a subdirectory compiles in neither target. Each suite's README has its other conventions.
 
 ## Unproven on screen
 

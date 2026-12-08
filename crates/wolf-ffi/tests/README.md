@@ -33,9 +33,13 @@ The module re-exports the helpers wolf-core's, wolf-ffi's and wolf-gnome's tests
 
 A file with `mod common;` never defines a name the module defines or re-exports, and a helper with another contract takes another name; [`shared-helpers`](../../../tools/lint/README.md#shared_helpers) fails it.
 
+A test starts its core through `start_attached`, or through `start_core`, which returns before the core attaches, when it stages an `init.lua` of its own or needs no attach.
+
+A test waits through the module's `wait_for_…` helpers, or through `poll`, `poll_until` or `poll_last` for a condition of its own, never a deadline loop of its own, so every wait is bounded by `FLUSH_TIMEOUT` and polls every `POLL_INTERVAL` ([why](../../../notes/crates-wolf-ffi-tests-decisions.md#shared-waits)). A check that must hold throughout a settle pause keeps a loop of its own, since no condition ends it early, and so does `orlando_bg_stress.rs`'s `settle`, whose cadence is part of what it calls idle.
+
 A test that finds no Neovim fails, unless `WOLF_TEST_ALLOW_NVIM_SKIP=1` makes it a loud skip; `no_nvim.rs` guards both outcomes. `nvim_bin_or_skip()` is also the state-dir funnel, so every test calls it before `wolf_ffi_start`, and `state_isolation.rs` guards that ([why](../../../notes/crates-wolf-ffi-tests-decisions.md#testing-posture)).
 
-The helper publishes `WOLF_NVIM_BIN`, so a test body sets none. A `set_var` of it copied from a sibling is redundant, and it races its neighbours' environment reads in a binary of several tests.
+The helper publishes `WOLF_NVIM_BIN`, so a test body sets none: a `set_var` of it races its neighbours' environment reads in a binary of several tests.
 
 ## Conventions
 

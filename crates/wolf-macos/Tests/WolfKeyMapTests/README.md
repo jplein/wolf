@@ -21,7 +21,7 @@ Each test file's test names, with its doc comments and `MARK` lines where it has
 
 ## Adding a test file
 
-A new file goes in the target's `srcs`, by [the suites' rule](../README.md#adding-a-test-file). A file-scope function belongs in a helper file, such as `ScratchDirectory.swift`, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either. Beyond that:
+A new file goes directly in this directory, by [the suites' rule](../README.md#adding-a-test-file). A file-scope function belongs in a helper file, such as `ScratchDirectory.swift`, and no test file defines a helper file's function again; [`shared-helpers`](../../../../tools/lint/README.md#shared_helpers) fails either. Beyond that:
 
 - A test's own files go in a `scratchDirectory(_:)`, under `TEST_TMPDIR`, never in `FileManager.default.temporaryDirectory`, for [the reason WolfMacOSTests gives](../WolfMacOSTests/README.md#what-renders-under-bazel-test); [`macos-test-tmpdir`](../../../../tools/lint/README.md#macos_test_tmpdir) enforces it. `ScratchDirectory.swift` holds it, since this target does not compile `LiveCore.swift`.
 - A test passes a seam its home directory, directory check, privileged step or scheduled run as a value or a closure, [as the seams take them](../../Sources/WolfKeyMap/README.md#conventions), and runs a captured closure by hand, so no test waits on a timer or a queue.
