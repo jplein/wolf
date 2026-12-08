@@ -10,8 +10,8 @@
 //!   * `WolfCoreHandle::is_full_width_active(&self) -> bool` — the active buffer's
 //!     flag (drives the View-menu checkmark).
 //!   * `WolfCoreHandle::full_width_for_win(&self, win: i64) -> bool` — the
-//!     per-window map that threads `maxCols: nil` (full) vs `90` (default) into the
-//!     front-end pane geometry.
+//!     per-window map that threads `maxCols: nil` (full) vs
+//!     `PaneContainerView.maxGridCols` (default) into the front-end pane geometry.
 //!   * `FfiPreview::source_full_width() -> bool` — the preview's SOURCE-buffer flag.
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
@@ -86,10 +86,11 @@ fn full_width_toggles_active_buffer_and_routes_the_command() {
     // --- 1. Attach ----------------------------------------------------------
     let handle = start_attached(tmp.path());
 
-    // --- 2. A fresh buffer defaults to the ~90-char width (not full width) ---
+    // --- 2. A fresh buffer defaults to the `PaneContainerView.maxGridCols` cap ---
     assert!(
         !handle.is_full_width_active(),
-        "a fresh buffer must default to the ~90-char content width (is_full_width_active == false)"
+        "a fresh buffer must default to the PaneContainerView.maxGridCols cap \
+         (is_full_width_active == false)"
     );
 
     // --- 3. :WolfFullWidth<CR> only enqueues a command: nothing acts on the drain, so the flag
@@ -122,7 +123,7 @@ fn full_width_toggles_active_buffer_and_routes_the_command() {
         "the active window's per-window flag flips true",
     );
 
-    // --- 5. Toggling again flips the flag back to the ~90-char default -------
+    // --- 5. Toggling again flips the flag back to the `PaneContainerView.maxGridCols` cap ---
     handle.toggle_full_width();
     wait_for_full_width_active(&handle, false, "after the second toggle_full_width()");
     wait_for_win_full_width(
@@ -180,8 +181,8 @@ fn full_width_flag_flows_to_the_preview_source() {
         .expect("a preview row for alpha.md must exist");
     assert!(
         !alpha_row.source_full_width(),
-        "a fresh markdown source defaults to the ~90-char width, so the preview row's \
-         source_full_width() must start false"
+        "a fresh markdown source defaults to the PaneContainerView.maxGridCols cap, so the \
+         preview row's source_full_width() must start false"
     );
 
     // --- 3. Toggle the source full width; the re-emitted `wolf_preview` row's flag follows.

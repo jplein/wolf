@@ -364,14 +364,14 @@ mod ffi {
         // Toggles as `toggle_terminal` does and answers whether the toggle was queued: false
         // when the drawer's session could not start, or once the core is gone.
         fn try_toggle_terminal(&self) -> bool;
-        // Toggles content width between the ~90-char default and full pane width via the
-        // `wolf_toggle_full_width` Lua helper, which targets a preview scratch's source buffer.
+        // Toggles content width between the `PaneContainerView.maxGridCols` cap and full pane width
+        // via the `wolf_toggle_full_width` Lua helper, which targets a preview scratch's source buffer.
         fn toggle_full_width(&self);
         // Whether the active buffer (a preview scratch's source) has a truthy `b:wolf_full_width`.
         // Drives the View > Use full width for content checkmark; false when the core is gone.
         fn is_full_width_active(&self) -> bool;
         // The per-window full-width flag the front-end threads into a pane's geometry (`maxCols: nil`
-        // vs `90`). False when the core is gone or `win` is not in the map.
+        // vs `PaneContainerView.maxGridCols`). False when the core is gone or `win` is not in the map.
         fn full_width_for_win(&self, win: i64) -> bool;
         // The visual selection yanked to text (blocks briefly); empty outside visual mode, for an empty
         // selection, or when the core is gone. The front-end writes the pasteboard only when non-empty.
@@ -574,7 +574,7 @@ mod ffi {
         // view when this advances (0 until the first `wolf_markdown_dirty`).
         fn source_tick(&self) -> u64;
         // Whether the source buffer has `b:wolf_full_width`; the web view then fills the inset pane
-        // instead of the capped, centered ~90-char rect.
+        // instead of the centered rect capped at `PaneContainerView.maxGridCols`.
         fn source_full_width(&self) -> bool;
         // The source cursor line, 1-based to match the preview's `wl-{L}-{C}` markers. 0 until the
         // first `wolf_markdown_cursor`, meaning "unknown": the front-end does not scroll.

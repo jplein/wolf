@@ -376,8 +376,9 @@ pub enum InputEvent {
         /// Where its placeholder goes.
         target: TerminalTarget,
     },
-    /// Toggle the active buffer's content width between the ~90-char default and
-    /// full pane width (delegated to the init.lua `wolf_toggle_full_width` helper,
+    /// Toggle the active buffer's content width between the default column cap
+    /// (`PaneContainerView.maxGridCols` on macOS, `editor_inset::MAX_GRID_COLS` on GTK)
+    /// and full pane width (delegated to the init.lua `wolf_toggle_full_width` helper,
     /// which flips `b:wolf_full_width` on the effective buffer — the SOURCE buffer
     /// when the active pane is a preview scratch — and re-emits the current-file /
     /// per-window full-width / previews notifications).

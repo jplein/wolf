@@ -115,8 +115,8 @@ extension PaneContainerView {
   /// Paints the rows of `frame` a dirty rect reaches into the GRID rect `rect` (the pane
   /// minus its top statusbar strip), and the cursor when its row is among them.
   ///
-  /// When the grid is capped narrower than the rect (`maxGridCols`, the ~90-char
-  /// default) it is CENTERED via the geometry's paint offset; a `fullWidth` pane
+  /// When the grid is capped narrower than the rect (at `maxGridCols`, the default),
+  /// it is CENTERED via the geometry's paint offset; a `fullWidth` pane
   /// lifts the cap so the grid fills the rect. `draw` has already filled the rect,
   /// margins included, with `background`, the grid's default background.
   private func paintGrid(
@@ -184,8 +184,8 @@ extension PaneContainerView {
   /// with the pane's CONTENT:
   ///
   /// - EDITOR panes: the grid is painted at `gRect.minX + PaneGeometry.paintOffsetX`
-  ///   (the 90-column centering inset), so the text is indented by the same offset
-  ///   and its right edge stays at `gRect.maxX`.
+  ///   (the inset that centers a grid capped at `maxGridCols`), so the text is
+  ///   indented by the same offset and its right edge stays at `gRect.maxX`.
   /// - PREVIEW panes: the page's root style centres its content on the SAME
   ///   capped+CENTERED `geometry(…, fullWidth:).gridRect`, so a preview's statusbar is
   ///   indented by `paintOffsetX` exactly like an editor's. In full-width mode

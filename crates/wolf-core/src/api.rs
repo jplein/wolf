@@ -1241,8 +1241,8 @@ impl WolfCore {
     ///
     /// A cheap, synchronous main-thread read of [`Snapshot::full_width_for_win`]
     /// (the per-window `full_width` map, fed out-of-band via `wolf_full_width`). The
-    /// front-end threads this into a pane's geometry (`maxCols: nil` for full width,
-    /// `90` for the ~90-char default).
+    /// front-end threads this into a pane's geometry, where `false` caps the grid at
+    /// `PaneContainerView.maxGridCols` on macOS and `editor_inset::MAX_GRID_COLS` on GTK.
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
         self.read_snapshot().full_width_for_win(win)
@@ -1490,8 +1490,9 @@ impl WolfCore {
         self.send_input(InputEvent::SplitPane { orientation });
     }
 
-    /// Toggles the active buffer's content width between the ~90-char default and
-    /// full pane width (fire-and-forget via [`InputEvent::ToggleFullWidth`]).
+    /// Toggles the active buffer's content width between the default column cap
+    /// (`PaneContainerView.maxGridCols` on macOS, `editor_inset::MAX_GRID_COLS` on GTK)
+    /// and full pane width (fire-and-forget via [`InputEvent::ToggleFullWidth`]).
     ///
     /// Enqueued on the same ordered input channel as keystrokes; applied via the
     /// init.lua `wolf_toggle_full_width` helper, which flips `b:wolf_full_width` on

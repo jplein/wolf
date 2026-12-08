@@ -545,8 +545,8 @@ final class PaneContainerView: NSView {
   }
 
   /// The per-pane GRID-RECT-inside-PANE-RECT geometry for `rect` (the pure seam
-  /// that owns all pixel<->cell mapping). When `fullWidth` is `false` (the ~90-char
-  /// default) the grid width is capped at `maxGridCols` and CENTERED when the pane is
+  /// that owns all pixel<->cell mapping). When `fullWidth` is `false`, the default,
+  /// the grid width is capped at `maxGridCols` and CENTERED when the pane is
   /// wider than that; when `fullWidth` is `true` the cap is lifted (`maxCols: nil`)
   /// so the grid fills the whole pane rect (`gridRect == rect`, `paintOffsetX == 0`).
   /// A pane narrower than the cap keeps `gridRect == rect` regardless.
@@ -740,7 +740,7 @@ final class PaneContainerView: NSView {
     for (id, rect) in paneRects() {
       guard let grid = panes[id]?.boundGrid else { continue }
       // Size from the grid rect, the pane minus its statusbar, so nvim sees the rows actually
-      // painted. Full-width panes lift the 90-column cap.
+      // painted. Full-width panes lift the `maxGridCols` cap.
       let geo = geometry(for: gridRect(ofPane: rect), fullWidth: fullWidth(forGrid: grid))
       let size = handle.grid_size(grid)
       if Int(size.cols) != geo.cols || Int(size.rows) != geo.rows {

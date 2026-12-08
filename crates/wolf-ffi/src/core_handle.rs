@@ -1067,10 +1067,11 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Toggles the active buffer's content width between the ~90-char default and
-    /// full pane width via [`WolfCore::toggle_full_width`] (the
-    /// `wolf_toggle_full_width` Lua helper; targets the SOURCE buffer when the active
-    /// pane is a preview scratch). A no-op once the core is gone.
+    /// Toggles the active buffer's content width between the default column cap,
+    /// `PaneContainerView.maxGridCols`, and full pane width via
+    /// [`WolfCore::toggle_full_width`] (the `wolf_toggle_full_width` Lua helper; targets
+    /// the SOURCE buffer when the active pane is a preview scratch). A no-op once the
+    /// core is gone.
     pub fn toggle_full_width(&self) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {
@@ -1094,8 +1095,8 @@ impl WolfCoreHandle {
 
     /// Whether the window `win` is in FULL-WIDTH mode (the per-window `full_width`
     /// map). The front-end threads this into a pane's geometry (`maxCols: nil` for
-    /// full width, `90` for the ~90-char default). False once the core has been shut
-    /// down or when `win` is absent from the map.
+    /// full width, `PaneContainerView.maxGridCols` otherwise). False once the core has
+    /// been shut down or when `win` is absent from the map.
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
         guarded(Some(self), false, || {

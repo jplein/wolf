@@ -10,8 +10,8 @@ public enum PaneContentKind {
   case editor
   /// A Markdown-preview pane, whose page centres its content on the capped+CENTERED
   /// grid rect (or fills the full inset pane in full-width mode), so its content aligns
-  /// with the editor grid — indented by `PaneGeometry.paintOffsetX` in the ~90-char
-  /// default, flush at the grid's left edge in full-width mode.
+  /// with the editor grid — indented by `PaneGeometry.paintOffsetX` under the default
+  /// `PaneContainerView.maxGridCols` cap, flush at the grid's left edge in full-width mode.
   case preview
 }
 

@@ -50,8 +50,9 @@ impl FfiPreview {
 
     /// Whether the SOURCE Markdown buffer is in FULL-WIDTH mode
     /// ([`PreviewInfo::source_full_width`]). The front-end lets this preview's content
-    /// fill the inset pane when `true`, or caps and centres it at ~90 characters inside
-    /// the page when `false`.
+    /// fill the inset pane when `true`, or caps it at the width of
+    /// `PaneContainerView.maxGridCols` grid columns and centres it inside the page when
+    /// `false`.
     #[must_use]
     pub fn source_full_width(&self) -> bool {
         guarded(None, false, || self.source_full_width)

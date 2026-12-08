@@ -1138,16 +1138,16 @@ wait_file "$GEOMETRY" || exit 12
 exit 0
 "#;
 
-/// The terminal drawer defaults to FULL WIDTH — its session is wider than the
-/// 90-column content cap every editor pane is held to — and its height is driven by
-/// the front-end's own allocation rather than by Neovim's `floor(lines / 3)`.
+/// The terminal drawer defaults to FULL WIDTH — its session is wider than the content
+/// cap every editor pane is held to, `editor_inset::MAX_GRID_COLS` — and its height is
+/// driven by the front-end's own allocation rather than by Neovim's `floor(lines / 3)`.
 ///
 /// ## Why it needs its own font size
 ///
 /// `the_column_cap_cannot_bind_at_the_ocr_smokes_geometry` asserts, deliberately,
-/// that at [`SMOKE_FONT_PT`] one pane is far too narrow for 90 columns — so at the
-/// shared size the editor's `winwidth` is whatever the pane happens to be and leg b
-/// below would FAIL (44, measured, against the cap's 90). At
+/// that at [`SMOKE_FONT_PT`] one pane is far too narrow for `MAX_GRID_COLS` columns —
+/// so at the shared size the editor's `winwidth` is whatever the pane happens to be and
+/// leg b below would FAIL (44, measured, against `MAX_GRID_COLS`). At
 /// [`FULLWIDTH_SMOKE_FONT_PT`] the cap binds with room to spare and the drawer's
 /// uncapped width is a third again as wide (123 columns were measured for the drawer
 /// window's grid), which is what makes both comparisons two-sided rather than a

@@ -387,8 +387,9 @@ pub enum WidthMode {
 /// `45rem` ≈ 90 proportional Inter characters: at the default 16px root font the
 /// average Inter glyph advance is roughly half the em (~8px), so `45rem = 720px`
 /// holds on the order of 90 characters — honoring the user's explicit "~90
-/// characters" request for a proportional font, the same target the 90-column
-/// editor cap uses for its monospaced grid.
+/// characters" request for a proportional font, the same target as the editor's
+/// column cap for its monospaced grid, `PaneContainerView.maxGridCols` on macOS and
+/// `editor_inset::MAX_GRID_COLS` on GTK.
 ///
 /// ONLY horizontal properties are set (`max-width`, the two side margins, the two
 /// side paddings). The vertical margin/padding is deliberately left untouched: the
@@ -3149,8 +3150,7 @@ mod tests {
              2. The integration tests in `tests/markdown_render.rs` scan for `<p>`, \
              `<pre`, `<table`, `<ul>`, `<li>`, `<em>` … over the whole document; a \
              match inside the stylesheet makes them assert against CSS instead of \
-             rendered content. A previous edit of this kind broke ten of them at \
-             once.\n\n\
+             rendered content.\n\n\
              Fix: write the element name as prose (`the code element`) or without \
              the angle brackets (`code`). Do not \"fix\" the scanners."
         )

@@ -653,8 +653,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.toggleZoom()
   }
 
-  /// Toggles the active buffer's content width between the ~90-char default and
-  /// full pane width (`:WolfFullWidth`). Core flips `b:wolf_full_width` on the
+  /// Toggles the active buffer's content width between the `PaneContainerView.maxGridCols`
+  /// cap and full pane width (`:WolfFullWidth`). Core flips `b:wolf_full_width` on the
   /// effective buffer (the SOURCE buffer for a preview scratch) and re-emits
   /// the current-file / per-window full-width / previews notifications; a repaint is
   /// requested so the editor + preview panes resize promptly on the next wake.

@@ -5206,7 +5206,7 @@ fn pane_tails(node: &Node) -> Vec<Option<String>> {
 /// of every glyph on every OCR page assume that offset is zero.
 ///
 /// It is zero today by arithmetic and not by design: one pane at the pinned output
-/// size leaves 989 px of grid, while 90 columns of the measured 28 pt cell need
+/// size leaves 989 px of grid, while `MAX_GRID_COLS` columns of the measured 28 pt cell need
 /// 2022.89 px. The margin is a factor of two, so this suite's own settings cannot reach it —
 /// but the font size, the output size and the header bar's width are all things a
 /// later change touches routinely, and the first symptom of the cap binding would be

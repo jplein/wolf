@@ -879,10 +879,11 @@ pub struct Snapshot {
     /// (`WinInfo.win`, an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_full_width` notification (see [`crate::redraw`]): the whole map is
     /// WHOLESALE-REPLACED on each emit, so stale/closed windows vanish. A window
-    /// ABSENT from the map defaults to `false` (the ~90-char default). Because it is
+    /// ABSENT from the map defaults to `false`, the capped default. Because it is
     /// not a redraw frame, updating it does NOT bump `seq`; the front-end threads a
-    /// pane's flag (via [`Snapshot::full_width_for_win`]) into its geometry
-    /// (`maxCols: nil` for full width, `90` for the default). Defaults to empty.
+    /// pane's flag (via [`Snapshot::full_width_for_win`]) into its geometry, where
+    /// `false` caps the grid at `PaneContainerView.maxGridCols` on macOS and
+    /// `editor_inset::MAX_GRID_COLS` on GTK. Defaults to empty.
     pub full_width: HashMap<i64, bool>,
     /// Per-preview-window source info, keyed by the preview WINDOW handle (an
     /// `i64`). Updated out-of-band from the redraw stream via the `wolf_preview`
@@ -1054,10 +1055,11 @@ impl Snapshot {
 
     /// Returns whether the window with handle `win` is in FULL-WIDTH mode.
     ///
-    /// Looks up `win` in [`Snapshot::full_width`], defaulting to `false` (the
-    /// ~90-char default) for a window ABSENT from the wholesale-replaced map. The
-    /// front-end threads this into a pane's geometry (`maxCols: nil` for full width,
-    /// `90` for the default). Mirrors the `buffers`-map lookup shape.
+    /// Looks up `win` in [`Snapshot::full_width`], defaulting to `false`, the capped
+    /// default, for a window ABSENT from the wholesale-replaced map. The front-end
+    /// threads this into a pane's geometry, where `false` caps the grid at
+    /// `PaneContainerView.maxGridCols` on macOS and `editor_inset::MAX_GRID_COLS` on GTK.
+    /// Mirrors the `buffers`-map lookup shape.
     #[must_use]
     pub fn full_width_for_win(&self, win: i64) -> bool {
         self.full_width.get(&win).copied().unwrap_or(false)

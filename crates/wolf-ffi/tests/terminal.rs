@@ -155,7 +155,8 @@ fn drawer_defaults_to_full_width() {
     );
     assert!(
         !handle.full_width_for_win(editor_win),
-        "the editor window must default to the ~90-char cap (full_width_for_win == false)."
+        "the editor window must default to the PaneContainerView.maxGridCols cap \
+         (full_width_for_win == false)."
     );
     let _ = handle.drain_intents();
 

@@ -625,10 +625,10 @@ fn configured_appearance_reaches_neovims_background_under_cage() {
 /// [`the_column_cap_cannot_bind_at_the_ocr_smokes_geometry`] asserts, deliberately,
 /// for every other smoke in this binary.
 ///
-/// At 10 pt the same font gives `10 * 96/72 * 0.60205 = 8.03` px per cell, so 90
-/// columns need about 723 px and the cap binds with room to spare; uncapped, the same
-/// 989 px pane is about 123 columns. That ~33-column separation is what makes both
-/// readbacks two-sided rather than a rounding judgement.
+/// At 10 pt the same font gives `10 * 96/72 * 0.60205 = 8.03` px per cell, so
+/// `MAX_GRID_COLS` columns need about 723 px and the cap binds with room to spare;
+/// uncapped, the same 989 px pane is about 123 columns. That ~33-column separation is
+/// what makes both readbacks two-sided rather than a rounding judgement.
 ///
 /// Nothing on this page is OCR'd, so a size far too small to read is free here and
 /// would be unusable anywhere else in this binary.
@@ -728,7 +728,7 @@ quit_app "wolf-gnome column-cap smoke"
 exit 0
 "#;
 
-/// The 90-column content cap reaches the grid Neovim is given, and
+/// The content cap, `editor_inset::MAX_GRID_COLS`, reaches the grid Neovim is given, and
 /// `:WolfFullWidth` lifts it for the focused buffer.
 ///
 /// ## What it proves, and why it needs its own font size
@@ -740,8 +740,8 @@ exit 0
 ///
 /// It is the ONLY end-to-end proof of the cap that is possible at all, and it is
 /// possible only because a smoke may choose its own font size. At the shared
-/// [`SMOKE_FONT_PT`] the cap cannot bind — one pane leaves 989 px of grid and 90
-/// columns need 2022.89 px — which is a premise
+/// [`SMOKE_FONT_PT`] the cap cannot bind — one pane leaves 989 px of grid and
+/// `MAX_GRID_COLS` columns need 2022.89 px — which is a premise
 /// [`the_column_cap_cannot_bind_at_the_ocr_smokes_geometry`] asserts rather than
 /// assumes, precisely so that no OCR smoke silently starts running in the capped
 /// regime. See [`FULLWIDTH_SMOKE_FONT_PT`] for the arithmetic at 10 pt.
@@ -773,11 +773,12 @@ exit 0
 /// calls `sync_pane_grids` because `connect_resize` never fires while the widget keeps
 /// its size, and a later reader is likely to simplify that call away as redundant.
 ///
-/// The panic text is the same whatever the cause: `winwidth(0) = 90` against a capped
-/// 90. A `wolf-gnome: command FullWidth not dispatched: …` line on stderr before it
-/// means the toggle never became an action in `command_action::ui_action_for`. A red
-/// `editor_inset::tests::column_cap_table` in the fast suite means `column_cap` ignores
-/// the flag. A red smoke over a green fast suite means no `resize_grid` followed the flip.
+/// The panic text is the same whatever the cause: a `winwidth(0)` after the toggle
+/// equal to the capped `MAX_GRID_COLS`. A `wolf-gnome: command FullWidth not
+/// dispatched: …` line on stderr before it means the toggle never became an action in
+/// `command_action::ui_action_for`. A red `editor_inset::tests::column_cap_table` in
+/// the fast suite means `column_cap` ignores the flag. A red smoke over a green fast
+/// suite means no `resize_grid` followed the flip.
 #[test]
 fn column_cap_and_full_width_toggle_change_the_grid_under_cage() {
     const SMOKE: &str = "column_cap_and_full_width_toggle_change_the_grid_under_cage";
@@ -835,7 +836,7 @@ fn column_cap_and_full_width_toggle_change_the_grid_under_cage() {
         );
     }
 
-    // Assertion 2: compared against the production constant, not a retyped 90, so the two cannot drift.
+    // Assertion 2: compared against the production constant, not a literal, so the two cannot drift.
     let expected_cap = i64::from(wolf_gnome::editor_inset::MAX_GRID_COLS);
     assert_eq!(
         capped, expected_cap,

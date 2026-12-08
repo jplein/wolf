@@ -187,8 +187,8 @@ pub(crate) mod command_kind {
         EDIT = 19,
         /// Toggle the terminal drawer (a bottom split on the core's drawer session).
         TERMINAL = 20,
-        /// Toggle the active buffer between the ~90-char default content width and full
-        /// pane width (`b:wolf_full_width`).
+        /// Toggle the active buffer between the default column cap,
+        /// `PaneContainerView.maxGridCols`, and full pane width (`b:wolf_full_width`).
         FULL_WIDTH = 22,
         /// Toggle the sidebar (collapse/expand) — a native-only AppKit action.
         TOGGLE_SIDEBAR = 23,

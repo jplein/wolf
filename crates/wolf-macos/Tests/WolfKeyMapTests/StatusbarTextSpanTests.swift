@@ -11,7 +11,7 @@ final class StatusbarTextSpanTests: XCTestCase {
   /// sibling headless tests' `eps`).
   private let eps: Double = 1e-9
 
-  /// A representative cell width (px), used to express the 90-column cap.
+  /// A representative cell width (px), used to express the `maxGridCols` cap.
   private let cellWidth: Double = 8.0
 
   /// The hard-coded column cap `PaneContainerView` passes to `PaneGeometry`.
@@ -73,7 +73,7 @@ final class StatusbarTextSpanTests: XCTestCase {
   // MARK: - Case 1: editor, narrow pane (no centering offset)
 
   func testEditorNarrowPaneIsFlushWithTheGrid() {
-    // A pane below the 90-column cap has paintOffsetX == 0, so the text starts at
+    // A pane below the `maxGridCols` cap has paintOffsetX == 0, so the text starts at
     // the grid's left edge and spans the whole grid.
     let gridWidth: Double = 600.0
     XCTAssertEqual(
@@ -134,8 +134,8 @@ final class StatusbarTextSpanTests: XCTestCase {
   // MARK: - Case 4: preview, wide pane — centered like the editor, plus full-width
 
   func testPreviewWidePaneIsCenteredAndFullWidthIsFlush() {
-    // A wide preview at the ~90-char default centres its page content on the capped gridRect, so
-    // its statusbar text indents by paintOffsetX exactly like the editor's.
+    // A wide preview under the `maxGridCols` cap centres its page content on the capped
+    // gridRect, so its statusbar text indents by paintOffsetX exactly like the editor's.
     let gridWidth: Double = 1400.0
     let paintOffsetX = expectedPaintOffsetX(gridWidth: gridWidth)
     XCTAssertGreaterThan(
@@ -329,11 +329,11 @@ final class StatusbarTextSpanTests: XCTestCase {
       "editor: left never moves left of gridLeft")
   }
 
-  // MARK: - Case 11: exactly at the 90-column cap
+  // MARK: - Case 11: exactly at the maxGridCols cap
 
   func testExactCapBoundaryHasNoOffsetAndBothKindsCoincide() {
-    // At gridWidth == 90 * cellWidth the centering inset is 0, so the kinds coincide; paintOffsetX
-    // grows continuously past the threshold, with no jump.
+    // At gridWidth == maxGridCols * cellWidth the centering inset is 0, so the kinds coincide;
+    // paintOffsetX grows continuously past the threshold, with no jump.
     let capWidth = maxGridCols * cellWidth
     XCTAssertEqual(
       expectedPaintOffsetX(gridWidth: capWidth), 0.0, accuracy: eps,
@@ -384,8 +384,8 @@ final class StatusbarTextSpanTests: XCTestCase {
   // MARK: - Case 13: editor sweep across the cap — REGRESSION GUARD
 
   func testEditorSpanEqualsTheLegacyExpressionAcrossTheCapThreshold() {
-    // Sweeps case 2's claim across the 90-cell cap. Expectations are `paintStatusbar`'s expression
-    // written longhand (left = minX + p, width = maxX - left), so this is not a tautology.
+    // Sweeps case 2's claim across the `maxGridCols` cap. Expectations are `paintStatusbar`'s
+    // expression, longhand (left = minX + p, width = maxX - left), so this is not a tautology.
     let capWidth = maxGridCols * cellWidth
     let widths: [Double] = [
       100.0,  // far below the cap

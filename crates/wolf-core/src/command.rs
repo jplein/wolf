@@ -107,8 +107,9 @@ declare_commands! {
         Edit,
         /// Toggle the terminal drawer (a bottom split showing the core's drawer session).
         Terminal,
-        /// Toggle the active buffer between the ~90-char default content width and full
-        /// pane width (`b:wolf_full_width`).
+        /// Toggle the active buffer between the default column cap
+        /// (`PaneContainerView.maxGridCols` on macOS, `editor_inset::MAX_GRID_COLS` on GTK)
+        /// and full pane width (`b:wolf_full_width`).
         FullWidth,
         /// Toggle the sidebar (collapse/expand) — a native-only AppKit action.
         ToggleSidebar,

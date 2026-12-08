@@ -53,8 +53,8 @@ public enum CommandKind: CaseIterable {
   case edit
   /// Toggle the terminal drawer.
   case terminal
-  /// Toggle the active buffer between the ~90-char default content width and full
-  /// pane width (`b:wolf_full_width`).
+  /// Toggle the active buffer between the default column cap,
+  /// `PaneContainerView.maxGridCols`, and full pane width (`b:wolf_full_width`).
   case fullWidth
   /// Toggle the sidebar (collapse/expand).
   case toggleSidebar
