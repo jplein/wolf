@@ -59,47 +59,19 @@ use std::ops::RangeInclusive;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use common::send_ex_command;
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
+use common::{
+    esc_key, key_event, poll, poll_last, send_ex_command, start_core, type_str, wait_for_attach,
+    KIND_CHAR,
+};
+use wolf_ffi::WolfCoreHandle;
 
-/// Generous overall timeout for nvim `--embed` startup / attach.
-const ATTACH_TIMEOUT: Duration = Duration::from_secs(10);
-/// Poll cadence while waiting for attach / idle frames.
-const POLL_INTERVAL: Duration = Duration::from_millis(40);
+/// The cadence [`settle`] reads the frame at, which with [`IDLE_STREAK`] sets how long a frame
+/// must hold still to count as idle.
+const IDLE_POLL: Duration = Duration::from_millis(40);
 /// A frame is "idle" when this many consecutive polls hash identically.
 const IDLE_STREAK: usize = 3;
 /// Give up waiting for idle after this long (the check then runs anyway).
 const IDLE_TIMEOUT: Duration = Duration::from_secs(4);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
-const KIND_CHAR: u8 = 0;
-const KIND_ESC: u8 = 2;
-
-fn key(kind: u8, ch: u32, ctrl: bool) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind,
-        ch,
-        fnum: 0,
-        ctrl,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-fn send_chars(handle: &WolfCoreHandle, s: &str) {
-    for c in s.chars() {
-        handle.send_key(key(KIND_CHAR, c as u32, false));
-    }
-}
-
-fn send_esc(handle: &WolfCoreHandle) {
-    handle.send_key(key(KIND_ESC, 0, false));
-}
-
-fn send_ctrl(handle: &WolfCoreHandle, c: char) {
-    handle.send_key(key(KIND_CHAR, c as u32, true));
-}
 
 /// The stress document. Mirrors the shape of the report's document: prose
 /// paragraphs interleaved with fenced starlark blocks (braces, quotes, commas).
@@ -211,7 +183,7 @@ fn settle(handle: &WolfCoreHandle, grid: u64) {
     let mut last = frame_digest(handle, grid);
     let mut streak = 1;
     while Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
+        sleep(IDLE_POLL);
         let d = frame_digest(handle, grid);
         if d == last {
             streak += 1;
@@ -346,10 +318,9 @@ impl Lcg {
 
 #[test]
 fn orlando_code_block_bg_stays_uniform_under_churn() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // Bazel stages the tree and the devShell exports it from `wolfOrlando`, so inside either,
     // reaching this skip means the export was lost.
@@ -395,44 +366,25 @@ fn orlando_code_block_bg_stays_uniform_under_churn() {
     assert_eq!(blocks[0], 24..=31, "first block moved — update the ops");
     assert_eq!(blocks[1], 42..=45, "second block moved — update the ops");
 
-    let handle = wolf_ffi_start(
-        root.join("init.lua").to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle");
+    let handle = start_core(&root.join("init.lua"), root);
 
     // --- Attach, open the doc, wait for orlando to paint --------------------
-    let deadline = Instant::now() + ATTACH_TIMEOUT;
-    while Instant::now() < deadline && handle.read_frame().cols() == 0 {
-        sleep(POLL_INTERVAL);
-    }
-    assert!(handle.read_frame().cols() > 0, "core should attach");
+    wait_for_attach(&handle);
 
     send_ex_command(&handle, ":e doc.md");
-    let grid = {
-        // The window grid can appear a beat after the :e round-trips.
-        let deadline = Instant::now() + ATTACH_TIMEOUT;
-        loop {
-            let wins = handle.windows();
-            if wins.iter().any(|w| !w.hidden()) {
-                break window_grid(&handle);
-            }
-            assert!(Instant::now() < deadline, "no window grid appeared");
-            sleep(POLL_INTERVAL);
-        }
-    };
+    // The window grid can appear a beat after the :e round-trips.
+    poll("a window grid to appear", || {
+        handle.windows().iter().any(|w| !w.hidden())
+    });
+    let grid = window_grid(&handle);
     settle(&handle, grid);
 
     // The doc must actually be showing (guards against :e failing silently or
     // still being in flight — keystrokes round-trip asynchronously, so poll).
-    let deadline = Instant::now() + ATTACH_TIMEOUT;
-    let mut first_check = check_invariants(&handle, grid, &doc_lines, &blocks);
-    while !first_check.is_empty() && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
-        first_check = check_invariants(&handle, grid, &doc_lines, &blocks);
-    }
+    let first_check = poll_last(
+        || check_invariants(&handle, grid, &doc_lines, &blocks),
+        Vec::is_empty,
+    );
     assert!(
         first_check.is_empty(),
         "baseline state after opening the doc is already wrong \
@@ -459,65 +411,65 @@ fn orlando_code_block_bg_stays_uniform_under_churn() {
             0 => {
                 let n = 1 + rng.pick(8);
                 for _ in 0..n {
-                    send_ctrl(&handle, 'e');
+                    handle.send_key(key_event(KIND_CHAR, 'e', true));
                 }
                 format!("<C-e> x{n}")
             }
             1 => {
                 let n = 1 + rng.pick(8);
                 for _ in 0..n {
-                    send_ctrl(&handle, 'y');
+                    handle.send_key(key_event(KIND_CHAR, 'y', true));
                 }
                 format!("<C-y> x{n}")
             }
             2 => {
-                send_chars(&handle, "G");
+                type_str(&handle, "G");
                 "G".to_string()
             }
             3 => {
-                send_chars(&handle, "gg");
+                type_str(&handle, "gg");
                 "gg".to_string()
             }
             4 => {
                 let n = 1 + rng.pick(15);
                 let c = if rng.pick(2) == 0 { "j" } else { "k" };
                 for _ in 0..n {
-                    send_chars(&handle, c);
+                    type_str(&handle, c);
                 }
                 format!("{c} x{n}")
             }
             5 => {
                 // Append + undo on a line INSIDE the first block (1-based 26 =
                 // 0-based 25, a code line). Net-neutral.
-                send_chars(&handle, "26G");
-                send_chars(&handle, "A x");
-                send_esc(&handle);
+                type_str(&handle, "26G");
+                type_str(&handle, "A x");
+                handle.send_key(esc_key());
                 if rng.pick(2) == 0 {
                     settle(&handle, grid);
                 }
-                send_chars(&handle, "u");
+                type_str(&handle, "u");
                 "26G A x <Esc> u".to_string()
             }
             6 => {
                 // Insert an unterminated fence on prose line 18, graying everything below,
                 // then delete it, sometimes without settling in between (the racy path).
-                send_chars(&handle, "18G");
-                send_chars(&handle, "o```");
-                send_esc(&handle);
+                type_str(&handle, "18G");
+                type_str(&handle, "o```");
+                handle.send_key(esc_key());
                 if rng.pick(2) == 0 {
                     settle(&handle, grid);
                 }
-                send_chars(&handle, "dd");
+                type_str(&handle, "dd");
                 "18G o``` <Esc> [settle?] dd".to_string()
             }
             _ => {
                 // dd + u on a code line inside the second block (1-based 44).
-                send_chars(&handle, "44G");
-                send_chars(&handle, "dd");
+                type_str(&handle, "44G");
+                type_str(&handle, "dd");
                 if rng.pick(2) == 0 {
                     settle(&handle, grid);
                 }
-                send_chars(&handle, "u");
+                type_str(&handle, "u");
                 "44G dd [settle?] u".to_string()
             }
         };
@@ -526,8 +478,8 @@ fn orlando_code_block_bg_stays_uniform_under_churn() {
         // Let the churn finish, then park on a blank line (`{`) so neither matchparen nor the
         // cursor cell can recolor a block cell, and check at true idle.
         settle(&handle, grid);
-        send_esc(&handle);
-        send_chars(&handle, "{");
+        handle.send_key(esc_key());
+        type_str(&handle, "{");
         settle(&handle, grid);
 
         let violations = check_invariants(&handle, grid, &doc_lines, &blocks);

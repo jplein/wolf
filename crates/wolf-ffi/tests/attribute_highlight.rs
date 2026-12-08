@@ -18,19 +18,7 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::send_ex_command;
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus applying the highlight
-/// and repainting the grid. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / the styled repaint. Mirrors the sibling
-/// tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{poll_last, send_ex_command, start_attached};
 
 // -- Style-flag bit layout, copied verbatim from `src/discriminants.rs`'s `mod flag` (the
 // single source of truth the test asserts against — do not diverge). --
@@ -50,40 +38,13 @@ const MARKED_CHAR: &str = "X";
 
 #[test]
 fn attribute_highlight_flags_and_special_cross_ffi() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session).
     let cwd = common::fresh_cwd();
-    let init_lua = common::init_lua_path();
-
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- Poll read_frame() until attached (cols > 0) ------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    let handle = start_attached(&cwd);
 
     // Glyph, highlight group and matchadd in one `;`-separated `:lua` line, so it rides the same
     // send_key path Swift uses. A plain `&str`, not `format!`, so braces stay single.
@@ -94,33 +55,27 @@ fn attribute_highlight_flags_and_special_cross_ffi() {
 
     // Poll for the `X` cell's styled repaint, which may lag the command by a frame or two.
     let want = BOLD | ITALIC | UNDERLINE;
-    let mut saw_x = false;
-    let mut got_flags: u8 = 0;
-    let mut got_special_set = false;
-    let mut got_special_rgb: u32 = 0;
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let frame = handle.read_frame();
-        if let Some(cell) = frame.cells().into_iter().find(|c| c.text() == MARKED_CHAR) {
-            saw_x = true;
-            let special = cell.special();
-            got_flags = cell.flags();
-            got_special_set = special.set;
-            got_special_rgb = special.rgb;
-            if got_flags & want == want && got_special_set {
-                break;
-            }
-        }
-        if Instant::now() >= deadline {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-
-    assert!(
-        saw_x,
-        "the buffer's '{MARKED_CHAR}' glyph should appear as a cell in the frame"
+    let marked = poll_last(
+        || {
+            handle
+                .read_frame()
+                .cells()
+                .into_iter()
+                .find(|c| c.text() == MARKED_CHAR)
+                .map(|cell| (cell.flags(), cell.special()))
+        },
+        |marked| {
+            marked
+                .as_ref()
+                .is_some_and(|(flags, special)| flags & want == want && special.set)
+        },
     );
+    let (got_flags, special) = marked.unwrap_or_else(|| {
+        panic!("the buffer's '{MARKED_CHAR}' glyph should appear as a cell in the frame")
+    });
+    let got_special_set = special.set;
+    let got_special_rgb = special.rgb;
+
     assert!(
         got_flags & BOLD != 0,
         "the WolfAttr group's bold=true should set the BOLD flag bit (flags {got_flags:#010b})"

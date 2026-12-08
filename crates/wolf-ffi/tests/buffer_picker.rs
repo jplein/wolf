@@ -22,22 +22,13 @@
 mod common;
 
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::{char_key, live_window_count, send_ex_command, wait_for_attach, wait_for_previews};
-use wolf_ffi::{wolf_ffi_start, FfiBufferRow};
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (buffer creation, the ordered `switch_buffer` RPC, the winsaveview/winrestview
-/// round-trip) to settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// A `max` large enough that the assembled buffer set is never truncated (a
-/// handful of buffers stays well under this).
-const RANKED_MAX: usize = 100;
+use common::{
+    bufnr_for_suffix, char_key, poll_until, rows_ending_with, send_ex_command, start_attached,
+    wait_for_previews, wait_for_ranked, wait_for_window_count,
+};
+use wolf_ffi::FfiBufferRow;
 
 /// Line count for each generated temp buffer — comfortably larger than the 24-row
 /// grid so a `G` (jump to last line) forces a NONZERO topline.
@@ -55,24 +46,10 @@ fn write_long_file(dir: &std::path::Path, name: &str) -> String {
     path.to_string_lossy().into_owned()
 }
 
-/// Fresh buffer-picker snapshot ranked over the empty query (the picker snapshots
-/// `list_buffers()` at construction, so a NEW session is needed to see new
-/// buffers). Mirrors the "open a fresh session" pattern in `command_palette.rs`.
-fn ranked_snapshot(handle: &wolf_ffi::WolfCoreHandle) -> Vec<FfiBufferRow> {
-    handle.buffer_picker().ranked(String::new(), RANKED_MAX)
-}
-
 /// True if any ranked row's `display()` ends with `suffix` (robust to
 /// cwd-relative vs. absolute display and to `/var`↔`/private/var` symlinking).
 fn any_display_ends_with(rows: &[FfiBufferRow], suffix: &str) -> bool {
     rows.iter().any(|r| r.display().ends_with(suffix))
-}
-
-/// The `bufnr()` of the first ranked row whose `display()` ends with `suffix`.
-fn bufnr_for_suffix(rows: &[FfiBufferRow], suffix: &str) -> Option<i64> {
-    rows.iter()
-        .find(|r| r.display().ends_with(suffix))
-        .map(FfiBufferRow::bufnr)
 }
 
 /// The topline reported by the ACTIVE pane's grid (0-based, per `win_viewport`).
@@ -87,67 +64,29 @@ fn active_filename(handle: &wolf_ffi::WolfCoreHandle) -> String {
     handle.pane_status_for_grid(grid).filename()
 }
 
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until `predicate(&rows)` holds on a FRESH
-/// ranked snapshot, returning that snapshot. Panics with `desc` on timeout.
-fn wait_for_ranked(
-    handle: &wolf_ffi::WolfCoreHandle,
-    desc: &str,
-    predicate: impl Fn(&[FfiBufferRow]) -> bool,
-) -> Vec<FfiBufferRow> {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let rows = ranked_snapshot(handle);
-        if predicate(&rows) {
-            return rows;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for ranked snapshot ({desc})");
-}
-
-/// Blocks until the active pane's filename equals `target`, then asserts it.
+/// Blocks until the active pane's filename equals `target`.
 fn wait_for_active_filename(handle: &wolf_ffi::WolfCoreHandle, target: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut name = active_filename(handle);
-    while Instant::now() < deadline {
-        name = active_filename(handle);
-        if name == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        name, target,
-        "active pane should show {target} (got {name})"
+    poll_until(
+        &format!("the active pane to show {target}"),
+        || active_filename(handle),
+        |name| name == target,
     );
 }
 
-/// Blocks until the active pane's topline equals `target`, then asserts it.
+/// Blocks until the active pane's topline equals `target`.
 fn wait_for_active_topline(handle: &wolf_ffi::WolfCoreHandle, target: u64, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut topline = active_topline(handle);
-    while Instant::now() < deadline {
-        topline = active_topline(handle);
-        if topline == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        topline, target,
-        "active topline should be {target} ({desc})"
+    poll_until(
+        &format!("the active topline to be {target} ({desc})"),
+        || active_topline(handle),
+        |&topline| topline == target,
     );
 }
 
 #[test]
 fn buffer_picker_lists_switches_and_restores_view() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (also the directory holding the buffer files), kept alive
     // until after `shutdown()`.
@@ -159,31 +98,8 @@ fn buffer_picker_lists_switches_and_restores_view() {
     let path_c = write_long_file(tmp.path(), "buffer_c.md");
     let path_z = write_long_file(tmp.path(), "unlisted_z.md");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows,
-    // window_index).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Visit A then B, `:badd` C unshown, show Z then unlist it. `lastused` has one-second
     // resolution, so A and B must become current in different seconds or they tie.
@@ -237,18 +153,10 @@ fn buffer_picker_lists_switches_and_restores_view() {
     // An RPC `switch_buffer` leaves the editor in normal mode, so `G` jumps to the last line.
     handle.send_key(char_key('G'));
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut t_scrolled = active_topline(&handle);
-    while Instant::now() < deadline {
-        t_scrolled = active_topline(&handle);
-        if t_scrolled > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        t_scrolled > 0,
-        "jumping to the last line of A should force a NONZERO topline (got {t_scrolled})"
+    let t_scrolled = poll_until(
+        "jumping to the last line of A to force a NONZERO topline",
+        || active_topline(&handle),
+        |&topline| topline > 0,
     );
 
     // Leave A (winsaveview captured for (win, A)) ...
@@ -273,37 +181,12 @@ fn buffer_picker_lists_switches_and_restores_view() {
 /// The two-pane window count reached after a typed `:vsplit`.
 const TWO_PANES: usize = 2;
 
-/// Blocks until exactly `n` live editor window grids exist, then asserts it.
-/// Mirrors `preview.rs`.
-fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut count = live_window_count(handle);
-    while Instant::now() < deadline {
-        count = live_window_count(handle);
-        if count == n {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(count, n, "there should be {n} live window grids ({desc})");
-}
-
-/// The number of ranked rows whose `display()` ends with `suffix`.
-fn rows_ending_with(rows: &[FfiBufferRow], suffix: &str) -> usize {
-    rows.iter()
-        .filter(|r| r.display().ends_with(suffix))
-        .count()
-}
-
 #[test]
 fn buffer_picker_lists_the_union_of_edited_and_previewed_files() {
     // One row per file, edited or previewed; the unlisted preview scratch adds no row.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd holding two real markdown files, kept alive until after
     // `shutdown()`. beta.md is NEVER `:e`-ed — it enters only via `preview_file`.
@@ -320,16 +203,8 @@ fn buffer_picker_lists_the_union_of_edited_and_previewed_files() {
     .expect("failed to write beta.md");
     let beta_path = tmp.path().join("beta.md").to_string_lossy().into_owned();
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; edit alpha.md; split into a second pane -------------------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_active_filename(&handle, "alpha.md");
     send_ex_command(&handle, ":vsplit");

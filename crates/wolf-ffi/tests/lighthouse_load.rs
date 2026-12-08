@@ -61,19 +61,7 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::send_ex_command;
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus activating lighthouse
-/// and flushing the sentinel file. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / the sentinel file. Mirrors the sibling
-/// tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{poll_last, send_ex_command, start_core, wait_for_attach, wait_for_sentinel};
 
 /// The two sentinel lines the `:lua` command writes: `[colors_name, background]`.
 const EXPECTED_SENTINEL_LINES: usize = 2;
@@ -87,11 +75,9 @@ const CURSOR_GLYPH_KEY: &str = "cursorFG";
 
 #[test]
 fn lighthouse_colorscheme_active_from_sibling_dir() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // Skip without the lighthouse tree. Bazel stages it and the devShell exports it from
     // `wolfLighthouse`, so inside either, reaching this skip means the export was lost.
@@ -138,30 +124,10 @@ fn lighthouse_colorscheme_active_from_sibling_dir() {
         "staged sibling colorscheme file should exist at {colors_file:?} before launch"
     );
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_dst.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_dst, root);
 
-    // --- Poll read_frame() until attached (cols > 0) ------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- Attach ------------------------------------------------------------
+    wait_for_attach(&handle);
 
     // --- Sentinel: a typed `:lua` (no Lua-eval accessor) writes `colors_name` and `background`.
     // The tempdir path has no spaces or quotes, so it is typed verbatim into a Lua string.
@@ -174,22 +140,7 @@ fn lighthouse_colorscheme_active_from_sibling_dir() {
     send_ex_command(&handle, &lua_cmd);
 
     // --- Poll for the sentinel file, then assert both markers ---------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut contents = String::new();
-    while Instant::now() < deadline {
-        if let Ok(s) = std::fs::read_to_string(&sentinel) {
-            if s.lines().count() >= EXPECTED_SENTINEL_LINES {
-                contents = s;
-                break;
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        contents.lines().count() >= EXPECTED_SENTINEL_LINES,
-        "nvim should have written the lighthouse sentinel with \
-         {EXPECTED_SENTINEL_LINES} lines within the timeout (got {contents:?})"
-    );
+    let contents = wait_for_sentinel(&sentinel, EXPECTED_SENTINEL_LINES);
 
     let mut lines = contents.lines();
     let colors_name = lines.next().unwrap_or("");
@@ -211,15 +162,10 @@ fn lighthouse_colorscheme_active_from_sibling_dir() {
     let lighthouse = common::Lighthouse::load(&lighthouse_tree);
     let cursor_fill = lighthouse.colour(common::Background::Dark, CURSOR_FILL_KEY);
     let cursor_glyph = lighthouse.colour(common::Background::Dark, CURSOR_GLYPH_KEY);
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut themed_frame = handle.read_frame();
-    while Instant::now() < deadline {
-        themed_frame = handle.read_frame();
-        if themed_frame.cursor_fill().rgb == cursor_fill {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let themed_frame = poll_last(
+        || handle.read_frame(),
+        |themed_frame| themed_frame.cursor_fill().rgb == cursor_fill,
+    );
     assert_eq!(
         themed_frame.cursor_fill().rgb,
         cursor_fill,

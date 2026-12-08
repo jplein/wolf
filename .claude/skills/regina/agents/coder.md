@@ -90,7 +90,7 @@ Which agent writes which document is the table under "Who writes which document"
 
 Things `build.md` documents that bite during implementation:
 
-- **Bazel discovers no files.** A new `tests/*.rs` or `*Tests.swift` runs only once it is wired into a target in the owning `BUILD.bazel`. The test writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
+- **Bazel discovers no files.** A new `tests/*.rs` runs only once it is wired into a target in the owning `BUILD.bazel`, and a new `*Tests.swift` only in the directory its target's `srcs` globs. The test writer adds that wiring; verify it landed and that the file actually ran. Under Cargo the file runs either way, so an unwired test is a silent macOS-only gap, not a visible failure.
 - **A new asset that a module `include_str!`s** needs the owning `rust_library`'s `compile_data` glob widened, or it compiles under Cargo and fails under Bazel.
 - **A Cargo dependency or feature change** needs `crate_universe` repinned before Bazel builds again, and the regenerated lockfiles committed. There is no `cargo` on your worker; a `Cargo.lock` change comes from `regina on linux -- sh -c 'cargo update --workspace 2>/dev/null && cat Cargo.lock'`, written back by you, or is a `rejected` naming the gap.
 

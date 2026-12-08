@@ -25,50 +25,15 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, WolfCoreHandle};
-
-/// Generous overall timeout for nvim `--embed` startup and each async effect to settle.
-/// Mirrors the sibling tests.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid under `ext_multigrid`).
-const WINDOW_GRID_MIN: u64 = 2;
+use common::{live_window_count, live_windows, poll, start_attached};
+use wolf_ffi::WolfCoreHandle;
 
 /// A neutral / "core is gone" tabpage handle or grid id.
 const NEUTRAL: i64 = 0;
 
 /// A window handle Neovim never allocates (they start at 1000 and count up).
 const UNKNOWN_WIN: i64 = i64::MAX;
-
-/// Polls `pred` until it returns `true` or [`FLUSH_TIMEOUT`] elapses; panics with
-/// `desc` on timeout. Mirrors `tabpages.rs`.
-fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if pred() {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for: {desc}");
-}
-
-/// The window handles of the live editor grids, from `windows()`. Same filter as
-/// [`common::live_windows`].
-fn live_wins(handle: &WolfCoreHandle) -> Vec<i64> {
-    handle
-        .windows()
-        .iter()
-        .filter(|w| !w.hidden() && w.grid() >= WINDOW_GRID_MIN)
-        .map(|w| w.win())
-        .collect()
-}
 
 /// The canonical path string `win_buffer` reports for `path`.
 fn canon(path: &Path) -> String {
@@ -89,7 +54,6 @@ fn win_buffer_reads_a_background_tabpage_window() {
     let Some(_nvim_bin) = common::nvim_bin_or_skip() else {
         return;
     };
-    let init_lua = common::init_lua_path();
 
     // Hermetic state dir for the shutdown flush (never the user's real state dir).
     let state_dir = tempfile::tempdir().expect("failed to create temp state dir");
@@ -103,26 +67,16 @@ fn win_buffer_reads_a_background_tabpage_window() {
     let canon_a = canon(&file_a);
     let canon_b = canon(&file_b);
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    poll("the core to attach (read_frame cols > 0)", || {
-        handle.read_frame().cols() > 0
-    });
+    let handle = start_attached(cwd.path());
     poll("a single live editor window at startup", || {
-        live_wins(&handle).len() == 1
+        live_window_count(&handle) == 1
     });
     let t1 = handle.current_tabpage();
     assert_ne!(
         t1, NEUTRAL,
         "current_tabpage() should be a nonzero first-tab bind"
     );
-    let win1 = live_wins(&handle)[0];
+    let win1 = live_windows(&handle)[0].1;
 
     // --- Tab 1 shows alpha.md.
     handle.open(file_a.to_string_lossy().into_owned());
@@ -138,10 +92,10 @@ fn win_buffer_reads_a_background_tabpage_window() {
     handle.set_current_tabpage(t2);
     poll("active_tabpage() to become T2 with a fresh window", || {
         handle.active_tabpage() == t2
-            && live_wins(&handle).len() == 1
-            && live_wins(&handle)[0] != win1
+            && live_window_count(&handle) == 1
+            && live_windows(&handle)[0].1 != win1
     });
-    let win2 = live_wins(&handle)[0];
+    let win2 = live_windows(&handle)[0].1;
     handle.open(file_b.to_string_lossy().into_owned());
     // This emit follows the switch, so a per-tabpage sweep would already have dropped win1.
     poll("win_buffer(win2) to report beta.md on T2", || {

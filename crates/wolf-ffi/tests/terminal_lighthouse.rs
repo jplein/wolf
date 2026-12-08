@@ -28,19 +28,10 @@
 
 mod common;
 
+use common::{poll_last, start_core, wait_for_attach, Background, Lighthouse, FLUSH_TIMEOUT};
 use std::fmt::Write as _;
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{Background, Lighthouse};
-use wolf_ffi::{wolf_ffi_start, FfiColor, FfiTerminalFrame, WolfCoreHandle};
-
-/// How long nvim startup, the shell's output or a palette change may take to surface.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+use wolf_ffi::{FfiColor, FfiTerminalFrame, WolfCoreHandle};
 
 /// `terminal_target::WINDOW`: show the session in the given window.
 const TARGET_WINDOW: u8 = 0;
@@ -142,16 +133,14 @@ fn assert_palette(
     context: &str,
 ) {
     let expected = lighthouse.ansi(background);
-    let deadline = Instant::now() + TIMEOUT;
-    let measured = loop {
-        let measured = measure(&handle.terminal_frame(id));
-        if measured.is_some_and(|m| mismatches(&expected, &m).is_empty())
-            || Instant::now() >= deadline
-        {
-            break measured;
-        }
-        sleep(POLL_INTERVAL);
-    };
+    let measured = poll_last(
+        || measure(&handle.terminal_frame(id)),
+        |measured| {
+            measured
+                .as_ref()
+                .is_some_and(|m| mismatches(&expected, m).is_empty())
+        },
+    );
     let shown = table(lighthouse, &expected, measured.as_ref());
     eprintln!(
         "{} palette, {context}, against Lighthouse's {} values:\n{shown}",
@@ -160,14 +149,14 @@ fn assert_palette(
     );
     let Some(measured) = measured else {
         panic!(
-            "timed out after {TIMEOUT:?} waiting for session {id} to print its two colour rows; \
+            "timed out after {FLUSH_TIMEOUT:?} waiting for session {id} to print its two colour rows; \
              the shell did not run the colour script"
         );
     };
     let wrong = mismatches(&expected, &measured);
     assert!(
         wrong.is_empty(),
-        "{context}: ANSI colours {wrong:?} must be Lighthouse's {} values after {TIMEOUT:?}. A \
+        "{context}: ANSI colours {wrong:?} must be Lighthouse's {} values after {FLUSH_TIMEOUT:?}. A \
          measured value from no Lighthouse palette means the session kept libghostty-vt's \
          built-in palette, so g:terminal_color_N was not sent or not laid over it; the other \
          background's values mean the change did not reach the open session; a foreground that \
@@ -206,21 +195,8 @@ fn start() -> Option<(WolfCoreHandle, u64, Lighthouse, tempfile::TempDir)> {
         root.display()
     );
 
-    let handle = wolf_ffi_start(
-        init.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    let deadline = Instant::now() + TIMEOUT;
-    while handle.read_frame().cols() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "timed out after {TIMEOUT:?} waiting for the core to attach (read_frame cols > 0)"
-        );
-        sleep(POLL_INTERVAL);
-    }
+    let handle = start_core(&init, root);
+    wait_for_attach(&handle);
     let id = handle.open_terminal(0, TARGET_WINDOW, colour_script());
     assert_ne!(
         id, 0,

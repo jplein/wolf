@@ -22,24 +22,15 @@
 
 mod common;
 
+use common::{live_windows, poll, poll_until, start_attached};
 use std::collections::HashSet;
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::live_windows;
 use wolf_ffi::{
     wolf_ffi_app_state_add_tab, wolf_ffi_app_state_add_window, wolf_ffi_app_state_begin,
     wolf_ffi_app_state_commit, wolf_ffi_app_state_commit_root, wolf_ffi_app_state_flush,
     wolf_ffi_app_state_push_layout, wolf_ffi_app_state_push_pane, wolf_ffi_app_state_push_recency,
-    wolf_ffi_app_state_window_state, wolf_ffi_start, FfiAppTab, WolfCoreHandle,
+    wolf_ffi_app_state_window_state, FfiAppTab, WolfCoreHandle,
 };
-
-/// Generous overall timeout for nvim startup and each rebuilt window's buffer to settle.
-/// Mirrors the sibling tests.
-const SETTLE_TIMEOUT: Duration = Duration::from_secs(10);
-/// Poll cadence while waiting for an effect to surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Live editor windows at startup, before the rebuild.
 const ONE_WINDOW: usize = 1;
@@ -69,19 +60,6 @@ const TERMINAL_DIR_NAME: &str = "term-dir";
 /// The saved geometry of the one window each commit submits (the rebuild never reads it).
 const WIN_FRAME: (f64, f64, f64, f64) = (100.0, 200.0, 800.0, 600.0);
 
-/// Polls `pred` until it returns `true` or [`SETTLE_TIMEOUT`] elapses; panics with `desc` on
-/// timeout.
-fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
-    let deadline = Instant::now() + SETTLE_TIMEOUT;
-    while Instant::now() < deadline {
-        if pred() {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {SETTLE_TIMEOUT:?} waiting for: {desc}");
-}
-
 /// The basename of the buffer window `win` shows, or `None` while the window has no grid yet or
 /// shows an unnamed buffer.
 fn win_basename(handle: &WolfCoreHandle, win: i64) -> Option<String> {
@@ -100,21 +78,15 @@ fn win_basename(handle: &WolfCoreHandle, win: i64) -> Option<String> {
 /// basename on timeout. Matches on the basename, because nvim reports the temp dir under
 /// `/private/var` where the test created it under `/var`.
 fn poll_win_basename(handle: &WolfCoreHandle, win: i64, leaf: usize, expected: &str) {
-    let deadline = Instant::now() + SETTLE_TIMEOUT;
-    loop {
-        let observed = win_basename(handle, win);
-        if observed.as_deref() == Some(expected) {
-            return;
-        }
-        if Instant::now() >= deadline {
-            panic!(
-                "rebuilt window {win} (leaf {leaf}) must show {expected:?}; last observed \
-                 {observed:?}. None means the handle never got a grid (not a live window); \
-                 the other leaf's name means the leaves were realized out of order"
-            );
-        }
-        sleep(POLL_INTERVAL);
-    }
+    poll_until(
+        &format!(
+            "rebuilt window {win} (leaf {leaf}) to show {expected:?}. None means the handle never \
+             got a grid (not a live window); the other leaf's name means the leaves were \
+             realized out of order"
+        ),
+        || win_basename(handle, win),
+        |observed| observed.as_deref() == Some(expected),
+    );
 }
 
 /// Commits one window holding one tab on `directory`, a vertical layout of the two panes
@@ -153,17 +125,8 @@ fn commit_and_restore(directory: &str, panes: [(u8, String); 2]) -> FfiAppTab {
 }
 
 /// Starts a core on `cwd` and waits for it to attach with its lone starting window.
-fn start_core(cwd: &str) -> WolfCoreHandle {
-    let handle = wolf_ffi_start(
-        common::init_lua_path().to_string_lossy().into_owned(),
-        cwd.to_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    poll("the core to attach (read_frame cols > 0)", || {
-        handle.read_frame().cols() > 0
-    });
+fn start_with_one_window(cwd: &Path) -> WolfCoreHandle {
+    let handle = start_attached(cwd);
     poll("a single live editor window at startup", || {
         live_windows(&handle).len() == ONE_WINDOW
     });
@@ -198,7 +161,7 @@ fn rebuild_tab_realizes_a_restored_saved_tab() {
             (EDIT, right.to_string_lossy().into_owned()),
         ],
     );
-    let handle = start_core(&cwd_str);
+    let handle = start_with_one_window(cwd.path());
     let handles = handle.rebuild_tab(&tab);
     assert_eq!(
         handles.len(),
@@ -232,7 +195,7 @@ fn rebuild_tab_realizes_a_restored_saved_tab() {
             (TERMINAL, term_dir.to_string_lossy().into_owned()),
         ],
     );
-    let handle = start_core(&cwd_str);
+    let handle = start_with_one_window(cwd.path());
     let handles = handle.rebuild_tab(&tab);
     assert_eq!(
         handles.len(),

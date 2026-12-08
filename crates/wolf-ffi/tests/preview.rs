@@ -45,19 +45,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    char_key, focus_markdown_source, live_window_count, send_ex_command, wait_for_attach,
-    wait_for_current_file, wait_for_markdown_active, wait_for_previews,
+    bufnr_for_suffix, char_key, esc_key, focus_markdown_source, live_window_count, poll_last,
+    ranked_snapshot, rows_ending_with, send_ex_command, start_attached, type_str,
+    wait_for_current_file, wait_for_frame_text, wait_for_markdown_active, wait_for_preview_active,
+    wait_for_previews, wait_for_ranked, wait_for_window_count, POLL_INTERVAL,
 };
-use wolf_ffi::{wolf_ffi_start, FfiBufferRow, FfiKeyEvent, FfiPreview};
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (filetype detection, the in-place `nvim_win_set_buf`, the out-of-band
-/// `wolf_preview` / `wolf_markdown_dirty` notifications) to settle. Mirrors the
-/// sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use wolf_ffi::{FfiBufferRow, FfiPreview};
 
 /// How long to keep re-reading `previews()` while asserting that a cursor did NOT
 /// appear for a source buffer that has never reported one. Generous, so a late
@@ -87,9 +80,6 @@ const CURSOR_AFTER_J: (u32, u32) = (2, 0);
 /// column is 1 (a byte/1-based regression would report 2).
 const CURSOR_AFTER_L: (u32, u32) = (2, 1);
 
-/// A `max` large enough that the assembled buffer set is never truncated.
-const RANKED_MAX: usize = 100;
-
 /// The single-pane window count: the in-place preview NEVER creates a pane, so a
 /// lone editor pane previewing stays a lone pane.
 const ONE_PANE: usize = 1;
@@ -97,69 +87,13 @@ const ONE_PANE: usize = 1;
 /// The two-pane window count reached after a typed `:vsplit`.
 const TWO_PANES: usize = 2;
 
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
-/// The Escape key (leaves insert mode back to normal mode).
-const KIND_ESC: u8 = 2;
-
-/// Builds an Escape `FfiKeyEvent` (kind=Esc), all modifiers false.
-fn esc_key() -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind: KIND_ESC,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
 /// Types `text` into the active buffer via the insert-mode path: an `i` to enter
 /// insert, then each printable character, then Escape back to normal mode so the
 /// buffer change is committed and observable.
 fn type_in_insert(handle: &wolf_ffi::WolfCoreHandle, text: &str) {
     handle.send_key(char_key('i'));
-    for c in text.chars() {
-        handle.send_key(char_key(c));
-    }
+    type_str(handle, text);
     handle.send_key(esc_key());
-}
-
-/// Blocks until `handle.is_preview_active()` equals `target`, then asserts it.
-///
-/// This is the deterministic barrier after an in-place `open_preview()`, which
-/// turns the ACTIVE pane into the preview pane. Without it, a following
-/// `focus_markdown_source` can read a STALE `is_markdown_active() == true` (the
-/// notification for the rebound active pane not having landed yet), return without
-/// cycling, and leave subsequent motions landing in the preview pane.
-fn wait_for_preview_active(handle: &wolf_ffi::WolfCoreHandle, target: bool, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = handle.is_preview_active();
-    while Instant::now() < deadline {
-        got = handle.is_preview_active();
-        if got == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        got, target,
-        "is_preview_active() should be {target} ({desc})"
-    );
-}
-
-/// Blocks until exactly `n` live editor window grids exist, then asserts it.
-fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut count = live_window_count(handle);
-    while Instant::now() < deadline {
-        count = live_window_count(handle);
-        if count == n {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(count, n, "there should be {n} live window grids ({desc})");
 }
 
 /// The `source_tick()` of the preview row whose `source_bufnr()` is `bufnr`, or
@@ -186,75 +120,9 @@ fn cursor_for_source(previews: &[FfiPreview], bufnr: i64) -> Option<(u32, u32)> 
         .map(|p| (p.source_cursor_line(), p.source_cursor_col()))
 }
 
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until the ACTIVE frame's rendered text
-/// contains `needle`. The frame is reconstructed by concatenating every resolved
-/// cell's text (row-major) from `read_frame()`. This deterministically witnesses
-/// that asynchronously-typed text has landed in AND rendered from the currently
-/// focused buffer — a pure read of the already-flushed frame that does NOT issue an
-/// RPC (so it cannot itself move focus). Panics with `needle` on timeout.
-fn wait_for_frame_text(handle: &wolf_ffi::WolfCoreHandle, needle: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut text = String::new();
-    while Instant::now() < deadline {
-        text = handle
-            .read_frame()
-            .cells()
-            .iter()
-            .map(|c| c.text())
-            .collect();
-        if text.contains(needle) {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!(
-        "timed out after {FLUSH_TIMEOUT:?} waiting for the active frame to render \
-         {needle:?} (last frame text: {text:?})"
-    );
-}
-
-/// A fresh buffer-picker snapshot ranked over the empty query (the picker snapshots
-/// `list_buffers()` at construction, so every read constructs a NEW picker).
-fn ranked_snapshot(handle: &wolf_ffi::WolfCoreHandle) -> Vec<FfiBufferRow> {
-    handle.buffer_picker().ranked(String::new(), RANKED_MAX)
-}
-
 /// The `display()` strings of a ranked snapshot, for assertion messages.
 fn displays(rows: &[FfiBufferRow]) -> Vec<String> {
     rows.iter().map(FfiBufferRow::display).collect()
-}
-
-/// The number of ranked rows whose `display()` ends with `suffix` (robust to
-/// cwd-relative vs. absolute display and `/var`↔`/private/var` symlinking).
-fn rows_ending_with(rows: &[FfiBufferRow], suffix: &str) -> usize {
-    rows.iter()
-        .filter(|r| r.display().ends_with(suffix))
-        .count()
-}
-
-/// The `bufnr()` of the first ranked row whose `display()` ends with `suffix`.
-fn bufnr_for_suffix(rows: &[FfiBufferRow], suffix: &str) -> Option<i64> {
-    rows.iter()
-        .find(|r| r.display().ends_with(suffix))
-        .map(FfiBufferRow::bufnr)
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until `predicate(&rows)` holds on a FRESH
-/// ranked picker snapshot, returning that snapshot. Panics with `desc` on timeout.
-fn wait_for_ranked(
-    handle: &wolf_ffi::WolfCoreHandle,
-    desc: &str,
-    predicate: impl Fn(&[FfiBufferRow]) -> bool,
-) -> Vec<FfiBufferRow> {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let rows = ranked_snapshot(handle);
-        if predicate(&rows) {
-            return rows;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a ranked picker snapshot ({desc})");
 }
 
 /// Asserts the pane-mode picker-union invariant on a ranked snapshot: the preview
@@ -270,13 +138,9 @@ fn assert_no_preview_rows(rows: &[FfiBufferRow], desc: &str) {
 
 #[test]
 fn preview_opens_in_place_and_round_trips_with_edit() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd holding a markdown file (heading + paragraph) and a plain
     // text file (the non-markdown gate case), kept alive until after `shutdown()`.
@@ -289,17 +153,8 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
     std::fs::write(tmp.path().join("notes.txt"), "plain text notes\n")
         .expect("failed to write notes.txt");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach -----------------------------------------------------------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
 
     // --- 2. The "is markdown" gate follows the active buffer's filetype -------
     send_ex_command(&handle, ":e alpha.md");
@@ -466,12 +321,9 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
 
 #[test]
 fn preview_picker_shows_one_cwd_relative_row_for_subdir_source() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // Seed the source in a subdirectory: the picker names it `docs/alpha.md`, pinning the union
     // listing for a relative-path source (no basename duplicate, no `Preview: ` row).
@@ -484,16 +336,8 @@ fn preview_picker_shows_one_cwd_relative_row_for_subdir_source() {
     )
     .expect("failed to write docs/alpha.md");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open docs/alpha.md (in the subdir) as the source ---------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e docs/alpha.md");
     wait_for_markdown_active(&handle, true, "after :e docs/alpha.md");
     // Barrier on alpha.md being current: the startup `Untitled.md` is already markdown, so the
@@ -545,12 +389,10 @@ fn preview_picker_shows_one_cwd_relative_row_for_subdir_source() {
 
 #[test]
 fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
-    let init_lua = common::init_lua_path();
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     std::fs::write(
         tmp.path().join("alpha.md"),
@@ -558,16 +400,8 @@ fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
     )
     .expect("failed to write alpha.md");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open alpha.md; split into TWO panes via typed :vsplit -----
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_markdown_active(&handle, true, "after :e alpha.md");
     wait_for_current_file(&handle, "alpha.md");
@@ -601,15 +435,10 @@ fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
     focus_markdown_source(&handle);
     // `active_win()` rides the async notification path, so poll it off the
     // preview window rather than reading it once.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut source_win = handle.active_win();
-    while Instant::now() < deadline {
-        source_win = handle.active_win();
-        if source_win > 0 && source_win != first_preview_win {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let source_win = poll_last(
+        || handle.active_win(),
+        |&source_win| source_win > 0 && source_win != first_preview_win,
+    );
     assert_ne!(
         source_win, first_preview_win,
         "the source pane must be the OTHER window"
@@ -661,12 +490,9 @@ fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
 
 #[test]
 fn render_preview_renders_latex_math_and_inlines_fonts() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd holding a markdown file with BOTH inline `$...$` and display
     // `$$...$$` LaTeX math. Kept alive until after `shutdown()`.
@@ -677,16 +503,8 @@ fn render_preview_renders_latex_math_and_inlines_fonts() {
     )
     .expect("failed to write math.md");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open math.md as the source and preview it in place --------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e math.md");
     wait_for_markdown_active(&handle, true, "after :e math.md");
     // Barrier on math.md being current: the startup `Untitled.md` is already markdown, so the
@@ -745,12 +563,9 @@ fn render_preview_renders_latex_math_and_inlines_fonts() {
 
 #[test]
 fn preview_file_repoints_pane_and_keeps_the_source_buflisted() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A temp cwd: alpha.md linking to beta.md at an anchor, beta.md, and a plain-text file for the
     // non-markdown gate. Kept alive until after `shutdown()`.
@@ -773,16 +588,8 @@ fn preview_file_repoints_pane_and_keeps_the_source_buflisted() {
     let beta_path = tmp.path().join("beta.md").to_string_lossy().into_owned();
     let txt_path = tmp.path().join("notes.txt").to_string_lossy().into_owned();
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open alpha.md as the source and preview it in place -------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_markdown_active(&handle, true, "after :e alpha.md");
     // Barrier on alpha.md being current: the startup `Untitled.md` is already markdown, so the
@@ -904,12 +711,9 @@ fn preview_file_repoints_pane_and_keeps_the_source_buflisted() {
 fn preview_buffer_binds_markdown_and_gates_non_markdown() {
     // `preview_buffer(win, bufnr)` previews an open buffer and returns its bufnr, or 0 for a
     // non-markdown one, the front-end's cue to fall back to `switch_buffer`.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     /// The heading typed into the startup `Untitled.md` buffer (the unsaved case).
     const HEADING: &str = "# Untitled Heading";
@@ -931,17 +735,9 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
     )
     .expect("failed to write gamma.md");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Type a heading into the unsaved markdown `Untitled.md` and wait for it to render (a
     // pure frame read), so the later render assertion has deterministic content.
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     wait_for_current_file(&handle, "Untitled.md");
     type_in_insert(&handle, HEADING);
     wait_for_frame_text(&handle, HEADING_TEXT);
@@ -1023,15 +819,10 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
     });
     // The render carries gamma.md's on-disk contents. The pull blocks but the bind's re-emit is
     // async, so poll like the siblings.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut html = handle.render_preview(gamma_bufnr);
-    while Instant::now() < deadline {
-        html = handle.render_preview(gamma_bufnr);
-        if html.contains("Gamma Heading") {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let html = poll_last(
+        || handle.render_preview(gamma_bufnr),
+        |html| html.contains("Gamma Heading"),
+    );
     assert!(
         html.contains("Gamma Heading"),
         "render_preview must contain the UNLOADED source's on-disk heading — an \
@@ -1053,15 +844,10 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
     });
     // The render reflects the source buffer's current lines; poll the blocking pull
     // until the typed heading shows up.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut html = handle.render_preview(untitled_bufnr);
-    while Instant::now() < deadline {
-        html = handle.render_preview(untitled_bufnr);
-        if html.contains(HEADING_TEXT) {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let html = poll_last(
+        || handle.render_preview(untitled_bufnr),
+        |html| html.contains(HEADING_TEXT),
+    );
     assert!(
         html.contains(HEADING_TEXT),
         "render_preview must contain the heading typed into the unsaved Untitled.md \
@@ -1083,12 +869,9 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
 fn preview_renders_untitled_buffer() {
     // A fresh session with no markdown on disk lands on a markdown `Untitled.md`, so the preview
     // gate passes.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // The un-numbered first name and the heading text we type into the buffer.
     const UNTITLED: &str = "Untitled.md";
@@ -1098,16 +881,8 @@ fn preview_renders_untitled_buffer() {
     // A fresh, empty temp cwd with no markdown file to open. Kept alive until after `shutdown()`.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach: the startup buffer is a markdown-named Untitled.md --------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     // `filetype=markdown` is set at naming time, so the "is markdown" gate is true
     // even though nothing was `:e`-opened.
     wait_for_markdown_active(&handle, true, "startup anonymous Untitled.md buffer");
@@ -1151,15 +926,10 @@ fn preview_renders_untitled_buffer() {
 
     // --- 5. render_preview() can race the typed heading on the async key channel, so poll until
     // the HTML contains it.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut html = handle.render_preview(source_bufnr);
-    while Instant::now() < deadline {
-        html = handle.render_preview(source_bufnr);
-        if html.contains(HEADING_TEXT) {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let html = poll_last(
+        || handle.render_preview(source_bufnr),
+        |html| html.contains(HEADING_TEXT),
+    );
     assert!(
         html.contains(HEADING_TEXT),
         "render_preview must contain the heading typed into the Untitled.md buffer \
@@ -1174,26 +944,15 @@ fn preview_renders_untitled_buffer() {
 fn preview_carries_the_source_buffers_cursor() {
     // Scroll-sync join: `previews()` exposes each row's source cursor from `markdown_cursors`.
     // See notes/crates/wolf-ffi/tests/preview.rs.md#scroll-sync-join
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     std::fs::write(tmp.path().join("alpha.md"), CURSOR_DOC).expect("failed to write alpha.md");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open alpha.md as the source ------------------------------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_markdown_active(&handle, true, "after :e alpha.md");
     // Barrier on alpha.md being current: the startup `Untitled.md` is already markdown, so the
@@ -1295,12 +1054,9 @@ fn preview_carries_the_source_buffers_cursor() {
 fn preview_cursor_defaults_to_zero_when_unreported() {
     // Cursor-unknown sentinel: a source that never reported a cursor reads `(0, 0)`.
     // See notes/crates/wolf-ffi/tests/preview.rs.md#cursor-unknown-sentinel
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     std::fs::write(tmp.path().join("alpha.md"), CURSOR_DOC).expect("failed to write alpha.md");
@@ -1313,16 +1069,8 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
     // resolution. `tmp.path()` is already absolute.
     let beta_path = tmp.path().join("beta.md").to_string_lossy().into_owned();
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach; open alpha.md and preview it in place ---------------------
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
     send_ex_command(&handle, ":e alpha.md");
     wait_for_markdown_active(&handle, true, "after :e alpha.md");
     wait_for_current_file(&handle, "alpha.md");

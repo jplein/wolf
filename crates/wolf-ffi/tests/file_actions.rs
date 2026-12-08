@@ -38,18 +38,8 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (the `:cd`/`:enew` notification round-trip) to settle. Mirrors the sibling
-/// tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{canonicalize, poll_last, start_attached, wait_for_cwd};
 
 /// Placeholder content for the temp file opened before `new_buffer`.
 const FILE_CONTENT: &str = "# new me\nbody\n";
@@ -77,71 +67,21 @@ fn is_untitled_name(name: &str) -> bool {
 
 #[test]
 fn file_actions_chdir_and_new_buffer() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session),
     // kept alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp_cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp_cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp_cwd.path());
 
     // --- 2. chdir(dir): cwd() follows, compared canonicalized (macOS `/var` -> `/private/var`).
     let target_dir = tempfile::tempdir().expect("failed to create temp chdir target dir");
-    let canonical_target = target_dir
-        .path()
-        .canonicalize()
-        .expect("failed to canonicalize the chdir target");
     handle.chdir(target_dir.path().to_string_lossy().into_owned());
-
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported_cwd = handle.cwd();
-    while Instant::now() < deadline {
-        reported_cwd = handle.cwd();
-        if !reported_cwd.is_empty() {
-            if let Ok(canonical_reported) = Path::new(&reported_cwd).canonicalize() {
-                if canonical_reported == canonical_target {
-                    break;
-                }
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    let canonical_reported = Path::new(&reported_cwd)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(&reported_cwd).to_path_buf());
-    assert_eq!(
-        canonical_reported, canonical_target,
-        "cwd() should follow handle.chdir (reported={reported_cwd:?}, target={canonical_target:?})"
-    );
+    wait_for_cwd(&handle, target_dir.path());
 
     // --- 3. open(file): current_file() reports a file under the original cwd, opened by
     // absolute path.
@@ -152,24 +92,13 @@ fn file_actions_chdir_and_new_buffer() {
         .expect("failed to canonicalize the file to open");
     handle.open(file_path.to_string_lossy().into_owned());
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if !current.is_empty() {
-            if let Ok(canonical_current) = Path::new(&current).canonicalize() {
-                if canonical_current == canonical_file {
-                    break;
-                }
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    let canonical_current = Path::new(&current)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(&current).to_path_buf());
+    let current = poll_last(
+        || handle.current_file(),
+        |current| canonicalize(current) == canonical_file,
+    );
     assert_eq!(
-        canonical_current, canonical_file,
+        canonicalize(&current),
+        canonical_file,
         "current_file() should report the opened file \
          (reported={current:?}, target={canonical_file:?})"
     );
@@ -179,15 +108,10 @@ fn file_actions_chdir_and_new_buffer() {
     const UNTITLED_2: &str = "Untitled 2.md";
     handle.new_buffer();
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_new = handle.current_file();
-    while Instant::now() < deadline {
-        after_new = handle.current_file();
-        if after_new.ends_with(UNTITLED_2) {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_new = poll_last(
+        || handle.current_file(),
+        |after_new| after_new.ends_with(UNTITLED_2),
+    );
     let basename = Path::new(&after_new)
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())

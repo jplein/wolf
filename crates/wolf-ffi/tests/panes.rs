@@ -35,20 +35,7 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{live_windows, send_ex_command};
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each pane-layout
-/// change (split/resize/focus/close) to settle. Mirrors the sibling tests'
-/// `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for a pane-layout change to surface. Mirrors the
-/// sibling tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{live_windows, poll_last, send_ex_command, start_attached, WINDOW_GRID_MIN};
 
 // -- Layout-intent discriminants (mirror `mod intent_kind`) -------------------
 /// `FfiLayoutIntent::kind()` for a window SPLIT.
@@ -57,9 +44,6 @@ const INTENT_KIND_SPLIT: u8 = 0;
 const ORIENTATION_VERTICAL: u8 = 1;
 
 // -- Window grids -------------------------------------------------------------
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid / cmdline
-/// strip; editor windows are >= 2 under `ext_multigrid`).
-const WINDOW_GRID_MIN: u64 = 2;
 /// The outer global grid id (painted by the cmdline strip).
 const OUTER_GRID: u64 = 1;
 
@@ -72,53 +56,19 @@ const RESIZE_ROWS: u16 = 20;
 
 #[test]
 fn panes_split_resize_focus_close() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session), kept
     // alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Baseline: exactly one window grid >= 2, which may surface a beat after the first frame.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut baseline = live_windows(&handle);
-    while Instant::now() < deadline {
-        baseline = live_windows(&handle);
-        if !baseline.is_empty() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let baseline = poll_last(|| live_windows(&handle), |baseline| !baseline.is_empty());
     assert_eq!(
         baseline.len(),
         1,
@@ -158,21 +108,19 @@ fn panes_split_resize_focus_close() {
     // `:vsplit` over `<C-w>v`: both emit the intent, but the Ex path is deterministic headless.
     send_ex_command(&handle, ":vsplit");
 
-    // drain_intents() DRAINS, so accumulate across polls until a SPLIT appears,
-    // capturing its scalar fields (the opaque intent itself is not retained).
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut split: Option<(u8, i64, i64)> = None; // (orientation, from, win)
-    while Instant::now() < deadline {
-        for intent in handle.drain_intents() {
-            if intent.kind() == INTENT_KIND_SPLIT {
-                split = Some((intent.orientation(), intent.from(), intent.win()));
-            }
-        }
-        if split.is_some() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    // drain_intents() DRAINS, so poll until a drain holds a SPLIT, capturing the
+    // (orientation, from, win) scalars of its last one.
+    let split = poll_last(
+        || {
+            handle
+                .drain_intents()
+                .iter()
+                .rev()
+                .find(|intent| intent.kind() == INTENT_KIND_SPLIT)
+                .map(|intent| (intent.orientation(), intent.from(), intent.win()))
+        },
+        Option::is_some,
+    );
     let (split_orientation, split_from, new_win) =
         split.expect("a :vsplit should emit a SPLIT layout intent within the timeout");
     assert_eq!(
@@ -194,15 +142,10 @@ fn panes_split_resize_focus_close() {
     );
 
     // --- 4. Poll windows() until TWO window grids ---------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_split = live_windows(&handle);
-    while Instant::now() < deadline {
-        after_split = live_windows(&handle);
-        if after_split.len() >= 2 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_split = poll_last(
+        || live_windows(&handle),
+        |after_split| after_split.len() >= 2,
+    );
     assert_eq!(
         after_split.len(),
         2,
@@ -233,15 +176,10 @@ fn panes_split_resize_focus_close() {
     // settles to exactly RESIZE_COLS.
     handle.resize_grid(new_grid, RESIZE_COLS, RESIZE_ROWS);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut resized = handle.read_frame_for_grid(new_grid);
-    while Instant::now() < deadline {
-        resized = handle.read_frame_for_grid(new_grid);
-        if resized.cols() == RESIZE_COLS {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let resized = poll_last(
+        || handle.read_frame_for_grid(new_grid),
+        |resized| resized.cols() == RESIZE_COLS,
+    );
     assert_eq!(
         resized.cols(),
         RESIZE_COLS,
@@ -253,15 +191,7 @@ fn panes_split_resize_focus_close() {
     // --- 6. focus_win(originalWin); poll active_win() until it matches ------
     handle.focus_win(original_win);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut focused = handle.active_win();
-    while Instant::now() < deadline {
-        focused = handle.active_win();
-        if focused == original_win {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let focused = poll_last(|| handle.active_win(), |&focused| focused == original_win);
     assert_eq!(
         focused, original_win,
         "active_win() should follow focus_win(original_win) (got {focused})"
@@ -272,15 +202,10 @@ fn panes_split_resize_focus_close() {
     let closed_win = original_win;
     send_ex_command(&handle, ":close");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_close = live_windows(&handle);
-    while Instant::now() < deadline {
-        after_close = live_windows(&handle);
-        if after_close.len() == 1 && handle.grid_for_win(closed_win) == 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_close = poll_last(
+        || live_windows(&handle),
+        |after_close| after_close.len() == 1 && handle.grid_for_win(closed_win) == 0,
+    );
     assert_eq!(
         after_close.len(),
         1,

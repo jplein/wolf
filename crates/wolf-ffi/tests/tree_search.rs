@@ -30,19 +30,9 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_ancestors_to_reveal, wolf_ffi_start};
-
-/// Generous overall timeout for nvim `--embed` startup plus the streaming
-/// file-search traversal to surface the seeded files. Mirrors `file_search`'s
-/// `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for the streaming traversal / `current_file` to
-/// settle. Mirrors `file_search`'s `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{canonicalize, poll_last, start_core, FLUSH_TIMEOUT};
+use wolf_ffi::wolf_ffi_ancestors_to_reveal;
 
 // -- seeded layout: a nested tree, a top-level file, a listed dotfile, a gitignored file --
 const DIR_SRC: &str = "src";
@@ -58,10 +48,9 @@ const FILE_IGNORED: &str = "ignored.md";
 
 #[test]
 fn tree_search_projects_children_and_reveals_current_file() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let init_lua = common::init_lua_path();
 
@@ -87,26 +76,11 @@ fn tree_search_projects_children_and_reveals_current_file() {
         .canonicalize()
         .expect("failed to canonicalize temp cwd");
 
-    // Argument order mirrors `file_search` exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua, tmp.path());
 
     // --- cwd() stays empty until nvim's `wolf_cwd` report lands just after start, so poll.
     // A later `:cd` re-root is flaky headless and is left to manual smoke.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported_cwd = handle.cwd();
-    while Instant::now() < deadline {
-        reported_cwd = handle.cwd();
-        if !reported_cwd.is_empty() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let reported_cwd = poll_last(|| handle.cwd(), |reported_cwd| !reported_cwd.is_empty());
     assert!(
         !reported_cwd.is_empty(),
         "cwd() should report nvim's live working directory within {FLUSH_TIMEOUT:?} \
@@ -126,18 +100,15 @@ fn tree_search_projects_children_and_reveals_current_file() {
     let tree = handle.start_tree_search();
 
     // --- children_of("") streams in from a background worker: poll until the top level appears.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut top = tree.children_of(String::new());
-    while Instant::now() < deadline {
-        top = tree.children_of(String::new());
-        let dirs_present = top.iter().any(|n| n.is_dir() && n.name() == DIR_SRC)
-            && top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS);
-        let readme_present = top.iter().any(|n| !n.is_dir() && n.name() == FILE_README);
-        if dirs_present && readme_present {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let top = poll_last(
+        || tree.children_of(String::new()),
+        |top| {
+            let dirs_present = top.iter().any(|n| n.is_dir() && n.name() == DIR_SRC)
+                && top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS);
+            let readme_present = top.iter().any(|n| !n.is_dir() && n.name() == FILE_README);
+            dirs_present && readme_present
+        },
+    );
 
     // --- version() is > 0 once entries have streamed; kept to prove it never decreases later.
     let v1: u64 = tree.version();
@@ -319,38 +290,19 @@ fn tree_search_projects_children_and_reveals_current_file() {
         .canonicalize()
         .expect("opened path src/main.rs should exist on disk");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if !current.is_empty() {
-            if let Ok(canonical_current) = Path::new(&current).canonicalize() {
-                if canonical_current == canonical_opened {
-                    break;
-                }
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    let canonical_current = Path::new(&current)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(&current).to_path_buf());
+    let current = poll_last(
+        || handle.current_file(),
+        |current| canonicalize(current) == canonical_opened,
+    );
     assert_eq!(
-        canonical_current, canonical_opened,
+        canonicalize(&current),
+        canonical_opened,
         "current_file() should equal the opened path after :e \
          (current={current:?}, opened={main_abs:?})"
     );
 
     // --- core stays responsive after open -----------------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let frame = poll_last(|| handle.read_frame(), |frame| frame.cols() > 0);
     assert!(
         frame.cols() > 0,
         "core should stay responsive after open() (frame cols, got {})",

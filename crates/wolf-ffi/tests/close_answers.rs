@@ -13,46 +13,16 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{start_attached, KIND_CHAR};
-use wolf_ffi::{FfiKeyEvent, WolfCoreHandle};
-
-/// How long a poll waits for the bridge's answer to change. Mirrors `commands.rs`'s.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an answer. Mirrors `commands.rs`'s.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// `mod kind`'s Escape discriminant.
-const KIND_ESC: u8 = 2;
+use common::{esc_key, key_event, poll_last, start_attached, FLUSH_TIMEOUT, KIND_CHAR};
+use wolf_ffi::WolfCoreHandle;
 
 /// `mod liveness`'s `DEAD`, which a handle whose core is gone reports.
 const LIVENESS_DEAD: u8 = 2;
 
-/// A key event of `kind` and `ch`, with Ctrl as given and no other modifier.
-fn key_event(kind: u8, ch: char, ctrl: bool) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind,
-        ch: ch as u32,
-        fnum: 0,
-        ctrl,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
 /// Polls `ask` until it answers `want`, and panics after [`FLUSH_TIMEOUT`] with `desc` and the
 /// last answer.
 fn poll_answer(desc: &str, want: u8, ask: impl Fn() -> u8) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = ask();
-    while got != want && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
-        got = ask();
-    }
+    let got = poll_last(ask, |&got| got == want);
     assert_eq!(
         got, want,
         "timed out after {FLUSH_TIMEOUT:?} waiting for {desc}; the last answer was {got}"
@@ -67,7 +37,7 @@ fn waiting_crosses_the_bridge_as_3() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle: WolfCoreHandle = start_attached(&tmp);
+    let handle: WolfCoreHandle = start_attached(tmp.path());
 
     handle.send_key(key_event(KIND_CHAR, 'w', true));
     poll_answer(
@@ -91,7 +61,7 @@ fn waiting_crosses_the_bridge_as_3() {
          means Neovim echoed a refusal inside the wait"
     );
 
-    handle.send_key(key_event(KIND_ESC, '\0', false));
+    handle.send_key(esc_key());
     poll_answer(
         "request_unsaved() to answer 2 (CLEAN) once Escape answers the wait",
         2,
@@ -110,7 +80,7 @@ fn kill_takes_the_core_out() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
     assert_eq!(
         handle.liveness(),
         0,

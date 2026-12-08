@@ -19,23 +19,13 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{char_key, deescape, send_ex_command};
-use wolf_ffi::{wolf_ffi_start, FfiColor, FfiKeyEvent, WolfCoreHandle};
-
-/// Generous overall timeout for nvim `--embed` startup plus each cmdline / pum /
-/// toast change to settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / a cmdline change to surface. Mirrors
-/// the sibling tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{
+    char_key, deescape, named_key, poll_last, poll_until, send_ex_command, start_attached,
+    type_str, KIND_ESC,
+};
+use wolf_ffi::{FfiColor, WolfCoreHandle};
 
 // -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
-/// The Esc key (aborts the command line).
-const KIND_ESC: u8 = 2;
 /// The Tab key (triggers cmdline completion).
 const KIND_TAB: u8 = 3;
 /// The Left arrow (a harmless movement key used to dismiss the toast).
@@ -62,28 +52,6 @@ const LIST_CMD_KIND: &str = "list_cmd";
 /// `ErrorMsg` highlight — so its resolved fg differs from an unstyled echo.
 const BOGUS_EX_COMMAND: &str = "Zzzboguscommand";
 
-/// Builds a modifier-less `FfiKeyEvent` for a non-character key `kind`.
-fn plain_key(kind: u8) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types each char of `s` through the same `send_key` / `FfiKeyEvent` path the
-/// generated Swift glue uses. Does NOT press Enter (callers that want to observe
-/// the live command line must not execute it).
-fn type_str(handle: &WolfCoreHandle, s: &str) {
-    for c in s.chars() {
-        handle.send_key(char_key(c));
-    }
-}
-
 /// The flattened toast content: each line's chunk texts concatenated, lines joined
 /// with `\n`. Used for substring assertions across the bridge.
 fn toast_text(handle: &WolfCoreHandle) -> String {
@@ -100,10 +68,12 @@ fn toast_text(handle: &WolfCoreHandle) -> String {
 /// then returns the resolved fg of the first chunk of the first line. Panics on
 /// timeout or if the surfaced toast is missing a first chunk.
 fn poll_first_chunk_fg(handle: &WolfCoreHandle, needle: &str) -> FfiColor {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let toast = handle.toast();
-        if toast.visible() && toast_text(handle).contains(needle) {
+    let fg = poll_last(
+        || {
+            let toast = handle.toast();
+            if !(toast.visible() && toast_text(handle).contains(needle)) {
+                return None;
+            }
             let lines = toast.lines();
             let first_line = lines
                 .first()
@@ -112,14 +82,11 @@ fn poll_first_chunk_fg(handle: &WolfCoreHandle, needle: &str) -> FfiColor {
             let first_chunk = chunks
                 .first()
                 .expect("the first toast line should have a chunk");
-            return first_chunk.fg();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for a toast whose text contains {needle:?}"
-        );
-        sleep(POLL_INTERVAL);
-    }
+            Some(first_chunk.fg())
+        },
+        Option::is_some,
+    );
+    fg.unwrap_or_else(|| panic!("timed out waiting for a toast whose text contains {needle:?}"))
 }
 
 /// The toast keeps Neovim's STYLED color resolved in Rust, not a flattened
@@ -134,34 +101,12 @@ fn poll_first_chunk_fg(handle: &WolfCoreHandle, needle: &str) -> FfiColor {
 /// softening.
 #[test]
 fn emsg_toast_keeps_styled_color() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
-    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // Poll read_frame() until attached (cols > 0).
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if handle.read_frame().cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
     }
-    assert!(
-        handle.read_frame().cols() > 0,
-        "core should attach and report a non-empty active frame (cols)"
-    );
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let handle = start_attached(tmp.path());
 
     // 1. A plain, unstyled `list_cmd` echo -> capture its first-chunk fg. Typing
     //    `:` for this command is a dismissing key that clears any prior toast.
@@ -200,13 +145,9 @@ fn emsg_toast_keeps_styled_color() {
 
 #[test]
 fn cmdline_pum_and_toast_over_the_bridge() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A temp cwd seeded so `:e Fi` completes against it. It is nvim's working dir, so keep the
     // guard alive until after `shutdown()`.
@@ -215,50 +156,21 @@ fn cmdline_pum_and_toast_over_the_bridge() {
         std::fs::write(tmp.path().join(name), "x\n").expect("failed to write seed file");
     }
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. `:` then `e Fi` -> handle.cmdline() active with the typed text ---
     handle.send_key(char_key(':'));
     type_str(&handle, CMDLINE_TEXT);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let cm = handle.cmdline();
-        if cm.active() && cm.firstc() == EX_FIRSTC && cm.text() == CMDLINE_TEXT {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "cmdline() never reported active firstc `:` text `e Fi` (active={}, firstc={:?}, text={:?})",
-            cm.active(),
-            cm.firstc(),
-            cm.text()
-        );
-        sleep(POLL_INTERVAL);
-    }
+    poll_until(
+        "cmdline() to report active firstc `:` text `e Fi` (active, firstc, text)",
+        || {
+            let cm = handle.cmdline();
+            (cm.active(), cm.firstc(), cm.text())
+        },
+        |(active, firstc, text)| *active && firstc == EX_FIRSTC && text == CMDLINE_TEXT,
+    );
     let cm = handle.cmdline();
     assert!(
         cm.active(),
@@ -277,23 +189,18 @@ fn cmdline_pum_and_toast_over_the_bridge() {
     );
 
     // --- 3. <Tab> -> handle.pum() visible with the two `Fi` files -----------
-    handle.send_key(plain_key(KIND_TAB));
+    handle.send_key(named_key(KIND_TAB));
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let pum = handle.pum();
-        if pum.visible() && pum.items().len() >= MIN_PUM_ITEMS {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "pum() never became visible with >= {MIN_PUM_ITEMS} items after <Tab> \
-             (visible={}, items={})",
-            pum.visible(),
-            pum.items().len()
-        );
-        sleep(POLL_INTERVAL);
-    }
+    poll_until(
+        &format!(
+            "pum() to become visible with >= {MIN_PUM_ITEMS} items after <Tab> (visible, items)"
+        ),
+        || {
+            let pum = handle.pum();
+            (pum.visible(), pum.items().len())
+        },
+        |&(visible, items)| visible && items >= MIN_PUM_ITEMS,
+    );
     let pum = handle.pum();
     assert!(pum.visible(), "pum() should be visible after <Tab>");
     assert!(
@@ -321,14 +228,11 @@ fn cmdline_pum_and_toast_over_the_bridge() {
     );
 
     // --- 4. <Esc> -> cmdline inactive AND pum hidden ------------------------
-    handle.send_key(plain_key(KIND_ESC));
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if !handle.cmdline().active() && !handle.pum().visible() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    handle.send_key(named_key(KIND_ESC));
+    poll_last(
+        || !handle.cmdline().active() && !handle.pum().visible(),
+        |&closed| closed,
+    );
     assert!(
         !handle.cmdline().active(),
         "cmdline() should be inactive after <Esc>"
@@ -344,17 +248,13 @@ fn cmdline_pum_and_toast_over_the_bridge() {
         r#":lua vim.api.nvim_echo({{"line one\n"},{"line two"}}, false, { kind = "list_cmd" })"#,
     );
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let toast = handle.toast();
-        if toast.visible() {
+    poll_last(
+        || {
             let text = toast_text(&handle);
-            if text.contains("line one") && text.contains("line two") {
-                break;
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
+            handle.toast().visible() && text.contains("line one") && text.contains("line two")
+        },
+        |&shown| shown,
+    );
     let toast = handle.toast();
     assert!(toast.visible(), "toast() should be visible after the echo");
     assert_eq!(
@@ -390,14 +290,8 @@ fn cmdline_pum_and_toast_over_the_bridge() {
     );
 
     // --- 6. A movement key clears the toast across the bridge ---------------
-    handle.send_key(plain_key(KIND_LEFT));
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if !handle.toast().visible() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    handle.send_key(named_key(KIND_LEFT));
+    poll_last(|| !handle.toast().visible(), |&cleared| cleared);
     assert!(
         !handle.toast().visible(),
         "toast() should clear after a movement key (dismiss-on-input across the bridge)"

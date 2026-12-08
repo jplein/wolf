@@ -40,18 +40,9 @@
 mod common;
 
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::send_ex_command;
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each theme change to
-/// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / a theme change to surface. Mirrors
-/// the sibling tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{poll_last, send_ex_command, start_attached};
 
 /// How long to let the startup redraws (default colors, emit-once) settle after
 /// attach before capturing the pre-theme cursor-fill baseline, so the baseline
@@ -70,42 +61,16 @@ const TITLEBAR_BG: u32 = 0x0010_1010;
 
 #[test]
 fn theme_titlebar_and_cursor_follow_wolf_groups() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session),
     // kept alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Baseline: no Wolf groups, so titlebar channels are unset, as before the first emit.
     let baseline_bg = handle.theme_titlebar_bg();
@@ -143,15 +108,7 @@ fn theme_titlebar_and_cursor_follow_wolf_groups() {
     send_ex_command(&handle, ":doautocmd ColorScheme");
 
     // Poll until the titlebar bg surfaces as set with the exact packed rgb.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut titlebar_bg = handle.theme_titlebar_bg();
-    while Instant::now() < deadline {
-        titlebar_bg = handle.theme_titlebar_bg();
-        if titlebar_bg.set {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let titlebar_bg = poll_last(|| handle.theme_titlebar_bg(), |titlebar_bg| titlebar_bg.set);
     assert!(
         titlebar_bg.set,
         "theme_titlebar_bg() should become set after :hi WolfTitlebar + \
@@ -194,17 +151,15 @@ fn theme_titlebar_and_cursor_follow_wolf_groups() {
 
     // Poll until BOTH fallbacks land: the titlebar unset again AND the cursor
     // fill back at the pre-theme reverse-video baseline captured in step 2.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut cleared_bg = handle.theme_titlebar_bg();
-    let mut cleared_fill = handle.read_frame().cursor_fill();
-    while Instant::now() < deadline {
-        cleared_bg = handle.theme_titlebar_bg();
-        cleared_fill = handle.read_frame().cursor_fill();
-        if !cleared_bg.set && cleared_fill.rgb == baseline_fill.rgb {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let (cleared_bg, cleared_fill) = poll_last(
+        || {
+            (
+                handle.theme_titlebar_bg(),
+                handle.read_frame().cursor_fill(),
+            )
+        },
+        |(cleared_bg, cleared_fill)| !cleared_bg.set && cleared_fill.rgb == baseline_fill.rgb,
+    );
     assert!(
         !cleared_bg.set,
         "theme_titlebar_bg() should revert to unset after :hi clear WolfTitlebar \

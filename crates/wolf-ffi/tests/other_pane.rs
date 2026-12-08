@@ -34,18 +34,12 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use common::{
-    live_window_count, live_windows, seed_markdown_cwd, send_ex_command, start_attached,
-    wait_for_active_win, wait_for_current_file, wait_for_markdown_active, wait_for_previews,
+    live_window_count, live_windows, poll, poll_last, rows_ending_with, seed_markdown_cwd,
+    send_ex_command, start_attached, wait_for_active_win, wait_for_current_file,
+    wait_for_markdown_active, wait_for_nonzero_active_win, wait_for_preview_active,
+    wait_for_previews, wait_for_ranked, wait_for_window_count, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
-use wolf_ffi::{FfiBufferRow, FfiPreview};
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (filetype detection, the split+bind, the out-of-band `wolf_preview` /
-/// `wolf_current_file` notifications) to settle. Mirrors the siblings.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use wolf_ffi::FfiPreview;
 
 /// How long to keep draining intents while asserting that a Split did NOT happen.
 /// Generous, so a late out-of-band Split intent cannot sneak past the NEGATIVE
@@ -62,10 +56,6 @@ const TWO_PANES: usize = 2;
 /// terminal pane (source pane + terminal pane or drawer + new split).
 const THREE_WINDOWS: usize = 3;
 
-/// A `max` large enough that the assembled buffer set is never truncated.
-/// Mirrors `preview.rs`.
-const RANKED_MAX: usize = 100;
-
 /// `terminal_target::SPLIT_VERTICAL`: show a session in a vertical split of the window.
 const TARGET_SPLIT_VERTICAL: u8 = 2;
 
@@ -80,123 +70,44 @@ const ORIENTATION_VERTICAL: u8 = 1;
 /// window through this intent.
 const INTENT_KIND_DRAWER_OPEN: u8 = 2;
 
-/// Blocks until `handle.is_preview_active()` equals `target`, then asserts it.
-fn wait_for_preview_active(handle: &wolf_ffi::WolfCoreHandle, target: bool, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut got = handle.is_preview_active();
-    while Instant::now() < deadline {
-        got = handle.is_preview_active();
-        if got == target {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        got, target,
-        "is_preview_active() should be {target} ({desc})"
-    );
-}
-
-/// Blocks until exactly `n` live editor window grids exist, then asserts it.
-fn wait_for_window_count(handle: &wolf_ffi::WolfCoreHandle, n: usize, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut count = live_window_count(handle);
-    while Instant::now() < deadline {
-        count = live_window_count(handle);
-        if count == n {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(count, n, "there should be {n} live window grids ({desc})");
-}
-
-/// Blocks until `handle.active_win()` is nonzero, returning it.
-fn wait_for_some_active_win(handle: &wolf_ffi::WolfCoreHandle) -> i64 {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let got = handle.active_win();
-        if got != 0 {
-            return got;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a nonzero active_win()");
-}
-
-/// Polls `drain_intents()` until a SPLIT intent appears, returning its
-/// `(orientation, from, win)` scalars. Draining accumulates across polls (each
-/// call empties the queue). Panics with `desc` on timeout.
+/// Polls `drain_intents()` until a SPLIT intent appears, returning the
+/// `(orientation, from, win)` scalars of the last one drained with it. Panics with
+/// `desc` on timeout.
 fn poll_for_split_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> (u8, i64, i64) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut split: Option<(u8, i64, i64)> = None;
-    while Instant::now() < deadline {
-        for intent in handle.drain_intents() {
-            if intent.kind() == INTENT_KIND_SPLIT {
-                split = Some((intent.orientation(), intent.from(), intent.win()));
-            }
-        }
-        if let Some(s) = split {
-            return s;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a SPLIT layout intent ({desc})");
+    let split = poll_last(
+        || {
+            handle
+                .drain_intents()
+                .iter()
+                .rev()
+                .find(|intent| intent.kind() == INTENT_KIND_SPLIT)
+                .map(|intent| (intent.orientation(), intent.from(), intent.win()))
+        },
+        Option::is_some,
+    );
+    split.unwrap_or_else(|| {
+        panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a SPLIT layout intent ({desc})")
+    })
 }
 
-/// Polls `drain_intents()` until a DRAWER_OPEN intent appears, returning its
-/// `win()` (the drawer window handle). Draining accumulates across polls. Panics
-/// with `desc` on timeout.
+/// Polls `drain_intents()` until a DRAWER_OPEN intent appears, returning the `win()`
+/// (the drawer window handle) of the last one drained with it. Panics with `desc` on
+/// timeout.
 fn poll_for_drawer_open_intent(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> i64 {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut drawer_win: Option<i64> = None;
-    while Instant::now() < deadline {
-        for intent in handle.drain_intents() {
-            if intent.kind() == INTENT_KIND_DRAWER_OPEN {
-                drawer_win = Some(intent.win());
-            }
-        }
-        if let Some(win) = drawer_win {
-            return win;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a DRAWER_OPEN layout intent ({desc})");
-}
-
-/// A fresh buffer-picker snapshot ranked over the empty query (the picker
-/// snapshots `list_buffers()` at construction, so every read constructs a NEW
-/// picker). Mirrors `preview.rs`.
-fn ranked_snapshot(handle: &wolf_ffi::WolfCoreHandle) -> Vec<FfiBufferRow> {
-    handle.buffer_picker().ranked(String::new(), RANKED_MAX)
-}
-
-/// The number of ranked rows whose `display()` ends with `suffix` (robust to
-/// cwd-relative vs. absolute display and `/var`<->`/private/var` symlinking).
-/// Mirrors `preview.rs`.
-fn rows_ending_with(rows: &[FfiBufferRow], suffix: &str) -> usize {
-    rows.iter()
-        .filter(|r| r.display().ends_with(suffix))
-        .count()
-}
-
-/// Blocks (bounded by [`FLUSH_TIMEOUT`]) until `predicate(&rows)` holds on a
-/// FRESH ranked picker snapshot, returning that snapshot. Panics with `desc` on
-/// timeout. Mirrors `preview.rs`.
-fn wait_for_ranked(
-    handle: &wolf_ffi::WolfCoreHandle,
-    desc: &str,
-    predicate: impl Fn(&[FfiBufferRow]) -> bool,
-) -> Vec<FfiBufferRow> {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let rows = ranked_snapshot(handle);
-        if predicate(&rows) {
-            return rows;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a ranked picker snapshot ({desc})");
+    let drawer_win = poll_last(
+        || {
+            handle
+                .drain_intents()
+                .iter()
+                .rev()
+                .find(|intent| intent.kind() == INTENT_KIND_DRAWER_OPEN)
+                .map(|intent| intent.win())
+        },
+        Option::is_some,
+    );
+    drawer_win.unwrap_or_else(|| {
+        panic!("timed out after {FLUSH_TIMEOUT:?} waiting for a DRAWER_OPEN layout intent ({desc})")
+    })
 }
 
 /// Keeps draining intents for [`NEGATIVE_SETTLE`] and asserts NO Split intent
@@ -229,17 +140,16 @@ fn open_alpha(handle: &wolf_ffi::WolfCoreHandle) {
 #[test]
 fn preview_in_other_splits_right_and_keeps_focus() {
     // Case 1 (split-preview) + case 7 (post-shutdown neutrals).
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md active in the single editor pane ------------------------
     open_alpha(&handle);
-    let from_win = wait_for_some_active_win(&handle);
+    let from_win = wait_for_nonzero_active_win(&handle);
     // Discard any startup intents so the Split observed below is OURS.
     let _ = handle.drain_intents();
 
@@ -320,13 +230,12 @@ fn preview_in_other_splits_right_and_keeps_focus() {
 fn edit_in_other_splits_and_moves_focus_to_the_source_editor() {
     // Case 2 (split-edit): the scratch stays in the new right window, the source binds into the
     // original left one and takes focus.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md, then the in-place preview (active pane becomes preview) --
     open_alpha(&handle);
@@ -400,13 +309,12 @@ fn edit_in_other_splits_and_moves_focus_to_the_source_editor() {
 #[test]
 fn preview_in_other_reuses_an_existing_pane_without_splitting() {
     // Case 3 (reuse-preview): passing an open second pane reuses it, with no Split and no focus move.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md, then a typed :vsplit into TWO editor panes --------------
     open_alpha(&handle);
@@ -417,7 +325,7 @@ fn preview_in_other_reuses_an_existing_pane_without_splitting() {
     wait_for_window_count(&handle, TWO_PANES, "after the typed :vsplit");
 
     // The active pane is the new split; the OTHER pane is the reuse target.
-    let active = wait_for_some_active_win(&handle);
+    let active = wait_for_nonzero_active_win(&handle);
     let other_win = live_windows(&handle)
         .iter()
         .map(|(_, win)| *win)
@@ -465,13 +373,12 @@ fn preview_in_other_reuses_an_existing_pane_without_splitting() {
 #[test]
 fn edit_in_other_reuses_an_existing_pane_and_focuses_it() {
     // Case 4 (reuse-edit): the source binds into the passed pane and focuses it; the preview stays.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md, :vsplit, then the in-place preview in the ACTIVE pane ----
     open_alpha(&handle);
@@ -534,16 +441,15 @@ fn edit_in_other_reuses_an_existing_pane_and_focuses_it() {
 fn gates_reject_without_splitting_and_invalid_target_falls_back_to_split() {
     // Cases 5 (gates) and 6 (invalid target): the gate runs before any split, so a rejected call
     // leaves the layout untouched.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // alpha.md plus a plain-text file for the non-markdown gate case.
     let tmp = seed_markdown_cwd();
     std::fs::write(tmp.path().join("notes.txt"), "plain text notes\n")
         .expect("failed to write notes.txt");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. Non-markdown gate: preview_in_other(0) is a 0 no-op, NO split -----
     send_ex_command(&handle, ":e notes.txt");
@@ -588,7 +494,7 @@ fn gates_reject_without_splitting_and_invalid_target_falls_back_to_split() {
     );
 
     // --- 3. Invalid target (the active window ITSELF) -> split fallback -------
-    let active = wait_for_some_active_win(&handle);
+    let active = wait_for_nonzero_active_win(&handle);
     let _ = handle.drain_intents();
     let source_bufnr = handle.preview_in_other(active);
     assert!(
@@ -682,32 +588,27 @@ fn assert_terminal_target_rejected(
 fn drawer_target_is_rejected_and_falls_back_to_split() {
     // The drawer is never a bind target (`w:wolf_drawer`), so passing it takes the split path and
     // the drawer keeps its session.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
     common::pin_default_shell();
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md active in the single editor pane ------------------------
     open_alpha(&handle);
-    let source_win = wait_for_some_active_win(&handle);
+    let source_win = wait_for_nonzero_active_win(&handle);
 
     // --- 2. Open the terminal drawer; capture its window from DRAWER_OPEN -----
     handle.toggle_terminal();
     let drawer_win = poll_for_drawer_open_intent(&handle, "toggle_terminal opens the drawer");
     assert_ne!(drawer_win, 0, "the drawer window handle must be nonzero");
     wait_for_window_count(&handle, TWO_PANES, "the drawer window is open");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while handle.win_buffer(drawer_win).terminal() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "the drawer window {drawer_win} must show a core session"
-        );
-        sleep(POLL_INTERVAL);
-    }
+    poll(
+        &format!("the drawer window {drawer_win} to show a core session"),
+        || handle.win_buffer(drawer_win).terminal() != 0,
+    );
     let session = handle.win_buffer(drawer_win).terminal();
 
     // --- 3. Focus back in the markdown pane, as a front-end does on a click ---
@@ -726,17 +627,16 @@ fn drawer_target_is_rejected_and_falls_back_to_split() {
 fn terminal_pane_target_is_rejected_and_falls_back_to_split() {
     // A split terminal pane is never a bind target (`b:wolf_terminal_id`), so passing it takes the
     // split path and the pane keeps its session.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md active in the single editor pane ------------------------
     open_alpha(&handle);
-    let source_win = wait_for_some_active_win(&handle);
+    let source_win = wait_for_nonzero_active_win(&handle);
     let _ = handle.drain_intents();
 
     // --- 2. A terminal pane in a vertical split of it -------------------------
@@ -770,13 +670,12 @@ fn terminal_pane_target_is_rejected_and_falls_back_to_split() {
 fn edit_in_other_falls_back_to_edit_when_the_source_bufnr_is_stale() {
     // Stale-bufnr fallback: with the source wiped, `wolf_edit_in_other` `:edit`s its path and still
     // returns non-zero, unlike `wolf_edit_source`.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = seed_markdown_cwd();
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     // --- 1. alpha.md, then the in-place preview (active pane becomes preview) --
     open_alpha(&handle);

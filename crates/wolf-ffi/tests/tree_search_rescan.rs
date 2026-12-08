@@ -13,24 +13,10 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use common::{char_key, send_ex_command};
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, WolfCoreHandle};
-
-/// Generous overall timeout for nvim `--embed` startup plus the streaming
-/// traversal AND each debounced rescan (default 200 ms debounce + a tiny-tree
-/// walk). Mirrors `tree_search.rs`'s `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for the traversal / a rescan to surface. Mirrors
-/// `tree_search.rs`'s `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-// -- FfiKeyEvent.kind discriminants (mirror `wolf-ffi/src/discriminants.rs` `mod kind`) --
-/// The Esc key (leaves insert mode).
-const KIND_ESC: u8 = 2;
+use common::{
+    char_key, named_key, poll_last, send_ex_command, start_core, type_str, FLUSH_TIMEOUT, KIND_ESC,
+};
 
 // -- seeded layout: a dir and a top-level file, so ordering has both kinds and delete has survivors
 const DIR_DOCS: &str = "docs";
@@ -39,33 +25,11 @@ const FILE_README: &str = "README.md";
 /// The file created THROUGH nvim after the baseline settles, then deleted.
 const FILE_FRESH: &str = "fresh.md";
 
-/// Builds a modifier-less `FfiKeyEvent` for a non-character key `kind`.
-fn plain_key(kind: u8) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
-}
-
-/// Types each char of `s` through the same `send_key` / `FfiKeyEvent` path the
-/// generated Swift glue uses.
-fn type_str(handle: &WolfCoreHandle, s: &str) {
-    for c in s.chars() {
-        handle.send_key(char_key(c));
-    }
-}
-
 #[test]
 fn tree_search_rescan_reflects_write_and_delete() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let init_lua = common::init_lua_path();
 
@@ -83,26 +47,11 @@ fn tree_search_rescan_reflects_write_and_delete() {
         .canonicalize()
         .expect("failed to canonicalize temp cwd");
 
-    // Argument order mirrors `tree_search` exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua, tmp.path());
 
     // Readiness gate before driving keys: `cwd()` stays empty until nvim's first `wolf_cwd`
     // report, so poll it non-empty, as `tree_search` does.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported_cwd = handle.cwd();
-    while Instant::now() < deadline {
-        reported_cwd = handle.cwd();
-        if !reported_cwd.is_empty() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let reported_cwd = poll_last(|| handle.cwd(), |reported_cwd| !reported_cwd.is_empty());
     assert!(
         !reported_cwd.is_empty(),
         "cwd() should report nvim's live working directory within {FLUSH_TIMEOUT:?}"
@@ -120,17 +69,13 @@ fn tree_search_rescan_reflects_write_and_delete() {
     let tree = handle.start_tree_search();
 
     // --- baseline: root children stream in from a background worker; poll until both appear.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut top = tree.children_of(String::new());
-    while Instant::now() < deadline {
-        top = tree.children_of(String::new());
-        let docs_present = top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS);
-        let readme_present = top.iter().any(|n| !n.is_dir() && n.name() == FILE_README);
-        if docs_present && readme_present {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let top = poll_last(
+        || tree.children_of(String::new()),
+        |top| {
+            top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS)
+                && top.iter().any(|n| !n.is_dir() && n.name() == FILE_README)
+        },
+    );
     assert!(
         top.iter().any(|n| n.is_dir() && n.name() == DIR_DOCS)
             && top.iter().any(|n| !n.is_dir() && n.name() == FILE_README),
@@ -150,21 +95,16 @@ fn tree_search_rescan_reflects_write_and_delete() {
     send_ex_command(&handle, &format!(":e {FILE_FRESH}"));
     handle.send_key(char_key('i'));
     type_str(&handle, "hello");
-    handle.send_key(plain_key(KIND_ESC));
+    handle.send_key(named_key(KIND_ESC));
     send_ex_command(&handle, ":w");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut fresh_seen = false;
-    while Instant::now() < deadline {
-        top = tree.children_of(String::new());
-        fresh_seen = top.iter().any(|n| !n.is_dir() && n.name() == FILE_FRESH);
-        // Require the node and a version advance: the version wakes the Swift side into
-        // `scheduleRefresh()`, so a node without a bump is invisible in the real UI.
-        if fresh_seen && tree.version() > v_pre {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    // Require the node and a version advance: the version wakes the Swift side into
+    // `scheduleRefresh()`, so a node without a bump is invisible in the real UI.
+    let top = poll_last(
+        || tree.children_of(String::new()),
+        |top| top.iter().any(|n| !n.is_dir() && n.name() == FILE_FRESH) && tree.version() > v_pre,
+    );
+    let fresh_seen = top.iter().any(|n| !n.is_dir() && n.name() == FILE_FRESH);
     assert!(
         fresh_seen,
         "a file node {FILE_FRESH:?} should appear at the root after :w \
@@ -194,16 +134,11 @@ fn tree_search_rescan_reflects_write_and_delete() {
     std::fs::remove_file(tmp.path().join(FILE_FRESH)).expect("failed to remove fresh.md");
     send_ex_command(&handle, ":bdelete!");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut fresh_gone = false;
-    while Instant::now() < deadline {
-        top = tree.children_of(String::new());
-        fresh_gone = !top.iter().any(|n| n.name() == FILE_FRESH);
-        if fresh_gone {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let top = poll_last(
+        || tree.children_of(String::new()),
+        |top| !top.iter().any(|n| n.name() == FILE_FRESH),
+    );
+    let fresh_gone = !top.iter().any(|n| n.name() == FILE_FRESH);
     assert!(
         fresh_gone,
         "the {FILE_FRESH:?} node should disappear after remove_file + :bdelete! \

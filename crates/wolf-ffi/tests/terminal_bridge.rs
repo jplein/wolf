@@ -27,15 +27,13 @@
 mod common;
 
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, FfiTerminalFrame, WolfCoreHandle};
-
-/// How long any effect may take to surface: nvim startup, a shell's output, a publish.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+use common::{
+    named_key, poll, poll_last, start_attached, terminal_frame_text, terminal_row_text,
+    FLUSH_TIMEOUT, KIND_ENTER,
+};
+use wolf_ffi::{FfiTerminalFrame, WolfCoreHandle};
 
 /// How long bytes that should not arrive get to arrive before a negative check.
 const NEGATIVE_SETTLE: Duration = Duration::from_millis(500);
@@ -73,8 +71,6 @@ const FLAG_BOLD: u8 = 1 << 0;
 /// `terminal_flag::ITALIC`.
 const FLAG_ITALIC: u8 = 1 << 2;
 
-/// `kind::ENTER`, the `FfiKeyEvent.kind` of the Return key.
-const KIND_ENTER: u8 = 1;
 /// `intent_kind::SPLIT`.
 const INTENT_SPLIT: u8 = 0;
 /// `orientation::VERTICAL`, panes side by side.
@@ -83,88 +79,44 @@ const ORIENTATION_VERTICAL: u8 = 1;
 /// The marker a [`cat_command`] session prints once its tty is raw, before `cat` reads.
 const CAT_READY: &str = "cat-ready";
 
-/// Polls `pred` until it holds or [`TIMEOUT`] passes; panics with `desc` on timeout.
-fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        if pred() {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {TIMEOUT:?} waiting for: {desc}");
-}
-
-/// Polls session `id`'s frame until `pred` accepts it or `timeout` passes, returning the
-/// accepted frame as `Ok` and the last frame read as `Err`.
+/// Polls session `id`'s frame until `pred` accepts it, returning the accepted frame as `Ok`
+/// and the last frame read as `Err`.
 fn poll_frame(
     handle: &WolfCoreHandle,
     id: u64,
-    timeout: Duration,
     pred: impl Fn(&FfiTerminalFrame) -> bool,
 ) -> Result<FfiTerminalFrame, FfiTerminalFrame> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        let frame = handle.terminal_frame(id);
-        if pred(&frame) {
-            return Ok(frame);
-        }
-        if Instant::now() >= deadline {
-            return Err(frame);
-        }
-        sleep(POLL_INTERVAL);
+    let frame = poll_last(|| handle.terminal_frame(id), |frame| pred(frame));
+    if pred(&frame) {
+        Ok(frame)
+    } else {
+        Err(frame)
     }
 }
 
-/// [`poll_frame`] over [`TIMEOUT`], panicking with `desc` and the last frame's text.
+/// [`poll_frame`], panicking with `desc` and the last frame's text.
 fn wait_frame(
     handle: &WolfCoreHandle,
     id: u64,
     desc: &str,
     pred: impl Fn(&FfiTerminalFrame) -> bool,
 ) -> FfiTerminalFrame {
-    poll_frame(handle, id, TIMEOUT, pred).unwrap_or_else(|last| {
+    poll_frame(handle, id, pred).unwrap_or_else(|last| {
         panic!(
-            "timed out after {TIMEOUT:?} waiting for {desc}; session {id}'s frame (version {}, \
+            "timed out after {FLUSH_TIMEOUT:?} waiting for {desc}; session {id}'s frame (version {}, \
              {}x{}, exited {}) reads:\n{}",
             last.version(),
             last.cols(),
             last.rows(),
             last.has_exited(),
-            frame_text(&last)
+            terminal_frame_text(&last)
         )
     })
 }
 
-/// Row `row`'s text from `row_cells`, an empty cell as one space, trailing spaces trimmed.
-fn row_text(frame: &FfiTerminalFrame, row: u16) -> String {
-    let mut text: String = frame
-        .row_cells(row)
-        .iter()
-        .map(|cell| {
-            let t = cell.text();
-            if t.is_empty() {
-                " ".to_owned()
-            } else {
-                t
-            }
-        })
-        .collect();
-    text.truncate(text.trim_end_matches(' ').len());
-    text
-}
-
-/// Every row's text, joined with newlines.
-fn frame_text(frame: &FfiTerminalFrame) -> String {
-    (0..frame.rows())
-        .map(|row| row_text(frame, row))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
 /// Whether some row of `frame` reads exactly `line`.
 fn has_row(frame: &FfiTerminalFrame, line: &str) -> bool {
-    (0..frame.rows()).any(|row| row_text(frame, row) == line)
+    (0..frame.rows()).any(|row| terminal_row_text(frame, row) == line)
 }
 
 /// A byte-inspection session's command: `prelude` is printed (a `printf` format, so `\033`
@@ -177,7 +129,9 @@ fn cat_command(prelude: &str) -> String {
 /// What a [`cat_command`] session's `cat -v` printed: the rows after the [`CAT_READY`] row,
 /// joined with nothing between them, trimmed. Empty until the marker shows.
 fn cat_output(frame: &FfiTerminalFrame) -> String {
-    let rows: Vec<String> = (0..frame.rows()).map(|row| row_text(frame, row)).collect();
+    let rows: Vec<String> = (0..frame.rows())
+        .map(|row| terminal_row_text(frame, row))
+        .collect();
     match rows.iter().position(|row| row.contains(CAT_READY)) {
         Some(marker) => rows[marker + 1..].concat().trim().to_owned(),
         None => String::new(),
@@ -194,19 +148,7 @@ fn cat_shows(handle: &WolfCoreHandle, id: u64, desc: &str) -> String {
 /// Starts a core in a fresh cwd and waits for it to attach, or `None` to skip.
 fn start() -> Option<WolfCoreHandle> {
     common::nvim_bin_or_skip()?;
-    let init_lua = common::init_lua_path();
-    let cwd = common::fresh_cwd();
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    poll("the core to attach (read_frame cols > 0)", || {
-        handle.read_frame().cols() > 0
-    });
-    Some(handle)
+    Some(start_attached(&common::fresh_cwd()))
 }
 
 /// Waits for the snapshot to name an active window and returns it.
@@ -226,19 +168,6 @@ fn open(handle: &WolfCoreHandle, win: i64, target: u8, command: &str) -> u64 {
          be started, the placeholder could not be bound, or the target was not mapped"
     );
     id
-}
-
-/// A key event of `kind` with no modifier.
-fn named_key(kind: u8) -> FfiKeyEvent {
-    FfiKeyEvent {
-        kind,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    }
 }
 
 /// A session opened into the current window binds that window's `FfiWinBuffer::terminal`,
@@ -268,7 +197,7 @@ fn open_terminal_binds_the_window_and_publishes_styled_cells() {
     );
 
     let frame = wait_frame(&handle, id, "row 0 to start with `AB`", |frame| {
-        row_text(frame, 0).starts_with("AB")
+        terminal_row_text(frame, 0).starts_with("AB")
     });
     let cells = frame.row_cells(0);
     let a = cells
@@ -324,13 +253,13 @@ fn text_and_keys_reach_the_shell() {
 
     handle.terminal_text(id, "echo wolf$((6*7))".to_owned());
     handle.terminal_key(id, named_key(KIND_ENTER));
-    let shown = poll_frame(&handle, id, TIMEOUT, |frame| has_row(frame, "wolf42"));
+    let shown = poll_frame(&handle, id, |frame| has_row(frame, "wolf42"));
     assert!(
         shown.is_ok(),
         "after typing `echo wolf$((6*7))` and Enter, a row must read `wolf42`. The typed line \
          alone means terminal_key dropped Enter; nothing means terminal_text dropped the text. \
          The frame reads:\n{}",
-        frame_text(&shown.unwrap_or_else(|last| last))
+        terminal_frame_text(&shown.unwrap_or_else(|last| last))
     );
 
     handle.shutdown();
@@ -346,7 +275,7 @@ fn resize_sizes_the_frame_and_the_pty() {
     let id = open(&handle, 0, TARGET_WINDOW, "exec /bin/sh");
 
     handle.resize_terminal(id, 100, 30, 9, 18);
-    let sized = poll_frame(&handle, id, TIMEOUT, |frame| frame.cols() != 80);
+    let sized = poll_frame(&handle, id, |frame| frame.cols() != 80);
     let frame = sized.unwrap_or_else(|last| last);
     assert_eq!(
         (frame.cols(), frame.rows()),
@@ -356,12 +285,12 @@ fn resize_sizes_the_frame_and_the_pty() {
     );
 
     handle.terminal_text(id, "stty size\r".to_owned());
-    let printed = poll_frame(&handle, id, TIMEOUT, |frame| has_row(frame, "30 100"));
+    let printed = poll_frame(&handle, id, |frame| has_row(frame, "30 100"));
     assert!(
         printed.is_ok(),
         "`stty size` must print `30 100` once the session is 100x30; `24 80` means the pty was \
          not resized. The frame reads:\n{}",
-        frame_text(&printed.unwrap_or_else(|last| last))
+        terminal_frame_text(&printed.unwrap_or_else(|last| last))
     );
 
     handle.shutdown();
@@ -376,7 +305,7 @@ fn paste_is_bracketed_when_the_program_asks() {
     };
     let id = open(&handle, 0, TARGET_WINDOW, &cat_command("\\033[?2004h"));
     wait_frame(&handle, id, "the cat session's ready marker", |frame| {
-        frame_text(frame).contains(CAT_READY)
+        terminal_frame_text(frame).contains(CAT_READY)
     });
 
     handle.terminal_paste(id, "hi".to_owned());
@@ -404,7 +333,7 @@ fn a_drag_selects_and_the_selection_reads_back() {
         "printf 'WOLFTERM'; exec sleep 600",
     );
     wait_frame(&handle, id, "row 0 to read WOLFTERM", |frame| {
-        row_text(frame, 0) == "WOLFTERM"
+        terminal_row_text(frame, 0) == "WOLFTERM"
     });
     // 81 columns, not 80, so the frame shows when the resize, and with it the 10x20 cell, applied.
     handle.resize_terminal(id, 81, 24, 10, 20);
@@ -416,7 +345,7 @@ fn a_drag_selects_and_the_selection_reads_back() {
     handle.terminal_mouse(id, MOUSE_PRESS, BUTTON_LEFT, 5.0, 10.0, NO_MODS);
     handle.terminal_mouse(id, MOUSE_MOTION, BUTTON_LEFT, 35.0, 10.0, NO_MODS);
     handle.terminal_mouse(id, MOUSE_RELEASE, BUTTON_LEFT, 35.0, 10.0, NO_MODS);
-    let selected = poll_frame(&handle, id, TIMEOUT, |frame| frame.row_has_selection(0));
+    let selected = poll_frame(&handle, id, |frame| frame.row_has_selection(0));
     let frame = selected.unwrap_or_else(|last| last);
     assert!(
         frame.row_has_selection(0),
@@ -473,9 +402,7 @@ fn wheel_scrolls_the_viewport_through_scrollback() {
     );
 
     handle.terminal_scroll(id, SCROLL_UP, 5, 0.0, 0.0, NO_MODS);
-    let scrolled = poll_frame(&handle, id, TIMEOUT, |frame| {
-        frame.scrollbar_offset() != at_bottom
-    });
+    let scrolled = poll_frame(&handle, id, |frame| frame.scrollbar_offset() != at_bottom);
     let frame = scrolled.unwrap_or_else(|last| last);
     assert_eq!(
         frame.scrollbar_offset(),
@@ -495,7 +422,7 @@ fn focus_reports_reach_a_program_that_asked() {
     };
     let id = open(&handle, 0, TARGET_WINDOW, &cat_command("\\033[?1004h"));
     wait_frame(&handle, id, "the cat session's ready marker", |frame| {
-        frame_text(frame).contains(CAT_READY)
+        terminal_frame_text(frame).contains(CAT_READY)
     });
 
     handle.terminal_focus(id, true);
@@ -576,14 +503,9 @@ fn close_ends_the_session() {
     );
 
     handle.close_terminal(id);
-    let deadline = Instant::now() + TIMEOUT;
-    while handle.live_terminals().contains(&id) && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        !handle.live_terminals().contains(&id),
-        "close_terminal must end the session within {TIMEOUT:?}; still live means it never \
-         reached core"
+    poll(
+        "close_terminal to end the session; still live means it never reached core",
+        || !handle.live_terminals().contains(&id),
     );
 
     handle.shutdown();
@@ -600,19 +522,21 @@ fn split_target_and_bind() {
     let _ = handle.drain_intents();
 
     let id = open(&handle, original, TARGET_SPLIT_VERTICAL, "exec sleep 600");
-    let deadline = Instant::now() + TIMEOUT;
-    let mut split = None;
     let mut seen = Vec::new();
-    while split.is_none() && Instant::now() < deadline {
-        for intent in handle.drain_intents() {
-            if intent.kind() == INTENT_SPLIT {
-                split = Some((intent.orientation(), intent.win()));
-            } else {
-                seen.push(intent.kind());
+    let split = poll_last(
+        || {
+            let mut split = None;
+            for intent in handle.drain_intents() {
+                if intent.kind() == INTENT_SPLIT {
+                    split = Some((intent.orientation(), intent.win()));
+                } else {
+                    seen.push(intent.kind());
+                }
             }
-        }
-        sleep(POLL_INTERVAL);
-    }
+            split
+        },
+        Option::is_some,
+    );
     let (orientation, new_win) = split.unwrap_or_else(|| {
         panic!(
             "open_terminal with SPLIT_VERTICAL must split through a Split intent; none came, \
@@ -673,7 +597,7 @@ fn shown_gates_publishing_over_the_bridge() {
         ),
     );
     wait_frame(&handle, id, "the script's `ready`", |frame| {
-        frame_text(frame).contains("ready")
+        terminal_frame_text(frame).contains("ready")
     });
     sleep(NEGATIVE_SETTLE);
 
@@ -688,12 +612,12 @@ fn shown_gates_publishing_over_the_bridge() {
     sleep(NEGATIVE_SETTLE);
     let hidden = handle.terminal_frame(id);
     assert!(
-        hidden.version() == version_hidden && !frame_text(&hidden).contains("out-7"),
+        hidden.version() == version_hidden && !terminal_frame_text(&hidden).contains("out-7"),
         "after set_terminal_shown(id, false) the session must publish no frame: its version \
          must stay {version_hidden} and its text lack `out-7`, but the version is {} and the \
          frame reads:\n{}",
         hidden.version(),
-        frame_text(&hidden)
+        terminal_frame_text(&hidden)
     );
 
     handle.set_terminal_shown(id, true);
@@ -701,7 +625,7 @@ fn shown_gates_publishing_over_the_bridge() {
         &handle,
         id,
         "`out-7` once set_terminal_shown(id, true) showed the session again",
-        |frame| frame_text(frame).contains("out-7"),
+        |frame| terminal_frame_text(frame).contains("out-7"),
     );
 
     handle.shutdown();
@@ -765,7 +689,7 @@ fn a_shut_down_handle_answers_empty() {
     );
     let id = open(&handle, 0, TARGET_WINDOW, "printf 'GONE'; exec sleep 600");
     wait_frame(&handle, id, "the session's output", |frame| {
-        row_text(frame, 0) == "GONE"
+        terminal_row_text(frame, 0) == "GONE"
     });
 
     handle.shutdown();

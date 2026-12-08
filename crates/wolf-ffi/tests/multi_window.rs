@@ -34,19 +34,10 @@ mod common;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::char_key;
-use wolf_ffi::{wolf_ffi_set_wake, wolf_ffi_start, FfiFrame};
-
-/// Generous overall timeout for two nvim `--embed` startups plus each async
-/// effect (input redraw, wake) to settle. Mirrors the sibling tests'
-/// `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the sibling
-/// tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{char_key, frame_text, poll_last, start_attached, type_str};
+use wolf_ffi::wolf_ffi_set_wake;
 
 /// A short quiescence pause after both cores attach, to let any trailing
 /// startup redraw wakes drain into the baselines BEFORE the wake-routing checks
@@ -87,47 +78,14 @@ fn wake_count(token: u64) -> u32 {
 /// character. Produces redraws (hence wakes) and observable grid text.
 fn type_in_insert(handle: &wolf_ffi::WolfCoreHandle, text: &str) {
     handle.send_key(char_key('i'));
-    for c in text.chars() {
-        handle.send_key(char_key(c));
-    }
-}
-
-/// Flattens a frame's cell texts (row-major) into one string, for a robust
-/// "did the marker appear" comparison that does not pin exact coordinates.
-/// Mirrors `bridge_smoke.rs::frame_text`.
-fn frame_text(frame: &FfiFrame) -> String {
-    frame.cells().into_iter().map(|cell| cell.text).collect()
-}
-
-/// Polls `handle.read_frame()` until it attaches (reports `cols() > 0`) or the
-/// timeout elapses, asserting attachment. Mirrors the sibling tests' attach
-/// poll.
-fn wait_attached(handle: &wolf_ffi::WolfCoreHandle) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    type_str(handle, text);
 }
 
 #[test]
 fn multi_core_identity_snapshots_and_wake_routing() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A private state dir for the whole test keeps the shutdown flush hermetic. Safe to mutate
     // because this binary has exactly one test.
@@ -144,23 +102,8 @@ fn multi_core_identity_snapshots_and_wake_routing() {
     let cwd_b = tempfile::tempdir().expect("failed to create temp cwd B");
 
     // --- 1. Start TWO cores (no window_index argument any more) --------------
-    let handle_a = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd_a.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start(A) should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    let handle_b = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd_b.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start(B) should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    wait_attached(&handle_a);
-    wait_attached(&handle_b);
+    let handle_a = start_attached(cwd_a.path());
+    let handle_b = start_attached(cwd_b.path());
 
     // Let trailing startup redraw wakes drain before the wake-routing baselines.
     sleep(SETTLE);
@@ -180,15 +123,10 @@ fn multi_core_identity_snapshots_and_wake_routing() {
 
     type_in_insert(&handle_a, MARKER_A);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut text_a = String::new();
-    while Instant::now() < deadline {
-        text_a = frame_text(&handle_a.read_frame());
-        if text_a.contains(MARKER_A) && wake_count(token_a) > baseline_a {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let text_a = poll_last(
+        || frame_text(&handle_a.read_frame()),
+        |text_a| text_a.contains(MARKER_A) && wake_count(token_a) > baseline_a,
+    );
     assert!(
         text_a.contains(MARKER_A),
         "window A's frame should reflect the typed marker {MARKER_A:?} (got {text_a:?})"
@@ -221,13 +159,7 @@ fn multi_core_identity_snapshots_and_wake_routing() {
     let baseline_b2 = wake_count(token_b);
     type_in_insert(&handle_b, "b");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if wake_count(token_b) > baseline_b2 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    poll_last(|| wake_count(token_b), |&count| count > baseline_b2);
     assert!(
         wake_count(token_b) > baseline_b2,
         "typing into B must fire B's OWN wake token {token_b} \

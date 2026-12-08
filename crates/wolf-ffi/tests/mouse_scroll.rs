@@ -30,19 +30,8 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{live_windows, send_ex_command};
-use wolf_ffi::{wolf_ffi_start, FfiMouseEvent, FfiScrollEvent};
-
-/// Generous overall timeout for nvim `--embed` startup plus each input round-trip
-/// (put/cursor-move/scroll) to settle. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an input effect to surface. Mirrors `panes.rs`'s
-/// `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{live_windows, poll_last, send_ex_command, start_attached, WINDOW_GRID_MIN};
+use wolf_ffi::{FfiMouseEvent, FfiScrollEvent};
 
 // -- Mouse/scroll discriminants: mirror `mod mouse_button` / `mouse_action` / `scroll_dir` in
 // `crates/wolf-ffi/src/discriminants.rs`, in `wolf_core` variant order.
@@ -58,11 +47,6 @@ const MOUSE_ACTION_DRAG: u8 = 2;
 const SCROLL_DIR_UP: u8 = 0;
 /// `scroll_dir::DOWN` — wheel down; increases `topline` (viewport moves down).
 const SCROLL_DIR_DOWN: u8 = 1;
-
-// -- Window grids -------------------------------------------------------------
-/// The lowest real WINDOW grid id (grid 1 is the outer global grid; editor windows
-/// are >= 2 under `ext_multigrid`). Mouse/scroll MUST target a window grid.
-const WINDOW_GRID_MIN: u64 = 2;
 
 // -- Buffer / viewport fixture ------------------------------------------------
 /// How many numbered lines to `:put` into the buffer so there is content to click
@@ -119,53 +103,19 @@ fn scroll_event(direction: u8, grid: u64, row: u32, col: u32) -> FfiScrollEvent 
 
 #[test]
 fn mouse_scroll_click_drag_and_wheel() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session), kept
     // alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Poll the live window grid (>= 2, not hidden) --------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut windows = live_windows(&handle);
-    while Instant::now() < deadline {
-        windows = live_windows(&handle);
-        if !windows.is_empty() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let windows = poll_last(|| live_windows(&handle), |windows| !windows.is_empty());
     assert!(
         !windows.is_empty(),
         "at least one editor window grid should be live (got {windows:?})"
@@ -180,15 +130,10 @@ fn mouse_scroll_click_drag_and_wheel() {
     // under `:put =` starts an Ex comment, so the format is quoted with doubled single quotes.
     send_ex_command(&handle, ":put =map(range(1,80), 'printf(''%05d'', v:val)')");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut filled = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        filled = handle.read_frame_for_grid(grid);
-        if filled.linecount() >= LINE_COUNT_TARGET {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let filled = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |filled| filled.linecount() >= LINE_COUNT_TARGET,
+    );
     assert!(
         filled.linecount() >= LINE_COUNT_TARGET,
         "the buffer should hold >= {LINE_COUNT_TARGET} lines after :put (linecount, got {})",
@@ -198,15 +143,10 @@ fn mouse_scroll_click_drag_and_wheel() {
     // Go to line 1 for a known baseline: `win_viewport` reports `topline` 0-based, so it settles
     // to 0, not 1.
     send_ex_command(&handle, ":1");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut top = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        top = handle.read_frame_for_grid(grid);
-        if top.topline() == 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let top = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |top| top.topline() == 0,
+    );
     assert_eq!(
         top.topline(),
         0,
@@ -221,17 +161,13 @@ fn mouse_scroll_click_drag_and_wheel() {
         clamp_cell(grid_frame.rows(), grid_frame.cols(), PRESS_ROW, PRESS_COL);
     handle.send_mouse(mouse_event(MOUSE_ACTION_PRESS, grid, press_row, press_col));
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_press = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        after_press = handle.read_frame_for_grid(grid);
-        if u32::from(after_press.cursor_row()) == press_row
-            && u32::from(after_press.cursor_col()) == press_col
-        {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_press = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |after_press| {
+            u32::from(after_press.cursor_row()) == press_row
+                && u32::from(after_press.cursor_col()) == press_col
+        },
+    );
     // The press lands exactly on the targeted cell, proving grid targeting with grid-local
     // coordinates. The five-char lines keep column 2 from clamping to end-of-line.
     assert_eq!(
@@ -254,15 +190,10 @@ fn mouse_scroll_click_drag_and_wheel() {
     handle.send_mouse(mouse_event(MOUSE_ACTION_DRAG, grid, drag_row, drag_col));
     handle.send_mouse(mouse_event(MOUSE_ACTION_RELEASE, grid, drag_row, drag_col));
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_drag = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        after_drag = handle.read_frame_for_grid(grid);
-        if u32::from(after_drag.cursor_row()) == drag_row {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_drag = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |after_drag| u32::from(after_drag.cursor_row()) == drag_row,
+    );
     // The core must stay responsive after a drag/release (no panic, grid still live).
     assert!(
         after_drag.cols() > 0,
@@ -285,15 +216,10 @@ fn mouse_scroll_click_drag_and_wheel() {
         handle.send_scroll(scroll_event(SCROLL_DIR_DOWN, grid, press_row, press_col));
     }
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut scrolled_down = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        scrolled_down = handle.read_frame_for_grid(grid);
-        if scrolled_down.topline() > t0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let scrolled_down = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |scrolled_down| scrolled_down.topline() > t0,
+    );
     assert!(
         scrolled_down.topline() > t0,
         "scrolling DOWN should increase the viewport topline (was {t0}, got {})",
@@ -306,15 +232,10 @@ fn mouse_scroll_click_drag_and_wheel() {
         handle.send_scroll(scroll_event(SCROLL_DIR_UP, grid, press_row, press_col));
     }
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut scrolled_up = handle.read_frame_for_grid(grid);
-    while Instant::now() < deadline {
-        scrolled_up = handle.read_frame_for_grid(grid);
-        if scrolled_up.topline() < t1 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let scrolled_up = poll_last(
+        || handle.read_frame_for_grid(grid),
+        |scrolled_up| scrolled_up.topline() < t1,
+    );
     assert!(
         scrolled_up.topline() < t1,
         "scrolling UP should decrease the viewport topline (was {t1}, got {})",

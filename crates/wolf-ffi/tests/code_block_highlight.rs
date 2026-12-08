@@ -31,39 +31,13 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
 use common::{
-    focus_markdown_source, live_window_count, send_ex_command, wait_for_attach,
-    wait_for_current_file, wait_for_markdown_active, wait_for_previews,
+    focus_markdown_source, send_ex_command, start_core, wait_for_attach, wait_for_current_file,
+    wait_for_markdown_active, wait_for_previews, wait_for_window_count,
 };
-use wolf_ffi::{wolf_ffi_start, WolfCoreHandle};
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (filetype detection, treesitter parse, the split + `nvim_win_set_buf`, the
-/// out-of-band preview notifications) to settle. Mirrors the sibling tests.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The two-pane window count reached after a typed `:vsplit`.
 const TWO_PANES: usize = 2;
-
-/// Blocks until exactly `n` live editor window grids exist, then asserts it.
-fn wait_for_window_count(handle: &WolfCoreHandle, n: usize, desc: &str) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut count = live_window_count(handle);
-    while Instant::now() < deadline {
-        count = live_window_count(handle);
-        if count == n {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(count, n, "there should be {n} live window grids ({desc})");
-}
 
 /// The unambiguous inline-highlight signature: a color-carrying inline span. CSS
 /// uses `color: #` (WITH a space) and markers use `class="wolf-src"`, so
@@ -73,10 +47,9 @@ const STYLED_SPAN_SIGNATURE: &str = "<span style=\"color:#";
 #[test]
 fn code_block_go_highlighted_and_unknown_lang_plain() {
     // --- Guards as in treesitter_highlight.rs: no nvim fails, a missing tree skips loudly.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let Some(nt_dir) = common::nvim_treesitter_dir_or_none() else {
         eprintln!(
@@ -161,14 +134,7 @@ fn code_block_go_highlighted_and_unknown_lang_plain() {
     std::fs::write(&plain_md, "# H\n\n```notalang\nsome text here\n```\n")
         .expect("failed to write plain.md into temp dir");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_dst.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_dst, root);
 
     // --- 1. Attach ------------------------------------------------------------
     wait_for_attach(&handle);

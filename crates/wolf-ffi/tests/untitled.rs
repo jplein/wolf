@@ -9,8 +9,7 @@
 //!
 //! This drives the RUST half against a REAL, hermetic Neovim — NO mocks, per the
 //! project testing policy. It is the sibling of `file_actions.rs` / `preview.rs`
-//! (same staging, reusing `tests/common/mod.rs`, and the
-//! same "poll `read_frame()` until attached" pattern).
+//! (same staging, reusing `tests/common/mod.rs`).
 //!
 //! ## Coverage
 //!
@@ -40,18 +39,11 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use common::{send_ex_command, wait_for_attach, wait_for_current_file, wait_for_markdown_active};
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect (the
-/// naming notification round-trip) to settle. Mirrors the sibling tests.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{
+    poll_last, send_ex_command, start_attached, wait_for_current_file, wait_for_cwd,
+    wait_for_markdown_active,
+};
 
 /// The first (un-numbered) anonymous name; index 1 is implicit.
 const UNTITLED_1: &str = "Untitled.md";
@@ -61,45 +53,6 @@ const UNTITLED_2: &str = "Untitled 2.md";
 const UNTITLED_3: &str = "Untitled 3.md";
 /// The name that must NEVER be generated (index 1 is un-numbered).
 const UNTITLED_1_NUMBERED: &str = "Untitled 1.md";
-
-/// Starts a real nvim-backed core rooted at `cwd`, mirroring the sibling tests'
-/// argument order exactly: (init_lua, cwd, cols, rows).
-fn start_core(cwd: &Path) -> wolf_ffi::WolfCoreHandle {
-    let init_lua = common::init_lua_path();
-    wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)")
-}
-
-/// Blocks until `handle.cwd()` canonicalizes to `target`, then asserts it. Mirrors
-/// the `file_actions.rs` canonicalize-compare (robust to `/var`<->`/private/var`).
-fn wait_for_cwd(handle: &wolf_ffi::WolfCoreHandle, target: &Path) {
-    let canonical_target = target
-        .canonicalize()
-        .expect("failed to canonicalize the chdir target");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported = handle.cwd();
-    while Instant::now() < deadline {
-        reported = handle.cwd();
-        if let Ok(canonical_reported) = Path::new(&reported).canonicalize() {
-            if canonical_reported == canonical_target {
-                return;
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    let canonical_reported = Path::new(&reported)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(&reported).to_path_buf());
-    assert_eq!(
-        canonical_reported, canonical_target,
-        "cwd() should follow chdir (reported={reported:?}, target={canonical_target:?})"
-    );
-}
 
 /// The basename (final path component) of `path`, as an owned `String`.
 fn basename(path: &str) -> String {
@@ -113,18 +66,16 @@ fn basename(path: &str) -> String {
 fn startup_names_untitled_markdown_no_auto_write() {
     // Case 1: in a fresh, empty cwd the startup buffer is the markdown-typed `Untitled.md`, and
     // nothing is written to disk.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // Capture the cwd path BEFORE start so the disk assertion is unambiguous. Kept
     // alive until after `shutdown()`.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     let cwd = tmp.path().to_path_buf();
 
-    let handle = start_core(&cwd);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd);
 
     // The startup buffer is named Untitled.md and is markdown-typed.
     wait_for_current_file(&handle, UNTITLED_1);
@@ -143,16 +94,14 @@ fn startup_names_untitled_markdown_no_auto_write() {
 #[test]
 fn new_buffer_collides_up_the_sequence() {
     // Case 2: each `new_buffer` picks the next free buffer name: Untitled 2.md, then Untitled 3.md.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     let cwd = tmp.path().to_path_buf();
 
-    let handle = start_core(&cwd);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd);
 
     // Startup buffer occupies Untitled.md.
     wait_for_current_file(&handle, UNTITLED_1);
@@ -174,10 +123,9 @@ fn new_buffer_collides_up_the_sequence() {
 fn on_disk_collision_skips_to_untitled_2() {
     // Case 3: a real `Untitled.md` file already on disk in cwd forces the startup
     // buffer to skip to `Untitled 2.md` (disk collision), still markdown-typed.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     let cwd = tmp.path().to_path_buf();
@@ -186,8 +134,7 @@ fn on_disk_collision_skips_to_untitled_2() {
     std::fs::write(cwd.join(UNTITLED_1), "# pre-existing\n")
         .expect("failed to seed the on-disk Untitled.md");
 
-    let handle = start_core(&cwd);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd);
 
     // The on-disk Untitled.md is a collision, so the anonymous buffer is Untitled 2.md.
     wait_for_current_file(&handle, UNTITLED_2);
@@ -205,16 +152,14 @@ fn on_disk_collision_skips_to_untitled_2() {
 fn first_name_is_unnumbered_untitled() {
     // Case 4: the first index is the bare `Untitled.md` — the literal
     // `Untitled 1.md` must NEVER be generated.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     let cwd = tmp.path().to_path_buf();
 
-    let handle = start_core(&cwd);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd);
 
     wait_for_current_file(&handle, UNTITLED_1);
 
@@ -238,16 +183,14 @@ fn first_name_is_unnumbered_untitled() {
 fn new_buffer_writes_nothing_until_explicit_save() {
     // Case 5: naming (startup + Cmd-N) never writes to disk; only an explicit `:w`
     // produces the file.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
     let cwd = tmp.path().to_path_buf();
 
-    let handle = start_core(&cwd);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd);
     wait_for_current_file(&handle, UNTITLED_1);
 
     // Cmd-N -> Untitled 2.md.
@@ -267,15 +210,7 @@ fn new_buffer_writes_nothing_until_explicit_save() {
     // An explicit `:w` DOES write the current (Untitled 2.md) buffer — proving the
     // buffer is a normal, `:w`-able document.
     send_ex_command(&handle, ":w");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut saved = cwd.join(UNTITLED_2).exists();
-    while Instant::now() < deadline {
-        saved = cwd.join(UNTITLED_2).exists();
-        if saved {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let saved = poll_last(|| cwd.join(UNTITLED_2).exists(), |&saved| saved);
     assert!(
         saved,
         "an explicit :w must write {UNTITLED_2} to disk (the buffer is :w-able)"
@@ -289,10 +224,9 @@ fn new_buffer_writes_nothing_until_explicit_save() {
 fn chdir_rehomes_anonymous_buffer() {
     // Case 6: a `chdir` re-homes the untouched anonymous buffer into the new cwd, still writing
     // nothing there.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // Two fresh, empty dirs: A (launch cwd) and B (the "opened folder").
     let dir_a = tempfile::tempdir().expect("failed to create temp cwd A");
@@ -301,8 +235,7 @@ fn chdir_rehomes_anonymous_buffer() {
     let cwd_b = dir_b.path().to_path_buf();
     let canonical_b = cwd_b.canonicalize().expect("failed to canonicalize dir B");
 
-    let handle = start_core(&cwd_a);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd_a);
 
     // Startup buffer is A/Untitled.md.
     wait_for_current_file(&handle, UNTITLED_1);
@@ -313,25 +246,16 @@ fn chdir_rehomes_anonymous_buffer() {
 
     // Poll until current_file() is Untitled.md under B, comparing canonicalized parents
     // (`/var` vs `/private/var`).
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    let mut rehomed = false;
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if current.ends_with(UNTITLED_1) {
-            if let Some(parent) = Path::new(&current).parent() {
-                if let Ok(canonical_parent) = parent.canonicalize() {
-                    if canonical_parent == canonical_b {
-                        rehomed = true;
-                        break;
-                    }
-                }
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let rehomed = |current: &String| {
+        current.ends_with(UNTITLED_1)
+            && Path::new(current)
+                .parent()
+                .and_then(|parent| parent.canonicalize().ok())
+                .is_some_and(|canonical_parent| canonical_parent == canonical_b)
+    };
+    let current = poll_last(|| handle.current_file(), rehomed);
     assert!(
-        rehomed,
+        rehomed(&current),
         "chdir must re-home the anonymous buffer to <B>/{UNTITLED_1} (got {current:?}, B={canonical_b:?})"
     );
 
@@ -350,10 +274,9 @@ fn chdir_rehomes_anonymous_buffer() {
 fn chdir_leaves_real_file_untouched() {
     // Case 7: the re-home guard leaves a real, named file alone: after a chdir the current buffer
     // still names it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     const REAL_FILE: &str = "real.md";
 
@@ -366,8 +289,7 @@ fn chdir_leaves_real_file_untouched() {
     let real_path = cwd_a.join(REAL_FILE);
     std::fs::write(&real_path, "# Real Heading\n\nBody.\n").expect("failed to seed real.md");
 
-    let handle = start_core(&cwd_a);
-    wait_for_attach(&handle);
+    let handle = start_attached(&cwd_a);
 
     handle.open(real_path.to_string_lossy().into_owned());
     wait_for_current_file(&handle, REAL_FILE);

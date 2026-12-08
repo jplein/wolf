@@ -34,57 +34,15 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::path::PathBuf;
 
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (the `:cd` notification round-trip and the fire-and-forget MRU write) to
-/// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
-/// Canonicalizes a path string, falling back to the raw path when it cannot be
-/// resolved on disk. Robust to macOS `/var` -> `/private/var` symlinking, exactly
-/// like the canonicalize-compare idiom in `file_actions.rs`.
-fn canonicalize(path: &str) -> PathBuf {
-    Path::new(path)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(path).to_path_buf())
-}
-
-/// Blocks (bounded by `FLUSH_TIMEOUT`) until `handle.cwd()` canonically equals
-/// `target`, then asserts it. Mirrors the poll-`cwd()` loop in `file_actions.rs`.
-fn wait_for_cwd(handle: &wolf_ffi::WolfCoreHandle, target: &Path) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported = handle.cwd();
-    while Instant::now() < deadline {
-        reported = handle.cwd();
-        if !reported.is_empty() && canonicalize(&reported) == target {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        canonicalize(&reported),
-        target,
-        "cwd() should follow handle.chdir (reported={reported:?}, target={target:?})"
-    );
-}
+use common::{canonicalize, poll_last, start_attached, wait_for_cwd};
 
 #[test]
 fn recent_dirs_reports_chdir_targets_newest_first() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // Private state dir before start: `wolf.sqlite` opens under it once, in `WolfCore::start`.
     // Safe to mutate because this binary has one test; keep the guard alive past `shutdown()`.
@@ -95,31 +53,8 @@ fn recent_dirs_reports_chdir_targets_newest_first() {
     // session), kept alive until after `shutdown()`.
     let tmp_cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows,
-    // window_index).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp_cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp_cwd.path());
 
     // --- 2. chdir into A, then B; wait for cwd() to follow each. Canonicalized against the
     // macOS `/var` -> `/private/var` symlink.
@@ -142,23 +77,18 @@ fn recent_dirs_reports_chdir_targets_newest_first() {
 
     // --- 3. The MRU write can land after cwd() flips, so poll until both appear. The list is
     // global, so assert membership and order, not length.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut recent: Vec<PathBuf> = Vec::new();
-    let mut idx_a = None;
-    let mut idx_b = None;
-    while Instant::now() < deadline {
-        recent = handle
-            .recent_dirs()
-            .iter()
-            .map(|p| canonicalize(p))
-            .collect();
-        idx_a = recent.iter().position(|p| *p == canonical_a);
-        idx_b = recent.iter().position(|p| *p == canonical_b);
-        if idx_a.is_some() && idx_b.is_some() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let recent: Vec<PathBuf> = poll_last(
+        || {
+            handle
+                .recent_dirs()
+                .iter()
+                .map(|p| canonicalize(p))
+                .collect()
+        },
+        |recent: &Vec<PathBuf>| recent.contains(&canonical_a) && recent.contains(&canonical_b),
+    );
+    let idx_a = recent.iter().position(|p| *p == canonical_a);
+    let idx_b = recent.iter().position(|p| *p == canonical_b);
 
     // --- 4. Assert: non-empty, newest-first, B before A, A present ---------
     assert!(

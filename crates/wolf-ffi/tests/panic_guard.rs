@@ -25,11 +25,12 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Mutex, PoisonError};
 use std::thread::sleep;
-use std::time::Instant;
 
-use common::{char_key, send_ex_command, start_attached, CYCLE_SETTLE};
-use wolf_ffi::{guarded, wolf_ffi_set_wake, FfiFrame, WolfCoreHandle};
-use wolf_test_support::{FLUSH_TIMEOUT, POLL_INTERVAL};
+use common::{
+    char_key, frame_text, poll_last, send_ex_command, start_attached, type_str, CYCLE_SETTLE,
+    FLUSH_TIMEOUT,
+};
+use wolf_ffi::{guarded, wolf_ffi_set_wake, WolfCoreHandle};
 
 /// What [`panicking_call`] returns when its body panics: a value no real answer of it holds.
 const NEUTRAL: u64 = 0xDEAD;
@@ -83,23 +84,6 @@ extern "C" fn panicking_call(handle: &WolfCoreHandle) -> u64 {
     })
 }
 
-/// Every cell's text of `frame`, row-major.
-fn frame_text(frame: &FfiFrame) -> String {
-    frame.cells().into_iter().map(|cell| cell.text).collect()
-}
-
-/// Whether `path` exists within [`FLUSH_TIMEOUT`].
-fn wait_for_file(path: &Path) -> bool {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if path.exists() {
-            return true;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    path.exists()
-}
-
 /// Types into `handle` a `VimLeavePre` autocmd that writes `<dir>/left`, and waits until its
 /// Neovim has run the line, which writes `<dir>/armed` after the autocmd.
 fn arm_leave_sentinel(handle: &WolfCoreHandle, core: &str, dir: &Path) {
@@ -114,7 +98,7 @@ fn arm_leave_sentinel(handle: &WolfCoreHandle, core: &str, dir: &Path) {
     );
     let armed = dir.join("armed");
     assert!(
-        wait_for_file(&armed),
+        poll_last(|| armed.exists(), |&exists| exists),
         "core {core} never wrote {} within {FLUSH_TIMEOUT:?}, so its VimLeavePre autocmd was \
          never created and the `left` checks below would prove nothing",
         armed.display()
@@ -131,8 +115,8 @@ fn a_panicking_call_answers_neutral_and_kills_only_its_core() {
     // --- 1. Two cores ---------------------------------------------------------------------------
     let cwd_a = tempfile::tempdir().expect("failed to create the temp cwd of A");
     let cwd_b = tempfile::tempdir().expect("failed to create the temp cwd of B");
-    let a = start_attached(&cwd_a);
-    let b = start_attached(&cwd_b);
+    let a = start_attached(cwd_a.path());
+    let b = start_attached(cwd_b.path());
     let token_a = a.wake_token();
     let token_b = b.wake_token();
     assert_eq!(
@@ -193,17 +177,11 @@ fn a_panicking_call_answers_neutral_and_kills_only_its_core() {
     );
     let baseline_b = wake_count(token_b);
     b.send_key(char_key('i'));
-    for c in MARKER_B.chars() {
-        b.send_key(char_key(c));
-    }
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut text_b = frame_text(&b.read_frame());
-    while Instant::now() < deadline
-        && !(text_b.contains(MARKER_B) && wake_count(token_b) > baseline_b)
-    {
-        sleep(POLL_INTERVAL);
-        text_b = frame_text(&b.read_frame());
-    }
+    type_str(&b, MARKER_B);
+    let text_b = poll_last(
+        || frame_text(&b.read_frame()),
+        |text_b| text_b.contains(MARKER_B) && wake_count(token_b) > baseline_b,
+    );
     assert!(
         text_b.contains(MARKER_B),
         "B's frame never showed the typed {MARKER_B:?} within {FLUSH_TIMEOUT:?} after A's panic \
@@ -228,7 +206,7 @@ fn a_panicking_call_answers_neutral_and_kills_only_its_core() {
     b.shutdown();
     let left_b = leave_b.path().join("left");
     assert!(
-        wait_for_file(&left_b),
+        poll_last(|| left_b.exists(), |&exists| exists),
         "{} does not exist within {FLUSH_TIMEOUT:?} of B's shutdown: B's Neovim did not run its \
          VimLeavePre autocmd on the shutdown's `qa!`, so the absence of A's `left` file in step 6 \
          proves nothing",

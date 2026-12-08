@@ -25,11 +25,13 @@ mod common;
 use std::fmt::Debug;
 use std::path::Path;
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use common::{char_key, send_ex_command, start_attached, wait_for_current_file, WINDOW_GRID_MIN};
+use common::{
+    char_key, poll_last, poll_until, send_ex_command, start_attached, wait_for_current_file,
+    FLUSH_TIMEOUT, WINDOW_GRID_MIN,
+};
 use wolf_ffi::{FfiCell, FfiColor, FfiFrame, FfiGridFrame, FfiGridRow, WolfCoreHandle};
-use wolf_test_support::{FLUSH_TIMEOUT, POLL_INTERVAL};
 
 /// The outer grid, which draws the command line.
 const OUTER_GRID: u64 = 1;
@@ -64,23 +66,6 @@ const RESIZE_ROWS: u16 = 20;
 /// The most mismatches a failure message lists.
 const MISMATCHES_SHOWN: usize = 10;
 
-/// Polls `read` until `done` holds of what it returns, and returns that; panics naming `what`
-/// and the last value read after [`FLUSH_TIMEOUT`].
-fn poll_for<T: Debug>(what: &str, read: impl Fn() -> T, done: impl Fn(&T) -> bool) -> T {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let value = read();
-        if done(&value) {
-            return value;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out after {FLUSH_TIMEOUT:?} waiting for {what}; the last read was {value:?}"
-        );
-        sleep(POLL_INTERVAL);
-    }
-}
-
 /// Reads `answer` between two reads of `oracle`, retrying until the two oracle reads agree, so
 /// the answer and the oracle describe one state. Panics naming `what` if the oracle never holds
 /// still for [`FLUSH_TIMEOUT`].
@@ -89,48 +74,44 @@ fn beside_oracle<O: PartialEq + Debug, A>(
     oracle: impl Fn() -> O,
     answer: impl Fn() -> A,
 ) -> (O, A) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let first = oracle();
-        let got = answer();
-        let second = oracle();
-        if first == second {
-            return (first, got);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "{what}: the oracle never read the same twice in {FLUSH_TIMEOUT:?}; it last read \
-             {first:?} then {second:?}"
-        );
-        sleep(POLL_INTERVAL);
-    }
+    let (first, got, second) = poll_last(
+        || (oracle(), answer(), oracle()),
+        |(first, _, second)| first == second,
+    );
+    assert!(
+        first == second,
+        "{what}: the oracle never read the same twice in {FLUSH_TIMEOUT:?}; it last read \
+         {first:?} then {second:?}"
+    );
+    (first, got)
 }
 
 /// Grid `grid`'s frame handle and its `read_frame_for_grid` packing, taken while the handle's
 /// stamp held still, so both describe one published frame.
 fn frame_beside_packing(handle: &WolfCoreHandle, grid: u64) -> (FfiGridFrame, FfiFrame) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let first = handle.grid_frame(grid);
-        let packed = handle.read_frame_for_grid(grid);
-        let second = handle.grid_frame(grid);
-        if first.stamp() == second.stamp() {
-            return (first, packed);
-        }
-        assert!(
-            Instant::now() < deadline,
-            "grid {grid}'s stamp never held still across a read_frame_for_grid in \
-             {FLUSH_TIMEOUT:?}; it last read {} then {}",
-            first.stamp(),
-            second.stamp()
-        );
-        sleep(POLL_INTERVAL);
-    }
+    let (first, packed, second) = poll_last(
+        || {
+            (
+                handle.grid_frame(grid),
+                handle.read_frame_for_grid(grid),
+                handle.grid_frame(grid),
+            )
+        },
+        |(first, _, second)| first.stamp() == second.stamp(),
+    );
+    assert!(
+        first.stamp() == second.stamp(),
+        "grid {grid}'s stamp never held still across a read_frame_for_grid in \
+         {FLUSH_TIMEOUT:?}; it last read {} then {}",
+        first.stamp(),
+        second.stamp()
+    );
+    (first, packed)
 }
 
 /// The grid of the active window, once Neovim has reported a window grid for it.
 fn active_window_grid(handle: &WolfCoreHandle) -> u64 {
-    poll_for(
+    poll_until(
         "grid_for_win(active_win()) to name a window grid",
         || handle.grid_for_win(handle.active_win()),
         |grid| *grid >= WINDOW_GRID_MIN,
@@ -239,7 +220,7 @@ fn scalar_accessors_agree_with_the_packed_frames() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     let contents: String = (1..=LINE_COUNT).map(|n| format!("line {n:03}\n")).collect();
     open_fixture(&handle, tmp.path(), "lines.md", &contents);
@@ -247,7 +228,7 @@ fn scalar_accessors_agree_with_the_packed_frames() {
     handle.send_key(char_key('z'));
     handle.send_key(char_key('z'));
     let g = active_window_grid(&handle);
-    poll_for(
+    poll_until(
         &format!("grid {g}'s viewport (topline, curline, botline) to centre line 120"),
         || {
             let f = handle.read_frame_for_grid(g);
@@ -355,7 +336,7 @@ fn absent_grids_read_empty() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
     let g = active_window_grid(&handle);
 
     // (a) An absent grid's size.
@@ -385,7 +366,7 @@ fn absent_grids_read_empty() {
     );
 
     // (b) The outer grid's viewport: no window draws into it.
-    let linecount = poll_for(
+    let linecount = poll_until(
         "read_frame().linecount() to count the active buffer's lines",
         || handle.read_frame().linecount(),
         |&n| n >= 1,
@@ -453,7 +434,7 @@ fn grid_frame_rows_agree_cell_for_cell_with_read_frame_for_grid() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     open_fixture(&handle, tmp.path(), "cells.md", "abc é def 漢 X\n");
     let g = active_window_grid(&handle);
@@ -462,7 +443,7 @@ fn grid_frame_rows_agree_cell_for_cell_with_read_frame_for_grid() {
         ":lua vim.api.nvim_set_hl(0,'GridFrameAttr',{bold=true,italic=true,underline=true,\
          special='#00ff00',fg='#ffffff'}); vim.fn.matchadd('GridFrameAttr','X')",
     );
-    poll_for(
+    poll_until(
         &format!("the X cell of grid {g} to carry the bold bit"),
         || {
             handle
@@ -548,12 +529,12 @@ fn typing_one_character_advances_only_the_rows_it_changed() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     open_fixture(&handle, tmp.path(), "typing.md", "alpha\n\nbeta\n\ngamma\n");
     let g = active_window_grid(&handle);
     handle.send_key(char_key('i'));
-    poll_for(
+    poll_until(
         "read_frame().cursor_shape() to read the vertical bar of insert mode",
         || handle.read_frame().cursor_shape(),
         |&shape| shape == SHAPE_VERTICAL,
@@ -568,20 +549,16 @@ fn typing_one_character_advances_only_the_rows_it_changed() {
     );
 
     handle.send_key(char_key('x'));
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let after = loop {
-        let frame = handle.grid_frame(g);
-        let text = frame.row(0).text();
-        if text.trim_start().starts_with("xalpha") {
-            break frame;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out after {FLUSH_TIMEOUT:?} waiting for row 0 of grid {g} to start with \
-             \"xalpha\" after typing 'x'; it last read {text:?}"
-        );
-        sleep(POLL_INTERVAL);
-    };
+    let after = poll_last(
+        || handle.grid_frame(g),
+        |frame| frame.row(0).text().trim_start().starts_with("xalpha"),
+    );
+    let text = after.row(0).text();
+    assert!(
+        text.trim_start().starts_with("xalpha"),
+        "timed out after {FLUSH_TIMEOUT:?} waiting for row 0 of grid {g} to start with \
+         \"xalpha\" after typing 'x'; it last read {text:?}"
+    );
 
     assert_eq!(
         after.rows(),
@@ -644,7 +621,7 @@ fn resizing_a_grid_advances_every_row() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
     let g = active_window_grid(&handle);
 
     let before = handle.grid_frame(g);
@@ -658,7 +635,7 @@ fn resizing_a_grid_advances_every_row() {
     );
 
     handle.resize_grid(g, RESIZE_COLS, RESIZE_ROWS);
-    poll_for(
+    poll_until(
         &format!("grid_size({g}) to read {RESIZE_COLS}x{RESIZE_ROWS} after resize_grid"),
         || {
             let size = handle.grid_size(g);
@@ -693,12 +670,12 @@ fn snapshot_generation_advances_with_a_change_and_reads_zero_once_shut_down() {
         return;
     };
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = start_attached(&tmp);
+    let handle = start_attached(tmp.path());
 
     let g0 = handle.snapshot_generation();
     handle.send_key(char_key('i'));
     handle.send_key(char_key('x'));
-    let advanced = poll_for(
+    let advanced = poll_until(
         &format!("snapshot_generation() to advance past {g0} after typing 'x' in insert mode"),
         || handle.snapshot_generation(),
         |&g| g > g0,

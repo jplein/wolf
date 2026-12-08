@@ -28,21 +28,10 @@
 
 mod common;
 
-use std::path::{Path, PathBuf};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::path::Path;
 
-use wolf_ffi::{
-    wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired, wolf_ffi_start,
-};
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (the `chdir` notification round-trip and the fire-and-forget MRU write) to
-/// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{canonicalize, poll, start_attached, wait_for_cwd};
+use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired};
 
 /// A `max` large enough that the assembled candidate set is never truncated (the
 /// static rows plus a handful of windows/recent dirs stay well under this).
@@ -70,48 +59,15 @@ const COMMAND_PALETTE_ID: &str = "command_palette";
 /// The registry `id` (== static mru_key) of Minimize Window, recorded for the MRU round-trip.
 const MINIMIZE_MRU_KEY: &str = "minimize_window";
 
-/// Canonicalizes a path string, falling back to the raw path when it cannot be
-/// resolved on disk. Robust to macOS `/var` -> `/private/var` symlinking.
-fn canonicalize(path: &str) -> PathBuf {
-    Path::new(path)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(path).to_path_buf())
-}
-
-/// Blocks (bounded by `FLUSH_TIMEOUT`) until `handle.cwd()` canonically equals
-/// `target`, then asserts it. Mirrors the poll-`cwd()` loop in `recent_dirs.rs`.
-fn wait_for_cwd(handle: &wolf_ffi::WolfCoreHandle, target: &Path) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut reported = handle.cwd();
-    while Instant::now() < deadline {
-        reported = handle.cwd();
-        if !reported.is_empty() && canonicalize(&reported) == target {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        canonicalize(&reported),
-        target,
-        "cwd() should follow handle.chdir (reported={reported:?}, target={target:?})"
-    );
-}
-
-/// Blocks (bounded by `FLUSH_TIMEOUT`) until `handle.recent_dirs()` contains
-/// `target` (the fire-and-forget MRU write can land a beat after `cwd()` flips).
+/// Blocks until `handle.recent_dirs()` contains `target` (the fire-and-forget MRU write can
+/// land a beat after `cwd()` flips).
 fn wait_for_recent_dir(handle: &wolf_ffi::WolfCoreHandle, target: &Path) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        let present = handle
+    poll(&format!("recent_dirs() to contain {target:?}"), || {
+        handle
             .recent_dirs()
             .iter()
-            .any(|p| canonicalize(p) == target);
-        if present {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out waiting for recent_dirs() to contain {target:?}");
+            .any(|p| canonicalize(p) == target)
+    });
 }
 
 /// True if any row is a STATIC row for the given `command_kind`.
@@ -122,13 +78,9 @@ fn has_static_command(rows: &[wolf_ffi::FfiCommandRow], command_kind: u8) -> boo
 
 #[test]
 fn command_palette_ranks_static_dynamic_and_mru_rows() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // Private state dir before start: the MRU stores open under it once, in `WolfCore::start`.
     // Safe to mutate because this binary has one test; keep the guard alive past `shutdown()`.
@@ -138,31 +90,8 @@ fn command_palette_ranks_static_dynamic_and_mru_rows() {
     // A fresh temp cwd for nvim's launch, kept alive until after `shutdown()`.
     let tmp_cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows,
-    // window_index).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp_cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp_cwd.path());
 
     // --- 2. A fresh palette session: static rows, CommandPalette EXCLUDED ----
     let session = handle.command_palette();

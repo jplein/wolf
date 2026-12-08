@@ -48,11 +48,10 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use common::{
-    assert_child_passed, list_tree, plant_home, planted_home_or_return, run_child, PLANT_BODY,
-    PLATFORM_STATE_REL,
+    assert_child_passed, init_lua_path, list_tree, plant_home, planted_home_or_return, run_child,
+    start_core, PLANT_BODY, PLATFORM_STATE_REL,
 };
 use wolf_core::state_dir;
-use wolf_ffi::wolf_ffi_start;
 
 /// The exact test name of the payload run without a `WOLF_STATE_DIR`.
 const ISOLATED_PAYLOAD: &str = "isolated_payload";
@@ -130,13 +129,7 @@ fn isolated_payload() {
     );
 
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = wolf_ffi_start(
-        common::init_lua_path().to_string_lossy().into_owned(),
-        cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua_path(), cwd.path());
     let ignorecase = handle.ignorecase();
     handle.shutdown();
     drop(cwd);
@@ -197,13 +190,7 @@ fn control_payload() {
     );
 
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = wolf_ffi_start(
-        common::init_lua_path().to_string_lossy().into_owned(),
-        cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua_path(), cwd.path());
     let ignorecase = handle.ignorecase();
     handle.shutdown();
     drop(cwd);

@@ -40,19 +40,7 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::send_ex_command;
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus loading + parsing and
-/// flushing the sentinel file. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / the sentinel file. Mirrors the sibling
-/// tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{send_ex_command, start_attached, wait_for_sentinel};
 
 /// The two sentinel lines the `:lua` command writes: `[language.add, parse]`.
 const EXPECTED_SENTINEL_LINES: usize = 2;
@@ -61,11 +49,9 @@ const MARK_OK: &str = "OK";
 
 #[test]
 fn compiled_go_parser_is_abi_compatible_with_pinned_nvim() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // SKIP when no parsers tree resolves from either provider, since this test
     // asserts only when there is a real `.so` to load.
@@ -102,32 +88,7 @@ fn compiled_go_parser_is_abi_compatible_with_pinned_nvim() {
     let root = tmp.path();
 
     // The REAL captive init.lua, UNCHANGED — no sibling staging, no edit.
-    let init_lua = common::init_lua_path();
-
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- Poll read_frame() until attached (cols > 0) ------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    let handle = start_attached(root);
 
     // --- Load the go parser and parse with it, via a typed `:lua` (no Lua-eval accessor).
     // The Lua literal's `\n` is typed as a backslash-n pair (Rust `\\n`), so Lua makes the newline.
@@ -145,22 +106,7 @@ fn compiled_go_parser_is_abi_compatible_with_pinned_nvim() {
     send_ex_command(&handle, &lua_cmd);
 
     // --- Poll for the sentinel file, then assert both markers ---------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut contents = String::new();
-    while Instant::now() < deadline {
-        if let Ok(s) = std::fs::read_to_string(&sentinel) {
-            if s.lines().count() >= EXPECTED_SENTINEL_LINES {
-                contents = s;
-                break;
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        contents.lines().count() >= EXPECTED_SENTINEL_LINES,
-        "nvim should have written the parser-abi sentinel with \
-         {EXPECTED_SENTINEL_LINES} lines within the timeout (got {contents:?})"
-    );
+    let contents = wait_for_sentinel(&sentinel, EXPECTED_SENTINEL_LINES);
 
     let mut lines = contents.lines();
     let added = lines.next().unwrap_or("");

@@ -34,17 +34,9 @@
 mod common;
 
 use std::path::{Path, PathBuf};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use wolf_ffi::{wolf_ffi_start, FfiSearchProjection};
-
-/// Generous overall timeout for nvim `--embed` startup plus the rg subprocess to
-/// surface the seeded matches. Mirrors `tree_search`'s `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for the streaming search / `current_file` to settle.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{canonicalize, poll_last, start_core};
+use wolf_ffi::FfiSearchProjection;
 
 /// Character budget passed to `projection(budget)`. Comfortably larger than every
 /// seeded line's length, so `display_text` is the whole line and neither side
@@ -201,13 +193,12 @@ fn rel_paths_under(rows: &[FileRow], root: &Path) -> Vec<String> {
 #[test]
 fn search_projection_columns_carry_the_rows_and_open_at_line() {
     // Fails without the pinned nvim, and skips loudly without the pinned rg.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
+    }
     let Some(_rg_bin) = common::rg_bin_or_skip() else {
         return;
     };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
 
     let init_lua = common::init_lua_path();
 
@@ -224,13 +215,7 @@ fn search_projection_columns_carry_the_rows_and_open_at_line() {
         .canonicalize()
         .expect("failed to canonicalize temp cwd");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua, tmp.path());
 
     // --- ignorecase(): init.lua leaves nvim's default (off). The one-shot value seeds the case
     // toggle and is stable across reads.
@@ -245,14 +230,14 @@ fn search_projection_columns_carry_the_rows_and_open_at_line() {
     // --- start_search (Markdown only): stream until both markdown files appear ---
     let search = handle.start_search(QUERY.to_string(), false, false, false);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut projection = search.projection(CHAR_BUDGET);
-    let mut rows = decode_projection(&projection);
-    while Instant::now() < deadline && rows.len() < 2 {
-        sleep(POLL_INTERVAL);
-        projection = search.projection(CHAR_BUDGET);
-        rows = decode_projection(&projection);
-    }
+    let (projection, rows) = poll_last(
+        || {
+            let projection = search.projection(CHAR_BUDGET);
+            let rows = decode_projection(&projection);
+            (projection, rows)
+        },
+        |(_, rows)| rows.len() >= 2,
+    );
 
     // version() advances past its initial state once matches have streamed in.
     let v1 = search.version();
@@ -333,18 +318,15 @@ fn search_projection_columns_carry_the_rows_and_open_at_line() {
 
     // --- all_files: the .txt is now included --------------------------------
     let all_search = handle.start_search(QUERY.to_string(), false, false, true);
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut all_rels: Vec<String> = Vec::new();
-    while Instant::now() < deadline {
-        all_rels = rel_paths_under(
-            &decode_projection(&all_search.projection(CHAR_BUDGET)),
-            &canonical_cwd,
-        );
-        if all_rels.iter().any(|r| r == FILE_NOTES) {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let all_rels = poll_last(
+        || {
+            rel_paths_under(
+                &decode_projection(&all_search.projection(CHAR_BUDGET)),
+                &canonical_cwd,
+            )
+        },
+        |all_rels| all_rels.iter().any(|r| r == FILE_NOTES),
+    );
     assert!(
         all_rels.iter().any(|r| r == FILE_NOTES),
         "all-files search must INCLUDE {FILE_NOTES:?}; got {all_rels:?}"
@@ -358,38 +340,19 @@ fn search_projection_columns_carry_the_rows_and_open_at_line() {
         .canonicalize()
         .expect("opened path alpha.md should exist on disk");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut current = handle.current_file();
-    while Instant::now() < deadline {
-        current = handle.current_file();
-        if !current.is_empty() {
-            if let Ok(canonical_current) = Path::new(&current).canonicalize() {
-                if canonical_current == canonical_opened {
-                    break;
-                }
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    let canonical_current = Path::new(&current)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(&current).to_path_buf());
+    let current = poll_last(
+        || handle.current_file(),
+        |current| canonicalize(current) == canonical_opened,
+    );
     assert_eq!(
-        canonical_current, canonical_opened,
+        canonicalize(&current),
+        canonical_opened,
         "current_file() should equal the opened path after open_at \
          (current={current:?}, opened={alpha_abs:?})"
     );
 
     // --- core stays responsive after open_at --------------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let frame = poll_last(|| handle.read_frame(), |frame| frame.cols() > 0);
     assert!(
         frame.cols() > 0,
         "core should stay responsive after open_at (frame cols, got {})",

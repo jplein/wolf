@@ -31,31 +31,18 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{live_windows, send_ex_command};
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each layout change to
-/// settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for a change to surface. Mirrors `panes.rs`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{
+    live_windows, poll_last, poll_until, send_ex_command, start_attached, wait_for_intent,
+};
 
 /// `intent_kind::DRAWER_OPEN`, the open path's intent naming the drawer window.
 const INTENT_DRAWER_OPEN: u8 = 2;
 
 #[test]
 fn pane_status_reports_filename_and_path_per_grid() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd; two files created INSIDE it so their buffer paths are
     // deterministic and canonicalizable (cwd-relative display path).
@@ -63,41 +50,11 @@ fn pane_status_reports_filename_and_path_per_grid() {
     std::fs::write(tmp.path().join("alpha.md"), "# alpha\n").expect("failed to write alpha.md");
     std::fs::write(tmp.path().join("beta.md"), "# beta\n").expect("failed to write beta.md");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (got cols {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Baseline: exactly one window grid >= 2 --------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut baseline = live_windows(&handle);
-    while Instant::now() < deadline {
-        baseline = live_windows(&handle);
-        if !baseline.is_empty() {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let baseline = poll_last(|| live_windows(&handle), |baseline| !baseline.is_empty());
     assert_eq!(
         baseline.len(),
         1,
@@ -108,21 +65,17 @@ fn pane_status_reports_filename_and_path_per_grid() {
     // --- 3. Open a file under cwd; poll pane_status_for_grid(original) -------
     send_ex_command(&handle, ":e alpha.md");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    loop {
-        let st = handle.pane_status_for_grid(original_grid);
-        if st.filename() == "alpha.md" && !st.display_path().is_empty() {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for pane_status_for_grid({original_grid}) to report alpha.md \
-             with a non-empty display_path (got filename={:?}, display_path={:?})",
-            st.filename(),
-            st.display_path()
-        );
-        sleep(POLL_INTERVAL);
-    }
+    poll_until(
+        &format!(
+            "pane_status_for_grid({original_grid}) to report alpha.md with a non-empty \
+             display_path (filename, display_path)"
+        ),
+        || {
+            let st = handle.pane_status_for_grid(original_grid);
+            (st.filename(), st.display_path())
+        },
+        |(filename, display_path)| filename == "alpha.md" && !display_path.is_empty(),
+    );
 
     // --- 3b. abs_path() is raw but canonicalized by core's `apply_buffers`, so compare against a
     // canonicalized expectation (macOS `/var` -> `/private/var`).
@@ -139,15 +92,10 @@ fn pane_status_reports_filename_and_path_per_grid() {
 
     // --- 4. vsplit; poll windows() until two grids --------------------------
     send_ex_command(&handle, ":vsplit");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_split = live_windows(&handle);
-    while Instant::now() < deadline {
-        after_split = live_windows(&handle);
-        if after_split.len() >= 2 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after_split = poll_last(
+        || live_windows(&handle),
+        |after_split| after_split.len() >= 2,
+    );
     assert_eq!(
         after_split.len(),
         2,
@@ -157,26 +105,20 @@ fn pane_status_reports_filename_and_path_per_grid() {
     // --- 5. Open a DIFFERENT file in the new window; poll distinct names -----
     send_ex_command(&handle, ":e beta.md");
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut names: Vec<String> = Vec::new();
-    loop {
-        let grids = live_windows(&handle);
-        if grids.len() >= 2 {
-            names = grids
+    let names: Vec<String> = poll_until(
+        "the two grids to report DISTINCT filenames",
+        || {
+            live_windows(&handle)
                 .iter()
                 .map(|(g, _)| handle.pane_status_for_grid(*g).filename())
-                .collect();
-            if names.iter().any(|n| n == "alpha.md") && names.iter().any(|n| n == "beta.md") {
-                break;
-            }
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the two grids to report DISTINCT filenames \
-             (last observed: {names:?})"
-        );
-        sleep(POLL_INTERVAL);
-    }
+                .collect()
+        },
+        |names: &Vec<String>| {
+            names.len() >= 2
+                && names.iter().any(|n| n == "alpha.md")
+                && names.iter().any(|n| n == "beta.md")
+        },
+    );
     assert!(
         names.iter().any(|n| n == "alpha.md"),
         "one window grid should report alpha.md (got {names:?})"
@@ -193,73 +135,39 @@ fn pane_status_reports_filename_and_path_per_grid() {
 
 #[test]
 fn pane_status_reports_shell_name_for_terminal_drawer() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     // The drawer runs the default shell, so its name is fixed by pinning `SHELL`.
     common::pin_default_shell();
 
-    let init_lua = common::init_lua_path();
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (got cols {})",
-        frame.cols()
-    );
+    // --- 1. Attach ---------------------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // --- 2. Open the drawer; poll for its window's grid and its session.
     let _ = handle.drain_intents();
     handle.toggle_terminal();
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let drawer_win = loop {
-        if let Some(intent) = handle
-            .drain_intents()
-            .into_iter()
-            .find(|intent| intent.kind() == INTENT_DRAWER_OPEN)
-        {
-            break intent.win();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the DRAWER_OPEN intent after toggle_terminal()"
-        );
-        sleep(POLL_INTERVAL);
-    };
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let drawer_grid = loop {
-        let grid = handle.grid_for_win(drawer_win);
-        if grid != 0 && handle.win_buffer(drawer_win).terminal() != 0 {
-            break grid;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for the drawer window {drawer_win} to have a grid and a session \
-             (grid {grid}, session {}); without a session the status has nothing to name",
-            handle.win_buffer(drawer_win).terminal()
-        );
-        sleep(POLL_INTERVAL);
-    };
+    let drawer_win = wait_for_intent(
+        &handle,
+        INTENT_DRAWER_OPEN,
+        "the DRAWER_OPEN intent after toggle_terminal()",
+    );
+    let (drawer_grid, _session) = poll_until(
+        &format!(
+            "the drawer window {drawer_win} to have a grid and a session (grid, session); \
+             without a session the status has nothing to name"
+        ),
+        || {
+            (
+                handle.grid_for_win(drawer_win),
+                handle.win_buffer(drawer_win).terminal(),
+            )
+        },
+        |&(grid, session)| grid != 0 && session != 0,
+    );
 
     // --- 3. The drawer's statusbar strings ------------------------------------
     let st = handle.pane_status_for_grid(drawer_grid);

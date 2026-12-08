@@ -26,17 +26,9 @@
 
 mod common;
 
+use common::{enter_key, poll, start_attached, wait_for_intent, wait_for_terminal_text};
 use std::path::PathBuf;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use wolf_ffi::{wolf_ffi_start, FfiKeyEvent, FfiTerminalFrame, WolfCoreHandle};
-
-/// How long any effect may take to surface: nvim startup, a shell's output, a toggle.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
+use wolf_ffi::WolfCoreHandle;
 
 /// `intent_kind::SPLIT`.
 const INTENT_SPLIT: u8 = 0;
@@ -53,119 +45,18 @@ const TARGET_UNKNOWN: u8 = 9;
 /// An id no session has.
 const UNKNOWN_ID: u64 = 999;
 
-/// `kind::ENTER`, the `FfiKeyEvent.kind` of the Return key.
-const KIND_ENTER: u8 = 1;
-
-/// Polls `pred` until it holds or [`TIMEOUT`] passes; panics with `desc` on timeout.
-fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while Instant::now() < deadline {
-        if pred() {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {TIMEOUT:?} waiting for: {desc}");
-}
-
 /// Starts a core whose default shell is `/bin/sh` in a fresh cwd and waits for it to attach,
 /// or `None` to skip.
 fn start() -> Option<WolfCoreHandle> {
     common::nvim_bin_or_skip()?;
     common::pin_default_shell();
-    let init_lua = common::init_lua_path();
-    let cwd = common::fresh_cwd();
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    poll("the core to attach (read_frame cols > 0)", || {
-        handle.read_frame().cols() > 0
-    });
-    Some(handle)
-}
-
-/// Row `row`'s text from `row_cells`, an empty cell as one space, trailing spaces trimmed.
-fn row_text(frame: &FfiTerminalFrame, row: u16) -> String {
-    let mut text: String = frame
-        .row_cells(row)
-        .iter()
-        .map(|cell| {
-            let t = cell.text();
-            if t.is_empty() {
-                " ".to_owned()
-            } else {
-                t
-            }
-        })
-        .collect();
-    text.truncate(text.trim_end_matches(' ').len());
-    text
-}
-
-/// Every row's text, joined with newlines.
-fn frame_text(frame: &FfiTerminalFrame) -> String {
-    (0..frame.rows())
-        .map(|row| row_text(frame, row))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
-
-/// Polls session `id`'s frame until it shows `needle`, panicking with the frame on timeout.
-fn wait_for_text(handle: &WolfCoreHandle, id: u64, needle: &str) {
-    let deadline = Instant::now() + TIMEOUT;
-    loop {
-        let frame = handle.terminal_frame(id);
-        if frame_text(&frame).contains(needle) {
-            return;
-        }
-        if Instant::now() >= deadline {
-            panic!(
-                "timed out after {TIMEOUT:?} waiting for session {id} to show {needle:?}; its \
-                 frame reads:\n{}",
-                frame_text(&frame)
-            );
-        }
-        sleep(POLL_INTERVAL);
-    }
+    Some(start_attached(&common::fresh_cwd()))
 }
 
 /// Types `line` into session `id` and presses Enter, through the bridge.
 fn run_line(handle: &WolfCoreHandle, id: u64, line: &str) {
     handle.terminal_text(id, line.to_owned());
-    handle.terminal_key(
-        id,
-        FfiKeyEvent {
-            kind: KIND_ENTER,
-            ch: 0,
-            fnum: 0,
-            ctrl: false,
-            shift: false,
-            alt: false,
-            meta: false,
-        },
-    );
-}
-
-/// Drains layout intents until one of `kind` arrives, returning its `win()`.
-fn wait_for_intent(handle: &WolfCoreHandle, kind: u8, desc: &str) -> i64 {
-    let deadline = Instant::now() + TIMEOUT;
-    let mut seen = Vec::new();
-    loop {
-        for intent in handle.drain_intents() {
-            if intent.kind() == kind {
-                return intent.win();
-            }
-            seen.push(intent.kind());
-        }
-        if Instant::now() >= deadline {
-            panic!("timed out after {TIMEOUT:?} waiting for {desc}; intent kinds seen: {seen:?}");
-        }
-        sleep(POLL_INTERVAL);
-    }
+    handle.terminal_key(id, enter_key());
 }
 
 /// Toggles the drawer open and returns its window, from the `DRAWER_OPEN` intent, and the
@@ -187,8 +78,8 @@ fn open_drawer(handle: &WolfCoreHandle, desc: &str) -> (i64, u64) {
     (win, handle.win_buffer(win).terminal())
 }
 
-/// Polls until the current tabpage has `count` windows.
-fn wait_for_window_count(handle: &WolfCoreHandle, count: usize, desc: &str) {
+/// Polls until the current tabpage has `count` windows, counting every `windows()` entry.
+fn wait_for_tabpage_windows(handle: &WolfCoreHandle, count: usize, desc: &str) {
     poll(
         &format!(
             "{count} windows ({desc}); last saw {}",
@@ -210,12 +101,12 @@ fn drawer_lifecycle_over_the_bridge() {
     let _ = handle.drain_intents();
 
     let (win, id) = open_drawer(&handle, "the first toggle");
-    wait_for_window_count(&handle, base + 1, "the drawer opened");
+    wait_for_tabpage_windows(&handle, base + 1, "the drawer opened");
     run_line(&handle, id, "echo bridge-$((3+3))");
-    wait_for_text(&handle, id, "bridge-6");
+    wait_for_terminal_text(&handle, id, "bridge-6");
 
     handle.toggle_terminal();
-    wait_for_window_count(&handle, base, "the drawer hidden");
+    wait_for_tabpage_windows(&handle, base, "the drawer hidden");
     assert!(
         !handle.win_buffer(win).reported(),
         "the hidden drawer window {win} must be gone from win_buffers."
@@ -234,7 +125,7 @@ fn drawer_lifecycle_over_the_bridge() {
     );
 
     run_line(&handle, id, "exit");
-    wait_for_window_count(&handle, base, "the drawer closed by its shell's exit");
+    wait_for_tabpage_windows(&handle, base, "the drawer closed by its shell's exit");
     poll(
         &format!("session {id} to leave live_terminals() after its shell exited"),
         || !handle.live_terminals().contains(&id),
@@ -340,7 +231,7 @@ fn queue_bind_and_cwd() {
         &format!("the split window {new_win} to show session {id}"),
         || handle.win_buffer(new_win).terminal() == id,
     );
-    wait_for_window_count(&handle, base + 1, "the queued bind's split");
+    wait_for_tabpage_windows(&handle, base + 1, "the queued bind's split");
 
     assert!(
         !handle.queue_bind_terminal(id, 0, TARGET_UNKNOWN),

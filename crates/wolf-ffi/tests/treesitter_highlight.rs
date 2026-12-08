@@ -86,23 +86,12 @@
 
 mod common;
 
+use common::{
+    poll_last, send_ex_command, start_core, wait_for_attach, wait_for_sentinel, FLUSH_TIMEOUT,
+};
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::send_ex_command;
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus opening the markdown
-/// buffer, parsing, and flushing the sentinel file. Mirrors the sibling tests'
-/// `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / the sentinel file. Mirrors the sibling
-/// tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 /// The two sentinel lines the `:lua` command writes: `[highlighter_active,
 /// injected_go_langtree]`.
@@ -203,30 +192,10 @@ fn markdown_treesitter_highlight_and_go_injection_active() {
     let doc_contents = "# Heading\n\n```go\npackage main\nfunc f() {}\n```\n";
     std::fs::write(&doc_md, doc_contents).expect("failed to write the markdown doc into temp dir");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_dst.to_string_lossy().into_owned(),
-        root.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_dst, root);
 
-    // --- Poll read_frame() until attached (cols > 0) ------------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- Attach ------------------------------------------------------------
+    wait_for_attach(&handle);
 
     // --- Open the markdown buffer to trigger FileType=markdown → treesitter.start
     // Tempdir paths hold no spaces or double quotes, so they are interpolated verbatim into Ex and Lua.
@@ -250,22 +219,7 @@ fn markdown_treesitter_highlight_and_go_injection_active() {
     send_ex_command(&handle, &lua_cmd);
 
     // --- Poll for the sentinel file, then assert both markers ---------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut contents = String::new();
-    while Instant::now() < deadline {
-        if let Ok(s) = std::fs::read_to_string(&sentinel) {
-            if s.lines().count() >= EXPECTED_SENTINEL_LINES {
-                contents = s;
-                break;
-            }
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        contents.lines().count() >= EXPECTED_SENTINEL_LINES,
-        "nvim should have written the treesitter-highlight sentinel with \
-         {EXPECTED_SENTINEL_LINES} lines within the timeout (got {contents:?})"
-    );
+    let contents = wait_for_sentinel(&sentinel, EXPECTED_SENTINEL_LINES);
 
     let mut lines = contents.lines();
     let highlighter_active = lines.next().unwrap_or("");
@@ -493,19 +447,15 @@ fn probe_vendored_gate(
             )
         });
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut exited = false;
-    while Instant::now() < deadline {
-        if child
-            .try_wait()
-            .expect("failed to poll the gate-probe nvim child")
-            .is_some()
-        {
-            exited = true;
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let exited = poll_last(
+        || {
+            child
+                .try_wait()
+                .expect("failed to poll the gate-probe nvim child")
+                .is_some()
+        },
+        |&exited| exited,
+    );
     if !exited {
         let _ = child.kill();
     }

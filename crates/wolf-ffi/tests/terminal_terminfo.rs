@@ -16,17 +16,8 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use wolf_ffi::{wolf_ffi_start, FfiTerminalFrame};
+use common::{start_attached, wait_for_terminal_text};
 use wolf_test_support::resolve_test_runfile;
-
-/// How long nvim startup or the shell's output may take to surface.
-const TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 /// `terminal_target::WINDOW`: show the session in the given window.
 const TARGET_WINDOW: u8 = 0;
@@ -42,32 +33,6 @@ const DECOY_TERMINFO: &str = "/nonexistent/wolf-decoy-terminfo";
 
 /// The marker the shell prints last, once every field before it is on the row.
 const DONE: &str = "|done";
-
-/// Row `row`'s text from `row_cells`, an empty cell as one space, trailing spaces trimmed.
-fn row_text(frame: &FfiTerminalFrame, row: u16) -> String {
-    let mut text: String = frame
-        .row_cells(row)
-        .iter()
-        .map(|cell| {
-            let t = cell.text();
-            if t.is_empty() {
-                " ".to_owned()
-            } else {
-                t
-            }
-        })
-        .collect();
-    text.truncate(text.trim_end_matches(' ').len());
-    text
-}
-
-/// Every row's text, joined with newlines.
-fn frame_text(frame: &FfiTerminalFrame) -> String {
-    (0..frame.rows())
-        .map(|row| row_text(frame, row))
-        .collect::<Vec<_>>()
-        .join("\n")
-}
 
 /// `wolf_ffi_start` reads `WOLF_TERMINFO_DIR`, and a session it opens gives its shell
 /// `TERM=xterm-ghostty` and that `TERMINFO`, over the inherited decoys.
@@ -91,23 +56,7 @@ fn wolf_ffi_start_takes_the_terminfo_dir_from_its_variable() {
     std::env::set_var("TERM", "dumb");
     std::env::set_var("TERMINFO", DECOY_TERMINFO);
 
-    let init_lua = common::init_lua_path();
-    let cwd = common::fresh_cwd();
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-    let deadline = Instant::now() + TIMEOUT;
-    while handle.read_frame().cols() == 0 {
-        assert!(
-            Instant::now() < deadline,
-            "timed out after {TIMEOUT:?} waiting for the core to attach (read_frame cols > 0)"
-        );
-        sleep(POLL_INTERVAL);
-    }
+    let handle = start_attached(&common::fresh_cwd());
 
     let script = format!(
         "printf 'term=%s|' \"$TERM\"; \
@@ -122,19 +71,7 @@ fn wolf_ffi_start_takes_the_terminfo_dir_from_its_variable() {
         "open_terminal returned 0: the pty or the shell could not be started"
     );
 
-    let deadline = Instant::now() + TIMEOUT;
-    let text = loop {
-        let text = frame_text(&handle.terminal_frame(id));
-        if text.contains(DONE) {
-            break text;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out after {TIMEOUT:?} waiting for session {id} to print {DONE:?}; its frame \
-             reads:\n{text}"
-        );
-        sleep(POLL_INTERVAL);
-    };
+    let text = wait_for_terminal_text(&handle, id, DONE);
     assert!(
         text.contains("term=xterm-ghostty|"),
         "the shell must see TERM=xterm-ghostty once {TERMINFO_DIR_ENV} names a directory holding \

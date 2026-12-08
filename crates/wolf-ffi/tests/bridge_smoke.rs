@@ -2,7 +2,7 @@
 //!
 //! This drives the RUST half of the swift-bridge surface against a REAL, hermetic
 //! Neovim — NO mocks, per the project testing policy. It does NOT involve Swift,
-//! AppKit, or any window: it constructs `FfiKeyEvent`s by hand and calls
+//! AppKit, or any window: it builds `FfiKeyEvent`s and calls
 //! `wolf_ffi_start` / `read_frame` / `send_key` / `resize` / `shutdown` directly,
 //! exactly as the generated Swift glue does.
 //!
@@ -14,24 +14,9 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::char_key;
-use wolf_ffi::{wolf_ffi_start, FfiFrame, FfiKeyEvent};
-
-/// Generous overall timeout for nvim `--embed` startup + redraw processing,
-/// matching the wolf-core suite's `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for nvim to reflect input/resize. The bridge's
-/// `FfiFrame` surface does NOT expose the snapshot `seq`, so — unlike wolf-core's
-/// seq-based `FlushWaiter` — this test cannot key on `seq` advancing. It instead
-/// POLLS `read_frame()` until the observable grid changes (or a timeout), which
-/// is the same pattern the wolf-core `current_file.rs` / multigrid tests use for
-/// out-of-band, non-seq-bumping updates. This is the robust choice given the
-/// surface.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{
+    char_key, frame_text, init_lua_path, named_key, poll_last, start_core, wait_for_frame_text,
+};
 
 /// Resize target (clearly different from the 80x24 start so the change is
 /// unambiguous).
@@ -42,33 +27,16 @@ const RESIZE_ROWS: u16 = 40;
 /// `mod kind`.
 const KIND_INSERT: u8 = 15;
 
-/// Flattens the current frame's cell texts (row-major) into one string, for a
-/// robust "did anything change / did 'x' appear" comparison that does not pin
-/// exact coordinates.
-fn frame_text(frame: &FfiFrame) -> String {
-    frame.cells().into_iter().map(|cell| cell.text).collect()
-}
-
 #[test]
 fn bridge_smoke() {
     // wolf-core locates nvim only via `WOLF_NVIM_BIN`, which may name an explicit binary or the
     // Bazel-staged tree.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
-    let init_lua = common::init_lua_path();
     let cwd = common::fresh_cwd();
-
-    // `init_lua` is the path to init.lua, not its Lua source, as in the wolf-core tests.
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua_path(), &cwd);
 
     // --- Initial frame: dims sane, cells count == cols * rows ---------------
     let frame = handle.read_frame();
@@ -106,15 +74,10 @@ fn bridge_smoke() {
     handle.send_key(char_key('x'));
 
     // Poll until the grid moved and the typed 'x' shows up somewhere; no exact coordinates.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after = before.clone();
-    while Instant::now() < deadline {
-        after = frame_text(&handle.read_frame());
-        if after != before && after.contains('x') {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let after = poll_last(
+        || frame_text(&handle.read_frame()),
+        |after| *after != before && after.contains('x'),
+    );
     assert_ne!(
         after, before,
         "the grid text should change after typing 'i' then 'x' \
@@ -131,15 +94,10 @@ fn bridge_smoke() {
     const MIN_RESIZE_ROWS: u16 = RESIZE_ROWS - 2;
     handle.resize(RESIZE_COLS, RESIZE_ROWS);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut resized = handle.read_frame();
-    while Instant::now() < deadline {
-        resized = handle.read_frame();
-        if resized.cols() == RESIZE_COLS && resized.rows() >= MIN_RESIZE_ROWS {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let resized = poll_last(
+        || handle.read_frame(),
+        |resized| resized.cols() == RESIZE_COLS && resized.rows() >= MIN_RESIZE_ROWS,
+    );
     let rcols = resized.cols();
     let rrows = resized.rows();
     assert_eq!(
@@ -166,44 +124,18 @@ fn bridge_smoke() {
 /// so the `é` sent after it is typed. In normal mode `é` is no command and changes nothing.
 #[test]
 fn insert_kind_reaches_nvim_as_insert() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
-    let init_lua = common::init_lua_path();
     let cwd = common::fresh_cwd();
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua_path(), &cwd);
 
-    handle.send_key(FfiKeyEvent {
-        kind: KIND_INSERT,
-        ch: 0,
-        fnum: 0,
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    });
+    handle.send_key(named_key(KIND_INSERT));
     handle.send_key(char_key('é'));
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after = frame_text(&handle.read_frame());
-    while Instant::now() < deadline && !after.contains('é') {
-        sleep(POLL_INTERVAL);
-        after = frame_text(&handle.read_frame());
-    }
-    assert!(
-        after.contains('é'),
-        "the 'é' sent after a kind {KIND_INSERT} key should be typed into the buffer; its \
-         absence means the kind did not decode to Key::Insert, or Insert did not enter insert \
-         mode (after={after:?})"
-    );
+    // A timeout means the kind did not decode to Key::Insert, or Insert did not enter insert mode.
+    wait_for_frame_text(&handle, "é");
 
     handle.shutdown();
 }

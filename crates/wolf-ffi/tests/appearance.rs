@@ -31,19 +31,8 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{send_ex_command, wait_for_attach};
-use wolf_ffi::{wolf_ffi_start, WolfCoreHandle};
-
-/// Generous overall timeout for nvim `--embed` startup plus each background flip
-/// to settle. Mirrors the sibling tests' `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for attach / a background flip to surface. Mirrors
-/// the sibling tests' `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{poll_last, send_ex_command, start_attached};
+use wolf_ffi::WolfCoreHandle;
 
 // -- WolfCursor guibg markers (0x00RRGGBB packing, like default_fg/bg) ----------
 /// `WolfCursor guibg` marker written when the live `&background` is `light`.
@@ -73,15 +62,10 @@ fn assert_background_is(handle: &WolfCoreHandle, want_light: bool) {
         (DARK_MARKER_BG, "dark")
     };
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut fill = handle.read_frame().cursor_fill();
-    while Instant::now() < deadline {
-        fill = handle.read_frame().cursor_fill();
-        if fill.set && fill.rgb == want {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let fill = poll_last(
+        || handle.read_frame().cursor_fill(),
+        |fill| fill.set && fill.rgb == want,
+    );
     assert!(
         fill.set && fill.rgb == want,
         "expected &background to be {label} (cursor_fill marker {want:#08x}); \
@@ -93,28 +77,14 @@ fn assert_background_is(handle: &WolfCoreHandle, want_light: bool) {
 
 #[test]
 fn set_background_over_the_bridge() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session),
     // kept alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    wait_for_attach(&handle);
+    let handle = start_attached(tmp.path());
 
     // Baseline: the captive nvim launches with `&background == "dark"`.
     assert_background_is(&handle, false);

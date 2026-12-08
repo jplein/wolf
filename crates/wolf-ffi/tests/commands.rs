@@ -40,43 +40,30 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::send_ex_command;
+use common::{poll_last, send_ex_command, start_attached, wait_for_frame_text, FLUSH_TIMEOUT};
 use wolf_core::COMMAND_SPECS;
-use wolf_ffi::{
-    wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired, wolf_ffi_start,
-};
+use wolf_ffi::{wolf_ffi_command_kind, wolf_ffi_command_kind_end, wolf_ffi_command_kind_retired};
 
 /// The `command_kind` values a removed command held, which no command may take again. Written
 /// out rather than read from the bridge, so that a renumbering that also drops a retired value
 /// from the bridge's record fails here rather than moving with it.
 const RETIRED_COMMAND_KINDS: &[u8] = &[21];
 
-/// Generous overall timeout for nvim `--embed` startup plus each command to
-/// surface on the drain queue. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for a command to surface. Mirrors `panes.rs`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
-
 /// Polls `handle.drain_commands()` until a command drains, and returns the first one's
 /// `kind()`, or panics after [`FLUSH_TIMEOUT`]. Returning the first kind, rather than
 /// waiting for an expected one, makes a wrong discriminant fail at once. `desc` names
 /// the typed command.
 fn first_drained_kind(handle: &wolf_ffi::WolfCoreHandle, desc: &str) -> u8 {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if let Some(cmd) = handle.drain_commands().first() {
-            return cmd.kind();
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!(
-        "timed out after {FLUSH_TIMEOUT:?} waiting for any command after {desc}: the Ex command \
-         never reached the channel, so it is not registered or its id is unknown to core"
+    let kind = poll_last(
+        || handle.drain_commands().first().map(|cmd| cmd.kind()),
+        Option::is_some,
     );
+    kind.unwrap_or_else(|| {
+        panic!(
+            "timed out after {FLUSH_TIMEOUT:?} waiting for any command after {desc}: the Ex command \
+         never reached the channel, so it is not registered or its id is unknown to core"
+        )
+    })
 }
 
 /// The first value from `kind` up that [`RETIRED_COMMAND_KINDS`] does not hold.
@@ -89,42 +76,16 @@ fn past_retired(mut kind: u8) -> u8 {
 
 #[test]
 fn every_command_drains_as_its_command_kind() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session), kept
     // alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp.path());
 
     // Commands are user-triggered only; discard any accidental startup drain before the real ones.
     let _ = handle.drain_commands();
@@ -212,29 +173,12 @@ const EDIT_MARKER: &str = "wolfclosetabedit";
 /// here, because the Swift `CloseTabAnswer` mirrors them by value.
 #[test]
 fn request_close_tab_crosses_the_bridge() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
-    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while handle.read_frame().cols() == 0 && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
     }
-    assert!(
-        handle.read_frame().cols() > 0,
-        "core should attach and report a non-empty active frame within {FLUSH_TIMEOUT:?}"
-    );
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let handle = start_attached(tmp.path());
     let _ = handle.drain_commands();
 
     let close_tab = wolf_ffi_command_kind("close_tab".to_string());
@@ -253,18 +197,8 @@ fn request_close_tab_crosses_the_bridge() {
     );
 
     send_ex_command(&handle, ":call setline(1, 'wolfclose' . 'tabedit')");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut shown = frame_text(&handle);
-    while !shown.contains(EDIT_MARKER) && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
-        shown = frame_text(&handle);
-    }
-    assert!(
-        shown.contains(EDIT_MARKER),
-        "premise: the typed setline must show {EDIT_MARKER:?} in the frame within \
-         {FLUSH_TIMEOUT:?}, so the buffer is modified before the request; the frame reads \
-         {shown:?}"
-    );
+    // Premise: the buffer is modified before the request.
+    wait_for_frame_text(&handle, EDIT_MARKER);
 
     let answer = handle.request_close_tab();
     assert_eq!(
@@ -294,29 +228,12 @@ const UNSAVED_MARKER: &str = "wolfunsavededit";
 /// them by value.
 #[test]
 fn request_unsaved_and_show_unsaved_cross_the_bridge() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
-    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while handle.read_frame().cols() == 0 && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
     }
-    assert!(
-        handle.read_frame().cols() > 0,
-        "core should attach and report a non-empty active frame within {FLUSH_TIMEOUT:?}"
-    );
+
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    let handle = start_attached(tmp.path());
 
     let answer = handle.request_unsaved();
     assert_eq!(
@@ -331,18 +248,8 @@ fn request_unsaved_and_show_unsaved_cross_the_bridge() {
     );
 
     send_ex_command(&handle, ":call setline(1, 'wolfunsaved' . 'edit')");
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut shown = frame_text(&handle);
-    while !shown.contains(UNSAVED_MARKER) && Instant::now() < deadline {
-        sleep(POLL_INTERVAL);
-        shown = frame_text(&handle);
-    }
-    assert!(
-        shown.contains(UNSAVED_MARKER),
-        "premise: the typed setline must show {UNSAVED_MARKER:?} in the frame within \
-         {FLUSH_TIMEOUT:?}, so the buffer is modified before the request; the frame reads \
-         {shown:?}"
-    );
+    // Premise: the buffer is modified before the request.
+    wait_for_frame_text(&handle, UNSAVED_MARKER);
 
     let answer = handle.request_unsaved();
     assert_eq!(
@@ -369,14 +276,4 @@ fn request_unsaved_and_show_unsaved_cross_the_bridge() {
          echo that no Neovim made"
     );
     drop(tmp);
-}
-
-/// The active frame's cell texts, row-major, as one string.
-fn frame_text(handle: &wolf_ffi::WolfCoreHandle) -> String {
-    handle
-        .read_frame()
-        .cells()
-        .into_iter()
-        .map(|cell| cell.text)
-        .collect()
 }

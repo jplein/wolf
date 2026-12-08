@@ -34,19 +34,7 @@
 
 mod common;
 
-use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{live_windows, send_ex_command};
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each async effect
-/// (tabpage create/switch/close redraw) to settle. Mirrors the sibling tests.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for an effect to surface. Mirrors the siblings.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{canonicalize, live_windows, poll, send_ex_command, start_attached};
 
 // -- Window grids -------------------------------------------------------------
 /// Expected live editor window grids on a single-window tabpage.
@@ -57,36 +45,11 @@ const TWO_WINDOWS: usize = 2;
 /// A neutral / "core is gone" tabpage handle or grid id.
 const NEUTRAL: i64 = 0;
 
-/// Polls `pred` until it returns `true` or [`FLUSH_TIMEOUT`] elapses; panics with
-/// `desc` on timeout. Mirrors the sibling tests' inline poll loops.
-fn poll(desc: &str, mut pred: impl FnMut() -> bool) {
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    while Instant::now() < deadline {
-        if pred() {
-            return;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    panic!("timed out after {FLUSH_TIMEOUT:?} waiting for: {desc}");
-}
-
-/// Canonicalizes a path string for a symlink-robust comparison (macOS `/var` ->
-/// `/private/var`); falls back to the raw path if canonicalization fails.
-fn canon(p: &str) -> std::path::PathBuf {
-    Path::new(p)
-        .canonicalize()
-        .unwrap_or_else(|_| Path::new(p).to_path_buf())
-}
-
 #[test]
 fn tabpage_lifecycle_over_the_bridge() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // Hermetic state dir for the shutdown flush (never the user's real state dir).
     let state_dir = tempfile::tempdir().expect("failed to create temp state dir");
@@ -95,19 +58,8 @@ fn tabpage_lifecycle_over_the_bridge() {
     // The core's cwd (nvim's working dir + search root, which must outlive the session).
     let cwd = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        cwd.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
-
     // --- 1. Attach + first-tab bind -----------------------------------------
-    poll("the core to attach (read_frame cols > 0)", || {
-        handle.read_frame().cols() > 0
-    });
+    let handle = start_attached(cwd.path());
     poll("a single live editor window at startup", || {
         live_windows(&handle).len() == ONE_WINDOW
     });
@@ -191,7 +143,7 @@ fn tabpage_lifecycle_over_the_bridge() {
     // via the `wolf_tab_cwds` notification, so poll.
     poll(
         "cwd_for_tabpage(T2) to report dirB via the out-of-band snapshot",
-        || canon(&handle.cwd_for_tabpage(t2)) == canon_b,
+        || canonicalize(&handle.cwd_for_tabpage(t2)) == canon_b,
     );
     let reported_b = handle.cwd_for_tabpage(t2);
     assert!(
@@ -199,7 +151,7 @@ fn tabpage_lifecycle_over_the_bridge() {
         "cwd_for_tabpage(T2) should be non-empty for a live non-current tabpage"
     );
     assert_eq!(
-        canon(&reported_b),
+        canonicalize(&reported_b),
         canon_b,
         "cwd_for_tabpage(T2) should be dirB for the NON-current tabpage \
          (reported={reported_b:?})"

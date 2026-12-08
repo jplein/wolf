@@ -23,19 +23,8 @@
 mod common;
 
 use std::path::Path;
-use std::thread::sleep;
-use std::time::{Duration, Instant};
 
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus the streaming
-/// file-search traversal to surface the seeded files. Mirrors `bridge_smoke`'s
-/// `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for the streaming traversal to collect entries.
-/// Mirrors `bridge_smoke`'s `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{poll_last, start_core};
 
 /// Maximum ranked rows requested from `ranked` — mirrors the picker's
 /// `PICKER_MAX_ROWS` (well above the two seeded files).
@@ -77,10 +66,9 @@ fn is_ci_subsequence(needle: &str, haystack: &str) -> bool {
 
 #[test]
 fn file_search_ranks_and_opens() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let init_lua = common::init_lua_path();
 
@@ -97,33 +85,23 @@ fn file_search_ranks_and_opens() {
         .canonicalize()
         .expect("failed to canonicalize temp cwd");
 
-    // Argument order mirrors `bridge_smoke` exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua, tmp.path());
 
     let search = handle.start_file_search();
 
     // --- ranked("") streams in from a background worker: poll until both seeded files appear.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut displays: Vec<String> = Vec::new();
-    while Instant::now() < deadline {
-        displays = search
-            .ranked(String::new(), MAX_RESULTS)
-            .iter()
-            .map(|e| e.display())
-            .collect();
-        let both_present =
-            displays.iter().any(|d| d == FILE_ALPHA) && displays.iter().any(|d| d == FILE_BETA);
-        if both_present {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let displays: Vec<String> = poll_last(
+        || {
+            search
+                .ranked(String::new(), MAX_RESULTS)
+                .iter()
+                .map(|e| e.display())
+                .collect()
+        },
+        |displays: &Vec<String>| {
+            displays.iter().any(|d| d == FILE_ALPHA) && displays.iter().any(|d| d == FILE_BETA)
+        },
+    );
     assert!(
         displays.iter().any(|d| d == FILE_ALPHA),
         "empty-query results should eventually contain {FILE_ALPHA:?} (got {displays:?})"
@@ -189,15 +167,10 @@ fn file_search_ranks_and_opens() {
         .expect("alpha entry should be present in the empty-query results");
     handle.open(alpha_path);
 
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 && frame.rows() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let frame = poll_last(
+        || handle.read_frame(),
+        |frame| frame.cols() > 0 && frame.rows() > 0,
+    );
     assert!(
         frame.cols() > 0,
         "core should stay responsive after open() (frame cols, got {})",
@@ -238,10 +211,9 @@ fn file_search_ranks_and_opens() {
 /// `file_search_ranks_and_opens`.
 #[test]
 fn file_search_bounds_large_tree() {
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
+    }
 
     let init_lua = common::init_lua_path();
 
@@ -270,33 +242,26 @@ fn file_search_bounds_large_tree() {
         }
     }
 
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    let handle = start_core(&init_lua, tmp.path());
 
     let search = handle.start_file_search();
 
     // Poll until enough of the tree has streamed in that "alpha" fills the whole
     // bounded window AND the root alpha.md (the best match) is present and first.
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut filtered: Vec<String> = Vec::new();
-    while Instant::now() < deadline {
-        filtered = search
-            .ranked("alpha".to_string(), MAX_RESULTS)
-            .iter()
-            .map(|e| e.display())
-            .collect();
-        let full_window = filtered.len() >= MAX_RESULTS;
-        let best_first = filtered.first().map(String::as_str) == Some(FILE_ALPHA);
-        if full_window && best_first {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
+    let filtered: Vec<String> = poll_last(
+        || {
+            search
+                .ranked("alpha".to_string(), MAX_RESULTS)
+                .iter()
+                .map(|e| e.display())
+                .collect()
+        },
+        |filtered: &Vec<String>| {
+            let full_window = filtered.len() >= MAX_RESULTS;
+            let best_first = filtered.first().map(String::as_str) == Some(FILE_ALPHA);
+            full_window && best_first
+        },
+    );
 
     // Bounding: exactly MAX_RESULTS rows even though 501 files match "alpha".
     assert_eq!(

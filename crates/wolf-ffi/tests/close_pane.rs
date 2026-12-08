@@ -30,19 +30,7 @@
 
 mod common;
 
-use std::thread::sleep;
-use std::time::{Duration, Instant};
-
-use common::{live_window_count, send_ex_command};
-use wolf_ffi::wolf_ffi_start;
-
-/// Generous overall timeout for nvim `--embed` startup plus each pane-layout
-/// change (split/close) to settle. Mirrors `panes.rs`'s `FLUSH_TIMEOUT`.
-const FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// Poll cadence while waiting for a pane-layout change to surface. Mirrors
-/// `panes.rs`'s `POLL_INTERVAL`.
-const POLL_INTERVAL: Duration = Duration::from_millis(50);
+use common::{send_ex_command, start_attached, wait_for_window_count};
 
 // -- Window grids -------------------------------------------------------------
 /// Expected live editor window grids at startup and after `close_pane()`.
@@ -52,93 +40,28 @@ const TWO_WINDOWS: usize = 2;
 
 #[test]
 fn close_pane_drops_one_split() {
-    // Export the resolved binary so wolf-core launches it.
-    let Some(nvim_bin) = common::nvim_bin_or_skip() else {
+    if common::nvim_bin_or_skip().is_none() {
         return;
-    };
-    std::env::set_var("WOLF_NVIM_BIN", &nvim_bin);
-
-    let init_lua = common::init_lua_path();
+    }
 
     // A fresh temp cwd (it is nvim's working dir + search root, so it must outlive the session), kept
     // alive until after `shutdown()`, then dropped explicitly at the end.
     let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
 
-    // Argument order mirrors the sibling tests exactly: (init_lua, cwd, cols, rows).
-    let handle = wolf_ffi_start(
-        init_lua.to_string_lossy().into_owned(),
-        tmp.path().to_string_lossy().into_owned(),
-        common::DEFAULT_COLS,
-        common::DEFAULT_ROWS,
-    )
-    .expect("wolf_ffi_start should return a handle (is WOLF_NVIM_BIN a valid nvim?)");
+    // --- 1. Start and attach -----------------------------------------------
+    let handle = start_attached(tmp.path());
 
-    // --- 1. Poll read_frame() until attached (cols > 0) ---------------------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut frame = handle.read_frame();
-    while Instant::now() < deadline {
-        frame = handle.read_frame();
-        if frame.cols() > 0 {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert!(
-        frame.cols() > 0,
-        "core should attach and report a non-empty active frame (cols, got {})",
-        frame.cols()
-    );
-
-    // --- 2. Baseline: poll until exactly one live editor window grid --------
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut baseline = live_window_count(&handle);
-    while Instant::now() < deadline {
-        baseline = live_window_count(&handle);
-        if baseline == ONE_WINDOW {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        baseline, ONE_WINDOW,
-        "exactly one editor window grid at startup (got {baseline})"
-    );
+    // --- 2. Baseline: exactly one live editor window grid --------------------
+    wait_for_window_count(&handle, ONE_WINDOW, "at startup");
 
     // --- 3. Type `:vsplit<CR>`; poll windows() until TWO live grids ---------
     send_ex_command(&handle, ":vsplit");
-
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_split = live_window_count(&handle);
-    while Instant::now() < deadline {
-        after_split = live_window_count(&handle);
-        if after_split == TWO_WINDOWS {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        after_split, TWO_WINDOWS,
-        "after :vsplit there should be exactly two live editor window grids (got {after_split})"
-    );
+    wait_for_window_count(&handle, TWO_WINDOWS, "after :vsplit");
 
     // --- 4. close_pane() -> wolf_close_pane() over RPC; poll back to one live grid.
     // Call the method, not a typed `:close<CR>`, which init.lua routes to wolf_do_close instead.
     handle.close_pane();
-
-    let deadline = Instant::now() + FLUSH_TIMEOUT;
-    let mut after_close = live_window_count(&handle);
-    while Instant::now() < deadline {
-        after_close = live_window_count(&handle);
-        if after_close == ONE_WINDOW {
-            break;
-        }
-        sleep(POLL_INTERVAL);
-    }
-    assert_eq!(
-        after_close, ONE_WINDOW,
-        "after close_pane() there should be exactly one live editor window grid again \
-         (got {after_close})"
-    );
+    wait_for_window_count(&handle, ONE_WINDOW, "after close_pane()");
 
     // --- 5. Shutdown: clean teardown ----------------------------------------
     handle.shutdown();
