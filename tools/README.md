@@ -28,3 +28,14 @@ What a probe cannot show:
 - No UI is attached, so a behavior that rests on core's `ext_messages` UI can differ.
 - A key that waits for another, such as a lone `g`, leaves the next read unanswered until the step timeout.
 - A fed command that itself takes events, such as `:sleep`, lets a read be answered before the keys after it.
+
+## The plan diff
+
+`plan-diff.sh` carries the edits a regina plan hands an owner as a diff, as [the architect's definition](../.claude/skills/regina/agents/architect.md#before-you-plan) and the owners' say. The form of a plan's diff block is this script's alone.
+
+- `extract PLAN AGENT` prints the diff in `PLAN`'s first block for `AGENT`, for `git apply`. It prints nothing and exits 1 when `PLAN` holds no closed block for `AGENT`.
+- `cut TREE PLAN AGENT PATH...`, run from the checkout, cuts `AGENT`'s diff from `TREE` by the `PATH`s, checks it with `git apply --check` against the checkout, prints its diffstat and appends its block to `PLAN`, after a `## Diffs` heading it adds when `PLAN` has none. It appends nothing and exits 1 when a `PATH` has no change in `TREE`, the diff does not apply, or `PLAN` already holds a block for `AGENT`.
+
+`TREE` is a copy of the checkout made a git repository of its own, with everything staged before any draft goes in. `cut` diffs `TREE` against that index, so an edit to the checkout since the copy can fail the check, and it writes the index, so `TREE` lies outside the checkout. The plan names each owner's `PATH`s ([why](../notes/tools-decisions.md#the-plan-diff)).
+
+Both modes exit 2, with an `ERROR:` line, on a usage error or a `PLAN` that does not exist, and `cut` too on a `TREE` inside the checkout. The script runs under macOS `/bin/bash` 3.2 and BSD awk as well as the dev shell's tools, and [`lint/plan_diff_test.sh`](lint/plan_diff_test.sh) tests it in both platforms' gates.
