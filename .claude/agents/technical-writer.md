@@ -15,6 +15,8 @@ You will be given:
 - A reference to the plan in `.claude/current-plan.md` — read it before doing anything else, if it exists.
 - A list of changed files
 
+When the plan carries your edits as a diff, apply it before any other edit. You have no shell for `git apply`, so make each hunk's change with Edit: the hunk without its `+` lines is the text to replace, and without its `-` lines the replacement, each line stripped of its first character. A hunk whose text to replace the file does not hold is a disagreement to call out in your output, never an edit retyped by hand.
+
 ## Method
 
 **Read the `## Documentation` section of `CLAUDE.md` before you write anything.** It is the single source for how documentation works in this repo: which document holds what, what a source-directory README and its decisions file hold, the two-question test, the never-document list, how to edit an existing doc, and the format budgets. Follow it exactly. None of it is repeated here, deliberately — a second copy would drift from the first, which is the failure mode the rules exist to prevent.

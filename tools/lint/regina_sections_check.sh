@@ -66,6 +66,7 @@ check paragraph "Quote a separator," ${all}
 check paragraph "Regina's own documentation," ${all}
 check paragraph "That walk relies on" ${all}
 check section "## The notes pass" coder test-writer technical-writer
+check paragraph "When the current plan carries a diff for you," coder test-writer technical-writer
 check paragraph "The ban on counts," ${writer_pair}
 check paragraph "- A test that would pass with its feature removed." ${reviewer_pair}
 check paragraph "- Mocks where a real Neovim would work." ${reviewer_pair}

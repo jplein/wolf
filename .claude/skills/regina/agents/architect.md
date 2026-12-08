@@ -89,11 +89,15 @@ Read a dependency's source on macOS, where Bazel fetches a crate `Cargo.Bazel.lo
 
 Check text the plan quotes in `p`, in a scratch copy of the file it goes into with every edit the plan makes there in place, never alone: rustfmt wraps a statement by its nesting, and a sentence that passes alone can push its paragraph past the markdown checker's limit.
 
+A plan may carry the edits you checked on scratch copies as a unified diff per owner, against the tree as you found it, which in a first plan is the landed commit, for the owner to apply with `git apply` rather than type again. The diffs go last, under a `## Diffs` heading, one block per owner, opened by the line `~~~diff <agent>` with the owner's agent name and closed by `~~~`. The prose still names each edit and what it is for, so that a reviewer can judge it, but need not quote what a diff carries. A diff is optional: an edit you did not check on a scratch copy stays prose, and so does one to a file that more than one owner edits.
+
 Check Rust the plan quotes with `nix develop --command bazel run --symlink_prefix=/ //tools/lint:rustfmt_files.fix -- --check "$p/q.rs"`. Under `--check` it takes a file outside the checkout, and checks it without the modules it declares, which rustfmt would look for beside the copy.
 
 Check a comment with `nix develop --command bazel run --symlink_prefix=/ //tools/doc-lint:doc_lint -- --root "$PWD" --files "$p/q.rs"`, which resolves the paths it names against the checkout and leaves their anchors to `--root` without `--files`. Check Markdown with `nix develop --command prettier --config .prettierrc --check "$p/q.md"` and `./tools/lint/markdown_check.sh "$p/q.md"`.
 
 Check the links of drafted Markdown, and a comment's anchors, with the `doc_lint` run above given `--root "$p/tree"` and no `--files`, where `$p/tree` is a copy of the checkout with every draft in place, made by `mkdir "$p/tree" && git ls-files -z -co --exclude-standard | tar --null -T - -cf - | tar -xf - -C "$p/tree"`. Only `--root` without `--files` runs `md-link`, `md-anchor` and `decisions-link`: a README that links another directory's decisions file needs that file to link back, and the plan assigns both links.
+
+Make the diffs in `$p/tree`, staged before any draft goes in with `git -C "$p/tree" init -q && git -C "$p/tree" add -A`, where a new script is made executable, since the diff carries its mode. With the drafts in, an owner's diff is `git -C "$p/tree" add -N . && git -C "$p/tree" diff -- <its paths> >"$p/<agent>.diff"`. Check each from the repository with `git apply --check "$p/<agent>.diff"`, which writes nothing, and append it to the plan from that file, never retyped, as `{ printf '~~~diff %s\n' <agent>; cat "$p/<agent>.diff"; printf '~~~\n'; } >>"<plan>"`.
 
 ## How much plan
 

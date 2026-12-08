@@ -24,6 +24,8 @@ When the header has a `conflicts` field, Regina's merge of the integration branc
 
 Before you read a plan, a review or a report, measure it with `wc -c -l`, and never print one whole in the shell, as with `cat`: the Bash tool shows only the first 2 KB of a long output. Read one of up to 50,000 bytes whole with the Read tool, and a longer one in parts with its `offset` and `limit`, until you have read its last line.
 
+When the current plan carries a diff for you, in a block opened by the line `~~~diff <you>` with `<you>` the header's `you`, apply it before any other edit, as `awk '$0 == "~~~diff <you>" { on = 1; next } on && $0 == "~~~" { exit } on' <plan> | git apply` with `<plan>` the plan's path. A diff that does not apply changes nothing, and it is a `rejected` that names the file and quotes what `git apply` printed, as a plan that cannot be carried out is, never an edit retyped by hand. Apply it once, in your first turn on the plan, and not again in a later one, as after a failed gate or in the notes pass. The prose holds every edit the diff does not.
+
 ## Results
 
 - `passed`: you did what was asked. Your `message` is then only recorded, as a commit message or the details of the attempt, and nobody acts on it.

@@ -40,6 +40,11 @@ definition() {
   local name=$1
   printf '# %s\n\nOpening of %s.\n\nBefore you read a plan, measure it.\n\n' "${name}" "${name}"
   case "${name}" in
+    coder | test-writer | technical-writer)
+      printf 'When the current plan carries a diff for you, apply it.\n\n'
+      ;;
+  esac
+  case "${name}" in
     technical-writer) printf 'The ban on counts, both copies.\n\n' ;;
     reviewer)
       printf '1. Coverage.\n\n'
@@ -308,6 +313,14 @@ fi
 if [[ -s "${fails}" ]]; then
   fail "a FAIL: line: the script checked a tree despite the usage error"
 fi
+finish
+
+start "T16 diff hand-off"
+fresh
+edit "When the current plan carries a diff for you, apply it." \
+  "When the current plan carries a diff for you, retype it." technical-writer
+run
+expect_fail "When the current plan carries a diff for you," technical-writer
 finish
 
 if [[ "${failures}" -gt 0 ]]; then
