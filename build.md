@@ -296,6 +296,17 @@ ls -d "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/<crate>-<version>
 
 The C headers a `-sys` crate binds come from the dev shell: `pkg-config --variable=includedir gtk4` prints GTK's include directory.
 
+## Compiling a scratch Rust probe
+
+On macOS, the stable Rust toolchain that `MODULE.bazel` pins compiles a scratch file outside the checkout, such as a probe of how a system call behaves. Fetch its repository as a crate's is fetched, then print the `bin/` directory that holds its `rustc` and `clippy-driver`. The repository's name carries the host, here an Apple silicon Mac's:
+
+```sh
+nix develop --command bazel fetch --lockfile_mode=error --repo=@@rules_rust++rust+rust_macos_aarch64__aarch64-apple-darwin__stable_tools
+nix develop --command sh -c 'echo "$(bazel info --lockfile_mode=error output_base)/external/rules_rust++rust+rust_macos_aarch64__aarch64-apple-darwin__stable_tools/bin"'
+```
+
+Run either binary through `nix develop --command` with `--edition 2021`, the edition `MODULE.bazel` sets: `rustc` compiles the file, and `clippy-driver` compiles it with clippy's lints.
+
 ## Running the tests
 
 This section is the macOS Bazel path. On Linux the whole suite is `cargo test`, under [Building and testing](#building-and-testing) above. On either platform `./gates.sh` runs the suite together with every other gate; see [The verification gate](#the-verification-gate).

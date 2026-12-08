@@ -32,25 +32,25 @@ A packaged smoke launches the store binary under `cage` with every devShell expo
 
 ## Editor surface
 
-| Feature                                                    | Branch or commit                                                              | macOS | Linux |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | ----- | ----- |
-| Split panes (`PaneTree`: split / close / focus)            | `feat/split-panes` / `feat/mac-panes`                                         | [x]   | [x]   |
-| Split Horizontal / Split Vertical palette commands         | `regina/task/pane-ui/3` (`ac34e5f`)                                           | [x]   | [x]   |
-| Zoom Pane palette command                                  | `regina/task/pane-ui/4` / `regina/task/pane-ui/5`                             | [x]   | [x]   |
-| Divider drag-to-resize (persisted weights)                 | `feat/macos-pane-dividers` (`5f8becb`, `03a4647`) / `linux-feat/divider-drag` | [x]   | [x]   |
-| Mouse input (click to position, drag to select)            | `feat/mac-panes` (`9051f0f`) / `linux-feat/mouse-scroll`                      | [x]   | [x]   |
-| Scroll / trackpad input                                    | `feat/mac-panes` (`9051f0f`, `4b7fdc5`) / `linux-feat/mouse-scroll`           | [x]   | [x]   |
-| Synthetic per-pane scrollbars from `win_viewport`          | `feat/mac-panes` (`9051f0f`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
-| Max column width (90-col cap, centered grid)               | `feat/mac-panes` (`b6f545c`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
-| "Use full width for content" toggle                        | `feat/use-whole-width` / `linux-feat/grid-geometry`                           | [x]   | [x]   |
-| Text attributes: bold / italic / underline                 | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |
-| Text attributes: undercurl / strikethrough / special color | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |
-| Cursor color from the `WolfCursor` highlight group         | `feat/cursor-color`                                                           | [x]   | [x]   |
-| Editor background inherits the theme background            | `feat/cursor-color` (`ca8b3c3`)                                               | [x]   | [x]   |
-| Per-pane status bar (filename + display path)              | `feat/status-bar` (`ffc3c49`)                                                 | [x]   | [x]   |
-| Active/inactive pane treatment (no dimming)                | `fix/dark-mode` (`745a8f5`)                                                   | [x]   | [x]   |
-| Editor padding / insets                                    | `feat/ui-tweaks-2` (`eadf266`, not the branch tip)                            | [x]   | [x]   |
-| macOS Option key composes accents (option-as-option)       | `feat/macos-alt-key-handling` / `linux-feat/input-method`                     | [x]   | [x]   |
+| Feature                                                                                               | Branch or commit                                                              | macOS | Linux |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ----- | ----- |
+| Split panes (`PaneTree`: split / close / focus)                                                       | `feat/split-panes` / `feat/mac-panes`                                         | [x]   | [x]   |
+| Split Horizontal / Split Vertical palette commands                                                    | `regina/task/pane-ui/3` (`ac34e5f`)                                           | [x]   | [x]   |
+| Zoom Pane palette command                                                                             | `regina/task/pane-ui/4` / `regina/task/pane-ui/5`                             | [x]   | [x]   |
+| Divider drag-to-resize (persisted weights)                                                            | `feat/macos-pane-dividers` (`5f8becb`, `03a4647`) / `linux-feat/divider-drag` | [x]   | [x]   |
+| Mouse input (click to position, drag to select)                                                       | `feat/mac-panes` (`9051f0f`) / `linux-feat/mouse-scroll`                      | [x]   | [x]   |
+| Scroll / trackpad input                                                                               | `feat/mac-panes` (`9051f0f`, `4b7fdc5`) / `linux-feat/mouse-scroll`           | [x]   | [x]   |
+| Synthetic per-pane scrollbars from `win_viewport`                                                     | `feat/mac-panes` (`9051f0f`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
+| Max column width (`PaneContainerView.maxGridCols` / `editor_inset::MAX_GRID_COLS` cap, centered grid) | `feat/mac-panes` (`b6f545c`) / `linux-feat/grid-geometry`                     | [x]   | [x]   |
+| "Use full width for content" toggle                                                                   | `feat/use-whole-width` / `linux-feat/grid-geometry`                           | [x]   | [x]   |
+| Text attributes: bold / italic / underline                                                            | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |
+| Text attributes: undercurl / strikethrough / special color                                            | `feat/paint-special-attributes` (`0cdaedd`)                                   | [x]   | [x]   |
+| Cursor color from the `WolfCursor` highlight group                                                    | `feat/cursor-color`                                                           | [x]   | [x]   |
+| Editor background inherits the theme background                                                       | `feat/cursor-color` (`ca8b3c3`)                                               | [x]   | [x]   |
+| Per-pane status bar (filename + display path)                                                         | `feat/status-bar` (`ffc3c49`)                                                 | [x]   | [x]   |
+| Active/inactive pane treatment (no dimming)                                                           | `fix/dark-mode` (`745a8f5`)                                                   | [x]   | [x]   |
+| Editor padding / insets                                                                               | `feat/ui-tweaks-2` (`eadf266`, not the branch tip)                            | [x]   | [x]   |
+| macOS Option key composes accents (option-as-option)                                                  | `feat/macos-alt-key-handling` / `linux-feat/input-method`                     | [x]   | [x]   |
 
 Divider drag on GTK is the stock `gtk::Paned` handle drag, and the position it lands on is written back into the pure tree's weights, which is what makes it survive a re-layout and reach the saved window state. One divergence from macOS is real and deliberate: GTK renders an n-ary split as a right-leaning paned chain, so a divider governs its head child against the whole remainder, which is rescaled proportionally, where macOS's `setPairFraction` reweights only the adjacent pair.
 

@@ -12,6 +12,8 @@ Wolf is tested only on macOS 27 and built only with Xcode 27, so the minimum is 
 
 The minimum macOS version is set as `LSMinimumSystemVersion` in `Info.plist` and as `minimum_os_version` on `:Wolf` in `BUILD.bazel`, and they change together.
 
+The minimum also binds wolf-core. On macOS, [`crates/wolf-core/src/terminal/pty.rs`](../crates/wolf-core/src/terminal/pty.rs) declares `pipe2` itself, since the pinned `libc` declares it for no Apple target, and the SDK marks `pipe2` available from macOS 27.0. That declaration links as an ordinary import, not a weak one, so a lower `minimum_os_version` still builds and links, and the app then needs a `pipe2` that an older macOS lacks. Lowering the minimum below 27.0 means replacing that declaration first.
+
 ## The pure seam
 
 Every decision that can be expressed as a function of values lives in [`Sources/WolfKeyMap/`](../crates/wolf-macos/Sources/WolfKeyMap/README.md), which is Foundation plus the generated FFI glue, with no AppKit, so it can be unit-tested with no window server. [`Sources/WolfMacOS/`](../crates/wolf-macos/Sources/WolfMacOS/README.md) is the AppKit application, and holds only what genuinely needs a window, whose event paths no test drives ([the testing posture](crates-wolf-macos-Tests-decisions.md#testing-posture)).
