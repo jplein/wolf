@@ -188,6 +188,7 @@ if [ "$platform" = linux ]; then
   run rustfmt-files-test ./tools/lint/rustfmt_files_test.sh
   run dev-shell-test ./tools/lint/dev_shell_test.sh
   run regina-run-clean-test ./tools/lint/regina_run_clean_test.sh
+  run plan-diff-test ./tools/lint/plan_diff_test.sh
   run nvim-probe-test ./tools/lint/nvim_probe_test.sh
   run clippy-doc-lint cargo clippy --locked --manifest-path tools/doc-lint/Cargo.toml \
     --all-targets -- -D warnings

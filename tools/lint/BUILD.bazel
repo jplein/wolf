@@ -414,6 +414,16 @@ sh_test(
     tags = ["external"],
 )
 
+# git is the client PATH's, not a Bazel input: `external` keeps a cached pass from hiding a change
+# to it.
+sh_test(
+    name = "plan_diff_test",
+    srcs = ["plan_diff_test.sh"],
+    data = ["//:tools/plan-diff.sh"],
+    env_inherit = ["PATH"],
+    tags = ["external"],
+)
+
 # prettier comes from the client PATH, not a Bazel input: `external` keeps a cached pass from
 # hiding a change to it.
 sh_test(
@@ -465,6 +475,7 @@ test_suite(
         ":markdown_size_check_test",
         ":nvim_test_macro",
         ":nvim_test_macro_check_test",
+        ":plan_diff_test",
         ":prettier_claude_test",
         ":regina_run_clean_test",
         ":regina_sections_check_test",
