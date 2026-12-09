@@ -2,10 +2,9 @@
 //! survivors' proportions kept, the geometric neighbour, the verbatim restore from a
 //! `LayoutNode`, the pair fraction a divider drag writes, and the smallest pane a resize keeps.
 //!
-//! Ported from `crates/wolf-gnome/src/layout.rs`'s tests, with the smallest-pane cases of
-//! `crates/wolf-macos/Tests/WolfKeyMapTests/DividerDragSeamTests.swift`, and with the rules core
-//! takes where GNOME's tree differs: a close keeps the survivors' proportions, and a drag moves
-//! one adjacent pair.
+//! A close keeps the survivors' proportions, and a divider drag moves one adjacent pair and no
+//! other weight. The smallest-pane cases are those of
+//! `crates/wolf-macos/Tests/WolfKeyMapTests/DividerDragSeamTests.swift`.
 //!
 //! Pure: no Neovim, no display. `Vertical` places children side by side and divides width;
 //! `Horizontal` stacks them and divides height.
@@ -282,7 +281,7 @@ fn remove_keeps_the_survivors_proportions() {
     );
 }
 
-/// T3: the geometric neighbour, GNOME's rows: the nearest pane in the direction whose rect
+/// T3: the geometric neighbour: the nearest pane in the direction whose rect
 /// overlaps the origin's on the cross axis with positive extent, never a diagonal one.
 #[test]
 fn neighbor_is_the_nearest_pane_overlapping_on_the_cross_axis() {

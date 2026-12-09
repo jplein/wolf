@@ -1,7 +1,7 @@
 //! The native GTK pane-tree view for `wolf-gnome` (the split-panes UI).
 //!
-//! This is the GTK glue that turns the pure [`crate::layout`]
-//! [`PaneTree`] into a live tree of nested `gtk::Paned`s, one `gtk::DrawingArea`
+//! This is the GTK glue that turns the pane layout core publishes
+//! ([`wolf_core::PaneLayout`]) into a live tree of nested `gtk::Paned`s, one `gtk::DrawingArea`
 //! per pane, plus a one-row **cmdline strip** along the bottom. It mirrors the
 //! `tree_view.rs` / `picker.rs` patterns: `Rc`/`RefCell`/`Cell` interior mutability
 //! on the single GTK main thread, a `Weak` upgrade inside every widget closure to
@@ -28,21 +28,25 @@
 //! the pointer paths translate a pane-local point into grid-local space before
 //! [`crate::cell_at`]. The strip's own rulebook is [`crate::statusbar_layout`].
 //!
-//! ## Intents
+//! ## The published layout
 //!
-//! On each render wake [`PaneHandle::on_render_wake`] creates the first pane when a
-//! window grid appears, drains layout intents ([`wolf_core::WolfCore::drain_intents`])
-//! to apply splits (mutate the tree + bind a new pane) and focus-direction moves
-//! (resolve the neighbour in the tree + `focus_win`), detects closed windows (a
-//! bound pane whose grid vanished) and collapses them, resolves pending pane grids,
-//! and reconciles the active pane from `active_win` once Neovim has reported any move a
-//! click or a placed file requested ([`crate::pending_focus`]).
+//! The pane tree, the drawer, the active and the zoomed pane are core's pane model's
+//! (`specs/pane-model.md`). Each wake of a tab advances it once, through
+//! `WolfCore::sync_panes` in `TabHandle::wake_pass`, and [`PaneHandle::on_render_wake`] reads
+//! the layout that sync published ([`PaneInner::read_layout`]): it binds widgets to the
+//! published panes and drops those of the panes it no longer holds. It rebuilds the pane area
+//! only when the tree's shape, the drawer or the zoom changed, never for a weight alone, since a
+//! rebuild destroys every paned, the one a drag is moving included.
+//!
+//! Every split, close, focus, zoom, drawer toggle, divider drag and placed file goes to core as
+//! an operation, and one sent outside a wake reads the layout at once
+//! ([`PaneInner::apply_layout`]).
 //!
 //! ## Layout persistence
 //!
 //! This module is both halves of the pane-layout persistence path:
 //!
-//! - **Save.** [`PaneHandle::layout_snapshot`] walks the live tree and resolves
+//! - **Save.** [`PaneHandle::layout_snapshot`] walks the published tree and resolves
 //!   each leaf out of the snapshot's WINDOW-KEYED maps — `Snapshot::previews`, then
 //!   `Snapshot::win_buffers` — by the pane's own Neovim window handle
 //!   ([`PaneInner::leaf_contents`]), and encodes the result via
@@ -59,14 +63,13 @@
 //!   change captured. A leaf whose window is in neither map refuses the whole tab's
 //!   gather ([`crate::pane_layout::LayoutGather::Refuse`]), and the tab then
 //!   contributes its cached tab.
-//! - **Restore.** One route: [`PaneHandle::request_layout_rebuild`] queues the saved
-//!   tree at launch for the tab's first wake at which a window grid exists
-//!   ([`PaneInner::consume_pending_layout`]). It ends in
-//!   [`PaneInner::apply_layout_rebuild`] and `WolfCore::rebuild_layout`, a blocking
-//!   RPC against the tab's own Neovim and documented there; each restored tab costs
-//!   at most one. [`PaneInner::restore_extras`] then applies the saved focus, zoom,
-//!   drawer and views, and [`PaneInner::apply_pending_views`] applies each edit pane's
-//!   view again once the tab's shown grids have settled.
+//! - **Restore.** [`PaneHandle::request_layout_rebuild`] hands the saved tab to
+//!   `WolfCore::restore_panes` at launch. Core's pane model rebuilds it against the tab's
+//!   own Neovim on a later sync and applies the saved focus, zoom and drawer
+//!   (`specs/pane-model.md#restoring-a-saved-tab`). Once the published `restore` phase
+//!   leaves `Waiting`, [`PaneInner::seed_restored_views`] seeds each leaf's saved view, and
+//!   [`PaneInner::apply_pending_views`] applies each edit pane's view again once the tab's
+//!   shown grids have settled.
 //!
 //! ## Terminal panes
 //!
@@ -79,8 +82,8 @@
 //!
 //! ## Focus: the pane areas are deliberately NOT focus targets
 //!
-//! Pane `DrawingArea`s are ephemeral — `detect_closes` destroys one whenever its
-//! Neovim window closes — so they are never made focusable and nothing ever calls
+//! Pane `DrawingArea`s are ephemeral — the view drops one whenever core's layout drops
+//! its pane — so they are never made focusable and nothing ever calls
 //! `grab_focus` on them. GTK keyboard focus stays on the persistent
 //! [`PaneInner::cmdline_area`], which is the focus-return target
 //! [`PaneHandle::cmdline_widget`] already documents for the picker and the tree.
@@ -104,32 +107,28 @@
 //! focus is returned to `cmdline_area` once the rebuild has settled.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
 
 use wolf_core::app_state::{Node, TabContent};
 use wolf_core::{
-    InputEvent, LayoutIntent, OpenWait, PaneStatus, PreviewInfo, SplitOrientation, TerminalCommand,
-    TerminalId, TerminalTarget, WindowCursor, WolfCore,
+    OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, RestorePhase,
+    TerminalCommand, TerminalId, WindowCursor, WolfCore,
 };
 
-use crate::drawer::{self, DrawerShare, DrawerState};
+use crate::drawer::DrawerShare;
 use crate::editor_inset::{self, ColumnCap, GridRect, EDITOR_PADDING_PX};
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
-use crate::layout::{Orientation, PaneId, PaneTree};
-use crate::liveness_ui::TerminalRestore;
+use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
-use crate::open_request::{self, Placement};
-use crate::other_pane_seam::{self, Side, Target};
 use crate::pane_layout::{self, LiveLayout, PaneView};
-use crate::pane_zoom::{self, RestoreTarget, RestoreTargets, ZoomEvent};
-use crate::pending_focus::PendingFocus;
 use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
@@ -140,19 +139,16 @@ use crate::statusbar_layout::{
 };
 use crate::tab_view::CoreCell;
 use crate::terminal::canvas::TerminalCanvas;
-use crate::terminal::geometry::{self as terminal_geometry, TerminalSize};
-use crate::terminal::input as terminal_input;
-use crate::terminal::SMOKE_TERMINAL_ENV;
-use crate::wake_pass;
+use crate::terminal::geometry::TerminalSize;
 use crate::{grid_size_for, CellMetrics};
 
 mod cmdline;
 mod divider;
-mod initial;
 mod paint;
 mod pointer;
 mod preview;
 mod statusbar_font;
+mod terminal;
 
 use cmdline::strip_height;
 use divider::{
@@ -160,13 +156,6 @@ use divider::{
 };
 use paint::PaneSample;
 use statusbar_font::{strip_font, ui_font_family};
-
-/// The id of the first (root) pane. The [`PaneTree`] is constructed with this as
-/// its root leaf, so the first bound pane reuses it (no `split` needed).
-const FIRST_PANE_ID: PaneId = 1;
-
-/// The `target_win` that is core's request to split rather than to reuse a named window.
-const SPLIT_TARGET_WIN: i64 = 0;
 
 /// Divisor to convert an 8-bit color channel (0–255) to Cairo's 0.0–1.0 range.
 const RGB_MAX: f64 = 255.0;
@@ -335,8 +324,7 @@ impl PaneWidgets {
     /// Binds `area` to window `win` (and `grid`, when already resolved), wraps it in
     /// the pane's host overlay, and zeroes the pointer state.
     ///
-    /// Both construction sites (`ensure_initial_pane`, `apply_split`) go through
-    /// here, so a future field is one edit rather than two.
+    /// [`PaneInner::bind_widgets`] makes one for each pane a published layout binds.
     fn new(win: i64, grid: Option<u64>, area: gtk::DrawingArea) -> Self {
         let host = gtk::Overlay::builder().hexpand(true).vexpand(true).build();
         host.set_child(Some(&area));
@@ -425,19 +413,11 @@ struct PaneState {
 /// The pane view's shared, interior-mutable state. All access is on the single GTK
 /// main thread, so `Cell`/`RefCell` (not a `Mutex`) suffices.
 struct PaneInner {
-    /// The pure pane-layout tree (split/remove/neighbour geometry).
-    ///
-    /// Shared by `Rc` because the divider closures `install_paned_position`
-    /// installs need it and nothing else. See [`divider`]'s "Layout persistence"
-    /// section for why that is an `Rc` rather than the crate's usual `Weak`.
-    tree: Rc<RefCell<PaneTree>>,
     /// The per-pane widgets, keyed by [`PaneId`].
     panes: RefCell<HashMap<PaneId, PaneWidgets>>,
-    /// The next pane id to allocate (starts at [`FIRST_PANE_ID`]).
-    next_pane_id: Cell<PaneId>,
     /// The root container: a vertical box of `[pane_area expands][cmdline strip]`.
     container: gtk::Box,
-    /// Hosts the nested `gtk::Paned`/`DrawingArea` tree (rebuilt from `tree`).
+    /// Hosts the nested `gtk::Paned`/`DrawingArea` tree (rebuilt from `published`).
     pane_area: gtk::Box,
     /// The one-row cmdline strip, painted from [`wolf_core::Snapshot::cmdline`].
     cmdline_area: gtk::DrawingArea,
@@ -491,41 +471,17 @@ struct PaneInner {
     statusbar_secondary: pango::FontDescription,
     /// The live core, shared with the rest of the app.
     core: Rc<RefCell<Option<WolfCore>>>,
-    /// The currently active pane — the cursor's target and the pane whose statusbar
-    /// strip draws at full strength — if any.
-    active_pane: Cell<Option<PaneId>>,
-    /// The terminal drawer's binding: the pane bound to the drawer window, plus the
-    /// most recently active EDITOR pane the focus bridge returns to.
+    /// The pane layout this view last read from core ([`Self::read_layout`]): the tree and its
+    /// weights, the drawer and its share, the active and the zoomed pane, and where a restore
+    /// stands. A restart resets it, so the fresh Neovim's first layout reads as new.
     ///
-    /// A `Cell` rather than a `RefCell` because [`DrawerState`] is [`Copy`], the same
-    /// reason `active_pane` is one — every read is a copy out and every write a copy
-    /// back, so no borrow can be held across a [`WolfCore`] call.
-    ///
-    /// The drawer is deliberately NOT a [`PaneTree`] leaf; `crate::drawer` and
-    /// `notes/wolf-gnome/window-structure.md` hold the reasons. It IS an ordinary `panes`
-    /// entry, which is what gives it a statusbar, a column cap, a grid resize and a
-    /// paint with no drawer branch anywhere on those paths.
-    drawer: Cell<DrawerState>,
-    /// This tab's drawer share, seeded by [`build`] and moved by a drag of this tab's
-    /// drawer divider alone.
-    ///
-    /// Outside [`DrawerState`], so [`Self::clear_drawer`] leaves it. Shared by `Rc` for the reason
-    /// [`Self::tree`] is: the drawer divider's closures need it, and there is no cycle.
-    drawer_share: Rc<Cell<DrawerShare>>,
-    /// The drawer's divider and its guard, while both an editor widget and a drawer are bound;
+    /// The drawer's pane is outside the tree, as core keeps it, but it IS an ordinary `panes`
+    /// entry, which is what gives it a statusbar, a column cap, a grid resize and a paint with
+    /// no drawer branch anywhere on those paths.
+    published: RefCell<Arc<PaneLayout>>,
+    /// The drawer's divider and its guard, while both an editor widget and a drawer are shown;
     /// set by [`Self::rebuild_pane_area`] and read by [`Self::apply_drawer_frame`].
     drawer_divider: RefCell<Option<(gtk::Paned, Rc<DividerGuard>)>>,
-    /// The pane this tab shows alone over the pane area, or `None` for the whole layout.
-    ///
-    /// Per tab. A zoom touches neither [`Self::tree`], its weights, [`Self::drawer_share`]
-    /// nor [`Self::drawer`], so the layout a snapshot saves is the unzoomed one and an unzoom
-    /// rebuilds it exactly. The saved window state records it as the tab's `zoomed` pane
-    /// reference, which a launch re-zooms. The rules are [`crate::pane_zoom`]'s.
-    zoomed: Cell<Option<PaneId>>,
-    /// A saved tab awaiting realization, set ONCE at launch by
-    /// [`PaneHandle::request_layout_rebuild`] and consumed by the first wake at
-    /// which a window grid exists (see [`PaneInner::consume_pending_layout`]).
-    pending_layout: RefCell<Option<TabContent>>,
     /// The last captured view of each tree leaf, which the gather writes into the saved
     /// tree ([`pane_layout::encode_with_views`]).
     ///
@@ -533,23 +489,22 @@ struct PaneInner {
     /// ([`Self::capture_view`]) and seeded at restore, never on every wake, so a save
     /// writes the view of the last capture. A restart clears it and captures nothing.
     views: RefCell<HashMap<PaneId, PaneView>>,
-    /// A restored drawer's zoom and focus, waiting for the drawer the restore reopened to
-    /// bind ([`Self::apply_drawer_open`]). Readiness waits for it.
-    pending_drawer_restore: Cell<Option<RestoreTargets>>,
-    /// A restored pane zoom deferred past the drawer's bind, which unzooms, and applied
-    /// by [`Self::update_active_pane`] on the wake that focuses that pane.
-    pending_restore_zoom: Cell<Option<PaneId>>,
+    /// The saved root of the restore [`PaneHandle::request_layout_rebuild`] handed core, kept
+    /// until the restore leaves `Waiting` and its views are seeded
+    /// ([`Self::seed_restored_views`]).
+    restored_views: RefCell<Option<Node>>,
     /// The trailing-render state machine behind the Markdown preview
     /// ([`PaneInner::request_preview_render`]).
     ///
-    /// One per TAB, never per pane. `panes` is replaced wholesale by
-    /// [`PaneInner::apply_layout_rebuild`] and cleared by
-    /// [`PaneInner::reset_after_restart`], so a coalescer living on a `PaneWidgets`
-    /// would lose a burst's pending edge exactly when a rebuild landed mid-burst —
+    /// One per TAB, never per pane. `panes` loses each pane core's layout drops and is
+    /// cleared by [`PaneInner::reset_after_restart`], so a coalescer living on a
+    /// `PaneWidgets` would lose a burst's pending edge exactly when a layout change landed
+    /// mid-burst —
     /// and the rule is about the user's typing, which is not per pane. `RefCell`
     /// mirrors `tree_view::TreeInner::coalescer`.
     preview_coalescer: RefCell<PreviewCoalescer>,
-    /// Per terminal session, the pane that sized it last, for [`terminal_geometry::sizer`].
+    /// Per terminal session, the pane that sized it last, for
+    /// [`crate::terminal::geometry::sizer`].
     terminal_sizers: RefCell<BTreeMap<TerminalId, PaneId>>,
     /// Per terminal session, the size last sent through `resize_terminal`. The pointer paths
     /// read its cell pixels, which are what core divides a pointer position by.
@@ -565,62 +520,32 @@ struct PaneInner {
     /// ([`Self::sync_terminal_shown`]). Starts `true`, so nothing is hidden before a tab's first
     /// refresh says otherwise.
     tab_selected: Cell<bool>,
-    /// The test-only [`SMOKE_TERMINAL_ENV`] program, waiting for the first wake with a pane
+    /// The test-only [`crate::terminal::SMOKE_TERMINAL_ENV`] program, waiting for the first wake with a pane
     /// ([`Self::open_pending_terminal`]).
     pending_terminal: RefCell<Option<TerminalCommand>>,
-    /// The terminal restore a crash-restart requested
-    /// ([`PaneHandle::request_terminal_restore`]), run once by the first wake with a pane
-    /// ([`Self::run_pending_terminal_restore`]).
-    pending_terminal_restore: RefCell<Option<Vec<TerminalRestore>>>,
-    /// Files opened from outside Wolf ([`PaneHandle::open_file`]) and files picked while the
-    /// drawer is the active pane ([`PaneHandle::open_picked`]), in arrival order, placed by
-    /// [`Self::run_pending_file_opens`]. A restart reset keeps them, so they land after it.
-    /// Each keeps its `wolf --wait`, if any, for the core once the file is placed, and the
-    /// `(line, col)` it opens at, if any.
-    pending_file_opens: RefCell<VecDeque<PendingOpen>>,
-    /// The pane a click or a placed file made active before Neovim moved there.
-    /// [`Self::update_active_pane`] keeps that pane until Neovim's window moves.
-    pending_focus: Cell<PendingFocus>,
-}
-
-/// A queued file open: its path, its `wolf --wait` and the `(line, col)` it opens at.
-type PendingOpen = (PathBuf, Option<OpenWait>, Option<(u64, u64)>);
-
-/// The event that edits `path` in Neovim's current window, at `at` when given.
-fn open_event(path: &Path, at: Option<(u64, u64)>) -> InputEvent {
-    let path = path.to_path_buf();
-    match at {
-        Some((line, col)) => InputEvent::OpenAt { path, line, col },
-        None => InputEvent::Open { path },
-    }
+    /// The global grid size last sent through `WolfCore::resize`, so [`Self::resize_global`]
+    /// sends one only when it changes.
+    sent_global: Cell<Option<(u16, u16)>>,
+    /// The pane area's size in cells last sent as `PaneOp::SetArea`, so
+    /// [`Self::resize_global`] sends one only when it changes.
+    sent_area: Cell<Option<(u16, u16)>>,
 }
 
 /// A pane [`PaneInner::readiness`] counts: its id, its grid and the size it last requested.
 type ShownGrid = (PaneId, u64, Option<(u16, u16)>);
 
 impl PaneInner {
-    /// Orchestrates a render wake: ensure a first pane exists, apply layout intents,
-    /// collapse closed panes, resolve pending grids, refresh each pane's statusbar
-    /// text and the active pane, then queue the redraws whose samples changed.
+    /// Orchestrates a render wake: read the layout core published, refresh each pane's
+    /// statusbar text, previews and grid sizes, then queue the redraws whose samples changed.
     fn on_render_wake(self: &Rc<Self>) {
         if self.core.borrow().is_none() {
             return;
         }
-        self.ensure_initial_pane();
-        // A restored layout replaces every pane, so nothing else this wake looks at the new tree:
-        // return early and let the next wake drive the normal path.
-        if self.consume_pending_layout() {
-            return;
-        }
+        // First: every later step reads the panes it binds, their grids, the active pane and the zoom.
+        self.read_layout();
         // Before `refresh_pane_state`, so this very wake binds the session to its pane.
         self.open_pending_terminal();
-        self.run_pending_terminal_restore();
-        // After every restore step, any of which would replace the pane a file lands in.
-        self.run_pending_file_opens();
-        self.apply_intents();
-        self.detect_closes();
-        self.resolve_pending_grids();
-        // After `resolve_pending_grids`, the last step that can bind a grid, and before `queue_damaged`,
+        // After `read_layout`, the last step that can bind a grid, and before `queue_damaged`,
         // or this frame paints last wake's filename in a pane that just changed buffer.
         let state_start = frame_metrics::begin();
         self.refresh_pane_state();
@@ -633,13 +558,10 @@ impl PaneInner {
         // Before `sync_pane_grids`: each wake re-derives this tab's drawer divider from its own
         // share, which a tab switch shows with no `max-position` notify here.
         self.apply_drawer_frame();
-        // After `refresh_pane_state`, which caches the flag the cap depends on; before
-        // `update_active_pane`, so the order stays: read core state, then decide, then paint.
+        // After `refresh_pane_state`, which caches the flag the cap depends on.
         self.sync_pane_grids();
         // After `sync_pane_grids`, so a grid it has just asked to resize does not count as settled.
         self.apply_pending_views();
-        self.update_active_pane();
-        // After `update_active_pane`: the active pane is the one that sizes a session it shows.
         self.sync_terminal_sizes();
         // After `sync_pane_grids`, whose re-requested rect a grid-anchored popup reads; before
         // `queue_damaged`, since it decides whether either surface is on screen.
@@ -658,433 +580,105 @@ impl PaneInner {
         self.queue_damaged(true);
     }
 
-    /// Marks every live session shown or not, by [`wake_pass::shown_sessions`] over this tab's
-    /// panes, its zoom and [`Self::tab_selected`].
-    fn sync_terminal_shown(&self) {
-        let panes: BTreeMap<PaneId, Option<TerminalId>> = self
-            .panes
-            .borrow()
-            .iter()
-            .map(|(id, p)| (*id, p.terminal.get()))
-            .collect();
-        let shown = wake_pass::shown_sessions(self.tab_selected.get(), self.zoomed.get(), &panes);
-        let core_ref = self.core.borrow();
-        let Some(core) = core_ref.as_ref() else {
-            return;
+    /// Reads the layout core last published and, when its version moved, makes it this view's:
+    /// binds the panes' widgets ([`Self::bind_widgets`]), seeds a restore's views
+    /// ([`Self::seed_restored_views`]), captures the view of a pane focus left, and rebuilds the
+    /// pane area when the tree's shape, the drawer or the zoom changed. Answers whether the
+    /// layout changed.
+    ///
+    /// A layout whose weights alone changed keeps its widgets: a rebuild destroys every paned,
+    /// the one a drag is moving included, and each paned re-derives its position from the
+    /// published weights on its next `max-position` notify.
+    fn read_layout(self: &Rc<Self>) -> bool {
+        let Some(next) = self.core.borrow().as_ref().map(WolfCore::pane_layout) else {
+            return false;
         };
-        for id in core.live_terminals() {
-            core.set_terminal_shown(id, shown.contains(&id));
+        if next.version == self.published.borrow().version {
+            return false;
         }
+        let previous = self.published.replace(next.clone());
+        self.bind_widgets(&next);
+        self.seed_restored_views(&next);
+        if let Some(left) = previous.active.filter(|p| Some(*p) != next.active) {
+            self.capture_view(left);
+        }
+        let reshaped = previous.drawer != next.drawer
+            || previous.zoomed != next.zoomed
+            || match (&previous.root, &next.root) {
+                (Some(a), Some(b)) => !layout::same_shape(a, b),
+                (a, b) => a.is_some() != b.is_some(),
+            };
+        if reshaped {
+            self.rebuild_pane_area();
+        }
+        true
     }
 
-    /// Opens the [`SMOKE_TERMINAL_ENV`] session in the active pane's window, once, on the
-    /// first wake that has a pane. Test-only: nothing else sets `pending_terminal`.
-    ///
-    /// `WolfCore::open_terminal` is a blocking RPC, reachable only through this hook. It
-    /// returns with the binding already in `Snapshot::win_buffers`, so the session is this
-    /// pane's before the wake paints, and before any readiness file can be written.
-    fn open_pending_terminal(&self) {
-        if self.pending_terminal.borrow().is_none() {
-            return;
-        }
-        let win = self
-            .active_pane
-            .get()
-            .and_then(|id| self.panes.borrow().get(&id).map(|p| p.win));
-        let Some(win) = win else {
-            return;
-        };
-        let Some(command) = self.pending_terminal.borrow_mut().take() else {
-            return;
-        };
-        let program = command.program.display().to_string();
-        let opened = self
-            .core
+    /// Brings `panes` into line with `layout`: drops the widgets, and the captured view, of
+    /// every pane it no longer holds, takes each held pane's grid from its binding, and makes
+    /// widgets for each new pane. Core never rebinds a pane to another window, so a held pane's
+    /// `win` stands.
+    fn bind_widgets(self: &Rc<Self>, layout: &PaneLayout) {
+        let gone: Vec<PaneId> = self
+            .panes
             .borrow()
-            .as_ref()
-            .and_then(|core| core.open_terminal(TerminalTarget::Window(win), Some(command)));
-        if opened.is_none() {
-            stderr_line!(
-                "wolf-gnome: {SMOKE_TERMINAL_ENV} could not open a session running {program}"
+            .keys()
+            .copied()
+            .filter(|id| layout.pane(*id).is_none())
+            .collect();
+        if !gone.is_empty() {
+            let mut panes = self.panes.borrow_mut();
+            for id in &gone {
+                panes.remove(id);
+            }
+            self.views.borrow_mut().retain(|id, _| !gone.contains(id));
+        }
+        let fresh: Vec<PaneBinding> = {
+            let panes = self.panes.borrow();
+            for binding in &layout.panes {
+                // A grid that changed owes Neovim its size again.
+                if let Some(p) = panes.get(&binding.id) {
+                    if p.grid.replace(binding.grid) != binding.grid {
+                        p.requested_grid.set(None);
+                    }
+                }
+            }
+            layout
+                .panes
+                .iter()
+                .filter(|b| !panes.contains_key(&b.id))
+                .copied()
+                .collect()
+        };
+        for binding in fresh {
+            let area = self.make_pane_area(binding.id);
+            self.panes.borrow_mut().insert(
+                binding.id,
+                PaneWidgets::new(binding.win, binding.grid, area),
             );
         }
     }
 
-    /// Puts a crash-restart's terminals back, once, on the first wake with a pane: each
-    /// split session into a new vertical split, then the drawer. Both are input-pump
-    /// events, so they land behind the files the restart reopened.
-    /// See notes/crates/wolf-gnome/src/pane_view.rs.md#terminal-restore
-    fn run_pending_terminal_restore(&self) {
-        if self.panes.borrow().is_empty() {
+    /// Seeds each restored leaf's saved view once core's restore has left `Waiting`: its
+    /// `pending_scroll` or `pending_view`, and [`Self::views`], from the saved root
+    /// [`Self::restored_views`] keeps.
+    ///
+    /// Nothing is seeded when the restore failed, or when the restored leaves do not number the
+    /// saved root's ([`pane_layout::leaf_count`]): a leaf Neovim could not make would shift the
+    /// views onto the wrong panes.
+    fn seed_restored_views(&self, layout: &PaneLayout) {
+        if layout.restore == RestorePhase::Waiting {
             return;
         }
-        let Some(steps) = self.pending_terminal_restore.borrow_mut().take() else {
+        let Some(saved) = self.restored_views.borrow_mut().take() else {
             return;
         };
-        let core_ref = self.core.borrow();
-        let Some(core) = core_ref.as_ref() else {
-            return;
-        };
-        for step in steps {
-            match step {
-                TerminalRestore::Split(id) => {
-                    let target = TerminalTarget::Split {
-                        win: 0,
-                        orientation: SplitOrientation::Vertical,
-                    };
-                    let _ = core.queue_bind_terminal(id, target);
-                }
-                TerminalRestore::Drawer => {
-                    core.toggle_terminal();
-                }
-            }
-        }
-    }
-
-    /// Places the files [`PaneHandle::open_file`] queued, in order, once this tab is ready: a
-    /// pane is bound, no saved layout, drawer restore, terminal restore or smoke terminal is
-    /// pending, and [`open_request::may_place`] admits the core's liveness. A gather that
-    /// refuses keeps the rest queued for a later wake.
-    fn run_pending_file_opens(self: &Rc<Self>) {
-        if self.pending_file_opens.borrow().is_empty()
-            || self.panes.borrow().is_empty()
-            || self.pending_layout.borrow().is_some()
-            || self.pending_drawer_restore.get().is_some()
-            || self.pending_terminal_restore.borrow().is_some()
-            || self.pending_terminal.borrow().is_some()
+        let leaves = layout.leaves();
+        if layout.restore == RestorePhase::Failed || pane_layout::leaf_count(&saved) != leaves.len()
         {
             return;
         }
-        let liveness = self.core.borrow().as_ref().map(WolfCore::liveness);
-        if !open_request::may_place(liveness) {
-            return;
-        }
-        loop {
-            // Checked before the pop: an `OpenWait` cannot be cloned back if the gather refuses.
-            if self.pending_file_opens.borrow().is_empty() {
-                return;
-            }
-            let pane_layout::LayoutGather::Ready(live) = self.layout_snapshot() else {
-                return;
-            };
-            let Some((path, wait, at)) = self.pending_file_opens.borrow_mut().pop_front() else {
-                return;
-            };
-            self.place_file(&path, live, at);
-            // Even after a placement that returned early: Neovim answers 1 when no buffer shows it.
-            if let Some(wait) = wait {
-                if let Some(core) = self.core.borrow().as_ref() {
-                    core.wait_on(&path, wait);
-                }
-            }
-        }
-    }
-
-    /// Places `path` by core's `specs/cli-and-file-open.md` §5.2 choice over `live`, this
-    /// tab's gathered layout: unzooms first when zoomed, then focuses the editor pane already
-    /// on it, opens it in an editor or preview pane, or splits the whole tab with a new pane on
-    /// the left. The pane it lands in is made active at once ([`Self::focus_placed`]). With
-    /// `at`, the file opens at that `(line, col)`, even in the pane already on it.
-    fn place_file(self: &Rc<Self>, path: &Path, live: LiveLayout, at: Option<(u64, u64)>) {
-        let content = TabContent {
-            root: Some(live.root),
-            focused: live.focused,
-            zoomed: live.zoomed,
-            ..TabContent::default()
-        };
-        let choice = wolf_core::choose_pane(&content, path);
-        if choice.unzoom {
-            self.pending_restore_zoom.set(None);
-            if self.apply_zoom_event(ZoomEvent::OpenFile) {
-                self.rebuild_pane_area();
-            }
-        }
-        let leaves = self.tree.borrow().leaves();
-        let Some(placement) = open_request::placement(choice.placement, &leaves) else {
-            stderr_line!(
-                "wolf-gnome: {} not opened: its pane is past the tab's {} panes",
-                path.display(),
-                leaves.len()
-            );
-            return;
-        };
-        match placement {
-            Placement::Focus(pane) => self.focus_placed(pane, at.map(|_| path), at),
-            Placement::Open(pane) | Placement::Convert(pane) => {
-                self.focus_placed(pane, Some(path), at);
-            }
-            Placement::SplitLeft => self.split_left(path, at),
-        }
-    }
-
-    /// Moves Neovim to `pane`'s window and opens `open` there when given, at `at` when given,
-    /// both on the ordered input channel, and makes `pane` active at once.
-    ///
-    /// At once, not on the wake Neovim reports the move: until then keys would still reach the
-    /// old pane, a terminal's session among them. [`Self::pending_focus`] keeps
-    /// [`Self::update_active_pane`] from reading the old window back meanwhile.
-    fn focus_placed(&self, pane: PaneId, open: Option<&Path>, at: Option<(u64, u64)>) {
-        let Some(win) = self.panes.borrow().get(&pane).map(|p| p.win) else {
-            return;
-        };
-        let current = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            let current = core.read_snapshot().active_win;
-            core.focus_win(win);
-            if let Some(path) = open {
-                core.send_input(open_event(path, at));
-            }
-            current
-        };
-        self.request_focus(pane, win, current);
-        self.set_active_pane(Some(pane));
-    }
-
-    /// Records that `pane`, whose window is `win`, is made active while Neovim's current window
-    /// is `current` ([`PendingFocus::request`]).
-    fn request_focus(&self, pane: PaneId, win: i64, current: Option<i64>) {
-        let mut pending = self.pending_focus.get();
-        pending.request(pane, win, current);
-        self.pending_focus.set(pending);
-    }
-
-    /// Opens `path` in a new Neovim window left of the whole tab and binds it to a new pane
-    /// left of the whole tree, then moves its cursor to `at` when given.
-    /// `WolfCore::open_split_left` is a BLOCKING RPC, which
-    /// [`Self::run_pending_file_opens`] issues only against an `Alive` Neovim.
-    fn split_left(self: &Rc<Self>, path: &Path, at: Option<(u64, u64)>) {
-        let (current, win) = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            let current = core.read_snapshot().active_win;
-            let win = core.open_split_left(path);
-            if win != 0 && at.is_some() {
-                core.send_input(open_event(path, at));
-            }
-            (current, win)
-        };
-        if win == 0 {
-            stderr_line!(
-                "wolf-gnome: {} not opened: Neovim made no window left of the tab",
-                path.display()
-            );
-            return;
-        }
-        if self.pane_for_win(win).is_some() {
-            return;
-        }
-        let id = self.alloc_pane_id();
-        self.tree.borrow_mut().split_root_left(id);
-        let grid = {
-            let core_ref = self.core.borrow();
-            core_ref
-                .as_ref()
-                .and_then(|c| c.read_snapshot().grid_for_win(win))
-        };
-        let area = self.make_pane_area(id);
-        self.panes
-            .borrow_mut()
-            .insert(id, PaneWidgets::new(win, grid, area));
-        self.rebuild_pane_area();
-        self.request_focus(id, win, current);
-        self.set_active_pane(Some(id));
-    }
-
-    /// Sizes every session this tab shows from the content area of the pane that sizes it,
-    /// sending `resize_terminal` only when the size differs from the one sent last or, for a
-    /// running session, from the frame's.
-    ///
-    /// A session shown in several panes is sized by [`terminal_geometry::sizer`]'s pick: the
-    /// active pane, else the previous sizer. Each tab's wakes size the sessions that tab
-    /// shows, and an unallocated pane, such as a background tab's, sends nothing.
-    fn sync_terminal_sizes(&self) {
-        let mut showing: BTreeMap<TerminalId, Vec<PaneId>> = BTreeMap::new();
-        let mut areas: HashMap<PaneId, (i32, i32, bool)> = HashMap::new();
-        for (id, p) in self.panes.borrow().iter() {
-            if let Some(session) = p.terminal.get() {
-                showing.entry(session).or_default().push(*id);
-                areas.insert(*id, (p.area.width(), p.area.height(), p.full_width.get()));
-            }
-        }
-        self.terminal_sizers
-            .borrow_mut()
-            .retain(|session, _| showing.contains_key(session));
-        self.sent_terminal_sizes
-            .borrow_mut()
-            .retain(|session, _| showing.contains_key(session));
-        let core_ref = self.core.borrow();
-        let Some(core) = core_ref.as_ref() else {
-            return;
-        };
-        for (session, panes) in showing {
-            let previous = self.terminal_sizers.borrow().get(&session).copied();
-            let Some(sizer) = terminal_geometry::sizer(&panes, self.active_pane.get(), previous)
-            else {
-                continue;
-            };
-            self.terminal_sizers.borrow_mut().insert(session, sizer);
-            let Some(&(width, height, full_width)) = areas.get(&sizer) else {
-                continue;
-            };
-            if width <= 0 || height <= 0 {
-                continue;
-            }
-            let (cols, rows) = self.pane_grid_size(width, height, self.pane_cap(full_width));
-            let size =
-                terminal_geometry::size(cols, rows, self.metrics.cell_w, self.metrics.cell_h);
-            let sent = self.sent_terminal_sizes.borrow().get(&session).copied();
-            let stale = core
-                .terminal_frame(session)
-                .is_some_and(|f| f.exited.is_none() && (f.cols, f.rows) != (size.cols, size.rows));
-            if sent != Some(size) || stale {
-                core.resize_terminal(
-                    session,
-                    size.cols,
-                    size.rows,
-                    size.cell_w_px,
-                    size.cell_h_px,
-                );
-                self.sent_terminal_sizes.borrow_mut().insert(session, size);
-            }
-        }
-    }
-
-    /// The session the active pane shows, if it is a terminal pane.
-    fn active_terminal(&self) -> Option<TerminalId> {
-        let id = self.active_pane.get()?;
-        self.panes.borrow().get(&id)?.terminal.get()
-    }
-
-    /// The window Preview or Edit in Another Pane binds into from the active pane:
-    /// [`other_pane_seam::target`]'s answer as a Neovim window, [`SPLIT_TARGET_WIN`] for a
-    /// split, or `None` when no tree leaf is active or the target pane has no window yet.
-    fn other_pane_target(&self, prefer: Side) -> Option<i64> {
-        let active = self.active_pane.get()?;
-        // The bounds `apply_focus` resolves `<C-w>h/l` over; `drawer::focus_target`'s doc
-        // says why the raw pane-area size is right.
-        let width = f64::from(self.pane_area.width());
-        let height = f64::from(self.pane_area.height());
-        let target = match self.zoomed.get() {
-            Some(zoomed) => pane_zoom::other_pane_target(zoomed, self.drawer.get().id())?,
-            None => other_pane_seam::target(active, prefer, &self.tree.borrow(), width, height)?,
-        };
-        match target {
-            Target::Split => Some(SPLIT_TARGET_WIN),
-            Target::Existing(pane) => self
-                .panes
-                .borrow()
-                .get(&pane)
-                .map(|p| p.win)
-                .filter(|w| *w != 0),
-        }
-    }
-
-    /// The session pane `pane_id` shows, if it is a terminal pane.
-    fn pane_terminal(&self, pane_id: PaneId) -> Option<TerminalId> {
-        self.panes.borrow().get(&pane_id)?.terminal.get()
-    }
-
-    /// Reports the focused session changing to the active pane's when `focused`, else to
-    /// none: the loss of the session reported last, then the gain. Keeps `focused` for
-    /// [`Self::draw_pane`]'s cursor and redraws the panes when it changes.
-    fn sync_terminal_focus(&self, focused: bool) {
-        if self.tab_focused.replace(focused) != focused {
-            self.queue_redraw();
-        }
-        let current = if focused {
-            self.active_terminal()
-        } else {
-            None
-        };
-        let previous = self.reported_focus.replace(current);
-        let reports = terminal_input::focus_reports(previous, current);
-        if reports.is_empty() {
-            return;
-        }
-        if let Some(core) = self.core.borrow().as_ref() {
-            for report in reports {
-                core.terminal_focus(report.session, report.gained);
-            }
-        }
-    }
-
-    /// Consumes a pending restored layout, if one is both set and realizable now.
-    /// Returns whether the layout was applied (the caller then skips the rest of
-    /// the wake).
-    ///
-    /// Three non-applying cases, deliberately distinguished:
-    ///
-    /// - nothing pending → `false`;
-    /// - no pane bound yet (no window grid has appeared) → `false` and the
-    ///   pending value is **kept**, so the next wake retries;
-    /// - more than one pane already exists → the pending value is **taken** and
-    ///   dropped with a message. Splits made before the restore could run mean the
-    ///   saved topology no longer describes this tab, and rebuilding over it would
-    ///   discard live windows.
-    ///
-    /// A root that is `None` or [`pane_layout::is_empty_leaf`] rebuilds no Neovim
-    /// windows: the bound pane is its leaf 0, [`Self::restore_extras`] still applies the
-    /// saved focus, zoom and drawer, and the wake goes on (`false`). Any other root goes
-    /// through [`Self::apply_layout_rebuild`].
-    fn consume_pending_layout(self: &Rc<Self>) -> bool {
-        if self.pending_layout.borrow().is_none() {
-            return false;
-        }
-        let pane_count = self.panes.borrow().len();
-        if pane_count == 0 {
-            // No window grid yet. Do NOT take the pending value.
-            return false;
-        }
-        let Some(saved) = self.pending_layout.borrow_mut().take() else {
-            return false;
-        };
-        if pane_count != 1 {
-            stderr_line!(
-                "wolf-gnome: {pane_count} panes already exist at restore time; \
-                 dropping the saved pane layout"
-            );
-            return false;
-        }
-        match saved.root.as_ref() {
-            Some(root) if !pane_layout::is_empty_leaf(root) => {
-                self.apply_layout_rebuild(&saved);
-                true
-            }
-            root => {
-                let leaf_ids = self.tree.borrow().leaves();
-                let active = self.restore_extras(&saved, root, &leaf_ids);
-                self.rebuild_pane_area();
-                self.set_active_pane(active);
-                false
-            }
-        }
-    }
-
-    /// Applies a restored tab's extras to its leaves, `leaf_ids` in depth-first order,
-    /// and answers the pane to make active: the saved focus, else the first leaf.
-    ///
-    /// It seeds [`Self::views`], each preview's `pending_scroll` and each edit pane's
-    /// `pending_view` from `root`, and
-    /// maps the saved zoom and focus through [`pane_zoom::restore_targets`]. A saved open
-    /// drawer is reopened with `WolfCore::toggle_terminal`, which starts a fresh shell in
-    /// the tab's Neovim's directory, followed by a `focus_win` of a focused leaf, both on
-    /// the ordered input channel. Only when that toggle was queued do the zoom and focus wait
-    /// in [`Self::pending_drawer_restore`] for the drawer's bind; otherwise a pane zoom
-    /// applies at once, and the caller rebuilds the pane area.
-    fn restore_extras(
-        &self,
-        content: &TabContent,
-        root: Option<&Node>,
-        leaf_ids: &[PaneId],
-    ) -> Option<PaneId> {
-        let seeded = root.map_or_else(HashMap::new, |root| {
-            pane_layout::saved_views(root, leaf_ids)
-        });
+        let seeded = pane_layout::saved_views(&saved, &leaves);
         {
             let panes = self.panes.borrow();
             for (id, view) in &seeded {
@@ -1100,128 +694,35 @@ impl PaneInner {
             }
         }
         *self.views.borrow_mut() = seeded;
-
-        let drawer_open = content.drawer.is_some_and(|d| d.open);
-        let targets =
-            pane_zoom::restore_targets(content.zoomed, content.focused, drawer_open, leaf_ids);
-        let focus = match targets.focus {
-            Some(RestoreTarget::Pane(id)) => Some(id),
-            Some(RestoreTarget::Drawer) | None => None,
-        };
-        let focus_win = focus.and_then(|id| self.panes.borrow().get(&id).map(|p| p.win));
-        let reopened = drawer_open
-            && self.core.borrow().as_ref().is_some_and(|core| {
-                let sent = core.toggle_terminal();
-                if sent {
-                    if let Some(win) = focus_win {
-                        core.focus_win(win);
-                    }
-                }
-                sent
-            });
-        // A drawer whose shell cannot start never binds, so it restores as if saved closed.
-        if reopened {
-            self.pending_drawer_restore.set(Some(targets));
-        } else if let Some(RestoreTarget::Pane(id)) = targets.zoom {
-            self.apply_zoom_event(ZoomEvent::Restore(id));
-        }
-        focus.or_else(|| leaf_ids.first().copied())
     }
 
-    /// Realizes a saved pane tree: ask nvim to rebuild the windows, then rebind
-    /// every pane onto the returned handles in DFS order.
-    ///
-    /// The order below is load-bearing:
-    ///
-    /// 1. **Validate first.** [`pane_layout::decode`] rejects a malformed tree
-    ///    BEFORE any spec is rendered, so nvim is never asked to realize one.
-    /// 2. Render the spec via `wolf_core::app_state::tab_rebuild_spec`.
-    /// 3. Call `rebuild_layout` under a SHORT borrow in its own statement.
-    ///
-    ///    **This is a BLOCKING RPC**, one of those this crate issues
-    ///    (`notes/wolf-gnome/crash-and-stall-recovery.md`). It is acceptable HERE
-    ///    because it runs at most once per restored tab, at launch or after Open
-    ///    Folder, on that tab's first wake with a window grid and against that tab's
-    ///    own Neovim, bounded at launch by `state_seam::MAX_RESTORE_TABS` and
-    ///    `state_seam::MAX_RESTORE_NEOVIMS` — and never on the crash/restart path,
-    ///    see `shell.rs`'s rule against a blocking query on the restart path. A
-    ///    wedged nvim at launch marks the core `NotResponding`, and the crash
-    ///    overlay presents it.
-    /// 4. A handle count that does not match the decoded leaf count aborts,
-    ///    leaving the single already-bound pane intact, with no extras applied.
-    ///
-    /// [`Self::restore_extras`] then applies the saved focus, zoom, drawer and views. The
-    /// rebuild left Neovim's current window on the zoomed leaf, else the focused one, since
-    /// `tab_rebuild_spec` marks it, so no later wake reads a focus move off it.
-    fn apply_layout_rebuild(self: &Rc<Self>, content: &TabContent) {
-        let Some(root) = content.root.as_ref() else {
-            return;
-        };
-        let first_id = self.next_pane_id.get();
-        let Some((tree, leaf_ids)) = pane_layout::decode(root, first_id) else {
-            stderr_line!(
-                "wolf-gnome: saved pane layout is unusable; keeping the fresh single pane"
-            );
-            return;
-        };
-        let Some(spec) = wolf_core::app_state::tab_rebuild_spec(content) else {
-            return;
-        };
-        let handles = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            core.rebuild_layout(&spec)
-        };
-        if handles.len() != leaf_ids.len() {
-            stderr_line!(
-                "wolf-gnome: rebuild_layout returned {} window handles for {} saved leaves; \
-                 keeping the fresh single pane",
-                handles.len(),
-                leaf_ids.len()
-            );
-            return;
+    /// Reads core's layout after an operation sent outside a wake, and redraws when it changed.
+    fn apply_layout(self: &Rc<Self>) {
+        if self.read_layout() {
+            self.queue_redraw();
         }
+    }
 
-        let mut new_panes: HashMap<PaneId, PaneWidgets> = HashMap::new();
-        for (win, id) in handles.iter().zip(leaf_ids.iter()) {
-            let grid = {
-                let core_ref = self.core.borrow();
-                core_ref
-                    .as_ref()
-                    .and_then(|c| c.read_snapshot().grid_for_win(*win))
-            };
-            let area = self.make_pane_area(*id);
-            new_panes.insert(*id, PaneWidgets::new(*win, grid, area));
+    /// Sends `op` to core's pane model, then reads the layout it published.
+    fn pane_op(self: &Rc<Self>, op: PaneOp) {
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.pane_op(op);
         }
+        self.apply_layout();
+    }
 
-        *self.tree.borrow_mut() = tree;
-        *self.panes.borrow_mut() = new_panes;
-        self.next_pane_id
-            .set(first_id + u64::try_from(leaf_ids.len()).unwrap_or(0));
-        // Defensive, and unreachable: every caller runs at launch, before any drawer can open, and the
-        // drawer is never a restored leaf. Without it `DrawerState` could name a pane nothing holds.
-        self.clear_drawer();
-        self.zoomed.set(None);
-        // Before the rebuild, so the first build already shows a zoomed host alone.
-        let active = self.restore_extras(content, Some(root), &leaf_ids);
+    /// The active pane: the one keys go to, whose statusbar strip draws at full strength.
+    fn active_pane(&self) -> Option<PaneId> {
+        self.published.borrow().active
+    }
 
-        // The guarded path: it samples focus before teardown, and its remove loop unparents the old
-        // single pane's area, `pane_area`'s only child and no longer in `panes`.
-        self.rebuild_pane_area();
-        self.set_active_pane(active);
-        self.resolve_pending_grids();
-        // Without this every restored pane paints `[No Name]` for one frame: this
-        // path early-returns from the wake, so the normal refresh never runs.
-        self.refresh_pane_state();
-        // Same early return, same reason: a restored preview would wait a wake for its web view,
-        // showing the empty scratch grid.
-        self.refresh_previews();
-        // Same again: a restored full-width pane would spend a frame capped, since nothing else on this
-        // path re-requests a grid size.
-        self.sync_pane_grids();
-        self.queue_redraw();
+    /// Whether core's restore of a saved tab still has panes to bind: its rebuild, or the
+    /// drawer it reopened.
+    fn restore_pending(&self) -> bool {
+        matches!(
+            self.published.borrow().restore,
+            RestorePhase::Waiting | RestorePhase::AwaitingDrawer
+        )
     }
 
     /// Reads every bound pane's statusbar strings, its column-cap flag and — for a
@@ -1371,12 +872,12 @@ impl PaneInner {
         let leaves: Vec<(PaneId, pane_layout::WinContent, Option<TerminalId>)> = {
             let core_ref = self.core.borrow();
             let core = core_ref.as_ref()?;
-            // ONE guard, bound to a local, dropped with the tree and panes borrows
-            // at the end of this block and before any other call.
+            // ONE guard, bound to a local, dropped with the panes borrow at the end of this
+            // block and before any other call.
             let snap = core.read_snapshot();
-            let tree = self.tree.borrow();
+            let leaves = self.published.borrow().leaves();
             let panes = self.panes.borrow();
-            tree.leaves()
+            leaves
                 .into_iter()
                 .map(|id| {
                     let terminal = panes
@@ -1438,7 +939,7 @@ impl PaneInner {
     /// this is affordable for every tab on every render wake.
     ///
     /// **The terminal drawer is excluded BY CONSTRUCTION and needs no branch here.**
-    /// This walks `tree.leaves()`, and the drawer is not a leaf, so it never persists:
+    /// This walks the published tree's leaves, and the drawer is not one, so it never persists:
     /// `specs/terminal-panes.md` § Session restore keeps the drawer out of the saved tree,
     /// and a terminal leaf restores as a split pane, never as the drawer. Putting the
     /// drawer in the tree is what would break this, not editing this function.
@@ -1446,21 +947,24 @@ impl PaneInner {
     /// The root carries each leaf's last captured view ([`Self::views`]). `zoomed` and
     /// `focused` are [`pane_layout::pane_ref`]'s references to the zoomed and the active
     /// pane, so a zoomed or focused drawer is saved as the drawer. The drawer entry is
-    /// whether a drawer is bound, with this tab's share.
+    /// whether a drawer is bound, with this tab's share. With no published tree, before the
+    /// first pane binds, it refuses.
     fn layout_snapshot(&self) -> pane_layout::LayoutGather {
+        let published = self.published.borrow().clone();
+        let Some(layout) = published.root.as_ref() else {
+            return pane_layout::LayoutGather::Refuse;
+        };
         let Some(contents) = self.leaf_contents() else {
             return pane_layout::LayoutGather::Refuse;
         };
-        let layout = self.tree.borrow().layout();
-        let drawer = self.drawer.get().id();
-        let root = pane_layout::encode_with_views(&layout, &contents, &self.views.borrow());
+        let root = pane_layout::encode_with_views(layout, &contents, &self.views.borrow());
         pane_layout::LayoutGather::Ready(LiveLayout {
             root,
-            zoomed: pane_layout::pane_ref(&layout, drawer, self.zoomed.get()),
-            focused: pane_layout::pane_ref(&layout, drawer, self.active_pane.get()),
+            zoomed: pane_layout::pane_ref(layout, published.drawer, published.zoomed),
+            focused: pane_layout::pane_ref(layout, published.drawer, published.active),
             drawer: wolf_core::app_state::Drawer {
-                open: drawer.is_some(),
-                share: self.drawer_share.get().get(),
+                open: published.drawer.is_some(),
+                share: published.drawer_share,
             },
         })
     }
@@ -1468,14 +972,14 @@ impl PaneInner {
     /// Captures tree leaf `pane`'s view into [`Self::views`], at one of
     /// `specs/application-state.md` §4's moments.
     ///
-    /// Skips a pane that is not bound, the drawer, and a terminal pane. A preview takes
+    /// Skips a pane that is not bound, the drawer, which is no tree leaf, and a terminal pane. A preview takes
     /// its last reported scroll, unless its saved scroll still waits to apply or nothing
     /// was reported. An edit pane takes `WolfCore::window_cursor`, a BLOCKING RPC issued
     /// only while [`state_seam::may_capture_cursor`] holds; a `None` keeps the last view.
     /// An edit pane whose restored view still waits to apply ([`Self::apply_pending_views`])
     /// keeps its seed, since until then Neovim shows a re-scrolled top line.
     fn capture_view(&self, pane: PaneId) {
-        if self.drawer.get().is_drawer(pane) || !self.tree.borrow().leaves().contains(&pane) {
+        if !self.published.borrow().leaves().contains(&pane) {
             return;
         }
         let bound = self.panes.borrow().get(&pane).map(|p| {
@@ -1526,7 +1030,7 @@ impl PaneInner {
 
     /// Captures every bound tree leaf's view ([`Self::capture_view`]).
     fn capture_viewports(&self) {
-        let leaves = self.tree.borrow().leaves();
+        let leaves = self.published.borrow().leaves();
         for pane in leaves {
             self.capture_view(pane);
         }
@@ -1560,8 +1064,8 @@ impl PaneInner {
 
     /// This tab's input readiness for the test-only readiness file (see
     /// [`crate::ready_seam`]): the bound panes, how many of them Neovim has sized
-    /// to what this pane view requested, and whether a saved layout, a restored
-    /// drawer's bind, or a shown pane's restored view is pending.
+    /// to what this pane view requested, and whether core's restore of a saved tab
+    /// ([`Self::restore_pending`]) or a shown pane's restored view is pending.
     ///
     /// While zoomed only the shown pane counts: a hidden pane is never allocated, so it never
     /// requests a grid, and a launch that restores a zoom would otherwise never be ready.
@@ -1575,9 +1079,7 @@ impl PaneInner {
                     .is_some_and(|p| p.pending_view.get().is_some())
             })
         };
-        let layout_pending = self.pending_layout.borrow().is_some()
-            || self.pending_drawer_restore.get().is_some()
-            || view_pending;
+        let layout_pending = self.restore_pending() || view_pending;
         ready_seam::PaneReadiness {
             bound: shown.len(),
             sized: self.settled_count(&shown),
@@ -1590,7 +1092,7 @@ impl PaneInner {
     fn shown_grids(&self) -> Vec<ShownGrid> {
         let panes = self.panes.borrow();
         let bound_ids: Vec<PaneId> = panes.keys().copied().collect();
-        let alone = pane_zoom::shown_alone(self.zoomed.get(), &bound_ids);
+        let alone = layout::shown_alone(self.published.borrow().zoomed, &bound_ids);
         panes
             .iter()
             .filter(|(id, _)| alone.is_none_or(|a| a == **id))
@@ -1615,7 +1117,7 @@ impl PaneInner {
     }
 
     /// Applies each shown pane's restored view again through `WolfCore::set_window_cursor`,
-    /// once, when this tab has settled: no saved layout or drawer restore is pending, and
+    /// once, when this tab has settled: core's restore has no pane left to bind, and
     /// every pane [`Self::readiness`] counts, at least one, is sized as it requested.
     ///
     /// The rebuild applies the saved views at Neovim's own window size. Sizing each grid
@@ -1628,10 +1130,7 @@ impl PaneInner {
             .borrow()
             .values()
             .any(|p| p.pending_view.get().is_some());
-        if !any_waiting
-            || self.pending_layout.borrow().is_some()
-            || self.pending_drawer_restore.get().is_some()
-        {
+        if !any_waiting || self.restore_pending() {
             return;
         }
         let shown = self.shown_grids();
@@ -1655,469 +1154,20 @@ impl PaneInner {
         }
     }
 
-    /// Drains and applies all pending layout intents (splits, focus moves and the
-    /// terminal drawer).
-    ///
-    /// [`LayoutIntent::DrawerOpen`] binds the drawer through
-    /// [`Self::apply_drawer_open`]. There is no matching CLOSE intent and there is
-    /// not meant to be one — `wolf_core::layout` records that hiding the drawer is a
-    /// plain window close, so [`Self::detect_closes`] is what unbinds it. The
-    /// drawer's own rulebook is [`crate::drawer`] and its durable constraints are in
-    /// `notes/wolf-gnome/window-structure.md`.
-    ///
-    /// The match stays EXHAUSTIVE rather than taking a `_` wildcard, so adding a
-    /// variant to the shared `wolf_core::LayoutIntent` breaks this build rather than
-    /// being silently swallowed here.
-    fn apply_intents(self: &Rc<Self>) {
-        let intents = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            core.drain_intents()
-        };
-        for intent in intents {
-            match intent {
-                LayoutIntent::Split {
-                    orientation,
-                    from,
-                    win,
-                } => self.apply_split(orientation, from, win),
-                LayoutIntent::FocusDir { dir, from } => self.apply_focus(dir, from),
-                LayoutIntent::DrawerOpen { win } => self.apply_drawer_open(win),
-            }
-        }
-    }
-
-    /// Binds the terminal drawer to Neovim window `win`: a new pane recorded in
-    /// [`Self::drawer`] and in `panes`, but NOT in [`PaneTree`].
-    ///
-    /// The pane is an ordinary
-    /// `panes` entry, so it picks up its statusbar, its column cap, its own
-    /// `resize_grid` and its paint from the existing per-pane paths; what it does
-    /// not pick up is a place in the tree, and [`Self::rebuild_pane_area`] is
-    /// therefore the one thing that has to know about it structurally.
-    ///
-    /// **The idempotence guard reads [`DrawerState::is_open`], never
-    /// `panes.contains_key`, and that is deliberate.** A guard that consulted
-    /// `panes` would SELF-HEAL after an in-place Neovim restart — the restart
-    /// clears `panes` but not this field — and would thereby delete the only
-    /// falsifier the restart smoke has. The clearing belongs to
-    /// [`Self::reset_after_restart`], where it can be observed to be missing; it
-    /// must not be papered over here.
-    ///
-    /// The grid may be unresolved at this point and is left pending if so, the same
-    /// as [`Self::apply_split`]. Nothing races it: the drawer's grid is created
-    /// before the intent is emitted, so `grid_for_win` answers on this very wake.
-    ///
-    /// A drawer a restore reopened takes its [`Self::pending_drawer_restore`] here.
-    fn apply_drawer_open(self: &Rc<Self>, win: i64) {
-        let mut state = self.drawer.get();
-        if state.is_open() || self.pane_for_win(win).is_some() {
-            return;
-        }
-        self.apply_zoom_event(ZoomEvent::DrawerOpen);
-        let id = self.alloc_pane_id();
-        state.bind(id);
-        // Published BEFORE the rebuild, because `rebuild_pane_area` reads this field
-        // to find the host it has to append below the tree.
-        self.drawer.set(state);
-
-        let grid = {
-            let core_ref = self.core.borrow();
-            core_ref
-                .as_ref()
-                .and_then(|c| c.read_snapshot().grid_for_win(win))
-        };
-        let area = self.make_pane_area(id);
-        self.panes
-            .borrow_mut()
-            .insert(id, PaneWidgets::new(win, grid, area));
-        // A restored drawer's zoom applies now, since Neovim is on it; a pane zoom waits for its
-        // pane's focus, and a pane focus moves the active pane off the drawer.
-        let restore = self.pending_drawer_restore.take();
-        if restore.is_some_and(|t| t.zoom == Some(RestoreTarget::Drawer)) {
-            self.apply_zoom_event(ZoomEvent::Restore(id));
-        }
-        self.rebuild_pane_area();
-        self.set_active_pane(Some(id));
-        if let Some(targets) = restore {
-            if let Some(RestoreTarget::Pane(leaf)) = targets.zoom {
-                self.pending_restore_zoom.set(Some(leaf));
-            }
-            if let Some(RestoreTarget::Pane(leaf)) = targets.focus {
-                self.set_active_pane(Some(leaf));
-            }
-        }
-    }
-
-    /// Applies a split intent: split the `from` pane (fallback: active pane), then
-    /// bind a new pane to `win` (grid resolved now or pending). Idempotent if a pane
-    /// already exists for `win`.
-    ///
-    /// A split fired from inside the DRAWER is dropped. The drawer is not a tree
-    /// leaf, so
-    /// [`PaneTree::split`] would no-op on it while the rest of this function still
-    /// inserted a [`PaneWidgets`] — an invisible pane bound to a real Neovim window,
-    /// which nothing would ever paint, size or close.
-    fn apply_split(self: &Rc<Self>, orientation: SplitOrientation, from: i64, win: i64) {
-        if self.pane_for_win(win).is_some() {
-            return;
-        }
-        let Some(target) = self.pane_for_win(from).or_else(|| self.active_pane.get()) else {
-            return;
-        };
-        if self.drawer.get().is_drawer(target) {
-            return;
-        }
-        // After the guards, so a split the drawer drops leaves the zoom alone.
-        self.apply_zoom_event(ZoomEvent::Split);
-        let orient = match orientation {
-            SplitOrientation::Vertical => Orientation::Vertical,
-            SplitOrientation::Horizontal => Orientation::Horizontal,
-        };
-        let new_id = self.alloc_pane_id();
-        self.tree.borrow_mut().split(target, new_id, orient);
-
-        let grid = {
-            let core_ref = self.core.borrow();
-            core_ref
-                .as_ref()
-                .and_then(|c| c.read_snapshot().grid_for_win(win))
-        };
-        let area = self.make_pane_area(new_id);
-        self.panes
-            .borrow_mut()
-            .insert(new_id, PaneWidgets::new(win, grid, area));
-        self.rebuild_pane_area();
-        self.set_active_pane(Some(new_id));
-    }
-
-    /// Applies a focus-direction intent: resolve the target of the `from` pane
-    /// (fallback: active pane) in `dir` through [`drawer::focus_target`], then
-    /// `focus_win` its window.
-    ///
-    /// While zoomed the move starts from the zoomed pane ([`pane_zoom::focus_origin`]) and
-    /// resolves in the unzoomed tree, which a zoom never touches. A move with a target unzooms
-    /// and rebuilds the pane area before the focus; one with none keeps the zoom.
-    ///
-    /// **The whole answer comes from the pure seam, including the editor <-> drawer
-    /// bridge**, because Neovim emits `<C-w>h/j/k/l` as a PURE intent and declines to
-    /// act on it: `<C-w>k` pressed inside the drawer leaves `active_win` where it
-    /// was, so without the value this function computes the drawer is a room with no
-    /// exit. The six rules, and why the raw pane-area size is the right thing to
-    /// resolve them over, are [`drawer::focus_target`]'s.
-    ///
-    /// The tree borrow is a temporary bound to the `target` statement and is
-    /// therefore dropped before the core borrow below — this file's rule, and not
-    /// optional here: `focus_win` is a core call.
-    fn apply_focus(&self, dir: wolf_core::FocusDir, from: i64) {
-        let width = f64::from(self.pane_area.width());
-        let height = f64::from(self.pane_area.height());
-        let from = self.pane_for_win(from).or_else(|| self.active_pane.get());
-        let Some(origin) = pane_zoom::focus_origin(self.zoomed.get(), from) else {
-            return;
-        };
-        let target = drawer::focus_target(
-            &self.tree.borrow(),
-            origin,
-            dir,
-            self.drawer.get(),
-            width,
-            height,
-        );
-        if self.apply_zoom_event(ZoomEvent::FocusMove { target }) {
-            self.rebuild_pane_area();
-        }
-        let Some(target) = target else {
-            return;
-        };
-        let win = self.panes.borrow().get(&target).map(|p| p.win);
-        if let Some(win) = win {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.focus_win(win);
-            }
-        }
-    }
-
-    /// Detects panes whose bound grid has vanished (a `win_close`/`grid_destroy`)
-    /// and collapses them from the tree, never emptying the tree.
-    ///
-    /// **This is also the drawer's only unbind path.** Hiding the drawer emits no
-    /// intent at all (`wolf_core::layout` records why), so the vanished grid is the
-    /// whole signal. The drawer is handled BEFORE the loop and separately from it,
-    /// for three reasons, each of which is a bug if it is undone:
-    ///
-    /// - no [`PaneTree::remove`], because it was never a leaf;
-    /// - no last-leaf guard, because that guard exists to keep the TREE non-empty
-    ///   and the drawer is not in it;
-    /// - and it is skipped by the loop rather than merely handled first, because a
-    ///   drawer left in the list could trip the loop's `leaves().len() <= 1` `break`
-    ///   and leave a genuinely closed editor pane on screen.
-    ///
-    /// A restart is a different matter and this function cannot help there: the dead
-    /// Neovim's grid SURVIVES in the snapshot, so no pane looks closed. See
-    /// [`Self::reset_after_restart`].
-    fn detect_closes(&self) {
-        let closed: Vec<PaneId> = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            let snap = core.read_snapshot();
-            let panes = self.panes.borrow();
-            panes
-                .iter()
-                .filter_map(|(id, p)| match p.grid.get() {
-                    Some(g) if snap.grid(g).is_none() => Some(*id),
-                    _ => None,
-                })
-                .collect()
-        };
-        if closed.is_empty() {
-            return;
-        }
-        self.views.borrow_mut().retain(|id, _| !closed.contains(id));
-
-        let closed_drawer = self.drawer.get().id().filter(|d| closed.contains(d));
-        {
-            let mut tree = self.tree.borrow_mut();
-            let mut panes = self.panes.borrow_mut();
-            if let Some(drawer_id) = closed_drawer {
-                panes.remove(&drawer_id);
-                // `clear()` also forgets the editor pane: a reopen costs one MRU hop
-                // (`drawer_up_target` falls back), one less lifetime.
-                self.clear_drawer();
-            }
-            for id in closed.iter().filter(|id| Some(**id) != closed_drawer) {
-                // Never empty the tree (nvim guards last-window close, but be safe).
-                if tree.leaves().len() <= 1 {
-                    break;
-                }
-                tree.remove(*id);
-                panes.remove(id);
-            }
-        }
-        self.apply_zoom_event(ZoomEvent::PanesChanged);
-        self.rebuild_pane_area();
-
-        if self.active_pane.get().is_some_and(|a| closed.contains(&a)) {
-            let first = self.tree.borrow().leaves().first().copied();
-            self.set_active_pane(first);
-        }
-    }
-
-    /// Applies `event` to [`Self::zoomed`] through [`pane_zoom::zoomed_after`], over the tree's
-    /// leaves plus the open drawer, and answers whether the zoom changed. Rebuilds nothing:
-    /// a caller that gets `true` rebuilds the pane area.
-    fn apply_zoom_event(&self, event: ZoomEvent) -> bool {
-        let mut panes = self.tree.borrow().leaves();
-        panes.extend(self.drawer.get().id());
-        let before = self.zoomed.get();
-        let after = pane_zoom::zoomed_after(event, before, self.active_pane.get(), &panes);
-        self.zoomed.set(after);
-        after != before
-    }
-
-    /// Zoom Pane: zooms the active pane over the whole pane area, or unzooms, and rebuilds the
-    /// pane area to match. A zoom moves Neovim's current window to the zoomed pane, so the
-    /// pane on screen is the one typing reaches.
-    fn toggle_zoom(&self) {
-        if !self.apply_zoom_event(ZoomEvent::Toggle) {
-            return;
-        }
-        if let Some(zoomed) = self.zoomed.get() {
-            let win = self.panes.borrow().get(&zoomed).map(|p| p.win);
-            if let Some(win) = win {
-                if let Some(core) = self.core.borrow().as_ref() {
-                    core.focus_win(win);
-                }
-            }
-        }
-        self.rebuild_pane_area();
-        self.queue_redraw();
-    }
-
-    /// Toggle Terminal: unzooms first unless the drawer is the zoomed pane, then asks core to
-    /// open, focus or hide the drawer, exactly as unzoomed. The helper decides by Neovim's
-    /// current window, which `update_active_pane` follows, so the view adds no check of its own.
-    fn toggle_terminal(&self) {
-        let drawer = self.drawer.get().id();
-        if self.apply_zoom_event(ZoomEvent::ToggleTerminal { drawer }) {
-            self.rebuild_pane_area();
-            self.queue_redraw();
-        }
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.toggle_terminal();
-        }
-    }
-
-    /// Resolves any pane whose grid is still pending via `grid_for_win`, sizing the
-    /// newly bound grid to the pane's current allocation.
-    fn resolve_pending_grids(&self) {
-        let updates: Vec<(PaneId, u64, i32, i32)> = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            let snap = core.read_snapshot();
-            let panes = self.panes.borrow();
-            panes
-                .iter()
-                .filter_map(|(id, p)| {
-                    if p.grid.get().is_some() {
-                        return None;
-                    }
-                    let g = snap.grid_for_win(p.win)?;
-                    Some((*id, g, p.area.width(), p.area.height()))
-                })
-                .collect()
-        };
-        // Every entry in `updates` is a pane whose grid transitioned None -> Some
-        // this pass (the filter above requires `p.grid` was None and now resolves).
-        let bound_any = !updates.is_empty();
-        for (id, g, w, h) in updates {
-            if let Some(p) = self.panes.borrow().get(&id) {
-                p.grid.set(Some(g));
-            }
-            if let Some((grid, cols, rows)) = self.pending_resize(id, w, h) {
-                if let Some(core) = self.core.borrow().as_ref() {
-                    core.resize_grid(grid, cols, rows);
-                }
-            }
-        }
-        // A pane created with a pending grid was never parented; now bound, rebuild to insert it. Only
-        // on change: a bound pane never re-enters `updates`, so this cannot loop.
-        if bound_any {
-            self.rebuild_pane_area();
-        }
-    }
-
-    /// Refreshes the active pane from `active_win` (fallback: the pane owning the
-    /// cursor's grid).
-    ///
-    /// Neovim's own move to another pane (`<C-w>w`, `:wincmd`) is a focus move, which unzooms
-    /// and rebuilds the pane area. A window that resolves to no pane keeps the zoom. The wake
-    /// that first resolves to [`Self::pending_restore_zoom`]'s pane re-zooms it first.
-    /// Nothing changes while [`Self::pending_focus`] holds a clicked or placed pane, before
-    /// Neovim reports a move from the window it was on at the request.
-    fn update_active_pane(&self) {
-        let (target, active_win) = {
-            let core_ref = self.core.borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            let snap = core.read_snapshot();
-            let panes = self.panes.borrow();
-            let by_win = snap
-                .active_win
-                .and_then(|aw| panes.iter().find(|(_, p)| p.win == aw).map(|(id, _)| *id));
-            let target = by_win.or_else(|| {
-                panes
-                    .iter()
-                    .find(|(_, p)| p.grid.get() == Some(snap.cursor.grid))
-                    .map(|(id, _)| *id)
-            });
-            (target, snap.active_win)
-        };
-        let mut pending = self.pending_focus.get();
-        let held = pending.holds(active_win, |pane| self.panes.borrow().contains_key(&pane));
-        self.pending_focus.set(pending);
-        if held {
-            return;
-        }
-        let mut rezoomed = false;
-        if let Some(leaf) = self
-            .pending_restore_zoom
-            .get()
-            .filter(|l| target == Some(*l))
-        {
-            self.pending_restore_zoom.set(None);
-            rezoomed = self.apply_zoom_event(ZoomEvent::Restore(leaf));
-        }
-        if self.apply_zoom_event(ZoomEvent::FocusMove { target }) || rezoomed {
-            self.rebuild_pane_area();
-        }
-        if let Some(id) = target {
-            if self.active_pane.get() != Some(id) {
-                self.set_active_pane(Some(id));
-            }
-        }
-    }
-
-    /// Unbinds the drawer and forgets the remembered editor pane
-    /// ([`DrawerState::clear`]).
-    ///
-    /// Its callers are the places a pane set stops describing the live
-    /// Neovim: the drawer's own window closing ([`Self::detect_closes`]), a restored
-    /// layout replacing `panes` wholesale ([`Self::apply_layout_rebuild`]), and an
-    /// in-place restart ([`Self::reset_after_restart`]). A `Cell` cannot be mutated
-    /// through a method, so the copy-out/copy-back lives here once rather than three
-    /// times.
-    ///
-    /// The tab's [`Self::drawer_share`] is deliberately untouched, so a drawer that
-    /// closes, or a restart, keeps the size the user dragged it to.
-    fn clear_drawer(&self) {
-        let mut state = self.drawer.get();
-        state.clear();
-        self.drawer.set(state);
-    }
-
-    /// Re-applies this tab's [`DrawerShare`] to its drawer divider, if one is built. A
+    /// Re-applies this tab's published drawer share to its drawer divider, if one is built. A
     /// no-op when no drawer is bound, which is the overwhelmingly common case.
     ///
     /// The divider's own `max-position` handler covers an allocation change while the
     /// tab is shown, but a background tab's divider is not allocated, and its first wake
-    /// after a switch re-derives the divider from the share it kept.
+    /// after a switch re-derives the divider from the share core kept.
     fn apply_drawer_frame(&self) {
         // Its own statement: the borrow must be gone before `set_position` re-enters the handlers.
         let divider = self.drawer_divider.borrow().clone();
         let Some((paned, guard)) = divider else {
             return;
         };
-        reapply_drawer_divider(&paned, &guard, self.drawer_share.get());
-    }
-
-    /// Allocates the next pane id.
-    fn alloc_pane_id(&self) -> PaneId {
-        let id = self.next_pane_id.get();
-        self.next_pane_id.set(id + 1);
-        id
-    }
-
-    /// Returns the pane bound to window handle `win`, if any.
-    fn pane_for_win(&self, win: i64) -> Option<PaneId> {
-        self.panes
-            .borrow()
-            .iter()
-            .find(|(_, p)| p.win == win)
-            .map(|(id, _)| *id)
-    }
-
-    /// Sets the active pane and records it as the drawer bridge's most-recently-used
-    /// EDITOR pane.
-    ///
-    /// The MRU is recorded HERE and nowhere else, so every route into a pane —
-    /// intent, click, restore, `active_win` reconciliation — funnels through one
-    /// place. [`DrawerState::record_active`] applies the rule: only a live tree LEAF
-    /// that is not the drawer is remembered, which is what makes `<C-w>k` from the
-    /// drawer able to leave it.
-    ///
-    /// The same funnel is §4's focus-change capture: the previous active pane, when it
-    /// differs from `pane` and is still bound, is captured ([`Self::capture_view`]).
-    /// [`Self::reset_after_restart`] sets `active_pane` directly, so a restart captures
-    /// nothing from a dead Neovim's windows.
-    fn set_active_pane(&self, pane: Option<PaneId>) {
-        if let Some(previous) = self.active_pane.get().filter(|p| Some(*p) != pane) {
-            self.capture_view(previous);
-        }
-        self.active_pane.set(pane);
-        if let Some(pane) = pane {
-            let is_leaf = self.tree.borrow().leaves().contains(&pane);
-            let mut state = self.drawer.get();
-            state.record_active(pane, is_leaf);
-            self.drawer.set(state);
-        }
+        let share = DrawerShare::restored(self.published.borrow().drawer_share);
+        reapply_drawer_divider(&paned, &guard, share);
     }
 
     /// The column cap this pane's grid is measured against, for a window whose
@@ -2349,7 +1399,9 @@ impl PaneInner {
     }
 
     /// Resizes the outer/global grid (grid 1) to the full editor area, so the
-    /// cmdline spans the width and nvim's overall layout tracks the window.
+    /// cmdline spans the width and nvim's overall layout tracks the window, and tells core's
+    /// pane model the pane area's size in cells (`PaneOp::SetArea`), which a divider drag keeps
+    /// its smallest pane in.
     ///
     /// **Deliberately the un-inset [`grid_size_for`], not
     /// [`Self::pane_grid_size`].** Grid 1 is not a pane: it covers the whole editor
@@ -2359,52 +1411,61 @@ impl PaneInner {
     /// `&lines`), so the bare division is both the status quo and the only
     /// arithmetically meaningful answer here. A reader who greps `grid_size_for`,
     /// finds three call sites and sees two changed is looking at this one.
+    ///
+    /// Each is sent only when it changed since the last ([`Self::sent_global`],
+    /// [`Self::sent_area`]), so a divider drag, which resizes panes but not the pane area,
+    /// sends neither.
     fn resize_global(&self) {
         let width = self.pane_area.width();
-        let height = self.pane_area.height() + self.cmdline_area.height();
-        if width <= 0 || height <= 0 {
+        let area_height = self.pane_area.height();
+        let height = area_height + self.cmdline_area.height();
+        if width <= 0 || area_height <= 0 {
             return;
         }
-        let (cols, rows) = grid_size_for(width, height, self.metrics.cell_w, self.metrics.cell_h);
-        if let Some(core) = self.core.borrow().as_ref() {
-            core.resize(cols, rows);
+        let global = grid_size_for(width, height, self.metrics.cell_w, self.metrics.cell_h);
+        let area = grid_size_for(width, area_height, self.metrics.cell_w, self.metrics.cell_h);
+        let core_ref = self.core.borrow();
+        let Some(core) = core_ref.as_ref() else {
+            return;
+        };
+        if self.sent_global.replace(Some(global)) != Some(global) {
+            core.resize(global.0, global.1);
+        }
+        if self.sent_area.replace(Some(area)) != Some(area) {
+            core.pane_op(PaneOp::SetArea {
+                cols: area.0,
+                rows: area.1,
+            });
         }
     }
 
-    /// Click-to-focus: focus the clicked pane's Neovim window, mark it active at once,
-    /// recording the request in [`Self::pending_focus`], and park GTK keyboard focus on the
-    /// PERSISTENT cmdline strip.
+    /// Click-to-focus: makes the clicked pane active through core's `PaneOp::Focus`, which
+    /// moves Neovim to its window and holds the pane active until Neovim reports the move
+    /// (`specs/pane-model.md#focus`), and parks GTK keyboard focus on the PERSISTENT cmdline
+    /// strip.
     ///
     /// Reached from an area's primary press ([`Self::on_pane_press`]) and from a press in
     /// a preview's page, through the web view's click gesture that
     /// [`Self::sync_preview_view`] connects.
     ///
     /// The GTK focus target is deliberately the cmdline strip and NOT the pane's own
-    /// `DrawingArea`. Pane areas are ephemeral — `detect_closes` destroys one as soon
-    /// as its Neovim window closes — and GTK does not hand focus back when the focus
+    /// `DrawingArea`. Pane areas are ephemeral — the view drops one as soon as core's layout
+    /// drops its pane — and GTK does not hand focus back when the focus
     /// widget is destroyed, so the toplevel is left with no focus widget and
     /// window-level key dispatch dies outright (keys stop reaching BOTH nvim and the
     /// `wolf-gnome` chord controller). Focusing the strip instead is the same
     /// focus-return contract [`PaneHandle::cmdline_widget`] already gives the picker
     /// and the file tree, and it still pulls focus out of the sidebar list on a
     /// click. See `notes/wolf-gnome/window-structure.md`.
-    fn on_pane_clicked(&self, pane_id: PaneId) {
-        let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
-        if let Some(win) = win {
-            let current = self.core.borrow().as_ref().map(|core| {
-                let current = core.read_snapshot().active_win;
-                core.focus_win(win);
-                current
-            });
-            if let Some(current) = current {
-                self.request_focus(pane_id, win, current);
-            }
+    fn on_pane_clicked(self: &Rc<Self>, pane_id: PaneId) {
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.pane_op(PaneOp::Focus(pane_id));
         }
-        self.set_active_pane(Some(pane_id));
+        self.apply_layout();
         self.cmdline_area.grab_focus();
     }
 
-    /// Rebuilds `pane_area`'s child widget tree from the current [`PaneTree`],
+    /// Rebuilds `pane_area`'s child widget tree from the published layout,
     /// REUSING each pane's `DrawingArea` by id (so bound grids are preserved).
     ///
     /// `pane_area`'s child is the editor tree alone or, while a drawer is bound, a
@@ -2446,36 +1507,36 @@ impl PaneInner {
             self.pane_area.remove(&child);
         }
         {
+            let published = self.published.borrow().clone();
             let panes = self.panes.borrow();
             let bound: Vec<PaneId> = panes.keys().copied().collect();
-            let alone =
-                pane_zoom::shown_alone(self.zoomed.get(), &bound).and_then(|id| panes.get(&id));
+            let alone = layout::shown_alone(published.zoomed, &bound).and_then(|id| panes.get(&id));
             let divider = if let Some(zoomed) = alone {
-                // No paned while zoomed: none can write a weight or the share, and the unzoom
-                // rebuild derives every position afresh from the tree and the share.
+                // No paned while zoomed: none can send a resize, and the unzoom rebuild derives
+                // every position afresh from the published weights and share.
                 self.pane_area.append(&zoomed.host);
                 None
             } else {
-                let layout = self.tree.borrow().layout();
                 let ctx = BuildCtx {
                     panes: &panes,
-                    tree: &self.tree,
+                    core: &self.core,
                 };
-                let editor = build_layout_widget(&layout, &ctx, &[]);
+                let editor = published
+                    .root
+                    .as_ref()
+                    .and_then(|root| build_layout_widget(root, &ctx, &[]));
                 if let Some(widget) = &editor {
                     widget.set_hexpand(true);
                     widget.set_vexpand(true);
                 }
                 // The one place the widget tree knows the drawer: the end child of a paned under the tree.
-                let host = self
+                let host = published
                     .drawer
-                    .get()
-                    .id()
                     .and_then(|id| panes.get(&id))
                     .map(|p| p.host.clone().upcast::<gtk::Widget>());
                 match (editor, host) {
                     (Some(editor), Some(host)) => {
-                        let (paned, guard) = build_drawer_paned(&editor, &host, &self.drawer_share);
+                        let (paned, guard) = build_drawer_paned(&editor, &host, &self.core);
                         self.pane_area.append(&paned);
                         Some((paned, guard))
                     }
@@ -2499,28 +1560,23 @@ impl PaneInner {
     }
 
     /// Resets the pane view to its pre-first-pane state after a SUCCESSFUL in-place
-    /// Neovim restart, so the next render wake re-creates the first pane against
-    /// the FRESH nvim's window and grid. See
-    /// [`PaneHandle::reset_after_restart`] for why this is load-bearing rather
+    /// Neovim restart, so the fresh Neovim's first published pane gets a new drawing area.
+    /// See [`PaneHandle::reset_after_restart`] for why this is load-bearing rather
     /// than cosmetic.
     fn reset_after_restart(&self) {
         // Before the panes go: core rescans the file tree on a terminal's focus loss.
         self.sync_terminal_focus(false);
         self.terminal_sizers.borrow_mut().clear();
         self.sent_terminal_sizes.borrow_mut().clear();
-        *self.tree.borrow_mut() = PaneTree::new(FIRST_PANE_ID);
+        // Forgotten, so the fresh Neovim's first layout reads as new and no view is captured
+        // from the dead Neovim's windows.
+        self.published.replace(Arc::new(PaneLayout::default()));
         self.panes.borrow_mut().clear();
-        self.next_pane_id.set(FIRST_PANE_ID);
-        self.active_pane.set(None);
-        self.pending_terminal_restore.borrow_mut().take();
-        // The drawer is not in `panes`, so only this drops its id, before the fresh grids arrive.
-        // A stale id would block reopening it for the session.
-        self.clear_drawer();
-        self.zoomed.set(None);
         self.views.borrow_mut().clear();
-        self.pending_drawer_restore.set(None);
-        self.pending_restore_zoom.set(None);
-        self.pending_focus.set(PendingFocus::default());
+        // Forgotten, so the fresh Neovim gets its size. `restored_views` stays: core keeps a
+        // saved tab still waiting to be rebuilt.
+        self.sent_global.set(None);
+        self.sent_area.set(None);
         // Tears everything down and builds nothing, through `rebuild_pane_area`'s own focus guard;
         // reusing it rather than open-coding teardown keeps the focus-wedge fix through a restart.
         self.rebuild_pane_area();
@@ -2608,21 +1664,17 @@ impl PaneHandle {
         }
     }
 
-    /// Whether a file open waits for the pane view to place it, which only a full pass does.
-    #[must_use]
-    pub fn has_waiting_opens(&self) -> bool {
-        !self.inner.pending_file_opens.borrow().is_empty()
-    }
-
-    /// Queues a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to be
-    /// realized ONCE, on the first wake at which a window grid exists.
+    /// Hands a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to core's pane
+    /// model (`WolfCore::restore_panes`), which rebuilds it on the first sync with one pane
+    /// bound, and keeps its root for [`PaneInner::seed_restored_views`].
     ///
     /// Called from `tab_view::TabsHandle::open_tab` before `present()`, with the
-    /// tab carried on that tab's `state_seam::TabPlan`. It cannot be applied here: no Neovim
-    /// window has appeared yet, so there is nothing to rebuild from. See
-    /// [`PaneInner::consume_pending_layout`] for the three outcomes.
+    /// tab carried on that tab's `state_seam::TabPlan`.
     pub fn request_layout_rebuild(&self, restored: TabContent) {
-        *self.inner.pending_layout.borrow_mut() = Some(restored);
+        *self.inner.restored_views.borrow_mut() = restored.root.clone();
+        if let Some(core) = self.inner.core.borrow().as_ref() {
+            core.restore_panes(&restored);
+        }
     }
 
     /// The tab's gather answer for the saved window state (see
@@ -2661,13 +1713,13 @@ impl PaneHandle {
         self.inner.active_terminal()
     }
 
-    /// The `target_win` Preview (`prefer` [`Side::Right`]) or Edit ([`Side::Left`]) in
-    /// Another Pane passes to core, chosen by [`other_pane_seam::target`] over this tab's
-    /// pane tree. `Some(0)` asks core to split, and `None` is a no-op: the active pane is
-    /// not an editor pane of the tree.
+    /// The `target_win` Preview (`prefer` [`OtherSide::Right`]) or Edit
+    /// ([`OtherSide::Left`]) in Another Pane passes to core, as `WolfCore::other_pane_window`
+    /// answers it from core's pane tree. `Some(0)` asks core to split, and `None` is a no-op:
+    /// the active pane is not an editor pane of the tree.
     #[must_use]
-    pub fn other_pane_target(&self, prefer: Side) -> Option<i64> {
-        self.inner.other_pane_target(prefer)
+    pub fn other_pane_target(&self, prefer: OtherSide) -> Option<i64> {
+        self.inner.core.borrow().as_ref()?.other_pane_window(prefer)
     }
 
     /// Reports terminal focus through `terminal_focus`: the active pane's session holds it
@@ -2678,14 +1730,14 @@ impl PaneHandle {
     }
 
     /// Asks the first wake with a pane to show a new session running `command` in the
-    /// active pane's window. The [`SMOKE_TERMINAL_ENV`] hook's only entry.
+    /// active pane's window. The [`crate::terminal::SMOKE_TERMINAL_ENV`] hook's only entry.
     pub fn request_terminal(&self, command: TerminalCommand) {
         *self.inner.pending_terminal.borrow_mut() = Some(command);
     }
 
     /// Resets the pane view to its pre-first-pane state after a SUCCESSFUL in-place
     /// Neovim restart ([`crate::shell::AppShell`] calls this from its restart
-    /// orchestration). The next render wake re-creates the first pane against the
+    /// orchestration). The next render wake binds the first pane core publishes against the
     /// FRESH nvim's window/grid.
     ///
     /// ## Why this is load-bearing, not cosmetic — the grid-size argument
@@ -2701,8 +1753,8 @@ impl PaneHandle {
     /// inside a 45x14 pane for the rest of the session, rendering the editor at
     /// the wrong size with no way back.
     ///
-    /// Destroying the old area and letting [`PaneInner::ensure_initial_pane`]
-    /// create a new one means GTK allocates a FRESH widget (whose recorded size
+    /// Destroying the old area and letting [`PaneInner::bind_widgets`] make a new one
+    /// for the fresh Neovim's first pane means GTK allocates a FRESH widget (whose recorded size
     /// starts at 0x0), which necessarily emits `::resize` ->
     /// [`PaneInner::on_pane_resize`] -> `resize_grid` + `resize_global`. That
     /// chain is what re-establishes the correct grid size, and it is exactly what
@@ -2715,100 +1767,63 @@ impl PaneHandle {
     /// ## Known limitations
     ///
     /// - The pane TOPOLOGY is not restored ACROSS A CRASH RESTART — only the
-    ///   Tier-1 file set is. Do not confuse this with the QUIT/RELAUNCH case,
-    ///   which the layout persistence in this module's "Layout persistence"
-    ///   section DOES restore: that path reads a saved tree out of the store
-    ///   at launch, whereas an in-place restart has no saved tree to read and
-    ///   deliberately rebinds a single fresh pane. Restoring the split layout
-    ///   (and cursor/scroll position) across a RESTART remains out of scope.
+    ///   Tier-1 file set is, and core's pane model puts the terminal splits and the drawer
+    ///   back (`specs/pane-model.md#after-a-neovim-restart`). Do not confuse this with the
+    ///   QUIT/RELAUNCH case, which the layout persistence in this module's "Layout
+    ///   persistence" section DOES restore: that path reads a saved tree out of the store
+    ///   at launch, whereas an in-place restart has no saved tree to read. Restoring the
+    ///   split layout (and cursor/scroll position) across a RESTART remains out of scope.
     pub fn reset_after_restart(&self) {
         self.inner.reset_after_restart();
     }
 
-    /// Zoom Pane: shows the active pane alone over this tab's pane area, or restores the
-    /// whole layout. A no-op with one pane and no drawer. The other panes stay bound and
-    /// live, and the tree's weights and the drawer's share are untouched.
+    /// Zoom Pane: core's `PaneOp::ToggleZoom`, which shows the active pane alone over this
+    /// tab's pane area, or restores the whole layout. The other panes stay bound and live, and
+    /// the tree's weights and the drawer's share are untouched.
     pub fn toggle_zoom(&self) {
-        self.inner.toggle_zoom();
+        self.inner.pane_op(PaneOp::ToggleZoom);
     }
 
-    /// Toggle Terminal on this tab: unzooms first unless the drawer is the zoomed pane, then
-    /// opens, focuses or hides the drawer through `WolfCore::toggle_terminal`.
+    /// Toggle Terminal on this tab: core's `PaneOp::ToggleDrawer`, which opens, focuses or hides
+    /// the drawer.
     pub fn toggle_terminal(&self) {
-        self.inner.toggle_terminal();
+        self.inner.pane_op(PaneOp::ToggleDrawer);
     }
 
-    /// The terminals the panes of this tab's tree show, the drawer's pane not being one,
-    /// ascending. A restart reads them before it drops the bindings, so a hidden terminal
-    /// stays hidden.
-    #[must_use]
-    pub fn tree_terminals(&self) -> Vec<TerminalId> {
-        let tree = self.inner.tree.borrow();
-        let panes = self.inner.panes.borrow();
-        let mut terminals: Vec<TerminalId> = tree
-            .leaves()
-            .into_iter()
-            .filter_map(|id| panes.get(&id)?.terminal.get())
-            .collect();
-        terminals.sort_unstable();
-        terminals.dedup();
-        terminals
-    }
-
-    /// Whether this tab's terminal drawer is open, which a restart captures before it
-    /// drops every window.
-    #[must_use]
-    pub fn drawer_is_open(&self) -> bool {
-        self.inner.drawer.get().id().is_some()
-    }
-
-    /// Queues `path`, a file opened from outside Wolf, for this tab's next ready wake, which
-    /// places it by `specs/cli-and-file-open.md` §5.2 ([`PaneInner::run_pending_file_opens`]).
-    /// `path` is in [`wolf_core::OpenTarget::File`]'s form; a missing file opens as a new
-    /// buffer. `wait`, a `wolf --wait` for it, goes to this tab's core once the file is placed.
-    /// The caller wakes the tab.
+    /// Hands `path`, a file opened from outside Wolf, to this tab's core
+    /// (`WolfCore::place_file`), which places it by `specs/cli-and-file-open.md` §5.2 now or on
+    /// a later sync. `path` is in [`wolf_core::OpenTarget::File`]'s form; a missing file opens
+    /// as a new buffer. `wait`, a `wolf --wait` for it, goes to this tab's core once the file is
+    /// placed. The caller wakes the tab.
     pub fn open_file(&self, path: PathBuf, wait: Option<OpenWait>) {
-        self.inner
-            .pending_file_opens
-            .borrow_mut()
-            .push_back((path, wait, None));
+        if let Some(core) = self.inner.core.borrow().as_ref() {
+            core.place_file(path, None, wait);
+        }
+        self.inner.apply_layout();
     }
 
     /// Whether this tab's terminal drawer is its active pane.
     #[must_use]
     pub fn drawer_is_active(&self) -> bool {
-        let drawer = self.inner.drawer.get().id();
-        drawer.is_some() && drawer == self.inner.active_pane.get()
+        let published = self.inner.published.borrow();
+        published.drawer.is_some() && published.drawer == published.active
     }
 
-    /// Queues `path`, chosen in the picker, the sidebar or the open dialog, as
-    /// [`PaneHandle::open_file`] queues a file with no wait, opening it at `at` when given.
+    /// Hands `path`, chosen in the picker, the sidebar or the open dialog, to this tab's core
+    /// as [`PaneHandle::open_file`] does a file with no wait, opening it at `at` when given.
     /// The caller wakes the tab.
     pub fn open_picked(&self, path: PathBuf, at: Option<(u64, u64)>) {
-        self.inner
-            .pending_file_opens
-            .borrow_mut()
-            .push_back((path, None, at));
-    }
-
-    /// Hands this tab the terminal restore a crash-restart computed, replacing any earlier
-    /// one; the first wake with a pane runs it. The shell calls it after
-    /// [`PaneHandle::reset_after_restart`], which drops any pending request.
-    pub fn request_terminal_restore(&self, steps: Vec<TerminalRestore>) {
-        *self.inner.pending_terminal_restore.borrow_mut() = Some(steps);
+        if let Some(core) = self.inner.core.borrow().as_ref() {
+            core.place_file(path, at, None);
+        }
+        self.inner.apply_layout();
     }
 }
 
 /// Builds the pane view (container, pane area host, cmdline strip) and returns a
-/// [`PaneHandle`]. No panes exist until the first window grid appears on a wake.
-///
-/// `drawer_share` seeds this tab's own share, which only this tab's drawer divider moves.
+/// [`PaneHandle`]. No panes exist until a wake reads a layout core published with one.
 #[must_use]
-pub fn build(
-    core: &Rc<RefCell<Option<WolfCore>>>,
-    metrics: &Rc<CellMetrics>,
-    drawer_share: DrawerShare,
-) -> PaneHandle {
+pub fn build(core: &Rc<RefCell<Option<WolfCore>>>, metrics: &Rc<CellMetrics>) -> PaneHandle {
     let cmdline_area = gtk::DrawingArea::builder()
         .hexpand(true)
         .vexpand(false)
@@ -2857,9 +1872,7 @@ pub fn build(
     );
 
     let inner = Rc::new(PaneInner {
-        tree: Rc::new(RefCell::new(PaneTree::new(FIRST_PANE_ID))),
         panes: RefCell::new(HashMap::new()),
-        next_pane_id: Cell::new(FIRST_PANE_ID),
         container,
         pane_area,
         cmdline_area: cmdline_area.clone(),
@@ -2875,15 +1888,10 @@ pub fn build(
         statusbar_secondary: strip_font(&metrics.font, ui_family.as_deref(), secondary_px, false),
         metrics: metrics.clone(),
         core: core.clone(),
-        active_pane: Cell::new(None),
-        drawer: Cell::new(DrawerState::new()),
-        drawer_share: Rc::new(Cell::new(drawer_share)),
+        published: RefCell::new(Arc::new(PaneLayout::default())),
         drawer_divider: RefCell::new(None),
-        zoomed: Cell::new(None),
-        pending_layout: RefCell::new(None),
         views: RefCell::new(HashMap::new()),
-        pending_drawer_restore: Cell::new(None),
-        pending_restore_zoom: Cell::new(None),
+        restored_views: RefCell::new(None),
         preview_coalescer: RefCell::new(PreviewCoalescer::new()),
         terminal_sizers: RefCell::new(BTreeMap::new()),
         sent_terminal_sizes: RefCell::new(BTreeMap::new()),
@@ -2891,9 +1899,8 @@ pub fn build(
         tab_focused: Cell::new(false),
         tab_selected: Cell::new(true),
         pending_terminal: RefCell::new(None),
-        pending_terminal_restore: RefCell::new(None),
-        pending_file_opens: RefCell::new(VecDeque::new()),
-        pending_focus: Cell::new(PendingFocus::default()),
+        sent_global: Cell::new(None),
+        sent_area: Cell::new(None),
     });
 
     {

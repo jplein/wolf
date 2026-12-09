@@ -124,7 +124,7 @@ impl PaneInner {
                 },
             )
         };
-        let active = self.active_pane.get() == Some(pane_id);
+        let active = self.active_pane() == Some(pane_id);
         // Read before the snapshot guard below, so the session's frame lock never nests in it.
         let terminal = session.and_then(|session| core.terminal_frame(session));
         let snap = core.read_snapshot();

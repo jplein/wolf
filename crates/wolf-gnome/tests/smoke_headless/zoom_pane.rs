@@ -594,8 +594,8 @@ fn assert_layout(
 /// where that pane is not already current, since Zoom Pane zooms the active pane.
 ///
 /// Two premises about Neovim carry the focus legs. `<C-w>h/j/k/l` is a pure layout intent
-/// that Neovim declines to act on (`PaneInner::apply_focus`'s doc), so in F only the
-/// front-end's own `focus_win` moves Neovim to A. `<C-w>w` is not intercepted, so in W
+/// that Neovim declines to act on (`specs/init-lua-contract.md`), so in F only core's pane
+/// model, which resolves the neighbour and sends its own `FocusWin`, moves Neovim to A. `<C-w>w` is not intercepted, so in W
 /// Neovim really moves, to the window it numbers after B. Its numbering follows its own
 /// split order rather than the screen, so the scenario records that window as `g:zwnext`
 /// before the zoom rather than assuming it, and W's precondition requires an editor pane.
@@ -646,19 +646,20 @@ fn assert_layout(
 /// window, and S reads that id.
 ///
 /// C is a precondition only. Closing the zoomed pane moves Neovim's current window off it,
-/// and `update_active_pane` reads that as a focus move, which unzooms. Deleting the
-/// `ZoomEvent::PanesChanged` call in `detect_closes` therefore turns nothing here red;
-/// `tests/pane_zoom.rs`'s K5 pins that rule.
+/// and core's `follow_active` reads that as a focus move, which unzooms. Deleting the
+/// `ZoomEvent::PanesChanged` call in core's `close_gone` therefore turns nothing here red;
+/// core's `crates/wolf-core/tests/pane_model_zoom.rs` Z2 gives that path a case only its own
+/// rule decides.
 ///
 /// H's unzoom is masked the same way. Toggle Terminal makes the drawer Neovim's current window,
-/// and `update_active_pane` reads its `WinEnter` as a focus move, which unzooms, so
-/// `ZoomEvent::ToggleTerminal { .. } => zoomed` in `zoomed_after` leaves H green;
-/// `tests/pane_zoom.rs`'s K7 pins that rule.
+/// and `follow_active` reads its `WinEnter` as a focus move, which unzooms, so
+/// `ZoomEvent::ToggleTerminal { .. } => zoomed` in core's `zoomed_after` leaves H green; Z6
+/// pins that rule.
 ///
 /// S has no falsifier of its own. `<C-w>v` makes the new window Neovim's current one, and
-/// `update_active_pane` reads that as a focus move, which unzooms, so deleting the `Split`
-/// call in `apply_split` leaves S green. Preview in Another Pane leaves the current window
-/// on its source, so at O only the split unzooms, and O carries S1.
+/// `follow_active` reads that as a focus move, which unzooms, so deleting the `Split` call in
+/// core's `apply_split` leaves S green; Z3 pins that rule. Preview in Another Pane leaves the
+/// current window on its source, so at O only the split unzooms, and O carries S1.
 ///
 /// ## Order
 ///
@@ -895,7 +896,7 @@ fn zoom_pane_hides_restores_and_unzooms_under_cage() {
         w.a == p.a && w.b == p.b && w.c == p.c && w.d == p.d,
         "{SMOKE}: after zooming B and `<C-w>w`, (A, B, C, D) is ({:?}, {:?}, {:?}, {:?}); want \
          P's ({:?}, {:?}, {:?}, {:?}). B at L's {lsize:?} means Neovim's own move to a hidden \
-         pane left B zoomed: `update_active_pane` did not apply the focus move, and keys now \
+         pane left B zoomed: core's pane model did not apply the focus move, and keys now \
          reach a pane nobody can see.",
         w.a,
         w.b,
@@ -1248,8 +1249,8 @@ fn assert_resize_premises(smoke: &str, targets: &LayoutTargets) {
 ///
 /// Z-R's hidden panes equal P because a pane the zoom hides is never allocated, so the
 /// resize cannot reach its grid. U equals RR because both fit the same layout to the same
-/// size: the unzoom rebuilds every paned at the new span from the tree's weights and the
-/// window's share, as the resize re-applies them.
+/// size: the unzoom rebuilds every paned at the new span from the published weights and the
+/// drawer's share, as the resize re-applies them.
 ///
 /// ## Order
 ///
@@ -1733,8 +1734,7 @@ fn a_zoomed_pane_survives_relaunch_under_cage() {
         "{SMOKE}: in run 2 {RELAUNCH_ZOOMED_FILE} is {current:?} and the other window {other_w} \
          columns wide; want {RELAUNCH_ZOOMED_FILE} at run 1's L1 {l1:?}, the whole pane area, \
          and the hidden {RELAUNCH_LEFT_FILE} narrower. {RELAUNCH_ZOOMED_FILE} at about half \
-         L1's width means the restore read the zoom (R-a holds) but did not re-zoom: \
-         `apply_layout_rebuild` applied no `Restore`. Both windows at L1's width means neither \
-         was split."
+         L1's width means the restore read the zoom (R-a holds) but did not re-zoom: core's \
+         restore applied no saved zoom. Both windows at L1's width means neither was split."
     );
 }

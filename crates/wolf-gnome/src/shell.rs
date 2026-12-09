@@ -190,7 +190,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use wolf_core::{Command, InputEvent, Liveness, SplitOrientation, TabFiles, TerminalId, WolfCore};
+use wolf_core::{
+    Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation, TabFiles, WolfCore,
+};
 
 use crate::about;
 use crate::actions::{self, BindingStatus};
@@ -201,11 +203,8 @@ use crate::coordinator::{self, CoordinatorInner, WindowId};
 use crate::crash_overlay::CrashOverlay;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
-use crate::liveness_ui::{
-    reopen_order, restart_outcome, terminal_restore, OverlayMode, RestartOutcome,
-};
+use crate::liveness_ui::{reopen_order, restart_outcome, OverlayMode, RestartOutcome};
 use crate::nav_ui::{self, NavAvailability, NavPress};
-use crate::other_pane_seam::Side;
 use crate::palette::{PaletteAction, PaletteHandle};
 use crate::picker::PickerHandle;
 use crate::preview_ui::{self, EditPress, PreviewPress};
@@ -1235,12 +1234,12 @@ impl AppShell {
     /// is gated by, because the two differ only in which pane receives the bind and
     /// not in whether the buffer can be previewed at all.
     ///
-    /// The pane is [`crate::other_pane_seam::target`]'s with [`Side::Right`], resolved by the
-    /// selected tab's pane view: the pane to the right of the active one, else the next
+    /// The pane is `WolfCore::other_pane_window`'s with [`OtherSide::Right`], from the
+    /// selected tab's core: the pane to the right of the active one, else the next
     /// leaf, else a `target_win` of `0`, which asks core to split a lone pane. With no
     /// tree leaf active, such as the terminal drawer, it says why and issues nothing.
-    /// Core's helper returns focus to the source; a split surfaces as an ordinary
-    /// vertical `Split` layout intent on the next wake.
+    /// Core's helper returns focus to the source; a split reaches core's pane model as an
+    /// ordinary vertical `Split` layout intent on the next wake.
     fn preview_in_other_pane(&self) {
         let liveness = self.read_liveness();
         let shape = self.preview_shape();
@@ -1255,7 +1254,7 @@ impl AppShell {
                 );
             }
             PreviewPress::Open => {
-                let Some(target) = self.other_pane_target(Side::Right) else {
+                let Some(target) = self.other_pane_target(OtherSide::Right) else {
                     refusal::refuse(
                         Some(&self.selected_core()),
                         &format!("preview not opened in another pane: {NO_OTHER_PANE_REASON}"),
@@ -1277,7 +1276,7 @@ impl AppShell {
     /// leaving the preview on screen, or says why it did not.
     ///
     /// [`AppShell::preview_in_other_pane`]'s inverse, gated by
-    /// [`preview_ui::edit_press`]: the same target rule with [`Side::Left`], so the pane
+    /// [`preview_ui::edit_press`]: the same target rule with [`OtherSide::Left`], so the pane
     /// to the left, else the previous leaf, else a split. Core's helper moves focus to the
     /// pane that receives the source.
     fn edit_in_other_pane(&self) {
@@ -1294,7 +1293,7 @@ impl AppShell {
                 );
             }
             EditPress::Edit => {
-                let Some(target) = self.other_pane_target(Side::Left) else {
+                let Some(target) = self.other_pane_target(OtherSide::Left) else {
                     refusal::refuse(
                         Some(&self.selected_core()),
                         &format!("source not edited in another pane: {NO_OTHER_PANE_REASON}"),
@@ -1312,7 +1311,7 @@ impl AppShell {
 
     /// The `target_win` an other-pane press passes to core, from the selected tab's pane
     /// view, or `None` when the press must be a no-op.
-    fn other_pane_target(&self, prefer: Side) -> Option<i64> {
+    fn other_pane_target(&self, prefer: OtherSide) -> Option<i64> {
         self.inner
             .tabs
             .selected()
@@ -1635,8 +1634,9 @@ impl AppShell {
         });
     }
 
-    /// Restarts `tab`'s captive Neovim in place and restores its Tier-1 file set
-    /// and its terminals, into that tab alone.
+    /// Restarts `tab`'s captive Neovim in place and restores its Tier-1 file set, into that
+    /// tab alone. Core's pane model puts its terminals back
+    /// (`specs/pane-model.md#after-a-neovim-restart`).
     ///
     /// The ONE path shared by the automatic (`Dead`) restart and the overlay
     /// button. Order matters: the open-file mirror is captured BEFORE the call
@@ -1652,8 +1652,6 @@ impl AppShell {
         restart.restarting.set(true);
 
         let captured = self.capture_open_files(tab);
-        let terminals = tab.panes().tree_terminals();
-        let drawer_open = tab.panes().drawer_is_open();
         let respawned = self.perform_restart(tab);
         let fresh = tab.liveness();
 
@@ -1675,7 +1673,6 @@ impl AppShell {
             RestartOutcome::Respawned => {
                 tab.panes().reset_after_restart();
                 self.reopen_captured(tab, captured.as_ref());
-                self.restore_terminals(tab, &terminals, drawer_open);
                 if tab.is_selected() {
                     self.apply_overlay(OverlayMode::Hidden);
                     self.inner.crash_overlay.flash_banner();
@@ -1691,22 +1688,6 @@ impl AppShell {
     fn capture_open_files(&self, tab: &TabHandle) -> Option<TabFiles> {
         let core_ref = tab.core().borrow();
         core_ref.as_ref()?.open_files()
-    }
-
-    /// Hands `tab`, the one restarted, the steps that put its terminals back: each of
-    /// `terminals`, the ones its tree's panes showed before the restart, that still runs as a
-    /// split, then the drawer when it was open. RPC-free; the tab runs them on its first wake
-    /// with a pane. See notes/crates/wolf-gnome/src/pane_view.rs.md#terminal-restore
-    fn restore_terminals(&self, tab: &TabHandle, terminals: &[TerminalId], drawer_open: bool) {
-        let live = {
-            let core_ref = tab.core().borrow();
-            let Some(core) = core_ref.as_ref() else {
-                return;
-            };
-            core.live_terminals()
-        };
-        tab.panes()
-            .request_terminal_restore(terminal_restore(terminals, drawer_open, &live));
     }
 
     /// Calls [`WolfCore::restart_nvim`] on `tab`'s core under a short borrow and
@@ -2003,13 +1984,9 @@ impl AppShell {
             UiAction::NewUntitledBuffer => self.send_input(InputEvent::NewBuffer),
             UiAction::NewTab => self.new_tab(),
             UiAction::NewWindow => self.new_window(),
-            UiAction::ClosePane => self.send_input(InputEvent::ClosePane),
-            UiAction::SplitHorizontal => self.send_input(InputEvent::SplitPane {
-                orientation: SplitOrientation::Horizontal,
-            }),
-            UiAction::SplitVertical => self.send_input(InputEvent::SplitPane {
-                orientation: SplitOrientation::Vertical,
-            }),
+            UiAction::ClosePane => self.pane_op(PaneOp::Close),
+            UiAction::SplitHorizontal => self.pane_op(PaneOp::Split(SplitOrientation::Horizontal)),
+            UiAction::SplitVertical => self.pane_op(PaneOp::Split(SplitOrientation::Vertical)),
             UiAction::ZoomPane => self.zoom_pane(),
             // Over the ordered input channel directly: `WolfCore::toggle_full_width` is a one-line
             // `send_input` onto it, and the neighbouring arms' shape wins.
@@ -2445,6 +2422,17 @@ impl AppShell {
         }
     }
 
+    /// Sends one layout operation to the selected tab's core, holding the borrow only for the
+    /// call. A split or a close focuses the active pane's window first, so it acts on the pane
+    /// shown active.
+    fn pane_op(&self, op: PaneOp) {
+        let cell = self.selected_core();
+        let core_ref = cell.borrow();
+        if let Some(core) = core_ref.as_ref() {
+            core.pane_op(op);
+        }
+    }
+
     /// Toggles the zoom of the selected tab's active pane
     /// ([`crate::pane_view::PaneHandle::toggle_zoom`]).
     fn zoom_pane(&self) {
@@ -2453,10 +2441,9 @@ impl AppShell {
         }
     }
 
-    /// Opens, focuses or hides the terminal drawer through [`WolfCore::toggle_terminal`], which
-    /// starts its session (a pty and a fork, no RPC) before it queues the toggle. It unzooms
-    /// the selected tab first unless the drawer is the zoomed pane
-    /// ([`crate::pane_view::PaneHandle::toggle_terminal`]).
+    /// Opens, focuses or hides the selected tab's terminal drawer through core's
+    /// `PaneOp::ToggleDrawer` ([`crate::pane_view::PaneHandle::toggle_terminal`]), which
+    /// starts its session (a pty and a fork, no RPC) before it queues the toggle.
     fn toggle_terminal(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             tab.panes().toggle_terminal();

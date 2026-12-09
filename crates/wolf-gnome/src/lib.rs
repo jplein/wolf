@@ -22,9 +22,9 @@
 //! - [`mod@config_seam`]: the rules for consuming a [`wolf_core::WolfConfig`].
 //! - [`mod@init_lua`]: where the captive `runtime/nvim/init.lua` lives, as a function of values.
 //! - [`mod@appearance`]: the configured appearance resolved against the desktop's dark/light.
-//! - [`layout`] / [`tree`]: the pure pane tree and the hierarchical file-tree projection.
-//! - [`mod@drawer`]: the terminal drawer's share of the pane area and its focus bridge to the
-//!   editor panes.
+//! - [`layout`] / [`tree`]: the arithmetic that renders core's pane tree as `gtk::Paned` chains,
+//!   and the hierarchical file-tree projection.
+//! - [`mod@drawer`]: the drawer divider's position for a share, and the share a drag leaves.
 //! - [`ui_action_for`]: the total [`wolf_core::Command`] → [`UiAction`] mapping
 //!   ([`command_action`]).
 //! - [`mod@overlay_list`]: an overlay list's selection, activation and scroll rules.
@@ -45,17 +45,11 @@
 //!   and `Normal`, and an empty tab's view's, from `Normal`.
 //! - [`mod@pane_layout`]: the codec between the live pane layout and the persisted tree.
 //! - [`mod@open_folder`]: Open Folder's step for a directory, and the plan of the tab it opens.
-//! - [`mod@open_request`]: where a path opened from outside Wolf goes: its tab, and the pane
-//!   core's choice names.
+//! - [`mod@open_request`]: where a path opened from outside Wolf goes: its tab.
 //! - [`restore_plans`]: one launch plan per saved window, and the write-side rules
 //!   ([`state_seam`]).
 //! - [`mod@liveness_ui`]: the crash and stall recovery rules.
 //! - [`mod@nav_ui`]: which pane a Back or Forward press acts on, and when it may.
-//! - [`mod@other_pane_seam`]: which pane Preview or Edit in Another Pane binds into, or a split.
-//! - [`mod@pane_zoom`]: the Zoom Pane rules: which pane is zoomed, and which events unzoom it
-//!   or re-zoom it.
-//! - [`mod@pending_focus`]: the pane a click or a placed file made active, held until Neovim's
-//!   window moves.
 //! - [`mod@clipboard_ui`]: the Copy and Paste guards and what crosses each way.
 //! - [`mod@preview_link`]: the URI arithmetic behind a link clicked inside the preview.
 //! - [`mod@preview_ui`]: the Markdown preview's guards, reloads and statusbar lines.
@@ -73,8 +67,8 @@
 //! the saved window state into one [`RestorePlan`] per saved window, frontmost
 //! first (window size, active tab, minimized, and one [`state_seam::TabPlan`] per
 //! saved tab at its own directory). Each [`mod@window`] opens every saved tab with
-//! its own Neovim, each realizing its saved layout through
-//! `WolfCore::rebuild_layout` on its own first wake, and, via [`persistence`],
+//! its own Neovim, each restoring its saved tab through
+//! core's pane model (`WolfCore::restore_panes`), and, via [`persistence`],
 //! gathers EVERY tab on every commit and at `close-request`; the window assembles
 //! its tabs into an entry and the coordinator orders the entries by the
 //! [`mod@stacking`] order it keeps from focus changes and submits them.
@@ -84,15 +78,14 @@
 //! of nested `gtk::Paned`s with one `gtk::Overlay` host per Neovim window, whose main
 //! child is that pane's `gtk::DrawingArea` and whose only overlay child is a
 //! `webkit6::WebView`, present exactly while the pane shows a Markdown preview,
-//! driven by the pure [`layout`] `PaneTree` — plus a bottom **cmdline strip** showing the
+//! laid out from the pane layout core publishes — plus a bottom **cmdline strip** showing the
 //! command line, with the message toast and the completion popup as the pane view's
 //! two overlay surfaces above it (the command line, messages and completions all live
 //! outside the window grids under `ext_multigrid`, which is why these surfaces exist).
 //! It attaches a live [`wolf_core::WolfCore`], paints each pane's grid via [`grid_canvas`],
 //! routes keys via [`gdk_key`] and pointer events via [`mouse`] and [`cell_at`],
-//! consumes layout intents (split / focus / close) on each wake, resizes each grid via
-//! [`grid_size_for`], and — through [`shell`] —
-//! installs a `gio` action namespace shared by the GNOME primary menu and the
+//! sends every pane operation to core, resizes each grid via [`grid_size_for`], and — through
+//! [`shell`] — installs a `gio` action namespace shared by the GNOME primary menu and the
 //! accelerator table, shows an empty state when no project is open, and drains
 //! `WolfCore::drain_commands()` on every wake. Files are opened via Neovim commands
 //! (`:e`), the picker/tree, or the menu's native Open File / Open Folder dialogs, and
@@ -162,7 +155,6 @@ pub mod mouse;
 pub mod nav_ui;
 pub mod open_folder;
 pub mod open_request;
-pub mod other_pane_seam;
 #[path = "overlays/overlay_list.rs"]
 pub mod overlay_list;
 #[path = "overlays/overlay_style.rs"]
@@ -172,8 +164,6 @@ pub mod palette;
 pub mod pane_damage;
 pub mod pane_layout;
 pub mod pane_view;
-pub mod pane_zoom;
-pub mod pending_focus;
 pub mod persistence;
 #[path = "overlays/picker.rs"]
 pub mod picker;
@@ -223,8 +213,7 @@ pub use command_action::{ui_action_for, UiAction};
 pub use geometry::{cell_at, grid_size_for};
 pub use input::gdk_key;
 pub use liveness_ui::{
-    liveness_ui, reopen_order, restart_button_rect, terminal_restore, LivenessUi, OverlayMode,
-    RestartOutcome, TerminalRestore,
+    liveness_ui, reopen_order, restart_button_rect, LivenessUi, OverlayMode, RestartOutcome,
 };
 pub use render::{paint, CellMetrics};
 pub use state_seam::{restore_plans, RestorePlan};

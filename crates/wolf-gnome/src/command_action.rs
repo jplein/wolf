@@ -16,8 +16,8 @@
 //! [`wolf_core::Command`] is therefore an `E0004` compile error in `wolf-gnome`
 //! until the new command is classified — as a dispatched action, as
 //! [`UiAction::Deferred`] with a reason, or as [`UiAction::NoGnomeEquivalent`]
-//! with a reason. That is the same totality guard `pane_view::apply_intents` uses
-//! for `LayoutIntent`, and it exists because a silently-dropped command is
+//! with a reason. That is the same totality guard `liveness_ui::liveness_ui` uses
+//! for `Liveness`, and it exists because a silently-dropped command is
 //! indistinguishable from a broken one. The unit tests below add a runtime
 //! belt-and-braces check (`every_registered_command_maps`) so the guard survives
 //! even if someone were to add a catch-all arm.

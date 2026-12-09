@@ -2074,9 +2074,10 @@ fn preview_link_click_repoints_the_pane_under_cage() {
         current_after, want_current,
         "{SMOKE}: AFTER the click Neovim's current window shows {current_after:?}, not the \
          repointed preview {want_current:?}. Assertion 4 passed, so the click reached WebKit and \
-         the link was followed. The source {LINK_SOURCE_FILE:?} means the press never reached \
-         the pane's focus path: no capture-phase gesture on the web view ran `on_pane_clicked`. \
-         Any other name means the click focused some other window."
+         the link was followed. The source {LINK_SOURCE_FILE:?} means one of two things: the \
+         press never reached the pane's focus path, as no capture-phase gesture on the web view \
+         ran `on_pane_clicked`; or `on_pane_clicked` sent core no `PaneOp::Focus`, a page click's \
+         only route to Neovim's window. Any other name means the click focused some other window."
     );
 }
 
@@ -2831,14 +2832,14 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// The whole geometry rests on this and it is not obvious, so it is written out
 /// rather than assumed. Each launch opens the source in the window's ONE pane, so:
 ///
-/// 1. From a one-pane window `other_pane_seam::target` answers `Split`, so the shell
-///    passes `0` and core SPLITS rather than reusing a window: there is no other pane
+/// 1. From a one-pane window `WolfCore::other_pane_window` answers `Some(0)`, so the
+///    shell passes `0` and core SPLITS rather than reusing a window: there is no other pane
 ///    to reuse, whatever the one pane holds.
 /// 2. The Lua's `wolf_do_split('v')` emits a Split intent naming the ORIGINAL window
 ///    as `from`.
-/// 3. `pane_view::apply_split` builds `Frame::Split { children: [Leaf(target),
+/// 3. Core's `apply_split` builds `Frame::Split { children: [Leaf(target),
 ///    Leaf(new_pane)] }` — the target first, the new pane second.
-/// 4. `PaneTree::pane_rects` walks a split's children LEFT TO RIGHT.
+/// 4. Core's `PaneTree::pane_rects` walks a split's children LEFT TO RIGHT.
 /// 5. `PaneTree::split` gives that new two-child frame EQUAL weights
 ///    (`layout::DEFAULT_RATIO` twice), so the boundary between the two panes lands
 ///    at the pane area's horizontal MIDPOINT — which is exactly where
@@ -3131,7 +3132,7 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
          {CONTROL_MAX_THEME_FRACTION} ceiling. Two readings are possible and they are told apart \
          by the size of the number. A fraction near 1.0 means the two panes are the wrong way \
          round: the preview landed LEFT, so this band is inside the web view and the smoke's whole \
-         geometry is inverted — check `pane_view::apply_split`'s \
+         geometry is inverted — check core's `apply_split`'s \
          child order and `PaneTree::pane_rects`. A fraction just above the ceiling means the \
          captive Neovim's own background has COLLIDED with the preview theme's, at which point \
          assertion 6 below can no longer tell the pane chrome from the document. The response to \
@@ -3315,8 +3316,8 @@ const PORTAL_BUS_NAME: &str = "org.freedesktop.portal.Desktop";
 /// ## Why the other file's pane is closed first
 ///
 /// Edit in Another Pane reuses a pane already beside the preview, which binds the
-/// source there and creates no view. From a lone pane `other_pane_seam::target` answers
-/// `Split`, so core splits the preview's own pane: the new right window keeps the
+/// source there and creates no view. From a lone pane `WolfCore::other_pane_window` answers
+/// `Some(0)`, a split, so core splits the preview's own pane: the new right window keeps the
 /// preview and the original one takes the source.
 ///
 /// ## The bus probe comes first
@@ -4430,10 +4431,11 @@ fn assert_click_activates_the_preview(smoke: &str, click: (i64, i64), pngs: (&st
     assert_eq!(
         current_after, preview_name,
         "{smoke}: after the click at ({click_x}, {click_y}) Neovim's current window shows \
-         {current_after:?}, not the preview {preview_name:?}. The source's name means the \
-         press never reached the pane's focus path: WebKit's own click gesture took it, and \
-         no capture-phase gesture on the web view ran `on_pane_clicked` first. Any other name \
-         means the click focused some other window."
+         {current_after:?}, not the preview {preview_name:?}. The source's name means one of two \
+         things: the press never reached the pane's focus path, as WebKit's own click gesture \
+         took it and no capture-phase gesture on the web view ran `on_pane_clicked` first; or \
+         `on_pane_clicked` sent core no `PaneOp::Focus`, a page click's only route to Neovim's \
+         window. Any other name means the click focused some other window."
     );
 
     // --- Assertion 5: capture B draws the preview strip active -------------------
@@ -4445,8 +4447,8 @@ fn assert_click_activates_the_preview(smoke: &str, click: (i64, i64), pngs: (&st
         ("editor", strip_ink(&capture_b, bands.editor)),
         &out_png,
         "Assertion 4 found the preview current in Neovim, so the front-end's active pane did not \
-         follow. The editor strip still active means `set_active_pane` never ran for the \
-         preview; both strips inactive means `draw_pane` does not draw a preview's strip \
+         follow. The editor strip still active means core's pane model never made the preview \
+         active; both strips inactive means `draw_pane` does not draw a preview's strip \
          active.",
     );
 }
@@ -4788,8 +4790,8 @@ fn read_window_handles(path: &Path, smoke: &str) -> WinReadback {
 /// preview pane, the window keeps two panes, and focus stays on the source.
 ///
 /// This is the user's first scenario, end to end through the GTK shell's choice of
-/// target window: `other_pane_seam::target` answers the preview pane, the shell passes
-/// its window, and core binds into it rather than splitting.
+/// target window: `WolfCore::other_pane_window` answers the preview pane's window, the shell
+/// passes it, and core binds into it rather than splitting.
 ///
 /// ## Assertions, classified
 ///
@@ -4933,8 +4935,8 @@ fn preview_in_another_pane_reuses_the_other_pane_under_cage() {
 /// existing editor pane, the window keeps two panes, and focus moves to the editor.
 ///
 /// This is the user's second scenario, end to end through the GTK shell's choice of
-/// target window: from the right-hand preview `other_pane_seam::target` answers the
-/// editor on its left, the shell passes its window, and core binds the source there.
+/// target window: from the right-hand preview `WolfCore::other_pane_window` answers the
+/// editor's window on its left, the shell passes it, and core binds the source there.
 ///
 /// ## Assertions, classified
 ///

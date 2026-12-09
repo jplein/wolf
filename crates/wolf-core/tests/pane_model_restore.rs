@@ -2,8 +2,8 @@
 //! Neovim, and of rebinding the model after a Neovim restart: the tree and its weights, the
 //! focus, the zoom and the drawer of a saved tab, and a saved drawer share out of range; a leaf
 //! whose load raises and a split Neovim refuses, each failing that leaf alone; the restore's
-//! failure exits; file opens waiting for the restore; and the panes, terminals and drawer put
-//! back after a restart.
+//! failure exits, the caps on a saved tab's size among them; which lone leaf rebuilds; file opens
+//! waiting for the restore; and the panes, terminals and drawer put back after a restart.
 //!
 //! The saved tabs hold Markdown files written into the core's canonical cwd. Each restore is
 //! requested with `restore_panes` before or after the model's first sync, as its case says,
@@ -34,7 +34,7 @@ use common::{
 use wolf_core::app_state::{Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, TabContent};
 use wolf_core::{
     LayoutNode, Liveness, PaneId, PaneLayout, PaneOp, RestorePhase, SplitOrientation,
-    TerminalTarget, WolfCore, DRAWER_SHARE,
+    TerminalTarget, WolfCore, DRAWER_SHARE, MAX_RESTORE_DEPTH, MAX_RESTORE_LEAVES,
 };
 
 /// Tolerance for the weight and share comparisons.
@@ -470,6 +470,100 @@ fn a_file_placed_during_the_restore_waits_for_it() {
         },
     );
     core.shutdown().expect("shutdown should be Ok");
+}
+
+/// R9: a saved tab whose root is one pane rebuilds when that pane holds something, a terminal
+/// included, and not when it is an edit pane with no file, which the first pane already is.
+#[test]
+fn a_lone_leaf_rebuilds_only_when_it_holds_something() {
+    common::pin_default_shell();
+    let (core, waiter, cwd, layout) = start_panes();
+    let first = layout.active.expect("an active first pane");
+    let path = cwd.to_str().expect("a UTF-8 temp path").to_owned();
+    core.restore_panes(&tab(Node::Pane(Pane::Terminal { path }), None, None));
+    let layout = restore_end(&core, &waiter);
+    let leaves = layout.leaves();
+    assert!(
+        layout.restore == RestorePhase::Restored && leaves.len() == 1 && leaves[0] != first,
+        "a lone terminal leaf must be rebuilt: Restored, with one leaf that is not the first pane \
+         {first}; the layout is {layout:?}. The first pane kept means the terminal was taken for \
+         an empty pane and nothing was rebuilt"
+    );
+    let win = pane_window(&layout, leaves[0]);
+    poll_until(
+        &waiter,
+        "the rebuilt lone leaf's window to show a terminal session",
+        || win_terminal(&core, win),
+        Option::is_some,
+    );
+    core.shutdown().expect("shutdown should be Ok");
+
+    let (core, waiter, _cwd, layout) = start_panes();
+    let first = layout.active.expect("an active first pane");
+    core.restore_panes(&tab(edit(""), None, None));
+    let layout = restore_end(&core, &waiter);
+    assert!(
+        layout.restore == RestorePhase::Restored && layout.leaves() == vec![first],
+        "a lone edit leaf with no file must restore onto the first pane {first} without a \
+         rebuild: Restored, with that pane alone; the layout is {layout:?}. Another pane id \
+         means the empty leaf was rebuilt into a new pane; Failed means its rebuild was refused"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A chain of `splits` nested two-child splits of empty edit panes, alternating orientations:
+/// each split's second child is the next split, so its `depth` is `splits + 1`.
+fn nested_chain(splits: usize) -> Node {
+    let mut node = edit("");
+    for i in 0..splits {
+        let orientation = if i % 2 == 0 {
+            PaneOrientation::Vertical
+        } else {
+            PaneOrientation::Horizontal
+        };
+        node = layout_node(orientation, vec![0.5, 0.5], vec![edit(""), node]);
+    }
+    node
+}
+
+/// R10: a saved tab past `MAX_RESTORE_LEAVES` leaves or `MAX_RESTORE_DEPTH` levels fails before
+/// Neovim is asked for a window, and keeps the first pane alone.
+#[test]
+fn a_saved_tab_past_the_caps_fails_before_neovim_is_asked() {
+    let wide = MAX_RESTORE_LEAVES + 1;
+    let cases = [
+        (
+            format!("a Vertical split of {wide} leaves"),
+            layout_node(
+                PaneOrientation::Vertical,
+                vec![1.0 / wide as f64; wide],
+                (0..wide).map(|_| edit("")).collect(),
+            ),
+        ),
+        (
+            format!("a chain {} deep", MAX_RESTORE_DEPTH + 1),
+            nested_chain(MAX_RESTORE_DEPTH),
+        ),
+    ];
+    for (what, root) in cases {
+        let (core, waiter, _cwd, layout) = start_panes();
+        let first = layout.active.expect("an active first pane");
+        core.restore_panes(&tab(root, None, None));
+        let layout = restore_end(&core, &waiter);
+        let reported = reported_windows(&core);
+        assert!(
+            layout.restore == RestorePhase::Failed
+                && layout.leaves() == vec![first]
+                && reported.len() == 1,
+            "{what}, past the caps, must fail with the first pane {first} alone and Neovim on one \
+             window; read {:?} with leaves {:?}, and Neovim reported windows {reported:?}. \
+             Restored, or more than one window, means the cap let the rebuild ask Neovim for \
+             windows",
+            layout.restore,
+            layout.leaves()
+        );
+        core.shutdown().expect("shutdown should be Ok");
+    }
 }
 
 /// S1: after Neovim is killed and restarted, the model drops every pane of the dead Neovim and

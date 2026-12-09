@@ -1,12 +1,10 @@
 //! Where a terminal pane's committed text, focus changes and pointer events go. Pure: GDK value
 //! types in, `wolf-core` values out.
 
-use wolf_core::{Key, KeyEvent, MouseButton, TerminalId};
+use wolf_core::{MouseButton, TerminalId};
 
 /// The first printable scalar (space); every scalar below it is a C0 control.
 const FIRST_PRINTABLE: char = ' ';
-/// The last printable ASCII scalar.
-const LAST_PRINTABLE_ASCII: char = '~';
 /// The DEL control scalar.
 const DEL: char = '\u{7f}';
 
@@ -15,28 +13,14 @@ const DEL: char = '\u{7f}';
 pub enum TerminalCommit {
     /// Nothing to send.
     Nothing,
-    /// One printable ASCII character, sent through `terminal_key`.
-    Key(KeyEvent),
-    /// Any other text, sent through `terminal_text`.
+    /// Text for `terminal_text`, which routes one printable ASCII character as a key, so core's
+    /// `<C-w>` router sees it.
     Text(String),
 }
 
-/// Routes committed `text`. Exactly one printable ASCII scalar is a modifier-free key, so core's
-/// `<C-w>` router sees it; other text loses its C0 and DEL scalars; nothing left is nothing.
+/// Routes committed `text`: it loses its C0 and DEL scalars, and nothing left is nothing.
 #[must_use]
 pub fn commit_route(text: &str) -> TerminalCommit {
-    let mut chars = text.chars();
-    if let (Some(only), None) = (chars.next(), chars.next()) {
-        if (FIRST_PRINTABLE..=LAST_PRINTABLE_ASCII).contains(&only) {
-            return TerminalCommit::Key(KeyEvent {
-                key: Key::Char(only),
-                ctrl: false,
-                shift: false,
-                alt: false,
-                meta: false,
-            });
-        }
-    }
     let kept: String = text
         .chars()
         .filter(|&c| c >= FIRST_PRINTABLE && c != DEL)

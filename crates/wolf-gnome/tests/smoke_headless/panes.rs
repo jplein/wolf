@@ -714,7 +714,8 @@ sleep "$SETTLE"
 # Close the focused (right) pane with the Ctrl+Shift+W accelerator. Wolf matches
 # the chord in a CAPTURE-phase EventControllerKey (actions::action_for_key), so it
 # never reaches Neovim as a key; it activates `win.close-pane`, which the shell
-# turns into InputEvent::ClosePane -> nvim's `:close`.
+# sends core as PaneOp::Close, and core turns into InputEvent::ClosePane ->
+# nvim's `:close`.
 #
 # Note: `-M <mod>` / `-m <mod>` press / release a modifier and `-k <key>`
 # presses+releases a key while the held modifiers apply, exactly as in the picker
@@ -1698,8 +1699,9 @@ fn close_pane_chord_closes_focused_pane_under_cage() {
          `actions::action_for_key` matched the delivered keyval (a real keymap sends the SHIFTED \
          glyph `W`, so the letter comparison must be case-insensitive — \
          `actions::tests::action_for_key_table` pins that), the `win.close-pane` action is \
-         installed and enabled, and the shell's `UiAction::ClosePane` arm sends \
-         `InputEvent::ClosePane`. If `colon_q_closes_focused_pane_under_cage` and \
+         installed and enabled, and the shell's `UiAction::ClosePane` arm sends core \
+         `PaneOp::Close`, which core's pane model turns into `InputEvent::ClosePane` after \
+         focusing the active pane's window. If `colon_q_closes_focused_pane_under_cage` and \
          `close_pane_leaves_one_under_cage` both pass while this fails, the nvim-side close works \
          and the break is in the front-end chord path. PNG kept at {} for inspection. OCR output \
          was:\n{ocr_text}",

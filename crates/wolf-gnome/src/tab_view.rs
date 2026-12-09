@@ -51,11 +51,11 @@
 //!
 //! `window::build` opens every planned tab before it builds any other widget,
 //! each with its own Neovim and its saved tab, as
-//! `wolf_core::app_state::restored_tab` rewrites it, queued on its pane view
-//! through [`crate::pane_view::PaneHandle::request_layout_rebuild`]. Each layout is
-//! realized on its own tab's first wake with a pane, against that tab's own
-//! Neovim, so a background tab is restored like the selected one. A tab restored
-//! empty queues nothing.
+//! `wolf_core::app_state::restored_tab` rewrites it, handed to core's
+//! `WolfCore::restore_panes` through
+//! [`crate::pane_view::PaneHandle::request_layout_rebuild`]. Core's pane model rebuilds each
+//! on its own tab's first sync with a pane, against that tab's own Neovim, so a background tab
+//! is restored like the selected one. A tab restored empty hands core nothing.
 //!
 //! ## Tab recency
 //!
@@ -88,7 +88,8 @@ use gtk::glib;
 
 use wolf_core::app_state::Tab;
 use wolf_core::{
-    CloseTabAnswer, CoreConfig, Liveness, TerminalId, UnsavedAnswer, WakeFn, WolfConfig, WolfCore,
+    CloseTabAnswer, CoreConfig, Liveness, PaneOp, TerminalId, UnsavedAnswer, WakeFn, WolfConfig,
+    WolfCore,
 };
 
 use crate::appearance;
@@ -409,25 +410,21 @@ impl TabHandle {
     }
 
     /// What this wake of the tab runs, by [`wake_pass::wake_pass`], recording the generation a
-    /// full pass reads. A [`TabHandle::wake`], a pending layout intent or a file open waiting
-    /// on the pane view asks for the full pass. [`WakePass::Skip`] when the core is gone.
-    ///
-    /// Waiting opens count because the pane view places them only once Neovim is alive again,
-    /// and that return fires a wake that moves no generation.
+    /// full pass reads. It advances core's pane model once, through `WolfCore::sync_panes`, so
+    /// the full pass reads the layout this sync published. A [`TabHandle::wake`] or a layout
+    /// change the sync reports asks for the full pass. [`WakePass::Skip`] when the core is gone.
     #[must_use]
     pub fn wake_pass(&self) -> WakePass {
         let requested = self.inner.wake_requested.replace(false);
         // Own statement: the core borrow drops before the pane view is asked.
-        let read = self
-            .inner
-            .core
-            .borrow()
-            .as_ref()
-            .map(|core| (core.read_snapshot().generation, core.has_pending_intents()));
-        let Some((generation, intents)) = read else {
+        let read = self.inner.core.borrow().as_ref().map(|core| {
+            let layout_changed = core.sync_panes();
+            (core.read_snapshot().generation, layout_changed)
+        });
+        let Some((generation, layout_changed)) = read else {
             return WakePass::Skip;
         };
-        let work_queued = requested || intents || self.inner.panes.has_waiting_opens();
+        let work_queued = requested || layout_changed;
         let pass = wake_pass::wake_pass(
             generation,
             self.inner.painted_generation.get(),
@@ -813,8 +810,14 @@ impl TabsInner {
         // Before any widget, so the tab's panes first paint under the resolved scheme.
         appearance::apply_at_launch(&self.config, &core);
 
-        let panes = pane_view::build(&core, &self.metrics, parts.drawer_share);
-        // Realized at this tab's first wake with a window grid, with no arity guard. A lone empty
+        let panes = pane_view::build(&core, &self.metrics);
+        // Core's restore carries a non-empty saved tab's share; this keeps an empty one's.
+        if parts.drawer_share != DrawerShare::new() {
+            if let Some(core) = core.borrow().as_ref() {
+                core.pane_op(PaneOp::ResizeDrawer(parts.drawer_share.get()));
+            }
+        }
+        // Core rebuilds it at this tab's first sync with a pane, with no arity guard. A lone empty
         // edit pane rebuilds nothing but still takes the saved focus, zoom and drawer.
         if let Some(saved) = parts.saved.as_ref().filter(|_| !parts.empty) {
             panes.request_layout_rebuild(wolf_core::app_state::restored_tab(&saved.content));

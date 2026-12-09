@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use wolf_core::TerminalId;
 
-use crate::layout::PaneId;
-use crate::pane_zoom;
+use crate::layout::{self, PaneId};
 
 /// What one core wake of a tab runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +51,7 @@ pub fn shown_sessions(
         return BTreeSet::new();
     }
     let bound: Vec<PaneId> = panes.keys().copied().collect();
-    let alone = pane_zoom::shown_alone(zoomed, &bound);
+    let alone = layout::shown_alone(zoomed, &bound);
     panes
         .iter()
         .filter(|(id, _)| alone.is_none_or(|a| a == **id))

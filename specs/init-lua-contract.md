@@ -35,7 +35,7 @@ It exposes `_G.wolf_emit_windows`, and `_G.wolf_sync_windows`, which emits at on
 Rebinds the window chords and routes the typed quit, close and split commands to report layout intents, because Wolf, not Neovim, owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../crates/wolf-core/src/layout.rs):
 
 - `{ action = "split", orientation = "h"|"v", from, win }` — nvim splits first, then reports both handles.
-- `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: core's pane model, or a front-end's own tree, resolves the neighbour and moves focus.
+- `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: core's pane model resolves the neighbour and moves focus.
 - `{ action = "drawer_open", win }` — from `wolf_toggle_terminal`, through `_G.wolf_emit_drawer`.
 
 The close chords and commands refuse the tab's last pane, the drawer not counting, and report nothing ([why](../runtime/nvim/README.md#decisions)).

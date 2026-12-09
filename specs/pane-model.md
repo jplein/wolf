@@ -12,7 +12,7 @@ A tree split carries its orientation, one weight per child and its children: a `
 
 `shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
 
-The macOS front-end reads the layout. GNOME's keeps a pane tree of its own and drains the intents itself.
+Both front-ends read the layout, and neither keeps a pane tree of its own.
 
 ## Layout operations
 
@@ -105,6 +105,6 @@ The other-pane commands bind into the neighbour on their preferred side of the a
 
 ## What stays the front-end's
 
-The front-end paints, and turns the weights into each pane's pixel rectangle. It hit-tests the dividers and turns a drag into a pair fraction. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
+The front-end paints, and turns the weights into each pane's pixel rectangle. It turns a divider drag into a pair fraction, finding the divider under the pointer by its own hit test or its toolkit's. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
 
 It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It owns keyboard focus, and which of `shown_terminals` a tab that is not selected shows.

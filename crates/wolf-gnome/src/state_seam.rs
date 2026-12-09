@@ -41,7 +41,7 @@ use crate::workspace::{self, LaunchDecision};
 /// every window of one saved window state.
 ///
 /// A restore POLICY cap, not a tree limit — the
-/// [`crate::pane_layout::MAX_RESTORE_LEAVES`] precedent. What it bounds is not
+/// [`wolf_core::MAX_RESTORE_LEAVES`] precedent. What it bounds is not
 /// memory but PROCESSES: every restored tab costs a whole captive Neovim and a
 /// tokio runtime of its own, so a corrupt or hand-edited saved window state must not be
 /// able to fork dozens of them before the first frame. The number sits far above
@@ -54,7 +54,8 @@ pub const MAX_RESTORE_NEOVIMS: usize = 16;
 /// The [`MAX_RESTORE_NEOVIMS`] precedent, bounding a different resource: one
 /// window's LAUNCH COST. Every tab's `WolfCore::start` — a spawn plus its setup
 /// calls — runs on the GTK main thread before that window is presented, followed
-/// on its first wake by up to one blocking `rebuild_layout`. The number sits far
+/// on its first sync with a pane by up to one blocking rebuild, core's restore of its saved
+/// tab. The number sits far
 /// above any session a user assembles by hand, so refusing is the pathological
 /// case rather than a limit anyone meets.
 pub const MAX_RESTORE_TABS: usize = 8;
@@ -371,7 +372,7 @@ pub fn snapshot_cwd(empty: bool, launch_cwd: &Path, live_cwd: Option<&Path>) -> 
 ///
 /// The match over [`Liveness`] is TOTAL with no `_` arm, so a new variant is an
 /// `E0004` here rather than a silent "not alive" — matching
-/// [`crate::liveness_ui()`], [`crate::ui_action_for`] and `pane_view::apply_intents`.
+/// [`crate::liveness_ui()`] and [`crate::ui_action_for`].
 #[must_use]
 pub fn may_snapshot(liveness: Liveness, bound_panes: usize, reported_windows: usize) -> bool {
     match liveness {

@@ -1,6 +1,7 @@
 //! Integration tests of the pane model's targets against a real, hermetic Neovim: the window
 //! the other-pane commands bind into, and the pane a file placed from outside Wolf lands in by
-//! `specs/cli-and-file-open.md` §5.2, the whole-tab split included.
+//! `specs/cli-and-file-open.md` §5.2, the whole-tab split included, and a file placed while
+//! Neovim is dead, which waits for the restart.
 //!
 //! Files are Markdown written into the core's canonical cwd and placed by that path, the form
 //! the panes report. Sessions run `/bin/sh` ([`common::pin_default_shell`]).
@@ -11,9 +12,11 @@ use std::path::Path;
 
 use common::{
     ex_command, focus_pane_now, interactive_sh, open_session, pane_window, poll_layout, poll_until,
-    split_by_op, start_panes, win_terminal, window_file, FlushWaiter,
+    self_sigkill, split_by_op, start_panes, win_terminal, window_file, FlushWaiter,
 };
-use wolf_core::{LayoutNode, OtherSide, PaneOp, SplitOrientation, TerminalTarget, WolfCore};
+use wolf_core::{
+    LayoutNode, Liveness, OtherSide, PaneOp, SplitOrientation, TerminalTarget, WolfCore,
+};
 
 /// Writes `name` into `cwd`.
 fn write_md(cwd: &Path, name: &str) {
@@ -173,6 +176,55 @@ fn a_placed_file_beside_only_a_terminal_splits_the_whole_tab() {
             })
         ),
         "the whole-tab split must put the new pane left of the terminal pane: {layout:?}"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// O4: a file placed while Neovim is dead waits, through a sync, for the restarted Neovim, and
+/// then lands in a pane. O3's fixture makes the placement the whole-tab split, a blocking call a
+/// dead Neovim answers with no window.
+///
+/// Premise, measured on the pinned Neovim rather than assumed: the waiting file survives the
+/// restart, which starts the model over, and lands once the fresh Neovim's first pane binds.
+#[test]
+fn a_file_placed_while_neovim_is_dead_lands_after_the_restart() {
+    common::pin_default_shell();
+    let (core, waiter, cwd, layout) = start_panes();
+    write_md(&cwd, "e.md");
+    let first_win = pane_window(&layout, layout.active.expect("an active first pane"));
+    let session = open_session(&core, TerminalTarget::Window(0), interactive_sh());
+    poll_until(
+        &waiter,
+        "premise: the only pane's window to show the session",
+        || win_terminal(&core, first_win),
+        |shown| *shown == Some(session),
+    );
+
+    self_sigkill(&core);
+    poll_until(
+        &waiter,
+        "liveness() to become Dead after the SIGKILL",
+        || core.liveness(),
+        |l| *l == Liveness::Dead,
+    );
+    core.place_file(cwd.join("e.md"), None, None);
+    core.sync_panes();
+    assert!(
+        matches!(core.restart_nvim(), Ok(true)),
+        "premise: restart_nvim from Dead must respawn Neovim"
+    );
+
+    poll_layout(
+        &core,
+        &waiter,
+        "e.md, placed while Neovim was dead, to show in a pane of the restarted Neovim; a timeout \
+         means the file was placed against the dead Neovim and lost, or dropped by the restart",
+        |l| {
+            l.leaves().iter().any(|&p| {
+                l.pane(p)
+                    .is_some_and(|b| window_file(&core, b.win).as_deref() == Some("e.md"))
+            })
+        },
     );
     core.shutdown().expect("shutdown should be Ok");
 }

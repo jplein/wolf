@@ -323,8 +323,8 @@ pub(crate) const STALL_OCR_PRESENT: &str = "responding";
 ///
 /// It is safe to shorten the budget for this run because the buffer picker's
 /// snapshot is the ONLY blocking query the scenario reaches: with a fresh
-/// per-smoke `WOLF_STATE_DIR` there is no saved layout, so
-/// `pane_view::apply_layout_rebuild` never runs, and the scenario moves no focus,
+/// per-smoke `WOLF_STATE_DIR` there is no saved layout, so core's restore rebuild
+/// never runs, and the scenario moves no focus,
 /// switches no tab and closes no window before its stall, so no cursor capture runs.
 const STALL_RPC_TIMEOUT_MS: &str = "800";
 
@@ -1791,9 +1791,9 @@ fn stalled_nvim_raises_the_stall_overlay_under_cage() {
         "{SMOKE}: the CONTROL capture already contained {STALL_OCR_PRESENT:?} — the stall \
          overlay's own word — but it was taken while Neovim was running normally and nothing had \
          been signalled. The post-stall assertion below would then pass with the chord doing \
-         nothing at all. Something raised the overlay at LAUNCH: check whether \
-         `pane_view::apply_layout_rebuild`'s `block_on_rpc` ran (it should not — a fresh \
-         WOLF_STATE_DIR means there is no saved layout to rebuild) and whether \
+         nothing at all. Something raised the overlay at LAUNCH: check whether core's restore \
+         rebuild ran (it should not — a fresh WOLF_STATE_DIR means there is no saved layout to \
+         rebuild) and whether \
          {STALL_RPC_TIMEOUT_MS} ms is too short for a healthy round trip on this host, which is \
          the one way a working core marks itself NotResponding by accident. PNG kept at {}. OCR \
          output was:\n{ocr_before}",

@@ -383,13 +383,11 @@ pub(crate) const DRAWER_DOWN_NAME: &str = "wolf_gnome_drawer_down.txt";
 pub(crate) const DRAWER_HIDDEN_NAME: &str = "wolf_gnome_drawer_hidden.txt";
 
 /// S1: Neovim's readback after the drawer is RE-OPENED and `<C-w>k` is pressed out of
-/// it — leg h's discriminator. With `detect_closes`' drawer arm deleted it still
-/// appears, and the scenario stops at leg f-vsplit. See [`DRAWER_UP_NAME`].
+/// it — leg h's discriminator. See [`DRAWER_UP_NAME`].
 pub(crate) const DRAWER_REOPEN_NAME: &str = "wolf_gnome_drawer_reopen.txt";
 
 /// S1: Neovim's readback after a `:vsplit` of an EDITOR pane — leg f's precondition,
-/// that the split added a window, and the readback at which the falsifier of
-/// `detect_closes`' drawer arm goes red (exit 14). See [`DRAWER_UP_NAME`].
+/// that the split added a window. See [`DRAWER_UP_NAME`].
 pub(crate) const DRAWER_VSPLIT_WINS_NAME: &str = "wolf_gnome_drawer_vsplit_wins.txt";
 
 /// S1: the drawer's shell writes here after that `:vsplit` and a `<C-w>j` — leg f,
@@ -469,12 +467,8 @@ const DRAWER_WINS_WITH_DRAWER: i64 = 2;
 ///
 /// **The hide/re-open pair (leg h) runs while exactly ONE editor pane exists**, above
 /// the `:vsplit` rather than below it, and that placement is the leg rather than
-/// housekeeping. The arm it falsifies — `detect_closes`'s drawer arm — matters
-/// precisely because the generic loop that would otherwise handle the vanished drawer
-/// grid `break`s on `tree.leaves().len() <= 1`, which is TRUE with a single editor
-/// leaf and false with two. With the arm deleted, the red shows at leg f-vsplit: the
-/// hidden drawer's pane is never unbound, and the `:vsplit`'s readback is typed into
-/// a terminal pane.
+/// housekeeping: the hidden drawer's pane must be unbound by core's `close_gone` while
+/// the tree holds a single leaf, or the re-open finds a drawer still bound.
 ///
 /// ## Exit codes
 ///
@@ -494,9 +488,9 @@ WAIT_INTERVAL=0.2
 SETTLE=1.0
 # The chord's round trip: the GTK accelerator, core starting the drawer's session,
 # InputEvent::ToggleTerminal, the Lua helper's botright split, the drawer_open intent,
-# apply_drawer_open, rebuild_pane_area and the session's resize. Twice SETTLE, matching
-# the other multi-hop settles in this binary. The same budget covers a HIDE, whose
-# front-end half is detect_closes plus a rebuild on the next render wake.
+# core's sync binding the drawer, rebuild_pane_area and the session's resize. Twice SETTLE,
+# matching the other multi-hop settles in this binary. The same budget covers a HIDE, whose
+# front-end half is core's close plus a rebuild on the next render wake.
 DRAWER_SETTLE=2.0
 FILE_TRIES=100
 
@@ -662,10 +656,10 @@ exit 0
 /// | h | after the chord HIDES the drawer and another press re-opens it, `<C-w>k` out of the NEW drawer reaches an editor window |
 ///
 /// Leg f proves the drawer's binding survives the split's rebuild, not where the strip
-/// sits on screen afterwards: focus reaches the drawer through `DrawerState` and
-/// `focus_win` wherever the strip is, and no capture follows the `:vsplit`.
+/// sits on screen afterwards: focus reaches the drawer through core's `DrawerState` and
+/// its `FocusWin` wherever the strip is, and no capture follows the `:vsplit`.
 ///
-/// Leg g's front-end second line, `apply_split`'s drawer guard, is not reachable
+/// Leg g's second line, core's `apply_split` drawer guard, is not reachable
 /// from a key: core's router is what refuses the split, so the falsifier is core's.
 ///
 /// **Legs i and h run between legs e and f**, not after leg g — the scenario's steps 7a
@@ -771,12 +765,11 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
          stderr names the leg. Exit 11: the app died before it was ready for input — a LAUNCH \
          failure, and nothing below is about the drawer. Exit 14: a Neovim readback never \
          appeared because focus was in a terminal pane — at leg d the drawer kept focus after \
-         `<C-w>k` (`apply_focus` not resolving through `drawer::focus_target`), or no drawer \
-         pane was bound at all (`apply_intent` dropping `LayoutIntent::DrawerOpen`), so the \
-         drawer's keys had gone to Neovim; at leg i-pre `<C-w>k` did not leave the drawer; at leg h \
-         the drawer was made a pane-tree leaf \
-         (`tree.split` in `apply_drawer_open`); at leg f-vsplit the hidden drawer's pane was \
-         never unbound (`detect_closes`' drawer arm); at leg g `<C-w>s` split the drawer. Exit \
+         `<C-w>k` (core's pane model not resolving it through `focus_target`), or no drawer \
+         pane was bound at all (core's `apply_intents` dropping `LayoutIntent::DrawerOpen`), so \
+         the drawer's keys had gone to Neovim; at leg i-pre `<C-w>k` did not leave the drawer; \
+         at leg h the drawer was made a pane-tree leaf; at leg f-vsplit the hidden drawer's pane \
+         was never unbound (core's `close_gone`); at leg g `<C-w>s` split the drawer. Exit \
          15: a shell readback never appeared because focus was in an editor pane — at leg e the \
          bridge arm did not answer `<C-w>j`, at leg i the chord from an editor hid the open \
          drawer instead of focusing it (or the front-end did not follow Neovim into it), at leg f the `:vsplit`'s split unbound the drawer, \
@@ -854,7 +847,7 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         leaves.iter().all(|(_, terminal)| !terminal),
         "{SMOKE}: the frozen window state persists a TERMINAL pane: {leaves:?} (path, terminal). \
          The drawer is never a layout leaf: a tab's drawer persists as its `drawer` \
-         (specs/terminal-panes.md, Session restore), so a terminal pane here means the drawer became a `PaneTree` leaf and `layout_snapshot` wrote it, and the \
+         (specs/terminal-panes.md, Session restore), so a terminal pane here means the drawer became a leaf of core's pane tree and `layout_snapshot` wrote it, and the \
          next launch would restore it as a split terminal pane. File: {}",
         frozen_state_file.display()
     );
@@ -898,8 +891,8 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         (0, DRAWER_WINS_WITH_DRAWER),
         "{SMOKE}: after `<C-w>k` out of the drawer, Neovim's (w:wolf_drawer, window count) is \
          ({drawer}, {wins}), want (0, {DRAWER_WINS_WITH_DRAWER}). The readback appeared, so the \
-         front-end moved its focus to the editor pane; `drawer=1` means it never sent `focus_win` \
-         for it, so Neovim's current window is still the drawer and every current-window command \
+         front-end moved its focus to the editor pane; `drawer=1` means core's pane model never \
+         sent `FocusWin` for it, so Neovim's current window is still the drawer and every current-window command \
          acts on the wrong window. A count other than {DRAWER_WINS_WITH_DRAWER} means the chord \
          never opened a drawer, or opened two."
     );
@@ -963,12 +956,10 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         "{SMOKE}: after the drawer was hidden and re-opened and `<C-w>k` pressed, Neovim's \
          (w:wolf_drawer, window count) is ({drawer}, {wins}), want (0, \
          {DRAWER_WINS_WITH_DRAWER}). ONE window means the third chord never arrived. `drawer=1` \
-         with two windows is the FRONT-END half broken: Neovim re-opened the drawer, but the \
-         front-end never sent `focus_win` for the editor window on `<C-w>k`, so Neovim's current \
-         window is still the re-opened drawer. Suspect the re-open's binding in \
-         `apply_drawer_open` and the `DrawerState` it records, which `<C-w>k` resolves through. \
-         (Deleting `detect_closes`' drawer arm does not reach this assertion: that edit stops \
-         the scenario at leg f-vsplit, exit 14, first.)"
+         with two windows is the PANE MODEL half broken: Neovim re-opened the drawer, but core's \
+         pane model never sent `FocusWin` for the editor window on `<C-w>k`, so Neovim's current \
+         window is still the re-opened drawer. Suspect the re-open's binding in core's \
+         `bind_drawer` and the `DrawerState` it records, which `<C-w>k` resolves through."
     );
 
     // Assertion 9 (leg f): two live readbacks prove the `:vsplit` added a window; otherwise a dead
@@ -1012,7 +1003,7 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
          count before the chord. One window more means core's router SPLIT the drawer: the guard \
          in `TerminalRegistry::router_split` that ignores split chords from the drawer session is \
          gone, a second session was started, and its window is one the front-end cannot show, \
-         since `apply_split` refuses a split of the drawer pane."
+         since core's `apply_split` refuses a split of the drawer pane."
     );
 }
 
@@ -1467,11 +1458,10 @@ exit 0
 ///
 /// ## What it is the only evidence for
 ///
-/// The restart path's terminal restore on GTK: `shell.rs` capturing the selected
-/// tab's drawer state and the terminals its tree's panes showed, handing
-/// `terminal_restore(<those terminals>, …)` to the tab after `reopen_captured`, and `pane_view` running each step from a render wake
-/// once the first pane is bound — plus `reset_after_restart` clearing the drawer,
-/// whose stale `is_open()` would otherwise refuse the drawer's return.
+/// The restart path's terminal restore on GTK: core's pane model noting, at the restart,
+/// the drawer and the terminals its tree's panes showed, and putting each back once the
+/// fresh Neovim's first pane binds, which the tab's wake drives through `sync_panes`
+/// ([After a Neovim restart](../../../../specs/pane-model.md#after-a-neovim-restart)).
 ///
 /// ## Assertions
 ///
@@ -1601,10 +1591,10 @@ fn terminals_survive_a_neovim_restart_under_cage() {
         pane_text.contains(TERMRESTART_OCR_PANE),
         "{SMOKE}: OCR of the pane area above the drawer strip does not contain \
          {TERMRESTART_OCR_PANE:?}, the marker the terminal pane's shell printed before the kill. \
-         After the restart that session is live but has no window until the restore binds it \
-         into a new split with `queue_bind_terminal`, so its absence means the `Split` steps \
-         never ran (not handed to the tab, never consumed by a render wake, or consumed before \
-         the first pane was bound and lost to it). Crop kept at {}, capture at {}.\n\nOCR was:\n\
+         After the restart that session is live but has no window until core's pane model binds \
+         it into a new split, so its absence means the terminal splits were never put back \
+         (not noted at the restart, or put back before the first pane was bound and lost to \
+         it). Crop kept at {}, capture at {}.\n\nOCR was:\n\
          {pane_text}",
         pane_png.display(),
         out_png.display()
@@ -1615,11 +1605,10 @@ fn terminals_survive_a_neovim_restart_under_cage() {
     assert!(
         band_text.contains(TERMRESTART_OCR_DRAWER),
         "{SMOKE}: the drawer band does not contain {TERMRESTART_OCR_DRAWER:?}, the marker the \
-         drawer's shell printed before the kill. Either the restore never ran its `Drawer` step \
-         (the drawer state was not captured before `perform_restart`, or the step was dropped), \
-         or it ran and the front-end refused the drawer: `reset_after_restart` must clear \
-         `DrawerState`, or `apply_drawer_open` returns early on a stale `is_open()` against the \
-         dead Neovim's pane. Band crop kept at {}.\n\nBand OCR was:\n{band_text}",
+         drawer's shell printed before the kill. Either core's pane model never toggled the \
+         drawer back (it did not note the drawer open at the restart, or the step was dropped), \
+         or it toggled it and refused its binding on a stale drawer of the dead Neovim. Band \
+         crop kept at {}.\n\nBand OCR was:\n{band_text}",
         band_png.display()
     );
 
@@ -1824,8 +1813,8 @@ fn terminal_pane_splits_and_focus_under_cage() {
         mark, "nvim 0",
         "{SMOKE}: after `<C-w>h` Neovim answered {mark:?}, want \"nvim 0\": the readback ran in \
          Neovim, so the front-end focused the editor pane, but a nonzero id means Neovim's \
-         current buffer is still the terminal's placeholder — the front-end never sent \
-         `focus_win` for the editor window."
+         current buffer is still the terminal's placeholder — core's pane model never sent \
+         `FocusWin` for the editor window."
     );
 
     // --- Assertion 3: <C-w>l came back to the same shell ----------------------
@@ -2118,7 +2107,7 @@ fn terminal_close_chord_closes_the_drawer_and_a_split_under_cage() {
         leaves.len() == 1 && !leaves[0].1,
         "{SMOKE}: after both closes the persisted pane tree must hold one editor pane; it holds \
          {leaves:?} (path, terminal). A terminal pane means the closed split stayed in the \
-         front-end's `PaneTree` after Neovim closed its window, which saves its hidden terminal. \
+         published layout after Neovim closed its window, which saves its hidden terminal. \
          File: {}",
         frozen_state_file.display()
     );

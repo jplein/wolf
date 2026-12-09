@@ -325,8 +325,8 @@ fn drawer_divider_drag_resizes_and_is_remembered_under_cage() {
          pressed at ({handle_x}, {handle_y}), where `drawer_strip_edges` puts a new window's \
          handle, and the retained capture {} shows where it is. Equal heights with the press on \
          the handle mean the position snapped back to the default share: the paned's \
-         `notify::position` handler did not write the drag into the tab's share, so the \
-         next wake re-applied the old one. A taller editor means the share's direction is \
+         `notify::position` handler did not send core the drag as the tab's share \
+         (`PaneOp::ResizeDrawer`), so the next re-apply took the old one. A taller editor means the share's direction is \
          inverted.",
         gd[0],
         gd[1],
@@ -374,7 +374,7 @@ fn drawer_divider_drag_resizes_and_is_remembered_under_cage() {
         (d[0], d[1]),
         "{SMOKE}: the reopened drawer's shell reports {} rows and {} columns, against {} and {} \
          before it was hidden (and {} rows when it first opened). Rows back at the first opening \
-         mean the share was reset when the drawer closed, as `DrawerState::clear` must not do \
+         mean the share was reset when the drawer closed, which core's pane model must not do \
          to it. Other columns mean the session was resized as a different pane.",
         r[0],
         r[1],
@@ -386,7 +386,7 @@ fn drawer_divider_drag_resizes_and_is_remembered_under_cage() {
         gr[1], gd[1],
         "{SMOKE}: the reopened drawer's Neovim window is {} rows, against {} before it was hidden \
          and {} when it first opened. The paned rebuilt on reopening must take its position from \
-         the tab's share, not from DRAWER_WEIGHT.",
+         the tab's share, not from DRAWER_SHARE.",
         gr[1], gd[1], go[1]
     );
 

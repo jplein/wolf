@@ -105,7 +105,7 @@ The drawer is a slot, one per core and so one per tab on both front-ends: its wi
 
 Showing a terminal while the drawer is the active pane puts it in the drawer, and hides the terminal the drawer showed. Moving the drawer's terminal to a pane, through `show_terminal` or `:buffer` on its placeholder, closes the drawer, and the next toggle starts a new terminal while that one stays in its pane.
 
-The drawer is outside the pane tree, in core's pane model and in GNOME's own tree alike. Core ignores a split of the terminal the drawer shows, whether a chord or a split command asks for it, and `<C-w>c` or `<C-w>q` in the drawer closes it.
+The drawer is outside the pane tree in core's pane model. Core ignores a split of the terminal the drawer shows, whether a chord or a split command asks for it, and `<C-w>c` or `<C-w>q` in the drawer closes it.
 
 A file the file picker, the sidebar or the Open dialog opens while the drawer is the active pane goes to the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, as a file from `wolf FILE` does, never into the drawer.
 
@@ -128,7 +128,7 @@ Damage comes from libghostty-vt's render-state dirty tracking, which feeds `row_
 
 A publish fires the core's existing wake, routed by its core's token on macOS, and advances neither `Snapshot.seq`, which only a redraw flush advances, nor `Snapshot.generation`, since it changes nothing the snapshot holds. Publishing is coalesced to at most one per named interval per session, about 8 ms. Synchronized output (mode 2026, through `RENDER_HOLD`) defers it until released or until a named maximum passes.
 
-On a wake that leaves `generation` where a tab's last full pass read it and changes no layout, which macOS reads from `sync_panes` and GNOME from `has_pending_intents`, a front-end skips the editor pass unless work of its own waits on it. The tab its window shows then repaints only the terminal panes whose frame `version` moved, and a background tab runs nothing.
+On a wake that leaves `generation` where a tab's last full pass read it and changes no layout, which each front-end reads from `sync_panes`, a front-end skips the editor pass unless work of its own waits on it. The tab its window shows then repaints only the terminal panes whose frame `version` moved, and a background tab runs nothing.
 
 A session is shown while a pane on screen displays it: a pane of the tab its window shows, which no zoom hides. So a closed drawer's session is not shown, nor is a zoomed-away pane's or a background tab's. Each front-end sets the flag through `set_terminal_shown` for every live session on each full pass, on a zoom and on a tab switch, and a session starts shown.
 
@@ -181,7 +181,7 @@ Core keeps the pty at the size it last set. Each time a session's reader wakes, 
 
 Terminals live in the core beside the Neovim process state, never in the snapshot. `kill_in_place` and `restart_nvim` leave them running, and the snapshot reset drops the placeholder bindings along with the windows. The crash overlay covers terminal panes while their terminals keep running and publishing.
 
-After a respawn, each terminal a tab's panes showed goes back through `queue_bind_terminal(id, target)`, which queues the bind on the input pump and returns `false` for an id that is not live: core's pane model puts them back for macOS, as [After a Neovim restart](pane-model.md#after-a-neovim-restart) says, and GNOME's front-end for its own tree. Each goes into a new vertical split, in id order, and then the drawer reopens through `toggle_terminal()` if it was open. A terminal hidden before the crash stays hidden. Pane topology does not survive a restart, a limitation every pane shares.
+After a respawn, each terminal a tab's panes showed goes back through `queue_bind_terminal(id, target)`, which queues the bind on the input pump and returns `false` for an id that is not live: core's pane model puts them back, as [After a Neovim restart](pane-model.md#after-a-neovim-restart) says. Each goes into a new vertical split, in id order, and then the drawer reopens through `toggle_terminal()` if it was open. A terminal hidden before the crash stays hidden. Pane topology does not survive a restart, a limitation every pane shares.
 
 The bind is queued rather than blocking because a blocking bind reaches Neovim ahead of the reopened files queued before it, so the next `:edit` lands in the new split in place of the terminal, which it hides again. The steps run only once a tab's first pane is bound, because the first pane binds to the active window, and a split or drawer opened before then would become the first pane in place of the editor window. The terminals of a tab's tree leaves, and whether its drawer is open, are noted at the restart, and each tab restores its own.
 

@@ -1,14 +1,13 @@
 //! Table-driven tests for the pure seams behind a terminal pane: `terminal::style`,
 //! `terminal::damage`, `terminal::geometry`, `terminal::input`, the smoke hook's parse,
-//! `scrollbar::terminal_viewport`, `clipboard_ui::copy_decision`'s terminal arm,
-//! `liveness_ui::terminal_restore`, and `pane_layout`'s terminal leaf.
+//! `scrollbar::terminal_viewport`, `clipboard_ui::copy_decision`'s terminal arm, and
+//! `pane_layout`'s terminal leaf.
 //!
 //! No display, no Neovim and no session: every input is a hand-built `TerminalCell`,
 //! `TerminalFrame` or literal, and every expected value is written out by hand, never
 //! computed by the function under test. What the widgets do with these answers is
 //! `terminal_paint.rs`'s and the terminal-pane cage smoke's.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -16,15 +15,14 @@ use gdk::ModifierType;
 
 use wolf_core::app_state::{Layout, Node, Pane, PaneOrientation};
 use wolf_core::{
-    Key, KeyEvent, Liveness, MouseButton, ResolvedStyle, Rgb, TerminalCell, TerminalCellWidth,
-    TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalFrame, TerminalId,
-    TerminalScrollbar, TerminalUnderline,
+    LayoutNode, Liveness, MouseButton, ResolvedStyle, Rgb, SplitOrientation, TerminalCell,
+    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalFrame,
+    TerminalId, TerminalScrollbar, TerminalUnderline,
 };
 use wolf_gnome::clipboard_ui::{copy_decision, CopyPress};
 use wolf_gnome::editor_inset::GridRect;
-use wolf_gnome::layout::{Orientation, PaneId, PaneLayout};
-use wolf_gnome::liveness_ui::{terminal_restore, TerminalRestore};
-use wolf_gnome::pane_layout::{encode, is_empty_leaf, resolve_leaves, WinContent};
+use wolf_gnome::layout::PaneId;
+use wolf_gnome::pane_layout::{encode, resolve_leaves, WinContent};
 use wolf_gnome::scrollbar::terminal_viewport;
 use wolf_gnome::terminal::damage::{effective_painted_version, rows_to_repaint, PaintKey};
 use wolf_gnome::terminal::geometry::{pointer_pixels, size, sizer, TerminalSize};
@@ -663,27 +661,16 @@ fn sizer_prefers_the_active_then_the_previous_then_the_lowest_pane() {
     }
 }
 
-/// A modifier-free `Key::Char`, which is what `commit_route` answers for one printable.
-fn plain_char(c: char) -> TerminalCommit {
-    TerminalCommit::Key(KeyEvent {
-        key: Key::Char(c),
-        ctrl: false,
-        shift: false,
-        alt: false,
-        meta: false,
-    })
-}
-
 #[test]
-fn commit_route_sends_one_printable_as_a_key_and_other_text_cleaned() {
+fn commit_route_sends_text_cleaned_of_controls() {
     let cases = [
         ("empty", "", TerminalCommit::Nothing),
         ("escape alone", "\u{1b}", TerminalCommit::Nothing),
         ("delete alone", "\u{7f}", TerminalCommit::Nothing),
         ("controls only", "\u{1b}\u{7f}\r", TerminalCommit::Nothing),
-        ("a letter", "s", plain_char('s')),
-        ("a space", " ", plain_char(' ')),
-        ("a tilde", "~", plain_char('~')),
+        ("a letter", "s", TerminalCommit::Text("s".to_owned())),
+        ("a space", " ", TerminalCommit::Text(" ".to_owned())),
+        ("a tilde", "~", TerminalCommit::Text("~".to_owned())),
         (
             "a composed letter",
             "é",
@@ -705,9 +692,9 @@ fn commit_route_sends_one_printable_as_a_key_and_other_text_cleaned() {
         assert_eq!(
             commit_route(text),
             expected,
-            "{case}: commit_route({text:?}). One printable ASCII scalar must be a key, so the \
-             `<C-w>` router sees `s` or `v`; other text loses its C0 and DEL scalars and goes as \
-             text; nothing left sends nothing"
+            "{case}: commit_route({text:?}). Text loses its C0 and DEL scalars and goes as text, \
+             one printable included, which core's `terminal_text` routes as a key; nothing left \
+             sends nothing"
         );
     }
 }
@@ -924,74 +911,6 @@ fn copy_in_a_terminal_pane_needs_a_core_but_not_a_live_neovim() {
 }
 
 #[test]
-fn terminal_restore_puts_live_splits_in_order_then_the_drawer() {
-    use TerminalRestore::{Drawer, Split};
-    let t = TerminalId;
-    struct Case {
-        name: &'static str,
-        splits: Vec<TerminalId>,
-        drawer_open: bool,
-        live: Vec<TerminalId>,
-        want: Vec<TerminalRestore>,
-    }
-    let cases = [
-        Case {
-            name: "no sessions and no drawer restore nothing",
-            splits: vec![],
-            drawer_open: false,
-            live: vec![],
-            want: vec![],
-        },
-        Case {
-            name: "splits come back in ascending id order; another order means they are not sorted",
-            splits: vec![t(3), t(1), t(2)],
-            drawer_open: false,
-            live: vec![t(1), t(2), t(3)],
-            want: vec![Split(t(1)), Split(t(2)), Split(t(3))],
-        },
-        Case {
-            name: "a session captured twice is restored once",
-            splits: vec![t(2), t(2), t(1)],
-            drawer_open: false,
-            live: vec![t(1), t(2)],
-            want: vec![Split(t(1)), Split(t(2))],
-        },
-        Case {
-            name: "a session that died across the restart is skipped (no live filter: Split(4))",
-            splits: vec![t(1), t(4), t(2)],
-            drawer_open: false,
-            live: vec![t(1), t(2)],
-            want: vec![Split(t(1)), Split(t(2))],
-        },
-        Case {
-            name: "an open drawer comes back LAST, after every split, so a split never lands in it",
-            splits: vec![t(2), t(1)],
-            drawer_open: true,
-            live: vec![t(1), t(2), t(5)],
-            want: vec![Split(t(1)), Split(t(2)), Drawer],
-        },
-        Case {
-            name: "an open drawer comes back with no live session: the toggle starts one",
-            splits: vec![],
-            drawer_open: true,
-            live: vec![],
-            want: vec![Drawer],
-        },
-    ];
-    for case in cases {
-        assert_eq!(
-            terminal_restore(&case.splits, case.drawer_open, &case.live),
-            case.want,
-            "terminal_restore({:?}, {}, {:?}): {}",
-            case.splits,
-            case.drawer_open,
-            case.live,
-            case.name
-        );
-    }
-}
-
-#[test]
 fn a_terminal_pane_persists_as_a_terminal_leaf() {
     let (editor, terminal, lone): (PaneId, PaneId, PaneId) = (1, 2, 3);
     let contents = resolve_leaves(&[
@@ -1000,9 +919,9 @@ fn a_terminal_pane_persists_as_a_terminal_leaf() {
         (lone, WinContent::Terminal(String::new())),
     ])
     .expect("every pane resolves, so resolve_leaves must not refuse");
-    let layout = PaneLayout::Split {
-        orientation: Orientation::Vertical,
-        children: vec![PaneLayout::Leaf(editor), PaneLayout::Leaf(terminal)],
+    let layout = LayoutNode::Split {
+        orientation: SplitOrientation::Vertical,
+        children: vec![LayoutNode::Leaf(editor), LayoutNode::Leaf(terminal)],
         weights: vec![0.25, 0.75],
     };
     assert_eq!(
@@ -1026,24 +945,11 @@ fn a_terminal_pane_persists_as_a_terminal_leaf() {
          buffer"
     );
 
-    let lone_node = encode(&PaneLayout::Leaf(lone), &contents);
     assert_eq!(
-        lone_node,
+        encode(&LayoutNode::Leaf(lone), &contents),
         Node::Pane(Pane::Terminal {
             path: String::new(),
         }),
         "a lone terminal pane with no known cwd must encode as a terminal pane with an empty path"
-    );
-    assert!(
-        !is_empty_leaf(&lone_node),
-        "a lone terminal pane is not an empty pane and must be rebuilt at restore; true means \
-         is_empty_leaf ignores the pane's kind"
-    );
-    let empty_contents: HashMap<PaneId, _> =
-        resolve_leaves(&[(lone, WinContent::Buffer(String::new()))])
-            .expect("an unnamed buffer resolves");
-    assert!(
-        is_empty_leaf(&encode(&PaneLayout::Leaf(lone), &empty_contents)),
-        "control: a lone unnamed editor pane is the empty pane restore does not rebuild"
     );
 }

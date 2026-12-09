@@ -11,7 +11,8 @@
 //! Pure: no display, no Neovim and no compositor. Whether the paned reads and writes the
 //! share is `smoke_headless/drawer_divider.rs`'s question.
 
-use wolf_gnome::drawer::{DrawerShare, DRAWER_WEIGHT};
+use wolf_core::DRAWER_SHARE;
+use wolf_gnome::drawer::DrawerShare;
 
 /// The pane minimum both children are held to: `editor_inset::min_pane_size`'s height at
 /// the smokes' cell, 44 px plus a 92 px statusbar plus two 20 px gutters.
@@ -36,9 +37,9 @@ fn dragged(position: i32, span: i32) -> DrawerShare {
 #[test]
 fn a_new_share_is_a_third() {
     assert_eq!(
-        DRAWER_WEIGHT,
+        DRAWER_SHARE,
         1.0 / 3.0,
-        "DRAWER_WEIGHT is {DRAWER_WEIGHT}, not one third. `runtime/nvim/init.lua` opens the \
+        "DRAWER_SHARE is {DRAWER_SHARE}, not one third. `runtime/nvim/init.lua` opens the \
          drawer's split at `math.max(1, math.floor(vim.o.lines / 3))` rows; changing the pixel \
          share without that expression makes the GTK strip and the Neovim split different sizes \
          on the frame the drawer opens."
@@ -48,7 +49,7 @@ fn a_new_share_is_a_third() {
         1.0 / 3.0,
         "a new DrawerShare holds {}, not one third: a new window's drawer must open at a third \
          of the pane area. A value of 2/3 means the share stores the EDITOR's fraction rather \
-         than the drawer's; any other value means `new` no longer starts from DRAWER_WEIGHT.",
+         than the drawer's; any other value means `new` no longer starts from DRAWER_SHARE.",
         DrawerShare::new().get()
     );
     assert_eq!(
@@ -252,8 +253,8 @@ fn a_saved_share_restores_only_strictly_between_zero_and_one() {
     ] {
         let got = DrawerShare::restored(saved).get();
         assert_eq!(
-            got, DRAWER_WEIGHT,
-            "a saved share of {saved} restored as {got}, not DRAWER_WEIGHT. It names no drawer \
+            got, DRAWER_SHARE,
+            "a saved share of {saved} restored as {got}, not DRAWER_SHARE. It names no drawer \
              the paned can show: 0 and below hide it, 1 and above hide the editor, and NaN makes \
              `position` answer the floor, so a corrupt saved state must restore a new share. \
              The saved value kept means `restored` checks nothing."

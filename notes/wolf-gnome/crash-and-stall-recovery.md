@@ -18,7 +18,7 @@ The overlay is opaque because its job is to hide the frozen last frame, so a use
 
 Only the open-file set comes back, reopened with the active file last because reopening is a sequence of ordered `InputEvent::Open`s. The pane topology is not restored across a restart, and neither is cursor or scroll position; do not confuse that with a quit and relaunch, which does restore the topology from the saved window state.
 
-The terminals its tree's panes showed come back as well, into the restarted tab, the only tab they belong to: each still running as a new vertical split, then the drawer if it was open, while a hidden terminal stays hidden ([when they run](../crates/wolf-gnome/src/pane_view.rs.md#terminal-restore)). That tab's pane view is reset first, which is load-bearing rather than cosmetic: a fresh Neovim re-attaches at the configured initial size, and only a widget allocation change tells core otherwise.
+The terminals its tree's panes showed come back as well, into the restarted tab, the only tab they belong to: each still running as a new vertical split, then the drawer if it was open, while a hidden terminal stays hidden ([how](../../specs/pane-model.md#after-a-neovim-restart)). That tab's pane view is reset first, which is load-bearing rather than cosmetic: a fresh Neovim re-attaches at the configured initial size, and only a widget allocation change tells core otherwise.
 
 **Never issue a blocking RPC on the restart path.** Against a dead Neovim it freezes the main loop for the whole timeout budget on every crash. The open-file mirror is read out of the snapshot instead, and the pane view's reset sets its active pane directly rather than through the focus funnel, so it captures no cursor.
 

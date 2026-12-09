@@ -49,7 +49,8 @@
 //!   reaches the same call through [`mod@crate::im_ui`] — which owns that precedence
 //!   and the commit rulebook. While the selected tab's active pane is a terminal
 //!   pane, the same key goes to its session through `WolfCore::terminal_key`
-//!   instead, and a commit through [`crate::terminal::input::commit_route`].
+//!   instead, and a commit through [`crate::terminal::input::commit_route`] to
+//!   `WolfCore::terminal_text`, which routes one printable ASCII character as a key.
 //!   The controller has no propagation phase (i.e. Bubble), so it runs only after
 //!   [`crate::shell`]'s CAPTURE-phase chord controller has had its say — which is
 //!   exactly the guarantee that a bound chord is not also forwarded to Neovim, nor
@@ -1081,8 +1082,9 @@ fn geometry_log_line(
 /// Where a key or a commit goes is decided at that moment, against the SELECTED
 /// tab's core ([`TabsHandle::selected_core`]) and [`TabsHandle::active_terminal`]: a
 /// terminal pane's session takes it through `WolfCore::terminal_key`, or
-/// [`crate::terminal::input::commit_route`] for a commit, whose one-printable rule
-/// lets core's `<C-w>` router see the keys an input method claims; any other pane's
+/// [`crate::terminal::input::commit_route`] and `WolfCore::terminal_text` for a commit, which
+/// routes one printable ASCII character as a key so core's `<C-w>` router sees the keys an
+/// input method claims; any other pane's
 /// goes to that tab's Neovim. The overlay guard and the input-method precedence are
 /// the same for both.
 ///
@@ -1273,8 +1275,9 @@ fn wire_keys(
 }
 
 /// Sends an input method's commit `text` to terminal `session` through
-/// [`crate::terminal::input::commit_route`]: one printable ASCII character as a key, so core's
-/// `<C-w>` router sees it, other text as text, and nothing for a control-only commit.
+/// [`crate::terminal::input::commit_route`], and nothing for a control-only commit.
+/// `WolfCore::terminal_text` routes one printable ASCII character as a key, so core's `<C-w>`
+/// router sees it.
 fn send_terminal_commit(core: &CoreCell, session: TerminalId, text: &str) {
     let core_ref = core.borrow();
     let Some(core) = core_ref.as_ref() else {
@@ -1282,10 +1285,6 @@ fn send_terminal_commit(core: &CoreCell, session: TerminalId, text: &str) {
     };
     match terminal_input::commit_route(text) {
         terminal_input::TerminalCommit::Nothing => {}
-        terminal_input::TerminalCommit::Key(event) => {
-            core.terminal_key(session, event);
-            frame_metrics::note_keystroke();
-        }
         terminal_input::TerminalCommit::Text(text) => {
             core.terminal_text(session, &text);
             for _ in text.chars() {

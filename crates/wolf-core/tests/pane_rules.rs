@@ -3,11 +3,8 @@
 //! pane, the pending focus request and its refusal, the first pane's window, the terminals put
 //! back after a restart, and the sessions the pane area shows.
 //!
-//! Each test ports a front-end's table, named on it, keeping its case ids: GNOME's
-//! `drawer.rs`, `pending_focus.rs`, `pane_view/initial.rs` and `wake_pass.rs` tests, and its
-//! `pane_zoom.rs` and `other_pane_seam.rs` tests. Core's rules take no width or height where
-//! GNOME's do: both consumers of the rects are scale-invariant, so core resolves them over the
-//! unit square.
+//! Core's rules take no width or height: both consumers of the rects are scale-invariant, so
+//! core resolves them over the unit square.
 //!
 //! Pure: no Neovim, no display. How the model applies these rules to a running Neovim is the
 //! `pane_model_*` files' question.
@@ -103,8 +100,7 @@ fn drawer_with(mru: Option<PaneId>) -> DrawerState {
     state
 }
 
-/// U1: the six rules of the editor-drawer focus bridge, from GNOME's `drawer.rs`
-/// `focus_target_table`.
+/// U1: the six rules of the editor-drawer focus bridge.
 #[test]
 fn focus_target_bridges_the_tree_and_the_drawer() {
     let tree = stacked();
@@ -232,8 +228,7 @@ fn focus_target_bridges_the_tree_and_the_drawer() {
 }
 
 /// U2: `bottom_most_leaf`'s greatest `y + h`, ties to the smallest `x` then id, and
-/// `drawer_up_target`'s preference for the last editor pane while it is a leaf, from GNOME's
-/// `drawer.rs` `bottom_most_leaf_table` and `focus_target_table`.
+/// `drawer_up_target`'s preference for the last editor pane while it is a leaf.
 #[test]
 fn the_drawer_goes_up_to_the_last_editor_else_the_bottom_most_leaf() {
     const GREATER: PaneId = 9;
@@ -329,8 +324,7 @@ fn the_drawer_goes_up_to_the_last_editor_else_the_bottom_most_leaf() {
 }
 
 /// U3: `DrawerState` records only an editor leaf as the last editor, never the drawer or a pane
-/// that is not a leaf, and `clear` empties both the drawer and the record, from GNOME's
-/// `drawer.rs` `drawer_state_records_only_editor_leaves_and_clear_empties_both`.
+/// that is not a leaf, and `clear` empties both the drawer and the record.
 #[test]
 fn drawer_state_records_only_editor_leaves_and_clear_empties_both() {
     const EDITOR: PaneId = 3;
@@ -423,8 +417,8 @@ fn zoomed_move(zoomed: PaneId, from: PaneId, dir: FocusDir) -> (Option<PaneId>, 
     (target, after)
 }
 
-/// U4: the Zoom Pane rules, `zoomed_after`, `focus_origin` and `zoomed_other_pane_target`,
-/// from GNOME's `tests/pane_zoom.rs`, K1 to K5, K7 to K9 and K11 to K14, and Z1.
+/// U4: the Zoom Pane rules, `zoomed_after`, `focus_origin` and `zoomed_other_pane_target`, as
+/// cases K1 to K5, K7 to K9 and K11 to K14, and Z1.
 #[test]
 fn the_zoom_rules() {
     let cases: [ZoomRow; 21] = [
@@ -661,7 +655,7 @@ fn the_zoom_rules() {
 
 /// U5: `restore_targets` maps a saved tab's zoom and focus onto the rebuilt leaves, the drawer
 /// only while it restores open, a leaf the rebuild dropped onto nothing, and the zoom wins the
-/// focus, from GNOME's `tests/pane_zoom.rs` E10.
+/// focus, as case E10.
 #[test]
 fn restore_targets_map_the_saved_zoom_and_focus() {
     const LEAVES: [Option<PaneId>; 2] = [Some(10), Some(11)];
@@ -769,8 +763,8 @@ fn restore_targets_map_the_saved_zoom_and_focus() {
     }
 }
 
-/// U6: the other pane an other-pane command binds into, from GNOME's
-/// `tests/other_pane_seam.rs`: none from a pane that is not a leaf, a split from a lone pane,
+/// U6: the other pane an other-pane command binds into: none from a pane that is not a leaf, a
+/// split from a lone pane,
 /// the neighbour on the preferred side, else the next or previous leaf, wrapping.
 #[test]
 fn other_pane_target_rules() {
@@ -914,8 +908,8 @@ fn clicked_p2_from_a() -> PendingFocus {
 }
 
 /// U7: a pending focus request holds its pane against wakes that still read the window
-/// Neovim was on at the request, and ends on any other window or an unbound pane, from GNOME's
-/// `tests/pending_focus.rs` F1 to F6.
+/// Neovim was on at the request, and ends on any other window or an unbound pane, as cases F1
+/// to F6.
 #[test]
 fn a_pending_focus_holds_until_neovim_reports_another_window() {
     let mut f1 = clicked_p2_from_a();
@@ -1005,7 +999,7 @@ fn a_refused_focus_gives_back_the_previous_pane() {
 }
 
 /// U8: the first pane binds to Neovim's active window once a flush reported its grid, and to
-/// no other window, from GNOME's `pane_view/initial.rs` G1 to G3.
+/// no other window, as cases G1 to G3.
 #[test]
 fn the_first_pane_binds_only_the_active_window() {
     let cases: [InitialRow; 3] = [
@@ -1056,8 +1050,7 @@ fn the_first_pane_binds_only_the_active_window() {
 }
 
 /// U9: after a restart, each split's session still running goes back once, in ascending id
-/// order, then the drawer when it was open, its session dead or not, from GNOME's
-/// `liveness_ui.rs` `terminal_restore`.
+/// order, then the drawer when it was open, its session dead or not.
 #[test]
 fn terminal_restore_puts_live_splits_back_then_the_drawer() {
     let t = TerminalId;

@@ -25,7 +25,7 @@ const DIVIDER_RELAUNCH_DRAG_PX: i64 = 175;
 /// drag — has a gap of exactly zero.
 const MIN_WEIGHT_GAP: f64 = 0.15;
 
-/// Tolerance on the persisted weights' sum, which the pure tree renormalizes to 1.
+/// Tolerance on the persisted weights' sum, which core's pair resize keeps at 1.
 const WEIGHT_SUM_EPS: f64 = 1e-9;
 
 // State-persistence smokes: two launches in one cage; each reaps run 1 to check its exit status.
@@ -166,7 +166,7 @@ wtype -- ":e $RESTORE_FILE_RIGHT"
 wtype -k Return
 sleep "$SETTLE"
 
-# Move focus BACK to the left pane (a pure FocusDir intent -> the shell's
+# Move focus BACK to the left pane (a pure FocusDir intent -> core's
 # `PaneTree::neighbor` -> nvim_set_current_win; the FOCUS_SCENARIO precedent).
 wtype -M ctrl -k w -m ctrl
 wtype -k h
@@ -972,8 +972,8 @@ read_widths "$DIV_W1"
 # DIVIDER_OCR_LEFT. A click in the WIDE pane then `0` leaves focus there and the
 # cursor on the `#`, which run 2 restores, so run 2 types nothing before its capture.
 #
-# Not `<C-w>h`: that is a FocusDir intent the shell applies on a later render wake,
-# so a key typed straight after it can reach the other pane. The click's focus_win
+# Not `<C-w>h`: that is a FocusDir intent core's pane model applies on a later wake's
+# sync, so a key typed straight after it can reach the other pane. The click's FocusWin
 # and the `0` travel the same ordered input channel, and the readback proves where
 # the `0` landed.
 rm -f "$PROBE_FILE"
@@ -1619,9 +1619,9 @@ fn pane_layout_survives_relaunch_under_cage() {
          {got:?}, not {RESTORE_READBACK_EXPECTED:?}. `tabpagebuflist()` is in WINDOW-NUMBER order \
          (a row left-to-right, a column top-to-bottom), so this one comparison covers the pane \
          count, the buffer identities and their order. Read it this way: `Untitled.md` alone means \
-         NOTHING was restored (the saved layout was never queued, or `consume_pending_layout` \
-         never fired); the three right names in the WRONG ORDER means the DFS zip is inverted \
-         somewhere between `tab_rebuild_spec`, `wolf_rebuild_layout` and `pane_layout::decode`; \
+         NOTHING was restored (the saved tab never reached core's `restore_panes`, or its \
+         rebuild never ran); the three right names in the WRONG ORDER means the DFS zip is \
+         inverted somewhere between `tab_rebuild_spec`, `wolf_rebuild_layout` and core's decode; \
          and fewer than three names means the rebuild ran but produced the wrong topology. PNG \
          kept at {}.",
         out_png.display()
@@ -1642,10 +1642,11 @@ fn pane_layout_survives_relaunch_under_cage() {
             ocr_text.contains(term),
             "{SMOKE}: OCR did not contain {const_name} = {term:?} (the {position} pane's file). \
              The readback assertion above passed, so NEOVIM has the three windows — this says the \
-             GTK side did not bind or paint all three. Check that `apply_layout_rebuild` zipped \
-             every returned handle onto a pane (`handles.len() != leaf_ids.len()` logs and \
-             returns, leaving the single pre-existing pane), and that `rebuild_pane_area` + \
-             `resolve_pending_grids` ran afterwards. PNG kept at {} for inspection. OCR output \
+             GTK side did not bind or paint all three. Check that core's restore zipped every \
+             returned handle onto a pane (a handle count other than the leaf count fails the \
+             restore, leaving the single pre-existing pane), and that the pane view's \
+             `read_layout` bound each pane's widgets and rebuilt the pane area afterwards. PNG \
+             kept at {} for inspection. OCR output \
              was:\n{ocr_text}",
             out_png.display()
         );
@@ -1907,8 +1908,8 @@ fn single_pane_file_survives_relaunch_under_cage() {
          {SOLO_READBACK_EXPECTED:?}. `Untitled.md` means the saved layout was never rebuilt — \
          assertion 1 above already proved it WAS saved correctly, so with that green this points \
          squarely at the restore side: an arity guard around `request_layout_rebuild`, a \
-         `consume_pending_layout` that never fires, or a `pane_layout::decode` that rejected a \
-         lone pane. {SOLO_DECOY_FILE:?} would instead mean the app reopened the first file it \
+         saved tab that never reached core's `restore_panes`, or core taking the lone pane for \
+         an empty one. {SOLO_DECOY_FILE:?} would instead mean the app reopened the first file it \
          found rather than the saved one. PNG kept at {}.",
         out_png.display()
     );
@@ -2743,7 +2744,7 @@ fn two_windows_two_neovims_and_two_saved_sessions_under_cage() {
         "{SMOKE}: run 2 saved the windows {second:?}, where run 1 saved {first:?} (each \
          ((directory, panes, zoomed) per tab, active tab)). A's second tab unzoomed here alone \
          means run 2 restored the layout but not its zoom, so its own gather saved it \
-         unzoomed: `apply_layout_rebuild` applied no `ZoomEvent::Restore`. The windows in the \
+         unzoomed: core's restore applied no `ZoomEvent::Restore`. The windows in the \
          other order means the window mapped last was not the saved frontmost. A different \
          active tab means the restore selected another tab. Frozen copies: {} and {}",
         run1_state_dir.display(),
@@ -3228,9 +3229,8 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
 /// 1. **The save side, on the DATABASE.** The window state RUN 1 wrote — frozen by
 ///    the scenario before run 2 can write over it — carries a `Vertical` layout of two
 ///    named panes whose weights sum to 1 and differ by at least
-///    [`MIN_WEIGHT_GAP`]. Only a drag writes such a vector, through
-///    `PaneTree::set_divider_fraction`; `layout.rs`'s other writers produce `1/n` and
-///    `[0.5, 0.5]`.
+///    [`MIN_WEIGHT_GAP`]. Only a drag writes such a vector, through core's
+///    `PaneOp::Resize`; core's other writers produce `1/n` and `[0.5, 0.5]`.
 /// 2. **The restore side, on run 2's PIXELS.** The restored panes' width ratio
 ///    matches run 1's post-drag ratio and sits at least [`MIN_RATIO_OFFSET`] off
 ///    centre. The second clause is what stops the first being satisfied by a
@@ -3571,8 +3571,8 @@ fn dragged_divider_weights_survive_relaunch_under_cage() {
             assert!(
                 (sum - 1.0).abs() < WEIGHT_SUM_EPS,
                 "{SMOKE}: run 1's persisted weights {weights:?} sum to {sum}, not 1. \
-                 `set_divider_fraction` renormalizes the whole split after every drag precisely so \
-                 an unbounded number of them cannot drift the sum. File: {}",
+                 Core's resize moves only the dragged pair and keeps its combined weight, so no \
+                 number of drags drifts the sum. File: {}",
                 run1_state_file.display()
             );
             assert!(
@@ -3584,7 +3584,7 @@ fn dragged_divider_weights_survive_relaunch_under_cage() {
                  The precondition above already proved the divider DID move on screen \
                  ({base_left}/{base_right} cells before, {drag_left}/{drag_right} after), so this \
                  is the write-back — `install_paned_position`'s `notify::position` handler and \
-                 `PaneTree::set_divider_fraction` — and not the gesture. The pure twin is \
+                 core's `PaneOp::Resize` — and not the gesture. The pure twin is \
                  `pane_layout::tests::encode_carries_a_dragged_weight_vector`. File: {}",
                 weights[0] - weights[1],
                 run1_state_file.display()
@@ -3609,9 +3609,9 @@ fn dragged_divider_weights_survive_relaunch_under_cage() {
          {drag_right} cells) and run 2 restored {ratio2} ({run2_left} and {run2_right} cells) — a \
          change of {}, beyond the {RATIO_TOLERANCE} cell quantization can explain. Assertion 1 \
          above already proved the right weights are ON DISK, so with that green this is the RESTORE \
-         side: `pane_layout::decode` dropping the weights, or \
-         `install_paned_position` re-deriving its position from something other than the live \
-         tree's `divider_fraction`. PNG kept at {}.",
+         side: core's restore dropping the weights, or `install_paned_position` re-deriving its \
+         position from something other than the published weights' `layout::divider_fraction`. \
+         PNG kept at {}.",
         (ratio2 - ratio1).abs(),
         out_png.display()
     );

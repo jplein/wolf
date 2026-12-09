@@ -1,6 +1,7 @@
 //! Table-driven tests for the per-pane extras' pure seams: how `wolf_gnome::pane_layout`
 //! writes each leaf's captured view into the saved tree and seeds the views of a restored one,
-//! how it names a pane as a saved `focused` or `zoomed` reference, and the preview scroll
+//! how it names a pane as a saved `focused` or `zoomed` reference and indexes the zoomed leaf,
+//! and the preview scroll
 //! report `wolf_gnome::preview_ui` reads and the script it applies a saved scroll with
 //! (`specs/application-state.md` §2, §4 and §5).
 //!
@@ -12,9 +13,10 @@
 use std::collections::HashMap;
 
 use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation, PaneRef};
-use wolf_gnome::layout::{Orientation, PaneId, PaneTree};
+use wolf_core::{LayoutNode, SplitOrientation};
+use wolf_gnome::layout::PaneId;
 use wolf_gnome::pane_layout::{
-    encode, encode_with_views, pane_ref, saved_views, LeafContent, PaneView,
+    encode, encode_with_views, leaf_index, pane_ref, saved_views, LeafContent, PaneView,
 };
 use wolf_gnome::preview_ui::{
     reported_scroll, scroll_to_fraction_js, SCROLL_REPORT_HANDLER, SCROLL_REPORT_JS,
@@ -27,17 +29,26 @@ const P3: PaneId = 3;
 /// The drawer's pane id, kept apart from the tree's ids as the pane view's are.
 const DRAWER: PaneId = 9;
 
-/// `vertical[1, horizontal[2, 3]]`, built as the pane view builds its tree.
-fn three_leaves() -> PaneTree {
-    let mut tree = PaneTree::new(P1);
-    tree.split(P1, P2, Orientation::Vertical);
-    tree.split(P2, P3, Orientation::Horizontal);
-    assert_eq!(
-        tree.leaves(),
-        vec![P1, P2, P3],
-        "premise: vertical[1, horizontal[2, 3]] must read 1, 2, 3 depth-first"
-    );
-    tree
+/// A two-child split along `orientation` at halves, as core publishes one.
+fn halves(orientation: SplitOrientation, first: LayoutNode, second: LayoutNode) -> LayoutNode {
+    LayoutNode::Split {
+        orientation,
+        weights: vec![0.5, 0.5],
+        children: vec![first, second],
+    }
+}
+
+/// `vertical[1, horizontal[2, 3]]`.
+fn three_leaves() -> LayoutNode {
+    halves(
+        SplitOrientation::Vertical,
+        LayoutNode::Leaf(P1),
+        halves(
+            SplitOrientation::Horizontal,
+            LayoutNode::Leaf(P2),
+            LayoutNode::Leaf(P3),
+        ),
+    )
 }
 
 /// Pane 1 an editor, pane 2 a preview and pane 3 a terminal, each on its own path.
@@ -84,7 +95,7 @@ fn panes_of(node: &Node) -> Vec<Pane> {
 /// E11a and E11b: each leaf takes the captured view of its own kind, and nothing else.
 #[test]
 fn encode_with_views_carries_each_leafs_captured_view() {
-    let layout = three_leaves().layout();
+    let layout = three_leaves();
     let contents = three_contents();
     let views = HashMap::from([
         (P1, EDIT_VIEW),
@@ -183,7 +194,7 @@ fn saved_views_seed_each_restored_leaf() {
 /// drawer, and anything else is named as nothing.
 #[test]
 fn pane_ref_names_a_leaf_or_the_drawer() {
-    let layout = three_leaves().layout();
+    let layout = three_leaves();
     let cases = [
         (
             Some(DRAWER),
@@ -222,6 +233,38 @@ fn pane_ref_names_a_leaf_or_the_drawer() {
              pane 42 means an unknown pane is saved as a leaf nobody focused"
         );
     }
+}
+
+/// G6a: `leaf_index` is a pane's depth-first index among the layout's leaves, the index a saved
+/// tab's `zoomed` names; the drawer, which is no leaf of the layout, has none.
+#[test]
+fn the_zoomed_pane_s_index_is_its_depth_first_leaf_index() {
+    let layout = halves(
+        SplitOrientation::Vertical,
+        halves(
+            SplitOrientation::Horizontal,
+            LayoutNode::Leaf(P1),
+            LayoutNode::Leaf(P2),
+        ),
+        LayoutNode::Leaf(P3),
+    );
+    let indices: Vec<Option<usize>> = [P1, P2, P3]
+        .iter()
+        .map(|&id| leaf_index(&layout, id))
+        .collect();
+    assert_eq!(
+        indices,
+        [Some(0), Some(1), Some(2)],
+        "in vertical[horizontal[1, 2], 3], panes 1, 2 and 3 are depth-first leaves 0, 1 and 2. \
+         [0, 0, 1] means the index is the position of the root's child holding the pane, so a \
+         zoom saved on 2 restores on 1; [0, 1, 0] means it counts within the pane's own split"
+    );
+    assert_eq!(
+        leaf_index(&layout, DRAWER),
+        None,
+        "the drawer is no leaf of the layout and has no index, so a zoomed drawer is saved as \
+         no pane's zoom; Some(_) would zoom a pane nobody zoomed on relaunch"
+    );
 }
 
 /// E14a and E14b: a reported scroll is a fraction of the scrollable height, and a report that

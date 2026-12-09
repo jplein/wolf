@@ -12,8 +12,9 @@
 //!    sequence and keeps delivering after the
 //!    pointer leaves the widget, which is what makes drag-past-the-edge selection
 //!    work (`EventControllerMotion` stops at the widget edge). Press calls
-//!    [`PaneInner::on_pane_clicked`] FIRST and only then `send_mouse(Press)` —
-//!    `focus_win` and `send_mouse` ride the SAME ordered input channel, so that
+//!    [`PaneInner::on_pane_clicked`] FIRST and only then `send_mouse(Press)` — the
+//!    `FocusWin` core's `PaneOp::Focus` queues and `send_mouse` ride the SAME ordered
+//!    input channel, so that
 //!    ordering is guaranteed by construction. The press also PINS the target grid in
 //!    `drag_grid`, and every subsequent drag/release event targets that pinned grid,
 //!    so a drag that wanders into another pane still edits the pane it started in —
@@ -28,7 +29,7 @@
 //!    the carried remainder AND the grid it belongs to, as one pure value, so the
 //!    reset-on-grid-change rule is unit-tested instead of living in this file — and
 //!    emits that many discrete `ScrollEvent`s. **Scrolling never changes focus** —
-//!    no `focus_win`, no `set_active_pane`, no `grab_focus`.
+//!    no `focus_win`, no `PaneOp::Focus`, no `grab_focus`.
 //! 3. A `gtk::EventControllerMotion` whose ONLY job is to record the last
 //!    widget-local pointer position, because GTK's `scroll` signal carries no
 //!    coordinates and the scroll handler needs a cell.
@@ -220,7 +221,7 @@ impl PaneInner {
     /// the pane, then primary, middle and secondary each send a press and pin the session and
     /// the button for the drag. Core decides between the program's mouse tracking and a selection.
     fn on_terminal_press(
-        &self,
+        self: &Rc<Self>,
         pane_id: PaneId,
         session: TerminalId,
         button: u32,
@@ -425,7 +426,7 @@ impl PaneInner {
     /// need two panes and a pointer that scrolls across both, which no smoke does,
     /// and a rule decidable from its arguments is far better pinned headlessly.
     ///
-    /// **This method NEVER changes focus** — no `focus_win`, no `set_active_pane`,
+    /// **This method NEVER changes focus** — no `focus_win`, no `PaneOp::Focus`,
     /// no `grab_focus`. Scrolling a background pane must leave the keyboard exactly
     /// where it was.
     pub(super) fn on_pane_scroll(

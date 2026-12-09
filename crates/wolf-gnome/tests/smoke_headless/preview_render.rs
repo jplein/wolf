@@ -2835,7 +2835,7 @@ sleep "$SETTLE"
 # --- Step 2: split, and open the SOURCE in the new pane ----------------------
 #
 # The `<C-w>v` CHORD, never a typed `:vsplit`: the init.lua keymap is what emits the
-# wolf_layout Split intent the front-end binds a new pane from, and `apply_split`
+# wolf_layout Split intent core's pane model binds a new pane from, and its `apply_split`
 # puts the NEW pane second, i.e. on the right, whatever nvim's 'splitright' says.
 wtype -M ctrl -k w -m ctrl
 wtype -k v

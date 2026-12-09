@@ -1,8 +1,7 @@
 //! The pure, GTK-free routing of a path opened from outside Wolf
 //! (`specs/cli-and-file-open.md` §3, §4 and §5): which tab is current (`current_tab`), whether
-//! a request goes to Open Folder, to a named tab or to a file's project ([`route`]), which leaf
-//! core's pane choice names ([`placement`]), and when a file may be placed at all
-//! ([`may_place`]). These are its pure seams.
+//! a request goes to Open Folder, to a named tab or to a file's project ([`route`]). These are its
+//! pure seams.
 //!
 //! The coordinator gathers the live windows and acts on the answer; nothing here touches a
 //! widget, a Neovim or the store.
@@ -10,10 +9,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use wolf_core::{Liveness, OpenTarget, PanePlacement};
+use wolf_core::OpenTarget;
 
 use crate::coordinator::WindowId;
-use crate::layout::PaneId;
 use crate::open_folder::LiveWindow;
 use crate::stacking::StackingOrder;
 use crate::tabs_ui::TabId;
@@ -112,41 +110,4 @@ pub fn current_tab(windows: &[LiveWindow], stacking: &StackingOrder) -> Option<T
                 .map(|&index| tabs[index])
         })?;
     Some((front, tab))
-}
-
-/// Where a file goes in its tab: core's [`PanePlacement`] with its index resolved to a leaf.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Placement {
-    /// An editor pane already shows the file: focus it.
-    Focus(PaneId),
-    /// Open the file in this editor pane.
-    Open(PaneId),
-    /// Make this preview pane an editor pane showing the file.
-    Convert(PaneId),
-    /// Split the whole tab, the file in a new editor pane on the left.
-    SplitLeft,
-}
-
-/// `choice` with its depth-first index mapped to the leaf at that index of `leaves`, the
-/// tab's [`crate::layout::PaneTree::leaves`]; `None` for an index past the last leaf.
-#[must_use]
-pub fn placement(choice: PanePlacement, leaves: &[PaneId]) -> Option<Placement> {
-    match choice {
-        PanePlacement::Focus(i) => leaves.get(i).copied().map(Placement::Focus),
-        PanePlacement::Open(i) => leaves.get(i).copied().map(Placement::Open),
-        PanePlacement::Convert(i) => leaves.get(i).copied().map(Placement::Convert),
-        PanePlacement::SplitLeft => Some(Placement::SplitLeft),
-    }
-}
-
-/// Whether a file may be placed in a tab whose Neovim is `liveness`: `Alive` alone, since
-/// the whole-tab split is a blocking call that a stalled or dead Neovim never answers.
-///
-/// TOTAL, with no `_` arm, as [`crate::state_seam::may_capture_cursor`] is.
-#[must_use]
-pub fn may_place(liveness: Option<Liveness>) -> bool {
-    match liveness {
-        Some(Liveness::Alive) => true,
-        Some(Liveness::NotResponding | Liveness::Dead) | None => false,
-    }
 }

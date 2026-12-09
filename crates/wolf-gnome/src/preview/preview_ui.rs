@@ -25,7 +25,7 @@
 //!
 //! `WolfCore::open_preview` and `WolfCore::edit_source` act IN PLACE on the active
 //! pane; `preview_in_other` and `edit_in_other` take a target window, which
-//! [`crate::other_pane_seam`] chooses from the pane tree. A pane's mode is derived from
+//! `WolfCore::other_pane_window` chooses from core's pane tree. A pane's mode is derived from
 //! whether its window appears in `Snapshot::previews`, never stored, so there is no mode
 //! argument to thread — see `specs/architecture.md`.
 //!

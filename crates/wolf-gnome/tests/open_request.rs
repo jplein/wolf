@@ -1,11 +1,9 @@
 //! Table-driven tests for `wolf_gnome::open_request`, the seam that routes a request from
 //! outside Wolf (`specs/cli-and-file-open.md` §3, §4 and §5.1): a live `WOLF_TAB_ID` names the
 //! current tab, or the tab a file opens in, and otherwise the current tab is the frontmost
-//! window's active tab and a file goes to its project. Also the seam's mapping of core's §5.2
-//! pane choice onto a tab's leaves (`placement`), the liveness gate on placing a file
-//! (`may_place`), and the whole-tab split a new left pane makes (`PaneTree::split_root_left`).
+//! window's active tab and a file goes to its project.
 //!
-//! The R and M cases are those of `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift`
+//! The R cases are those of `crates/wolf-macos/Tests/WolfKeyMapTests/FileOpenSeamTests.swift`
 //! that a pure seam can hold. Pure: no display and no Neovim. Window and tab ids equal no
 //! index, and every window list is passed out of stacking order, so only the stacking puts the
 //! current tab right. The directories exist on no host and no `.git` lies above them, so
@@ -15,11 +13,10 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use wolf_core::{Liveness, OpenTarget, PanePlacement, TabId as WolfTabId};
+use wolf_core::{OpenTarget, TabId as WolfTabId};
 use wolf_gnome::coordinator::WindowId;
-use wolf_gnome::layout::{Orientation, PaneId, PaneLayout, PaneTree};
 use wolf_gnome::open_folder::LiveWindow;
-use wolf_gnome::open_request::{current_tab, may_place, placement, route, Placement, Route};
+use wolf_gnome::open_request::{current_tab, route, Route};
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::tabs_ui::TabId;
 
@@ -275,131 +272,5 @@ fn a_file_without_a_live_tab_id_goes_to_its_project() {
          {sub}, so it is the project, and the current tab is the front window's selected 42. A \
          project of / means route gave project_directory no open directories, so it fell back \
          to the file's nearest existing ancestor; {outer} means the farthest open directory won"
-    );
-}
-
-const L10: PaneId = 10;
-const L20: PaneId = 20;
-const L30: PaneId = 30;
-
-/// M1.
-#[test]
-fn a_placement_names_the_leaf_at_its_index() {
-    let leaves = [L10, L20, L30];
-    let rows = [
-        (PanePlacement::Focus(1), Some(Placement::Focus(L20))),
-        (PanePlacement::Open(2), Some(Placement::Open(L30))),
-        (PanePlacement::Convert(1), Some(Placement::Convert(L20))),
-        (PanePlacement::SplitLeft, Some(Placement::SplitLeft)),
-        (PanePlacement::Focus(3), None),
-        (PanePlacement::Open(3), None),
-        (PanePlacement::Convert(7), None),
-    ];
-    for (choice, expected) in rows {
-        assert_eq!(
-            placement(choice, &leaves),
-            expected,
-            "{choice:?} over the leaves {leaves:?} must name the leaf at its depth-first index, \
-             keeping its kind, and None past the last leaf. Leaf 10 means every index mapped to \
-             the first leaf; a kind changed means Focus, Open and Convert were merged"
-        );
-    }
-}
-
-/// G1.
-#[test]
-fn placing_waits_for_an_alive_neovim() {
-    assert!(
-        may_place(Some(Liveness::Alive)),
-        "a file is placed in a tab whose Neovim is alive; false means no file is ever placed"
-    );
-    for state in [Some(Liveness::NotResponding), Some(Liveness::Dead), None] {
-        assert!(
-            !may_place(state),
-            "a file must wait while the tab's Neovim is {state:?}, since placing it can make a \
-             blocking call that a stalled or dead Neovim never answers"
-        );
-    }
-}
-
-/// The weights of `layout`'s root split, with its orientation and children.
-fn root_split(layout: &PaneLayout) -> (Orientation, &[PaneLayout], &[f64]) {
-    match layout {
-        PaneLayout::Split {
-            orientation,
-            children,
-            weights,
-        } => (*orientation, children, weights),
-        PaneLayout::Leaf(id) => {
-            panic!("the root must be a split after split_root_left; it is leaf {id}")
-        }
-    }
-}
-
-fn approx(a: &[f64], b: &[f64]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-9)
-}
-
-/// T1.
-#[test]
-fn split_root_left_puts_the_new_pane_left_of_the_whole_tree() {
-    const NEW: PaneId = 9;
-
-    let mut leaf = PaneTree::new(1);
-    leaf.split_root_left(NEW);
-    assert_eq!(
-        leaf.layout(),
-        PaneLayout::Split {
-            orientation: Orientation::Vertical,
-            children: vec![PaneLayout::Leaf(NEW), PaneLayout::Leaf(1)],
-            weights: vec![0.5, 0.5],
-        },
-        "a lone pane must become Vertical[new, pane] at halves. Leaf 1 first means the new pane \
-         went right; Horizontal means the split was not vertical"
-    );
-
-    let mut row = PaneTree::from_layout(&PaneLayout::Split {
-        orientation: Orientation::Vertical,
-        children: vec![PaneLayout::Leaf(1), PaneLayout::Leaf(2)],
-        weights: vec![0.3, 0.7],
-    })
-    .expect("a valid two-pane row");
-    row.split_root_left(NEW);
-    let row = row.layout();
-    let (orientation, children, weights) = root_split(&row);
-    assert_eq!(
-        (orientation, children),
-        (
-            Orientation::Vertical,
-            &[
-                PaneLayout::Leaf(NEW),
-                PaneLayout::Leaf(1),
-                PaneLayout::Leaf(2)
-            ][..]
-        ),
-        "a vertical root must gain the new pane as its first child, flat. [1, 2, 9] means it \
-         was appended; a nested Vertical[9, Vertical[1, 2]] means the row was wrapped instead"
-    );
-    assert!(
-        approx(weights, &[1.0 / 3.0; 3]),
-        "the widened row's weights must all be equal; they are {weights:?}"
-    );
-
-    let column = PaneLayout::Split {
-        orientation: Orientation::Horizontal,
-        children: vec![PaneLayout::Leaf(1), PaneLayout::Leaf(2)],
-        weights: vec![0.3, 0.7],
-    };
-    let mut tree = PaneTree::from_layout(&column).expect("a valid two-pane column");
-    tree.split_root_left(NEW);
-    assert_eq!(
-        tree.layout(),
-        PaneLayout::Split {
-            orientation: Orientation::Vertical,
-            children: vec![PaneLayout::Leaf(NEW), column.clone()],
-            weights: vec![0.5, 0.5],
-        },
-        "a horizontal root must become Vertical[new, root] at halves, the column kept whole. \
-         The new pane inside the column, or after it, means the split was not of the whole tab"
     );
 }

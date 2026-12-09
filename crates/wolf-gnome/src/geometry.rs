@@ -159,8 +159,8 @@ fn floor_clamped(coord: f64, cell: f64, max_index: u16) -> u32 {
 ///
 /// **The fraction is of the paned's own SPAN — its width for a horizontal paned,
 /// its height for a vertical one — and `min`/`max` are the CLAMP, never the
-/// scale.** A weight is a proportion of width: that is what [`crate::layout`]'s
-/// `PaneTree` holds, what `crate::pane_layout::encode` persists, what the saved state
+/// scale.** A weight is a proportion of width: that is what core's published layout
+/// holds, what `crate::pane_layout::encode` persists, what the saved state
 /// carries, and what a user sees on screen. Scaling by `max_position` instead hands
 /// the start child `fraction * (span - handle - end_min)` and the end child
 /// everything left, so the two differ by the end child's minimum at EVERY fraction
@@ -1174,12 +1174,10 @@ mod tests {
     /// `position / span` clamped into `[0, 1]`.
     ///
     /// The `None` is the load-bearing half. This is the direction a USER DRAG
-    /// travels — `notify::position` reads the pixel and the tree stores the
-    /// fraction — so whatever this function answers for a paned that has not been
-    /// allocated yet is what gets written into the layout's weights and persisted.
-    /// `Some(0.0)` there would collapse the head child of a split the user never
-    /// touched, and nothing downstream rejects a zero weight (see
-    /// `layout::MIN_DIVIDER_FRACTION`).
+    /// travels — `notify::position` reads the pixel and core stores the fraction
+    /// — so whatever this function answers for a paned that has not been allocated
+    /// yet is what gets sent to core as a resize and persisted. `Some(0.0)` there would
+    /// ask to collapse the head child of a split the user never touched.
     ///
     /// **NON-CLAIM, and it is the honest half of this table: no edit to this function
     /// alone can express the divider defect.** Its body is `position / denominator`

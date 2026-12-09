@@ -70,9 +70,7 @@ impl PaneInner {
     /// [`Self::request_preview_render`], which may defer it.
     ///
     /// Called from [`Self::on_render_wake`] AFTER [`Self::refresh_pane_state`], which
-    /// is what fills `preview` and `current_load`, and BEFORE [`Self::sync_pane_grids`];
-    /// and from [`Self::apply_layout_rebuild`] after its own `refresh_pane_state`, for
-    /// the same reason that path re-runs the other per-wake steps.
+    /// is what fills `preview` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
     ///
     /// **Nothing on this path may be gated on `Snapshot::seq`.** The `wolf_windows`
     /// and `wolf_markdown_dirty` notifications that carry a preview's source and its
@@ -168,7 +166,7 @@ impl PaneInner {
     /// time, and "nothing is due" is exactly "there is nothing pending".
     fn run_preview_render_pass(&self) {
         // Re-derived, never captured at arm time: a pane can close between the arm
-        // and the fire, and `detect_closes` will have removed its entry by now.
+        // and the fire, and `read_layout` will have removed its entry by now.
         let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
 
         let liveness = {

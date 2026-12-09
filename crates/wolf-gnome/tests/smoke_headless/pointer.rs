@@ -126,15 +126,19 @@ pub(crate) const BISECT_STEPS: i64 = 7;
 /// Pixels the divider between the MIDDLE and RIGHT panes is dragged right in
 /// [`divider_drag_survives_a_pane_relayout_under_cage`].
 ///
-/// About 6.7 cells at [`SMOKE_FONT_PT`], against ~15-cell columns: large enough
+/// About 4.5 cells at [`SMOKE_FONT_PT`], against ~15-cell columns: large enough
 /// that the resulting ratio is unmistakably off centre, small enough that the pane
-/// it shrinks stays far above the one-cell `set_content_width` floor.
-const DIVIDER_INNER_DRAG_PX: i64 = 150;
+/// it shrinks stays above core's `wolf_core::MIN_PANE_COLS` floor, so this drag is
+/// never clamped.
+const DIVIDER_INNER_DRAG_PX: i64 = 100;
 
 /// Pixels the divider between the LEFT and MIDDLE panes is dragged left in
 /// [`divider_drag_survives_a_pane_relayout_under_cage`]. This is the drag that
 /// re-allocates the inner paned and so fires the re-apply the smoke exists to test.
-const DIVIDER_OUTER_DRAG_PX: i64 = 150;
+///
+/// About 13 cells, past the left pane's `wolf_core::MIN_PANE_COLS` floor, where core stops
+/// it about 5 cells in. The drag leaves the left pane at its floor wherever the handle lands.
+const DIVIDER_OUTER_DRAG_PX: i64 = 300;
 
 /// How far apart three nominally-equal columns may be, in cells, before the
 /// baseline precondition fails.
@@ -428,8 +432,8 @@ sleep "$SETTLE"
 #
 # (PROBE_X, PROBE_Y) is inside the LEFT pane: the probe is only a few cells right
 # of the editor pane's left edge, and the left pane spans roughly half the editor
-# width. In the FIXED build this runs `on_pane_clicked` -> `focus_win(left)` +
-# `set_active_pane` + `cmdline_area.grab_focus()`. In the reverted build it parks
+# width. In the FIXED build this runs `on_pane_clicked` -> `PaneOp::Focus(left)` +
+# `cmdline_area.grab_focus()`. In the reverted build it parks
 # GTK focus on the left pane's EPHEMERAL DrawingArea.
 #
 # The nudge to (1, 1) first is deliberate. The preamble already moved the pointer to
@@ -485,47 +489,19 @@ hsend quit
 exit 0
 "#;
 
-/// Body of [`divider_drag_survives_a_pane_relayout_under_cage`], appended to
-/// [`POINTER_PREAMBLE`].
-///
-/// Builds a flat row of THREE panes with two `<C-w>v`, bisects for both divider
-/// handles, drags the inner divider right, drags the outer divider left, and reads
-/// the three panes' widths back out of Neovim after each step.
-///
-/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
-///
-/// * `21` — the divider-0 seeds did not straddle a divider.
-/// * `22` — the divider-1 seeds did not straddle a divider.
-/// * `23` — the two bisections disagree about which window is the MIDDLE pane, so
-///   the seeds are not landing in the panes they are meant to.
-///
-/// No fixture file is written and `fill_buffer` is never called: every observable
-/// here is a number Neovim reports about its own windows, so there is nothing to
-/// render and nothing to OCR.
-const POINTER_DIVIDER_BODY: &str = r#"
-# ---------------------------------------------------------------------------
-# Build the flat row of THREE panes.
-#
-# Each <C-w>v splits the FOCUSED pane and the new pane takes focus, and the pane
-# tree inserts a new pane immediately AFTER its target -- so two of them give the
-# on-screen row [first, second, third] with the widget chain
-# paned0 = first | paned1(second | third). Divider 0 is paned0's handle, divider 1
-# is paned1's.
-wtype -M ctrl -k w -m ctrl
-wtype -k v
-sleep "$SETTLE"
-wtype -M ctrl -k w -m ctrl
-wtype -k v
-sleep "$SETTLE"
-
+/// The shell helpers both divider bodies use, placed after [`POINTER_PREAMBLE`] and before the
+/// body: `probe_winnr` and `bisect_divider`, which find a divider handle by the window a click
+/// on either side of it focuses.
+const POINTER_DIVIDER_HELPERS: &str = r#"
 # ---------------------------------------------------------------------------
 # probe_winnr <x>: click at (<x>, $PROBE_Y) and leave the number of the window
 # that click focused in $winnr.
 #
-# A click inside a pane focuses that pane's window (`on_pane_clicked` ->
-# `focus_win`, which the wedge smoke already proves end to end). A click that
-# lands on a `gtk::Paned` HANDLE reaches no pane at all and therefore changes
-# nothing. Both facts are load-bearing in `bisect_divider`.
+# A click inside a pane focuses that pane's window: `on_pane_press` sends core
+# `PaneOp::Focus` through `on_pane_clicked`, and forwards the press to Neovim,
+# whose own click moves its window too. A click that lands on a `gtk::Paned`
+# HANDLE reaches no pane at all and therefore changes nothing. Both facts are
+# load-bearing in `bisect_divider`.
 #
 # ONE HAZARD, recorded because its symptom would point elsewhere: `gtk::Paned`
 # binds Return, space, Escape and the arrow keys on a FOCUSED handle
@@ -599,6 +575,41 @@ bisect_divider() {
     divider_x=$lo
 }
 
+"#;
+
+/// Body of [`divider_drag_survives_a_pane_relayout_under_cage`], appended to
+/// [`POINTER_PREAMBLE`] and [`POINTER_DIVIDER_HELPERS`].
+///
+/// Builds a flat row of THREE panes with two `<C-w>v`, bisects for both divider
+/// handles, drags the inner divider right, drags the outer divider left, and reads
+/// the three panes' widths back out of Neovim after each step.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// * `21` — the divider-0 seeds did not straddle a divider.
+/// * `22` — the divider-1 seeds did not straddle a divider.
+/// * `23` — the two bisections disagree about which window is the MIDDLE pane, so
+///   the seeds are not landing in the panes they are meant to.
+///
+/// No fixture file is written and `fill_buffer` is never called: every observable
+/// here is a number Neovim reports about its own windows, so there is nothing to
+/// render and nothing to OCR.
+const POINTER_DIVIDER_BODY: &str = r#"
+# ---------------------------------------------------------------------------
+# Build the flat row of THREE panes.
+#
+# Each <C-w>v splits the FOCUSED pane and the new pane takes focus, and the pane
+# tree inserts a new pane immediately AFTER its target -- so two of them give the
+# on-screen row [first, second, third] with the widget chain
+# paned0 = first | paned1(second | third). Divider 0 is paned0's handle, divider 1
+# is paned1's.
+wtype -M ctrl -k w -m ctrl
+wtype -k v
+sleep "$SETTLE"
+wtype -M ctrl -k w -m ctrl
+wtype -k v
+sleep "$SETTLE"
+
 bisect_divider "$D0_LO" "$D0_HI" 21
 win_left=$lo_win
 win_mid=$hi_win
@@ -659,8 +670,8 @@ read_widths "$W_INNER"
 #
 # THIS is the step the smoke exists for. It changes the INNER paned's allocation,
 # which is the one thing that changes that paned's `max-position` and so fires the
-# re-apply. Whatever the re-apply reads -- the live tree, or a ratio frozen when
-# the widget was built -- is what the middle and right panes end up sharing.
+# re-apply. Whatever the re-apply reads -- the published weights, or a ratio frozen
+# when the widget was built -- is what the middle and right panes end up sharing.
 hstep motion "$divider0_x" "$PROBE_Y"
 hstep press "$BTN_LEFT"
 hstep motion "$(( divider0_x - OUTER_DRAG_PX ))" "$PROBE_Y"
@@ -669,6 +680,48 @@ sleep "$SETTLE"
 read_widths "$W_OUTER"
 
 # The PNG is retained for post-mortem only; no assertion reads a pixel here.
+grim "$OUT_PNG"
+hsend quit
+exit 0
+"#;
+
+/// Body of [`a_divider_drag_stops_at_the_smallest_pane_under_cage`], appended to
+/// [`POINTER_PREAMBLE`] and [`POINTER_DIVIDER_HELPERS`].
+///
+/// Splits the pane once with `<C-w>v`, bisects for the handle, reads both panes' widths, drags
+/// the handle to `FLOOR_DRAG_X`, near the output's right edge, and reads them again.
+///
+/// ## Exit codes it adds to [`POINTER_PREAMBLE`]'s 11-15
+///
+/// * `21` — the seeds did not straddle the divider.
+const POINTER_DIVIDER_FLOOR_BODY: &str = r#"
+wtype -M ctrl -k w -m ctrl
+wtype -k v
+sleep "$SETTLE"
+
+bisect_divider "$D0_LO" "$D0_HI" 21
+win_left=$lo_win
+win_right=$hi_win
+printf '%s %s\n' "$win_left" "$win_right" > "$WINS"
+
+# read_pair <file>: the two panes' widths in SCREEN order, then the window count, as
+# three integers on one line. `winwidth` for the reason `read_widths` gives.
+read_pair() {
+    rm -f "$1"
+    wtype -- ":call writefile([printf('%d %d %d', winwidth($win_left), winwidth($win_right), len(nvim_tabpage_list_wins(0)))], '$1')"
+    wtype -k Return
+    wait_file "$1" || exit 14
+}
+
+read_pair "$W_BASE"
+
+hstep motion "$divider_x" "$PROBE_Y"
+hstep press "$BTN_LEFT"
+hstep motion "$FLOOR_DRAG_X" "$PROBE_Y"
+hstep release "$BTN_LEFT"
+sleep "$SETTLE"
+read_pair "$W_FLOOR"
+
 grim "$OUT_PNG"
 hsend quit
 exit 0
@@ -1445,8 +1498,8 @@ fn wheel_scroll_moves_the_viewport_under_cage() {
 /// re-grabs it after a close. Without the first two the guard still keeps it alive, so
 /// the wedge needs all three gone.
 ///
-/// **The guard is load-bearing.** `detect_closes` removes the closed pane from
-/// `self.panes` and THEN calls `rebuild_pane_area`, which samples
+/// **The guard is load-bearing.** The pane view drops the closed pane's widgets when core's
+/// layout drops the pane, and THEN calls `rebuild_pane_area`, which samples
 /// `focus_inside_pane_area()` BEFORE any unparenting — at which moment the closed
 /// pane's `DrawingArea` is still in the widget tree and still holds GTK focus. So
 /// `had_focus` is `true` and the guard re-grabs focus onto `cmdline_area` after the
@@ -1592,13 +1645,15 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
         "{SMOKE}: OCR unexpectedly contained {WEDGE_OCR_CLICK:?} — the HEADING of \
          {WEDGE_FILE_CLICK}, the pane that was CLICKED and then closed. A hit means `<C-w>c` did \
          not close the clicked pane, which usually means the click never moved Neovim's current \
-         window: `pane_view.rs::on_pane_clicked` must call `core.focus_win(win)` for the clicked \
-         pane. Without that, the whole premise of this smoke collapses — it would be closing the \
-         pane that was never clicked, in which case no wedge could arise and the green `ALIVE2` \
-         above proves nothing. The assertion is sound: after `:e {WEDGE_FILE_CLICK}` Neovim's \
-         toast and the sidebar row both show the FILENAME, whose lowercase contains neither \
-         {WEDGE_OCR_CLICK:?} nor {WEDGE_OCR_STAY:?}. PNG kept at {} for inspection. OCR output \
-         was:\n{ocr_text}",
+         window. The click moves it by two routes: `pane_view.rs::on_pane_clicked` sending core \
+         `PaneOp::Focus`, and the press `pane_view/pointer.rs::on_pane_press` forwards to \
+         Neovim. With the first alone removed this smoke stays green (measured); the \
+         preview-click smokes pin that one. Without the window moving, the whole premise of this \
+         smoke collapses — it would be closing the pane that was never clicked, in which case no \
+         wedge could arise and the green `ALIVE2` above proves nothing. The assertion is sound: \
+         after `:e {WEDGE_FILE_CLICK}` Neovim's toast and the sidebar row both show the FILENAME, \
+         whose lowercase contains neither {WEDGE_OCR_CLICK:?} nor {WEDGE_OCR_STAY:?}. PNG kept \
+         at {} for inspection. OCR output was:\n{ocr_text}",
         out_png.display()
     );
 }
@@ -1608,11 +1663,13 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
 ///
 /// ## What it proves
 ///
-/// That a real `wl_pointer` drag of a `gtk::Paned` handle is written back into the
-/// pure tree, and that the `max-position` re-apply then re-derives the divider from
-/// THAT rather than from a ratio frozen when the widget was built. Those two are
-/// one property from the outside: drag one divider, then re-allocate its paned by
-/// dragging a different one, and see whether the first drag is still there.
+/// That a real `wl_pointer` drag of a `gtk::Paned` handle reaches core as a resize,
+/// and that the `max-position` re-apply then re-derives the divider from the published
+/// weights rather than from a ratio frozen when the widget was built. Those are one
+/// property from the outside: drag one divider, then re-allocate its paned by dragging
+/// a different one, and see whether the first drag, and the pane past it, are still
+/// there. That a resize moves its adjacent pair alone is core's T5,
+/// `set_pair_fraction_moves_only_the_pair` in `crates/wolf-core/tests/pane_tree.rs`.
 ///
 /// Nothing here is a pixel assertion. Every observable is `winwidth()` for a window
 /// Neovim reports about itself, so no OCR term and no fixture file is involved at
@@ -1628,21 +1685,28 @@ fn click_then_close_keeps_keyboard_input_alive_under_cage() {
 /// `bisect_divider` in [`POINTER_DIVIDER_BODY`]; the modelled seed from
 /// [`divider_seed_span`] is a seed and nothing more.
 ///
-/// ## Why assertion 5 cannot pass without the feature
+/// ## What assertion 5a catches, and what it does not
 ///
 /// The outer drag changes the INNER paned's allocation, which is the one thing that
-/// changes its `max-position` and fires the re-apply. Without the write-back the
-/// tree still holds equal thirds, the re-apply restores `0.5`, and the middle and
-/// right panes come back equal, against the 0.7 share the inner drag had just left
-/// them at, which the write-back is what preserves.
+/// changes its `max-position` and fires the re-apply. Core's resize moves only the
+/// dragged pair, the left and middle panes, so the right pane's weight is untouched,
+/// and an inner paned that re-derives its position from the published weights leaves
+/// the right pane its width: 5a.
 ///
-/// Its second clause is what stops the first being vacuous, and the hazard is real:
+/// An inner paned re-applied from the ratio it was built with, half its span, hands
+/// the right pane back the cells the inner drag took and half those the left pane gave
+/// up, well past `UNDISTURBED_CELLS`: 5a catches it. 5a does not catch an inner paned
+/// left to GTK's own re-allocation, which keeps the share the inner drag gave it.
+/// Measured, re-applying on a paned's first `max-position` notify only leaves this
+/// smoke green: core's floor stops the outer drag about five cells in
+/// ([`DIVIDER_OUTER_DRAG_PX`]), and the right pane's part of those stays within
+/// `UNDISTURBED_CELLS`.
+///
+/// 5b is what stops 5a being read on a pair that never moved, and the hazard is real:
 /// `set_size_request` is a MINIMUM and a centred widget stays centred, so an
-/// assertion sited at a midpoint can hold for any size. Here "the ratio did not
-/// change" would be satisfied by a ratio that snapped back to `0.5` if the drag had
-/// never taken effect — so the ratio is also required to sit at least
-/// [`MIN_RATIO_OFFSET`] away from the centre, and assertion 2 has already excluded
-/// a drag that did nothing.
+/// assertion sited at a midpoint can hold for any size. The middle pane's share of
+/// the middle/right pair must sit at least [`MIN_RATIO_OFFSET`] away from `0.5`,
+/// where the inner drag and the outer one both pushed it.
 #[test]
 fn divider_drag_survives_a_pane_relayout_under_cage() {
     const SMOKE: &str = "divider_drag_survives_a_pane_relayout_under_cage";
@@ -1651,8 +1715,8 @@ fn divider_drag_survives_a_pane_relayout_under_cage() {
     const COLUMNS: i64 = 3;
     // How many windows every width readback must report.
     const EXPECTED_WINDOWS: i64 = 3;
-    // The inner drag leaves the left pane's allocation alone and `nvim_ui_try_resize_grid` does not
-    // reflow, so it should not move; an outer-handle hit moves it six cells or more.
+    // A pane whose weight a drag leaves alone may move this much, as rounding (assertions 3 and 5a);
+    // an inner drag that hit the outer handle moves the left pane four cells or more.
     const UNDISTURBED_CELLS: i64 = 2;
 
     let runtime_dir = require_smoke_env();
@@ -1684,7 +1748,7 @@ fn divider_drag_survives_a_pane_relayout_under_cage() {
     let outer_env = DIVIDER_OUTER_DRAG_PX.to_string();
 
     let status = run_pointer_scenario(
-        POINTER_DIVIDER_BODY,
+        &format!("{POINTER_DIVIDER_HELPERS}\n{POINTER_DIVIDER_BODY}"),
         &cwd,
         &runtime_dir,
         &out_png,
@@ -1851,11 +1915,20 @@ fn divider_drag_survives_a_pane_relayout_under_cage() {
     );
 
     // --- Assertion 5: THE assertion --------------------------------------------
-    let ratio1 = head_width_ratio(
-        w1[1],
+    assert!(
+        (w2[2] - w1[2]).abs() <= UNDISTURBED_CELLS,
+        "{SMOKE}: the right pane was {} cells wide after the inner drag and {} after the outer \
+         one, {} apart, beyond the {UNDISTURBED_CELLS} cells of rounding a pane whose weight did \
+         not change may show. The outer drag left the right pane's weight alone, so the inner \
+         paned, re-deriving its position from the published weights, must give it back its \
+         width. Widths after the inner drag {:?}, after the outer drag {:?}, window numbering \
+         {numbering:?}. PNG kept at {}.",
         w1[2],
-        SMOKE,
-        "the middle/right pair after the inner drag",
+        w2[2],
+        (w2[2] - w1[2]).abs(),
+        &w1[..3],
+        &w2[..3],
+        out_png.display()
     );
     let ratio2 = head_width_ratio(
         w2[1],
@@ -1864,29 +1937,172 @@ fn divider_drag_survives_a_pane_relayout_under_cage() {
         "the middle/right pair after the outer drag",
     );
     assert!(
-        (ratio2 - ratio1).abs() <= RATIO_TOLERANCE,
-        "{SMOKE}: the middle pane's share of the middle/right pair was {ratio1} after the inner \
-         drag and {ratio2} after the outer one — a change of {}, beyond the {RATIO_TOLERANCE} that \
-         cell quantization can explain. THE OUTER DRAG RE-ALLOCATED THE INNER PANED, and whatever \
-         its `max-position` handler read is what those two panes now share. A ratio back at ~0.5 \
-         means it re-derived from a ratio captured when the widget was built instead of from the \
-         live tree — i.e. the drag was never written back. Assertions 2 and 4 already proved both \
-         drags moved, so this is not a missed handle. Widths after the inner drag {:?}, after the \
-         outer drag {:?}. PNG kept at {}.",
-        (ratio2 - ratio1).abs(),
+        (ratio2 - 0.5).abs() >= MIN_RATIO_OFFSET,
+        "{SMOKE}: the middle pane holds {ratio2} of the middle/right pair after the outer drag, \
+         within {MIN_RATIO_OFFSET} of an even split, though both drags grew the middle pane. \
+         Widths at the baseline {:?}, after the inner drag {:?}, after the outer drag {:?}. PNG \
+         kept at {}.",
+        &w0[..3],
         &w1[..3],
         &w2[..3],
         out_png.display()
     );
+}
+
+/// A divider drag past the smallest pane stops there: core keeps each side of the dragged pair
+/// at `wolf_core::MIN_PANE_COLS` columns of the pane area, and the paned takes the position core
+/// kept, so Neovim's window is no narrower than that floor on screen.
+///
+/// ## What it proves
+///
+/// That the pane view reports the pane area's size to core, that a drag reaches core as a
+/// resize, and that the paned re-applies the position core published after it. GTK's own floor,
+/// `editor_inset::min_pane_size`, leaves a pane one cell of grid, far below the floor asserted.
+///
+/// ## How the floor is counted
+///
+/// The floor asserted is the grid `editor_inset::grid_size_for_pane` gives a pane
+/// `MIN_PANE_COLS × cell_w − TREE_HANDLE_PX − 1` pixels wide at the smoke's cell metrics, less
+/// one column. Core counts the pane area in whole columns, which floors its width, so a pane at
+/// core's floor is at least `MIN_PANE_COLS` cells of that area wide; the handle and one pixel
+/// of the paned's rounding come off it, and the column off the grid absorbs the rounding of the
+/// position core publishes to whole pixels. A right pane of one column is GTK's floor alone.
+#[test]
+fn a_divider_drag_stops_at_the_smallest_pane_under_cage() {
+    const SMOKE: &str = "a_divider_drag_stops_at_the_smallest_pane_under_cage";
+    // Columns the scenario builds, and therefore the denominator the bisection seeds use.
+    const COLUMNS: i64 = 2;
+    // How many windows every width readback must report.
+    const EXPECTED_WINDOWS: i64 = 2;
+    // The paned's handle, in output pixels: the one-pixel separator Adwaita draws.
+    const TREE_HANDLE_PX: f64 = 1.0;
+    // How far short of the output's right edge the drag is released.
+    const FLOOR_DRAG_EDGE_PX: i64 = 4;
+
+    let cell = cell_metrics_for_smoke();
+    let statusbar = smoke_strip_layout(&cell);
+    let floor_px = f64::from(wolf_core::MIN_PANE_COLS) * cell.cell_w - TREE_HANDLE_PX - 1.0;
+    let floor_w = i32::try_from(pixel_target(floor_px, "the floor pane's width"))
+        .expect("a pane width fits an i32");
+    let floor_h = i32::try_from(CAGE_OUTPUT_H_EXPECTED).expect("the output height fits an i32");
+    let (floor_grid, _) = wolf_gnome::editor_inset::grid_size_for_pane(
+        floor_w,
+        floor_h,
+        statusbar.height,
+        wolf_gnome::editor_inset::EDITOR_PADDING_PX,
+        cell.cell_h,
+        wolf_gnome::editor_inset::ColumnCap::uncapped(cell.cell_w),
+    );
+    let floor_cols = i64::from(floor_grid) - 1;
     assert!(
-        (ratio2 - 0.5).abs() >= MIN_RATIO_OFFSET,
-        "{SMOKE}: the preserved ratio is {ratio2}, within {MIN_RATIO_OFFSET} of dead centre — so \
-         the clause above (`the ratio did not change`) is VACUOUS here: an equal split satisfies it \
-         whenever the drag never took effect. This clause is what keeps the assertion honest, and \
-         it fires either because the inner drag was too small to be distinguishable from centre (a \
-         FIXTURE problem — raise DIVIDER_INNER_DRAG_PX, never lower MIN_RATIO_OFFSET) or because \
-         both panes really did come back equal. Widths after the outer drag {:?}. PNG kept at {}.",
-        &w2[..3],
+        floor_cols > 1,
+        "{SMOKE}: premise: a pane {floor_w} px wide, MIN_PANE_COLS {} cells of {} px less the \
+         handle and a pixel, holds {floor_grid} columns of grid, so the floor asserted is \
+         {floor_cols} columns, which GTK's one-column floor already meets",
+        wolf_core::MIN_PANE_COLS,
+        cell.cell_w
+    );
+    let floor_drag_x = CAGE_OUTPUT_W_EXPECTED - FLOOR_DRAG_EDGE_PX;
+    assert!(
+        exact_f64(
+            CAGE_OUTPUT_W_EXPECTED - floor_drag_x,
+            "the space the drag leaves"
+        ) < floor_px,
+        "{SMOKE}: premise: the drag to x {floor_drag_x} leaves the right pane \
+         {FLOOR_DRAG_EDGE_PX} px, which must be under the floor's {floor_px} px, or the drag \
+         never reaches the floor"
+    );
+
+    let runtime_dir = require_smoke_env();
+    // A fresh temp cwd with no fixture: this smoke opens no file and renders nothing it asserts on.
+    let cwd = make_temp_cwd();
+    let w_base = cwd.join("divider_floor_base.txt");
+    let w_floor = cwd.join("divider_floor_dragged.txt");
+    let wins = cwd.join("divider_floor_windows.txt");
+    // Outside the cwd, which the sidebar watches: the bisection writes and removes it per probe.
+    let probe = runtime_dir.join("wolf_gnome_divider_floor_probe.txt");
+    let out_png = runtime_dir.join("wolf_gnome_divider_floor_smoke.png");
+    for path in [&w_base, &w_floor, &wins, &probe, &out_png] {
+        clear_evidence(path, SMOKE);
+    }
+
+    let (d0_lo, d0_hi) = divider_seed_span(1, COLUMNS);
+    let d0_lo_env = d0_lo.to_string();
+    let d0_hi_env = d0_hi.to_string();
+    let steps_env = BISECT_STEPS.to_string();
+    let drag_env = floor_drag_x.to_string();
+    let status = run_pointer_scenario(
+        &format!("{POINTER_DIVIDER_HELPERS}\n{POINTER_DIVIDER_FLOOR_BODY}"),
+        &cwd,
+        &runtime_dir,
+        &out_png,
+        &[
+            ("PROBE_FILE", probe.as_os_str()),
+            ("WINS", wins.as_os_str()),
+            ("W_BASE", w_base.as_os_str()),
+            ("W_FLOOR", w_floor.as_os_str()),
+            ("D0_LO", OsStr::new(&d0_lo_env)),
+            ("D0_HI", OsStr::new(&d0_hi_env)),
+            ("BISECT_STEPS", OsStr::new(&steps_env)),
+            ("FLOOR_DRAG_X", OsStr::new(&drag_env)),
+        ],
+    );
+    assert!(
+        status.code() != Some(21),
+        "{SMOKE}: the cage scenario exited 21: the bisection seeds ({d0_lo}, {d0_hi}) focused the \
+         same window, so they do not straddle the divider; the scenario's stderr lists what moves \
+         them. PNG kept at {}.",
+        out_png.display()
+    );
+    assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &out_png);
+    assert_png_present(SMOKE, &out_png);
+
+    let extents = read_output_extents(&cwd, SMOKE);
+    for (label, x) in [
+        ("the LO seed", d0_lo),
+        ("the HI seed", d0_hi),
+        ("the drag's release", floor_drag_x),
+    ] {
+        assert_inside_extents(SMOKE, label, (x, i64::from(PROBE_Y)), extents);
+    }
+
+    // Only for messages: Neovim numbers windows by its layout, not by the panes' order on screen.
+    let numbering = read_ints(&wins, 2, SMOKE);
+    let w0 = read_ints(&w_base, 3, SMOKE);
+    let w1 = read_ints(&w_floor, 3, SMOKE);
+    for (label, widths) in [("the baseline", &w0), ("after the drag", &w1)] {
+        assert_eq!(
+            widths[2],
+            EXPECTED_WINDOWS,
+            "{SMOKE}: Neovim reports {} windows {label}, expected {EXPECTED_WINDOWS} after one \
+             `<C-w>v`, so the two widths are not the two panes. Widths {widths:?}, window \
+             numbering {numbering:?}. PNG kept at {}.",
+            widths[2],
+            out_png.display()
+        );
+    }
+
+    assert!(
+        w1[0] >= w0[0] + MIN_DRAG_CELLS,
+        "{SMOKE}: the left pane is {} columns after the drag and was {}, less than the \
+         {MIN_DRAG_CELLS} that count as a drag that moved the handle. Widths at the baseline \
+         {:?}, after the drag to x {floor_drag_x} {:?}, window numbering {numbering:?}. PNG kept \
+         at {}.",
+        w1[0],
+        w0[0],
+        &w0[..2],
+        &w1[..2],
+        out_png.display()
+    );
+    assert!(
+        w1[1] >= floor_cols,
+        "{SMOKE}: the right pane is {} columns after a drag to x {floor_drag_x}, under the \
+         {floor_cols} columns of a pane at MIN_PANE_COLS {} cells of the pane area. Widths at the \
+         baseline {:?}, after the drag {:?}, window numbering {numbering:?}. PNG kept at {}.",
+        w1[1],
+        wolf_core::MIN_PANE_COLS,
+        &w0[..2],
+        &w1[..2],
         out_png.display()
     );
 }

@@ -190,9 +190,9 @@ pub struct WolfCore {
     nvim: RefCell<NvimProcess>,
     snapshot: SharedSnapshot,
     /// The drainable layout-intent queue. The redraw handler pushes parsed
-    /// `wolf_layout` intents here; the front-end consumes them via
-    /// [`WolfCore::drain_intents`] on wake, or the pane model through
-    /// [`WolfCore::sync_panes`].
+    /// `wolf_layout` intents here; the pane model takes them through
+    /// [`WolfCore::sync_panes`], and [`WolfCore::drain_intents`] hands them to a caller that
+    /// does not sync.
     intents: IntentQueue,
     /// The drainable command queue. The redraw handler pushes user-triggered
     /// `wolf_command` commands (`:Wolf<Pascal>` Ex-commands / `require('wolf')`
@@ -1096,9 +1096,8 @@ impl WolfCore {
     ///
     /// Blocks briefly on the captive nvim through [`block_on_queued`](Self::block_on_queued), behind
     /// input queued before it. No
-    /// [`LayoutIntent::Split`] is emitted, so the caller binds the window it is handed: core's
-    /// pane model, or a front-end that keeps its own pane tree. An
-    /// RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
+    /// [`LayoutIntent::Split`] is emitted, so core's pane model binds the window it is handed.
+    /// An RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
     /// returns `0` too, its error shown as a toast.
     #[must_use]
     pub fn open_split_left(&self, path: &Path) -> i64 {
@@ -1465,13 +1464,8 @@ impl WolfCore {
         self.send_input(InputEvent::ToggleFullWidth);
     }
 
-    /// Drains and returns all pending layout intents (in arrival order).
-    ///
-    /// A front-end that keeps its own pane tree calls this on each wake that runs its editor
-    /// pass, which a pending intent
-    /// forces ([`has_pending_intents`](Self::has_pending_intents)), to consume any
-    /// `wolf_layout` intents (splits / focus-direction moves) the redraw handler has pushed
-    /// since the last drain. Returns an empty `Vec` if none are pending.
+    /// Drains and returns all pending layout intents (in arrival order). Returns an empty
+    /// `Vec` if none are pending.
     ///
     /// A caller that reads [`pane_layout`](Self::pane_layout) never calls this: the pane model
     /// takes the same intents through [`sync_panes`](Self::sync_panes).

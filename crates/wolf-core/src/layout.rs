@@ -5,8 +5,7 @@
 //! overridden in `runtime/nvim/init.lua` to `rpcnotify` a `wolf_layout` payload
 //! instead of (or in addition to) performing the native window op. [`crate::redraw`]
 //! parses that payload into a [`LayoutIntent`] and pushes it onto a drainable
-//! queue, which core's pane model takes through [`crate::api::WolfCore::sync_panes`], or a
-//! front-end that keeps its own pane tree through [`crate::api::WolfCore::drain_intents`].
+//! queue, which core's pane model takes through [`crate::api::WolfCore::sync_panes`].
 //!
 //! Asymmetry: a SPLIT is PERFORMED by nvim (so it really creates the
 //! window + grid and emits `win_pos`) AND reported as a [`LayoutIntent::Split`] so
@@ -65,8 +64,8 @@ pub enum LayoutIntent {
         win: i64,
     },
     /// A PURE focus-move request. `from` is the window that was current when the
-    /// chord fired. nvim did NOT change focus; core's pane model, or a front-end that
-    /// keeps its own tree, resolves the neighbour in `dir` and moves Neovim there.
+    /// chord fired. nvim did NOT change focus; core's pane model resolves the neighbour in
+    /// `dir` and moves Neovim there.
     FocusDir {
         /// The direction to move focus.
         dir: FocusDir,
