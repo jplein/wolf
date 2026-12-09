@@ -1,9 +1,10 @@
-//! Table-driven tests for the application-state seam of `wolf_gnome::state_seam`: the launch
-//! plans `restore_plans` makes of a saved `wolf_core::app_state::WindowState`
-//! (`specs/application-state.md` §5), and the entries the save side builds of the live windows
-//! (§2 and §4), each window carrying its ID and each tab named by its core's ID, the schedule `present_after` gives a restore's
-//! presents, and the size a new window takes (§7). The per-tab extras are here too: the sidebar
-//! and drawer share each tab plans and hands its core, and when a restored search runs.
+//! Table-driven tests for the application-state seam of `wolf_gnome::state_seam`: the launch plans
+//! `restore_plans` makes of a saved `wolf_core::app_state::WindowState`
+//! (`specs/application-state.md` §5), and the entries the save side builds of the live windows (§2
+//! and §4), each window carrying its ID and each tab named by its core's ID, the schedule
+//! `present_after` gives a restore's presents, and the size a new window takes (§7). The per-tab
+//! extras are here too: the sidebar and drawer share each tab plans and hands its core, and when a
+//! restored search runs.
 //!
 //! Pure: no display, no Neovim and no filesystem. `is_dir` answers from a fixed list, so a
 //! directory is "missing" by not being on it, and every expected value is written out by hand.

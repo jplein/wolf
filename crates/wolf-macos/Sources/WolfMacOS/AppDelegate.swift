@@ -988,15 +988,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     if let windows = gatherTree() { commitTree(windows) }
   }
 
-  /// Walks the live window/tab tree into the windows a commit writes. Only views that
-  /// are not torn down count. Windows are grouped by their native tab group (a solo
-  /// window is its own group); tab order comes from `tabGroup.windows`. Each group's
-  /// frame is its selected tab's normal frame, else any member's, else the selected
-  /// window's frame. Every tab hands its core its folder flag and sidebar
-  /// (`pushTabState()`) and is named by its core's tab ID, since each core posts its own tab.
-  /// Each window carries its tab group's ID (`TabGroupIds`), and `SessionSeam.windowState`
-  /// orders the windows by the stacking order and merges `orphanWindows` in. `SessionSeam.committedWindows` decides whether anything is
-  /// committed at all: `nil` commits nothing.
+  /// Walks the live window/tab tree into the windows a commit writes. Only views that are not torn
+  /// down count. Windows are grouped by their native tab group (a solo window is its own group);
+  /// tab order comes from `tabGroup.windows`. Each group's frame is its selected tab's normal
+  /// frame, else any member's, else the selected window's frame. Every tab hands its core its
+  /// folder flag and sidebar (`pushTabState()`) and is named by its core's tab ID, since each core
+  /// posts its own tab. Each window carries its tab group's ID (`TabGroupIds`), and
+  /// `SessionSeam.windowState` orders the windows by the stacking order and merges `orphanWindows`
+  /// in. `SessionSeam.committedWindows` decides whether anything is committed at all: `nil` commits
+  /// nothing.
   private func gatherTree() -> [WindowStateCodec.Window]? {
     let gathered = liveGroups().map { group in
       SessionSeam.LiveWindow(

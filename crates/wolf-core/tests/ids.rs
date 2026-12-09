@@ -4,8 +4,8 @@
 //! that form only, and carried through serde as the same string.
 //!
 //! The cases below pin that form on `TabId`, and [`random_window_ids_are_version_4_and_round_trip`]
-//! on `WindowId`. Every malformed form below is one a lenient parser would plausibly accept: hyphens stripped,
-//! a sign `u128::from_str_radix` takes, surrounding whitespace, braces.
+//! on `WindowId`. Every malformed form below is one a lenient parser would plausibly accept:
+//! hyphens stripped, a sign `u128::from_str_radix` takes, surrounding whitespace, braces.
 
 use std::collections::HashSet;
 

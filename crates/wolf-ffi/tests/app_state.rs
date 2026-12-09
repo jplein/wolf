@@ -5,9 +5,9 @@
 //!
 //! It drives the builder over the process-wide app-state store, which opens `wolf.sqlite` in
 //! `WOLF_STATE_DIR`, and reads every value back through the accessors, each window's and whole
-//! tab's ID included. The project state read
-//! picks its tab by `specs/application-state.md` §4's rule, so the recency the builder submits
-//! decides which of two tabs in one directory is read back.
+//! tab's ID included. The project state read picks its tab by `specs/application-state.md` §4's
+//! rule, so the recency the builder submits decides which of two tabs in one directory is read
+//! back.
 //!
 //! A second submit then pins a window's `minimized` flag, set on the last window only, and
 //! `FfiAppTab::restored`, which applies §5's restore rules to a read-back tab: an edit pane on a

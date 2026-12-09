@@ -175,11 +175,11 @@ public enum SessionSeam {
 
   /// The windows a commit writes, frontmost first, with minimized windows behind the rest.
   ///
-  /// Each window carries its live window's ID. Each live window names every tab by its core's
-  /// tab ID, and is dropped when it has none; the store leaves out a tab whose core has posted
-  /// nothing (`app_state::join_windows`). Its `activeTab` is the selected tab's index, or the
-  /// most recently focused tab's when none is selected. `orphans`, the saved windows no live view took, merge in after the live windows
-  /// of their class, minimized or not, keeping their own order.
+  /// Each window carries its live window's ID. Each live window names every tab by its core's tab
+  /// ID, and is dropped when it has none; the store leaves out a tab whose core has posted nothing
+  /// (`app_state::join_windows`). Its `activeTab` is the selected tab's index, or the most recently
+  /// focused tab's when none is selected. `orphans`, the saved windows no live view took, merge in
+  /// after the live windows of their class, minimized or not, keeping their own order.
   public static func windowState(
     live: [LiveWindow], stacking: StackingOrder, orphans: [WindowStateCodec.Window]
   ) -> [WindowStateCodec.Window] {
