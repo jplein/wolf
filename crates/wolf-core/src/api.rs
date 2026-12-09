@@ -1954,6 +1954,17 @@ impl WolfCore {
         self.queue_bind_terminal(id, TerminalTarget::Window(0))
     }
 
+    /// New Terminal: opens a new terminal of the user's shell in Neovim's current window, the
+    /// drawer included, as a typed `:terminal` does there (fire-and-forget via
+    /// [`InputEvent::NewTerminal`]).
+    ///
+    /// Neovim's current window is the active pane behind every queued `FocusWin`. Core starts
+    /// the terminal in that window's tabpage cwd and binds it there once `init.lua`'s
+    /// `wolf_terminal_open` notification arrives, so nothing here waits on the fork.
+    pub fn new_terminal(&self) {
+        self.send_input(InputEvent::NewTerminal);
+    }
+
     /// Every running terminal, ascending by id, with its program, its shell's directory as
     /// [`terminal_cwd`](Self::terminal_cwd) reads it, whether a program other than the shell
     /// holds its foreground, and the window showing it. Brief locks and one `tcgetpgrp` per

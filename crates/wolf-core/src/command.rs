@@ -145,6 +145,14 @@ declare_commands! {
         /// tab, once the tab's Neovim finds nothing unsaved. It is also what the `:q`
         /// and `:qa` families send.
         CloseTab,
+        /// Open a new terminal of the user's shell in the active pane, the terminal drawer
+        /// included, as `:terminal` does there.
+        NewTerminal,
+        /// Open the terminal picker to show one of the tab's terminals in the active pane, or in
+        /// the drawer when the drawer is the active pane.
+        ShowTerminal,
+        /// Open the terminal picker to hang one of the tab's terminals up.
+        KillTerminal,
     }
 }
 
@@ -412,6 +420,27 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
         ex_command: "WolfCloseTab",
         title: "Close Tab",
         menu: MenuGroup::File,
+    },
+    CommandSpec {
+        command: Command::NewTerminal,
+        id: "new_terminal",
+        ex_command: "WolfNewTerminal",
+        title: "New Terminal",
+        menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::ShowTerminal,
+        id: "show_terminal",
+        ex_command: "WolfShowTerminal",
+        title: "Show Terminal…",
+        menu: MenuGroup::View,
+    },
+    CommandSpec {
+        command: Command::KillTerminal,
+        id: "kill_terminal",
+        ex_command: "WolfKillTerminal",
+        title: "Kill Terminal…",
+        menu: MenuGroup::View,
     },
 ];
 

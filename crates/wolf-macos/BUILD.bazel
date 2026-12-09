@@ -107,6 +107,7 @@ swift_library(
         "Sources/WolfKeyMap/Terminal/TerminalDamage.swift",
         "Sources/WolfKeyMap/Terminal/TerminalGeometry.swift",
         "Sources/WolfKeyMap/Terminal/TerminalInputSeam.swift",
+        "Sources/WolfKeyMap/Terminal/TerminalPickerSeam.swift",
         "Sources/WolfKeyMap/TitlebarBackground.swift",
         "Sources/WolfKeyMap/WindowCloseSeam.swift",
     ] + ["//crates/wolf-ffi:generated_swift"],

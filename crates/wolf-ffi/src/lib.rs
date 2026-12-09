@@ -17,9 +17,9 @@
 //! - [`FfiTerminalFrame`] — an opaque handle on one terminal session's published
 //!   frame, read row by row through [`FfiTerminalFrame::row_cells`]; the session calls
 //!   are `WolfCoreHandle` methods named `terminal_*`, plus `open_terminal`,
-//!   `bind_terminal`, `queue_bind_terminal`, `show_terminal`, `resize_terminal`,
-//!   `close_terminal` and `live_terminals`; `terminal_list` returns an [`FfiTerminalInfo`]
-//!   per live terminal.
+//!   `bind_terminal`, `queue_bind_terminal`, `show_terminal`, `new_terminal`,
+//!   `resize_terminal`, `close_terminal` and `live_terminals`; `terminal_list` returns an
+//!   [`FfiTerminalInfo`] per live terminal.
 //! - [`FfiGridFrame`] — an opaque handle on one editor grid's published frame, taken in
 //!   constant time; its rows are read through [`FfiGridFrame::row`], each an [`FfiGridRow`]
 //!   of flat per-cell arrays, and its cursor through [`FfiGridFrame::cursor`].
@@ -488,6 +488,9 @@ mod ffi {
         // Show Terminal's call: `queue_bind_terminal` into the active pane, the drawer included,
         // moving it from any other window; false for an id with no running terminal or a gone core.
         fn show_terminal(&self, id: u64) -> bool;
+        // New Terminal's call: opens a terminal in Neovim's current window, the drawer included,
+        // as `:terminal` does there; a no-op when the core is gone.
+        fn new_terminal(&self);
         // Each running terminal, ascending, for the terminal picker; empty when the core is gone.
         fn terminal_list(&self) -> Vec<FfiTerminalInfo>;
         // The text of session `id`'s selection; "" when nothing is selected.

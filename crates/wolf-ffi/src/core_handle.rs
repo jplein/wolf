@@ -1771,6 +1771,16 @@ impl WolfCoreHandle {
         })
     }
 
+    /// New Terminal's call: opens a new terminal in Neovim's current window, the drawer
+    /// included, through [`WolfCore::new_terminal`]. A no-op once the core is shut down.
+    pub fn new_terminal(&self) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.new_terminal();
+            }
+        })
+    }
+
     /// Each running terminal, ascending by id, through [`WolfCore::terminal_list`]; empty once
     /// the core is shut down.
     #[must_use]

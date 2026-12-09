@@ -191,6 +191,15 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::SplitVertical => UiAction::SplitVertical,
         Command::ZoomPane => UiAction::ZoomPane,
         Command::CloseTab => UiAction::CloseTab,
+        Command::NewTerminal => UiAction::Deferred(
+            "opening a terminal in the focused pane needs the GTK half of the terminal commands",
+        ),
+        Command::ShowTerminal => {
+            UiAction::Deferred("showing a hidden terminal needs a GTK terminal picker")
+        }
+        Command::KillTerminal => {
+            UiAction::Deferred("hanging a terminal up by name needs a GTK terminal picker")
+        }
     }
 }
 
@@ -452,6 +461,21 @@ mod tests {
             desc: "30 CloseTab: closes the selected tab once its Neovim finds nothing unsaved, and the window on its last tab",
             command: Command::CloseTab,
             want: Want::Exact(UiAction::CloseTab),
+        },
+        Case {
+            desc: "31 NewTerminal: deferred until the GTK terminal commands",
+            command: Command::NewTerminal,
+            want: Want::Deferred,
+        },
+        Case {
+            desc: "32 ShowTerminal: deferred until a GTK terminal picker",
+            command: Command::ShowTerminal,
+            want: Want::Deferred,
+        },
+        Case {
+            desc: "33 KillTerminal: deferred until a GTK terminal picker",
+            command: Command::KillTerminal,
+            want: Want::Deferred,
         },
     ];
 

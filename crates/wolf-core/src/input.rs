@@ -376,6 +376,11 @@ pub enum InputEvent {
         /// Where its placeholder goes.
         target: TerminalTarget,
     },
+    /// Open a new terminal of the user's shell in Neovim's current window, as a typed
+    /// `:terminal` does (delegated to the init.lua `wolf_open_terminal` helper, whose
+    /// `wolf_terminal_open` notification has core start the terminal in the window's tabpage
+    /// cwd and bind it there). Sent by [`crate::WolfCore::new_terminal`].
+    NewTerminal,
     /// Toggle the active buffer's content width between the default column cap
     /// (`PaneContainerView.maxGridCols` on macOS, `editor_inset::MAX_GRID_COLS` on GTK)
     /// and full pane width (delegated to the init.lua `wolf_toggle_full_width` helper,
@@ -467,6 +472,7 @@ impl InputEvent {
             | InputEvent::SetBackground { .. }
             | InputEvent::ToggleTerminal { .. }
             | InputEvent::BindTerminal { .. }
+            | InputEvent::NewTerminal
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
@@ -504,6 +510,7 @@ impl InputEvent {
             | InputEvent::SetBackground { .. }
             | InputEvent::ToggleTerminal { .. }
             | InputEvent::BindTerminal { .. }
+            | InputEvent::NewTerminal
             | InputEvent::ToggleFullWidth
             | InputEvent::SetUiFocus { .. }
             | InputEvent::RegisterWait { .. }
@@ -674,6 +681,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         }
         InputEvent::ToggleTerminal { id } => toggle_terminal(nvim, *id).await,
         InputEvent::BindTerminal { id, target } => bind_terminal(nvim, *id, *target).await,
+        InputEvent::NewTerminal => new_terminal(nvim).await,
         InputEvent::ToggleFullWidth => toggle_full_width(nvim).await,
         InputEvent::SetUiFocus { gained } => set_ui_focus(nvim, *gained).await,
         InputEvent::RegisterWait { path, id } => register_wait(nvim, path, *id).await,
@@ -999,6 +1007,20 @@ async fn bind_terminal(
                 Value::from(win),
                 Value::from(split),
             ]),
+        ],
+    )
+    .await
+}
+
+/// Opens a new terminal in the current window via the init.lua `wolf_open_terminal` helper,
+/// invoked over `nvim_exec_lua`: the path a typed `:terminal` takes.
+async fn new_terminal(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::OpenTerminal.call_without_args()),
+            Value::Array(vec![]),
         ],
     )
     .await

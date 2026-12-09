@@ -50,6 +50,9 @@ impl FfiCommand {
             Command::SplitVertical => command_kind::SPLIT_VERTICAL,
             Command::ZoomPane => command_kind::ZOOM_PANE,
             Command::CloseTab => command_kind::CLOSE_TAB,
+            Command::NewTerminal => command_kind::NEW_TERMINAL,
+            Command::ShowTerminal => command_kind::SHOW_TERMINAL,
+            Command::KillTerminal => command_kind::KILL_TERMINAL,
         };
         Self { kind }
     }

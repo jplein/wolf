@@ -126,12 +126,18 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// candidates are snapshotted at open and re-filtered synchronously per
   /// keystroke.
   private(set) var bufferPicker: BufferPickerView?
+  /// The terminal-picker overlays of Show Terminal and Kill Terminal, one per mode. No wake bridge:
+  /// their terminals are listed at open and re-filtered synchronously per keystroke.
+  private(set) var showTerminalPicker: TerminalPickerView?
+  private(set) var killTerminalPicker: TerminalPickerView?
   /// The panel hosts owning each picker's borderless child window (strong; the
   /// panel owns its picker view as `contentView`). Nulled in `teardown()` after
   /// each picker's `close()` dismisses its panel.
   private var pickerHost: PickerPanelHost?
   private var paletteHost: PickerPanelHost?
   private var bufferPickerHost: PickerPanelHost?
+  private var showTerminalPickerHost: PickerPanelHost?
+  private var killTerminalPickerHost: PickerPanelHost?
   /// The centered "Open folder…" overlay, present only while `hasFolder == false`;
   /// hidden by `didOpenFolder()` on the empty-state → open-project transition.
   private var emptyState: EmptyStateView?
@@ -281,6 +287,24 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     self.bufferPickerHost = bufferPickerHost
     bufferPicker.onActivate = { [weak self] row in self?.activateBufferRow(row) }
     self.bufferPicker = bufferPicker
+
+    // The terminal pickers, each in its own child panel; activation acts by the picker's mode.
+    let showTerminalPicker = TerminalPickerView(
+      handle: handle, paneContainer: paneContainer, mode: .show)
+    let showTerminalPickerHost = PickerPanelHost(
+      parentWindow: window, paneContainer: paneContainer, contentView: showTerminalPicker,
+      onResignKey: { [weak showTerminalPicker] in showTerminalPicker?.close() })
+    showTerminalPicker.host = showTerminalPickerHost
+    self.showTerminalPickerHost = showTerminalPickerHost
+    self.showTerminalPicker = showTerminalPicker
+    let killTerminalPicker = TerminalPickerView(
+      handle: handle, paneContainer: paneContainer, mode: .kill)
+    let killTerminalPickerHost = PickerPanelHost(
+      parentWindow: window, paneContainer: paneContainer, contentView: killTerminalPicker,
+      onResignKey: { [weak killTerminalPicker] in killTerminalPicker?.close() })
+    killTerminalPicker.host = killTerminalPickerHost
+    self.killTerminalPickerHost = killTerminalPickerHost
+    self.killTerminalPicker = killTerminalPicker
 
     switch placement {
     case .system: break
@@ -526,6 +550,15 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     bufferPicker?.open()
   }
 
+  /// Opens the terminal picker of `mode` (Show Terminal… or Kill Terminal…) over this tab's
+  /// running terminals.
+  func openTerminalPicker(_ mode: TerminalPickerSeam.Mode) {
+    switch mode {
+    case .show: showTerminalPicker?.open()
+    case .kill: killTerminalPicker?.open()
+    }
+  }
+
   /// Opens the chosen row's buffer in the active pane, routed by the pane's
   /// mode: a PREVIEW pane previews the buffer (`preview_buffer`, falling back to
   /// a plain `switch_buffer` when the buffer is not previewable — the pane
@@ -645,6 +678,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// `PaneContainerView.toggleTerminal()`, which unzooms first.
   func toggleTerminal() {
     paneContainer?.toggleTerminal()
+  }
+
+  /// New Terminal: opens a terminal in this window's active pane, the drawer included, through
+  /// `PaneContainerView.newTerminal()`.
+  func newTerminal() {
+    paneContainer?.newTerminal()
   }
 
   /// Zoom Pane: toggles this window's active pane between zoomed and not, through
@@ -1118,11 +1157,17 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     palette = nil
     bufferPicker?.close()
     bufferPicker = nil
+    showTerminalPicker?.close()
+    showTerminalPicker = nil
+    killTerminalPicker?.close()
+    killTerminalPicker = nil
     // Each `close()` above already dismissed its panel (removing the child
     // window); drop the hosts so no dangling panel survives.
     pickerHost = nil
     paletteHost = nil
     bufferPickerHost = nil
+    showTerminalPickerHost = nil
+    killTerminalPickerHost = nil
 
     if closeGate.closeUnchecked {
       tabCore.kill()

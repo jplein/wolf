@@ -1,6 +1,6 @@
 //! Integration tests of the `wolf-ffi` terminal-session bridge: `WolfCoreHandle`'s
-//! `open_terminal`, `bind_terminal`, `show_terminal`, `terminal_frame`, the input calls,
-//! `resize_terminal`, `close_terminal`, `live_terminals`, `terminal_list`,
+//! `open_terminal`, `bind_terminal`, `show_terminal`, `new_terminal`, `terminal_frame`, the
+//! input calls, `resize_terminal`, `close_terminal`, `live_terminals`, `terminal_list`,
 //! `terminal_selection_text`, `set_terminal_shown` and `has_pending_intents`, the opaque
 //! `FfiTerminalFrame`, `FfiTerminalCell` and `FfiTerminalInfo` read paths, and
 //! `FfiWinBuffer::terminal`.
@@ -676,6 +676,48 @@ fn the_terminal_list_and_show_cross_the_bridge() {
         rows.iter().any(|row| row.5 && row.4 != 0),
         "after toggle_terminal() opened the drawer, a row must read in_drawer() true with its \
          window; the list reads {rows:?}"
+    );
+
+    handle.shutdown();
+}
+
+/// `new_terminal` opens a terminal of the user's shell in Neovim's current window, as a typed
+/// `:terminal` does: that window shows it, and `terminal_list` reports it there, `sh` in the
+/// core's cwd at a prompt and outside the drawer.
+#[test]
+fn new_terminal_opens_in_the_current_window() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    common::pin_default_shell();
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let cwd_text = cwd.to_string_lossy().into_owned();
+    let handle = start_attached(&cwd);
+    let original = active_window(&handle);
+    assert!(
+        handle.live_terminals().is_empty(),
+        "premise: a fresh core runs no terminal, but live_terminals() reads {:?}",
+        handle.live_terminals()
+    );
+
+    handle.new_terminal();
+    let id = poll_last(|| handle.win_buffer(original).terminal(), |id| *id != 0);
+    assert_ne!(
+        id,
+        0,
+        "after new_terminal() the current window {original} must show a terminal, but its \
+         terminal() reads 0 and live_terminals() reads {:?}. No live terminal means the call \
+         never opened one; one live elsewhere means it opened outside the current window",
+        handle.live_terminals()
+    );
+
+    let want = (id, "sh".to_owned(), cwd_text, false, original, false);
+    let row = poll_last(|| list_row(&handle, id), |row| row.as_ref() == Some(&want));
+    assert_eq!(
+        row,
+        Some(want),
+        "terminal_list() must report {id} as (id, program, cwd, running, win, in_drawer): the \
+         user's `sh` in the core's cwd, at a prompt, in window {original}, not the drawer"
     );
 
     handle.shutdown();

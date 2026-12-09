@@ -80,6 +80,14 @@ public enum CommandKind: CaseIterable {
   /// Close Tab: close the tab, and its window when that is the window's only tab, once the
   /// tab's Neovim finds nothing unsaved. It is also what the `:q` and `:qa` families send.
   case closeTab
+  /// Open a new terminal of the user's shell in the active pane, the terminal drawer included,
+  /// as `:terminal` does there.
+  case newTerminal
+  /// Open the terminal picker to show one of the tab's terminals in the active pane, or in the
+  /// drawer when the drawer is the active pane.
+  case showTerminal
+  /// Open the terminal picker to hang one of the tab's terminals up.
+  case killTerminal
 
   /// Maps an FFI command-kind discriminant to its case, or `nil` for any value no case
   /// holds, a retired one included, which is reported, so no command runs. Guards the
@@ -117,6 +125,9 @@ public enum CommandKind: CaseIterable {
     case 29: self = .splitVertical
     case 30: self = .zoomPane
     case 31: self = .closeTab
+    case 32: self = .newTerminal
+    case 33: self = .showTerminal
+    case 34: self = .killTerminal
     default:
       UnknownDiscriminant.report(UInt64(ffi), table: "command_kind")
       return nil
@@ -158,6 +169,9 @@ public enum CommandKind: CaseIterable {
     case .splitVertical: 29
     case .zoomPane: 30
     case .closeTab: 31
+    case .newTerminal: 32
+    case .showTerminal: 33
+    case .killTerminal: 34
     }
   }
 }

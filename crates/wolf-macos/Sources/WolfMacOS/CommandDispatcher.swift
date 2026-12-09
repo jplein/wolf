@@ -85,6 +85,12 @@ enum CommandDispatcher {
       controller?.splitPane(.vertical)
     case .zoomPane:
       controller?.zoomPane()
+    case .newTerminal:
+      controller?.newTerminal()
+    case .showTerminal:
+      controller?.openTerminalPicker(.show)
+    case .killTerminal:
+      controller?.openTerminalPicker(.kill)
     case .closeTab:
       // windowShouldClose decides whether to ask the tab's Neovim; a drained close_tab arrives
       // confirmed, so it is let through unasked.

@@ -881,6 +881,10 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$show_terminal(ptr, id)
     }
 
+    public func new_terminal() {
+        __swift_bridge__$WolfCoreHandle$new_terminal(ptr)
+    }
+
     public func terminal_list() -> RustVec<FfiTerminalInfo> {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$terminal_list(ptr))
     }

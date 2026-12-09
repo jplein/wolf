@@ -36,6 +36,9 @@ enum AppMenu {
     static let previewInOtherPane = Int(CommandKind.previewInOtherPane.ffi)
     static let editInOtherPane = Int(CommandKind.editInOtherPane.ffi)
     static let closeTab = Int(CommandKind.closeTab.ffi)
+    static let newTerminal = Int(CommandKind.newTerminal.ffi)
+    static let showTerminal = Int(CommandKind.showTerminal.ffi)
+    static let killTerminal = Int(CommandKind.killTerminal.ffi)
   }
 
   /// The dynamic submenus `install` hands back to the coordinator: the Window
@@ -260,8 +263,8 @@ enum AppMenu {
   /// `⇧⌘f` / a separator / Reset Font Size `⌘0` / Increase Font Size `⌘=` /
   /// Decrease Font Size `⌘-` / a separator / Command Palette… `⌘p` / Buffer
   /// Picker… `⌘e` / Preview / Edit / Preview in Another Pane / Edit in Another
-  /// Pane / Terminal `` ⌃` `` / a separator / Enter Full Screen `⌃⌘f`). The
-  /// font-size, palette, preview and terminal titles mirror
+  /// Pane / Terminal `` ⌃` `` / New Terminal / Show Terminal… / Kill Terminal… / a separator /
+  /// Enter Full Screen `⌃⌘f`). The font-size, palette, preview and terminal titles mirror
   /// `wolf_core::COMMAND_SPECS`.
   ///
   /// Project / Search are AppDelegate-targeted view-state items
@@ -351,6 +354,16 @@ enum AppMenu {
       commandItem(
         title: "Terminal", tag: Tag.terminal, keyEquivalent: "`",
         target: target, modifiers: .control))
+    // View > New Terminal, Show Terminal… and Kill Terminal…: always enabled, no key equivalents.
+    menu.addItem(
+      commandItem(
+        title: "New Terminal", tag: Tag.newTerminal, keyEquivalent: "", target: target))
+    menu.addItem(
+      commandItem(
+        title: "Show Terminal…", tag: Tag.showTerminal, keyEquivalent: "", target: target))
+    menu.addItem(
+      commandItem(
+        title: "Kill Terminal…", tag: Tag.killTerminal, keyEquivalent: "", target: target))
     // View > Use full width for content: always enabled; its checkmark tracks isFullWidthActive.
     menu.addItem(
       commandItem(

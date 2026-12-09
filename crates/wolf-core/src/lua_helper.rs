@@ -84,6 +84,7 @@ declare_helpers! {
     NewUntitled => "wolf_new_untitled",
     OpenPreview => "wolf_open_preview",
     OpenSplitLeft => "wolf_open_split_left",
+    OpenTerminal => "wolf_open_terminal",
     PathCmd => "wolf_path_cmd",
     PreviewBuffer => "wolf_preview_buffer",
     PreviewFile => "wolf_preview_file",

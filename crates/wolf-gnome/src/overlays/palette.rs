@@ -508,17 +508,20 @@ mod tests {
     const SMOKE_MRU_KEY: &str = "new_buffer";
 
     /// Every registry title [`SMOKE_QUERY`] matches, in the order `rank_matches`
-    /// ranks them.
+    /// ranks them: [`rank_palette`]'s candidates, before this crate's classification filter.
     ///
-    /// THREE of them, and all three are actionable: `Command::NewTab` is dispatched,
-    /// so this crate's classification filter removes none of them and
-    /// [`rank_palette`]'s candidates and [`palette_rows`]' rows are the same three
-    /// strings in the same order. They tie on `mru_group`, `mru_rank`, `score`,
-    /// `match_start` and `span`, and separate at `len` — 3, 7 and 10 characters — so
-    /// the shortest title takes the row Enter is pressed on.
+    /// They tie on `mru_group`, `mru_rank`, `score`, `match_start` and `span`, and
+    /// separate at `len` — 3, 7, 10 and 12 characters — so the shortest title takes the
+    /// row Enter is pressed on.
     ///
     /// A LITERAL list rather than a count, so a red names the title that moved and a
     /// reordering is caught as well as an addition.
+    const SMOKE_QUERY_CANDIDATES: [&str; 4] = ["New", "New Tab", "New Window", "New Terminal"];
+
+    /// The actionable rows [`palette_rows`] keeps of [`SMOKE_QUERY_CANDIDATES`], in the
+    /// same order: every candidate but `New Terminal`, whose `Command::NewTerminal` is
+    /// `Deferred` here. `Command::NewTab` and `Command::NewWindow` are dispatched, so the
+    /// filter keeps them.
     const SMOKE_QUERY_TITLES: [&str; 3] = ["New", "New Tab", "New Window"];
 
     /// The query the cage smoke
@@ -1511,8 +1514,8 @@ mod tests {
     ///
     /// "Exactly one row" is not available for this query, and the mechanism is what
     /// says so: `score_entry` matches a term as a case-insensitive SUBSEQUENCE of
-    /// `display`, and `New` is a PREFIX of both `New Tab` and `New Window`, so every
-    /// query that matches one matches all three. No query separates them, exactly as
+    /// `display`, and `New` is a PREFIX of `New Tab`, `New Window` and `New Terminal`, so
+    /// every query that matches one matches all four. No query separates them, exactly as
     /// no query separates `Preview` from `Preview in Another Pane` (see
     /// [`palette_rows_for_the_preview_smoke_rank_the_named_command_first`], which
     /// this test is shaped like). Chasing uniqueness here is therefore work that
@@ -1520,10 +1523,10 @@ mod tests {
     ///
     /// What makes the smoke deterministic is therefore the TIE-BREAK. `rank_matches`
     /// sorts on `(mru_group, mru_rank, Reverse(score), match_start, span, len,
-    /// display)`, and for the term `new` the three rows tie on the first five: each
+    /// display)`, and for the term `new` the four candidates tie on the first five: each
     /// scores 124 (component start + word start + contiguous), each matches from
-    /// index 0, and each spans 2. They separate at `len` — 3, 7 and 10 characters —
-    /// so the shortest title wins. That is the whole of why Enter runs New.
+    /// index 0, and each spans 2. They separate at `len` — 3, 7, 10 and 12 characters
+    /// — so the shortest title wins. That is the whole of why Enter runs New.
     ///
     /// ## Why THREE rows
     ///
@@ -1532,6 +1535,8 @@ mod tests {
     /// where that is checked rather than discovered: the smoke's own capture cannot
     /// tell a new tab from a new buffer, because the freshly selected `adw::TabPage`
     /// shows an empty pane exactly where the base file's heading was.
+    /// `New Terminal` matches the query too, but `Command::NewTerminal` is `Deferred`
+    /// here, so the filter drops its row and the actionable rows stay three.
     /// The value of this test is its GREEN — it is the tripwire that keeps
     /// `command_palette_chord_runs_the_selected_command_under_cage` activating the
     /// command it names — and its red is only ever the news that the tie-break moved.
@@ -1578,20 +1583,21 @@ mod tests {
              or that smoke's MRU assertion becomes unfalsifiable."
         );
 
-        // Precondition: the query collides three ways, so what follows tests a tie-break, not a rare query.
+        // Precondition: the query collides with several titles, so what follows tests a tie-break,
+        // not a rare query.
         let unfiltered = rank_palette(&[], &[], &[], SMOKE_QUERY, usize::MAX);
         let candidates: Vec<&str> = unfiltered.iter().map(|row| row.display.as_str()).collect();
         assert_eq!(
             candidates.as_slice(),
-            SMOKE_QUERY_TITLES.as_slice(),
+            SMOKE_QUERY_CANDIDATES.as_slice(),
             "`rank_palette`'s candidates for {SMOKE_QUERY:?}, BEFORE this crate's classification \
-             filter runs, are not the three titles the query is known to collide with. FEWER means \
+             filter runs, are not the titles the query is known to collide with. FEWER means \
              the ranking assertions below would be about a query that selects one or two titles \
              and would stop being statements about the `len` tie-break they name. MORE means a \
              registry title has started matching {SMOKE_QUERY:?} and is now competing for row 0 — \
              a title SHORTER than \"New\" would take the row the smoke presses Enter on, so \
              re-derive the tie-break before trusting that smoke. A different ORDER, with the same \
-             three titles, means `rank_matches`' key order itself moved."
+             titles, means `rank_matches`' key order itself moved."
         );
 
         let mrus: [Vec<String>; 2] = [Vec::new(), vec![Command::ClosePane.spec().id.to_string()]];
@@ -1602,9 +1608,9 @@ mod tests {
                 actionable.as_slice(),
                 SMOKE_QUERY_TITLES.as_slice(),
                 "`palette_rows`' ACTIONABLE rows for {SMOKE_QUERY:?} with command MRU {recent:?} \
-                 are not the three titles above, which the candidate assertion has just shown \
-                 `rank_palette` still produces — so what differs is this crate's classification \
-                 filter, not the ranking. TWO rows with \"New Tab\" missing means \
+                 are not the candidates above less the deferred \"New Terminal\", which the \
+                 candidate assertion has just shown `rank_palette` still produces — so what \
+                 differs is this crate's classification filter, not the ranking. TWO rows with \"New Tab\" missing means \
                  `Command::NewTab` was classified back to `Deferred`: the palette then offers no \
                  way to open a tab at all, and `command_action::tests::ui_action_table`'s case 17 \
                  and `dispatched_commands_are_the_expected_set` are red beside this. TWO rows with \

@@ -213,6 +213,12 @@ pub(crate) mod command_kind {
         /// Close Tab: close the tab, and its window on its last tab, once the tab's Neovim
         /// finds nothing unsaved. Also what the `:q` and `:qa` families send.
         CLOSE_TAB = 31,
+        /// Open a new terminal in the active pane, the drawer included, as `:terminal` does.
+        NEW_TERMINAL = 32,
+        /// Open the terminal picker to show a terminal in the active pane, the drawer included.
+        SHOW_TERMINAL = 33,
+        /// Open the terminal picker to hang a terminal up.
+        KILL_TERMINAL = 34,
     }
 
     /// The values no command holds: a removed command's, never reused. Swift decodes each as

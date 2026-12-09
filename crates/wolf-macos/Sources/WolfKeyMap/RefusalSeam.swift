@@ -45,6 +45,15 @@ public enum RefusalSeam {
   /// New Window failed: the new window's core did not start.
   public static let newWindowNotOpened = "New window not opened: its Neovim did not start"
 
+  /// Show Terminal refused: core's `show_terminal` answered `false`.
+  public static let terminalNotShown = "Terminal not shown: it has exited"
+
+  /// Show Terminal refused: the tab's `terminal_list` was empty.
+  public static let noTerminalToShow = "No terminal shown: this tab has no running terminal"
+
+  /// Kill Terminal refused: the tab's `terminal_list` was empty.
+  public static let noTerminalToKill = "No terminal killed: this tab has no running terminal"
+
   /// The workspace opened no application for `url`.
   public static func launchFailed(_ url: URL) -> String {
     "No application opened \(url.absoluteString)"
