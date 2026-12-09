@@ -15,10 +15,10 @@
 //!
 //! ## Why [`FONT_LICENSE_NOTICES`] is a `const` and not a function
 //!
-//! [`crate::markdown::render_html`] emits it into every document's `<head>`, and
-//! that head must be byte-identical on every render — the front-end's typing path
-//! swaps only the `<body>` and self-checks by comparing head lengths. A
-//! compile-time constant satisfies that by construction.
+//! [`crate::markdown::preview_head`] builds it into the one `<head>` that every preview
+//! page of a theme shares, and a front-end's typing path swaps only the body under that
+//! head, so the head must be the same on every page. A compile-time constant satisfies
+//! that by construction.
 //!
 //! ## Why the notices are separated with explicit newlines
 //!

@@ -634,8 +634,8 @@ exit 0
 ///
 /// - Measured with the page at a `file:` base, where all three images load: each draws as an
 ///   [`IM_SIDE_PX`]-pixel square of its exact colour, which [`colour_extent`] finds.
-/// - To be measured by the first run under the scheme: WebKitGTK refuses a `file:` subresource
-///   to a page whose base is the `wolf-preview` scheme.
+/// - Measured with the page at the `wolf-preview` base: WebKitGTK loads no `file:` subresource.
+///   S1b holds under the scheme and reddens with the base back at `file:`.
 #[test]
 fn preview_images_load_through_the_scheme_under_cage() {
     const SMOKE: &str = "preview_images_load_through_the_scheme_under_cage";

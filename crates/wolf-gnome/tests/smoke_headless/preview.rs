@@ -1166,10 +1166,10 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 /// which states the one MRU state that would invert `prv`. A screenshot cannot rank
 /// palette rows — the overlay is closed before `grim` fires.
 ///
-/// **The live edit takes the SWAP branch, not `load_html`.** The first load into a
-/// view records `</head>`'s offset; the second finds it unmoved and swaps the body.
-/// `crates/wolf-core/src/nvim.rs` documents the head as byte-identical across calls,
-/// which is the premise that branch rests on.
+/// **The live edit takes the SWAP branch, not `load_html`.** The first body into a
+/// view is a full load; a later body for the same source is swapped in place
+/// (`preview_ui::document_update`). Every page carries the one head
+/// `wolf_core::markdown::preview_head` builds once, which is the premise that branch rests on.
 ///
 /// ## Assertions, classified
 ///
@@ -3854,7 +3854,7 @@ fn kc_click_point() -> (i64, i64) {
 /// None. A missing readback is the preamble's own `exit 14`.
 const KC_BODY: &str = r#"
 # PREVIEW_SETTLE -- the cold-open budget POINTER_LINK_BODY documents: the blocking
-# open RPC, the WebProcess spawn, the blocking render and the full load.
+# open RPC, the WebProcess spawn, core's render and the full load.
 PREVIEW_SETTLE=2.0
 
 # Every buffer in the current tabpage, comma-joined: a preview scratch's own name
@@ -4126,7 +4126,7 @@ const PCA_ALPHA_TOLERANCE: f64 = 0.15;
 /// under `set -eu` carrying grim's own status.
 const PCA_BODY: &str = r#"
 # PREVIEW_SETTLE -- the cold-open budget POINTER_LINK_BODY documents: the blocking
-# open RPC, the WebProcess spawn, the blocking render and the full load.
+# open RPC, the WebProcess spawn, core's render and the full load.
 PREVIEW_SETTLE=2.0
 
 # The current window's buffer name.

@@ -541,9 +541,10 @@ extension PaneContainerView {
       PreviewLinkSeam.scrollIntoViewJS(fragmentId: fragment), in: previewWebViews[win])
   }
 
-  /// Repoints the preview `win` at the linked file `path` (a clicked `file://`
-  /// link). Asks core to `preview_file`; on success (`src > 0`) stashes any
-  /// `fragment` to scroll after the reload and requests a coalesced reload. On `0`
+  /// Repoints the preview `win` at the linked file `path` (a clicked local
+  /// link, `file:` or `wolf-preview:`, as core classifies it). Asks core to
+  /// `preview_file`; on success (`src > 0`) stashes any `fragment` to scroll
+  /// after the reload and requests a coalesced reload. On `0`
   /// the file goes to `openDeclinedFile(_:inPane:)`, which never hands it to its
   /// default application (specs/preview-trust.md#4-following-a-clicked-link).
   func previewFile(win: Int64, path: String, fragment: String?) {
