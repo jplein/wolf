@@ -2840,8 +2840,8 @@ pub(crate) const PREVIEW_THEME_EXITS: &str = "Exit 11: run 1's app died before i
 /// 3. Core's `apply_split` builds `Frame::Split { children: [Leaf(target),
 ///    Leaf(new_pane)] }` — the target first, the new pane second.
 /// 4. Core's `PaneTree::pane_rects` walks a split's children LEFT TO RIGHT.
-/// 5. `PaneTree::split` gives that new two-child frame EQUAL weights
-///    (`layout::DEFAULT_RATIO` twice), so the boundary between the two panes lands
+/// 5. Core's `PaneTree::split` gives that new two-child frame EQUAL weights, half
+///    each (`HALF` twice), so the boundary between the two panes lands
 ///    at the pane area's horizontal MIDPOINT — which is exactly where
 ///    [`preview_theme_preview_columns`] and [`preview_theme_editor_columns`] cut.
 ///    A change to those weights would move the boundary and silently eat part of

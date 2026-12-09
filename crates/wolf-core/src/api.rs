@@ -1899,9 +1899,10 @@ impl WolfCore {
     /// on the input channel, so it lands behind every input queued before it and never
     /// blocks. Returns `false`, queueing nothing, for an id with no running session.
     ///
-    /// Front-ends rebind sessions this way after a [`restart_nvim`](Self::restart_nvim):
-    /// a blocking bind would reach Neovim ahead of the reopened files queued before it, and
-    /// the next `:edit` would replace the new placeholder, hiding the terminal again.
+    /// Core's pane model rebinds sessions this way after a [`restart_nvim`](Self::restart_nvim)
+    /// (specs/pane-model.md#after-a-neovim-restart): a blocking bind would reach Neovim ahead
+    /// of the reopened files queued before it, and the next `:edit` would replace the new
+    /// placeholder, hiding the terminal again.
     /// [`show_terminal`](Self::show_terminal) is this call into the current window.
     #[must_use]
     pub fn queue_bind_terminal(&self, id: TerminalId, target: TerminalTarget) -> bool {
