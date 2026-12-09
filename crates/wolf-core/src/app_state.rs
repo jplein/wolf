@@ -35,7 +35,8 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 /// Serialized as the lowercase strings `"horizontal"` / `"vertical"`. A
 /// `.horizontal` split stacks its panes top/bottom (dividing HEIGHT); a
 /// `.vertical` split places them side by side (dividing WIDTH) — matching the
-/// macOS `PaneTree` / `wolf-ffi` orientation table (horizontal == 0, vertical == 1).
+/// `wolf-ffi` `orientation` table (horizontal == 0, vertical == 1), mirrored in Swift by
+/// `Orientation` in `crates/wolf-macos/Sources/WolfKeyMap/PaneLayout.swift`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PaneOrientation {

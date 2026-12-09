@@ -2,8 +2,9 @@
 
 import Foundation
 
-/// Routes an open request to Open Folder, to a named tab, or to a file's project. AppKit-free: the coordinator passes its live windows as tab ids
-/// and directories, as it does to `OpenFolderSeam`.
+/// Routes an open request to Open Folder, to a named tab, or to a file's project. AppKit-free:
+/// the coordinator passes its live windows as tab ids and directories, as it does to
+/// `OpenFolderSeam`.
 public enum FileOpenSeam {
   /// What a request asks for, as core resolved it.
   public enum Target {
