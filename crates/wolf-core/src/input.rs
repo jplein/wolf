@@ -17,6 +17,7 @@ use tokio::process::ChildStdin;
 
 use crate::layout::SplitOrientation;
 use crate::lua_helper::LuaHelper;
+use crate::nav_history::NavTarget;
 use crate::terminal::{TerminalId, TerminalTarget};
 
 /// The Neovim handle type used throughout core (generic untyped RPC only).
@@ -922,6 +923,64 @@ async fn switch_buffer(nvim: &mut impl Rpc, win: i64, bufnr: i64) -> Result<(), 
         vec![
             Value::from(LuaHelper::SwitchBuffer.call()),
             Value::Array(vec![Value::from(win), Value::from(bufnr)]),
+        ],
+    )
+    .await
+}
+
+/// Binds history entry `target` into window `win`, and answers whether it landed: whether the
+/// helper answered a buffer number above `0`.
+///
+/// An [`Edit`](NavTarget::Edit) goes through `wolf_history_open`, a
+/// [`Preview`](NavTarget::Preview) through `wolf_preview_file` and an
+/// [`Untitled`](NavTarget::Untitled) through `wolf_history_set_buf`, each window-scoped, with
+/// `win` and the path or buffer number as varargs. An error answer is logged and answers `false`.
+///
+/// A move that lands is followed by [`sync_windows`], so its emit is folded before the pump takes
+/// the next move: the helpers' own emit is scheduled, and a next move that stepped first would
+/// fold it as a genuine navigation.
+pub(crate) async fn history_move(
+    nvim: &mut impl Rpc,
+    win: i64,
+    target: &NavTarget,
+) -> Result<bool, Box<CallError>> {
+    let (helper, arg) = match target {
+        NavTarget::Edit { path } => (
+            LuaHelper::HistoryOpen,
+            Value::from(path.to_string_lossy().as_ref()),
+        ),
+        NavTarget::Preview { source } => (
+            LuaHelper::PreviewFile,
+            Value::from(source.to_string_lossy().as_ref()),
+        ),
+        NavTarget::Untitled { bufnr } => (LuaHelper::HistorySetBuf, Value::from(*bufnr)),
+    };
+    let args = vec![
+        Value::from(helper.call_returning()),
+        Value::Array(vec![Value::from(win), arg]),
+    ];
+    let landed = match nvim.request("nvim_exec_lua", args).await? {
+        Ok(bufnr) => bufnr.as_i64().is_some_and(|bufnr| bufnr > 0),
+        Err(err) => {
+            tracing::warn!("history move for win {win} failed: {}", error_text(&err));
+            false
+        }
+    };
+    if landed {
+        sync_windows(nvim).await?;
+    }
+    Ok(landed)
+}
+
+/// Re-emits `wolf_windows` synchronously through `wolf_sync_windows`, which returns only once
+/// core has folded the emit (its `wolf_barrier` request).
+async fn sync_windows(nvim: &mut impl Rpc) -> Result<(), Box<CallError>> {
+    send(
+        nvim,
+        "nvim_exec_lua",
+        vec![
+            Value::from(LuaHelper::SyncWindows.call_without_args()),
+            Value::Array(vec![]),
         ],
     )
     .await

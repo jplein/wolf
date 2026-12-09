@@ -12,7 +12,7 @@
 //!
 //! `WolfCore::copy_visual_selection` yanks over a bounded blocking RPC, so
 //! [`copy_decision`] is liveness-gated exactly the way
-//! [`crate::buffer_picker::open_decision`] and [`crate::nav_ui::nav_press`] are.
+//! [`crate::buffer_picker::open_decision`] is.
 //! The inventory of this crate's blocking calls and the reasoning behind the gate
 //! live in `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
 //! deliberately not restated here.

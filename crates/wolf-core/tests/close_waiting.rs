@@ -2,10 +2,11 @@
 //!
 //! Drives a real, hermetic Neovim (via `WOLF_NVIM_BIN`, resolved by `common::require_nvim_bin`),
 //! with no `WOLF_RPC_TIMEOUT_MS`, so a call Neovim holds back costs `RPC_TIMEOUT_DEFAULT`, five
-//! seconds. Each case sets up one wait and asserts that `request_close_tab`, `request_unsaved`,
-//! `window_cursor` and `show_unsaved` each answer within [`RETURN_BOUND`], with `Waiting`,
-//! `Waiting`, `None` and `false`; that `liveness()` stays `Alive`; that once the wait is answered
-//! nothing closes or is queued to close; and that Neovim answers the checks again.
+//! seconds. Each case sets up one wait and asserts that `request_close_tab`, `request_unsaved`
+//! and `show_unsaved` each answer within [`RETURN_BOUND`], with `Waiting`, `Waiting` and `false`,
+//! and `window_cursor` with the cursor read before the wait; that `liveness()` stays `Alive`;
+//! that once the wait is answered nothing closes or is queued to close; and that Neovim answers
+//! the checks again.
 //!
 //! ## Measured premises (pinned Neovim 0.12.6)
 //!
@@ -22,15 +23,18 @@
 //!   and `blocking: false`, which reads as not waiting, so a check sent then waits until the
 //!   question shows.
 //!
-//! Without the probe, every check here would wait out the five-second budget, mark the tab
-//! `NotResponding`, and leave the call queued, to run once the wait is answered.
+//! Without the probe, every check here but `window_cursor`, which reads the snapshot, would wait
+//! out the five-second budget, mark the tab `NotResponding`, and leave the call queued, to run
+//! once the wait is answered.
 
 mod common;
 
 use std::time::{Duration, Instant};
 
 use common::{ch, ctrl, key, poll_until, settle_for, DiskConflict, FlushWaiter};
-use wolf_core::{CloseTabAnswer, Command, InputEvent, Key, Liveness, UnsavedAnswer, WolfCore};
+use wolf_core::{
+    CloseTabAnswer, Command, InputEvent, Key, Liveness, UnsavedAnswer, WindowCursor, WolfCore,
+};
 
 /// The bound each check must answer within while Neovim waits: a fifth of the default RPC
 /// budget, so an answer under it cannot be a call that was sent and timed out.
@@ -72,8 +76,9 @@ fn assert_prompt(what: &str, wait: &str, took: Duration) {
 }
 
 /// Steps 1 and 2 of every case: each check answers its waiting value at once, and the tab is
-/// not marked as stalled. `win` is the tab's active window, read before the wait.
-fn assert_checks_wait(core: &WolfCore, win: i64, wait: &str) {
+/// not marked as stalled. `win` is the tab's active window and `view` its cursor, both read
+/// before the wait.
+fn assert_checks_wait(core: &WolfCore, win: i64, view: WindowCursor, wait: &str) {
     let (close, took) = timed(|| core.request_close_tab());
     assert_eq!(
         close,
@@ -96,9 +101,12 @@ fn assert_checks_wait(core: &WolfCore, win: i64, wait: &str) {
 
     let (cursor, took) = timed(|| core.window_cursor(win));
     assert_eq!(
-        cursor, None,
-        "window_cursor({win}) while Neovim waits after {wait} must answer None, so the capture \
-         keeps its last value; a cursor means the read was sent and Neovim answered it"
+        cursor,
+        Some(view),
+        "window_cursor({win}) while Neovim waits after {wait} must answer {view:?}, the cursor \
+         read before the wait, so a capture during the wait saves it. None means it answered \
+         nothing for a live window; another cursor means it read another view than the one \
+         Neovim flushed"
     );
     assert_prompt("window_cursor()", wait, took);
 
@@ -143,11 +151,23 @@ fn unsaved_once_answered(core: &WolfCore, waiter: &FlushWaiter, wait: &str) -> U
     )
 }
 
+/// Polls `window_cursor(win)` until it reads a cursor, once Neovim has flushed one, and returns it.
+fn flushed_view(core: &WolfCore, waiter: &FlushWaiter, win: i64) -> WindowCursor {
+    poll_until(
+        waiter,
+        &format!("premise: window_cursor({win}) to read the cursor before any wait"),
+        || core.window_cursor(win),
+        Option::is_some,
+    )
+    .expect("poll_until returned only once window_cursor answered")
+}
+
 /// Starts an unmodified tab, sends `pending`, a key Neovim then waits after, and runs every
 /// check; then answers with Escape and asserts that Neovim answers again.
 fn check_a_pending_key(pending: InputEvent, wait: &str) {
     let (core, waiter, _file) = common::start_core_with_temp_md(DOC);
     let win = common::active_window(&core, &waiter);
+    let view = flushed_view(&core, &waiter, win);
     let _ = core.drain_commands();
 
     core.send_input(pending);
@@ -161,7 +181,7 @@ fn check_a_pending_key(pending: InputEvent, wait: &str) {
         |answer| *answer == UnsavedAnswer::Waiting,
     );
 
-    assert_checks_wait(&core, win, wait);
+    assert_checks_wait(&core, win, view, wait);
 
     core.send_input(key(Key::Esc));
     assert_nothing_closes(&core, &waiter, wait);
@@ -175,8 +195,8 @@ fn check_a_pending_key(pending: InputEvent, wait: &str) {
     );
     assert!(
         core.window_cursor(win).is_some(),
-        "once Escape answers the wait after {wait}, window_cursor({win}) must read the cursor \
-         again; None means Neovim still holds requests back, or the window is gone"
+        "once Escape answers the wait after {wait}, window_cursor({win}) must still read the \
+         cursor; None means it answers nothing for a window that is still open"
     );
 
     core.shutdown().expect("shutdown should be Ok");
@@ -207,6 +227,7 @@ fn close_checks_wait_at_the_overwrite_prompt() {
     const WAIT: &str = "`:write`'s overwrite prompt";
     let c = common::start_core_with_disk_conflict();
     let win = common::active_window(&c.core, &c.waiter);
+    let view = flushed_view(&c.core, &c.waiter, win);
     let _ = c.core.drain_commands();
 
     c.core.send_input(InputEvent::Save);
@@ -217,7 +238,7 @@ fn close_checks_wait_at_the_overwrite_prompt() {
         |&up| up,
     );
 
-    assert_checks_wait(&c.core, win, WAIT);
+    assert_checks_wait(&c.core, win, view, WAIT);
     assert!(
         save_prompt_showing(&c.core),
         "the prompt must still be up after the checks, or they did not run while Neovim waited"
@@ -252,6 +273,7 @@ fn close_checks_wait_when_the_prompt_follows_a_pumping_call() {
     const WAIT: &str = "`:write`'s overwrite prompt behind a sleeping `BufWritePre`";
     let c = common::start_core_with_disk_conflict();
     let win = common::active_window(&c.core, &c.waiter);
+    let view = flushed_view(&c.core, &c.waiter, win);
     let _ = c.core.drain_commands();
 
     common::ex_command(
@@ -278,7 +300,7 @@ fn close_checks_wait_when_the_prompt_follows_a_pumping_call() {
         || save_prompt_showing(&c.core),
         |&up| up,
     );
-    assert_checks_wait(&c.core, win, WAIT);
+    assert_checks_wait(&c.core, win, view, WAIT);
 
     c.core.send_input(ch('n'));
     poll_until(

@@ -1053,7 +1053,7 @@ wait_file "$BEFORE" || exit 24
 # types into the buffer. The AFTER readback below is what tells the two apart.
 wtype -M alt -k Left -m alt
 
-# Let the blocking history move and the repaint land.
+# Let the queued history move and the repaint land.
 sleep "$SETTLE"
 
 # --- Step 5: the AFTER state, read out of Neovim ----------------------------
@@ -2539,8 +2539,8 @@ fn copy_and_paste_round_trip_through_the_clipboard_under_cage() {
 /// * `nav_ui::nav_press` ACCEPTING against a live core with a focused window —
 ///   the seam's tables cover the refusals, and nothing but this smoke covers the
 ///   acceptance reaching a real `WolfCore`;
-/// * `WolfCore::history_back`'s blocking move through `_G.wolf_history_set_buf`,
-///   and the repaint that follows it.
+/// * `WolfCore::history_back`'s queued move, which core's input pump makes through
+///   `_G.wolf_history_set_buf`, and the repaint that follows it.
 ///
 /// Forward is NOT smoked. `nav_press` / `nav_buttons` treat the two symmetrically
 /// and `history_forward` mirrors `history_back` in core, but the widget wiring for
@@ -2612,7 +2612,7 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
          Neovim at all. Check the keyboard-only smokes first; nothing here is diagnosable.\n\
          Exit 25: the AFTER readback never appeared even though the BEFORE one did. Keys were \
          reaching Neovim and then stopped, which is what a chord that WEDGED the app looks like — \
-         `AppShell::navigate` holding a `RefCell` borrow across the blocking \
+         `AppShell::navigate` holding a `RefCell` borrow across the call to \
          `WolfCore::history_back` is the first thing to check, and the snapshot read guard being \
          bound to a local in its own statement is the second (the `read_active_win` \
          idiom).\n\
@@ -2659,8 +2659,8 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
          (c) `nav_ui::nav_press` REFUSED. It prints \"navigation not performed: <reason>\" to \
          stderr, and the reason names which arm: a core that is not Alive, or a `Snapshot::active_win` \
          that is None or 0.\n\
-         (d) THE MOVE FAILED AND REVERTED. `WolfCore::history_back` returns false when the \
-         recorded target is gone or the bind throws, and `apply_nav` then reverts the cursor — the \
+         (d) THE MOVE FAILED AND REVERTED. `WolfCore::history_back` queues the move, and core's \
+         input pump reverts the cursor when the recorded target is gone or the bind throws — the \
          pane legitimately does not move. That is covered headlessly by \
          `crates/wolf-core/tests/nav_history_live.rs`; if it is happening HERE, the pane's history \
          is not what this scenario built.\n\

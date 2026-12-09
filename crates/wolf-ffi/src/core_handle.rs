@@ -1015,11 +1015,11 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Window `win`'s cursor and top line, read from Neovim through
+    /// Window `win`'s cursor and top line, read from the snapshot through
     /// [`WolfCore::window_cursor`] for the application state's capture.
     ///
-    /// Blocks briefly on the captive nvim. Not found, with every field `0`, for
-    /// `win <= 0`, an unknown window, an RPC error or timeout, or a shut-down core.
+    /// Never blocks, and lags Neovim by a flush. Not found, with every field `0`, for
+    /// `win <= 0`, a window the snapshot does not hold, or a shut-down core.
     #[must_use]
     pub fn window_cursor(&self, win: i64) -> FfiWindowCursor {
         guarded(Some(self), FfiWindowCursor::default(), || {
@@ -1574,45 +1574,40 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Moves pane `win` one entry BACK in its navigation history and returns whether
-    /// the pane actually MOVED.
+    /// Queues a move of pane `win` one entry BACK in its navigation history
+    /// (fire-and-forget), through [`WolfCore::history_back`].
     ///
-    /// Blocks briefly on the captive nvim. `false` at the bottom of the stack, for an
-    /// unknown window, when the recorded target no longer exists (the cursor is then
-    /// REVERTED, so Back stays available), on RPC error, or once the core has been
-    /// shut down.
-    pub fn history_back(&self, win: i64) -> bool {
-        guarded(Some(self), false, || {
-            self.core
-                .borrow()
-                .as_ref()
-                .is_some_and(|c| c.history_back(win))
+    /// The move is made at its turn behind input queued before it, and REVERTED when the
+    /// recorded target no longer exists, so Back stays available. A no-op at the bottom of
+    /// the stack, for an unknown window, or once the core has been shut down.
+    pub fn history_back(&self, win: i64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.history_back(win);
+            }
         })
     }
 
-    /// Moves pane `win` one entry FORWARD. Same contract as
+    /// Queues a move of pane `win` one entry FORWARD. Same contract as
     /// [`history_back`](Self::history_back).
-    pub fn history_forward(&self, win: i64) -> bool {
-        guarded(Some(self), false, || {
-            self.core
-                .borrow()
-                .as_ref()
-                .is_some_and(|c| c.history_forward(win))
+    pub fn history_forward(&self, win: i64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.history_forward(win);
+            }
         })
     }
 
-    /// Moves pane `win` to the STACK index `index` (an [`FfiHistoryEntry::index`])
-    /// and returns whether the pane actually MOVED.
+    /// Queues a move of pane `win` to the STACK index `index` (an [`FfiHistoryEntry::index`]).
     ///
-    /// `false` for an out-of-range index AND for the cursor's own index, so clicking
-    /// the checkmarked History-menu row is a true no-op. Otherwise identical to
+    /// A no-op for an out-of-range index AND for the cursor's own index, so clicking
+    /// the checkmarked History-menu row does nothing. Otherwise identical to
     /// [`history_back`](Self::history_back).
-    pub fn history_jump(&self, win: i64, index: u32) -> bool {
-        guarded(Some(self), false, || {
-            self.core
-                .borrow()
-                .as_ref()
-                .is_some_and(|c| c.history_jump(win, index as usize))
+    pub fn history_jump(&self, win: i64, index: u32) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.history_jump(win, index as usize);
+            }
         })
     }
 

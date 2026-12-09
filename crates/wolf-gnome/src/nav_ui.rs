@@ -35,14 +35,14 @@
 //! that CAPTURING the chord exists to prevent
 //! ([`crate::actions::ACTION_TABLE`]'s own note).
 //!
-//! ## The blocking call
+//! ## The move is queued, and gated for deferral
 //!
-//! A `Move` decision ships as a BLOCKING RPC on the GTK main thread, so
-//! [`nav_press`] is liveness-gated exactly the way
-//! [`crate::buffer_picker::open_decision`] is, and for the same reason. The
-//! inventory of blocking calls and the reasoning behind the gate live in
-//! `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
-//! deliberately not restated here.
+//! A `Move` decision queues the history move on core's ordered input channel and
+//! returns at once, so nothing on this path blocks. [`nav_press`] is still
+//! liveness-gated, for [`crate::clipboard_ui::paste_decision`]'s reason: a move
+//! queued behind a stall or a crash would land unseen once Neovim recovered. The
+//! reasoning behind the gate lives in `notes/wolf-gnome/crash-and-stall-recovery.md`,
+//! and is deliberately not restated here.
 //!
 //! ## Totality is the contract
 //!
@@ -80,7 +80,7 @@ pub struct NavButtons {
 /// What pressing Back or Forward does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavPress {
-    /// Issue the BLOCKING history move on this window.
+    /// Queue the history move on this window.
     Move(i64),
     /// Do nothing and issue no RPC; the string names why, as a mid-sentence clause
     /// (the [`crate::command_action`] / [`crate::buffer_picker`] convention).
@@ -119,13 +119,12 @@ pub fn nav_press(liveness: Option<Liveness>, active_win: Option<i64>) -> NavPres
             ),
         },
         Some(Liveness::NotResponding) => NavPress::Refuse(
-            "the captive Neovim is already known not to be responding, and a history move is a \
-             blocking RPC that would freeze the window for another full timeout budget",
+            "the captive Neovim is already known not to be responding, so a history move would \
+             wait behind the stall and land unseen once it recovered",
         ),
-        Some(Liveness::Dead) => NavPress::Refuse(
-            "the captive Neovim has died, so there is no pane left to move and an RPC against a \
-             dead handle is not reliably fast",
-        ),
+        Some(Liveness::Dead) => {
+            NavPress::Refuse("the captive Neovim has died, so there is no pane left to move")
+        }
         None => NavPress::Refuse(
             "the core has already been taken out by the window's close handler, so there is \
              nothing left to navigate",
@@ -327,9 +326,9 @@ mod tests {
     /// `buffer_picker::tests::WantOpen` precedent.
     #[derive(Clone, Copy)]
     enum WantPress {
-        /// `NavPress::Move(win)` — the BLOCKING history move is issued on `win`.
+        /// `NavPress::Move(win)` — the history move is queued on `win`.
         Move(i64),
-        /// `NavPress::Refuse(_)` — no RPC at all.
+        /// `NavPress::Refuse(_)` — nothing is queued.
         Refuse,
     }
 
@@ -347,11 +346,11 @@ mod tests {
     /// four liveness inputs times three window shapes, so a row that quietly went
     /// missing cannot hide behind the eleven that remain. The row most likely to be
     /// dropped is `NotResponding`, whose refusal is the only thing that stops every
-    /// later `<Alt>Left` re-blocking the GTK main loop against a wedged Neovim.
+    /// later `<Alt>Left` queueing a move behind a wedged Neovim, to land unseen once it recovers.
     #[test]
     fn nav_press_table() {
         let cases = [
-            // --- A LIVE core: the only arm that may ever issue the RPC ---------
+            // --- A LIVE core: the only arm that may ever queue the move --------
             PressCase {
                 desc: "a live core with a real focused window is the ONLY accepted input",
                 liveness: Some(Liveness::Alive),
@@ -370,7 +369,7 @@ mod tests {
                 active_win: None,
                 want: WantPress::Refuse,
             },
-            // --- A WEDGED core: blocking on it is the entire hazard ------------
+            // --- A WEDGED core: a move would land unseen after the stall -------
             PressCase {
                 desc: "a wedged core refuses even with a real window",
                 liveness: Some(Liveness::NotResponding),
@@ -389,7 +388,7 @@ mod tests {
                 active_win: None,
                 want: WantPress::Refuse,
             },
-            // --- A DEAD core: an RPC against a dead handle is not reliably fast -
+            // --- A DEAD core: there is no pane left to move --------------------
             PressCase {
                 desc: "a dead core refuses even with a real window",
                 liveness: Some(Liveness::Dead),
@@ -459,11 +458,11 @@ mod tests {
                 WantPress::Refuse => assert!(
                     matches!(got, NavPress::Refuse(_)),
                     "case: {} — nav_press({:?}, {:?}) returned {got:?}, but this input MUST refuse. \
-                     A Move here funnels through `WolfCore::history_back`/`history_forward` into \
-                     a blocking query on the GTK main thread, against a core that \
-                     is known not to answer or a window that names no pane: every press then \
-                     freezes the window for a full `rpc_timeout` budget, which is the exact \
-                     regression this guard exists to prevent.",
+                     A Move here queues `WolfCore::history_back`/`history_forward` against a \
+                     core that is known not to answer or a window that names no pane: every \
+                     press then lands unseen once the stall clears, or on whichever window \
+                     Neovim considers current, which is the regression this guard exists to \
+                     prevent.",
                     case.desc,
                     case.liveness,
                     case.active_win
@@ -512,11 +511,11 @@ mod tests {
         assert_eq!(
             moving.as_slice(),
             expected.as_slice(),
-            "exactly ONE of the twelve (liveness, active_win) inputs may issue the blocking history \
-             move — a core reading Alive, focused on a real window handle. An EXTRA entry means the \
-             move is issued against a core already known to be wedged or dead (so every press after \
-             the first stall re-freezes the main loop) or against a window handle that names no \
-             pane. An entry MISSING means Back and Forward can never work at all, since Alive with \
+            "exactly ONE of the twelve (liveness, active_win) inputs may queue the history move — \
+             a core reading Alive, focused on a real window handle. An EXTRA entry means the move \
+             is queued against a core already known to be wedged or dead (so every press after the \
+             first stall lands unseen once Neovim recovers) or against a window handle that names \
+             no pane. An entry MISSING means Back and Forward can never work at all, since Alive with \
              a focused window is what a healthy editor always reports."
         );
     }
@@ -573,7 +572,7 @@ mod tests {
             let NavPress::Refuse(reason) = decision else {
                 panic!(
                     "{source} produced {decision:?} rather than a refusal, so this test cannot \
-                     check the reason it exists to check. Either that arm now issues the blocking \
+                     check the reason it exists to check. Either that arm now queues the \
                      move (in which case `nav_press_table` and \
                      `only_a_live_core_with_a_real_window_may_move` are also red, and one of them \
                      is the finding) or the probe no longer selects the arm it names."
@@ -674,7 +673,7 @@ mod tests {
             expected: BOTH_OFF,
         },
         ButtonCase {
-            desc: "a WEDGED core: same, and this is the one that stops the repeat freeze",
+            desc: "a WEDGED core: same, and this is the one that stops moves piling up behind it",
             liveness: Some(Liveness::NotResponding),
             active_win: Some(WIN),
             history: Some(MID_STACK),

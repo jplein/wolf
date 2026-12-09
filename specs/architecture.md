@@ -128,7 +128,7 @@ The FFI-level shape of each contract — the Swift-facing signatures and the opa
 - `grids: HashMap<u64, Arc<GridFrame>>` — one immutable frame per Neovim grid id. A `GridFrame` derefs to its `Grid` of cells, row-major, each `Cell` one grapheme cluster plus an `hl_id`. Its `row_versions` hold the `seq` at which each row last changed and its `stamp` the `seq` at which anything in it did; a resize, a clear or new default colors set every row, and a flush that leaves a grid untouched keeps its frame. Editor window content lives on grids `>= 2`; grid 1 is the outer grid.
 - `highlights: HighlightTable` — the `hl_id` table plus the editor defaults. `resolve` applies defaults and reverse video, so a front-end paints `fg`/`bg` verbatim.
 - `cursor: Cursor` — `grid`, `row`, `col`, and `mode_idx` into `mode_infos: Vec<ModeInfo>` (`name`, `shape`, `cell_percentage`, `attr_id`).
-- `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `linecount`) for a synthesized scrollbar.
+- `windows: HashMap<u64, WinInfo>` — keyed by grid id: the window handle `win`, `start_row`/`start_col`/`width`/`height` in outer-grid cells, and a `viewport` (`topline`, `botline`, `curline`, `curcol`, `linecount`) for a synthesized scrollbar and for the cursor and top line a saved view captures.
 - `seq: u64` — the frame counter.
 - `generation: u64` — the change counter: every change to the snapshot advances it, a flush and each out-of-band facet alike.
 

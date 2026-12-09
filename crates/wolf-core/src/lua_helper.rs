@@ -104,6 +104,7 @@ declare_helpers! {
     SetupWindowTracking => "wolf_setup_window_tracking",
     SplitPane => "wolf_split_pane",
     SwitchBuffer => "wolf_switch_buffer",
+    SyncWindows => "wolf_sync_windows",
     TerminalBind => "wolf_terminal_bind",
     TerminalClose => "wolf_terminal_close",
     TerminalExited => "wolf_terminal_exited",

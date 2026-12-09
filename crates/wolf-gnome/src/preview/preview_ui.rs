@@ -40,7 +40,7 @@
 //! `open_preview`, `edit_source` and `preview_file` are all synchronous RPCs on the GTK
 //! main thread, so [`preview_press`], [`edit_press`] and [`preview_file_press`] are
 //! liveness-gated exactly the way
-//! [`crate::nav_ui::nav_press`] and [`crate::clipboard_ui::copy_decision`] are. The
+//! [`crate::clipboard_ui::copy_decision`] is. The
 //! inventory of this crate's blocking calls and the reasoning behind the gate live
 //! in `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
 //! deliberately not restated here.

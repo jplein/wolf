@@ -364,8 +364,8 @@ mod ffi {
         // What window `win` shows, keyed by the window handle it is given. Not reported for an
         // unknown window or a shut-down core.
         fn win_buffer(&self, win: i64) -> FfiWinBuffer;
-        // Window `win`'s cursor and top line, read from Neovim for the state capture. Blocks
-        // briefly; not found for `win <= 0`, an unknown window, an error or a shut-down core.
+        // Window `win`'s cursor and top line, read from the snapshot for the state capture. Never
+        // blocks; not found for `win <= 0`, a window the snapshot lacks, or a shut-down core.
         fn window_cursor(&self, win: i64) -> FfiWindowCursor;
         // Close Tab's check in the tab's Neovim, as `mod close_tab_answer`: WAITING at once while
         // Neovim waits on the user, else it blocks up to the RPC timeout; NO_ANSWER on a failure.
@@ -468,14 +468,14 @@ mod ffi {
         fn history_can_back(&self, win: i64) -> bool;
         // Whether pane `win` has a newer entry to go Forward to. Same contract.
         fn history_can_forward(&self, win: i64) -> bool;
-        // Moves pane `win` one entry back (blocks briefly) and returns whether it actually moved;
-        // false at the bottom of the stack, for an unknown window, on error, or for a gone core.
-        fn history_back(&self, win: i64) -> bool;
-        // Moves pane `win` one entry FORWARD. Same contract as `history_back`.
-        fn history_forward(&self, win: i64) -> bool;
-        // Moves pane `win` to stack `index` (an `FfiHistoryEntry::index`); false when it does not
-        // move, including for the cursor's own index, so clicking the checkmarked row is a no-op.
-        fn history_jump(&self, win: i64, index: u32) -> bool;
+        // Queues a move of pane `win` one entry back, made at its turn and reverted if it fails; a
+        // no-op at the bottom of the stack, for an unknown window, or for a gone core.
+        fn history_back(&self, win: i64);
+        // Queues a move of pane `win` one entry FORWARD. Same contract as `history_back`.
+        fn history_forward(&self, win: i64);
+        // Queues a move of pane `win` to stack `index` (an `FfiHistoryEntry::index`); a no-op for
+        // the cursor's own index, so clicking the checkmarked row does nothing.
+        fn history_jump(&self, win: i64, index: u32);
         // Pane `win`'s History-menu rows, newest first, capped at 10 distinct targets, with final
         // labels and at most one `is_current`. Empty when the core is gone.
         fn history_entries(&self, win: i64) -> Vec<FfiHistoryEntry>;

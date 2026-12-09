@@ -135,18 +135,18 @@ pub type TrackedCwd = Arc<parking_lot::RwLock<Option<PathBuf>>>;
 
 /// A shared cell holding every pane's navigation history (back/forward).
 ///
-/// Owned by [`crate::api::WolfCore`] (read and moved by its `history_*` methods)
-/// and cloned into the [`RedrawHandler`](crate::redraw::RedrawHandler), whose effects OBSERVE a
+/// Owned by [`crate::api::WolfCore`] (read by its `history_*` queries, and moved by its input
+/// pump at a queued move's turn) and cloned into the [`RedrawHandler`](crate::redraw::RedrawHandler), whose effects OBSERVE a
 /// derived per-window [`NavTarget`](crate::nav_history::NavTarget) in it after every
 /// `wolf_windows` that changes the windows and PRUNE a closed window's stack on `win_close`.
 /// Like [`IntentQueue`] / [`TrackedCwd`] it is a sibling of the render snapshot (NOT
-/// part of it): history is out-of-band app state, mutated from FFI accessors that
-/// also do blocking RPC, so it must not ride on the `Clone`-per-frame
+/// part of it): history is out-of-band app state, moved around the pump's RPCs, so it must not
+/// ride on the `Clone`-per-frame
 /// [`Snapshot`](crate::render::Snapshot). Updating it does not bump the snapshot `seq`.
 ///
 /// LOCK ORDER: the redraw handler's effects take this mutex alone, after the snapshot write lock
-/// drops, as `WolfCore`'s history methods do, so it is never held with the snapshot lock. Neither
-/// side holds it across a blocking query or its wait for a turn.
+/// drops, as `WolfCore`'s history reads and the pump's moves do, so it is never held with the
+/// snapshot lock. No side holds it across an RPC.
 ///
 /// A restart clones the SAME handler but empties this history first, because a
 /// fresh nvim numbers its windows from 1000 again: a kept stack would become the

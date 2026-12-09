@@ -8,6 +8,10 @@
 //! A blocking query takes its place in the same queue as a [`Queued::Turn`]: the pump answers it
 //! [`Turn::Go`] once everything ahead of it is applied, so the query reaches Neovim behind that
 //! input, or [`Turn::Waiting`] when it finds Neovim waiting on the user first.
+//!
+//! A history move is a [`Queued::History`], which answers nothing: at its turn the pump steps the
+//! pane's history, binds the entry, reverts the step when the bind fails, and follows a move that
+//! lands with `wolf_sync_windows`, whose barrier folds its emit before the next item is taken.
 
 use std::collections::VecDeque;
 use std::future::Future;
@@ -25,10 +29,11 @@ use tokio::task::{JoinError, JoinHandle};
 
 use crate::input::{self, CallResult, InputEvent, Nvim, Rpc};
 use crate::liveness;
+use crate::nav_history::HistoryStep;
 use crate::nvim::decode_waits_on_user;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::render::{SharedSnapshot, Snapshot};
-use crate::shared::{SharedFocusLedger, TrackedCwd, WakeFn};
+use crate::shared::{NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn};
 
 /// How long the input pump waits after the first event of a burst for siblings
 /// to enqueue, so a synchronous run of `send_input` calls coalesces into one
@@ -70,6 +75,14 @@ pub(crate) enum Queued {
     Input(InputEvent),
     /// A blocking query's place in the queue, answered once the pump reaches it.
     Turn(oneshot::Sender<Turn>),
+    /// A history move of pane `win`, made at its turn and never timed out. It is state: it never
+    /// passes a waiting call, and a restart does not drop it.
+    History {
+        /// The pane's window handle.
+        win: i64,
+        /// Which way it moves.
+        step: HistoryStep,
+    },
 }
 
 /// The pump's answer to a [`Queued::Turn`].
@@ -115,13 +128,16 @@ pub(crate) struct Pump {
     pub(crate) rpc_timeout: Duration,
     /// The `FocusWin` tickets, the next of which each batch holding a `FocusWin` answers.
     pub(crate) focus_ledger: SharedFocusLedger,
+    /// The panes' navigation history, which a [`Queued::History`] moves at its turn.
+    pub(crate) nav_history: NavHistoryCell,
 }
 
 impl Pump {
     /// Runs until the input channel closes and every event received is applied.
     ///
-    /// A batch is the run of fast inputs at the front of the queue plus the one event or turn
-    /// after it, so it holds at most one item that is not a fast input, and that item comes last.
+    /// A batch is the run of fast inputs at the front of the queue plus the one event, turn or
+    /// history move after it, so it holds at most one item that is not a fast input, and that item
+    /// comes last.
     /// Every item behind it waits in the queue, in arrival order, while its calls are driven.
     pub(crate) async fn run(mut self) {
         let mut queue: VecDeque<QueuedInput> = VecDeque::new();
@@ -154,6 +170,7 @@ impl Pump {
             let queued_len = queued.len();
             let mut batch: Vec<InputEvent> = Vec::with_capacity(queued_len);
             let mut turn = None;
+            let mut history = None;
             for q in queued {
                 let stale = q.generation != target.generation;
                 if stale && q.event.is_typing() {
@@ -166,9 +183,10 @@ impl Pump {
                     }
                     Queued::Input(event) => batch.push(event),
                     Queued::Turn(tx) => turn = Some(tx),
+                    Queued::History { win, step } => history = Some((win, step)),
                 }
             }
-            let kept = batch.len() + usize::from(turn.is_some());
+            let kept = batch.len() + usize::from(turn.is_some()) + usize::from(history.is_some());
             if kept < queued_len {
                 tracing::debug!(
                     dropped = queued_len - kept,
@@ -178,6 +196,10 @@ impl Pump {
 
             if !batch.is_empty() {
                 self.apply_inputs(&mut queue, &mut closed, &target, &batch)
+                    .await;
+            }
+            if let Some((win, step)) = history {
+                self.move_history(&mut queue, &mut closed, &target, win, step)
                     .await;
             }
             if let Some(tx) = turn {
@@ -242,6 +264,50 @@ impl Pump {
                     file: path.clone(),
                 });
             }
+        }
+    }
+
+    /// Moves pane `win` by `step` at its turn, taking input meanwhile into `queue`.
+    ///
+    /// The history cursor steps first, arming the pane's `expected`, so input applied ahead of the
+    /// turn is folded against the unmoved history. The step is reverted when the bind does not
+    /// land, while the batch's handle is current. The nav mutex is never held across the call.
+    async fn move_history(
+        &mut self,
+        queue: &mut VecDeque<QueuedInput>,
+        closed: &mut bool,
+        target: &PumpTarget,
+        win: i64,
+        step: HistoryStep,
+    ) {
+        let Some(mv) = self.nav_history.lock().step(win, step) else {
+            return;
+        };
+        let mut driver = Driver {
+            target,
+            rx: &mut self.rx,
+            queue,
+            closed,
+            shared_handle: &self.shared_handle,
+            snapshot: &self.snapshot,
+            liveness: &self.liveness,
+            wake: &self.wake,
+            rpc_timeout: self.rpc_timeout,
+        };
+        let landed = match input::history_move(&mut driver, win, &mv.target).await {
+            Ok(landed) => {
+                if self.shared_handle.read().generation == target.generation {
+                    liveness::clear_not_responding(&self.liveness, &self.wake);
+                }
+                landed
+            }
+            Err(e) => {
+                tracing::warn!("history move for win {win} failed: {e}");
+                false
+            }
+        };
+        if !landed && self.shared_handle.read().generation == target.generation {
+            self.nav_history.lock().revert(win, mv.to, mv.from);
         }
     }
 }

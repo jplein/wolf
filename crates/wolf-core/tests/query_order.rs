@@ -1,8 +1,9 @@
-//! Real-Neovim tests that a blocking query reaches Neovim only behind the input sent before it.
+//! Real-Neovim tests that a blocking query, and a history move, reach Neovim only behind the
+//! input sent before them.
 //!
 //! Drives a real, hermetic Neovim (via `WOLF_NVIM_BIN`, resolved by `common::require_nvim_bin`).
-//! Every case sends one input through `send_input` and calls its query at once, with no poll or
-//! sleep between, then asserts the query saw the state that input made.
+//! Every case sends one input through `send_input` and calls its query or move at once, with no
+//! poll or sleep between, then asserts the query or move saw the state that input made.
 //!
 //! ## Premises
 //!
@@ -14,7 +15,7 @@
 //!   `prompt_input.rs`'s module doc.
 //! - Back may leave a modified buffer, since Neovim's `hidden` is on by default and `init.lua`
 //!   does not turn it off. [`a_key_then_back_edits_the_buffer_it_was_typed_in`] measures it: its
-//!   `history_back` assertion fails if Back refuses to leave the edit.
+//!   readback of the current buffer fails if Back refuses to leave the edit.
 
 mod common;
 
@@ -170,11 +171,7 @@ fn a_key_then_back_edits_the_buffer_it_was_typed_in() {
     );
 
     core.send_input(ch('x'));
-    assert!(
-        core.history_back(win),
-        "history_back({win}) right after `x` must move the pane; false means Back failed, as when \
-         Neovim refuses to leave the modified fixture"
-    );
+    core.history_back(win);
 
     let probe_dir = tempfile::tempdir().expect("failed to create the probe's temp dir");
     let probe = probe_dir.path().join("probe.out");
@@ -187,7 +184,8 @@ fn a_key_then_back_edits_the_buffer_it_was_typed_in() {
     assert_eq!(
         values[0], STARTUP_BUFFER,
         "Back must leave the pane on {STARTUP_BUFFER}, the entry behind the fixture; got \
-         {values:?}"
+         {values:?}. The fixture means Back did not move, as when Neovim refuses to leave the \
+         modified fixture"
     );
     assert_eq!(
         values[1],

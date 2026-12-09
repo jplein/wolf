@@ -434,6 +434,10 @@ wolf_nvim_test(name = "prompt_input")
 
 wolf_nvim_test(name = "query_order")
 
+wolf_nvim_test(name = "window_cursor_snapshot")
+
+wolf_nvim_test(name = "history_queue")
+
 wolf_nvim_test(name = "recent_dirs_records")
 
 wolf_nvim_test(name = "recent_dirs_launch")

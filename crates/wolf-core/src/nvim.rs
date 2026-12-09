@@ -402,42 +402,6 @@ impl NvimProcess {
         }
     }
 
-    /// Returns window `win`'s cursor as `(line, col, top_line)`, or `None` when
-    /// Neovim knows no such window.
-    ///
-    /// `line` and `top_line` are 1-based and `col` is a 0-based byte column, as
-    /// `nvim_win_get_cursor` and `line("w0", win)` report them. One static Lua
-    /// snippet runs over `nvim_exec_lua` with `win` as its vararg, never
-    /// interpolated. A reply that is not three non-negative integers within `u32`
-    /// is `None`. An RPC error is propagated as [`NvimError::Rpc`].
-    pub fn window_cursor(
-        &self,
-        win: i64,
-    ) -> impl std::future::Future<Output = Result<Option<(u32, u32, u32)>, NvimError>> + Send + 'static
-    {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_exec_lua",
-                    vec![
-                        Value::from(
-                            "local w = ... \
-                             if not vim.api.nvim_win_is_valid(w) then return nil end \
-                             local c = vim.api.nvim_win_get_cursor(w) \
-                             return { c[1], c[2], vim.fn.line('w0', w) }",
-                        ),
-                        Value::Array(vec![Value::from(win)]),
-                    ],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            Ok(decode_window_cursor(&value))
-        }
-    }
-
     /// Previews the active source buffer in place (the active pane becomes the
     /// preview pane) and returns the preview scratch buffer's number (`0` when the
     /// active buffer is not Markdown).
@@ -742,84 +706,6 @@ impl NvimProcess {
                     vec![
                         Value::from(LuaHelper::OpenSplitLeft.call_returning()),
                         Value::Array(vec![Value::from(path)]),
-                    ],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            Ok(value.as_i64().unwrap_or_default())
-        }
-    }
-
-    /// Binds the buffer for absolute `path` into window `win` (loading it if
-    /// needed) and restores that pane's saved view, for a per-pane navigation-history
-    /// move to an [`Edit`](crate::nav_history::NavTarget::Edit) target.
-    ///
-    /// Runs the `_G.wolf_history_open` helper (defined in `runtime/nvim/init.lua`)
-    /// over `nvim_exec_lua`, passing `win` and `path` as Lua varargs (never
-    /// interpolated). The helper is WINDOW-SCOPED (`nvim_win_set_buf` via
-    /// `_G.wolf_switch_buffer`), never `:edit` — no disk re-read, no
-    /// `current_file`/file-MRU churn. It rebinds the EXISTING buffer for `path`
-    /// (matched by name, or by a symlink-resolved name — `path` is canonicalized
-    /// core-side while nvim may hold the unresolved name — falling back to
-    /// `vim.fn.bufadd`), so navigating back to an unsaved `Untitled N.md` rebinds
-    /// that same modified buffer.
-    ///
-    /// Returns the bound bufnr (`> 0`) on success, `0` for an empty path or an
-    /// invalid window. RPC failure maps to [`NvimError::Rpc`]; the caller
-    /// ([`crate::api::WolfCore::history_back`] and siblings) maps that to `0`, which
-    /// becomes a cursor REVERT.
-    pub fn history_open(
-        &self,
-        win: i64,
-        path: &str,
-    ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        let path = path.to_string();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_exec_lua",
-                    vec![
-                        Value::from(LuaHelper::HistoryOpen.call_returning()),
-                        Value::Array(vec![Value::from(win), Value::from(path)]),
-                    ],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            Ok(value.as_i64().unwrap_or_default())
-        }
-    }
-
-    /// Binds buffer `bufnr` into window `win` and restores that pane's saved view,
-    /// for a per-pane navigation-history move to an
-    /// [`Untitled`](crate::nav_history::NavTarget::Untitled) target.
-    ///
-    /// Runs the `_G.wolf_history_set_buf` helper (defined in
-    /// `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing `win` and `bufnr` as
-    /// Lua varargs. Window-scoped like [`history_open`](Self::history_open).
-    ///
-    /// Returns `bufnr` on success, or `0` when either handle is invalid — most
-    /// commonly a buffer `:bwipeout`ed since it was recorded — or when the bind
-    /// itself THREW (the cmdwin is open, the window is `'winfixbuf'`, the outgoing
-    /// buffer cannot be abandoned); the caller turns either into a cursor REVERT.
-    /// RPC failure maps to [`NvimError::Rpc`].
-    pub fn history_set_buf(
-        &self,
-        win: i64,
-        bufnr: i64,
-    ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_exec_lua",
-                    vec![
-                        Value::from(LuaHelper::HistorySetBuf.call_returning()),
-                        Value::Array(vec![Value::from(win), Value::from(bufnr)]),
                     ],
                 )
                 .await
@@ -1732,19 +1618,6 @@ fn decode_block_highlight(entry: &Value) -> Option<crate::markdown::BlockHighlig
         });
     }
     Some(crate::markdown::BlockHighlight { spans })
-}
-
-/// Decodes [`NvimProcess::window_cursor`]'s reply, `{ line, col, top_line }`, or
-/// `None` for `nil` or any other shape.
-fn decode_window_cursor(value: &Value) -> Option<(u32, u32, u32)> {
-    let field = |i: usize| -> Option<u32> {
-        let n = value.as_array()?.get(i)?.as_u64()?;
-        u32::try_from(n).ok()
-    };
-    match value.as_array()?.len() {
-        3 => Some((field(0)?, field(1)?, field(2)?)),
-        _ => None,
-    }
 }
 
 /// Reads whether Neovim waits on the user from `nvim_get_mode`'s `{ mode, blocking }`; a missing

@@ -5,8 +5,8 @@
 //! touches the filesystem — so this module sits beside [`crate::buffer_picker`]
 //! and [`mod@crate::pane_status`] rather than in the redraw fold. The fold in
 //! [`crate::redraw`] derives a [`NavTarget`] per WINDOW after every `wolf_windows`
-//! that changes the windows and hands it to [`NavHistory::observe`]; the six
-//! `WolfCore::history_*` methods read and move it.
+//! that changes the windows and hands it to [`NavHistory::observe`]. The `WolfCore::history_*`
+//! queries read it, and the input pump moves it at a queued move's turn.
 //!
 //! ## What is tracked
 //!
@@ -59,12 +59,10 @@
 //!
 //! ## Known limits (documented, deliberately NOT fixed)
 //!
-//! * Two Back presses issued faster than the first `wolf_windows` emit is folded
-//!   leave that first emit non-matching (`expected` has already been overwritten),
-//!   producing one spurious push. This is exactly what the locked rule specifies.
-//!   The window is sub-millisecond because `WolfCore::history_back` blocks on the
-//!   RPC before returning to the main thread; the worst outcome is slightly odd
-//!   history, never a wedge.
+//! * A move's `wolf_windows` emit folded after the next move has stepped would be
+//!   non-matching (`expected` already names the next target) and push a spurious entry. The
+//!   input pump closes that race: it follows a move that lands with `wolf_sync_windows`, whose
+//!   barrier returns only once the settled emit is folded, before it takes the next move.
 //! * A `restart_nvim` clones the SAME redraw handler but empties the history cell
 //!   first: a fresh nvim numbers its windows from 1000 again, so a kept stack would
 //!   become the history of the fresh window that reuses its handle.
@@ -144,6 +142,17 @@ pub struct NavMove {
     pub to: usize,
     /// The entry navigated TO (`entries[to]`).
     pub target: NavTarget,
+}
+
+/// Which way a queued history move goes, as [`NavHistory::step`] takes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HistoryStep {
+    /// One entry Back.
+    Back,
+    /// One entry Forward.
+    Forward,
+    /// To a stack index, a [`MenuRow::index`].
+    Jump(usize),
 }
 
 /// One rendered History-menu row.
@@ -404,7 +413,8 @@ impl PaneHistory {
 /// Every pane's navigation history, keyed by nvim WINDOW handle.
 ///
 /// Lives behind the `NavHistoryCell` mutex (see [`crate::shared`]), written by the
-/// redraw handler's effects and read/moved by the six `WolfCore::history_*` methods.
+/// redraw handler's effects, read by the `WolfCore::history_*` queries, and moved by the input
+/// pump at a queued move's turn.
 #[derive(Clone, Debug, Default)]
 pub struct NavHistory {
     /// Per-window stacks. A window with no entry has never been observed (or was
@@ -496,6 +506,16 @@ impl NavHistory {
     /// handle, an out-of-range index, or the cursor's own index.
     pub fn jump(&mut self, win: i64, index: usize) -> Option<NavMove> {
         self.panes.get_mut(&win).and_then(|p| p.jump(index))
+    }
+
+    /// Moves window `win` by `step`, as [`back`](Self::back), [`forward`](Self::forward) or
+    /// [`jump`](Self::jump) does.
+    pub(crate) fn step(&mut self, win: i64, step: HistoryStep) -> Option<NavMove> {
+        match step {
+            HistoryStep::Back => self.back(win),
+            HistoryStep::Forward => self.forward(win),
+            HistoryStep::Jump(index) => self.jump(win, index),
+        }
     }
 
     /// Undoes a failed navigation on window `win`. See [`PaneHistory::revert`].

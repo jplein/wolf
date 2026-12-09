@@ -32,7 +32,7 @@ use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
 use crate::markdown::PreviewTheme;
 use crate::mru::{FileEntry, MruStore};
-use crate::nav_history::{MenuRow, NavHistory, NavMove, NavTarget, MAX_MENU_ROWS};
+use crate::nav_history::{HistoryStep, MenuRow, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
 use crate::pane_model::{PaneLayout, PaneModel};
@@ -237,11 +237,13 @@ pub struct WolfCore {
     /// Every pane's navigation history (back/forward), keyed by nvim WINDOW handle.
     /// Created once at [`WolfCore::start`] and cloned into the redraw handler, whose effects
     /// fold a target per window into it after each `wolf_windows` that changes the windows,
-    /// and prune a closed window's stack at `win_close`. Read and moved by the
-    /// six `history_*` methods.
+    /// and prune a closed window's stack at `win_close`. Read by
+    /// [`history_can_back`](Self::history_can_back),
+    /// [`history_can_forward`](Self::history_can_forward) and
+    /// [`history_entries`](Self::history_entries), and moved by the input pump at a queued
+    /// move's turn.
     ///
-    /// LOCK DISCIPLINE: this mutex is NEVER held across a blocking query or its wait
-    /// for a turn ([`wait_turn`](Self::wait_turn)) and NEVER held while the snapshot
+    /// LOCK DISCIPLINE: this mutex is NEVER held across an RPC and NEVER held while the snapshot
     /// lock is held, on either side: the redraw handler's effects take it after the snapshot
     /// write lock drops.
     nav_history: NavHistoryCell,
@@ -595,6 +597,7 @@ impl WolfCore {
             wake: wake.clone(),
             rpc_timeout,
             focus_ledger: focus_ledger.clone(),
+            nav_history: nav_history.clone(),
         };
         runtime.spawn(pump.run());
 
@@ -1179,40 +1182,35 @@ impl WolfCore {
         self.nav_history.lock().can_forward(win)
     }
 
-    /// Moves pane `win` one entry BACK in its navigation history and returns
-    /// whether the pane actually moved.
+    /// Queues a move of pane `win` one entry BACK in its navigation history (fire-and-forget).
     ///
-    /// The cursor moves (and the pane's feedback-loop `expected` is armed) at the turn,
-    /// BEFORE the nvim RPC is issued, so a redraw fold racing that RPC's autocmds already
-    /// sees it and ABSORBS the resulting `wolf_windows` emit instead of pushing a
-    /// duplicate entry. When the nvim-side helper reports failure (a `:bwipeout`ed
-    /// buffer, a deleted or non-Markdown preview source) the cursor is REVERTED —
-    /// see [`crate::nav_history`].
+    /// The input pump makes the move at its turn, behind input queued before it and ahead of
+    /// input queued after it: it moves the history cursor, arming the pane's feedback-loop
+    /// `expected` so the resulting `wolf_windows` emit is absorbed rather than pushed, and binds
+    /// the entry. When the nvim-side helper reports failure (a `:bwipeout`ed buffer, a deleted or
+    /// non-Markdown preview source) the cursor is REVERTED — see [`crate::nav_history`].
     ///
-    /// Waits through [`navigate`](Self::navigate) for its turn behind input queued before it,
-    /// then blocks briefly on the captive nvim (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout)). Returns `false` at the bottom of the
-    /// stack, for an unknown window, and on RPC error.
-    pub fn history_back(&self, win: i64) -> bool {
-        self.navigate(win, |history| history.back(win))
+    /// A no-op at the bottom of the stack and for an unknown window. The move is never timed out:
+    /// behind a stalled Neovim it lands once Neovim answers. While Neovim waits on the user it
+    /// waits like any queued state event.
+    pub fn history_back(&self, win: i64) {
+        self.queue_history(win, HistoryStep::Back);
     }
 
-    /// Moves pane `win` one entry FORWARD in its navigation history and returns
-    /// whether the pane actually moved. Mirrors [`history_back`](Self::history_back)
-    /// exactly.
-    pub fn history_forward(&self, win: i64) -> bool {
-        self.navigate(win, |history| history.forward(win))
+    /// Queues a move of pane `win` one entry FORWARD in its navigation history (fire-and-forget).
+    /// Mirrors [`history_back`](Self::history_back) exactly.
+    pub fn history_forward(&self, win: i64) {
+        self.queue_history(win, HistoryStep::Forward);
     }
 
-    /// Moves pane `win` to the STACK index `index` (a [`MenuRow::index`] handed back
-    /// from [`history_entries`](Self::history_entries)) and returns whether the pane
-    /// actually moved.
+    /// Queues a move of pane `win` to the STACK index `index` (a [`MenuRow::index`] handed back
+    /// from [`history_entries`](Self::history_entries)), fire-and-forget.
     ///
-    /// Returns `false` — a true no-op — for an out-of-range index and for the
-    /// CURSOR'S OWN index, so clicking the checkmarked History-menu row does
-    /// nothing. Otherwise identical to [`history_back`](Self::history_back).
-    pub fn history_jump(&self, win: i64, index: usize) -> bool {
-        self.navigate(win, |history| history.jump(win, index))
+    /// A no-op for an out-of-range index and for the CURSOR'S OWN index, so clicking the
+    /// checkmarked History-menu row does nothing. Otherwise identical to
+    /// [`history_back`](Self::history_back).
+    pub fn history_jump(&self, win: i64, index: usize) {
+        self.queue_history(win, HistoryStep::Jump(index));
     }
 
     /// Renders pane `win`'s History-menu rows: NEWEST-FIRST, capped at
@@ -1229,72 +1227,9 @@ impl WolfCore {
             .menu_rows(win, MAX_MENU_ROWS, canonical_home())
     }
 
-    /// Waits for a turn behind the input queued before the call, then moves pane `win` by the
-    /// move `step` takes from its history, and returns whether the pane moved.
-    ///
-    /// The cursor moves at the turn, not before it: input applied ahead of the turn is folded
-    /// against the pane's history, and a cursor moved earlier would arm an `expected` that this
-    /// input's opens then push spurious entries against. The nav mutex is taken, used and
-    /// released before the RPC; it is never held across a block and never with the snapshot
-    /// lock.
-    fn navigate(&self, win: i64, step: impl FnOnce(&mut NavHistory) -> Option<NavMove>) -> bool {
-        let deadline = std::time::Instant::now() + self.rpc_timeout;
-        if let Err(e) = self.wait_turn("history_move", deadline) {
-            tracing::warn!("history navigation for win {win} failed: {e}");
-            return false;
-        }
-        let mv = step(&mut self.nav_history.lock());
-        mv.is_some_and(|mv| self.apply_nav(win, &mv, deadline))
-    }
-
-    /// Issues the nvim RPC that actually moves pane `win` to `mv.target`, and
-    /// reverts the cursor when it fails.
-    ///
-    /// The mechanism is per-target: an [`Edit`](NavTarget::Edit) goes through the
-    /// window-scoped `_G.wolf_history_open`, a [`Preview`](NavTarget::Preview)
-    /// re-uses the existing `_G.wolf_preview_file` link-follow path, and a
-    /// [`Untitled`](NavTarget::Untitled) goes through `_G.wolf_history_set_buf`. All three are window-scoped
-    /// `nvim_win_set_buf` (never `:edit`), so no disk re-read and no
-    /// `current_file`/file-MRU churn.
-    ///
-    /// The `RefCell` borrow is bound to a LOCAL and dropped before the nav mutex is
-    /// taken (`clippy::await_holding_refcell_ref`), and the nav mutex is NEVER held
-    /// across the RPC. A helper result of `0` (or an RPC error) reverts the cursor —
-    /// but only if a racing fold has not already reconciled the pane — and returns
-    /// `false`.
-    fn apply_nav(&self, win: i64, mv: &NavMove, deadline: std::time::Instant) -> bool {
-        let nvim = self.nvim.borrow();
-        let outcome = match &mv.target {
-            NavTarget::Edit { path } => {
-                let path = path.to_string_lossy().into_owned();
-                self.block_on_rpc_until("history_open", nvim.history_open(win, &path), deadline)
-            }
-            NavTarget::Preview { source } => {
-                let path = source.to_string_lossy().into_owned();
-                self.block_on_rpc_until("preview_file", nvim.preview_file(win, &path), deadline)
-            }
-            NavTarget::Untitled { bufnr } => self.block_on_rpc_until(
-                "history_set_buf",
-                nvim.history_set_buf(win, *bufnr),
-                deadline,
-            ),
-        };
-        drop(nvim);
-
-        let bound = match outcome {
-            Ok(bufnr) => bufnr,
-            Err(e) => {
-                tracing::warn!("history navigation for win {win} failed: {e}");
-                0
-            }
-        };
-        if bound > 0 {
-            return true;
-        }
-        // The move did not land: put the cursor back where it was (a no-op if a
-        // racing `observe` already reconciled this pane).
-        self.nav_history.lock().revert(win, mv.to, mv.from);
-        false
+    /// Queues history move `step` of pane `win` for the input pump.
+    fn queue_history(&self, win: i64, step: HistoryStep) {
+        self.enqueue(Queued::History { win, step });
     }
 
     /// Returns whether the buffer currently being edited is a Markdown file.
@@ -1413,36 +1348,28 @@ impl WolfCore {
         handles
     }
 
-    /// Reads window `win`'s cursor and top line from Neovim, for the capture of
+    /// Reads window `win`'s cursor and top line from the snapshot's viewport, for the capture of
     /// `specs/application-state.md#cursor-and-scroll-capture`.
     ///
-    /// Any window of any tabpage answers with its own values, not the current
-    /// window's. `None` for `win <= 0` with no RPC, since Neovim reads window `0` as
-    /// the current one; for a window Neovim does not know; and for an RPC error or
-    /// timeout, which is logged, and at once, unsent, while Neovim waits on the user. Blocks
-    /// through [`block_on_queued`](Self::block_on_queued), behind input queued before it, so a wedged Neovim costs
-    /// [`rpc_timeout`](Self::rpc_timeout). The snapshot's
-    /// viewport mirror is not used: it lags Neovim by a flush and carries no column.
+    /// Any window the snapshot holds answers with its own values, not the current window's: the
+    /// cursor's 1-based line and 0-based byte column and the 1-based top line, as `win_viewport`
+    /// reports them. `None` for `win <= 0` and for a window the snapshot does not hold, which
+    /// includes every window of another tabpage. It never sends a request and never waits on
+    /// Neovim, and it lags Neovim by a flush.
     #[must_use]
     pub fn window_cursor(&self, win: i64) -> Option<WindowCursor> {
         if win <= 0 {
             return None;
         }
-        let read = {
-            let nvim = self.nvim.borrow();
-            self.block_on_queued("window_cursor", nvim.window_cursor(win))
-        };
-        match read {
-            Ok(Some((line, col, top_line))) => Some(WindowCursor {
-                cursor: crate::app_state::Cursor { line, col },
-                top_line,
-            }),
-            Ok(None) => None,
-            Err(e) => {
-                tracing::warn!("window_cursor failed: {e}");
-                None
-            }
-        }
+        let snap = self.snapshot.read();
+        let viewport = snap.windows.values().find(|info| info.win == win)?.viewport;
+        Some(WindowCursor {
+            cursor: crate::app_state::Cursor {
+                line: u32::try_from(viewport.curline + 1).ok()?,
+                col: u32::try_from(viewport.curcol).ok()?,
+            },
+            top_line: u32::try_from(viewport.topline + 1).ok()?,
+        })
     }
 
     /// Switches window `win` to buffer `bufnr` (fire-and-forget via

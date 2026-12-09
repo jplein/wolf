@@ -119,12 +119,6 @@
 //! never raises one; what it prevents is re-probing a Neovim already known to be
 //! wedged.
 //!
-//! - The NAVIGATION press: [`AppShell::navigate`] funnels through
-//!   `WolfCore::history_back` / `history_forward`, gated by
-//!   [`crate::nav_ui::nav_press`]. A press against a LIVE core with nothing to go
-//!   back to issues no RPC at all, because the nav mutex answers `None` before the
-//!   RPC is reached, so the button sensitivity ([`crate::nav_ui::nav_buttons`]) is
-//!   an affordance and the liveness arm is the guard.
 //! - The COPY yank: [`AppShell::copy_selection`] funnels through
 //!   `WolfCore::copy_visual_selection`, gated by
 //!   [`crate::clipboard_ui::copy_decision`]; in a terminal pane Copy reads the
@@ -141,12 +135,19 @@
 //! nothing on that path can time out. [`crate::clipboard_ui::paste_decision`] gates
 //! it anyway, for a reason that is not about blocking — see that module's docs.
 //!
-//! A TAB SWITCH adds one, on the tab it leaves rather than the selected one:
-//! [`AppShell::on_tab_selected`] has that tab's core capture its panes
-//! (`WolfCore::capture_views`), which reads each edit pane's cursor through
-//! `WolfCore::window_cursor` only while that core's Neovim is `Alive`.
+//! The NAVIGATION press adds none: [`AppShell::navigate`] queues
+//! `WolfCore::history_back` / `history_forward` on the ordered input channel.
+//! [`crate::nav_ui::nav_press`] gates it for `paste_decision`'s reason. A press against a
+//! LIVE core with nothing to go back to sends nothing, because the nav mutex answers
+//! `None`, so the button sensitivity ([`crate::nav_ui::nav_buttons`]) is an affordance
+//! and the liveness arm is the guard.
 //!
-//! NEW TAB adds none beyond that switch: it starts a new Neovim process for the new tab and
+//! A TAB SWITCH adds none: [`AppShell::on_tab_selected`] has the core of the tab it
+//! leaves capture its panes (`WolfCore::capture_views`), which reads each edit pane's
+//! cursor from the snapshot through `WolfCore::window_cursor`, only while that core's
+//! Neovim is `Alive`.
+//!
+//! NEW TAB adds none either: it starts a new Neovim process for the new tab and
 //! asks the selected one nothing, so it has no liveness gate. Starting a tab's core stays
 //! outside the inventory, as starting a window's does.
 //!
@@ -928,7 +929,7 @@ impl AppShell {
     /// **The yank is a BLOCKING RPC on the GTK main thread**
     /// (`WolfCore::copy_visual_selection` over `block_on_queued`), so it is gated by
     /// [`clipboard_ui::copy_decision`] exactly as the buffer picker's candidate
-    /// snapshot and a navigation move are; see the module docs. A terminal's
+    /// snapshot is; see the module docs. A terminal's
     /// `WolfCore::terminal_selection_text` issues no RPC, which is why that arm is not.
     ///
     /// The core borrow is taken and dropped in a statement of its own, BEFORE the
@@ -1043,19 +1044,20 @@ impl AppShell {
         gtk::prelude::WidgetExt::clipboard(&self.inner.window)
     }
 
-    /// Moves the FOCUSED pane one entry back or forward in its own navigation
-    /// history, or says why it did not.
+    /// Queues a move of the FOCUSED pane one entry back or forward in its own
+    /// navigation history, or says why it did not.
     ///
-    /// **The move is a BLOCKING RPC on the GTK main thread**, so it is gated by
-    /// [`nav_ui::nav_press`] exactly as the buffer picker's candidate snapshot is;
-    /// see the module docs. The liveness read and the `Snapshot::active_win` read
+    /// The move is queued on core's ordered input channel and returns at once. It is
+    /// gated by [`nav_ui::nav_press`] for `paste_decision`'s reason, so no move lands
+    /// unseen behind a stall; see the module docs. The liveness read and the `Snapshot::active_win` read
     /// take SEPARATE short borrows, and the `SnapshotReadGuard` is bound to a local
     /// in its own statement so it is dropped before the core is touched again (the
     /// [`AppShell::read_active_win`] idiom: a re-entrant read can deadlock
     /// behind a queued writer).
     ///
-    /// The refresh at the end is what settles the buttons after a refused or failed
-    /// move, which fires no wake of its own.
+    /// The refresh at the end is what settles the buttons after a refused press, which
+    /// fires no wake of its own. A move that lands wakes the tab, and one that fails
+    /// leaves the history where the refresh read it.
     fn navigate(&self, forward: bool) {
         let liveness = self.read_liveness();
         let active_win = self.read_active_win();
@@ -1162,7 +1164,7 @@ impl AppShell {
     /// **The open is a BLOCKING RPC on the GTK main thread**
     /// (`WolfCore::open_preview` over `block_on_queued`), so it is gated by
     /// [`preview_ui::preview_press`] exactly as the buffer picker's candidate
-    /// snapshot and a navigation move are; see the module docs.
+    /// snapshot is; see the module docs.
     ///
     /// [`AppShell::copy_selection`]'s shape: the two reads happen first, each in its
     /// own short borrow, and the core borrow for the RPC is taken in a statement of

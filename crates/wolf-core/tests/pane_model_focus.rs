@@ -11,10 +11,9 @@
 //! - A `vim.uv.sleep` typed through the input pump holds Neovim's main loop, so a `FocusWin`
 //!   queued behind it is not applied until it ends. F1 waits a settle for the sleep to start, as
 //!   `nvim_liveness.rs` does, and asserts that a sync began with Neovim still on the old window.
-//!   F1's old pane shows a terminal session: core reads an edit pane's cursor when focus leaves
-//!   it, behind queued input, so a `Focus` from an edit pane returns only once Neovim has moved,
-//!   while a terminal pane's capture reads nothing from Neovim. That `:lua` typed with a
-//!   session's window current runs in Neovim is what `terminal_lifecycle.rs`'s
+//!   F1's old pane shows a terminal session. Focus leaving an edit pane captures its cursor from
+//!   the snapshot, so a `Focus` from either kind of pane returns at once. That `:lua` typed with
+//!   a session's window current runs in Neovim is what `terminal_lifecycle.rs`'s
 //!   `a_session_survives_a_neovim_restart` relies on.
 //! - `q:` opens the command-line window and makes it Neovim's current window, which no pane
 //!   holds, and Neovim refuses `nvim_set_current_win` there with `E11`. Measured headless with
@@ -49,12 +48,10 @@ const EPS: f64 = 1e-9;
 /// F1: a pane focused by an operation is active at once and stays active on every sync that
 /// begins while Neovim still reports the window it was on, then once Neovim moves.
 ///
-/// The pane focus leaves, A, shows a terminal session. Core reads an edit pane's cursor when
-/// focus leaves it, behind queued input, so from an edit pane `pane_op` would return only once
-/// Neovim had moved. A terminal pane's capture reads nothing from Neovim.
+/// The pane focus leaves, A, shows a terminal session. The capture of the pane focus leaves
+/// reads nothing from Neovim, so `pane_op` returns at once from either kind of pane.
 ///
-/// A sync counts by the window Neovim reported when it began, not when it returned: a sync that
-/// takes the focus back to A leaves B, an edit pane, and so returns only once Neovim has moved.
+/// A sync counts by the window Neovim reported when it began, not when it returned.
 #[test]
 fn a_focused_pane_is_active_before_neovim_moves() {
     let (core, waiter, _cwd, layout) = start_panes();

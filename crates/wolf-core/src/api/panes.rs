@@ -24,8 +24,8 @@ use crate::terminal::TerminalTarget;
 impl WolfCore {
     /// Applies what Neovim reported since the last call to the pane model, carries out what it
     /// causes, and publishes the layout. Returns whether the published layout changed. Then it
-    /// captures the view of a pane the focus left, which reads its cursor from Neovim, and saves
-    /// the tab.
+    /// captures the view of a pane the focus left, which reads its cursor from the snapshot, and
+    /// saves the tab.
     ///
     /// A front-end that reads [`pane_layout`](Self::pane_layout) calls this on each wake, and
     /// never [`drain_intents`](Self::drain_intents): both take the same intents. It may block on

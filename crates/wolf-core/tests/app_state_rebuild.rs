@@ -335,8 +335,8 @@ fn window_cursor_reads_each_windows_own_cursor_and_top_line() {
             top_line: SAVED_TOP_LINE,
         }),
         "leaf a, which is not the current window, must read its own cursor and top line. A top \
-         line of 1 means the snippet reads line(\"w0\") of the current window, leaf b; col 4 \
-         means the 0-based column is reported 1-based; None means a valid window reads as none"
+         line of 1 means the read took the current window's viewport, leaf b's; col 4 means the \
+         0-based column is reported 1-based; None means a valid window reads as none"
     );
     assert_eq!(
         core.window_cursor(handles[1]),
@@ -350,14 +350,14 @@ fn window_cursor_reads_each_windows_own_cursor_and_top_line() {
     assert_eq!(
         core.window_cursor(999_999),
         None,
-        "a window handle Neovim does not know must read as None; a zeroed Some means a nil \
-         reply is mapped to a cursor"
+        "a window handle the snapshot's viewports do not hold must read as None; a Some means \
+         the read answered a cursor for a window that does not exist"
     );
     assert_eq!(
         core.window_cursor(0),
         None,
         "window 0 must read as None: Neovim takes 0 for the current window, so Some means the \
-         read went to Neovim and answered leaf b"
+         read took 0 for the current window's viewport, leaf b's"
     );
 
     core.shutdown().expect("shutdown should be Ok");

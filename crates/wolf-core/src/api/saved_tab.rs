@@ -2,8 +2,8 @@
 //! the [`AppStateStore`] its front-end attached, under its [`TabId`].
 //!
 //! `specs/application-state.md` §4 is the contract. A capture reads the published layout and the
-//! snapshot and makes no RPC; a view capture, at §4's moments, reads an edit pane's cursor with
-//! [`WolfCore::window_cursor`]. No `saved` borrow is held across that call.
+//! snapshot and makes no RPC; a view capture, at §4's moments, reads an edit pane's cursor from
+//! the snapshot with [`WolfCore::window_cursor`], and nothing waits on Neovim.
 
 use std::collections::{HashMap, HashSet};
 
@@ -130,8 +130,8 @@ impl WolfCore {
 
     /// Captures the view of every pane of the tab's tree, then saves: §4's moments a front-end
     /// owns, a tab switched away from, a window closing and quit. An edit pane's cursor is read
-    /// from Neovim while it is `Alive`, which blocks as [`window_cursor`](Self::window_cursor)
-    /// does.
+    /// from the snapshot while Neovim is `Alive`, through [`window_cursor`](Self::window_cursor),
+    /// so nothing waits on Neovim.
     pub fn capture_views(&self) {
         let layout = self.pane_layout.borrow().clone();
         for pane in layout.leaves() {
@@ -180,8 +180,8 @@ impl WolfCore {
         }
     }
 
-    /// Captures tree leaf `pane`'s view: an edit pane's cursor and top line, read from Neovim
-    /// while it is `Alive`, or a preview's last reported scroll. A terminal pane has no view, and
+    /// Captures tree leaf `pane`'s view: an edit pane's cursor and top line, read from the
+    /// snapshot while Neovim is `Alive`, or a preview's last reported scroll. A terminal pane has no view, and
     /// a read that answers nothing keeps the last view. A pane [held](Self::hold_view) keeps its
     /// last view, and nothing is read.
     fn capture_view(&self, layout: &PaneLayout, pane: PaneId) {

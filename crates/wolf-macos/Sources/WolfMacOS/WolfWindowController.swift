@@ -934,12 +934,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     return handle?.history_can_forward(win) ?? false
   }
 
-  /// Moves the active pane one entry BACK in its navigation history, then returns
+  /// Queues a move of the active pane one entry BACK in its navigation history, then returns
   /// focus to the editor (the click/menu activation moved it to the chrome).
   func historyBack() {
     let win = historyWin
     guard win != 0 else { return }
-    _ = handle?.history_back(win)
+    handle?.history_back(win)
     refocusEditor()
   }
 
@@ -947,7 +947,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   func historyForward() {
     let win = historyWin
     guard win != 0 else { return }
-    _ = handle?.history_forward(win)
+    handle?.history_forward(win)
     refocusEditor()
   }
 
@@ -962,7 +962,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   func historyJump(index: Int) {
     let win = historyWin
     guard win != 0, index >= 0, let index32 = UInt32(exactly: index) else { return }
-    _ = handle?.history_jump(win, index32)
+    handle?.history_jump(win, index32)
     refocusEditor()
   }
 

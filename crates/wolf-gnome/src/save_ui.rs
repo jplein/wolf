@@ -55,10 +55,9 @@
 //! `NotResponding`.
 //!
 //! Both presses are gated on `Some(Liveness::Alive)` anyway. [`save_press`]'s reason is
-//! [`crate::clipboard_ui::paste_decision`]'s rather than
-//! [`crate::nav_ui::nav_press`]'s: a save queued behind an opaque crash overlay
-//! would reach a RESTARTED Neovim minutes later and be applied to whatever buffer
-//! that fresh instance happens to be on. That reason does not reach Save As, whose
+//! [`crate::clipboard_ui::paste_decision`]'s, as [`crate::nav_ui::nav_press`]'s is: a save
+//! queued behind an opaque crash overlay would reach a RESTARTED Neovim minutes later and be
+//! applied to whatever buffer that fresh instance happens to be on. That reason does not reach Save As, whose
 //! write core refuses once Neovim has restarted since the dialog opened.
 //!
 //! [`save_as_press`] has a sharper reason of its own, which must not be collapsed into

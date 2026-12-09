@@ -860,15 +860,15 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$history_can_forward(ptr, win)
     }
 
-    public func history_back(_ win: Int64) -> Bool {
+    public func history_back(_ win: Int64) {
         __swift_bridge__$WolfCoreHandle$history_back(ptr, win)
     }
 
-    public func history_forward(_ win: Int64) -> Bool {
+    public func history_forward(_ win: Int64) {
         __swift_bridge__$WolfCoreHandle$history_forward(ptr, win)
     }
 
-    public func history_jump(_ win: Int64, _ index: UInt32) -> Bool {
+    public func history_jump(_ win: Int64, _ index: UInt32) {
         __swift_bridge__$WolfCoreHandle$history_jump(ptr, win, index)
     }
 

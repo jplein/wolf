@@ -434,7 +434,8 @@ pub struct Cursor {
     pub mode_idx: usize,
 }
 
-/// Viewport info for synthesizing a native scrollbar, from `win_viewport`.
+/// Viewport info from `win_viewport`, for synthesizing a native scrollbar and for the cursor
+/// and top line a saved view captures.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Viewport {
     /// First buffer line visible in the window (0-based buffer line index, as
@@ -444,6 +445,8 @@ pub struct Viewport {
     pub botline: u64,
     /// The cursor's buffer line (0-based buffer line index).
     pub curline: u64,
+    /// The cursor's 0-based byte column, as `win_viewport` reports it.
+    pub curcol: u64,
     /// Total number of lines in the buffer.
     pub linecount: u64,
 }

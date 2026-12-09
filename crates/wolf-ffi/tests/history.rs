@@ -12,9 +12,10 @@
 //! The `WolfCoreHandle` methods under test:
 //!   * `history_can_back(&self, win: i64) -> bool`
 //!   * `history_can_forward(&self, win: i64) -> bool`
-//!   * `history_back(&self, win: i64) -> bool`
-//!   * `history_forward(&self, win: i64) -> bool`
-//!   * `history_jump(&self, win: i64, index: u32) -> bool`
+//!   * `history_back(&self, win: i64)`, queued: the move lands at its turn on core's input
+//!     channel, so each one here is followed by a wait for what it moves
+//!   * `history_forward(&self, win: i64)`
+//!   * `history_jump(&self, win: i64, index: u32)`
 //!   * `history_entries(&self, win: i64) -> Vec<FfiHistoryEntry>`
 //!
 //! `FfiHistoryEntry { display() -> String, index() -> u32, is_current() -> bool }`
@@ -98,8 +99,8 @@ fn seed_three_markdown_files() -> tempfile::TempDir {
 }
 
 /// The full happy path over the bridge: the rows follow core (newest-first,
-/// exactly one `is_current()`), `history_back` / `history_forward` return `true`
-/// and MOVE the pane, and a row's `index()` round-trips through `history_jump`.
+/// exactly one `is_current()`), `history_back` / `history_forward` MOVE the pane,
+/// and a row's `index()` round-trips through `history_jump`.
 #[test]
 fn history_bridge_tracks_navigation_back_forward_and_jump() {
     if common::nvim_bin_or_skip().is_none() {
@@ -148,11 +149,8 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
         "the cursor is at the top => Forward is not"
     );
 
-    // --- 3. history_back returns true AND moves the pane --------------------
-    assert!(
-        handle.history_back(win),
-        "history_back must return true when the pane moved"
-    );
+    // --- 3. history_back moves the pane ---------------------------------------
+    handle.history_back(win);
     wait_for_current_file(&handle, "b.md");
     sleep(HISTORY_SETTLE);
     assert!(
@@ -169,8 +167,8 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
         "the checkmark followed Back"
     );
 
-    // --- 4. history_forward returns true AND moves the pane -----------------
-    assert!(handle.history_forward(win), "history_forward must move");
+    // --- 4. history_forward moves the pane ------------------------------------
+    handle.history_forward(win);
     wait_for_current_file(&handle, "c.md");
     sleep(HISTORY_SETTLE);
     assert!(
@@ -185,10 +183,7 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
         .find(|r| r.display() == "a.md")
         .map(FfiHistoryEntry::index)
         .expect("an a.md row must exist");
-    assert!(
-        handle.history_jump(win, a_index),
-        "history_jump to a real row index must return true"
-    );
+    handle.history_jump(win, a_index);
     wait_for_current_file(&handle, "a.md");
     sleep(HISTORY_SETTLE);
     assert_eq!(
@@ -201,12 +196,9 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
         "the checkmark followed the jump"
     );
 
-    // --- 6. Out-of-range jump is a false no-op ------------------------------
+    // --- 6. Out-of-range jump is a no-op ------------------------------------
     let before = displays(&handle.history_entries(win));
-    assert!(
-        !handle.history_jump(win, OUT_OF_RANGE_INDEX),
-        "an out-of-range index must return false"
-    );
+    handle.history_jump(win, OUT_OF_RANGE_INDEX);
     sleep(HISTORY_SETTLE);
     assert_eq!(
         displays(&handle.history_entries(win)),
@@ -220,7 +212,7 @@ fn history_bridge_tracks_navigation_back_forward_and_jump() {
 
 /// The NEUTRAL-FALLBACK contract every sibling asserts: an unknown window, the
 /// terminal DRAWER window, and a SHUT-DOWN core all yield `false` / an empty
-/// `Vec` from every history method.
+/// `Vec` from every history query, and a move for them changes nothing.
 #[test]
 fn history_bridge_is_neutral_for_unknown_windows_the_drawer_and_after_shutdown() {
     if common::nvim_bin_or_skip().is_none() {
@@ -242,21 +234,19 @@ fn history_bridge_is_neutral_for_unknown_windows_the_drawer_and_after_shutdown()
         !handle.history_can_forward(UNKNOWN_WIN),
         "an unknown window can never go forward"
     );
-    assert!(
-        !handle.history_back(UNKNOWN_WIN),
-        "history_back on an unknown window is a false no-op"
-    );
-    assert!(
-        !handle.history_forward(UNKNOWN_WIN),
-        "history_forward on an unknown window is a false no-op"
-    );
-    assert!(
-        !handle.history_jump(UNKNOWN_WIN, 0),
-        "history_jump on an unknown window is a false no-op"
-    );
+    let rows_before = displays(&handle.history_entries(win));
+    handle.history_back(UNKNOWN_WIN);
+    handle.history_forward(UNKNOWN_WIN);
+    handle.history_jump(UNKNOWN_WIN, 0);
+    sleep(HISTORY_SETTLE);
     assert!(
         handle.history_entries(UNKNOWN_WIN).is_empty(),
-        "an unknown window has no rows"
+        "an unknown window has no rows, before or after a move for it"
+    );
+    assert_eq!(
+        displays(&handle.history_entries(win)),
+        rows_before,
+        "a move for an unknown window must leave window {win}'s rows alone"
     );
 
     // --- 2. The terminal drawer window, a core session's pane, has no history.
@@ -302,21 +292,12 @@ fn history_bridge_is_neutral_for_unknown_windows_the_drawer_and_after_shutdown()
         !handle.history_can_forward(win),
         "after shutdown history_can_forward() must be the neutral false"
     );
-    assert!(
-        !handle.history_back(win),
-        "after shutdown history_back() must be the neutral false"
-    );
-    assert!(
-        !handle.history_forward(win),
-        "after shutdown history_forward() must be the neutral false"
-    );
-    assert!(
-        !handle.history_jump(win, 0),
-        "after shutdown history_jump() must be the neutral false"
-    );
+    handle.history_back(win);
+    handle.history_forward(win);
+    handle.history_jump(win, 0);
     assert!(
         handle.history_entries(win).is_empty(),
-        "after shutdown history_entries() must be the neutral empty vec"
+        "after shutdown history_entries() must be the neutral empty vec, before or after a move"
     );
 
     drop(tmp);

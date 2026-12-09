@@ -16,9 +16,10 @@
 //! On `WolfCore`:
 //!   * `history_can_back(&self, win: i64) -> bool`
 //!   * `history_can_forward(&self, win: i64) -> bool`
-//!   * `history_back(&self, win: i64) -> bool`     (true == the pane MOVED)
-//!   * `history_forward(&self, win: i64) -> bool`
-//!   * `history_jump(&self, win: i64, index: usize) -> bool`
+//!   * `history_back(&self, win: i64)`     (queued: the input pump's `Pump::move_history`
+//!     makes the move at its turn and reverts the cursor when it fails)
+//!   * `history_forward(&self, win: i64)`
+//!   * `history_jump(&self, win: i64, index: usize)`
 //!   * `history_entries(&self, win: i64) -> Vec<MenuRow>`  (newest-first, capped
 //!     at `MAX_MENU_ROWS` distinct rows, home-abbreviated)
 //!     plus `Snapshot.win_buffers: HashMap<i64, WinBuffer>` and the two Lua helpers
@@ -405,6 +406,12 @@ fn poll_buffer_modified(core: &WolfCore, waiter: &FlushWaiter, bufnr: i64) {
     }
 }
 
+/// Returns once the input pump has made every history move queued before the call, and
+/// reverted the ones that failed: `list_buffers` takes its turn behind them.
+fn wait_for_queued_moves(core: &WolfCore) {
+    let _ = core.list_buffers();
+}
+
 // === 1. Edit navigation: build, back (load-bearing absorb), forward, truncate ===
 
 /// The core browser loop over `:e` navigation, including the **load-bearing
@@ -453,10 +460,7 @@ fn back_moves_the_pane_and_the_resulting_emit_is_absorbed() {
     );
 
     // --- 2. history_back ACTUALLY MOVES THE PANE -----------------------------
-    assert!(
-        core.history_back(win),
-        "history_back must report that the pane moved"
-    );
+    core.history_back(win);
     poll_pane_filename(&core, &waiter, grid, "a.md");
 
     // --- 3. ...and the resulting wolf_windows emit is ABSORBED ---------------
@@ -479,7 +483,7 @@ fn back_moves_the_pane_and_the_resulting_emit_is_absorbed() {
     );
 
     // --- 4. history_forward returns to b.md ---------------------------------
-    assert!(core.history_forward(win), "Forward must move the pane");
+    core.history_forward(win);
     poll_pane_filename(&core, &waiter, grid, "b.md");
     settle(&waiter, HISTORY_SETTLE);
     assert!(
@@ -494,7 +498,7 @@ fn back_moves_the_pane_and_the_resulting_emit_is_absorbed() {
     );
 
     // --- 5. Truncate on new navigation: back to a.md, then `:e c.md` --------
-    assert!(core.history_back(win), "Back to a.md");
+    core.history_back(win);
     poll_pane_filename(&core, &waiter, grid, "a.md");
     settle(&waiter, HISTORY_SETTLE);
 
@@ -624,7 +628,7 @@ fn preview_transition_and_link_follow_are_tracked() {
     );
 
     // --- 3. Back restores Preview(a) ----------------------------------------
-    assert!(core.history_back(win), "Back from Preview(b) must move");
+    core.history_back(win);
     poll_until(
         &waiter,
         "previews[win] to be restored to a.md",
@@ -903,10 +907,10 @@ fn closing_a_window_prunes_its_history() {
 
 /// When the recorded target no longer exists (a WIPED `Untitled` bufnr), the Lua
 /// helper (`_G.wolf_history_set_buf`, which returns `0` for an invalid buffer)
-/// makes `history_back` report `false`, and the cursor is REVERTED — so Back stays
+/// makes the move fail, and the cursor is REVERTED — so Back stays
 /// available and the pane does not silently drift.
 ///
-/// This is the ONLY LIVE coverage of the `apply_nav` -> `NavHistory::revert`
+/// This is the ONLY LIVE coverage of the `Pump::move_history` -> `NavHistory::revert`
 /// wiring (revert is otherwise exercised headlessly at the `PaneHistory` level),
 /// so all three properties below are load-bearing.
 ///
@@ -922,7 +926,7 @@ fn closing_a_window_prunes_its_history() {
 /// displayed anywhere does not move the window. The window is the SAME one throughout, so
 /// the pane cannot drift for any reason other than a (wrongly) successful Back.
 #[test]
-fn a_failed_back_returns_false_and_reverts_the_cursor() {
+fn a_failed_back_leaves_the_pane_and_reverts_the_cursor() {
     let cwd = common::fresh_cwd();
     seed_three_markdown_files(&cwd);
 
@@ -985,11 +989,9 @@ fn a_failed_back_returns_false_and_reverts_the_cursor() {
     );
     let rows_before = displays(&core.history_entries(win));
 
-    // --- 1. history_back reports FALSE when the target buffer is gone --------
-    assert!(
-        !core.history_back(win),
-        "history_back must report FALSE when the recorded buffer is gone"
-    );
+    // --- 1. history_back fails when the target buffer is gone ---------------
+    core.history_back(win);
+    wait_for_queued_moves(&core);
     settle(&waiter, HISTORY_SETTLE);
 
     // --- 2. the pane did NOT move -------------------------------------------
@@ -1093,7 +1095,9 @@ fn two_panes_have_independent_stacks() {
 
     // Moving pane B leaves pane A alone.
     let a_before = displays(&core.history_entries(win_a));
-    assert!(core.history_back(win_b), "pane B can go back");
+    core.history_back(win_b);
+    let grid_b = wait_for_grid_of_win(&core, &waiter, win_b);
+    poll_pane_filename(&core, &waiter, grid_b, "b.md");
     settle(&waiter, HISTORY_SETTLE);
     assert!(
         core.history_can_forward(win_b),
@@ -1307,10 +1311,7 @@ fn back_to_an_unsaved_buffer_rebinds_the_same_modified_buffer() {
     );
 
     // --- 4. Back REBINDS the same modified buffer ---------------------------
-    assert!(
-        core.history_back(win),
-        "Back to the unsaved buffer must report that the pane moved"
-    );
+    core.history_back(win);
     poll_pane_filename(&core, &waiter, grid, "Untitled.md");
     settle(&waiter, HISTORY_SETTLE);
 
@@ -1402,10 +1403,7 @@ fn back_to_a_symlinked_path_rebinds_the_same_buffer() {
         core.history_can_back(win),
         "Back must be available, or this test proves nothing"
     );
-    assert!(
-        core.history_back(win),
-        "Back to the symlinked doc.md must report that the pane moved"
-    );
+    core.history_back(win);
     poll_pane_filename(&core, &waiter, grid, "doc.md");
     settle(&waiter, HISTORY_SETTLE);
 
@@ -1535,13 +1533,13 @@ fn toggling_the_drawer_never_touches_a_survivor_panes_history() {
 // === 11. A failed Back to a preview target reverts the cursor ===
 
 /// The OTHER realistic failure, alongside the wiped `Untitled`
-/// bufnr that [`a_failed_back_returns_false_and_reverts_the_cursor`] covers: a
+/// bufnr that [`a_failed_back_leaves_the_pane_and_reverts_the_cursor`] covers: a
 /// `Preview` whose SOURCE file has been deleted from disk.
 ///
-/// It matters separately because it takes a DIFFERENT route out of `apply_nav` —
+/// It matters separately because the move takes a DIFFERENT route —
 /// `_G.wolf_preview_file` (which returns `0` when `filereadable(path) == 0`, or
 /// when the file is not Markdown) rather than `_G.wolf_history_set_buf`. The same
-/// three properties are asserted: `history_back` reports `false`, the pane does not
+/// three properties are asserted: the move fails, the pane does not
 /// move, and the cursor is REVERTED so Back stays available.
 #[test]
 fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
@@ -1609,12 +1607,9 @@ fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
     // only way a preview restore fails. No settle: a delete behind nvim's back fires no autocmd.
     std::fs::remove_file(&a_path).expect("failed to delete a.md");
 
-    // --- 3. history_back reports FALSE --------------------------------------
-    assert!(
-        !core.history_back(win),
-        "history_back must report FALSE when the recorded preview SOURCE is gone \
-         (`wolf_preview_file` returns 0 for an unreadable path)"
-    );
+    // --- 3. history_back fails: `wolf_preview_file` returns 0 for an unreadable path
+    core.history_back(win);
+    wait_for_queued_moves(&core);
     settle(&waiter, HISTORY_SETTLE);
 
     // --- 4. the pane did NOT move -------------------------------------------
@@ -1654,19 +1649,19 @@ fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
 
 // === 12. A bind that throws after the validity checks reverts the cursor ===
 
-/// The THIRD way `apply_nav` can fail, and the one that can pass for a
+/// The THIRD way a history move can fail, and the one that can pass for a
 /// SUCCESS: `_G.wolf_history_set_buf`'s guards (`nvim_win_is_valid`,
 /// `nvim_buf_is_valid`) both PASS and the `nvim_win_set_buf` inside
 /// `_G.wolf_switch_buffer` then THROWS.
 ///
 /// The two existing revert tests both fail at a gate, before any bind is attempted:
-/// [`a_failed_back_returns_false_and_reverts_the_cursor`] wipes the target bufnr
+/// [`a_failed_back_leaves_the_pane_and_reverts_the_cursor`] wipes the target bufnr
 /// (caught by `nvim_buf_is_valid`) and
 /// [`a_failed_back_to_a_deleted_preview_source_reverts_the_cursor`] deletes the
 /// source file (caught by `wolf_preview_file`'s `filereadable`). Neither reaches the
 /// bind itself. `wolf_switch_buffer` wraps its whole body in a `pcall`, so a throw
 /// there is SILENT; `wolf_history_set_buf` consumes that `pcall`'s ok flag and
-/// returns `0` precisely so `apply_nav` reverts instead of leaving the history
+/// returns `0` precisely so the pump reverts instead of leaving the history
 /// cursor on an entry the pane never moved to.
 ///
 /// ## How the throw is arranged
@@ -1675,14 +1670,14 @@ fn a_failed_back_to_a_deleted_preview_source_reverts_the_cursor() {
 /// its current buffer: `nvim_win_set_buf` into it raises `E1513` instead of
 /// switching. Both handles stay VALID, so the guards above pass and the failure
 /// lands exactly where this test needs it. (The other route to a throwing bind is
-/// the cmdwin, which a test cannot hold open across a blocking RPC.)
+/// the cmdwin, where Neovim waits on the user and a queued move waits with it.)
 ///
 /// The last step — clearing `'winfixbuf'` and going Back again, successfully —
-/// keeps the test honest twice over: it shows the `false` came from the pinned
+/// keeps the test honest twice over: it shows the failure came from the pinned
 /// window rather than from a Back that never works, and it shows the revert left the
 /// stack usable rather than wedged.
 #[test]
-fn a_back_whose_bind_throws_returns_false_and_reverts_the_cursor() {
+fn a_back_whose_bind_throws_leaves_the_pane_and_reverts_the_cursor() {
     let cwd = common::fresh_cwd();
     seed_three_markdown_files(&cwd);
 
@@ -1709,13 +1704,10 @@ fn a_back_whose_bind_throws_returns_false_and_reverts_the_cursor() {
     settle(&waiter, HISTORY_SETTLE);
     let rows_before = displays(&core.history_entries(win));
 
-    // --- 2. history_back reports FALSE --------------------------------------
-    assert!(
-        !core.history_back(win),
-        "history_back must report FALSE when nvim_win_set_buf THROWS after the \
-         validity checks pass — wolf_switch_buffer swallows the error in a pcall, so \
-         propagating its ok flag as a 0 is the only signal core gets"
-    );
+    // --- 2. history_back fails: nvim_win_set_buf THROWS after the validity checks pass, and
+    // wolf_switch_buffer's pcall turns that into the 0 core reverts on.
+    core.history_back(win);
+    wait_for_queued_moves(&core);
     settle(&waiter, HISTORY_SETTLE);
 
     // --- 3. the pane did NOT move -------------------------------------------
@@ -1756,11 +1748,8 @@ fn a_back_whose_bind_throws_returns_false_and_reverts_the_cursor() {
     // --- 5. UNPIN: the very same Back now succeeds --------------------------
     ex_command(&core, "setlocal nowinfixbuf");
     settle(&waiter, HISTORY_SETTLE);
-    assert!(
-        core.history_back(win),
-        "with the window unpinned the very same Back must move the pane — proving \
-         the FALSE above came from the failed bind, not from a Back that never works"
-    );
+    // The very same Back now moves the pane, so the failure above came from the failed bind.
+    core.history_back(win);
     poll_pane_filename(&core, &waiter, grid, "a.md");
     settle(&waiter, HISTORY_SETTLE);
     assert!(
@@ -1898,10 +1887,7 @@ fn back_in_a_background_pane_updates_it_without_moving_focus() {
     let rows_a_before = displays(&core.history_entries(win_a));
 
     // --- 3. Back in the pane that is NOT focused ----------------------------
-    assert!(
-        core.history_back(win_b),
-        "Back in a background pane must report that the pane moved"
-    );
+    core.history_back(win_b);
 
     // --- 4. ...and it lands COMPLETELY, with no further user input ----------
     poll_pane_filename(&core, &waiter, grid_b, "a.md");
@@ -2183,9 +2169,13 @@ fn open_at_records_an_entry_for_another_file_but_not_for_another_line_of_the_sam
 
     // --- 3. The sharp form: a pushed duplicate is invisible to row count and can_back/can_forward,
     // but Back would then land on long.md again instead of a.md.
-    assert!(
-        core.history_back(win),
-        "Back must report that the pane moved — a.md is genuinely behind the cursor"
+    core.history_back(win);
+    poll_until(
+        &waiter,
+        "Back to land on a.md, the file the pane came FROM; long.md again means the same-file \
+         jump pushed a DUPLICATE Edit entry, which `menu_rows` deduplicates out of the row list",
+        || core.pane_status(grid).filename,
+        |file| file == "a.md",
     );
     settle(&waiter, HISTORY_SETTLE);
     let landed = core.pane_status(grid).filename;

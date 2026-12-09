@@ -918,6 +918,7 @@ fn redraw_event(name: &str, params: Vec<Value>) -> Option<RedrawEvent> {
                     topline: u64_at(2),
                     botline: u64_at(3),
                     curline: u64_at(4),
+                    curcol: u64_at(5),
                     linecount: u64_at(6),
                 },
             })

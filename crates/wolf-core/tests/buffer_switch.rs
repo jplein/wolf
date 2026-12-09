@@ -5,8 +5,8 @@
 //!
 //! ## Premises about the components
 //!
-//! - `window_cursor` blocks behind the input queued before it, so a read that follows a
-//!   switch or a typed line sees Neovim's state after it.
+//! - A probe typed through the input pump runs behind the input queued before it, so a cursor
+//!   read through it after a switch or a typed line sees Neovim's state after it.
 //! - `:e` of another file, then `:e` back, saves the window's view of the buffer it leaves,
 //!   so the second switch runs with a saved view of `long.md` older than its live one.
 
@@ -16,7 +16,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;
 
-use common::{active_window, ex_command, fresh_cwd, poll_until, start_core_at};
+use common::{active_window, ex_command, fresh_cwd, poll_until, probe_values, start_core_at};
 use wolf_core::WolfCore;
 
 /// The file the window shows when the switch runs: longer than the lines it is moved to.
@@ -35,12 +35,19 @@ const FIRST_LINE: u32 = 40;
 /// [`FIRST_LINE`].
 const SECOND_LINE: u32 = 50;
 
-/// Window `win`'s 1-based cursor line, read from Neovim after every input queued before it.
-fn cursor_line(core: &WolfCore, win: i64) -> u32 {
-    core.window_cursor(win)
-        .unwrap_or_else(|| panic!("premise: Neovim reported no cursor for window {win}"))
-        .cursor
-        .line
+/// Window `win`'s 1-based cursor line, read from Neovim through `probe` after every input
+/// queued before it.
+fn cursor_line(core: &WolfCore, win: i64, probe: &Path) -> u32 {
+    let values = probe_values(
+        core,
+        &[&format!(
+            "luaeval(\"vim.api.nvim_win_get_cursor({win})[1]\")"
+        )],
+        probe,
+    );
+    values[0].parse().unwrap_or_else(|e| {
+        panic!("premise: Neovim reported no cursor line for window {win}, but {values:?}: {e}")
+    })
 }
 
 #[test]
@@ -51,10 +58,12 @@ fn activating_the_current_buffer_keeps_its_cursor_line() {
     fs::write(cwd.join(OTHER), "other\n").expect("premise: write other.md");
     let (core, waiter) = start_core_at(cwd);
     let win = active_window(&core, &waiter);
+    let probe_dir = tempfile::tempdir().expect("failed to create the probe's temp dir");
+    let probe = probe_dir.path().join("probe.out");
 
     ex_command(&core, &format!("e {LONG}"));
     ex_command(&core, &FIRST_LINE.to_string());
-    let before = cursor_line(&core, win);
+    let before = cursor_line(&core, win, &probe);
     assert_eq!(
         before, FIRST_LINE,
         "premise: `:{FIRST_LINE}` in {LONG} left window {win} on line {before}"
@@ -74,7 +83,7 @@ fn activating_the_current_buffer_keeps_its_cursor_line() {
     );
 
     core.switch_buffer(win, bufnr);
-    let after_first = cursor_line(&core, win);
+    let after_first = cursor_line(&core, win, &probe);
     assert_eq!(
         after_first, FIRST_LINE,
         "switching window {win} to {LONG}, the buffer it shows on line {FIRST_LINE}, left it on \
@@ -85,14 +94,14 @@ fn activating_the_current_buffer_keeps_its_cursor_line() {
     ex_command(&core, &format!("e {OTHER}"));
     ex_command(&core, &format!("e {LONG}"));
     ex_command(&core, &SECOND_LINE.to_string());
-    let moved = cursor_line(&core, win);
+    let moved = cursor_line(&core, win, &probe);
     assert_eq!(
         moved, SECOND_LINE,
         "premise: `:{SECOND_LINE}` after returning to {LONG} left window {win} on line {moved}"
     );
 
     core.switch_buffer(win, bufnr);
-    let after_second = cursor_line(&core, win);
+    let after_second = cursor_line(&core, win, &probe);
     assert_eq!(
         after_second, SECOND_LINE,
         "switching window {win} to {LONG} again, shown on line {SECOND_LINE} after it left the \
