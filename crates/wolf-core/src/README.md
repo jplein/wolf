@@ -1,6 +1,6 @@
 # wolf-core/src
 
-The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; the state under `state_dir()`; the Markdown preview; and the placement of a path opened from outside Wolf. They draw nothing, and the pane layout is the front-end's.
+The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model, whose published layout a front-end can render; the state under `state_dir()`; the Markdown preview; and the placement of a path opened from outside Wolf. They draw nothing.
 
 Each module's `//!` doc says what it owns, and each public item's doc comment its contract. The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
 
@@ -29,6 +29,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - Input rides one ordered channel to the input pump (`pump.rs`), where a blocking query takes its turn behind the input queued before it ([§7](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)).
 - A step that must follow queued input is queued too, as `queue_bind_terminal` is, since `bind_terminal` reaches Neovim ahead of it ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - A blocking query falls back to empty, zero or `NoAnswer` on an RPC error or timeout.
+- `terminal_text` sends exactly one printable ASCII character through the `<C-w>` prefix router as a key, as [Input](../../../specs/terminal-panes.md#input) says, and any other text as it is.
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
@@ -48,6 +49,15 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - The redraw handler (`redraw.rs`) decodes each notification into an `Event` (`redraw/decode.rs`), applies it with the pure `RedrawFold` (`redraw/fold.rs`), and carries out the `FoldOutcome` it returns (`redraw/effects.rs`): the publish, then the other effects, then the wake. The fold's state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
 - The cells and queues the redraw handler shares with the rest of core, `WakeFn` among them, live in `shared.rs`.
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
+
+## The pane model
+
+- `pane_model.rs` and its children hold each tab's panes and their bindings, focus, zoom, the drawer, restore and restart, by [Pane model](../../../specs/pane-model.md). They are pure: each step takes an owned `View` of core and returns `PaneEffect`s for `api/panes.rs` to carry out ([why](../../../notes/wolf-core/pane-model.md#why-core-keeps-the-pane-model)).
+- `sync_panes` advances the model on the caller's thread, holding no model borrow while an effect runs, since a blocking effect's answer goes back into it. A caller that reads `pane_layout` never calls `drain_intents`, since they drain the same `IntentLog` ([why](../../../notes/wolf-core/pane-model.md#the-model-advances-on-the-callers-thread)).
+- Each intent is stamped with the count of `wolf_windows` reports applied before it, and a pane closes on a later report that lacks its window. A sync takes the intents and the count under one `IntentLog` lock, then reads the snapshot ([why](../../../notes/wolf-core/pane-model.md#a-pane-closes-on-a-report-that-lacks-its-window)).
+- A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues as core queues it ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
+- A close keeps the survivors' proportions, a resize moves one adjacent pair, and each side of the pair keeps `MIN_PANE_COLS` by `MIN_PANE_ROWS` of the area `PaneOp::SetArea` reports ([why](../../../notes/wolf-core/pane-model.md#proportions-pairs-and-the-smallest-pane)).
+- A restore advances through `RestorePhase`, every failure ending `Failed`, and placed files wait for its rebuild, never for its reopened drawer ([why](../../../notes/wolf-core/pane-model.md#the-restores-phases)). A Neovim restart starts the model over with fresh pane ids ([why](../../../notes/wolf-core/pane-model.md#a-restart-starts-the-model-over)).
 
 ## Launching Neovim
 
@@ -75,7 +85,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 ## Pure modules
 
-- `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status` and `nav_history` do no IO, so they are tested headlessly.
+- `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status`, `nav_history` and `pane_model` do no IO, so they are tested headlessly.
 - One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette, each projecting its candidates into `FileEntry`s, and the file pickers take its bounded form, `rank_matches_top_n`.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 

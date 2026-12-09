@@ -20,7 +20,7 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 
 ### A2. The front-ends know things only core should know
 
-Open; folded into the session plan's b3 to b7 and c2.
+Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's front-end halves, each front-end's own copy of the rule: Open; folded into the session plan's b4 and b5. The rest: Open; folded into the session plan's b6, b7 and c2.
 
 **Medium. Verified for the cases checked.**
 
@@ -68,7 +68,7 @@ Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines
 
 ### A5. The pane model is written on both platforms and tested in none of its glue
 
-Open; folded into the session plan's b3 to b5.
+Partly done: the pane model in core, with the restore an explicit `RestorePhase` that has failure exits, by session-b task 3. Each front-end's glue, replaced by the published layout: Open; folded into the session plan's b4 and b5.
 
 **Medium. Reported by three reviewers independently.**
 
@@ -119,7 +119,7 @@ Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` stil
 
 ### D1. Two thirds of the macOS seam logic has a Rust twin
 
-Open; folded into the session plan's b3 to b7 and c2.
+Partly done: the core halves of the pane-tree and pane-model hoists of change 6, by session-b task 3, in `wolf-core` rather than a new crate. Their front-end halves, and the terminal-frame and arithmetic hoists of changes 5 and 7: Open; folded into the session plan's b4 and b5. The rest: Open; folded into the session plan's b6, b7 and c2.
 
 **Medium, structural. Reported in detail; the cases cited were verified.**
 

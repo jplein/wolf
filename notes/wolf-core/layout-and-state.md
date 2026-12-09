@@ -12,7 +12,7 @@ The document keeps `preview` and `terminal` booleans rather than the model's `ki
 
 The wire document is deliberately not the model's serde shape, so nothing can be shared by serializing the type directly. A leaf path is arbitrary filesystem text, and one unescaped quote makes the Lua side's `pcall(vim.json.decode, …)` fail and abort the whole restore with no window handles at all — which is why the renderer does not hand-roll the JSON, and why it lives in core rather than once per front-end.
 
-Leaf order is the other half of the contract. Children are emitted depth-first, the order `WolfCore::rebuild_layout` returns nvim window handles in, so a front-end zips those handles onto its own depth-first leaf list. Reordering either side transposes every restored pane while every count-based assertion stays green.
+Leaf order is the other half of the contract. Children are emitted depth-first, the order `WolfCore::rebuild_layout` returns nvim window handles in, so a front-end zips those handles onto its own depth-first leaf list. A leaf Neovim could not make answers `0`, and the public `rebuild_layout` then answers no handle at all, so a front-end's zip binds every leaf or none, while core's pane model takes the whole list and drops each `0` leaf. Reordering either side transposes every restored pane while every count-based assertion stays green.
 
 ## A saved view is applied twice
 

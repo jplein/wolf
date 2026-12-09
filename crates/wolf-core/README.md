@@ -1,6 +1,6 @@
 # wolf-core
 
-The platform-agnostic Rust core of Wolf. Core contains everything Neovim-related and draws no pixels: it spawns a hermetic, pinned `nvim --embed`, attaches as a multigrid UI, folds the entire `redraw` event stream into a render-state snapshot, surfaces a Neovim-to-shell layout-intent channel for native split panes, accepts abstract input events, and signals the front-end through a single wake callback when a new frame is ready. It also owns the terminal sessions, each a shell in a pty emulated through [`wolf-vt`](../wolf-vt/README.md), which Neovim shows as placeholder windows and the front-end paints from their own frames.
+The platform-agnostic Rust core of Wolf. Core contains everything Neovim-related and draws no pixels: it spawns a hermetic, pinned `nvim --embed`, attaches as a multigrid UI, folds the entire `redraw` event stream into a render-state snapshot, surfaces a Neovim-to-shell layout-intent channel for native split panes, keeps each tab's pane model and publishes its layout, accepts abstract input events, and signals the front-end through a single wake callback when a new frame is ready. It also owns the terminal sessions, each a shell in a pty emulated through [`wolf-vt`](../wolf-vt/README.md), which Neovim shows as placeholder windows and the front-end paints from their own frames.
 
 The crate also holds the [`wolf` command](../../specs/cli-and-file-open.md) and the channel the command reaches a running Wolf through, with the rules that place the path it opens.
 
@@ -28,7 +28,7 @@ For workspace context see [`architecture.md`](../../specs/architecture.md) and [
 
 ## The public surface
 
-`WolfCore` and `CoreConfig` own a core's life. A front-end reads the `Snapshot` after its `WakeFn` fires, sends `InputEvent`s, and drains `LayoutIntent`s and commands; the file search, the content search and the terminal sessions publish the same way, and `AppStateStore` persists the window state. `OpenListener` and `OpenClient` are the `wolf` command's channel, and each public item's doc comment carries its contract.
+`WolfCore` and `CoreConfig` own a core's life. A front-end reads the `Snapshot` after its `WakeFn` fires, sends `InputEvent`s and drains commands; the file search, the content search and the terminal sessions publish the same way, and `AppStateStore` persists the window state. For its panes it calls `sync_panes` on each wake, reads the published `PaneLayout` and sends `PaneOp`s, or drains the `LayoutIntent`s into a pane tree of its own ([Pane model](../../specs/pane-model.md#what-core-publishes)). `OpenListener` and `OpenClient` are the `wolf` command's channel, and each public item's doc comment carries its contract.
 
 ## Building and testing
 

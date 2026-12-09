@@ -138,7 +138,7 @@ Show Terminal's choice and New Terminal's terminal go where core binds them, Neo
 
 ## Zoom Pane
 
-[The intents contract](../specs/architecture.md#output-intents-core--front-end) owns what Zoom Pane does, and [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) every rule, so `PaneContainerView` holds one value, `zoomedPane`, and its comments say how each path treats it. The toggle considers the tree's leaves plus the drawer, so the drawer can be zoomed.
+[The pane model's zoom](../specs/pane-model.md#zoom) owns what Zoom Pane does, and [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) every rule, so `PaneContainerView` holds one value, `zoomedPane`, and its comments say how each path treats it. The toggle considers the tree's leaves plus the drawer, so the drawer can be zoomed.
 
 Zoom is front-end geometry, and Neovim is never told. `:only` would close the hidden windows, and `<C-w>_`, `<C-w>|` or `:resize` would size Neovim's frames, which are not the pane geometry: the front-end sizes each grid with `ResizeGrid`. The view therefore never touches `tree`, its weights or `drawerWeight`, so an unzoom restores them exactly and the window state records the unzoomed tree.
 

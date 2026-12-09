@@ -26,7 +26,7 @@ Only that plugin file is sourced: the sibling `query_predicates.lua` registers p
 
 ## Buffer tracking emits
 
-A scripted `:terminal <cmd>` fires `BufEnter` with a brand-new unnamed buffer, then `BufFilePost` with a `term://` name, which emitted eagerly would be two history entries for one user action. Coalescing also collapses the two to four identical emits a plain `:e file` produces into one, which keeps stale in-flight notifications from racing a back or forward move. The one synchronous emit, `wolf_sync_windows`, is safe for the history fold because it runs only once a rebuild is fully realized: it carries the settled state, and the scheduled emit that follows is identical.
+A scripted `:terminal <cmd>` fires `BufEnter` with a brand-new unnamed buffer, then `BufFilePost` with a `term://` name, which emitted eagerly would be two history entries for one user action. Coalescing also collapses the two to four identical emits a plain `:e file` produces into one, which keeps stale in-flight notifications from racing a back or forward move. The one synchronous emit, `wolf_sync_windows`, is safe for the history fold because it runs only at the end of a helper whose windows are settled, the rebuild, the terminal bind or the whole-tab split: it carries the settled state, and the scheduled emit that follows is identical.
 
 Measured on the pinned Neovim, a window that is not current, closed with `nvim_win_close`, is still listed by `nvim_list_wins()` during its `WinClosed` and `BufWinLeave`, and is not in a callback scheduled from either. So an immediate emit on either event would report the closed window, and the scheduled emit leaves it out.
 
