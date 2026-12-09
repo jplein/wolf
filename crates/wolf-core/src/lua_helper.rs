@@ -72,8 +72,6 @@ declare_helpers! {
     BufPathCmd => "wolf_buf_path_cmd",
     ClosePane => "wolf_close_pane",
     CloseTab => "wolf_close_tab",
-    CloseTabpage => "wolf_close_tabpage",
-    CreateTabpage => "wolf_create_tabpage",
     EditInOther => "wolf_edit_in_other",
     EditSource => "wolf_edit_source",
     HasUnsaved => "wolf_has_unsaved",

@@ -956,40 +956,6 @@ impl NvimProcess {
         Ok(())
     }
 
-    /// Creates a new nvim TABPAGE (optionally rooted at `cwd` via `:tcd`) and
-    /// returns its stable HANDLE.
-    ///
-    /// Calls the `_G.wolf_create_tabpage` helper (defined in
-    /// `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing `cwd` as a Lua
-    /// vararg (never interpolated). The helper runs `tabnew`, `:tcd` when `cwd`
-    /// is non-empty, and returns `nvim_get_current_tabpage()`. The handle is
-    /// decoded via [`crate::redraw::ext_handle`] (a plain integer, or defensively
-    /// a msgpack-`Ext`-wrapped integer).
-    pub fn create_tabpage(
-        &self,
-        cwd: &str,
-    ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        let cwd = cwd.to_string();
-        async move {
-            let value = nvim
-                .call(
-                    "nvim_exec_lua",
-                    vec![
-                        Value::from(LuaHelper::CreateTabpage.call_returning()),
-                        Value::Array(vec![Value::from(cwd)]),
-                    ],
-                )
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            crate::redraw::ext_handle(&value).ok_or_else(|| {
-                NvimError::Rpc(format!("wolf_create_tabpage returned no handle: {value:?}"))
-            })
-        }
-    }
-
     /// Realizes a saved pane-split tree (`spec_json`) in the current tabpage's
     /// single starting window and returns the resulting window handles in DFS/leaf
     /// order.
@@ -1034,74 +1000,16 @@ impl NvimProcess {
         }
     }
 
-    /// Returns the current tabpage's stable HANDLE via `nvim_get_current_tabpage`.
-    ///
-    /// The authoritative bind-time value; decoded via
-    /// [`crate::redraw::ext_handle`].
-    pub fn current_tabpage(
-        &self,
-    ) -> impl std::future::Future<Output = Result<i64, NvimError>> + Send + 'static {
-        let nvim = self.nvim.clone();
-        async move {
-            let value = nvim
-                .call("nvim_get_current_tabpage", vec![])
-                .await
-                .map_err(|e| NvimError::Rpc(e.to_string()))?
-                .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-            crate::redraw::ext_handle(&value).ok_or_else(|| {
-                NvimError::Rpc(format!(
-                    "nvim_get_current_tabpage returned no handle: {value:?}"
-                ))
-            })
-        }
-    }
-
-    /// Makes tabpage `handle` current via `nvim_set_current_tabpage`.
-    pub async fn set_current_tabpage(&self, handle: i64) -> Result<(), NvimError> {
-        let _ = self
-            .nvim
-            .call("nvim_set_current_tabpage", vec![Value::from(handle)])
-            .await
-            .map_err(|e| NvimError::Rpc(e.to_string()))?
-            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-        Ok(())
-    }
-
-    /// Closes tabpage `handle` via the `_G.wolf_close_tabpage` helper.
-    ///
-    /// The helper resolves the STABLE handle to its tabpage NUMBER and runs
-    /// `<n>tabclose` inside a `pcall` (a last-tabpage `E784` is swallowed).
-    pub async fn close_tabpage(&self, handle: i64) -> Result<(), NvimError> {
-        let _ = self
-            .nvim
-            .call(
-                "nvim_exec_lua",
-                vec![
-                    Value::from(LuaHelper::CloseTabpage.call()),
-                    Value::Array(vec![Value::from(handle)]),
-                ],
-            )
-            .await
-            .map_err(|e| NvimError::Rpc(e.to_string()))?
-            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-        Ok(())
-    }
-
-    /// Installs the tabpage tracking + nav/creation lockout inside the captive
+    /// Installs the tab cwd tracking and the tabpage lockout inside the captive
     /// nvim.
     ///
     /// Mirrors [`setup_dir_tracking`](Self::setup_dir_tracking): looks up this RPC
     /// channel's id via `nvim_get_api_info`, then calls the `_G.wolf_setup_tabs`
     /// helper (defined in `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing
-    /// the channel id as a Lua vararg. The helper registers `TabEnter` /
-    /// `TabNewEntered` autocmds that `rpcnotify` `wolf_tabpage` with
-    /// `nvim_get_current_tabpage()` (emitting once immediately), a second
-    /// `DirChanged`/`TabNewEntered`/`TabClosed` autocmd that `rpcnotify`s
-    /// `wolf_tab_cwds` with every tabpage's `[handle, getcwd(-1, n)]` (also
-    /// emitting once immediately), locks out the nvim-internal tabpage
-    /// navigation/creation chords + typed `:tab*` Ex-commands, and defines the
-    /// `wolf_create_tabpage` / `wolf_close_tabpage` helpers.
+    /// the channel id as a Lua vararg. The helper registers a `DirChanged` autocmd
+    /// that `rpcnotify`s `wolf_tab_cwd` with `getcwd(-1, 0)` (emitting once
+    /// immediately), and locks out the nvim-internal tabpage navigation/creation
+    /// chords + typed `:tab*` Ex-commands.
     pub async fn setup_tabs(&self) -> Result<(), NvimError> {
         let info = self
             .nvim
@@ -1141,9 +1049,8 @@ impl NvimProcess {
     /// `nvim_get_api_info`, then calls the `_G.wolf_setup_open_files` helper
     /// (defined in `runtime/nvim/init.lua`) over `nvim_exec_lua`, passing the
     /// channel id as a Lua vararg. The helper registers the `WolfOpenFiles` augroup
-    /// (`BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`/
-    /// `TabEnter`/`TabNewEntered`/`TabClosed`) that `rpcnotify`s `wolf_open_files`
-    /// with a per-tabpage `[tp_handle, active_path, files[]]` list (emitting once
+    /// (`BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`)
+    /// that `rpcnotify`s `wolf_open_files` with `active_path, files` (emitting once
     /// immediately). Core mirrors this Rust-side so the open-file set survives nvim
     /// death, and the front-end reopens it on restart.
     pub async fn setup_open_files(&self) -> Result<(), NvimError> {
@@ -1763,20 +1670,6 @@ pub(crate) async fn terminal_exited(nvim: Nvim, id: u64) -> Result<i64, NvimErro
 pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError> {
     exec_lua_int(nvim, LuaHelper::TerminalClose, vec![Value::from(win)]).await?;
     Ok(())
-}
-
-/// The tabpage of window `win` (`0` for the current window).
-pub(crate) async fn win_tabpage(nvim: Nvim, win: i64) -> Result<i64, NvimError> {
-    let value = nvim
-        .call("nvim_win_get_tabpage", vec![Value::from(win)])
-        .await
-        .map_err(|e| NvimError::Rpc(e.to_string()))?
-        .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-    crate::redraw::ext_handle(&value).ok_or_else(|| {
-        NvimError::Rpc(format!(
-            "nvim_win_get_tabpage returned no handle: {value:?}"
-        ))
-    })
 }
 
 /// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML preview

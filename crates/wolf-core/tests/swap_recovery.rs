@@ -321,10 +321,10 @@ fn swap_dir_report(cwd: &Path) -> String {
     format!("{} containing {listing:?}", dir.display())
 }
 
-/// The file BASENAMES the Tier-1 open-files mirror carries for `tab`, or an empty
-/// vec when the mirror has not landed yet.
-fn mirror_basenames(core: &WolfCore, tab: i64) -> Vec<String> {
-    let Some(tf) = core.open_files_for_tabpage(tab) else {
+/// The file BASENAMES the Tier-1 open-files mirror carries, or an empty vec when the mirror
+/// has not landed yet.
+fn mirror_basenames(core: &WolfCore) -> Vec<String> {
+    let Some(tf) = core.open_files() else {
         return Vec::new();
     };
     tf.files
@@ -675,7 +675,7 @@ fn second_core_on_a_live_owners_file_shows_no_swap_notice() {
 /// loading it, the reopen would merely have switched to that already-named empty buffer,
 /// `SwapExists` would NOT have fired and the dead owner's unsaved edit would be lost
 /// ("shadowed"). This drives EXACTLY the `nvim_restart.rs` Tier-1 reopen path
-/// (`open_files_for_tabpage` -> reopen) and asserts the typed text is recovered, so it is
+/// (`open_files` -> reopen) and asserts the typed text is recovered, so it is
 /// the end-to-end guard that the shadow stays PREVENTED.
 #[test]
 fn restart_recovers_unsaved_untitled_buffer() {
@@ -685,21 +685,19 @@ fn restart_recovers_unsaved_untitled_buffer() {
 
     let (core, waiter) = start_core_in(&cwd);
 
-    // Wait for the initial editor window, then capture tabpage 1.
+    // Wait for the initial editor window.
     poll_until(
         &waiter,
         "the initial editor window after attach",
         || !core.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let tab = core.current_tabpage();
-    assert_ne!(tab, 0, "current_tabpage() should be nonzero after attach");
 
     // The Tier-1 mirror must carry the startup Untitled.md (named-but-unsaved).
     poll_until(
         &waiter,
-        "open_files_for_tabpage to mirror the startup Untitled.md",
-        || match core.open_files_for_tabpage(tab) {
+        "open_files to mirror the startup Untitled.md",
+        || match core.open_files() {
             Some(tf) => tf
                 .files
                 .iter()
@@ -722,7 +720,7 @@ fn restart_recovers_unsaved_untitled_buffer() {
     // Capture the Tier-1 set BEFORE the restart (respawn wipes the mirror). Reopen
     // order: non-active first, ACTIVE last — EXACTLY as `nvim_restart.rs` does.
     let mirror = core
-        .open_files_for_tabpage(tab)
+        .open_files()
         .expect("mirror must be present before the restart");
     let active = mirror.active.clone();
     let mut reopen: Vec<PathBuf> = mirror
@@ -764,16 +762,10 @@ fn restart_recovers_unsaved_untitled_buffer() {
         Liveness::Alive,
         "nvim must be Alive after the restart"
     );
-    let fresh_tab = core.current_tabpage();
-    assert_ne!(
-        fresh_tab, 0,
-        "current_tabpage() must be valid after restart"
-    );
 
     // Reopening <cwd>/Untitled.md must recover the dead owner's swap. It is a real load only because
     // the fresh nvim named its startup buffer `Untitled 2.md`; otherwise that buffer would shadow it.
     waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
-        core.set_current_tabpage(fresh_tab);
         for path in &reopen {
             core.send_input(InputEvent::Open { path: path.clone() });
         }
@@ -858,8 +850,6 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
         || !core_a.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let tab_a = core_a.current_tabpage();
-    assert_ne!(tab_a, 0, "current_tabpage() should be nonzero after attach");
 
     // 3. Precondition: in a fresh cwd the startup buffer takes the un-numbered name, or the fixture
     //    below is a swap for some other name and the test proves nothing.
@@ -867,11 +857,7 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
         &waiter_a,
         "A's Tier-1 mirror to carry the un-numbered startup Untitled.md \
          (precondition: a fresh cwd must yield the un-numbered name)",
-        || {
-            mirror_basenames(&core_a, tab_a)
-                .iter()
-                .any(|n| n == "Untitled.md")
-        },
+        || mirror_basenames(&core_a).iter().any(|n| n == "Untitled.md"),
         |&ok| ok,
     );
 
@@ -927,11 +913,6 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
         || !core_b.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let tab_b = core_b.current_tabpage();
-    assert_ne!(
-        tab_b, 0,
-        "current_tabpage() should be nonzero after B's attach"
-    );
 
     // 10. ASSERTION A — the mechanism. The startup naming must ADVANCE past the
     //     name whose swap is stale.
@@ -941,13 +922,13 @@ fn stale_untitled_swap_does_not_block_a_fresh_start() {
          past the stale swap for `Untitled.md`; a mirror that never lands at all is \
          itself a symptom — nvim is blocked in the ATTENTION dialog, so 'shortmess' lacks `A`)",
         || {
-            mirror_basenames(&core_b, tab_b)
+            mirror_basenames(&core_b)
                 .iter()
                 .any(|n| n == "Untitled 2.md")
         },
         |&ok| ok,
     );
-    let names_b = mirror_basenames(&core_b, tab_b);
+    let names_b = mirror_basenames(&core_b);
     assert!(
         names_b.iter().any(|n| n == "Untitled 2.md"),
         "`_G.wolf_untitled_swap_exists` did not match the stale swap for \
@@ -1279,17 +1260,11 @@ fn rename_onto_a_short_path_with_a_stale_swap_keeps_swap_off() {
         || !core.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let tab = core.current_tabpage();
-    assert_ne!(tab, 0, "current_tabpage() should be nonzero after attach");
     poll_until(
         &waiter,
         "the Tier-1 mirror to carry the startup Untitled.md (precondition: a fresh cwd must \
          yield the un-numbered name the stale swap is for)",
-        || {
-            mirror_basenames(&core, tab)
-                .iter()
-                .any(|n| n == "Untitled.md")
-        },
+        || mirror_basenames(&core).iter().any(|n| n == "Untitled.md"),
         |&ok| ok,
     );
     waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
@@ -1586,17 +1561,11 @@ fn startup_untitled_in_a_long_cwd_gets_no_swap() {
         || !core.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let tab = core.current_tabpage();
-    assert_ne!(tab, 0, "current_tabpage() should be nonzero after attach");
     poll_until(
         &waiter,
         "the Tier-1 mirror to carry the startup Untitled.md (precondition: the startup naming \
          must have run, and an empty cwd yields the un-numbered name)",
-        || {
-            mirror_basenames(&core, tab)
-                .iter()
-                .any(|n| n == "Untitled.md")
-        },
+        || mirror_basenames(&core).iter().any(|n| n == "Untitled.md"),
         |&ok| ok,
     );
 

@@ -17,11 +17,10 @@
 //!   * `WolfCore::liveness(&self) -> wolf_core::Liveness`.
 //!   * `WolfCore::restart_nvim(&self) -> Result<(), _>` — kill-if-needed, respawn
 //!     in the same cwd, re-run the setup chain; post-`Ok` contract: `liveness()`
-//!     is `Alive`, `current_tabpage()` is the fresh nvim's tabpage-1, and
-//!     `list_buffers()` is empty.
-//!   * `WolfCore::open_files_for_tabpage(handle: i64) -> Option<TabFiles>` where
+//!     is `Alive` and `list_buffers()` is empty.
+//!   * `WolfCore::open_files(&self) -> Option<TabFiles>` where
 //!     `TabFiles { active: Option<PathBuf>, files: Vec<PathBuf> }` — the
-//!     out-of-band Tier-1 mirror (buflisted file set + active per tabpage).
+//!     out-of-band Tier-1 mirror (buflisted file set + the current window's path).
 //!   * The restart's reset: after `Ok(true)` the snapshot holds none of the dead
 //!     nvim's windows or command line, `seq` never goes back, and no layout intent
 //!     or navigation history of the dead nvim's windows is left. A fresh nvim
@@ -232,21 +231,14 @@ fn norm(p: &Path) -> PathBuf {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
-/// Waits for the initial editor window after attach, then returns the first
-/// tabpage handle (mirrors `tabpages.rs::attach_and_first_tabpage`).
-fn attach_and_first_tabpage(core: &WolfCore, waiter: &FlushWaiter) -> i64 {
+/// Waits for the initial editor window after attach.
+fn wait_for_initial_window(core: &WolfCore, waiter: &FlushWaiter) {
     poll_until(
         waiter,
         "the initial editor window to appear after attach",
         || !core.read_snapshot().windows.is_empty(),
         |&ok| ok,
     );
-    let t1 = core.current_tabpage();
-    assert_ne!(
-        t1, 0,
-        "current_tabpage() should be a nonzero handle after attach"
-    );
-    t1
 }
 
 /// Whether `list_buffers()` currently contains a buffer whose (canonicalized) name
@@ -344,9 +336,9 @@ fn restart_from_dead(core: &WolfCore, what: &str) {
 #[test]
 fn restart_respawns_and_reopens_open_files() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
-    let tab = attach_and_first_tabpage(&core, &waiter);
+    wait_for_initial_window(&core, &waiter);
 
-    // Open two file-backed buffers in the current tabpage. `b` opens LAST, so it is
+    // Open two file-backed buffers. `b` opens LAST, so it is
     // the active buffer.
     let file_a = temp_md(DOC_A);
     let file_b = temp_md(DOC_B);
@@ -364,11 +356,11 @@ fn restart_respawns_and_reopens_open_files() {
         });
     });
 
-    // The mirror reflects BOTH file paths AND the active path (b) for this tabpage.
+    // The mirror reflects BOTH file paths AND the active path (b).
     poll_until(
         &waiter,
-        "open_files_for_tabpage to mirror both files with active = b",
-        || match core.open_files_for_tabpage(core.current_tabpage()) {
+        "open_files to mirror both files with active = b",
+        || match core.open_files() {
             Some(tf) => {
                 let files: HashSet<PathBuf> = tf.files.iter().map(|p| norm(p)).collect();
                 let active_is_b = tf.active.as_deref().map(norm) == Some(canon_b.clone());
@@ -382,7 +374,7 @@ fn restart_respawns_and_reopens_open_files() {
     // Capture the Tier-1 set the front-end would grab BEFORE restart (respawn wipes
     // the mirror). Reopen order: non-active first, ACTIVE last (so it lands focused).
     let mirror = core
-        .open_files_for_tabpage(tab)
+        .open_files()
         .expect("mirror must be present before the restart");
     let active = mirror.active.clone();
     let mut reopen: Vec<PathBuf> = mirror
@@ -435,11 +427,6 @@ fn restart_respawns_and_reopens_open_files() {
         Liveness::Alive,
         "after restart the captive nvim must be Alive again"
     );
-    let fresh_tab = core.current_tabpage();
-    assert_ne!(
-        fresh_tab, 0,
-        "current_tabpage() must be a valid (nonzero) handle after restart"
-    );
     assert!(
         !listed_has(&core, &canon_a) && !listed_has(&core, &canon_b),
         "a freshly restarted nvim must carry NONE of the previously-open named files, got {:?}",
@@ -448,7 +435,6 @@ fn restart_respawns_and_reopens_open_files() {
 
     // Drive the reopen the front-end performs off the captured set.
     waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
-        core.set_current_tabpage(fresh_tab);
         for path in &reopen {
             core.send_input(InputEvent::Open { path: path.clone() });
         }
@@ -471,7 +457,7 @@ fn restart_respawns_and_reopens_open_files() {
 }
 
 /// The Tier-1 crash mirror carries no special buffer: with a scripted Neovim terminal
-/// focused, `open_files_for_tabpage` reports no `term://` entry and no active path, so
+/// focused, `open_files` reports no `term://` entry and no active path, so
 /// `liveness_ui::reopen_order` cannot replay one.
 ///
 /// ## Why this matters — MEASURED, not assumed
@@ -495,11 +481,11 @@ fn restart_respawns_and_reopens_open_files() {
 /// terminal was filtered out" from "the emit has not seen the name yet". Two `wincmd p`
 /// re-enter the named buffer, which fires `WinEnter` and `BufEnter`, both in
 /// `wolf_setup_open_files`' autocmd list, so the emit that follows sees the terminal as
-/// listed and as the tabpage's active buffer. Only the filter can then keep it out.
+/// listed and as the active buffer. Only the filter can then keep it out.
 #[test]
 fn open_files_omits_special_buffers() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
-    let tab = attach_and_first_tabpage(&core, &waiter);
+    wait_for_initial_window(&core, &waiter);
 
     // One real file, so the mirror has something in it that is NOT the terminal and
     // an empty answer cannot pass for a filtered one.
@@ -514,9 +500,9 @@ fn open_files_omits_special_buffers() {
     // Baseline: the mirror is live and reports the fixture as the ACTIVE file.
     poll_until(
         &waiter,
-        "the open-file mirror to report the fixture as the tabpage's active file",
+        "the open-file mirror to report the fixture as the active file",
         || {
-            core.open_files_for_tabpage(tab).is_some_and(|tf| {
+            core.open_files().is_some_and(|tf| {
                 tf.active.as_deref().map(norm) == Some(canon_fixture.clone())
                     && tf.files.iter().any(|p| norm(p) == canon_fixture)
             })
@@ -571,12 +557,12 @@ fn open_files_omits_special_buffers() {
     );
 
     let mirror = core
-        .open_files_for_tabpage(tab)
+        .open_files()
         .expect("the open-file mirror must still be present with the terminal open");
 
     assert_eq!(
         mirror.active, None,
-        "with the scripted terminal focused the tabpage's active buffer IS a terminal, \
+        "with the scripted terminal focused the active buffer IS a terminal, \
          which is not a file to reopen, so the mirror must report NO active file. A \
          `Some(\"term://…\")` means the active path is not filtered on `buftype`, and \
          `liveness_ui::reopen_order` puts `active` LAST so a post-crash window would come \
@@ -639,14 +625,13 @@ fn open_files_omits_special_buffers() {
 /// A restart request on a HEALTHY (Alive) core is intentionally a NO-OP: at the
 /// core level `restart_nvim()` returns `Ok(false)` (false = no respawn happened)
 /// without tearing down the live nvim, so the FFI `restart()` reports "nothing
-/// changed" and the front-end does NOT redundantly rebind + reopen (which would
-/// duplicate tabpages). The actual teardown+respawn path (`Ok(true)`) is covered
+/// changed" and the front-end does NOT redundantly rebind + reopen. The actual teardown+respawn path (`Ok(true)`) is covered
 /// by `restart_respawns_and_reopens_open_files` from a Dead state. This pins the
 /// no-op contract (the `Alive` check, behind the `restarting` reentrancy guard).
 #[test]
 fn restart_on_live_core_is_a_noop_ok_false() {
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
-    let _t1 = attach_and_first_tabpage(&core, &waiter);
+    wait_for_initial_window(&core, &waiter);
 
     // A restart on an already-Alive core must be a no-op: Ok(false), NOT a respawn.
     let respawned = core
@@ -671,14 +656,13 @@ fn restart_on_live_core_is_a_noop_ok_false() {
         "a repeated restart_nvim() on an Alive core must also be a NO-OP (Ok(false))"
     );
 
-    // The nvim was never disturbed: blocking RPCs answer normally (a valid current
-    // tabpage; the buffer list query succeeds).
-    assert_ne!(
-        core.current_tabpage(),
-        0,
-        "current_tabpage() must still resolve after the no-op restart requests"
+    // The nvim was never disturbed: a blocking query answers normally. A live nvim always lists
+    // its startup buffer, and a dead or wedged one answers with the empty fallback.
+    assert!(
+        !core.list_buffers().is_empty(),
+        "list_buffers() answered with an empty list after the no-op restart requests: the \
+         query got no answer, so the requests disturbed the live nvim"
     );
-    let _ = core.list_buffers();
 
     core.shutdown().expect("shutdown should be Ok");
 }
@@ -723,7 +707,7 @@ fn typing_queued_before_restart_never_reaches_the_fresh_nvim() {
     let dir = tempfile::tempdir().expect("failed to create probe tempdir");
     let probe = dir.path().join("probe.txt");
     let (core, waiter) = common::start_core_sized(common::DEFAULT_COLS, common::DEFAULT_ROWS);
-    let _tab = attach_and_first_tabpage(&core, &waiter);
+    wait_for_initial_window(&core, &waiter);
 
     let pid = nvim_pid(&core, &probe);
     core.echo_error(STALL_TOAST_MARKER);

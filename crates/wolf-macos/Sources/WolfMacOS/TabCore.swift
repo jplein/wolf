@@ -239,7 +239,7 @@ final class TabCore {
     restarting = true
     defer { restarting = false }
 
-    let openFiles = handle.open_files_for_tabpage(handle.active_tabpage())
+    let openFiles = handle.open_files()
     let captured = LivenessSeam.CapturedView(
       cwd: handle.cwd().toString(),
       files: openFiles.files().map { $0.as_str().toString() },

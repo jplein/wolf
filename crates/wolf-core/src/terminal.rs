@@ -349,11 +349,11 @@ impl TerminalRegistry {
         self.rpc.get().map(|target| target.read().nvim.clone())
     }
 
-    /// The cwd a session opened beside window `tab`'s tabpage starts in: that tabpage's cwd,
-    /// else Neovim's live cwd, else the core's configured one.
-    pub(crate) fn tab_cwd(&self, tab: Option<i64>) -> PathBuf {
-        tab.and_then(|tab| self.snapshot.read().tab_cwds.get(&tab).cloned())
-            .or_else(|| self.tracked_cwd.read().clone())
+    /// The cwd a session starts in when nothing names one: the tab's cwd, else Neovim's live
+    /// cwd, else the core's configured one.
+    pub(crate) fn tab_cwd(&self) -> PathBuf {
+        let tab = self.snapshot.read().tab_cwd.clone();
+        tab.or_else(|| self.tracked_cwd.read().clone())
             .unwrap_or_else(|| self.fallback_cwd.clone())
     }
 
@@ -400,14 +400,14 @@ impl TerminalRegistry {
     }
 
     /// The terminal Toggle Terminal shows: the drawer's, while it runs and no pane shows it,
-    /// else a new one of the user's shell in tabpage `tab`'s cwd, which becomes the drawer's.
+    /// else a new one of the user's shell in the tab's cwd, which becomes the drawer's.
     /// Spawning opens a pty and forks and execs, never an RPC.
-    pub(crate) fn drawer_pick(&self, tab: Option<i64>) -> std::io::Result<TerminalId> {
+    pub(crate) fn drawer_pick(&self) -> std::io::Result<TerminalId> {
         let mut drawer = self.drawer.lock();
         if let Some(id) = drawer.filter(|id| self.is_live(*id) && !self.in_pane(*id)) {
             return Ok(id);
         }
-        let id = self.spawn(None, &self.tab_cwd(tab))?;
+        let id = self.spawn(None, &self.tab_cwd())?;
         *drawer = Some(id);
         Ok(id)
     }
@@ -668,8 +668,8 @@ impl TerminalRegistry {
         on_screen.or_else(|| wins.first().copied())
     }
 
-    /// A typed `:terminal`: a new session of the user's shell in window `win`'s tabpage
-    /// cwd, shown in `win` in place of its buffer. Runs on the runtime, as
+    /// A typed `:terminal`: a new session of the user's shell in the tab's cwd, shown in
+    /// `win` in place of its buffer. Runs on the runtime, as
     /// [`router_split`](Self::router_split) does.
     pub(crate) fn open_in_window(&self, win: i64) {
         let (Some(registry), Some(nvim)) = (self.me.upgrade(), self.nvim()) else {
@@ -759,9 +759,8 @@ impl TerminalRegistry {
 }
 
 /// Starts `command` (the user's shell for `None`) and shows it in `target`, returning its id.
-/// It starts in `cwd`, else in the target window's tabpage cwd. `Ok(None)` when it could not
-/// start, which is logged, or Neovim bound nothing; the terminal is removed then and on an
-/// error. Spawning is a pty and a fork on the calling task, never an RPC.
+/// It starts in `cwd`, else in the tab's cwd. `Ok(None)` when it could not start, which is
+/// logged, or Neovim bound nothing; the terminal is removed then and on an error. Spawning is a pty and a fork on the calling task, never an RPC.
 pub(crate) async fn spawn_and_bind(
     registry: Arc<TerminalRegistry>,
     nvim: Nvim,
@@ -769,14 +768,7 @@ pub(crate) async fn spawn_and_bind(
     cwd: Option<PathBuf>,
     target: TerminalTarget,
 ) -> Result<Option<TerminalId>, NvimError> {
-    let (win, _) = target.bind_args();
-    let cwd = match cwd {
-        Some(cwd) => cwd,
-        None => {
-            let tab = crate::nvim::win_tabpage(nvim.clone(), win).await.ok();
-            registry.tab_cwd(tab)
-        }
-    };
+    let cwd = cwd.unwrap_or_else(|| registry.tab_cwd());
     let id = match registry.spawn(command, &cwd) {
         Ok(id) => id,
         Err(e) => {

@@ -216,10 +216,10 @@ pub fn start_core_with_temp_md_sized(
 
     // nvim flushes what it has drawn before answering a request, so the baseline fences off
     // those startup frames, but not a frame from work nvim schedules later.
-    assert_ne!(
-        core.current_tabpage(),
-        0,
-        "the startup barrier RPC (nvim_get_current_tabpage) failed, so the baseline taken after \
+    assert!(
+        !core.list_buffers().is_empty(),
+        "the startup barrier request (getbufinfo) failed: list_buffers() answered with an empty \
+         list, where a live Neovim lists at least its startup buffer, so the baseline taken after \
          it would not fence off late startup frames"
     );
     let baseline = core.read_snapshot().seq;
@@ -268,7 +268,7 @@ pub struct DiskConflict {
 /// Starts a core in a fresh canonical temp dir and gives it the conflict
 /// [`open_conflicted_note`] makes there.
 ///
-/// It calls no blocking query of the core (`current_tabpage`, `list_buffers` and the like),
+/// It calls no blocking query of the core (`list_buffers` and the like),
 /// because `nvim_liveness.rs` uses it in a case that asserts the input pump's own stall
 /// handling, which one such call would clear behind its back.
 pub fn start_core_with_disk_conflict() -> DiskConflict {

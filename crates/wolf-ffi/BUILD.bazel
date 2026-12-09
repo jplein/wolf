@@ -127,8 +127,6 @@ wolf_nvim_test(name = "full_width")
 
 wolf_nvim_test(name = "close_pane")
 
-wolf_nvim_test(name = "tabpages")
-
 wolf_nvim_test(name = "win_buffer")
 
 wolf_nvim_test(name = "copy_paste")

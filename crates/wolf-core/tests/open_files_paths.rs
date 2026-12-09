@@ -1,5 +1,5 @@
 //! Real-nvim tests of the real paths in the Tier-1 open-file mirror
-//! ([`wolf_core::WolfCore::open_files_for_tabpage`]): core resolves a listed buffer's real path
+//! ([`wolf_core::WolfCore::open_files`]): core resolves a listed buffer's real path
 //! once, when its name first arrives, and a focus change resolves no listed buffer again, while a
 //! buffer renamed to another name takes that name's real path.
 //!
@@ -54,9 +54,9 @@ fn fixture_root() -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-/// The mirror's entry for the core's current tabpage, read by the core's own accessors.
+/// The tab's open-file mirror, read by the core's own accessor.
 fn current_tab_files(core: &WolfCore) -> Option<TabFiles> {
-    core.open_files_for_tabpage(core.current_tabpage())
+    core.open_files()
 }
 
 /// The file name of the mirror's active path, or `None` when there is no entry or no active path.

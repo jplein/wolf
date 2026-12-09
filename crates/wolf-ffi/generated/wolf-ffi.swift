@@ -525,32 +525,8 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$active_win(ptr)
     }
 
-    public func create_tabpage<GenericIntoRustString: IntoRustString>(_ cwd: GenericIntoRustString) -> Int64 {
-        __swift_bridge__$WolfCoreHandle$create_tabpage(ptr, { let rustString = cwd.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
-    }
-
     public func rebuild_tab(_ tab: FfiAppTabRef) -> RustVec<Int64> {
         RustVec(ptr: __swift_bridge__$WolfCoreHandle$rebuild_tab(ptr, tab.ptr))
-    }
-
-    public func current_tabpage() -> Int64 {
-        __swift_bridge__$WolfCoreHandle$current_tabpage(ptr)
-    }
-
-    public func active_tabpage() -> Int64 {
-        __swift_bridge__$WolfCoreHandle$active_tabpage(ptr)
-    }
-
-    public func cwd_for_tabpage(_ tab: Int64) -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$cwd_for_tabpage(ptr, tab))
-    }
-
-    public func set_current_tabpage(_ tab: Int64) {
-        __swift_bridge__$WolfCoreHandle$set_current_tabpage(ptr, tab)
-    }
-
-    public func close_tabpage(_ tab: Int64) {
-        __swift_bridge__$WolfCoreHandle$close_tabpage(ptr, tab)
     }
 
     public func focus_win(_ win: Int64) {
@@ -573,8 +549,8 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$may_auto_restart(ptr)
     }
 
-    public func open_files_for_tabpage(_ tab: Int64) -> FfiOpenFiles {
-        FfiOpenFiles(ptr: __swift_bridge__$WolfCoreHandle$open_files_for_tabpage(ptr, tab))
+    public func open_files() -> FfiOpenFiles {
+        FfiOpenFiles(ptr: __swift_bridge__$WolfCoreHandle$open_files(ptr))
     }
 
     public func set_ui_focus(_ gained: Bool) {

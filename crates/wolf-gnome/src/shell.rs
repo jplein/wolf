@@ -99,18 +99,10 @@
 //! may take it out, and on the window's last tab it runs the same handler. An
 //! outstanding `borrow()` there is a `RefCell` panic, not a warning.
 //!
-//! The restart path adds a SECOND rule: **never hold a snapshot read guard across
-//! `open_files_for_tabpage`**. [`AppShell::capture_open_files`] binds
-//! `Snapshot::current_tabpage` to a local in its own statement so the
-//! `SnapshotReadGuard` is dropped before the mirror read takes the same
-//! `parking_lot` lock again (the `api.rs` `pane_status` precedent: a re-entrant
-//! read can deadlock behind a queued writer).
-//!
-//! And a THIRD, which is about liveness rather than borrows but fails just as
-//! loudly: **never call `WolfCore::current_tabpage()` on the restart path.** It is
-//! a blocking query, and against a dead nvim it freezes the GTK main loop for the
-//! whole RPC timeout budget on every single crash. The cheap, RPC-free
-//! `Snapshot::current_tabpage` field carries the same handle.
+//! A SECOND rule: **never hold a snapshot read guard across another core call**.
+//! [`AppShell::read_active_win`] binds its `SnapshotReadGuard` to a local so it is
+//! dropped before a caller takes another core lock (the `api.rs` `pane_status`
+//! precedent: a re-entrant read can deadlock behind a queued writer).
 //!
 //! The sidebar's re-root adds NO blocking call, which is worth stating
 //! because it is the one per-wake core read this module makes:
@@ -1062,7 +1054,7 @@ impl AppShell {
     /// see the module docs. The liveness read and the `Snapshot::active_win` read
     /// take SEPARATE short borrows, and the `SnapshotReadGuard` is bound to a local
     /// in its own statement so it is dropped before the core is touched again (the
-    /// [`AppShell::capture_open_files`] precedent: a re-entrant read can deadlock
+    /// [`AppShell::read_active_win`] idiom: a re-entrant read can deadlock
     /// behind a queued writer).
     ///
     /// The refresh at the end is what settles the buttons after a refused or failed
@@ -1694,26 +1686,11 @@ impl AppShell {
         }
     }
 
-    /// Captures `tab`'s Tier-1 open-file mirror BEFORE a restart wipes it. Both
-    /// reads are RPC-free.
-    ///
-    /// **Never `WolfCore::current_tabpage()`**: that is a blocking query, and
-    /// against a dead nvim it would freeze the GTK main loop for the whole timeout
-    /// budget on every crash. `Snapshot::current_tabpage` carries the same handle
-    /// as a plain field, emitted once at setup by `runtime/nvim/init.lua`'s
-    /// `wolf_setup_tabs`. A `current_tabpage` of `0` simply yields `None` — that
-    /// is "nothing to reopen", not an error.
+    /// Captures `tab`'s Tier-1 open-file mirror BEFORE a restart wipes it, a snapshot
+    /// read with no RPC that a dead core still answers.
     fn capture_open_files(&self, tab: &TabHandle) -> Option<TabFiles> {
-        let tabpage = {
-            let core_ref = tab.core().borrow();
-            let core = core_ref.as_ref()?;
-            // Bound to a local so the `SnapshotReadGuard` is dropped at the end of
-            // THIS block, before `open_files_for_tabpage` takes the same lock.
-            let snapshot = core.read_snapshot();
-            snapshot.current_tabpage
-        };
         let core_ref = tab.core().borrow();
-        core_ref.as_ref()?.open_files_for_tabpage(tabpage)
+        core_ref.as_ref()?.open_files()
     }
 
     /// Hands `tab`, the one restarted, the steps that put its terminals back: each of

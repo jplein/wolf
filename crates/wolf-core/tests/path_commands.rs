@@ -2,12 +2,11 @@
 //! core or `runtime/nvim/init.lua` runs on a path reaches exactly the named path and runs nothing.
 //!
 //! The callers are core's `Open`, `OpenAt`, `SaveAs`, `SaveBufferAs` and `Chdir` input events,
-//! and the init.lua helpers `wolf_create_tabpage`, `wolf_rebuild_layout`, `wolf_open_split_left`
-//! and the stale-bufnr `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`. All of
-//! them run through init.lua's `wolf_path_cmd`, which passes the path to `nvim_cmd` as an
-//! argument; `SaveBufferAs` reaches it through `wolf_buf_path_cmd`, with the pinned buffer
-//! current. A failure there is echoed into the message history, so a failed `:tcd` shows as a
-//! toast.
+//! and the init.lua helpers `wolf_rebuild_layout`, `wolf_open_split_left` and the stale-bufnr
+//! `:edit` fallbacks of `wolf_edit_source` and `wolf_edit_in_other`. All of them run through
+//! init.lua's `wolf_path_cmd`, which passes the path to `nvim_cmd` as an argument;
+//! `SaveBufferAs` reaches it through `wolf_buf_path_cmd`, with the pinned buffer current. A
+//! failure there is echoed into the message history, so a failed `:tcd` shows as a toast.
 //!
 //! ## The names are payloads
 //!
@@ -22,8 +21,7 @@
 //! The order of [`CASES`] is load-bearing. The backtick pair comes first: a command built from the
 //! name as text runs `./x.md` on the first case unless its escape covers backticks.
 //! `vim.fn.fnameescape` escapes the backtick pair, and a command it builds misreads only the
-//! newline, so the init.lua cases fail on the newline case, at the path assertion or, for
-//! `create_tabpage`, at its non-zero handle check.
+//! newline, so the init.lua cases fail on the newline case, at the path assertion.
 //!
 //! The leading `+` case is sent relative, the only form a leading `+` can take. Its name holds a
 //! `/`, as do the backtick and newline cases, so each creates its parent directory first.
@@ -221,19 +219,6 @@ impl Fixture {
             marker.display(),
             case.misread
         );
-    }
-
-    /// Makes a new tabpage rooted at the core's directory current and returns its handle.
-    fn fresh_tab(&self) -> i64 {
-        let tab = self.core.create_tabpage(Some(&self.base));
-        assert_ne!(
-            tab,
-            0,
-            "create_tabpage at the core's own directory {} returned 0, so the case has no tab to \
-             run in: the helper raised or the RPC timed out on a name with no hostile character",
-            self.base.display()
-        );
-        tab
     }
 
     fn finish(self) {
@@ -479,48 +464,11 @@ fn chdir_enters_each_hostile_name_literally() {
     fx.finish();
 }
 
-/// `create_tabpage` roots the new tab at exactly the named directory for every hostile name.
-#[test]
-fn create_tabpage_roots_each_hostile_name_literally() {
-    let fx = start();
-    for case in &CASES {
-        fx.fresh_tab();
-        let want = fx.make_case_dir(case);
-        let tab = fx.core.create_tabpage(Some(&fx.sent(case)));
-        fx.assert_ran_nothing(case, "create_tabpage");
-        assert_ne!(
-            tab, 0,
-            "create_tabpage on a name with {} ({:?}) returned 0: the helper raised, as a `:tcd` \
-             built from the name as text does on a name it cannot find ({}), or the RPC timed out",
-            case.label, case.name, case.misread
-        );
-        let seen = last_seen(
-            &fx.waiter,
-            || fx.core.cwd_for_tabpage(tab),
-            |cwd| cwd.as_deref() == Some(want.as_path()),
-        );
-        assert_eq!(
-            seen.as_deref(),
-            Some(want.as_path()),
-            "create_tabpage on a name with {} ({:?}) rooted tab {tab} at {seen:?}, not the named \
-             directory. Another directory means the name was read as Ex text ({}); the core's \
-             own directory {} means `:tcd` failed and the tab kept the directory of the tab it \
-             was made from.",
-            case.label,
-            case.name,
-            case.misread,
-            fx.base.display()
-        );
-    }
-    fx.finish();
-}
-
 /// `rebuild_layout` edits exactly the named file in an edit leaf for every hostile name.
 #[test]
 fn rebuild_layout_edits_each_hostile_name_literally() {
     let fx = start();
     for case in &CASES {
-        fx.fresh_tab();
         let want = fx.write_case_file(case);
         let content = TabContent {
             root: Some(Node::Pane(Pane::Edit {
@@ -571,10 +519,9 @@ struct StalePreview {
     preview: i64,
 }
 
-/// In a fresh tab, opens `case`'s file, previews it in place, and wipes the source buffer, so
+/// Opens `case`'s file, previews it in place, and wipes the source buffer, so
 /// the active window shows a preview whose source bufnr is stale.
 fn preview_with_stale_source(fx: &Fixture, case: &Case) -> StalePreview {
-    fx.fresh_tab();
     let want = fx.write_case_file(case);
     fx.core.send_input(InputEvent::Open {
         path: fx.sent(case),
@@ -739,7 +686,6 @@ fn edit_in_other_fallback_edits_each_hostile_name_literally() {
 fn open_split_left_opens_each_hostile_name_literally() {
     let fx = start();
     for case in &CASES {
-        fx.fresh_tab();
         let want = fx.write_case_file(case);
         let win = fx.core.open_split_left(&fx.sent(case));
         fx.assert_ran_nothing(case, "open_split_left");
@@ -785,36 +731,6 @@ fn a_failed_chdir_shows_its_error_as_a_toast() {
         seen.contains("E344"),
         "a Chdir into the missing {} left the toast at {seen:?}, without E344: an empty toast \
          means the `:tcd` error was dropped, or was never echoed into the message history; \
-         other text means another error was shown",
-        missing.display()
-    );
-    fx.finish();
-}
-
-/// `create_tabpage` into a missing directory still returns the tab it made, and shows the
-/// `:tcd` error as a message toast.
-#[test]
-fn create_tabpage_into_a_missing_directory_keeps_the_tab() {
-    let fx = start();
-    let missing = fx.base.join("missing");
-    let tab = fx.core.create_tabpage(Some(&missing));
-    assert_ne!(
-        tab,
-        0,
-        "create_tabpage into the missing {} returned 0, though `:tabnew` had already made the \
-         tabpage: the `:tcd` error raised out of the helper, leaving Neovim a tabpage no \
-         front-end holds",
-        missing.display()
-    );
-    let seen = last_seen(
-        &fx.waiter,
-        || toast_joined(&fx.core),
-        |text| text.contains("E344"),
-    );
-    assert!(
-        seen.contains("E344"),
-        "create_tabpage into the missing {} left the toast at {seen:?}, without E344: an empty \
-         toast means the `:tcd` error was swallowed or never echoed into the message history; \
          other text means another error was shown",
         missing.display()
     );

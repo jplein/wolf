@@ -8,7 +8,7 @@ import Foundation
 /// `RestoreSeam`.
 public enum SessionSeam {
   /// What one leaf's Neovim window shows, read by window handle from core's
-  /// tabpage-global maps.
+  /// per-window maps.
   public enum LeafContent: Equatable {
     /// A Markdown preview of the file at `source`.
     case preview(source: String)

@@ -985,7 +985,7 @@ function _G.wolf_setup_layout(chan)
 			for _, w in ipairs(vim.api.nvim_list_wins()) do
 				before[w] = true
 			end
-			-- Wolf owns tabpages, so a :tab split splits in this one.
+			-- A tab's Neovim holds one tabpage, so a :tab split splits in it.
 			cmd.mods.tab = -1
 			local ok, err = pcall(vim.api.nvim_cmd, cmd, {})
 			if not ok then
@@ -1485,17 +1485,6 @@ function _G.wolf_buf_path_cmd(buf, cmd, path, bang)
 	end)
 end
 
--- Tabpage helpers (one nvim tabpage per front-end view), at module level so setup order is moot.
-
--- See specs/init-lua-contract.md#wolf_create_tabpagecwd.
-function _G.wolf_create_tabpage(cwd)
-	vim.cmd("tabnew")
-	if cwd ~= nil and cwd ~= "" then
-		wolf_path_cmd("tcd", cwd)
-	end
-	return vim.api.nvim_get_current_tabpage()
-end
-
 -- Applies a saved view to `win`, which must be current: winrestview acts on the current window.
 -- Neovim rejects a line past the buffer but clamps an over-long column itself.
 local function apply_window_view(win, line, col, top_line)
@@ -1589,15 +1578,6 @@ function _G.wolf_rebuild_layout(spec_json)
 		_G.wolf_sync_buffers()
 	end
 	return handles
-end
-
--- See specs/init-lua-contract.md#wolf_close_tabpagehandle.
-function _G.wolf_close_tabpage(handle)
-	local ok, n = pcall(vim.api.nvim_tabpage_get_number, handle)
-	if not ok or n == nil then
-		return
-	end
-	pcall(vim.cmd, n .. "tabclose")
 end
 
 -- A terminal's placeholder: unlisted, unnamed and nofile, so the path trackers never see it.
@@ -1715,7 +1695,7 @@ function _G.wolf_setup_terminals(chan)
 			end)
 		end,
 	})
-	-- Core starts a terminal in this window's tabpage cwd and binds it here.
+	-- Core starts a terminal in the tab's cwd and binds it here.
 	function _G.wolf_open_terminal()
 		pcall(vim.rpcnotify, chan, "wolf_terminal_open", vim.api.nvim_get_current_win())
 	end
@@ -1844,51 +1824,16 @@ function _G.wolf_toggle_full_width()
 	end
 end
 
--- See specs/init-lua-contract.md#wolf_tab_cwdhandle.
-function _G.wolf_tab_cwd(handle)
-	local ok, n = pcall(vim.api.nvim_tabpage_get_number, handle)
-	if not ok or n == nil then
-		return ""
-	end
-	local ok2, dir = pcall(vim.fn.getcwd, -1, n)
-	if not ok2 or type(dir) ~= "string" then
-		return ""
-	end
-	return dir
-end
-
 -- See specs/init-lua-contract.md#wolf_setup_tabschan; the tabpage lockout is under Decisions.
 function _G.wolf_setup_tabs(chan)
 	local group = vim.api.nvim_create_augroup("WolfTabs", { clear = true })
-	vim.api.nvim_create_autocmd({ "TabEnter", "TabNewEntered" }, {
-		group = group,
-		callback = function()
-			vim.rpcnotify(chan, "wolf_tabpage", vim.api.nvim_get_current_tabpage())
-		end,
-	})
-	-- Initial emit so the startup tabpage is reflected without a switch.
-	vim.rpcnotify(chan, "wolf_tabpage", vim.api.nvim_get_current_tabpage())
-
-	-- Wholesale-replaced core-side: TabClosed cannot name the closed tab, so replacement prunes it.
-	local function emit_tab_cwds()
-		local list = {}
-		for _, tp in ipairs(vim.api.nvim_list_tabpages()) do
-			local ok, n = pcall(vim.api.nvim_tabpage_get_number, tp)
-			if ok and n ~= nil then
-				local ok2, dir = pcall(vim.fn.getcwd, -1, n)
-				if ok2 and type(dir) == "string" then
-					list[#list + 1] = { tp, dir }
-				end
-			end
-		end
-		vim.rpcnotify(chan, "wolf_tab_cwds", list)
+	-- The tab-local directory, else the global one; a window's :lcd does not move it.
+	local function emit_tab_cwd()
+		vim.rpcnotify(chan, "wolf_tab_cwd", vim.fn.getcwd(-1, 0))
 	end
-	vim.api.nvim_create_autocmd({ "DirChanged", "TabNewEntered", "TabClosed" }, {
-		group = group,
-		callback = emit_tab_cwds,
-	})
-	-- Initial emit so the startup tab cwds are reflected without a change.
-	emit_tab_cwds()
+	vim.api.nvim_create_autocmd("DirChanged", { group = group, callback = emit_tab_cwd })
+	-- Initial emit so the startup tab cwd is reflected without a change.
+	emit_tab_cwd()
 
 	-- Lock out the nvim-internal tabpage navigation/creation chords. `noremap`
 	-- (the default) fully replaces the native behavior.
@@ -1939,24 +1884,12 @@ function _G.wolf_setup_open_files(chan)
 	end
 
 	local function emit()
-		local files = listed_files()
-		local list = {}
-		for _, tp in ipairs(vim.api.nvim_list_tabpages()) do
-			local active_path = ""
-			-- The tabpage's active buffer (its current window's buffer name).
-			local ok_win, win = pcall(vim.api.nvim_tabpage_get_win, tp)
-			if ok_win then
-				local ok_buf, abuf = pcall(vim.api.nvim_win_get_buf, win)
-				if ok_buf and vim.bo[abuf].buftype == "" and not buf_is_preview(abuf) then
-					local name = vim.api.nvim_buf_get_name(abuf)
-					if name ~= "" then
-						active_path = name
-					end
-				end
-			end
-			list[#list + 1] = { tp, active_path, files }
+		local active_path = ""
+		local abuf = vim.api.nvim_get_current_buf()
+		if vim.bo[abuf].buftype == "" and not buf_is_preview(abuf) then
+			active_path = vim.api.nvim_buf_get_name(abuf)
 		end
-		vim.rpcnotify(chan, "wolf_open_files", list)
+		vim.rpcnotify(chan, "wolf_open_files", active_path, listed_files())
 	end
 
 	vim.api.nvim_create_autocmd({
@@ -1966,9 +1899,6 @@ function _G.wolf_setup_open_files(chan)
 		"BufFilePost",
 		"BufDelete",
 		"WinEnter",
-		"TabEnter",
-		"TabNewEntered",
-		"TabClosed",
 	}, {
 		group = group,
 		callback = emit,

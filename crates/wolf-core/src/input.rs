@@ -272,38 +272,14 @@ pub enum InputEvent {
         /// Whether to apply the forcing `saveas!`, as for [`SaveAs`](InputEvent::SaveAs).
         force: bool,
     },
-    /// Change the current tabpage's working directory (delegated to `:tcd`, the
-    /// tab-local cwd, through `wolf_path_cmd`).
+    /// Change the tab's working directory (delegated to `:tcd`, the tab-local cwd,
+    /// through `wolf_path_cmd`).
     ///
-    /// `:tcd` rather than `:cd` because a front-end whose tabs are tabpages of one
-    /// Neovim would see a global `:cd` move every tab. A Neovim that holds one
-    /// tabpage, as each macOS tab's does, sees the same effect from either. `:tcd`
-    /// still fires `DirChanged`, so the `wolf_cwd` tracking + `getcwd()`/MRU/picker
-    /// rooting follow the change.
+    /// `:tcd` fires `DirChanged`, so the `wolf_cwd` and `wolf_tab_cwd` tracking and
+    /// the `getcwd()`/MRU/picker rooting follow the change.
     Chdir {
         /// The directory to change to.
         path: PathBuf,
-    },
-    /// Make a specific nvim TABPAGE current (delegated to
-    /// `nvim_set_current_tabpage`).
-    ///
-    /// For a front-end whose tabs are tabpages of one Neovim, so nvim renders the
-    /// tab the user switched to. Enqueued on the ordered input channel so it never
-    /// races ahead of or behind pending input.
-    SetTabpage {
-        /// The target nvim tabpage handle.
-        handle: i64,
-    },
-    /// Close a specific nvim TABPAGE (delegated to the init.lua
-    /// `wolf_close_tabpage` helper, which resolves the stable handle to its
-    /// current tabpage NUMBER and runs `<n>tabclose`).
-    ///
-    /// For a front-end whose tabs are tabpages of one Neovim, when a tab other
-    /// than the last closes; the last one is closed by shutting the core down.
-    /// The helper `pcall`s the close so a last-tabpage `E784` is swallowed.
-    CloseTabpage {
-        /// The nvim tabpage handle to close.
-        handle: i64,
     },
     /// Close Pane: close the current split, i.e. the pane (delegated to the init.lua
     /// `wolf_close_pane` helper). The drawer, or a pane that is not the tab's last, closes as
@@ -378,8 +354,8 @@ pub enum InputEvent {
     },
     /// Open a new terminal of the user's shell in Neovim's current window, as a typed
     /// `:terminal` does (delegated to the init.lua `wolf_open_terminal` helper, whose
-    /// `wolf_terminal_open` notification has core start the terminal in the window's tabpage
-    /// cwd and bind it there). Sent by [`crate::WolfCore::new_terminal`].
+    /// `wolf_terminal_open` notification has core start the terminal in the tab's cwd
+    /// and bind it there). Sent by [`crate::WolfCore::new_terminal`].
     NewTerminal,
     /// Toggle the active buffer's content width between the default column cap
     /// (`PaneContainerView.maxGridCols` on macOS, `editor_inset::MAX_GRID_COLS` on GTK)
@@ -462,8 +438,6 @@ impl InputEvent {
             | InputEvent::SaveAs { .. }
             | InputEvent::SaveBufferAs { .. }
             | InputEvent::Chdir { .. }
-            | InputEvent::SetTabpage { .. }
-            | InputEvent::CloseTabpage { .. }
             | InputEvent::ClosePane
             | InputEvent::SplitPane { .. }
             | InputEvent::NewBuffer
@@ -500,8 +474,6 @@ impl InputEvent {
             | InputEvent::SaveAs { .. }
             | InputEvent::SaveBufferAs { .. }
             | InputEvent::Chdir { .. }
-            | InputEvent::SetTabpage { .. }
-            | InputEvent::CloseTabpage { .. }
             | InputEvent::ClosePane
             | InputEvent::SplitPane { .. }
             | InputEvent::NewBuffer
@@ -663,8 +635,6 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
             // Re-homes the untouched anonymous buffer into the new cwd; a no-op for real files.
             name_untitled_current(nvim).await
         }
-        InputEvent::SetTabpage { handle } => set_current_tabpage(nvim, *handle).await,
-        InputEvent::CloseTabpage { handle } => close_tabpage(nvim, *handle).await,
         InputEvent::ClosePane => close_pane(nvim).await,
         InputEvent::SplitPane { orientation } => split_pane(nvim, *orientation).await,
         InputEvent::NewBuffer => new_untitled(nvim).await,
@@ -774,33 +744,6 @@ async fn register_wait(nvim: &mut impl Rpc, path: &Path, id: u64) -> Result<(), 
                 Value::from(path.to_string_lossy().as_ref()),
                 Value::from(id),
             ]),
-        ],
-    )
-    .await
-}
-
-/// Makes tabpage `handle` current via `nvim_set_current_tabpage`.
-///
-/// nvim-rs accepts the plain `i64` tabpage handle over generic RPC (same form
-/// the redraw stream decodes tabpage handles into; see
-/// [`crate::redraw::RedrawHandler::apply_tabpage`]).
-async fn set_current_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallError>> {
-    send(nvim, "nvim_set_current_tabpage", vec![Value::from(handle)]).await
-}
-
-/// Closes tabpage `handle` via the init.lua `wolf_close_tabpage` helper.
-///
-/// The helper resolves the STABLE handle to its (renumbering) tabpage NUMBER and
-/// runs `<n>tabclose` inside a `pcall`, so a last-tabpage `E784` is swallowed
-/// (a front-end never closes the last tabpage — it shuts the core down
-/// instead).
-async fn close_tabpage(nvim: &mut impl Rpc, handle: i64) -> Result<(), Box<CallError>> {
-    send(
-        nvim,
-        "nvim_exec_lua",
-        vec![
-            Value::from(LuaHelper::CloseTabpage.call()),
-            Value::Array(vec![Value::from(handle)]),
         ],
     )
     .await
@@ -1247,7 +1190,6 @@ mod tests {
                 rows: 12,
             },
             InputEvent::FocusWin { win: 1000 },
-            InputEvent::SetTabpage { handle: 1 },
             InputEvent::SetBackground { dark: true },
             InputEvent::SetUiFocus { gained: true },
             InputEvent::ToggleTerminal { id: TerminalId(1) },
@@ -1273,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn resize_focus_tabpage_background_open_and_save_are_state() {
+    fn resize_focus_background_open_and_save_are_state() {
         for ev in state_events() {
             assert!(!ev.is_typing(), "{ev:?} must be state, not typing");
         }

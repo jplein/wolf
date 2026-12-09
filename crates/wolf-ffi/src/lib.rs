@@ -235,25 +235,9 @@ mod ffi {
         fn grid_for_win(&self, win: i64) -> u64;
         // The currently active Neovim window handle, or 0 if not yet known.
         fn active_win(&self) -> i64;
-        // Creates a tabpage, `:tcd`'d to `cwd` unless empty, and returns its handle. Blocks briefly;
-        // 0 when the core is gone (the caller drops the would-be tab).
-        fn create_tabpage(&self, cwd: String) -> i64;
         // Renders `tab` (pass `FfiAppTab::restored`'s output) via `tab_rebuild_spec` and realizes
         // it in the current tabpage's lone window; returns window handles in leaf order.
         fn rebuild_tab(&self, tab: &FfiAppTab) -> Vec<i64>;
-        // The current tabpage's stable HANDLE via a blocking RPC. 0 when the core is gone.
-        fn current_tabpage(&self) -> i64;
-        // `Snapshot.current_tabpage` (updated via `wolf_tabpage`), no RPC, so a dead core answers it.
-        // 0 when the core is gone or not yet known.
-        fn active_tabpage(&self) -> i64;
-        // A tabpage's canonicalized `:tcd` cwd, current or not. Blocks briefly; empty when the core
-        // is gone or the handle is invalid (e.g. a closed tabpage).
-        fn cwd_for_tabpage(&self, tab: i64) -> String;
-        // Makes tabpage `tab` current. A no-op when the core is gone.
-        fn set_current_tabpage(&self, tab: i64);
-        // Closes tabpage `tab`; a last-tabpage close is swallowed, since the last one goes with the
-        // core's shutdown.
-        fn close_tabpage(&self, tab: i64);
         // Focuses a specific Neovim window (click-to-focus / resolved FocusDir).
         fn focus_win(&self, win: i64);
         // Hands `item`'s wait to this core, queued behind the file's placement; a wait it cannot
@@ -263,14 +247,14 @@ mod ffi {
         // overlay. DEAD when the core is gone.
         fn liveness(&self) -> u8;
         // Force-kills and respawns the captive nvim in place, re-running setup; false when the core
-        // is gone or the respawn failed. Capture `open_files_for_tabpage` first: a respawn wipes it.
+        // is gone or the respawn failed. Capture `open_files` first.
         fn restart(&self) -> bool;
         // `WolfCore::may_auto_restart`: whether core restarts the dead nvim by itself, one answer
         // per death; false when the core is gone or its nvim is not dead.
         fn may_auto_restart(&self) -> bool;
-        // The Tier-1 open-file mirror for `tab`, a snapshot read with no RPC; capture it before a
-        // `restart`. Empty-backed when the core is gone or the tab is unknown.
-        fn open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles;
+        // The tab's Tier-1 open-file mirror, a snapshot read with no RPC; capture it before a
+        // `restart`. Empty-backed when the core is gone or Neovim has not reported it.
+        fn open_files(&self) -> FfiOpenFiles;
         // `nvim_ui_set_focus`: true when the core's tab gains focus (FocusGained -> WolfAutoRead
         // `:checktime`), false when it loses it. nvim fires the autocmd on every call.
         fn set_ui_focus(&self, gained: bool);
@@ -322,8 +306,8 @@ mod ffi {
         // The statusbar strings for the window drawing into `grid`. An unnamed buffer, a grid with no
         // window or a shut-down core yields `[No Name]` with an empty display path.
         fn pane_status_for_grid(&self, grid: u64) -> FfiPaneStatus;
-        // What window `win` shows, keyed by handle and global across tabpages, unlike
-        // `pane_status_for_grid`. Not reported for an unknown window or a shut-down core.
+        // What window `win` shows, keyed by the window handle it is given. Not reported for an
+        // unknown window or a shut-down core.
         fn win_buffer(&self, win: i64) -> FfiWinBuffer;
         // Window `win`'s cursor and top line, read from Neovim for the state capture. Blocks
         // briefly; not found for `win <= 0`, an unknown window, an error or a shut-down core.
@@ -343,8 +327,7 @@ mod ffi {
         // `WolfCore::echo_error`: `message` shows in the message toast as an error and stays in
         // `:messages`. A no-op when the core is gone.
         fn echo_error(&self, message: String);
-        // Changes the current tabpage's cwd to absolute `path` via `InputEvent::Chdir`, which is
-        // `:tcd`; a core with one tabpage, as a macOS tab's is, moves as a whole.
+        // Changes the tab's cwd to absolute `path` via `InputEvent::Chdir`, which is `:tcd`.
         fn chdir(&self, path: String);
         // `:set background=dark|light` via `InputEvent::SetBackground`. The macOS front-end pushes
         // the resolved appearance at launch and live in `auto` mode. A no-op when the core is gone.
@@ -574,10 +557,10 @@ mod ffi {
     extern "Rust" {
         type FfiOpenFiles;
 
-        // The tabpage's active buffer's absolute path, or "" for an unnamed buffer.
+        // The current window's buffer's absolute path, or "" for an unnamed buffer.
         fn active_path(&self) -> String;
-        // The instance-global listed file-backed paths (absolute), not per-tabpage, to reopen after
-        // a restart; reopen the active one last so it lands focused.
+        // The listed file-backed paths (absolute) to reopen after a restart; reopen the active
+        // one last so it lands focused.
         fn files(&self) -> Vec<String>;
     }
 
@@ -2470,11 +2453,10 @@ pub struct FfiHistoryEntry {
     is_current: bool,
 }
 
-/// The Tier-1 open-file mirror entry for one tabpage, opaque to Swift.
+/// The tab's Tier-1 open-file mirror, opaque to Swift.
 ///
-/// Built by [`WolfCoreHandle::open_files_for_tabpage`] from
-/// [`wolf_core::TabFiles`], as owned Strings. The front-end captures this per view
-/// BEFORE a restart and reopens `files` afterward (ACTIVE last so it lands
+/// Built by [`WolfCoreHandle::open_files`] from [`wolf_core::TabFiles`], as owned
+/// Strings. The front-end captures this BEFORE a restart and reopens `files` afterward (ACTIVE last so it lands
 /// focused).
 pub struct FfiOpenFiles {
     active: String,

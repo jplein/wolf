@@ -17,7 +17,7 @@
 //!   recreates a Swift host, which keeps the default.
 //! - nvim-rs writes each call straight to Neovim's stdin, so a call made after Neovim died
 //!   writes to a pipe whose read end is closed: the input pump's batch for `send_input`, and
-//!   the request of a blocking query such as `current_tabpage`.
+//!   the request of a blocking query such as `list_buffers`.
 //! - A SIGKILL of Neovim's own pid is a crash, not a clean exit: the supervisor sees stdout EOF
 //!   without a shutdown in progress and marks `Dead`, as `nvim_liveness.rs` measures.
 //!
@@ -57,12 +57,12 @@ fn input_after_a_crash_does_not_kill_a_host_with_default_sigpipe() {
 
     // Both writes reach the dead Neovim's stdin. A host killed by SIGPIPE ends here.
     core.send_input(ch('x'));
-    assert_eq!(
-        core.current_tabpage(),
-        0,
-        "current_tabpage() on a dead Neovim must fail and return 0; a nonzero handle means a \
-         Neovim answered, so the crash did not kill the Neovim this core writes to and the \
-         writes above never met a closed pipe"
+    let dead_buffers = core.list_buffers();
+    assert!(
+        dead_buffers.is_empty(),
+        "list_buffers() on a dead Neovim must fail and return its empty fallback, but it listed \
+         {dead_buffers:?}: a Neovim answered, so the crash did not kill the Neovim this core \
+         writes to and the writes above never met a closed pipe"
     );
     assert_eq!(
         core.liveness(),
@@ -77,11 +77,11 @@ fn input_after_a_crash_does_not_kill_a_host_with_default_sigpipe() {
         "restart_nvim() must respawn the dead Neovim and return Ok(true); Ok(false) means a \
          concurrent restart was already running, and Err means the respawn failed"
     );
-    assert_ne!(
-        core.current_tabpage(),
-        0,
-        "after the restart current_tabpage() must answer with a tabpage; 0 means the RPC still \
-         failed, so the restart left the core writing to the dead pipe"
+    assert!(
+        !core.list_buffers().is_empty(),
+        "after the restart list_buffers() must list at least the fresh Neovim's startup buffer; \
+         an empty list means the request still failed, so the restart left the core writing to \
+         the dead pipe"
     );
     assert_eq!(
         core.liveness(),

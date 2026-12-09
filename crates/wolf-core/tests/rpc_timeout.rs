@@ -12,15 +12,14 @@
 //! chokepoint every blocking query runs through, which bounds the future with
 //! `tokio::time::timeout`. When nvim is wedged and never
 //! replies, the timeout elapses and the method degrades to its documented
-//! fallback (`0` for `current_tabpage`).
+//! fallback (an empty list for `list_buffers`).
 //!
 //! NOTE: `start_file_search` -> `resolve_search_root` is now OUT-OF-BAND — it
 //! reads the tracked `live_cwd()` cell instead of issuing a `current_dir` RPC — so
 //! it issues no blocking query at all. Its promptness while wedged is therefore
 //! trivial (there is no RPC to block on), but we still time it below as a cheap
-//! regression guard. `current_tabpage` (a blocking query of
-//! `nvim_get_current_tabpage`) is the remaining live demonstration of the
-//! RPC-timeout chokepoint in this test.
+//! regression guard. `list_buffers` (a blocking query of `getbufinfo`) is the
+//! live demonstration of the RPC-timeout chokepoint in this test.
 //!
 //! ## Timing / coalescing race (READ BEFORE TIGHTENING ANYTHING)
 //!
@@ -77,13 +76,13 @@ fn noop_wake() -> WakeFn {
 }
 
 /// The wedged captive nvim does not stall the interactive picker path: both
-/// `start_file_search` and `current_tabpage` return promptly inside a finite
+/// `start_file_search` and `list_buffers` return promptly inside a finite
 /// `vim.uv.sleep`.
 ///
-/// `current_tabpage` (a blocking query of `nvim_get_current_tabpage`) is the
-/// live RPC-timeout demonstration: it is asserted to return `< RETURN_BOUND` AND
-/// to degrade to its `0` fallback, showing the timeout mapped onto the documented
-/// no-op value. `start_file_search` -> `resolve_search_root` is now OUT-OF-BAND (a
+/// `list_buffers` (a blocking query of `getbufinfo`) is the live RPC-timeout
+/// demonstration: it is asserted to return `< RETURN_BOUND` AND to degrade to its
+/// empty fallback, showing the timeout mapped onto the documented no-op value. A
+/// live Neovim always lists its startup buffer, so the empty list is the fallback's. `start_file_search` -> `resolve_search_root` is now OUT-OF-BAND (a
 /// `live_cwd()` read, NO RPC), so its `< RETURN_BOUND` assertion is trivially
 /// satisfied — kept as a cheap regression guard that the picker path never
 /// reintroduces a blocking getcwd.
@@ -117,25 +116,26 @@ fn start_file_search_returns_within_timeout_while_wedged() {
          (out-of-band live_cwd() read, not a blocking getcwd RPC); took {elapsed_search:?}"
     );
 
-    // Site 672: current_tabpage blocks on nvim_get_current_tabpage; the timeout
-    // degrades it to the documented `0` fallback.
+    // list_buffers blocks on getbufinfo; the timeout degrades it to the documented empty fallback.
     let start = Instant::now();
-    let tabpage = core.current_tabpage();
-    let elapsed_tabpage = start.elapsed();
+    let buffers = core.list_buffers();
+    let elapsed_buffers = start.elapsed();
 
     assert!(
-        elapsed_tabpage < RETURN_BOUND,
-        "current_tabpage must return within {RETURN_BOUND:?} while nvim is wedged; \
-         took {elapsed_tabpage:?}"
+        elapsed_buffers < RETURN_BOUND,
+        "list_buffers must return within {RETURN_BOUND:?} while nvim is wedged; \
+         took {elapsed_buffers:?}"
     );
-    assert_eq!(
-        tabpage, 0,
-        "current_tabpage must degrade to its 0 fallback on RPC timeout while wedged"
+    assert!(
+        buffers.is_empty(),
+        "list_buffers must degrade to its empty fallback on RPC timeout while wedged, but it \
+         listed {buffers:?} after {elapsed_buffers:?}: nvim answered, so the wedge had not \
+         started or had already ended"
     );
 
     // Record the measured bounds so a passing run still proves the numbers.
     eprintln!(
-        "rpc_timeout: start_file_search={elapsed_search:?}, current_tabpage={elapsed_tabpage:?} \
+        "rpc_timeout: start_file_search={elapsed_search:?}, list_buffers={elapsed_buffers:?} \
          (timeout={RPC_TIMEOUT_MS}ms, bound={RETURN_BOUND:?})"
     );
 

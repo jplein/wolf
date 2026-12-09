@@ -123,14 +123,6 @@ const FULL_WIDTH_EVENT: &str = "wolf_full_width";
 /// Routed separately from `redraw` in [`RedrawHandler::handle_notify`].
 const ACTIVE_WIN_EVENT: &str = "wolf_active_win";
 
-/// Name of the out-of-band notification carrying the current TABPAGE handle,
-/// emitted by the `wolf_setup_tabs` `TabEnter`/`TabNewEntered` autocmds in
-/// `runtime/nvim/init.lua` (and once immediately at setup). Routed separately
-/// from `redraw` in [`RedrawHandler::handle_notify`] into
-/// [`Snapshot::current_tabpage`]. The front-end uses it as the cheap refocus
-/// gate (mirrors [`ACTIVE_WIN_EVENT`]).
-const TABPAGE_EVENT: &str = "wolf_tabpage";
-
 /// Name of the out-of-band notification carrying a layout intent payload (a
 /// split or a focus-direction move), emitted by the chord/Ex-command overrides
 /// in `runtime/nvim/init.lua`. Routed separately from `redraw`.
@@ -193,19 +185,17 @@ const MARKDOWN_DIRTY_EVENT: &str = "wolf_markdown_dirty";
 /// [`crate::nvim::NvimProcess::setup_preview`] for the full guard list.
 const MARKDOWN_CURSOR_EVENT: &str = "wolf_markdown_cursor";
 
-/// Name of the out-of-band notification carrying every tabpage's tab-local
-/// working directory, emitted by the `WolfTabs` autocmds in
-/// `runtime/nvim/init.lua` (and once immediately at setup). The payload is a
-/// single msgpack array of `[tabpage_handle, cwd]` pairs for ALL tabpages; core
-/// WHOLESALE-REPLACES [`Snapshot::tab_cwds`] with the reported set. Routed
+/// Name of the out-of-band notification carrying the tab's working directory,
+/// emitted by the `WolfTabs` `DirChanged` autocmd in `runtime/nvim/init.lua` (and
+/// once immediately at setup). The payload is one argument, the tab's cwd
+/// (`getcwd(-1, 0)`), which core stores in [`Snapshot::tab_cwd`]. Routed
 /// separately from `redraw` in [`RedrawHandler::handle_notify`].
-const TAB_CWDS_EVENT: &str = "wolf_tab_cwds";
+const TAB_CWD_EVENT: &str = "wolf_tab_cwd";
 
 /// Name of the out-of-band notification carrying the Tier-1 open-file mirror,
 /// emitted by the `WolfOpenFiles` autocmds in `runtime/nvim/init.lua` (and once
-/// immediately at setup). The payload is a single msgpack array of
-/// `[tabpage_handle, active_path, files[]]` triples for ALL tabpages; core
-/// WHOLESALE-REPLACES [`Snapshot::open_files`] with the reported set. Routed
+/// immediately at setup). The payload is two arguments, `active_path` and
+/// `files[]`; core replaces [`Snapshot::open_files`] with them. Routed
 /// separately from `redraw` in [`RedrawHandler::handle_notify`].
 const OPEN_FILES_EVENT: &str = "wolf_open_files";
 
@@ -224,8 +214,8 @@ const FS_CHANGED_EVENT: &str = "wolf_fs_changed";
 
 /// Name of the out-of-band notification `_G.wolf_open_terminal` in `runtime/nvim/init.lua`
 /// sends for a typed `:terminal` or any shorter form down to `:te`, carrying the current window.
-/// Routed into the terminal registry, which starts a session in the window's tabpage cwd and
-/// binds it there. It changes no snapshot state and fires no wake, because nothing a front-end
+/// Routed into the terminal registry, which starts a session in the tab's cwd and binds it
+/// there. It changes no snapshot state and fires no wake, because nothing a front-end
 /// reads changes before the handler returns; the binding's own `wolf_buffers` emit wakes it.
 /// Which notifications wake is the condition in specs/architecture.md#the-corefront-end-contract
 const TERMINAL_OPEN_EVENT: &str = "wolf_terminal_open";
@@ -269,8 +259,6 @@ pub enum LuaNotification {
     FullWidth,
     /// [`ACTIVE_WIN_EVENT`].
     ActiveWin,
-    /// [`TABPAGE_EVENT`].
-    Tabpage,
     /// [`LAYOUT_EVENT`].
     Layout,
     /// [`COMMAND_EVENT`].
@@ -285,8 +273,8 @@ pub enum LuaNotification {
     MarkdownDirty,
     /// [`MARKDOWN_CURSOR_EVENT`].
     MarkdownCursor,
-    /// [`TAB_CWDS_EVENT`].
-    TabCwds,
+    /// [`TAB_CWD_EVENT`].
+    TabCwd,
     /// [`OPEN_FILES_EVENT`].
     OpenFiles,
     /// [`FS_CHANGED_EVENT`].
@@ -308,7 +296,6 @@ impl LuaNotification {
             BUFFERS_EVENT => Some(Self::Buffers),
             FULL_WIDTH_EVENT => Some(Self::FullWidth),
             ACTIVE_WIN_EVENT => Some(Self::ActiveWin),
-            TABPAGE_EVENT => Some(Self::Tabpage),
             LAYOUT_EVENT => Some(Self::Layout),
             COMMAND_EVENT => Some(Self::Command),
             CWD_EVENT => Some(Self::Cwd),
@@ -316,7 +303,7 @@ impl LuaNotification {
             PREVIEW_EVENT => Some(Self::Preview),
             MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
             MARKDOWN_CURSOR_EVENT => Some(Self::MarkdownCursor),
-            TAB_CWDS_EVENT => Some(Self::TabCwds),
+            TAB_CWD_EVENT => Some(Self::TabCwd),
             OPEN_FILES_EVENT => Some(Self::OpenFiles),
             FS_CHANGED_EVENT => Some(Self::FsChanged),
             TERMINAL_OPEN_EVENT => Some(Self::TerminalOpen),
@@ -493,9 +480,9 @@ impl Handler for RedrawHandler {
                     (self.wake)();
                 }
             }
-            LuaNotification::TabCwds => {
-                // Not a redraw frame, so no `seq` bump; wakes only when `apply_tab_cwds` changed it.
-                if self.apply_tab_cwds(args).await {
+            LuaNotification::TabCwd => {
+                // Not a redraw frame, so no `seq` bump; wakes only when `apply_tab_cwd` changed it.
+                if self.apply_tab_cwd(args).await {
                     (self.wake)();
                 }
             }
@@ -514,12 +501,6 @@ impl Handler for RedrawHandler {
             LuaNotification::ActiveWin => {
                 // Not a redraw frame, so no `seq` bump; wakes only when `apply_active_win` changed it.
                 if self.apply_active_win(args).await {
-                    (self.wake)();
-                }
-            }
-            LuaNotification::Tabpage => {
-                // Not a redraw frame, so no `seq` bump; wakes only when `apply_tabpage` changed it.
-                if self.apply_tabpage(args).await {
                     (self.wake)();
                 }
             }
@@ -1074,61 +1055,36 @@ impl RedrawHandler {
         changed
     }
 
-    /// Applies a `wolf_tab_cwds` notification: WHOLESALE-REPLACES the snapshot's
-    /// per-tabpage tab-local cwd map ([`Snapshot::tab_cwds`]) with the reported
-    /// set.
+    /// Applies a `wolf_tab_cwd` notification: stores the tab's working directory in
+    /// [`Snapshot::tab_cwd`].
     ///
-    /// The single argument is a msgpack array of `[tabpage_handle, cwd]` pairs for
-    /// ALL tabpages. Each `tabpage_handle` decodes via [`ext_handle`] (a plain
-    /// integer, or defensively a msgpack-`Ext`-wrapped integer); each `cwd` is
-    /// `getcwd(-1, <number>)` (the tab-local cwd, falling back to the global cwd
-    /// for a tab never `:tcd`'d). Empty paths are SKIPPED; non-empty paths are
-    /// canonicalized (to match the canonical cwds/paths the rest of core keys on),
-    /// falling back to the raw path if canonicalization fails.
-    ///
-    /// The new map is built in full BEFORE the write guard is taken (so no
-    /// filesystem work happens under the lock, sidestepping
-    /// `clippy::await_holding_lock`), then assigned wholesale, which drops any closed
-    /// tabpages (a `TabClosed` cannot report the closed handle). Returns whether it changed
-    /// the snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the
+    /// The single argument is `getcwd(-1, 0)`: the tab-local cwd, falling back to the
+    /// global cwd for a tab never `:tcd`'d. An empty or non-string argument publishes
+    /// `None`; a path is canonicalized (to match the canonical cwds/paths the rest of
+    /// core keys on), falling back to the raw path, BEFORE the write guard is taken, so
+    /// no filesystem work happens under the lock. Returns whether it changed the
+    /// snapshot, through [`publish_changed`](SharedSnapshot::publish_changed), so the
     /// caller wakes only on a change.
-    async fn apply_tab_cwds(&self, args: Vec<Value>) -> bool {
-        let mut map: HashMap<i64, PathBuf> = HashMap::new();
-        if let Some(pairs) = args.first().and_then(Value::as_array) {
-            for pair in pairs {
-                let Some(pair) = pair.as_array() else {
-                    continue;
-                };
-                let Some(tp) = pair.first().and_then(ext_handle) else {
-                    continue;
-                };
-                let Some(dir) = pair.get(1).and_then(Value::as_str) else {
-                    continue;
-                };
-                if dir.is_empty() {
-                    continue;
-                }
-                let canon = std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir));
-                map.insert(tp, canon);
-            }
-        }
-
+    async fn apply_tab_cwd(&self, args: Vec<Value>) -> bool {
+        let cwd = args
+            .first()
+            .and_then(Value::as_str)
+            .filter(|dir| !dir.is_empty())
+            .map(|dir| std::fs::canonicalize(dir).unwrap_or_else(|_| PathBuf::from(dir)));
         self.snapshot
             .publish_changed(
-                |snap| snap.tab_cwds == map,
-                |snap| snap.tab_cwds = map.clone(),
+                |snap| snap.tab_cwd == cwd,
+                |snap| snap.tab_cwd = cwd.clone(),
             )
             .await
     }
 
-    /// Applies a `wolf_open_files` notification: WHOLESALE-REPLACES the snapshot's
-    /// Tier-1 open-file mirror ([`Snapshot::open_files`]) with the reported set.
+    /// Applies a `wolf_open_files` notification: replaces the snapshot's Tier-1
+    /// open-file mirror ([`Snapshot::open_files`]) with the reported one.
     ///
-    /// The single argument is a msgpack array of `[tabpage_handle, active_path,
-    /// files]` triples, one per tabpage. Each `tabpage_handle` decodes via
-    /// [`ext_handle`]; `active_path` is the tabpage's active buffer's name (empty →
-    /// `None`); `files` is an array of the file-backed (non-empty, non-preview)
-    /// buffer names open in the tabpage. A triple missing its handle is SKIPPED.
+    /// The two arguments are `active_path`, the current window's buffer name (empty →
+    /// `None`), and `files`, an array of the file-backed (non-empty, non-preview)
+    /// listed buffer names.
     ///
     /// Each name becomes its real path through [`real_path`], to match the canonical paths the
     /// rest of core keys on. A name the previous notification carried keeps the real path
@@ -1141,47 +1097,35 @@ impl RedrawHandler {
     /// terminal's `term://` name replayed that way opens an empty buffer named after
     /// it in place of the terminal.
     ///
-    /// The new map is built in full BEFORE the write guard is taken (so no
-    /// filesystem work happens under the lock), then assigned wholesale, which drops any
-    /// closed tabpages. Returns whether it changed the snapshot, through
+    /// The mirror is built in full BEFORE the write guard is taken (so no filesystem
+    /// work happens under the lock). Returns whether it changed the snapshot, through
     /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
     async fn apply_open_files(&self, args: Vec<Value>) -> bool {
-        let mut map: HashMap<i64, TabFiles> = HashMap::new();
-        {
+        let mirror = {
             let mut known = self.real_paths.lock();
             let mut carried = HashMap::new();
-            if let Some(triples) = args.first().and_then(Value::as_array) {
-                for triple in triples {
-                    let Some(triple) = triple.as_array() else {
-                        continue;
-                    };
-                    let Some(tp) = triple.first().and_then(ext_handle) else {
-                        continue;
-                    };
-                    let active = triple
-                        .get(1)
-                        .and_then(Value::as_str)
-                        .and_then(|name| real_path(name, &mut known, &mut carried));
-                    let files = triple
-                        .get(2)
-                        .and_then(Value::as_array)
-                        .map(|arr| {
-                            arr.iter()
-                                .filter_map(Value::as_str)
-                                .filter_map(|name| real_path(name, &mut known, &mut carried))
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    map.insert(tp, TabFiles { active, files });
-                }
-            }
+            let active = args
+                .first()
+                .and_then(Value::as_str)
+                .and_then(|name| real_path(name, &mut known, &mut carried));
+            let files = args
+                .get(1)
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(Value::as_str)
+                        .filter_map(|name| real_path(name, &mut known, &mut carried))
+                        .collect()
+                })
+                .unwrap_or_default();
             *known = carried;
-        }
+            Some(TabFiles { active, files })
+        };
 
         self.snapshot
             .publish_changed(
-                |snap| snap.open_files == map,
-                |snap| snap.open_files = map.clone(),
+                |snap| snap.open_files == mirror,
+                |snap| snap.open_files = mirror.clone(),
             )
             .await
     }
@@ -1240,29 +1184,6 @@ impl RedrawHandler {
             .publish_changed(
                 |snap| snap.active_win == Some(win),
                 |snap| snap.active_win = Some(win),
-            )
-            .await
-    }
-
-    /// Applies a `wolf_tabpage` notification: stores the reported current
-    /// TABPAGE handle in [`Snapshot::current_tabpage`].
-    ///
-    /// The first argument is `nvim_get_current_tabpage()` from the `TabEnter` /
-    /// `TabNewEntered` autocmd (plus one initial emit at setup). It arrives as a
-    /// plain integer or, defensively, as a msgpack-`Ext`-wrapped integer; either
-    /// decodes via [`ext_handle`]. A handle we cannot decode leaves
-    /// `current_tabpage` unchanged.
-    ///
-    /// Returns whether it changed the snapshot, through
-    /// [`publish_changed`](SharedSnapshot::publish_changed), so the caller wakes only on a change.
-    async fn apply_tabpage(&self, args: Vec<Value>) -> bool {
-        let Some(tabpage) = args.first().and_then(ext_handle) else {
-            return false;
-        };
-        self.snapshot
-            .publish_changed(
-                |snap| snap.current_tabpage == tabpage,
-                |snap| snap.current_tabpage = tabpage,
             )
             .await
     }

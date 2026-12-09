@@ -454,21 +454,21 @@ fn a_move_into_a_terminal_pane_passes_a_held_read_guard_while_no_toast_shows() {
 
     let guard = core.read_snapshot();
     core.focus_win(term_win);
-    let under_guard = core.current_tabpage();
+    let under_guard = core.list_buffers().len();
     drop(guard);
-    let after = core.current_tabpage();
+    let after = core.list_buffers().len();
 
     assert_ne!(
         after, 0,
-        "premise: a query queued after the move, with no guard held, must answer with a \
-         tabpage handle, but it read 0: Neovim waits on the user or no longer answers, so the \
-         0 or handle read under the guard says nothing about the guard"
+        "premise: a list_buffers() queued after the move, with no guard held, must list at least \
+         one buffer, but it listed none: Neovim waits on the user or no longer answers, so what \
+         the query read under the guard says nothing about the guard"
     );
     assert_ne!(
         under_guard, 0,
-        "a query queued behind a move into a terminal pane under a held read guard read 0, \
-         while the same query with no guard read {after}: the move, or the query's turn behind \
-         it, waited on the guard"
+        "a list_buffers() queued behind a move into a terminal pane under a held read guard \
+         listed no buffer, while the same query with no guard listed {after}: the move, or the \
+         query's turn behind it, waited on the guard"
     );
     poll_until(
         &waiter,

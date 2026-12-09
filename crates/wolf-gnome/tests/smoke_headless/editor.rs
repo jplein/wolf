@@ -2614,8 +2614,8 @@ fn alt_left_navigates_back_to_the_previous_file_under_cage() {
          reaching Neovim and then stopped, which is what a chord that WEDGED the app looks like — \
          `AppShell::navigate` holding a `RefCell` borrow across the blocking \
          `WolfCore::history_back` is the first thing to check, and the snapshot read guard being \
-         bound to a local in its own statement is the second (the `capture_open_files` \
-         precedent).\n\
+         bound to a local in its own statement is the second (the `read_active_win` \
+         idiom).\n\
          Any other status means wtype or grim failed, or a `:e` did not load. Note this assertion \
          says nothing about whether the chord did anything: the scenario exits 0 either way.\n\
          Screenshot expected at {}.",

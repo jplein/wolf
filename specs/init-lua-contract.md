@@ -18,7 +18,7 @@ A preview scratch pane (carrying `b:wolf_preview_source`) reports `("", "", true
 
 #### `wolf_setup_buffer_tracking(chan)`
 
-Reports what every window shows, on every tabpage, so the front-end can draw a per-pane statusbar and core can derive a per-pane navigation-history target; the [architecture spec](architecture.md#output-render-state-core--front-end) lists which snapshot maps are global as a result. Notifies **`wolf_buffers`** with one list of five-element tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id }`, on `BufEnter`/`BufWinEnter`/`BufFilePost`/`WinEnter`/`WinNew`/`WinClosed`. Core wholesale-replaces both `Snapshot.buffers` (path only, unnamed windows omitted) and `Snapshot.win_buffers` (every window, `path = nil` when unnamed), so closed windows drop out.
+Reports what every window shows, so the front-end can draw a per-pane statusbar and core can derive a per-pane navigation-history target. Notifies **`wolf_buffers`** with one list of five-element tuples `{ win, nvim_buf_get_name(buf), buf, is_drawer, terminal_id }`, on `BufEnter`/`BufWinEnter`/`BufFilePost`/`WinEnter`/`WinNew`/`WinClosed`. Core wholesale-replaces both `Snapshot.buffers` (path only, unnamed windows omitted) and `Snapshot.win_buffers` (every window, `path = nil` when unnamed), so closed windows drop out.
 
 `terminal_id` is the buffer's `b:wolf_terminal_id`, the core terminal session a placeholder shows, or `0`. `is_drawer` is the drawer window's tag `w:wolf_drawer`, set by `wolf_toggle_terminal`. Windows showing a preview scratch are omitted, which keeps `win_buffers` and `previews` disjoint for the history fold. Emits are coalesced, as [Decisions](../runtime/nvim/README.md#decisions) says. Exposes `_G.wolf_emit_buffers`.
 
@@ -66,21 +66,21 @@ For each pair the helper seeds `package.loaded["wolf"][id]` and creates a `:<ex_
 
 #### `wolf_setup_tabs(chan)`
 
-Notifies **`wolf_tabpage`** with `nvim_get_current_tabpage()` on `TabEnter`/`TabNewEntered`, and **`wolf_tab_cwds`** with a list of `{ tabpage_handle, getcwd(-1, n) }` pairs covering every tabpage on `DirChanged`/`TabNewEntered`/`TabClosed`. `getcwd(-1, n)` is the tab-local directory, falling back to the global one for a tab never `:tcd`'d.
+Notifies **`wolf_tab_cwd`** with `getcwd(-1, 0)` on `DirChanged`: the tab-local directory, falling back to the global one for a tab never `:tcd`'d, which a window's `:lcd` does not move. Core canonicalizes it into `Snapshot.tab_cwd`, the directory a terminal starts in when nothing names another.
 
-Core wholesale-replaces `Snapshot.tab_cwds`, since `TabClosed` cannot name the closed tab, which makes `cwd_for_tabpage` a snapshot read even for a tabpage that is not current. The helper also installs the tabpage lockout described under [Decisions](../runtime/nvim/README.md#decisions).
+The helper also installs the tabpage lockout described under [Decisions](../runtime/nvim/README.md#decisions).
 
 #### `wolf_setup_open_files(chan)`
 
-Backs the crash-restart file restore. Notifies **`wolf_open_files`** with a list of `{ tabpage_handle, active_path, files }` triples, one per tabpage, on `BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`/`TabEnter`/`TabNewEntered`/`TabClosed`. Core wholesale-replaces `Snapshot.open_files`, which the front-end reads before a restart and replays after.
+Backs the crash-restart file restore. Notifies **`wolf_open_files`** with two arguments, `active_path` and `files`, on `BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`. Core replaces `Snapshot.open_files` with them, which the front-end reads before a restart and replays after.
 
-`files` is the whole instance's file-backed buflisted buffer set, with preview scratch, unnamed buffers and every buffer with a `buftype` excluded. `active_path` is the tabpage's active window's buffer name, empty for an unnamed buffer, a preview scratch or a buffer with a `buftype`. The `buftype` filter keeps a scripted Neovim terminal's `term://` name out of the mirror, since replaying it after a crash would open an empty buffer named after the terminal in its place. See [Limitations](../runtime/nvim/README.md#limitations) for what the global file set costs.
+`files` is Neovim's file-backed buflisted buffer set, with preview scratch, unnamed buffers and every buffer with a `buftype` excluded. `active_path` is the current window's buffer name, empty for an unnamed buffer, a preview scratch or a buffer with a `buftype`. The `buftype` filter keeps a scripted Neovim terminal's `term://` name out of the mirror, since replaying it after a crash would open an empty buffer named after the terminal in its place.
 
 #### `wolf_setup_fs_events(chan)`
 
 Feeds the file-search rescan. Notifies **`wolf_fs_changed`** with `{ event_name, abs_path }`: the buffer events `BufWritePost`/`BufFilePost`/`BufDelete` (file buffers only) carry the changed file's absolute path, and the refocus-edge events `ShellCmdPost`/`FocusGained` carry `""`. Core routes both into the rescan of every live file-search session (see [`files.rs`](../crates/wolf-core/src/files.rs)); only `BufWritePost` is conditional, rescanning only for a path not already listed. There is no initial emit.
 
-It is a dedicated event rather than a reuse of `wolf_open_files`, whose augroup also fires on `BufEnter`/`WinEnter`/`TabEnter` and would turn every focus change into a rescan. A terminal pane's focus loss forces its rescan in core, through `terminal_focus`, as [the file-tree rescan](terminal-panes.md#the-file-tree-rescan) says.
+It is a dedicated event rather than a reuse of `wolf_open_files`, whose augroup also fires on `BufEnter` and `WinEnter` and would turn every focus change into a rescan. A terminal pane's focus loss forces its rescan in core, through `terminal_focus`, as [the file-tree rescan](terminal-panes.md#the-file-tree-rescan) says.
 
 Both front-ends report a tab's focus through `WolfCore::set_ui_focus`, so `FocusGained` fires on each. Core's filesystem watcher is how external changes reach a session, and these events are its fallback.
 
@@ -144,10 +144,6 @@ Runs Ex command `cmd` on the file or directory `path` through `nvim_cmd`, with `
 
 Runs `wolf_path_cmd(cmd, path, bang)` with buffer `buf` current, through `nvim_buf_call`, which leaves the current window and buffer as they were, and returns its result. `0` is the current buffer. An invalid `buf` echoes E86 and returns false. Core's `SaveBufferAs` calls it, so a Save As writes the buffer pinned when its dialog opened.
 
-#### `wolf_create_tabpage(cwd)`
-
-Runs `tabnew`, which starts the new tab in the directory of the tab current at the time, then roots it at `cwd` with `:tcd` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods) when `cwd` is non-empty, and returns the tabpage's stable handle. An empty or nil `cwd`, or one `:tcd` cannot enter, keeps the directory `tabnew` gave. A failed `:tcd` shows its error as a toast, and the handle is still returned.
-
 #### `wolf_rebuild_layout(spec_json)`
 
 Realizes a saved pane-split tree in the current tabpage's lone window and returns the window handles in depth-first leaf order, so each handle zips to its rebuilt leaf. A malformed spec returns an empty list.
@@ -166,10 +162,6 @@ Applies a saved view to `win` inside `nvim_win_call`, so `win` need not be curre
 
 It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their clamps cannot drift apart. The line is clamped to the buffer, the column goes as given, and `top_line` is clamped to `[1, line_count]`.
 
-#### `wolf_close_tabpage(handle)`
-
-Resolves the stable handle to its current tabpage number and runs `<n>tabclose` under `pcall`. Tabpage numbers renumber as tabs open and close, which is why the handle cannot be used directly. A stale handle, or the last-tabpage error, degrades to a no-op — the front-end never closes the last view, it shuts the whole nvim down instead.
-
 #### `wolf_close_tab()`
 
 Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor. Core's caller is `WolfCore::request_close_tab`, which a front-end runs before a user's close of the tab. Defined by `wolf_setup_layout`, as a closure over its channel.
@@ -177,10 +169,6 @@ Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` ru
 #### `wolf_close_pane()`
 
 Close Pane's action, which core's `InputEvent::ClosePane` runs. A pane that can close, the drawer or any pane but the tab's last, closes as `wolf_do_close` closes it. The tab's last pane takes `:q`'s path, `do_quit`, not `wolf_close_tab`'s: it refuses with E37 or E162 and notifies nothing, or else ends every wait of the tab with `0` and notifies `close_tab`. Vim's own `:close` refuses the last window, so a typed close never closes a tab, but Close Pane there closes the buffer's last window, which [§6](cli-and-file-open.md#6-waiting) counts as a close that also closes its tab. Defined by `wolf_setup_layout`.
-
-#### `wolf_tab_cwd(handle)`
-
-Returns the tab-local working directory of the tabpage named by its stable handle, or `""` for a stale handle. No core caller: `cwd_for_tabpage` reads the `wolf_tab_cwds` snapshot map instead, because a per-tab blocking RPC turned a wedged nvim into a sequence of timeouts.
 
 #### `wolf_refuse_unsaved()`
 

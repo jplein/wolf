@@ -33,8 +33,7 @@ const UNCHANGED_TRIGGERS: &[(&str, &str)] = &[
         "wolf_full_width",
     ),
     ("lua vim.cmd('doautocmd WinEnter')", "wolf_active_win"),
-    ("lua vim.cmd('doautocmd TabEnter')", "wolf_tabpage"),
-    ("lua vim.cmd('doautocmd DirChanged')", "wolf_tab_cwds"),
+    ("lua vim.cmd('doautocmd DirChanged')", "wolf_tab_cwd"),
     ("lua vim.cmd('doautocmd ColorScheme')", "wolf_theme"),
 ];
 

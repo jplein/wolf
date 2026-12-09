@@ -115,21 +115,21 @@ impl FfiWinInfo {
 }
 
 impl FfiOpenFiles {
-    /// The tabpage's active buffer's absolute path, or `""` for an unnamed buffer.
+    /// The current window's buffer's absolute path, or `""` for an unnamed buffer.
     #[must_use]
     pub fn active_path(&self) -> String {
         guarded(None, String::new(), || self.active.clone())
     }
 
-    /// The instance-global buflisted file-backed buffer paths (absolute) — the
-    /// same list in every tabpage's entry, not the tabpage's own windows.
+    /// The listed file-backed buffer paths (absolute), to reopen after a restart
+    /// with the active one last, so it lands focused.
     #[must_use]
     pub fn files(&self) -> Vec<String> {
         guarded(None, Vec::new(), || self.files.clone())
     }
 
     /// Projects an optional [`wolf_core::TabFiles`] into the opaque bridge type
-    /// (an empty-backed value for `None` — a gone core or unknown tabpage).
+    /// (an empty-backed value for `None` — a gone core or a mirror Neovim has not reported).
     pub(crate) fn from_tab_files(mirror: Option<TabFiles>) -> Self {
         match mirror {
             Some(tf) => Self {

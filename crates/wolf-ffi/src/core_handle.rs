@@ -316,24 +316,6 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Creates a new nvim TABPAGE, optionally rooted at `cwd` via `:tcd` (an
-    /// empty string means no `:tcd`), and returns its stable HANDLE.
-    ///
-    /// Blocks briefly on the captive nvim (via [`WolfCore::create_tabpage`]).
-    /// Returns 0 when the core has been shut down, so the caller drops the
-    /// would-be tab.
-    #[must_use]
-    pub fn create_tabpage(&self, cwd: String) -> i64 {
-        guarded(Some(self), 0, || {
-            let borrow = self.core.borrow();
-            let Some(core) = borrow.as_ref() else {
-                return 0;
-            };
-            let path = (!cwd.is_empty()).then(|| PathBuf::from(cwd));
-            core.create_tabpage(path.as_deref())
-        })
-    }
-
     /// Realizes `tab`'s root in the current tabpage's single starting window,
     /// returning the resulting window handles in DFS/leaf order.
     ///
@@ -359,76 +341,6 @@ impl WolfCoreHandle {
                 return Vec::new();
             };
             core.rebuild_layout(&spec)
-        })
-    }
-
-    /// The current tabpage's stable HANDLE via a blocking RPC. 0 when the core
-    /// has been shut down.
-    ///
-    /// Contrast [`active_tabpage`](Self::active_tabpage), the cheap snapshot read.
-    #[must_use]
-    pub fn current_tabpage(&self) -> i64 {
-        guarded(Some(self), 0, || {
-            let borrow = self.core.borrow();
-            let Some(core) = borrow.as_ref() else {
-                return 0;
-            };
-            core.current_tabpage()
-        })
-    }
-
-    /// The CHEAP `Snapshot.current_tabpage` (updated out-of-band via the
-    /// `wolf_tabpage` notification), read from the snapshot with NO RPC. 0 when
-    /// the core has been shut down or the tabpage is not yet known.
-    ///
-    /// Mirrors [`active_win`](Self::active_win). Because it needs no RPC, a dead
-    /// core still answers it, which is why the macOS restart capture keys
-    /// [`open_files_for_tabpage`](Self::open_files_for_tabpage) by it rather than
-    /// by the authoritative [`current_tabpage`](Self::current_tabpage) RPC.
-    #[must_use]
-    pub fn active_tabpage(&self) -> i64 {
-        guarded(Some(self), 0, || {
-            let borrow = self.core.borrow();
-            let Some(core) = borrow.as_ref() else {
-                return 0;
-            };
-            core.read_snapshot().current_tabpage
-        })
-    }
-
-    /// A tabpage's tab-local `:tcd` cwd (canonicalized), AUTHORITATIVE for a
-    /// tabpage that is not current. Blocks briefly on the captive nvim (via
-    /// [`WolfCore::cwd_for_tabpage`]). Empty when the core has been shut down or
-    /// the handle is invalid (e.g. a closed tabpage).
-    #[must_use]
-    pub fn cwd_for_tabpage(&self, tab: i64) -> String {
-        guarded(Some(self), String::new(), || {
-            let borrow = self.core.borrow();
-            let Some(core) = borrow.as_ref() else {
-                return String::new();
-            };
-            core.cwd_for_tabpage(tab)
-                .map_or_else(String::new, |p| p.to_string_lossy().into_owned())
-        })
-    }
-
-    /// Makes tabpage `tab` current. A no-op once the core has been shut down.
-    pub fn set_current_tabpage(&self, tab: i64) {
-        guarded(Some(self), (), || {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.set_current_tabpage(tab);
-            }
-        })
-    }
-
-    /// Closes tabpage `tab`. A last-tabpage close is swallowed: a front-end ends
-    /// the last tabpage by shutting the core down. A no-op once the core has been
-    /// shut down.
-    pub fn close_tabpage(&self, tab: i64) {
-        guarded(Some(self), (), || {
-            if let Some(core) = self.core.borrow().as_ref() {
-                core.close_tabpage(tab);
-            }
         })
     }
 
@@ -481,15 +393,14 @@ impl WolfCoreHandle {
 
     /// Restarts the captive nvim IN PLACE after a crash/stall (via
     /// [`WolfCore::restart_nvim`]). Returns `true` ONLY when an ACTUAL restart
-    /// happened and succeeded (post-contract: liveness `Alive`, fresh tabpage-1,
-    /// empty buffer list); `false` for a NO-OP (`Ok(false)` — a live nvim left
+    /// happened and succeeded (post-contract: liveness `Alive`, empty buffer
+    /// list); `false` for a NO-OP (`Ok(false)` — a live nvim left
     /// undisturbed, or a concurrent restart in flight), when the respawn FAILED
     /// (logged; liveness is left `Dead`), or when the core is gone.
     ///
     /// The front-end drives the reopen ONLY when this returns `true`, off
-    /// the Tier-1 files it captured via
-    /// [`open_files_for_tabpage`](Self::open_files_for_tabpage) BEFORE the restart
-    /// (a respawn wipes the mirror). On `false` the front-end re-reads
+    /// the Tier-1 files it captured via [`open_files`](Self::open_files) BEFORE the
+    /// restart. On `false` the front-end re-reads
     /// [`liveness`](Self::liveness) and refreshes its overlay instead.
     #[must_use]
     pub fn restart(&self) -> bool {
@@ -522,20 +433,15 @@ impl WolfCoreHandle {
         })
     }
 
-    /// The Tier-1 open-file mirror entry KEYED BY tabpage `tab`, a cheap snapshot
-    /// read (no RPC). An empty-backed [`FfiOpenFiles`] when the core is gone or the
-    /// tab is unknown. The front-end captures this BEFORE a restart (a respawn
-    /// wipes the mirror) and reopens the files afterward.
-    ///
-    /// Only `active_path` is per-tabpage; `files` is the whole instance's buflisted
-    /// set (see [`FfiOpenFiles`]), so a core showing several tabpages over-reopens.
+    /// The tab's Tier-1 open-file mirror (via [`WolfCore::open_files`]), a cheap
+    /// snapshot read (no RPC). An empty-backed [`FfiOpenFiles`] when the core is gone
+    /// or Neovim has not reported it. The front-end captures this BEFORE a restart
+    /// and reopens the files afterward.
     #[must_use]
-    pub fn open_files_for_tabpage(&self, tab: i64) -> FfiOpenFiles {
+    pub fn open_files(&self) -> FfiOpenFiles {
         guarded(Some(self), FfiOpenFiles::from_tab_files(None), || {
             let borrow = self.core.borrow();
-            let mirror = borrow
-                .as_ref()
-                .and_then(|core| core.open_files_for_tabpage(tab));
+            let mirror = borrow.as_ref().and_then(WolfCore::open_files);
             FfiOpenFiles::from_tab_files(mirror)
         })
     }
@@ -852,11 +758,9 @@ impl WolfCoreHandle {
 
     /// What window `win` shows, read from core's `win_buffers` map by handle.
     ///
-    /// That map spans every tabpage, so a window on a background tabpage is still
-    /// reported, where [`pane_status_for_grid`](Self::pane_status_for_grid) joins through
-    /// the current-tabpage-only `windows` map and answers `[No Name]`. The path is the
-    /// same string `pane_status_for_grid(..).abs_path()` gives a current-tabpage window.
-    /// Not reported, with an empty path, for an unknown window or a shut-down core.
+    /// Any window reports its own buffer, whether or not it is the active one. The path
+    /// is the same string `pane_status_for_grid(..).abs_path()` gives the window. Not
+    /// reported, with an empty path, for an unknown window or a shut-down core.
     #[must_use]
     pub fn win_buffer(&self, win: i64) -> FfiWinBuffer {
         guarded(Some(self), FfiWinBuffer::unreported(), || {
@@ -973,10 +877,9 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Changes the current tabpage's working directory to `path` (an absolute
-    /// filesystem path) via [`InputEvent::Chdir`] (`:tcd`, the tab-local cwd). A
-    /// macOS tab's core holds one tabpage, so the whole tab moves. A no-op once
-    /// the core has been shut down.
+    /// Changes the tab's working directory to `path` (an absolute filesystem path)
+    /// via [`InputEvent::Chdir`] (`:tcd`, the tab-local cwd). A no-op once the core
+    /// has been shut down.
     pub fn chdir(&self, path: String) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow().as_ref() {

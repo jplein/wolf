@@ -1248,33 +1248,6 @@ impl WolfCore {
         self.read_snapshot().full_width_for_win(win)
     }
 
-    /// Creates a new nvim TABPAGE (optionally rooted at `cwd` via `:tcd`) and
-    /// returns its stable HANDLE (`0` on error).
-    ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_create_tabpage` helper. For a
-    /// front-end whose tabs are tabpages of one Neovim, to add a tab. An RPC error
-    /// (including a [`NvimError::Timeout`] on a wedged nvim) is logged and returns
-    /// `0` so the caller can drop the would-be tab. A `cwd` Neovim cannot enter
-    /// leaves the new tab in the directory of the tab it was made from and shows
-    /// the error as a toast; the handle is still returned.
-    #[must_use]
-    pub fn create_tabpage(&self, cwd: Option<&Path>) -> i64 {
-        let cwd = cwd
-            .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let nvim = self.nvim.borrow();
-        match self.block_on_queued("create_tabpage", nvim.create_tabpage(&cwd)) {
-            Ok(handle) => handle,
-            Err(e) => {
-                tracing::warn!("create_tabpage failed: {e}");
-                0
-            }
-        }
-    }
-
     /// Realizes the saved pane-split tree described by `spec_json` in the current
     /// tabpage's single starting window (via `:split`/`:vsplit` + `:edit`) and
     /// returns the resulting window handles in DFS/leaf order — the SAME order as
@@ -1298,7 +1271,7 @@ impl WolfCore {
     ///
     /// `init.lua` opens nothing in a terminal leaf's window. Once the handles return, core
     /// starts a session of the user's shell for each terminal leaf, in the leaf's `path`
-    /// when that is an existing directory and else in the window's tabpage cwd, and binds
+    /// when that is an existing directory and else in the tab's cwd, and binds
     /// it into that window, blocking as [`open_terminal`](Self::open_terminal) does. A
     /// window target moves no focus and emits no intent, so the returned handles still zip
     /// onto the front-end's leaves; a leaf whose session cannot start keeps an empty window.
@@ -1364,66 +1337,6 @@ impl WolfCore {
         }
     }
 
-    /// Returns the CANONICALIZED tab-local working directory of tabpage `handle`,
-    /// or `None` for an unknown/closed handle (or one nvim has not yet reported).
-    ///
-    /// A cheap, lock-free SNAPSHOT READ with NO nvim RPC — it does not block.
-    /// [`Snapshot::tab_cwds`] is maintained out-of-band by the `wolf_tab_cwds`
-    /// notification (the `WolfTabs` autocmds in `runtime/nvim/init.lua`), which
-    /// wholesale-replaces the map on every `DirChanged`/`TabNewEntered`/`TabClosed`
-    /// (plus one initial emit), with each cwd already canonicalized in
-    /// [`apply_tab_cwds`](crate::redraw::RedrawHandler::apply_tab_cwds). This is
-    /// AUTHORITATIVE even for a tabpage that is not current — the gap that
-    /// [`live_cwd`](Self::live_cwd) (current tabpage only) cannot cover — without the
-    /// blocking round-trip the old `wolf_tab_cwd` RPC required. `None` until nvim
-    /// first reports the tab (the same neutral fallback the old timeout failure
-    /// produced), and after a `TabClosed` prunes the handle from the map.
-    #[must_use]
-    pub fn cwd_for_tabpage(&self, handle: i64) -> Option<PathBuf> {
-        self.read_snapshot().tab_cwds.get(&handle).cloned()
-    }
-
-    /// Returns the current tabpage's stable HANDLE (`0` on error) — the
-    /// authoritative bind-time value.
-    ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_queued`](Self::block_on_queued), behind input queued before it (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`, degrading to `0` on [`NvimError::Timeout`]) via
-    /// `nvim_get_current_tabpage`. Contrast [`Snapshot::current_tabpage`] (the
-    /// cheap live gate, updated out-of-band via `wolf_tabpage`): this is the
-    /// authoritative value read at bind time.
-    #[must_use]
-    pub fn current_tabpage(&self) -> i64 {
-        let nvim = self.nvim.borrow();
-        match self.block_on_queued("current_tabpage", nvim.current_tabpage()) {
-            Ok(handle) => handle,
-            Err(e) => {
-                tracing::warn!("current_tabpage failed: {e}");
-                0
-            }
-        }
-    }
-
-    /// Makes tabpage `handle` current (fire-and-forget via
-    /// [`InputEvent::SetTabpage`]).
-    ///
-    /// Enqueued on the same ordered input channel as keystrokes so it never races
-    /// ahead of or behind pending input; applied via `nvim_set_current_tabpage`.
-    pub fn set_current_tabpage(&self, handle: i64) {
-        self.send_input(InputEvent::SetTabpage { handle });
-    }
-
-    /// Closes tabpage `handle` (fire-and-forget via [`InputEvent::CloseTabpage`]).
-    ///
-    /// Enqueued on the same ordered input channel as keystrokes so it never races
-    /// ahead of or behind pending input; applied via the init.lua
-    /// `wolf_close_tabpage` helper (`<n>tabclose` under `pcall`). Used for a
-    /// non-last tabpage; a front-end shuts the core down for the last one.
-    pub fn close_tabpage(&self, handle: i64) {
-        self.send_input(InputEvent::CloseTabpage { handle });
-    }
-
     /// Switches window `win` to buffer `bufnr` (fire-and-forget via
     /// [`InputEvent::SwitchBuffer`]).
     ///
@@ -1435,12 +1348,11 @@ impl WolfCore {
         self.send_input(InputEvent::SwitchBuffer { win, bufnr });
     }
 
-    /// Opens, focuses or hides the terminal drawer in the current tabpage (fire-and-forget via
+    /// Opens, focuses or hides the terminal drawer in the tab (fire-and-forget via
     /// [`InputEvent::ToggleTerminal`]), by the cases `specs/terminal-panes.md#the-drawer` gives.
     ///
     /// Picks the drawer's terminal first: the one the drawer shows or last showed, while it
-    /// runs and no pane shows it, else a new one of the user's shell in the current tabpage's
-    /// cwd. Starting one is a pty and a fork/exec on the calling thread, never an RPC, so it
+    /// runs and no pane shows it, else a new one of the user's shell in the tab's cwd. Starting one is a pty and a fork/exec on the calling thread, never an RPC, so it
     /// does not wait on Neovim; the toggle's pump event carries the id because the pump has
     /// no registry. The toggle is enqueued on the same ordered input channel as keystrokes and
     /// applied via the init.lua `wolf_toggle_terminal` helper.
@@ -1448,8 +1360,7 @@ impl WolfCore {
     /// `false` when a terminal was needed and none could start, which is logged, so no
     /// `drawer_open` follows.
     pub fn toggle_terminal(&self) -> bool {
-        let tab = Some(self.read_snapshot().current_tabpage).filter(|tab| *tab != 0);
-        match self.terminals.drawer_pick(tab) {
+        match self.terminals.drawer_pick() {
             Ok(id) => {
                 self.send_input(InputEvent::ToggleTerminal { id });
                 true
@@ -1878,8 +1789,8 @@ impl WolfCore {
     /// it in `target`, returning its id, or `None` when the pty or the program cannot be
     /// started or the placeholder cannot be bound (the session is then hung up).
     ///
-    /// The session starts in the tabpage cwd of the target window, falling back to the
-    /// live and then the configured cwd. Blocks on Neovim through
+    /// The session starts in the tab's cwd, falling back to the live and then the
+    /// configured cwd. Blocks on Neovim through
     /// [`block_on_rpc`](Self::block_on_rpc), reaching it at once, ahead of queued input
     /// (notes/wolf-core/threading.md#threading-and-locking); when it returns, the binding is in
     /// [`Snapshot::win_buffers`](crate::render::Snapshot::win_buffers) and the session's
@@ -1959,7 +1870,7 @@ impl WolfCore {
     /// [`InputEvent::NewTerminal`]).
     ///
     /// Neovim's current window is the active pane behind every queued `FocusWin`. Core starts
-    /// the terminal in that window's tabpage cwd and binds it there once `init.lua`'s
+    /// the terminal in the tab's cwd and binds it there once `init.lua`'s
     /// `wolf_terminal_open` notification arrives, so nothing here waits on the fork.
     pub fn new_terminal(&self) {
         self.send_input(InputEvent::NewTerminal);
@@ -2141,23 +2052,15 @@ impl WolfCore {
         liveness::get(&self.liveness)
     }
 
-    /// The Tier-1 open-file mirror entry KEYED BY tabpage `handle`, or `None` for
-    /// an unknown/closed tabpage.
+    /// The tab's Tier-1 open-file mirror, or `None` until Neovim has reported it.
     ///
-    /// **Only [`TabFiles::active`] is per-tabpage.** [`TabFiles::files`] is the
-    /// whole instance's `buflisted` file-backed buffer set — buffers are global in
-    /// nvim and `wolf_setup_open_files` sweeps `getbufinfo({ buflisted = 1 })`
-    /// (`runtime/nvim/init.lua`) — so every tabpage's entry carries the SAME list.
-    /// A front-end that shows several tabpages of one core therefore over-reopens
-    /// after a restart.
-    ///
-    /// A cheap, lock-free SNAPSHOT READ with NO nvim RPC. [`Snapshot::open_files`]
-    /// is maintained out-of-band by the `wolf_open_files` notification. The
-    /// front-end CAPTURES this BEFORE a restart (a respawn wipes the mirror) and
-    /// reopens the files afterward.
+    /// A cheap, lock-free SNAPSHOT READ with NO nvim RPC, which a dead core still
+    /// answers. [`Snapshot::open_files`] is maintained out-of-band by the
+    /// `wolf_open_files` notification. The front-end CAPTURES this BEFORE a restart
+    /// and reopens the files afterward.
     #[must_use]
-    pub fn open_files_for_tabpage(&self, handle: i64) -> Option<TabFiles> {
-        self.read_snapshot().open_files.get(&handle).cloned()
+    pub fn open_files(&self) -> Option<TabFiles> {
+        self.read_snapshot().open_files.clone()
     }
 
     /// Whether core restarts this tab's Neovim by itself, by [`RestartBudget::decide`]: `false`
@@ -2176,14 +2079,13 @@ impl WolfCore {
     /// Returns whether an ACTUAL respawn happened:
     /// - `Ok(true)` — the old process was killed, a fresh nvim was spawned, the
     ///   full setup chain succeeded, and the new process + handle were swapped in.
-    ///   Post-`Ok(true)` contract: [`liveness`](Self::liveness) is `Alive`,
-    ///   [`current_tabpage`](Self::current_tabpage) is the fresh nvim's tabpage-1,
+    ///   Post-`Ok(true)` contract: [`liveness`](Self::liveness) is `Alive`
     ///   and [`list_buffers`](Self::list_buffers) is empty (the respawn starts
     ///   clean). The render snapshot starts over as at [`start`](Self::start), so
     ///   none of the dead nvim's windows, grids or command line is left: a fresh
     ///   nvim numbers its windows from 1000 again. It carries `seq`, which never goes
-    ///   back, and [`Snapshot::open_files`], [`Snapshot::tab_cwds`] and
-    ///   [`Snapshot::current_tabpage`], which the fresh nvim replaces during setup.
+    ///   back, and [`Snapshot::open_files`] and [`Snapshot::tab_cwd`], which the fresh
+    ///   nvim replaces during setup.
     ///   The layout intents and the navigation history are emptied. A caller that
     ///   holds a [`read_snapshot`](Self::read_snapshot) guard across this call gets
     ///   the reset at the next write instead. Reopening the Tier-1 files +
@@ -2194,7 +2096,7 @@ impl WolfCore {
     ///   rather than delivered to the fresh nvim, so a half-typed Ex command cannot
     ///   arrive as normal-mode keys, and a [`SaveBufferAs`](InputEvent::SaveBufferAs)
     ///   enqueued then writes nothing, since its buffer number may name another buffer;
-    ///   other state input (resize, focus, tabpage, ...) still applies.
+    ///   other state input (resize, focus, ...) still applies.
     /// - `Ok(false)` — a NO-OP: either the current liveness is already `Alive` (a
     ///   redundant restart must NOT disturb a live nvim) or a restart is already in
     ///   flight (the `restarting` CAS was set). The process is left untouched.

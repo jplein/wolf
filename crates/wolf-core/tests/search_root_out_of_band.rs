@@ -112,8 +112,8 @@ fn drive_cd(core: &WolfCore, dir: &Path) {
 }
 
 /// Wedges the captive nvim with a FINITE `vim.uv.sleep`, then settles so nvim is
-/// reliably parked before the caller times a call. Copies the `tabpage_cwd.rs` /
-/// `rpc_timeout.rs` wedge pattern (`:`, `lua vim.uv.sleep(..)`, `<CR>`, settle).
+/// reliably parked before the caller times a call. Copies the `rpc_timeout.rs`
+/// wedge pattern (`:`, `lua vim.uv.sleep(..)`, `<CR>`, settle).
 /// Deliberately does NOT `wait_for_flush`: a flush would only arrive once nvim
 /// RECOVERS, and we want to call WHILE it is parked.
 fn wedge_nvim(core: &WolfCore) {

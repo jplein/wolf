@@ -259,7 +259,7 @@ fn stall_then_recovery_clears_not_responding() {
 ///
 /// No blocking query may be called anywhere in this test: each detects stalls and
 /// clears them by itself, so one call would make both polls pass without the pump.
-/// That rules out `list_buffers`, `current_tabpage` and the probe helpers.
+/// That rules out `list_buffers` and the probe helpers.
 #[test]
 fn typing_into_a_hung_nvim_marks_not_responding_then_clears() {
     // Read once at start; see `stall_marks_not_responding` for why the process-global var is safe.

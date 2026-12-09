@@ -122,10 +122,10 @@ fn split_and_check_intent(core: &WolfCore, orientation: SplitOrientation, origin
 /// can show it before the rest of the command ran. A blocking request is answered only after
 /// the command, and the settle lets the notifications sent before the answer land.
 fn settle_after_split(core: &WolfCore, waiter: &FlushWaiter) {
-    assert_ne!(
-        core.current_tabpage(),
-        0,
-        "the barrier request after the split failed, so the new window's state could be read \
+    assert!(
+        !core.list_buffers().is_empty(),
+        "the barrier request after the split failed: list_buffers() answered with an empty list, \
+         where a live Neovim lists at least one buffer, so the new window's state could be read \
          before Neovim finished the command."
     );
     settle_for(waiter, SPLIT_SETTLE);

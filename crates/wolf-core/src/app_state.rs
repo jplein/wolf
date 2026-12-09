@@ -419,7 +419,7 @@ pub fn project_states(state: &WindowState, recency: &[Vec<usize>]) -> Vec<(Strin
 /// - An edit pane whose non-empty `path` is not an existing regular file, and a
 ///   preview pane whose source is not one, become an empty edit pane in the same
 ///   position. A terminal pane and an empty-path edit pane are kept: a terminal
-///   falls back to the tabpage cwd in [`crate::WolfCore::rebuild_layout`].
+///   falls back to the tab's cwd in [`crate::WolfCore::rebuild_layout`].
 /// - `zoomed` is dropped when it names a replaced pane or an out-of-range one,
 ///   when it names a pane of a lone-pane root with no open drawer, where it would
 ///   hide nothing, when it names a drawer that is not open, and when there is no

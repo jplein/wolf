@@ -37,7 +37,7 @@ public enum SavedPaneNode: Hashable {
   /// `preview` is `true` the pane is a Markdown preview and `path` is the SOURCE
   /// Markdown file's ABS path (restored via `wolf_preview_file`, not `:edit`). When
   /// `terminal` is `true` the pane is a terminal pane and `path` is the directory its
-  /// session starts in (`""` for the tabpage cwd). When `zoomed` is `true` the pane is its
+  /// session starts in (`""` for the tab's cwd). When `zoomed` is `true` the pane is its
   /// tab's zoomed pane, which the restore re-zooms. `view` is the pane's last captured
   /// cursor, top line or scroll.
   case leaf(

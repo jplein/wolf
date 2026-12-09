@@ -141,18 +141,14 @@ The native widget surfaces are folded from the same notifications and published 
 The remaining facets arrive out-of-band, each from its own [`wolf_*` notification](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
-- `active_win: Option<i64>`, `current_tabpage: i64` — the focused window and tabpage.
+- `active_win: Option<i64>` — the focused window.
 - `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>` — per-window buffer state keyed by window handle. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows.
 - `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>` — per-window, keyed by window handle.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
-- `tab_cwds: HashMap<i64, PathBuf>`, `open_files: HashMap<i64, TabFiles>` — per tabpage handle.
+- `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors (see "Theming"); every channel is `Option`.
 
-Two rules bind a consumer of those maps. The first is that each is replaced wholesale on its notification — `markdown_ticks` alone upserts — so a closed window or tabpage vanishes rather than going stale.
-
-The second is that tabpage scope varies from map to map, and assuming it uniform is how a consumer reads a background tabpage wrongly. `windows`, `grid_for_win`, `active_win` and `cursor` describe the current tabpage alone; `win_buffers`, `buffers`, `full_width` and `previews` are global across every tabpage, because `runtime/nvim/init.lua` builds them by sweeping `nvim_list_wins()`. `open_files` is keyed per tabpage, but its `files` are the instance's whole `buflisted` set and only its `active` is per-tab.
-
-The consequence is worth stating outright: `pane_status` joins a grid to `windows`, so asking it about a background tabpage's grid answers `[No Name]` with an empty `abs_path` rather than failing. The working directory of a tabpage that is not current comes from `tab_cwds` through `cwd_for_tabpage`.
+Each of these facets is replaced wholesale on its notification, `markdown_ticks` alone upserting, so a closed window vanishes rather than going stale.
 
 Field-level detail is in [`render.rs`](../crates/wolf-core/src/render.rs).
 
@@ -233,7 +229,7 @@ The front-end pushes `InputEvent`s onto an ordered FIFO channel that a single co
 - Input proper — `Key`, `Mouse`, `Scroll`. A mouse or scroll event carries its target grid with grid-local row and column, because under `ext_multigrid` each pane has its own window grid.
 - Geometry — `Resize { cols, rows }` for the outer UI, `ResizeGrid { grid, cols, rows }` per pane, and `FocusWin { win }` for click-to-focus and resolved focus moves.
 - Documents — `Open { path }`, `OpenAt { path, line, col }`, `Save`, `SaveAs { path, force }`, `SaveBufferAs { buf, path, force }`, `NewBuffer`, `Paste { text }`, `SwitchBuffer { win, bufnr }`, `ClosePane`. `SaveBufferAs` saves buffer `buf` rather than the current one. A restart renumbers buffers, so a front-end that pins `buf` reads `restart_generation` with it and sends the event through `send_input_pinned`, and core refuses the event when Neovim restarted after its buffer was pinned: it writes nothing, and the message toast says the save did not happen.
-- Views — `Chdir { path }`, `SetTabpage { handle }`, `CloseTabpage { handle }`. `Chdir` applies `:tcd`, so in a Neovim that holds several tabpages it moves only the current one. On both front-ends every tab runs its own Neovim with one tabpage, so `:tcd` moves that tab alone.
+- Directory — `Chdir { path }`, which applies `:tcd`. Every tab runs its own Neovim, which holds one tabpage, so `:tcd` moves that tab alone.
 - Toggles — `SetBackground { dark }`, `ToggleTerminal { id }`, `ToggleFullWidth`, `SetUiFocus { gained }`.
 - Terminals — `BindTerminal { id, target }`, which shows a running session in a window behind the input queued before it.
 

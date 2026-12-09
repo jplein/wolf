@@ -239,8 +239,9 @@ impl BufferPickerInner {
 /// fire-and-forget.
 ///
 /// `active_win` is bound in a statement of its own so the `SnapshotReadGuard` is
-/// dropped before anything else touches the core (the `shell::capture_open_files`
-/// precedent: a re-entrant read can deadlock behind a queued writer).
+/// dropped before anything else touches the core (the
+/// `shell::AppShell::read_active_win` idiom: a re-entrant read can deadlock behind a queued
+/// writer).
 fn switch_to_row(core: &CoreSource, row: &BufferRow) -> Activation {
     let Some(active_win) = with_core(core, |core| {
         let snapshot = core.read_snapshot();
