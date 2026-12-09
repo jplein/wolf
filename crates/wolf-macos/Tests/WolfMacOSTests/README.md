@@ -11,12 +11,12 @@ bazel test //crates/wolf-macos:WolfMacOSTests
 Each file's header comment and its tests' doc comments say what it covers. Together they cover:
 
 - **Rendering:** the offscreen renderer itself; an editor pane's rows, cursor and repaint marking; a terminal pane's cells, cursor and colours; the statusbar strip's and the titlebar's colours under the vendored Lighthouse, and the titlebar's appearance; and the symbols font cascade.
-- **Panes:** Split, Zoom Pane and Close Pane; Preview and Edit in Another Pane; the terminal drawer's toggle, resize and last editor pane; focus moves in and out of a terminal pane, and its terminals' restore after a restart; and the panes beside a terminal view.
+- **Panes:** Split, Zoom Pane and Close Pane; Preview and Edit in Another Pane; the terminal drawer's toggle, resize and last editor pane; Show Terminal and New Terminal into the active pane or the drawer; focus moves in and out of a terminal pane, and its terminals' restore after a restart; and the panes beside a terminal view.
 - **Previews:** a preview web view's margins and column cap, its [trust](../../../../specs/preview-trust.md) rules, and the menus' key equivalents while it is first responder.
-- **Tabs and windows:** tab cores starting, closing and restarting, tab IDs, Close Tab's gate, the Close Tab and Close Window dispatch, new-window placement, and the application and File menus' items.
+- **Tabs and windows:** tab cores starting, closing and restarting, tab IDs, Close Tab's gate, the Close Tab and Close Window dispatch, new-window placement, and the application and File menus' items and the View menu's terminal items.
 - **State and opening:** the launch restore of a tab and its extras, Open Folder's read, the viewport capture, and requests from the real `wolf` routed into a live tab.
 - **The sidebar:** its toolbar control, the file tree's rows and a search's decoded rows.
-- **Overlays:** the overlay list's selection kept in view, its keys, Enter on the current list, and the row it selects on open; and the file picker's icons, resolved only for the rows the list shows.
+- **Overlays:** the overlay list's selection kept in view, its keys, Enter on the current list, and the row it selects on open; the file picker's icons, resolved only for the rows the list shows; and the terminal picker's rows, that it opens nothing on a tab with no terminal, and Kill Terminal's hang-up.
 - **Input and toasts:** text inserted with no keystroke, the refusal toast, and the toast hiding when the drawer opens.
 
 ## What renders under `bazel test`
@@ -62,7 +62,7 @@ A new file goes directly in this directory, by [the suites' rule](../README.md#a
 What needs a delivered event, a key window, a loaded page or a screen reaches no test here, so these are a person's checks ([why](../../../../notes/crates-wolf-macos-Tests-decisions.md#testing-posture)):
 
 - **Delivered events:** `WolfWindowController`'s forwards, the palette's rows, and `CommandDispatcher`'s arms but `.closeTab`'s and `.closeWindow`'s, which the tests call past, though [the app-launch smoke](../README.md#what-the-tests-cover) drives some; the emoji picker and dictation; the tab-switch and window-close captures and the sidebar's change writes; AppKit's hit-testing and cursor rects over the drawer's edge; and a clicked pane staying active through the wakes before Neovim reports the click's move.
-- **A key window:** the titlebar's active and inactive title colours.
+- **A key window:** the titlebar's active and inactive title colours; and the terminal pickers' focus: their search field taking typing, opened from a menu or the palette, and Esc or a choice leaving the active pane focused, with keys reaching the shell a choice showed.
 - **A loaded page:** a preview's scroll capture and its saved scroll's restore; that WebKit asks about `loadHTMLString` as `.other` with its base URL; and that the app's scripts run in their named world with page script off.
-- **A screen:** AppKit's own cascade offset and its clamping of a new window to a real screen.
+- **A screen:** AppKit's own cascade offset and its clamping of a new window to a real screen; and the terminal pickers' panel painting above the panes, a preview's web view included.
 - **The rest:** the file picker's Finder icons, which the tests resolve through a stand-in; search seeding and the search field's focus, which touch private `SearchView` state; Open Folder's focus, fill and new window; `AppDelegate`'s queue and the controller's raise for an open from outside Wolf; and, after a restart, `TabCore.respawnNeovim`'s hand-off to a real container and `leafContents()`'s terminal arm.

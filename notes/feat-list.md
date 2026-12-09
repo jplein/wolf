@@ -141,7 +141,7 @@ The GTK sidebar re-roots from one settle point, on the working directory Neovim 
 | Close Window and Quit, refusing unsaved changes | `close-commands-2`                                        | [x]   | [x]   |
 | ⌘N opens a new untitled Markdown buffer         | `feat/colon-q-remapping` (`0266b96`)                      | [x]   | [x]   |
 
-`wolf-gnome` calls `WolfCore::drain_commands()` on every render wake, behind a total `Command` to `UiAction` mapping in `command_action.rs` with no catch-all arm, so a new core command fails to compile until it is classified. Every command dispatches except `HideApplication`, which has no GNOME equivalent since the shell owns window visibility, and the font-size commands (`ResetFontSize`, `IncreaseFontSize`, `DecreaseFontSize`), which are deferred with a distinct printed reason.
+`wolf-gnome` calls `WolfCore::drain_commands()` on every render wake, behind a total `Command` to `UiAction` mapping in `command_action.rs` with no catch-all arm, so a new core command fails to compile until it is classified. Every command dispatches except `HideApplication`, which has no GNOME equivalent since the shell owns window visibility, the font-size commands (`ResetFontSize`, `IncreaseFontSize`, `DecreaseFontSize`) and the terminal commands (`NewTerminal`, `ShowTerminal`, `KillTerminal`), which are deferred with a distinct printed reason.
 
 The Linux multiple-windows box means N windows in one process: a coordinator owns the single state store, the one config read and the one cell measurement, while each window carries its own tabs, each with its own captive Neovim and its own wake, and its own entry in the saved window state. New Window opens a fresh empty window at the active window's normal size and inherits nothing else — not the working directory, not the layout — which is macOS's behaviour for the same row.
 
@@ -231,20 +231,24 @@ The treesitter trees arrive by a third route: the same gate falls back to two pa
 
 ## Terminal
 
-| Feature                                | Branch or commit                     | macOS | Linux |
-| -------------------------------------- | ------------------------------------ | ----- | ----- |
-| Terminal drawer (⌃\`)                  | `feat/terminal-drawer`               | [x]   | [x]   |
-| Terminal defaults to full width        | `feat/use-whole-width` (`0506e92`)   | [x]   | [x]   |
-| Terminal panes on core sessions        | `eb604cf` (macOS), `9627d9d` (Linux) | [x]   | [x]   |
-| `:terminal` opens a pane               | `0a9181d`                            | [x]   | [x]   |
-| Terminal panes restore after relaunch  | `0a9181d`                            | [x]   | [x]   |
-| Terminals survive a Neovim restart     | `0a9181d`                            | [x]   | [x]   |
-| Terminals outlive their pane           | `ed235197`                           | [x]   | [x]   |
-| A terminal shows in one pane at a time | `ed235197`                           | [x]   | [x]   |
+| Feature                                 | Branch or commit                     | macOS | Linux |
+| --------------------------------------- | ------------------------------------ | ----- | ----- |
+| Terminal drawer (⌃\`)                   | `feat/terminal-drawer`               | [x]   | [x]   |
+| Terminal defaults to full width         | `feat/use-whole-width` (`0506e92`)   | [x]   | [x]   |
+| Terminal panes on core sessions         | `eb604cf` (macOS), `9627d9d` (Linux) | [x]   | [x]   |
+| `:terminal` opens a pane                | `0a9181d`                            | [x]   | [x]   |
+| Terminal panes restore after relaunch   | `0a9181d`                            | [x]   | [x]   |
+| Terminals survive a Neovim restart      | `0a9181d`                            | [x]   | [x]   |
+| Terminals outlive their pane            | `ed235197`                           | [x]   | [x]   |
+| A terminal shows in one pane at a time  | `ed235197`                           | [x]   | [x]   |
+| Show Terminal and Kill Terminal pickers | `46d62ab9`                           | [x]   | [ ]   |
+| New Terminal opens in the active pane   | `46d62ab9`                           | [x]   | [ ]   |
 
 Every terminal is a `wolf-core` session over libghostty-vt, shown in a Neovim placeholder window that the front-end paints from the session's frame; [Terminal panes](../specs/terminal-panes.md) owns the contract. A typed `:terminal`, or any shorter form down to `:te`, opens one in the current window. A terminal pane persists as a terminal leaf and starts a new shell in its directory at the next launch, and after a Neovim restart the terminals the panes showed come back as new splits, while a hidden one stays hidden.
 
-Closing a pane hides its terminal, which keeps running until its shell exits, it is killed or its core shuts down, and `:buffer` with its placeholder's number shows it again. A terminal shows in one pane at a time: showing it in a window moves it there, and the window it left falls back to its alternate buffer. Neither front-end has a picker that shows or kills a terminal by name.
+Closing a pane hides its terminal, which keeps running until its shell exits, it is killed or its core shuts down, and `:buffer` with its placeholder's number shows it again. A terminal shows in one pane at a time: showing it in a window moves it there, and the window it left falls back to its alternate buffer.
+
+On macOS, Show Terminal and Kill Terminal each open a picker of the tab's terminals, which lists each by program, directory and whether a program runs in it. Show Terminal's choice and New Terminal's new terminal go into the active pane, the drawer included. GNOME defers all three commands.
 
 The drawer is a slot in each core that shows whichever terminal was put in it. `WolfCore::toggle_terminal` picks the terminal before `init.lua`'s `wolf_toggle_terminal` shows its placeholder in a bottom split: the one the drawer last showed while it is alive and no pane shows it, else a new one. Hiding the drawer keeps its terminal.
 

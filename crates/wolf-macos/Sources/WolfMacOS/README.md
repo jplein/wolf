@@ -12,7 +12,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - `WolfWindowController` is a tab's UI stack in its own `NSWindow`, and `TabCore` its captive Neovim.
 - `PaneContainerView` is the editor area, and each `PaneContainerView+*.swift` extension a concern of it.
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md), which says how a command reaches the dispatcher and how a menu item carries its `command_kind`.
-- `Pickers/` holds the file picker, the buffer picker and the command palette, the `PickerListView` each is built on, the panel, chrome and rows they share, and the file picker's wake bridge.
+- `Pickers/` holds the file picker, the buffer picker, the command palette and the terminal pickers, the `PickerListView` each is built on, the panel, chrome and rows they share, and the file picker's wake bridge.
 - `Sidebar/` holds the file tree, the content search, the view that shows one of them, and their wake bridges.
 - `Preview/` holds a preview web view's navigation delegate and script-message handlers.
 - `Terminal/` holds the terminal pane view and the glyph painter it shares with the editor grid.
@@ -47,6 +47,8 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - A terminal pane's keys go through the input method, and an editor pane's never do ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)).
 - The terminal drawer is a pane outside `tree`: it is no leaf, no neighbour and no split ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- Show Terminal and Kill Terminal each open their own `TerminalPickerView`, never one picker with a second action, over `terminal_list()` as it stands at open ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-terminal-pickers)).
+- Show Terminal's choice and New Terminal's terminal go into the active pane, the drawer included, unlike a picked file. `PaneContainerView.showTerminal(_:)` and `newTerminal()` focus that pane's window first ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-terminal-pickers)).
 
 ## Previews
 
@@ -58,7 +60,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Overlays and chrome
 
 - A picker is hosted in `PickerPanel`, a child window of its main window, never as a `PaneContainerView` subview, so it draws above a preview's web view ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#pickers-are-child-windows)).
-- An overlay's list is a `PickerListView`, the one way to build one. The overlay gives it a row source, a display closure and an activation closure, and owns its session, never the list's layout, search bar, keys or selection ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-list-for-every-overlay)).
+- An overlay's list is a `PickerListView`, the one way to build one. The overlay gives it a row source, a display closure and an activation closure, and owns what its rows come from, never the list's layout, search bar, keys or selection ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-list-for-every-overlay)).
 - A row's icon is resolved in the list's display closure, which the table calls only for the rows it lays out, never in the row source. The file picker's goes through `WolfKeyMap`'s `PickerIconCache`, once per file type ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#row-icons-by-type-for-the-shown-rows)).
 - A view whose layer takes a dynamic system colour re-resolves it in `viewDidChangeEffectiveAppearance()`, inside `performAsCurrentDrawingAppearance`.
 - No window or view sets its own `appearance`: each inherits the `NSApp.appearance` that `AppDelegate` forces from Wolf's resolved appearance ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-titlebar)).

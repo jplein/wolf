@@ -11,7 +11,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - `Persistence/` holds the decisions behind the window state of [application-state.md](../../../../specs/application-state.md): what each live view writes to it, in what order, how a pane layout encodes, how windows, tabs and layouts restore, and Open Folder's step.
 - `Render/` holds what a render wake repaints of an editor pane, how a grid row decodes into paint, and the per-core wake coalescing. The reasons that span it and WolfMacOS's views are [what a render wake repaints](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints).
 - `Sidebar/` holds the rules of the file-tree and search panels, the View menu's checkmarks and the toolbar's sidebar control.
-- `Terminal/` holds a terminal pane's cell styles, damage, sizing, pointer mapping and input routing. The reasons that span it and [WolfMacOS's terminal views](../WolfMacOS/README.md#terminal-panes) are [the terminal-panes decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes).
+- `Terminal/` holds a terminal pane's cell styles, damage, sizing, pointer mapping and input routing, and the terminal picker's rows. The reasons that span it and [WolfMacOS's terminal views](../WolfMacOS/README.md#terminal-panes) are [the terminal-panes decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes).
 
 ## Conventions
 

@@ -102,7 +102,7 @@ A picker is hosted in `PickerPanel`, a borderless child window of its main windo
 
 ## One list for every overlay
 
-The file picker, the buffer picker and the command palette are each an `NSView` that owns its core session and embeds a [`PickerListView`](../crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerListView.swift). Overlays written separately repeat their layout constants, search bar, key handling and selection verbatim, so a fix has to land in each copy, and a new overlay, such as the session work's terminal and session pickers, copies them again. Each overlay keeps its own class and entry points, which `WolfWindowController`, the menus and the key bindings call, and the list stays behind them.
+The file picker, the buffer picker, the command palette and the terminal pickers are each an `NSView` that embeds a [`PickerListView`](../crates/wolf-macos/Sources/WolfMacOS/Pickers/PickerListView.swift) and owns what its rows come from, a core session or a list taken at open. Overlays written separately repeat their layout constants, search bar, key handling and selection verbatim, so a fix has to land in each copy, and a new overlay, such as the session work's session picker, copies them again. Each overlay keeps its own class and entry points, which `WolfWindowController`, the menus and the key bindings call, and the list stays behind them.
 
 The list is generic over its row type, so an activation receives the row it was given rather than a string token to decode. Its layout constants live in the non-generic `PickerList`, because a generic type cannot hold a stored static.
 
@@ -129,6 +129,14 @@ A terminal pane's focus loss is what makes core rescan the project ([The file-tr
 Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send `focus_win` for the active pane's window first, on core's ordered input channel, so they act on the pane the view shows active even while a focus move is in flight. A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
 
 The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the tab's view, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer. After a crash-restart, `TabCore.respawnNeovim` hands the view its [`terminalRestore`](../crates/wolf-macos/Sources/WolfKeyMap/LivenessSeam.swift) steps, which run once the view is ready ([why](crates/wolf-macos/Sources/WolfMacOS/PaneContainerView+Restart.swift.md#terminal-restore)).
+
+## The terminal pickers
+
+Kill Terminal is its own picker rather than a second action in Show Terminal's. `PickerListView` has one activation, Enter or a double click, shared by every overlay, and a second action key would be new list behaviour for each of them and for the GTK overlay list. Kill Terminal is a command with its own menu item and palette row in any case, and a destructive choice behind its own placeholder means Enter in Show Terminal never hangs a shell up. One `TerminalPickerView` class serves both, its `mode` fixed at construction.
+
+Each picker lists `terminal_list()` once, at open, as the buffer picker takes its rows, and filters that list per keystroke with no wake bridge. A terminal that exits while the picker is open stays listed: Show Terminal refuses it with `RefusalSeam.terminalNotShown`, since `show_terminal` answers `false`, and Kill Terminal's `close_terminal` forgets it. A tab with no terminal refuses through the toast and opens nothing, because an empty list would say nothing the refusal does not.
+
+Show Terminal's choice and New Terminal's terminal go where core binds them, Neovim's current window, which is the active pane on both front-ends, the drawer included ([The drawer](../specs/terminal-panes.md#the-drawer)). So `showTerminal(_:)` and `newTerminal()` send `focus_win` for the active pane's window first, as `closeActivePane()` does, and the terminal lands in the pane the view shows active even while a focus move is in flight. macOS makes no routing decision of its own, which is why no `WolfKeyMap` seam holds one: `WolfMacOSTests` tests the routing over a real core.
 
 ## Zoom Pane
 
