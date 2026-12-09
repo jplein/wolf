@@ -28,13 +28,23 @@ Wakes route through the core's `wakeToken`, looked up in `WindowRegistry`, becau
 
 ## One flat pane view, not nested split views
 
-`PaneContainerView` paints every pane itself, computing each pane's rectangle from the pure `PaneTree` port. It is deliberately not a tree of nested `NSSplitView`s. Divider drag is done by hit-testing the pure `dividers()` list inside the flat view, and the terminal drawer's top edge beside it.
+`PaneContainerView` paints every pane itself, computing each pane's rectangle from the tree core publishes, through `PaneLayout`'s geometry. It is deliberately not a tree of nested `NSSplitView`s. Divider drag is done by hit-testing the pure `dividers()` list inside the flat view, and the terminal drawer's top edge beside it.
 
-Weight policy: a same-orientation split re-equalizes the row or column to equal shares, while removing a pane re-normalizes the survivors proportionally. That is what makes a user-resized layout survive an adjacent pane closing, a tab switch, and quit and relaunch.
+The weights are core's, by [Sizes](../specs/pane-model.md#sizes), so the view keeps no weight policy of its own.
 
 Every pane's body paints identically whether active or inactive. The only active/inactive treatment is statusbar text weight and dimming, because that distinction is awkward to express inside Neovim itself.
 
 The statusbar strip takes the editor's default colours, `Normal`, as wolf-gnome's does, and never the titlebar colour. A colorscheme's `WolfTitlebar` colours the titlebar and never the grid, and the strip must match the grid it sits on. `PaneContainerView.draw` reads them through the handle's `default_fg()` and `default_bg()` once per draw, not from each pane's frame, because an occluded preview and a terminal pane never read their own.
+
+## The view renders core's layout
+
+`PaneContainerView` keeps no pane model: it paints the layout [core's pane model](../specs/pane-model.md) publishes and sends core every operation. Binding a tree to Neovim is glue that a view class gives no headless test ([A5](recommendations-2026-11-27/structure.md#a5-the-pane-model-is-written-on-both-platforms-and-tested-in-none-of-its-glue)), where core's model is tested against a real Neovim. Core also holds the layout beside Neovim, where [the session plan](session-implementation-plan.md#why-the-editor-goes-through-the-server) needs it.
+
+An operation the view sends outside a render wake, such as a click's focus, a drag, a zoom or the drawer's toggle, is read back at once through `applyLayout()`, since every operation but a split or a close is in the published layout when it returns. Read only on a render wake, a clicked pane would not show active, nor a dragged divider move, until a wake came.
+
+`WolfWindowController.onRenderWake()` passes `sync_panes()`'s answer to `WakePass.decide` as `layoutChanged`, never `has_pending_intents()`. The model drains the intents, so that would read empty, and a refused focus wakes with no `generation` move, so only the sync's answer sees the active pane given back.
+
+A drag's floor is the view's, in points: `MIN_PANE_COLS` columns or `MIN_PANE_ROWS` rows plus the pane's paddings, and for rows its statusbar. Core floors a resize in cells of the pane area alone, so the view's floor is the stricter, and core's never moves a drag the view clamped.
 
 ## What a render wake repaints
 
@@ -124,9 +134,11 @@ A terminal pane's keys reach the input method by `TerminalInputSeam`'s rules, an
 
 A terminal pane's focus loss is what makes core rescan the project ([The file-tree rescan](../specs/terminal-panes.md#the-file-tree-rescan)), so `resetAfterRestart()` ends with `syncTerminalFocus()`, though no terminal view is left: it reports the loss of the session whose pane the restart dropped.
 
-Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send `focus_win` for the active pane's window first, on core's ordered input channel, so they act on the pane the view shows active even while a focus move is in flight. A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
+Close Pane's menu item is always enabled, because on the tree's last leaf, even beside the drawer, only Neovim knows whether to close the tab or refuse unsaved changes ([`wolf_close_pane`](../specs/init-lua-contract.md#wolf_close_pane)). `closeActivePane()` and `splitActivePane(_:)` send no `focus_win` of their own: core's pane model queues a focus of the active pane's window first ([Layout operations](../specs/pane-model.md#layout-operations)), so they act on the pane the view shows active even while a focus move is in flight.
 
-The drawer is no `PaneTree` leaf, so the container hit-tests its top edge itself and holds its share outside `tree`, as the share belongs to the tab's view, not to Neovim: a restart keeps it, and the window state saves it as the tab's drawer.
+A picked file goes through `openPickedFile`, which sends it to `openFile` while the drawer is active, because `open` edits in Neovim's current window, the drawer's ([The drawer](../specs/terminal-panes.md#the-drawer)).
+
+The drawer is outside core's tree, so the container hit-tests its top edge itself and lays it out with `DrawerLayout` at the share core publishes. Core keeps the share across a restart and puts the tab's terminals and drawer back after one ([After a Neovim restart](../specs/pane-model.md#after-a-neovim-restart)), so the view captures nothing for it.
 
 ## The terminal pickers
 
@@ -134,19 +146,15 @@ Kill Terminal is its own picker rather than a second action in Show Terminal's. 
 
 Each picker lists `terminal_list()` once, at open, as the buffer picker takes its rows, and filters that list per keystroke with no wake bridge. A terminal that exits while the picker is open stays listed: Show Terminal refuses it with `RefusalSeam.terminalNotShown`, since `show_terminal` answers `false`, and Kill Terminal's `close_terminal` forgets it. A tab with no terminal refuses through the toast and opens nothing, because an empty list would say nothing the refusal does not.
 
-Show Terminal's choice and New Terminal's terminal go where core binds them, Neovim's current window, which is the active pane on both front-ends, the drawer included ([The drawer](../specs/terminal-panes.md#the-drawer)). So `showTerminal(_:)` and `newTerminal()` send `focus_win` for the active pane's window first, as `closeActivePane()` does, and the terminal lands in the pane the view shows active even while a focus move is in flight. macOS makes no routing decision of its own, which is why no `WolfKeyMap` seam holds one: `WolfMacOSTests` tests the routing over a real core.
+Show Terminal's choice and New Terminal's terminal go where core binds them, Neovim's current window, which is the active pane on both front-ends, the drawer included ([The drawer](../specs/terminal-panes.md#the-drawer)). So `showTerminal(_:)` and `newTerminal()` send `focus_win` for the active pane's window first, as core's pane model does for Close Pane and the splits, and the terminal lands in the pane the view shows active even while a focus move is in flight. macOS makes no routing decision of its own, which is why no `WolfKeyMap` seam holds one: `WolfMacOSTests` tests the routing over a real core.
 
 ## Zoom Pane
 
-[The pane model's zoom](../specs/pane-model.md#zoom) owns what Zoom Pane does, and [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift) every rule, so `PaneContainerView` holds one value, `zoomedPane`, and its comments say how each path treats it. The toggle considers the tree's leaves plus the drawer, so the drawer can be zoomed.
-
-Zoom is front-end geometry, and Neovim is never told. `:only` would close the hidden windows, and `<C-w>_`, `<C-w>|` or `:resize` would size Neovim's frames, which are not the pane geometry: the front-end sizes each grid with `ResizeGrid`. The view therefore never touches `tree`, its weights or `drawerWeight`, so an unzoom restores them exactly and the window state records the unzoomed tree.
-
-A pane joining the layout, by a split or the drawer opening, unzooms, since it must show. Toggle Terminal unzooms first unless the drawer is the zoomed pane, whose zoom lasts until `.panesChanged` sees the drawer close: unzooming on the toggle would show the hidden panes for a round trip before the close.
+[The pane model's zoom](../specs/pane-model.md#zoom) owns what Zoom Pane does, and core's model decides which pane is zoomed. The view applies [`PaneZoom`](../crates/wolf-macos/Sources/WolfKeyMap/PaneZoom.swift)'s geometry to it: the dividers freeze, and the zoomed pane alone fills the pane area.
 
 Hidden terminal views and preview web views are kept with `isHidden` set, never removed. A removed web view reloads and loses its scroll state on unzoom, and one left shown paints over the zoomed pane, since a subview draws above the container's own paint.
 
-The view trusts Neovim's current window: leaving the zoomed pane by a path the view does not intercept, such as `<C-w>w`, `<C-w>p` or `:wincmd`, unzooms and the view follows. A wake that `PendingFocus` holds for a click returns before it reads a focus move, so a zoom made before Neovim reports the click's move stays ([why](crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)). A launch re-zoom is safe under that trust only because the rebuild leaves Neovim's current window on that leaf ([why](wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
+The view never sends `pane_focus` for a pane the zoom hides, so core's focus needs no guard against one. `mouseDown` hit-tests `paneRects()`, which holds only the shown panes, and `focusPreviewPane(win:)` answers a click in a preview web view, which AppKit never delivers to a hidden view.
 
 ## Nerd Font icons
 

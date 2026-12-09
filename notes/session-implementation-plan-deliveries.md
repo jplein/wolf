@@ -99,9 +99,9 @@ Each finding of the [2026-11-27 review](recommendations-2026-11-27.md) still ope
 - **a1:** R4's dead-pane and spawn-colour rows, and D3's row on spawning, binding and removing a session, since a1 rewrites how a terminal starts and is shown in a window.
 - **b1:** A8.
 - **b2:** A4's `redraw.rs` row, A7's one `wolf_windows` notification, and both halves of R4's stale-preview row. That row is emit timing rather than the preview b7 renders: `wolf_preview` fires on `WinClosed` and `wolf_open_files` on `BufDelete`, each before its state changes. b2's one `wolf_windows` notification, scheduled after the change, fixes the first, and b2 also moves `wolf_open_files` after the buffer is gone, so the row closes whole.
-- **b3 to b5:** A5; A2's terminal-key row; R3's `PendingFocus` seams; C7's per-leaf error isolation in `wolf_rebuild_layout`; D1's pane-tree, pane-model, arithmetic and terminal-frame hoists; C11's divider, smallest-pane and dead-pane rows; the rest of A4's `PaneContainerView.swift` and `pane_view.rs` rows, in b4 and b5; and P9's GNOME resize row in b5.
+- **b3 to b5:** A5; A2's terminal-key row; R3's `PendingFocus` seams; C7's per-leaf error isolation in `wolf_rebuild_layout`; D1's pane-tree and pane-model hoists; C11's divider, smallest-pane and dead-pane rows; the pane model of A4's `PaneContainerView.swift` row, in b4, and the rest of its `pane_view.rs` row, in b5; and P9's GNOME resize row in b5.
 - **b6:** D1's restore hoists, A2's restart-directory and saved-session rows, and P9's GNOME re-gather row, since b6 stops the front-ends gathering the saved tab.
-- **b7:** P8's open rows, C11's three preview rows, and A2's and D1's preview rows, the document's byte shape, `MARKER_COLUMN_STRIDE` and link classification, which are what b7 moves into core.
+- **b7:** P8's open rows, C11's three preview rows, and A2's and D1's preview rows, the document's byte shape, `MARKER_COLUMN_STRIDE` and link classification, which are what b7 moves into core. It also takes A4's one object per preview pane, since b7 rewrites how a preview reaches its web view.
 - **b8:** C11's "A timed-out call still runs later", and D3's GNOME liveness-gate row, since b8 decides which calls still block.
 - **c1:** A4's `api.rs` row, since c1 puts `WolfCore`'s surface behind the API the client also satisfies.
 - **c2:** A2's and D1's close-gate rows, since Close detaches and ending a session asks Neovim in the server.
@@ -118,7 +118,7 @@ R3 is done and keeps its status. b3 lifts its `PendingFocus` seams into core wit
 - A6's application-state builder row: c3 replaces the state model it builds.
 - C11's "GNOME handles no termination signal": Quit detaches, so the unsaved check moves to End Session.
 
-**Outside the plan.** No delivery changes or removes A4's `init.lua` row, D3's other open rows, or the open parts of T6, T8 and T9, so they stay open for a cleanup after the session work. S7's signing row is out of scope while Wolf is built locally.
+**Outside the plan.** No delivery changes or removes A4's `init.lua` row, A4's terminal coordinator and per-wake scene value, D1's terminal-frame and arithmetic hoists, D3's other open rows, or the open parts of T6, T8 and T9, so they stay open for a cleanup after the session work. S7's signing row is out of scope while Wolf is built locally.
 
 ## Spikes
 

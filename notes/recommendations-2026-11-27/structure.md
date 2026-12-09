@@ -20,7 +20,7 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 
 ### A2. The front-ends know things only core should know
 
-Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's front-end halves, each front-end's own copy of the rule: Open; folded into the session plan's b4 and b5. The rest: Open; folded into the session plan's b6, b7 and c2.
+Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's macOS half, which drops its own copy of the rule: session-b task 4. Its GNOME half: Open; folded into the session plan's b5. The rest: Open; folded into the session plan's b6, b7 and c2.
 
 **Medium. Verified for the cases checked.**
 
@@ -59,7 +59,7 @@ Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines
 | Unit | Size | What it holds | Split along | Done |
 | --- | --- | --- | --- | --- |
 | `crates/wolf-gnome/src/pane_view.rs` | 5,409 non-test lines; `PaneInner` has 36 fields | Twelve responsibilities, from the wake order to file placement. Pane kind is encoded as optional fields, re-branched in every handler. | Message surfaces; the `Paned` tree and divider guards; the preview; pointer; terminal glue; and a pure pane model (A5). | Partly: six `pane_view_*` child modules, cleanup task 10. The rest: Open; folded into the session plan's b5. |
-| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. | Partly: nine extensions, cleanup task 9. The rest: Open; folded into the session plan's b4. |
+| `PaneContainerView.swift` | 3,543 lines, 69 stored properties, 133 functions | The same twelve. 19 dictionaries keyed by one window handle, cleared by hand in two lists. | One object per preview pane; a terminal coordinator; a per-wake scene value read by draw and hit-testing; the same pane model. | Partly: nine extensions, cleanup task 9; the pane model, which it reads from core, session-b task 4. One object per preview pane: Open; folded into the session plan's b7, which rewrites how a preview reaches its web view. A terminal coordinator and a per-wake scene value: Open; post-session cleanup, structural splits with no behaviour, kept out of the switch to core's layout so a regression stays the switch's. |
 | `crates/wolf-ffi/src/lib.rs` | 6,653 lines in one file | About 650 lines of logic among 5,000 of adapters. Each call is described three times: in the bridge module, on the method, and in the README. | Keep the single bridge module so generated output stays byte-identical; move the glue into submodules. `BUILD.bazel` names `src/lib.rs` and needs a glob. | Done: fixes task 2 moved the discriminant modules to `src/discriminants.rs` and made `BUILD.bazel` glob `src/`, and fixes task 3 moved the methods of each opaque type to a module per feature. `lib.rs` keeps `mod ffi` and the types and free functions it names. |
 | `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. | Open; folded into the session plan's c4. |
 | `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. | Open; folded into the session plan's c1. |
@@ -68,7 +68,7 @@ Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines
 
 ### A5. The pane model is written on both platforms and tested in none of its glue
 
-Partly done: the pane model in core, with the restore an explicit `RestorePhase` that has failure exits, by session-b task 3. Each front-end's glue, replaced by the published layout: Open; folded into the session plan's b4 and b5.
+Partly done: the pane model in core, with the restore an explicit `RestorePhase` that has failure exits, by session-b task 3. The macOS glue, replaced by the published layout: session-b task 4. GNOME's glue: Open; folded into the session plan's b5.
 
 **Medium. Reported by three reviewers independently.**
 
@@ -119,7 +119,7 @@ Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` stil
 
 ### D1. Two thirds of the macOS seam logic has a Rust twin
 
-Partly done: the core halves of the pane-tree and pane-model hoists of change 6, by session-b task 3, in `wolf-core` rather than a new crate. Their front-end halves, and the terminal-frame and arithmetic hoists of changes 5 and 7: Open; folded into the session plan's b4 and b5. The rest: Open; folded into the session plan's b6, b7 and c2.
+Partly done: the core halves of the pane-tree and pane-model hoists of change 6, by session-b task 3, in `wolf-core` rather than a new crate. Their macOS halves: session-b task 4. Their GNOME halves: Open; folded into the session plan's b5. The terminal-frame and arithmetic hoists of changes 5 and 7: Open; post-session cleanup, since neither is pane-model work, no session delivery touches the terminal frame's crossing, and change 7 needs a decision on the GUI-free crate session-b task 3 declined. The rest: Open; folded into the session plan's b6, b7 and c2.
 
 **Medium, structural. Reported in detail; the cases cited were verified.**
 

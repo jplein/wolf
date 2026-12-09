@@ -31,3 +31,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: the test binary dies with `signal: 11, SIGSEGV` before any of its tests reports.
 - Rate: it failed once in a Linux gate in [review-2-13](retrospectives/review-2-13.md). The binary then failed 0 of 2,360 runs alone, and the whole Linux gate passed once after it.
 - Cause: unknown. A `SIGSEGV` gives no Rust backtrace, and none was taken; review-2-13 records a guess, fontconfig's first initialisation on parallel test threads.
+
+## `pane_model_zoom`: `closing_the_zoomed_pane_unzooms`
+
+- Target: `//crates/wolf-core:pane_model_zoom`, macOS.
+- Signature: the terminal case's assertion "the shell's exit must close the zoomed terminal pane B alone" fails with the leaves `[1, 2]` where `[1]` is expected: `wait_unzoomed` polls `zoomed.is_none()` alone, and it returned while both panes were still bound.
+- Rate: it failed once under a parallel `bazel test //crates/wolf-ffi/... //crates/wolf-core/...` in session-b task 4, then passed 8 of 8 runs alone with `--runs_per_test=8`. That task changed the focus a Close or a Split queues first, which this case, a shell's exit, does not reach.
+- Cause: unknown. A guess, not measured: under load the zoom clears on the shell's exit a sync before the pane's window goes, and a poll for the leaves as well as the zoom would wait it out.

@@ -15,7 +15,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Conventions
 
-- Pane geometry is `Double` and the `Rect` of `PaneTree.swift`, never `CGFloat` or `CGRect`. Only the window-state seams under `Persistence/` import CoreGraphics, for a window's frame.
+- Pane geometry is `Double` and the `Rect` of `PaneLayout.swift`, never `CGFloat` or `CGRect`. Only the window-state seams under `Persistence/` import CoreGraphics, for a window's frame.
 - A seam takes the home directory, a directory check, a privileged step or a scheduled run as a value or a closure, so a test passes a value or runs the closure by hand.
 - A mirror of a `wolf-ffi` discriminant module is an enum conforming to `BridgeDiscriminant`, never a constant: one case per constant, named its lowerCamelCase, whose raw value is the constant's value. `BridgeDiscriminantTests` checks every mirror against its module ([Discriminants](../../../wolf-ffi/src/README.md#discriminants)). `CommandKind`, by [the command lifecycle](../../../../specs/command-lifecycle.md#4-face-b--the-native-discriminant), has no raw values: its values are in `init?(ffi:)` and `ffi`. A `switch` over a mirror has no `default`, so a new case fails to compile until it is classified.
 - A decoder of a bridged value fails closed: a value no case of its mirror holds is reported through `UnknownDiscriminant`, which logs each distinct line once, and decodes to the safe answer the decoder's doc names. For Close Tab's answer that is `.refused`, which keeps the tab ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#decoders-fail-closed)).
@@ -30,7 +30,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Panes and geometry
 
-- The terminal drawer is no `PaneTree` leaf, so the tree stays 1:1 with wolf-gnome's `layout.rs`. `DrawerLayout` splits the pane area between the tree and the drawer, and `DrawerFocusSeam` resolves a focus move across them ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#the-drawer-is-outside-the-pane-tree)).
+- `PaneLayout` is the tree core's [pane model](../../../../specs/pane-model.md) publishes, decoded from the bridge's columns, and its pixel geometry; it changes no tree. The drawer is outside it, and `DrawerLayout` splits the pane area between the tree and the drawer ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#the-drawer-is-outside-the-pane-tree)).
 - `PaneGeometry`'s column cap places everything a pane paints: its grid at `paintOffsetX`, its statusbar text through `StatusbarTextSpan`, the occlusion test, and a preview's page through `PreviewWidthSeam`. Each rests on the cap `PaneContainerView.geometry(for:fullWidth:)` applies to `gridRect(ofPane:)`, so they change together ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#one-column-cap-places-a-panes-content)).
 
 ## Rendering and wakes
@@ -54,7 +54,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## The window state
 
 - `PaneLayoutCodec`'s post-order token stream is the order [wolf-ffi's app-state builder](../../../wolf-ffi/src/README.md#application-state) replays, so neither side changes it alone.
-- The layout-rebuild document is rendered in Rust, by `WolfCoreHandle.rebuild_tab`, never in Swift ([why](../../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
+- A saved tab is restored by core, through `WolfCoreHandle.restore_panes`, which renders its layout-rebuild document in Rust, never in Swift ([why](../../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
 ## The sidebar
 

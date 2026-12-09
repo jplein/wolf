@@ -47,6 +47,10 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 `mod flag`, `mod terminal_flag` and `mod terminal_mods` are bitsets, not enums. `mod packed_color`'s `SET` is the is-set bit above an `FfiGridRow` colour's `0x00RRGGBB`.
 
+## Panes
+
+`sync_panes`, `pane_layout` and the `pane_*` operations bridge core's [pane model](../../../specs/pane-model.md), which says when a front-end calls each. `FfiPaneLayout` crosses the published tree in pre-order, a split before its children, as parallel columns of per-node values, because a recursive tree cannot cross the bridge as one value, and the bound panes as parallel columns of their own.
+
 ## Preview
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.

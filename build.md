@@ -325,7 +325,7 @@ bazel test //crates/wolf-macos:WolfKeyMapTests --test_output=all \
   --test_filter=FrameStatsTests/testIsEnabledTable              # one XCTest
 ```
 
-`--test_filter=<Class>/<method>` selects one XCTest method, and `--test_filter=<Class>` one class; `--test_arg=--exact` filters no XCTest. rules_swift treats the filter as a regular expression and runs every test whose `<Class>/<method>` contains a match, so `PaneTree` also selects `PaneTreeWeightsTests`. A comma-separated list matches nothing: it fails with `ERROR: No tests were executed` and exits 3. Select several classes with an alternation, as `'--test_filter=^(CellMetricsMathTests|FrameStatsTests)/'`.
+`--test_filter=<Class>/<method>` selects one XCTest method, and `--test_filter=<Class>` one class; `--test_arg=--exact` filters no XCTest. rules_swift treats the filter as a regular expression and runs every test whose `<Class>/<method>` contains a match, so `StatusbarText` also selects `StatusbarTextSpanTests`. A comma-separated list matches nothing: it fails with `ERROR: No tests were executed` and exits 3. Select several classes with an alternation, as `'--test_filter=^(CellMetricsMathTests|FrameStatsTests)/'`.
 
 A real-Neovim target runs at most `NVIM_TEST_THREADS` of its tests at once ([test threads](crates/wolf-test-support/README.md#test-threads)).
 

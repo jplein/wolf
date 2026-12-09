@@ -58,15 +58,13 @@ The windows come back frontmost first: assembly orders them back to front, each 
 
 [§2](../specs/application-state.md#2-the-state-model) gives what a tab saves beyond its layout. The drawer is no layout leaf, so a focus on it is the tab's `focused` reference and its zoom is `SavedDrawer.zoomed`, never a leaf mark.
 
-**Cursors and scroll are captured, never read at write time.** `PaneContainerView.paneViews` keeps each leaf's last capture, and the gather writes it. Captures run at [§4's moments](../specs/application-state.md#cursor-and-scroll-capture) only: `setActivePane` captures the pane it leaves while that pane is still bound, `refreshTabFocus` the tab the main window leaves, `closeCommit` every live tab of the closing group before the burst reads, and the quit every tab. No capture schedules a commit itself: the focus change rides a render wake and a tab switch reorders the stacking, which schedule one, and a close and the quit commit explicitly.
+**Cursors and scroll are captured, never read at write time.** `PaneContainerView.paneViews` keeps each leaf's last capture, and the gather writes it. Captures run at [§4's moments](../specs/application-state.md#cursor-and-scroll-capture) only: `readLayout()` captures the pane focus leaves while that pane is still bound, `refreshTabFocus` the tab the main window leaves, `closeCommit` every live tab of the closing group before the burst reads, and the quit every tab. No capture schedules a commit itself: the focus change rides a render wake and a tab switch reorders the stacking, which schedule one, and a close and the quit commit explicitly.
 
 A capture overwrites a leaf only with what it read, never with nothing, as `captureViewport` says, and the launch restore seeds `paneViews` from the saved leaves, so a write before the first capture keeps them. `window_cursor` asks Neovim rather than reading the snapshot's viewport mirror, which carries no column and lags Neovim by a flush that a quit right after a keystroke would lose.
 
-**A saved scroll waits for the page.** `rebuildLayout` records each restored preview's fraction, which `previewDidFinishLoad` applies at the first finished load, ahead of a reload restore, which it drops. A queued fragment drops it instead, since a fragment jump is explicit navigation. The live source cursor is recorded as followed, so the follow coalescer does not scroll over the restore.
+**A saved scroll waits for the page.** `seedRestoredViews()` records each restored preview's fraction by its window, which `previewDidFinishLoad` applies at the first finished load, ahead of a reload restore, which it drops. A queued fragment drops it instead, since a fragment jump is explicit navigation. The live source cursor is recorded as followed, so the follow coalescer does not scroll over the restore.
 
-**A restored open drawer opens after the rebuild, and a zoom waits for Neovim.** The rebuild leaves Neovim on the zoomed leaf, else the focused one ([why](wolf-core/layout-and-state.md#the-persisted-zoom-mark)). With an open drawer, the restore then calls `try_toggle_terminal()` and, for a focused pane, `focus_win`, which core's ordered input channel queues behind the open. The open's `DrawerOpen` intent unzooms, so the zoom and focus wait in `pendingDrawerRestore` until the drawer binds: a drawer zoom applies there, the open having left Neovim on the drawer, and a pane zoom once Neovim's current window is that pane. A drawer whose shell cannot start restores as if saved closed, since no bind would release the zoom and focus, which every file open waits on.
-
-That ordering holds because `wolf_toggle_terminal`'s split reports the drawer current before it emits `drawer_open`. Once the intent is drained, the active window is the drawer or the queued focus target, never an earlier pane, so no stale report unzooms the restore.
+**The saved views seed only a whole rebuild.** Core rebuilds the tab, its drawer, zoom and focus included ([Restoring a saved tab](../specs/pane-model.md#restoring-a-saved-tab)), and once its restore leaves waiting, `seedRestoredViews()` zips the saved leaves' views onto the published leaves. It seeds nothing when they number differently, since a leaf Neovim could not make leaves the tree and the views would shift onto the wrong panes, and nothing for a failed restore.
 
 **The sidebar schedules its own writes.** A mode switch, a toggle click and Return wake no core, so `SidebarContainerView.onChange` schedules the snapshot. A toggle click runs no search. The saved query is the field's text, and a restore runs it only for a `search` sidebar with a non-empty query, while a `tree` sidebar keeps its query and toggles unrun.
 
@@ -88,7 +86,7 @@ The palette lists every recent directory, the invoking tab's own included, whose
 
 ## Opening files from outside Wolf
 
-[The `wolf` command and opening files](../specs/cli-and-file-open.md) is the rule. Core resolves each request and chooses its pane; the coordinator routes it through [`FileOpenSeam`](../crates/wolf-macos/Sources/WolfKeyMap/FileOpenSeam.swift) and acts on the choice.
+[The `wolf` command and opening files](../specs/cli-and-file-open.md) is the rule. Core resolves each request, and its pane model places the file; the coordinator routes it through [`FileOpenSeam`](../crates/wolf-macos/Sources/WolfKeyMap/FileOpenSeam.swift).
 
 **The listener binds before the restore, and requests wait for its end.** `applicationDidFinishLaunching` binds the open channel before the launch restore, so a `wolf` that launched the app connects as soon as it can. `handleOpenRequests()` keeps each request in `openQueue` until the restore, or a fresh run's empty window, is in place, so a cold launch restores the session first ([§2](../specs/cli-and-file-open.md#when-wolf-is-not-running)). Quitting stops the listener first, so no `wolf` hands a request to an app that is quitting.
 
@@ -100,9 +98,9 @@ The palette lists every recent directory, the invoking tab's own included, whose
 
 **A file sent to an empty tab opens there.** When `WOLF_TAB_ID` names an empty tab, whose drawer can run a shell, §5.1 rule 1 still holds. `WolfWindowController.openFile` hides the empty state so the file shows, and the tab stays empty, with no folder.
 
-**A file waits for the view to be ready.** `PaneContainerView.openFile` queues the path until a first pane is bound and no layout rebuild, drawer restore or terminal restore is pending, since each would replace the pane the file lands in. An open placed before the rebuild chooses over the startup window, so it misses a restored pane already on the file. Its `:edit` is queued input, which the blocking rebuild runs ahead of, so it lands in whichever pane the rebuild focuses. A crash-restart keeps the queue.
+**A file waits in core.** `PaneContainerView.openFile` hands the path to `place_file`, or to `place_file_waiting` with a `wolf --wait`, and core's model holds it until the tab is ready ([why](wolf-core/pane-model.md#the-restores-phases)), so the view queues nothing.
 
-**Rule 4's split binds its own pane.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so the view binds it and `PaneTree.splitRootLeft` makes its leaf the root's first child. With the drawer open, Neovim's own layout then differs from the view's, which is harmless because the view owns the geometry.
+**Rule 4's split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
 
 ## New windows
 

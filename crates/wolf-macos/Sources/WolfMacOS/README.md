@@ -34,19 +34,21 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## The editor area
 
 - `PaneContainerView` is a flat view that paints every pane itself, never a tree of nested split views ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-flat-pane-view-not-nested-split-views)).
+- The view paints the layout core's [pane model](../../../../specs/pane-model.md) publishes, which each render wake syncs and reads, and sends core every layout operation, so it keeps no tree, binding, focus, zoom or restore state of its own. An operation outside a render wake reads the layout again through `applyLayout()` as it returns ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
+- A divider or drawer-edge drag floors each side at `MIN_PANE_COLS` columns or `MIN_PANE_ROWS` rows, read through `wolf_ffi_min_pane_cols()` and `wolf_ffi_min_pane_rows()`, plus the pane's paddings and, for rows, its statusbar, in points, by `DividerDragSeam` and `DrawerLayout.draggedWeight`. `syncGridSizes()` reports the pane area's cells to core through `pane_set_area` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-view-renders-cores-layout)).
 - Every instance stored property of `PaneContainerView` is declared in `PaneContainerView.swift`: one another file reads is internal, or `private(set)` when only `PaneContainerView.swift` writes it. A static constant read only within an extension is declared in it.
 - A per-window map survives a crash-restart unless `resetAfterRestart()` clears it, by name or, for a preview's, through `removePreviewWebView`, so a new map is cleared in one of them.
 - A new input to `draw` joins `PanePaintKey` or `ViewPaintKey` in `PaneContainerView+Damage.swift`, or a render wake leaves it stale on screen ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints)).
 - A painter fills a whole row's backgrounds before it draws the row's glyphs ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#nerd-font-icons)), and a drawing subview of `PaneContainerView` clips to its bounds ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
-- Zoom Pane is the view's geometry alone, and Neovim is never told. A terminal view or a preview web view the zoom hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
-- A click that focuses a pane goes through `focusClickedPane`, which makes the pane active at once and records the request in `PendingFocus`, so `updateActivePane` follows Neovim's current window again only once Neovim reports a window other than the one it was on at the click ([why](../../../../notes/crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)).
+- Core decides which pane is zoomed ([Zoom](../../../../specs/pane-model.md#zoom)), and the view shows that pane alone over the pane area. A terminal view or a preview web view the zoom hides is kept with `isHidden` set, never removed ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#zoom-pane)).
+- A click that focuses a pane goes through `focusClickedPane`, which sends `pane_focus`: core makes the pane active at once, before Neovim moves there, and holds it against wakes that still read Neovim's earlier window ([Focus](../../../../specs/pane-model.md#focus), [why](../../../../notes/crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)).
 - A site that refuses or fails a user action says why through `PaneContainerView.refuse(_:)`, which logs it and, while the tab's Neovim is alive, shows it in the toast. A programming error or a developer diagnostic keeps `NSLog` alone.
 
 ## Terminal panes
 
 - A terminal pane's content is painted by its own `TerminalPaneView`, a subview of `PaneContainerView`, which still paints the pane's statusbar and scrollbar ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - A terminal pane's keys go through the input method, and an editor pane's never do ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#text-input)).
-- The terminal drawer is a pane outside `tree`: it is no leaf, no neighbour and no split ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
+- The terminal drawer is a pane outside core's published tree, a full-width strip below it: it is no leaf, no neighbour and no split ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes)).
 - Show Terminal and Kill Terminal each open their own `TerminalPickerView`, never one picker with a second action, over `terminal_list()` as it stands at open ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-terminal-pickers)).
 - Show Terminal's choice and New Terminal's terminal go into the active pane, the drawer included, unlike a picked file. `PaneContainerView.showTerminal(_:)` and `newTerminal()` focus that pane's window first ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#the-terminal-pickers)).
 
@@ -75,6 +77,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 - `StatePersistence` writes no state itself: it asks for the coordinator's coalesced snapshot, which `AppDelegate` gathers from every live tab and submits whole ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write)).
 - A cursor or a scroll position is captured into `PaneContainerView.paneViews` at [§4](../../../../specs/application-state.md#cursor-and-scroll-capture)'s moments, never read at write time ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
+- A launch restore asks core to rebuild the tab through `restore_panes`, and the view seeds `paneViews` and the previews' saved scrolls from the saved tab once core's restore leaves waiting ([Restoring a saved tab](../../../../specs/pane-model.md#restoring-a-saved-tab), [why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
 
 ## Opening folders and files
 
