@@ -36,7 +36,7 @@ A restart starts the render state over. A fresh Neovim numbers its windows from 
 
 The snapshot reset carries `seq`, `generation`, `open_files` and `tab_cwd`. `seq` and `generation` never go back, because flush waiters and front-ends key on them advancing, and the reset's own write advances `generation`. `open_files` and `tab_cwd` describe the tab rather than the dead process, so a front-end's capture before a restart and a terminal started after a failed respawn still find them; the fresh Neovim replaces both during setup.
 
-Terminal sessions live beside the Neovim process rather than in the snapshot, so neither a crash nor a restart touches them. A front-end puts them back after a respawn through `queue_bind_terminal`, which goes through the input queue ([When Neovim dies](../../specs/terminal-panes.md#when-neovim-dies) says why).
+Terminal sessions live beside the Neovim process rather than in the snapshot, so neither a crash nor a restart touches them. Core's pane model puts them back after a respawn through `queue_bind_terminal`, which goes through the input queue ([When Neovim dies](../../specs/terminal-panes.md#when-neovim-dies) says why).
 
 The front-end reads liveness on each wake to drive its crash and stall overlay.
 

@@ -6,13 +6,13 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 ## The rebuild-layout wire format
 
-`app_state::tab_rebuild_spec` renders a saved tab into the JSON `_G.wolf_rebuild_layout` decodes, and the shared `runtime/nvim/init.lua` is its one decoder, so a change to the shape lands in `app_state.rs` and `init.lua` only. GNOME calls `tab_rebuild_spec` directly; macOS hands the restored `FfiAppTab` back across the FFI to `WolfCoreHandle::rebuild_tab`, which renders it in Rust, so no front-end can drift from the other. The shape is documented once, in [`runtime/nvim/README.md`](../../runtime/nvim/README.md).
+`app_state::tab_rebuild_spec` renders a saved tab into the JSON `_G.wolf_rebuild_layout` decodes, and the shared `runtime/nvim/init.lua` is its one decoder, so a change to the shape lands in `app_state.rs` and `init.lua` only. Both front-ends hand the saved tab to core's `restore_panes`, whose restore renders it with `tab_rebuild_spec`, and wolf-ffi's `WolfCoreHandle::rebuild_tab` renders it in Rust for its FFI callers, so no front-end renders the document itself. The shape is documented once, in [`runtime/nvim/README.md`](../../runtime/nvim/README.md).
 
 The document keeps `preview` and `terminal` booleans rather than the model's `kind`, because that is the shape `init.lua` decodes. An edit leaf's `cursor` and `top_line` are emitted only when set, and `"focused": true` only on the tab's focused leaf.
 
 The wire document is deliberately not the model's serde shape, so nothing can be shared by serializing the type directly. A leaf path is arbitrary filesystem text, and one unescaped quote makes the Lua side's `pcall(vim.json.decode, …)` fail and abort the whole restore with no window handles at all — which is why the renderer does not hand-roll the JSON, and why it lives in core rather than once per front-end.
 
-Leaf order is the other half of the contract. Children are emitted depth-first, the order `WolfCore::rebuild_layout` returns nvim window handles in, so a front-end zips those handles onto its own depth-first leaf list. A leaf Neovim could not make answers `0`, and the public `rebuild_layout` then answers no handle at all, so a front-end's zip binds every leaf or none, while core's pane model takes the whole list and drops each `0` leaf. Reordering either side transposes every restored pane while every count-based assertion stays green.
+Leaf order is the other half of the contract. Children are emitted depth-first, the order `WolfCore::rebuild_layout` returns nvim window handles in, so `rebuild_layout`'s caller zips those handles onto the saved tree's depth-first leaves. A leaf Neovim could not make answers `0`, and the public `rebuild_layout` then answers no handle at all, so a caller's zip binds every leaf or none, while core's pane model takes the whole list and drops each `0` leaf. Reordering either side transposes every restored pane while every count-based assertion stays green.
 
 ## A saved view is applied twice
 
