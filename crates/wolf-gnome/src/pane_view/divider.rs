@@ -4,11 +4,11 @@
 //!
 //! ## Layout persistence
 //!
-//! A user's DIVIDER DRAG feeds the save half of [`super`]'s "Layout persistence".
-//! [`install_paned_position`] sends the dragged position to core as a `PaneOp::Resize` of its
-//! pair, and the drawer's divider sends `PaneOp::ResizeDrawer`. The drag reaches the saved
-//! state through the published layout the gather encodes, and survives the next
-//! re-allocation because every paned re-derives its position from what core published.
+//! A user's DIVIDER DRAG reaches the saved tab through core. [`install_paned_position`] sends
+//! the dragged position to core as a `PaneOp::Resize` of its pair, and the drawer's divider
+//! sends `PaneOp::ResizeDrawer`. Core's capture of the saved tab copies the published weights
+//! (`wolf_core::saved_tab`), and the drag survives the next re-allocation because every paned
+//! re-derives its position from what core published.
 //!
 //! Those divider closures capture the tab's core cell rather than a `Weak<PaneInner>`, and
 //! that is deliberate. The core is all they need, and a `WolfCore` holds no widget, so the

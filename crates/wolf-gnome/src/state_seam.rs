@@ -416,8 +416,8 @@ pub fn restore_runs_search(page: SidebarPage, empty: bool, query: &str) -> bool 
 ///
 /// [`restore_plans`] walks a saved window's tabs POSITIONALLY, so the order here is
 /// the order the next launch replays. Persisting insertion order would discard a
-/// user's arrangement at that launch, and because the gather after it writes the
-/// collected order back, the discard is permanent rather than one run's.
+/// user's arrangement at that launch, and because the commit after it names the tabs
+/// in the collected order, the discard is permanent rather than one run's.
 ///
 /// The sort is STABLE. `adw::TabView` hands out one position per page, so a tie is
 /// not an input production can produce; a stable sort is what gives the impossible
@@ -1049,8 +1049,8 @@ mod tests {
                  literally the order the next launch replays. THREE failures are \
                  distinguishable. The tabs in the order the pairs ARRIVED is insertion order — \
                  the order the pages were created — so a user who drags a tab along the bar has \
-                 their arrangement silently discarded at the next launch, and because the gather \
-                 after that writes the collected order back the discard is permanent rather than \
+                 their arrangement silently discarded at the next launch, and because the commit \
+                 after that names the tabs in the collected order the discard is permanent rather than \
                  one run's. Persistence follows what the user SEES. A SHORT vec \
                  drops tabs outright, and a tab's files ride only inside its root. A \
                  LONGER one duplicates a tab, which the next launch opens twice and then saves \

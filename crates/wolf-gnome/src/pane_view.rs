@@ -1509,8 +1509,8 @@ impl PaneHandle {
     /// - The pane TOPOLOGY is not restored ACROSS A CRASH RESTART — only the
     ///   Tier-1 file set is, and core's pane model puts the terminal splits and the drawer
     ///   back (`specs/pane-model.md#after-a-neovim-restart`). Do not confuse this with the
-    ///   QUIT/RELAUNCH case, which the layout persistence in this module's "Layout
-    ///   persistence" section DOES restore: that path reads a saved tree out of the store
+    ///   QUIT/RELAUNCH case, which this module's "Layout restore" section DOES restore
+    ///   from the saved tab core writes: that path reads a saved tree out of the store
     ///   at launch, whereas an in-place restart has no saved tree to read. Restoring the
     ///   split layout (and cursor/scroll position) across a RESTART remains out of scope.
     pub fn reset_after_restart(&self) {

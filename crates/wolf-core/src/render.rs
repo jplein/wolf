@@ -907,9 +907,9 @@ pub struct Snapshot {
     /// The tab's Tier-1 open-file mirror, per [`TabFiles`], or `None` until nvim
     /// reports it. Updated out-of-band from the redraw stream via the
     /// `wolf_open_files` notification (see [`crate::redraw`]), which replaces it.
-    /// Because it is not a redraw frame, updating it does NOT bump `seq`. Read by
-    /// [`crate::api::WolfCore::open_files`] so the front-end can reopen a crashed
-    /// nvim's files after a restart.
+    /// Because it is not a redraw frame, updating it does NOT bump `seq`.
+    /// [`crate::api::WolfCore::restart_nvim`] reads it before a restart and reopens the
+    /// files.
     pub open_files: Option<TabFiles>,
     /// The native command line (`ext_cmdline`), folded from `cmdline_show` /
     /// `cmdline_pos` / `cmdline_hide` (see [`crate::redraw`]). Inactive by
@@ -1498,7 +1498,7 @@ impl SharedSnapshot {
     /// would be read as the fresh one's. `seq` and `generation` carry over, because they
     /// are monotonic and flush waiters and front-ends key on them, the reset's own guard
     /// advancing `generation`. So do `open_files` and `tab_cwd`, which describe the tab
-    /// rather than the dead process: a front-end's capture and a terminal started after a
+    /// rather than the dead process: a later restart's reopen and a terminal started after a
     /// failed respawn still find them. The fresh nvim replaces both during its setup.
     ///
     /// Never blocks on the lock: a caller may hold a read guard across a restart on this

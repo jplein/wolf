@@ -1330,7 +1330,7 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// `bfile.md` came from the dead Neovim's swap file or from a clean re-read.
 /// `unsavedburst` was never written to disk at all: it exists only in the crashed
 /// Neovim's swap. Asserting it PRESENT after the restart and ABSENT in the pre-crash
-/// control is what discriminates those two worlds — the front-end reopening into the
+/// control is what discriminates those two worlds — the restart reopening into the
 /// same durable `WOLF_SWAP_DIR` (so `runtime/nvim/init.lua`'s `SwapExists` autocmd
 /// sees a DEAD owner and answers `v:swapchoice = "r"`) versus reopening into a fresh
 /// one, which would lose the user's unsaved work silently.
@@ -1361,7 +1361,7 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// only thing this smoke is for. The `unsavedburst` assertion below deliberately
 /// overlaps `swap_recovery.rs` on the mechanism while adding the one thing a headless
 /// core test structurally cannot have: the GTK front-end in the loop, driving the
-/// reopen itself.
+/// restart while core (`WolfCore::restart_nvim`) reopens the files.
 ///
 /// ## What two of the assertions alone discriminate
 ///

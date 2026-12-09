@@ -1050,7 +1050,7 @@ impl NvimProcess {
     /// (`BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`BufDelete`/`WinEnter`)
     /// that `rpcnotify`s `wolf_open_files` with `active_path, files` (emitting once
     /// immediately). Core mirrors this Rust-side so the open-file set survives nvim
-    /// death, and the front-end reopens it on restart.
+    /// death, and [`crate::api::WolfCore::restart_nvim`] reopens it on restart.
     pub async fn setup_open_files(&self) -> Result<(), NvimError> {
         let info = self
             .nvim

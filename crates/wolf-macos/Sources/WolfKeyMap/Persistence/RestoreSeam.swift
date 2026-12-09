@@ -48,7 +48,7 @@ public enum RestoreSeam {
 
   /// One saved tab's state: its working directory and sidebar visibility, in
   /// the shape the AppKit caller reads back from `FfiAppTab`, and the shape a
-  /// live view contributes to a commit (`SessionSeam`).
+  /// commit carries for a saved tab no core holds (`WindowStateCodec.Tab.saved`).
   public struct SavedTab: Equatable {
     /// The saved (already-canonical) working directory, or `""` for the
     /// empty state.

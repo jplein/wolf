@@ -1376,7 +1376,7 @@ fn wire_close(parts: CloseParts<'_>) {
                 return glib::Propagation::Stop;
             }
         }
-        // Next, while cores and panes live: synchronous gather, commit and flush, releasing every core
+        // Next, while cores and panes live: synchronous capture, commit and flush, releasing every core
         // borrow so the takes in `shutdown_all` below cannot panic.
         if let Some(coordinator) = coordinator {
             coordinator.on_window_closing(id);
