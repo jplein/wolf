@@ -1,16 +1,16 @@
 # wolf-core/src decisions: preview
 
-Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+Last verified at commit `e38d3ae5b233067a1d6955f5561305139067cec4`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
 ## The preview position-marker contract
 
-`render_html` seeds every rendered document with position markers — `<span class="wolf-src" id="wl-{L}-{C}" data-line="{L}" data-col="{C}"></span>` — one per hard source line at column zero, plus one every `MARKER_COLUMN_STRIDE` characters along a longer line. `L` is a 1-based hard buffer line and `C` a 0-based character column, matching what `wolf_markdown_cursor` reports, so nothing along the path converts between bytes and characters. pulldown-cmark is chosen for `Parser::into_offset_iter`, which pairs each event with its source byte range; the placement rules are built on those ranges, so a plain event iterator is not a substitute.
+`render_body` seeds every body it renders with position markers — `<span class="wolf-src" id="wl-{L}-{C}" data-line="{L}" data-col="{C}"></span>` — one per hard source line at column zero, plus one every `MARKER_COLUMN_STRIDE` characters along a longer line. `L` is a 1-based hard buffer line and `C` a 0-based character column, matching what `wolf_markdown_cursor` reports, so nothing along the path converts between bytes and characters. pulldown-cmark is chosen for `Parser::into_offset_iter`, which pairs each event with its source byte range; the placement rules are built on those ranges, so a plain event iterator is not a substitute.
 
 Placement has two tiers. A column-zero marker is flushed as a raw span before the opening tag of the block that claims it, which for a list is the outermost container rather than the item. A `col != 0` marker inside a paragraph, heading, blockquote, list or footnote definition is deferred to its true position in the rendered inline flow: it splits the `Event::Text` that contains it when there is one, and otherwise lands before the next `Text` or at the block's end rather than collapsing to the block top.
 
-Three properties are load-bearing on consumers and must survive any rewrite. Every marker the rule predicts exists exactly once, because a marker is deferred rather than dropped. Only the column-zero markers are guaranteed to appear in ascending document order — a block's inline markers follow a later line's column-zero marker — so a consumer sweeping the document must filter on `data-col="0"`. And `MARKER_COLUMN_STRIDE` is mirrored in Swift as `PreviewScrollSeam.markerColumnStride`; neither side reads the other, so the Swift assertion pins only its own literal and a change here must be mirrored by hand.
+Three properties are load-bearing on consumers and must survive any rewrite. Every marker the rule predicts exists exactly once, because a marker is deferred rather than dropped. Only the column-zero markers are guaranteed to appear in ascending document order — a block's inline markers follow a later line's column-zero marker — so a consumer sweeping the document must filter on `data-col="0"`. And Swift's `PreviewScrollSeam.markerColumnStride` reads `MARKER_COLUMN_STRIDE` through the bridge's `wolf_ffi_marker_column_stride`, so a front-end rounds a cursor column to a marker core emits with no copy of the constant.
 
 A `Text` is split only when `source[range]` matches the payload byte for byte: a length check passes a same-length entity such as `&nvap;` and then corrupts it, and a failed match defers the marker instead of dropping it. The split point snaps to the nearest word boundary within `MARKER_SNAP_MAX_BYTES`, because an inline-box edge breaks glyph shaping across it and a mid-word cut loses a ligature or kern pair; with no boundary in the window it splits at the exact offset. The id and `data-*` attributes always name the exact `(L, C)`.
 
@@ -41,3 +41,43 @@ A render reads the cache, asks Neovim for its misses outside the lock, then stor
 A block whose language Neovim cannot highlight is answered `false`, and that answer is kept as `None` too, so such a block is not re-asked at every render. A block with no language is never asked, since the helper answers `false` for an empty language.
 
 A render keeps only its own blocks' answers, which bounds the cache to one document. The cost is that when any two of a core's preview windows render different documents in turn, each render asks again for every block of its own.
+
+## The pushed body
+
+Core renders a previewed source's body itself and publishes it in `Snapshot.preview_bodies`, rather than answering a front-end's request for a whole document ([Output: preview](../../specs/architecture.md#output-preview-core--front-end)). The head, which inlines about 1 MB of fonts, is built once per theme, so it never crosses the bridge on a change, and neither front-end scans the document's bytes for `<body` or edits its `<html>` tag. A full load asks for `preview_page`, which puts the front-end's root style on that tag. `render_html` is that page with no style, so the goldens over `render_html` cover it.
+
+A body's `version` rises with every publish, for any source, and a front-end keys its reload on `(source bufnr, version)`, never the tick: a colour change renders again at the same `changedtick`. The body also records the highlight cache's epoch, read just before its render, so an invalidation that lands while the render runs leaves the source due.
+
+A render runs on core's runtime, its RPCs bounded by `tokio::time::timeout` at the RPC timeout and its pure part under `spawn_blocking`, and never through `block_on_rpc`. So a slow render never marks the tab not responding, and nothing on a front-end's thread waits for it. It reads Neovim outside the input pump, so a render can miss input still queued; that input moves the tick, which makes the source due again.
+
+A failed or timed-out render publishes nothing, so the pane keeps the body it shows rather than blanking. The source stays due and is tried again, at most `PREVIEW_RENDER_ATTEMPTS` times for one restart generation, tick and epoch, so a source that always fails stops until one of them moves.
+
+A pass holds an async mutex, so passes never overlap, and a publish writes nothing when the restart generation read at the pass's start no longer holds or no preview shows the source, so a pass that straddles a restart or a closed preview leaves no body behind. A publish also drops the bodies of sources no preview shows.
+
+A pass requests again after its closing `rendered()`, because a request that arrives during a pass arms a fire that `rendered()` disarms, so an edit typed during a render would otherwise wait for the next edit. With nothing due the request returns at once. `attach_rpc` requests once too, so a source a notification made due before the Neovim handle existed still renders.
+
+## The render's budget
+
+Rendering on every keystroke is the largest single cost GNOME measured on its typing path ([The measured reading](../wolf-gnome/frame-time-instrumentation.md#the-measured-reading)). A burst collapses instead into these renders and no others: one on the first edit after a quiet gap, one whenever the burst has run `PREVIEW_MAX_STALENESS` unrendered, and one after the burst ends. The rule is a pure seam, [`coalescer.rs`](../../crates/wolf-core/src/preview/coalescer.rs), which owns why the leading edge needs both of its conjuncts and why nothing cancels an armed fire.
+
+The leading edge is the half a reader feels: opening a preview, or touching a document after a pause, puts the change on screen at once rather than after a debounce nobody asked for. A pause qualifies only when it exceeds roughly `PREVIEW_TRAILING_DELAY` plus `PREVIEW_LEADING_IDLE`, measured from the last keystroke, because the idle threshold is measured from the last render and a burst's trailing fire lands one trailing delay after its last key.
+
+The trailing edge is a timer rather than the next notification, and that is the sharp half of the design: after the last keystroke there may be no further notification at all, so a notification-driven trailing edge is precisely the droppable one. The cap covers what a trailing debounce structurally cannot, since a user who never pauses would otherwise see no render until they stopped.
+
+Sustained typing therefore renders on a period of `PREVIEW_MAX_STALENESS` plus the interval to the next request, never the cap alone: the cap render fires once the burst has been pending that long, recording it clears the pending burst, and the clock restarts only at the next keystroke, about 535 ms at a 35 ms inter-key interval. Measured through GNOME's preview, under the same rule and constants, an uninterrupted 300-key burst over 10.343 s paid twenty renders, one leading edge, eighteen cap renders and one trailing fire, and a 60-key burst over 2.704 s paid six.
+
+The budget is core's, so both front-ends render on it, where a throttle in each would let them make opposite trade-offs that nothing records ([P8](../recommendations-2026-11-27/races-and-scale.md#p8-the-markdown-preview)). Each core has its own renderer, so a fire armed before a tab switch renders against its own tab's Neovim.
+
+## Link classification
+
+Core classifies a link clicked in a preview for both front-ends, under [Preview trust §4](../../specs/preview-trust.md#4-following-a-clicked-link)'s rules, so one table answers both ([S3](../recommendations-2026-11-27/security-and-correctness.md#s3-a-click-in-the-preview-can-launch-local-files-and-any-url-scheme)). GNOME calls `link::classify` and then `link::require_gesture`, since only WebKitGTK reports a gesture ([why](../wolf-gnome/following-a-link-in-the-preview.md)). macOS reaches `classify` through `wolf_ffi_classify_preview_link` and refuses a classification it cannot decode.
+
+A `wolf-preview:` link is read as a `file:` one is: a page's base is a `wolf-preview:` URI, so a relative link in it resolves to one. What a front-end does with a local file core declines to preview stays its own (Preview trust §4).
+
+## The image root and its guard
+
+A preview page's base is a `wolf-preview:` URI rather than the source's `file:` URI, because a `file:` origin lets a previewed document load any image on disk by absolute path: `wolf_core::markdown` passes raw HTML through and the content security policy leaves images unrestricted. Under the `wolf-preview:` base WebKitGTK loads no `file:` image, as `preview_images_load_through_the_scheme_under_cage` measures, so an image reaches the page only through core's guard ([Preview trust §5](../../specs/preview-trust.md#5-the-image-url-scheme)).
+
+The root is the nearest ancestor of the source's directory that is the tab's working directory, compared canonically, so a document anywhere in a project reaches the project's images, and otherwise the source's own directory. It keeps the source path's own spelling, because the request path comes from the base, which is spelt the same, and a canonical root would not prefix a request spelt through a symlink, such as macOS's `/var`. A source with no absolute path has no root at all, and is served nothing: an empty root joined onto a request and compared by prefix admits every path ([S5](../recommendations-2026-11-27/security-and-correctness.md#s5-the-path-traversal-guard-passes-everything-when-the-root-is-empty)).
+
+The guard refuses an absolute request and any `..` component before it resolves anything, a `..` that lands inside the root included, and then compares the canonical target with the canonical root, which is what refuses a symlink out of the project. It serves only a regular file of an image type, at most `PREVIEW_ASSET_MAX_BYTES`, read on the scheme handler's thread.

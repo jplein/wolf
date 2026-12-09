@@ -14,7 +14,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 - `AppMenu` and `CommandDispatcher` follow [the command lifecycle](../../../../specs/command-lifecycle.md), which says how a command reaches the dispatcher and how a menu item carries its `command_kind`.
 - `Pickers/` holds the file picker, the buffer picker, the command palette and the terminal pickers, the `PickerListView` each is built on, the panel, chrome and rows they share, and the file picker's wake bridge.
 - `Sidebar/` holds the file tree, the content search, the view that shows one of them, and their wake bridges.
-- `Preview/` holds a preview web view's navigation delegate and script-message handlers.
+- `Preview/` holds a preview web view's navigation delegate, script-message handlers and image scheme handler.
 - `Terminal/` holds the terminal pane view and the glyph painter it shares with the editor grid.
 
 ## Tabs and threads
@@ -56,6 +56,8 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 - A preview's web view follows [Preview trust](../../../../specs/preview-trust.md), through `PaneContainerView.previewWorld` and `loadPreviewDocument`.
 - `WolfKeyMap`'s `PreviewScrollSeam`, `PaneContainerView+Preview.swift`, `PreviewScrollStateHandler` and `PreviewNavigationDelegate` share a model of how a document reaches its web view; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing any of them.
+- `PreviewAssetHandler` answers a page's `wolf-preview:` image requests by asking core, which serves them under its guard ([Preview trust §5](../../../../specs/preview-trust.md#5-the-image-url-scheme)).
+- A preview's web view is added below `toastView`, as a terminal view is, so the command line and every overlay stay above it.
 - A preview's web view spans its pane below the statusbar strip, and its page caps its own content ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width)).
 - A responder between a preview's web view and the window passes every command it does not handle on to `super` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#key-equivalents-over-a-preview)).
 

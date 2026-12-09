@@ -1,6 +1,6 @@
 # `crates/wolf-core/src/preview/coalescer.rs`
 
-Last verified at commit `fee7f1fd04c198c76e5ee7e39d55adbc58786b77`.
+Last verified at commit `e38d3ae5b233067a1d6955f5561305139067cec4`.
 
 ## Test clock and constants
 

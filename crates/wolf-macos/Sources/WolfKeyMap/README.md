@@ -40,7 +40,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## Previews
 
-- `PreviewLinkSeam` holds every branch that routes a clicked link, and `PreviewSeam.AppLoads` every admission of a navigation that is not a link, so `PreviewNavigationDelegate` stays glue that dispatches their answers.
+- `PreviewLinkSeam` decodes core's classification of a clicked link, failing closed on one it cannot read, and decides only a declined file's fate; `PreviewSeam.AppLoads` holds every admission of a navigation that is not a link, so `PreviewNavigationDelegate` stays glue that dispatches their answers.
 - `PaneOcclusion`'s containment tolerance is exactly zero, and no epsilon may be added ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PaneOcclusion.swift.md#why-the-tolerance-is-zero)).
 - A string a preview script interpolates goes through `PreviewLinkSeam.jsonEscape`, never raw. `PreviewScrollSeam` interpolates only numbers and has no escaper ([why](../../../../notes/crates/wolf-macos/Sources/WolfKeyMap/PreviewScrollSeam.swift.md#no-json-escaper)).
 - `PreviewScrollSeam` shares a model of how a document reaches its web view with WolfMacOS's preview code; read [it](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view) before changing the seam.

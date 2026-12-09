@@ -172,7 +172,7 @@ Done: pre-session task 8.
 
 ### P8. The Markdown preview
 
-Partly done: the renderer loops and the highlight cache by pre-session task 10. The rest: Open; folded into the session plan's b7.
+Partly done: the renderer loops and the highlight cache by pre-session task 10. The cadence, the bridge copy and the slow render: session-b task 7. The web process per preview pane: Open; post-session cleanup, since the push changes what crosses into a web view, not how many web views a tab keeps.
 
 **Medium. Verified for the cadence and the loop; the rest reported.**
 

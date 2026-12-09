@@ -13,7 +13,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
-- An enum that crosses the FFI by discriminant is append-only: `Command`, `PaletteRowKind` and `Liveness`. Reordering or removing a variant breaks wolf-ffi's constants and their Swift ports, but for a retired `Command` ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
+- `Command`, `PaletteRowKind` and `Liveness` cross the FFI by discriminant, so each is append-only, but for a retired `Command` ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
 - The `redraw` module's decode and fold types, `redraw::publish`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
@@ -47,7 +47,6 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - `Snapshot` holds only flushed redraw state, each grid an immutable `GridFrame` behind an `Arc`, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake and what advances `generation` and `seq`.
 - The redraw handler decodes each notification into an `Event`, applies it with the pure `RedrawFold`, and carries out the `FoldOutcome` it returns: the publish, then the other effects, then the wake. The fold's state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
-- The cells and queues the redraw handler shares with the rest of core, `WakeFn` among them, live in `shared.rs`.
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
 
 ## The pane model
@@ -91,8 +90,9 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 ## Preview
 
-- `markdown.rs` is a pure `&str` to HTML transform. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries the `PREVIEW_CSP` policy right after the charset ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
-- `highlight_cache.rs` keeps the code-block highlights of the latest preview render by language and text, shared by a core's preview windows, and drops them at every `wolf_theme` and every change of the default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
+- `markdown.rs` purely renders a preview's body, and its page under a head built once. Its position markers are one contract ([why](../../../notes/wolf-core/preview.md#the-preview-position-marker-contract)), and its head carries `PREVIEW_CSP` ([Preview trust](../../../specs/preview-trust.md#1-the-content-security-policy)) and the licence notices as a constant comment, never in the body ([why](../../../notes/wolf-core/preview.md#notices-in-the-head)).
+- `highlight_cache.rs` keeps the latest render's code-block highlights by language and text until a `wolf_theme` or new default colours ([why](../../../notes/wolf-core/preview.md#the-code-block-highlight-cache)).
+- `preview.rs` pushes each previewed body, rendered outside the liveness accounting; a failure publishes nothing ([why](../../../notes/wolf-core/preview.md#the-pushed-body)). `preview/link.rs` classifies a clicked link for both front-ends ([why](../../../notes/wolf-core/preview.md#link-classification)), and `preview/asset.rs` guards a page's images.
 - A licence text's `provenance` names its archive and pinned sha256, so a bumped text is re-derived, never edited.
 
 ## Opening files from outside Wolf
