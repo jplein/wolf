@@ -175,7 +175,7 @@ macOS has no cap at all (`RestoreSeam.swift:130`): every saved tab starts a Neov
 
 ### C4. Crash recovery: a lost working directory on GNOME, and a restart loop on both
 
-Partly done: the restart limit by review-2 task 4. GNOME's lost working directory: Superseded: session plan, one pane model restores.
+Partly done: the restart limit by review-2 task 4. GNOME's lost working directory: session-b task 6.
 
 **Medium. Verified.**
 

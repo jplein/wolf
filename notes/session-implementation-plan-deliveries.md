@@ -106,6 +106,7 @@ Each finding of the [2026-11-27 review](recommendations-2026-11-27.md) still ope
 - **c1:** A4's `api.rs` row, since c1 puts `WolfCore`'s surface behind the API the client also satisfies.
 - **c2:** A2's and D1's close-gate rows, since Close detaches and ending a session asks Neovim in the server.
 - **c4:** A4's `AppDelegate.swift` row, C11's "Prefer tabs: Always" row and P9's macOS title row, which sit in the classes whose close, open and launch paths c4 rewrites.
+- **c4 and c5:** the launch-restore policy's caps and its launch directory rule, which are D1's change 3 and A2's saved-session row's last parts. c4 and c5 rewrite launch, and lazy start is what lets the caps go, so one policy before them would change macOS's launch with no session to attach to.
 
 R3 is done and keeps its status. b3 lifts its `PendingFocus` seams into core with focus, and can end a request on the `FocusWin`'s outcome, which neither seam reads: a `focus_win` Neovim refuses keeps the requested pane active until Neovim's window next moves.
 
@@ -113,7 +114,7 @@ R3 is done and keeps its status. b3 lifts its `PendingFocus` seams into core wit
 
 - A3, and with it P1's process-wide services: a session is a process, so sessions share no watcher, listing or store in memory.
 - C1's change 4, a modified-buffer mirror for Quit: Quit detaches.
-- C3, and C4's working directory: one pane model restores on both platforms.
+- C3: one pane model restores on both platforms.
 - P5: attaching is asynchronous, and Close Window and Quit detach.
 - A6's application-state builder row: c3 replaces the state model it builds.
 - C11's "GNOME handles no termination signal": Quit detaches, so the unsaved check moves to End Session.

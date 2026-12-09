@@ -20,7 +20,7 @@ The editor grid has none of that. The redraw handler mutates one shared snapshot
 
 ### A2. The front-ends know things only core should know
 
-Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's macOS half, which drops its own copy of the rule: session-b task 4. Its GNOME half: session-b task 5. The rest: Open; folded into the session plan's b6, b7 and c2.
+Partly done: the terminal-key row's core half, by session-b task 3, in which `terminal_text` routes one printable character as a key. That row's macOS half, which drops its own copy of the rule: session-b task 4. Its GNOME half: session-b task 5. The restart-directory row: session-b task 6. The saved-session row: what a saved tab holds by session-b task 6; how much of a saved session to restore: Open; folded into the session plan's c4 and c5, which rewrite launch, where lazy start lets the caps go. The rest: Open; folded into the session plan's b7 and c2.
 
 **Medium. Verified for the cases checked.**
 
@@ -119,7 +119,7 @@ Both front-ends run one tabpage per Neovim. Core, the bridge and `init.lua` stil
 
 ### D1. Two thirds of the macOS seam logic has a Rust twin
 
-Partly done: the core halves of the pane-tree and pane-model hoists of change 6, by session-b task 3, in `wolf-core` rather than a new crate. Their macOS halves: session-b task 4. Their GNOME halves: session-b task 5. The terminal-frame and arithmetic hoists of changes 5 and 7: Open; post-session cleanup, since neither is pane-model work, no session delivery touches the terminal frame's crossing, and change 7 needs a decision on the GUI-free crate session-b task 3 declined. The rest: Open; folded into the session plan's b6, b7 and c2.
+Partly done: the core halves of the pane-tree and pane-model hoists of change 6, by session-b task 3, in `wolf-core` rather than a new crate. Their macOS halves: session-b task 4. Their GNOME halves: session-b task 5. The terminal-frame and arithmetic hoists of changes 5 and 7: Open; post-session cleanup, since neither is pane-model work, no session delivery touches the terminal frame's crossing, and change 7 needs a decision on the GUI-free crate session-b task 3 declined. Change 2: session-b task 6. Change 3: tree validation by session-b task 3 and what a saved tab holds by session-b task 6; its caps and directory rule: Open; folded into the session plan's c4 and c5, which rewrite launch, where lazy start lets the caps go. The rest: Open; folded into the session plan's b7 and c2.
 
 **Medium, structural. Reported in detail; the cases cited were verified.**
 

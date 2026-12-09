@@ -187,12 +187,12 @@ Partly done: the renderer loops and the highlight cache by pre-session task 10. 
 
 ### P9. Per-wake work that grows with tabs or buffers
 
-Partly done: the core rows by pre-session task 9. The GNOME resize row: session-b task 5. The other front-end rows: Open; folded into the session plan's b6 and c4.
+Partly done: the core rows by pre-session task 9. The GNOME resize row: session-b task 5. The GNOME re-gather row: session-b task 6. The macOS title row: Open; folded into the session plan's c4.
 
 | Cost | Grows with | Where | Status |
 | --- | --- | --- | --- |
 | macOS rewrites the title and proxy icon of every tab in the group on every wake of any tab. | Tabs in the group | `WolfWindowController.swift:371`, `AppDelegate.swift:1068` | Verified. Open; folded into the session plan's c4. |
-| GNOME re-gathers every tab of the window on every wake, with a `stat` per terminal pane on the main thread. A shell whose directory sits on a dead network mount freezes every window. | Tabs, terminal panes | `crates/wolf-gnome/src/shell.rs:1807`, `crates/wolf-core/src/terminal/session.rs:430` | Reported. The `stat`: done by review-2 task 12. The re-gather: Open; folded into the session plan's b6. |
+| GNOME re-gathers every tab of the window on every wake, with a `stat` per terminal pane on the main thread. A shell whose directory sits on a dead network mount freezes every window. | Tabs, terminal panes | `crates/wolf-gnome/src/shell.rs:1807`, `crates/wolf-core/src/terminal/session.rs:430` | Reported. The `stat`: done by review-2 task 12. The re-gather: done by session-b task 6. |
 | Each focus or buffer event resolves the real path of every listed buffer on core's notification loop, twice. A reviewer measured 68 ms per switch in Neovim alone at 2,000 buffers. | Buffers ever opened in the tab | `crates/wolf-core/src/redraw.rs:923`, `runtime/nvim/init.lua:1639` | Measured by a reviewer. Done: pre-session task 9; the emitter's own sweep of the listed buffers in Neovim stays per event |
 | GNOME sends an undeduplicated global resize for every pane's resize signal, so a divider drag queues at least two per frame ahead of the next keystrokes. | Panes | `crates/wolf-gnome/src/pane_view.rs:3352` | Verified. Done: session-b task 5. |
 | Recency writes run synchronously on the redraw handler and the input pump, each able to wait 2 s on a busy database. | Tabs writing at once | `crates/wolf-core/src/redraw.rs:1132`, `pump.rs:154` | Reported. Done: pre-session task 9 |

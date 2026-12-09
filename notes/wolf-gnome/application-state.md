@@ -1,28 +1,22 @@
 # Application state
 
-Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
+Last verified at commit `a864105de8293f56e7d532edea3cd04df29a9d12`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
 The saved state is the `window_state` and `project_state` rows of `wolf.sqlite`, written through the one `wolf_core::AppStateStore` in the model [application-state.md](../../specs/application-state.md) defines. The model is shared with the macOS front-end, so a Linux-only change to it is a macOS re-verification obligation. `wolf_core::state_dir()` is the single resolution point, and `WOLF_STATE_DIR` overrides it.
 
-Each window re-gathers every one of its tabs on every render wake of any of them, with no timer and no debounce, and once more as the first thing its close handler does; the coordinator assembles the window state from every window and submits it. A wake refreshes only the waking window and reads the others out of their caches, so the cost does not grow with idle neighbours. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
+Each tab's core captures its own tab, from its own Neovim's snapshot, and posts it to the store, so a background tab's saved tab is as current as the selected one's ([why](../wolf-core/layout-and-state.md#core-captures-the-saved-tab)). The coordinator submits every window on every render wake of any tab, with no timer and no debounce, and once more as the first thing a window's close handler does. Each window names its tabs by their cores' tab IDs, in tab order, with its tab recency, and a wake records only the waking window's sidebar. Nothing is submitted while a tab is between two windows ([why](the-coordinator-and-its-windows.md#moving-a-tab-between-windows)).
 
 That is affordable because two coalescers already sit beneath it: the store is a no-op on a tree it has already written, and the writer thread coalesces before it writes. The crate's no-polling property survives, and a kill loses at most one coalesce window.
 
-**Every gather is gated, and the gate prevents data loss rather than churn.** A tab gathered while Neovim is dead, before the first pane binds a grid, or before Neovim has reported its per-window buffer map would persist an empty layout and overwrite the user's saved one with nothing. The gate is read once per tab, against that tab's own core, and it is asked about every tab.
-
-**A window persists every tab, in tab order, and a background tab's entry is as trustworthy as the selected one's.** Each tab is gathered from its own Neovim's snapshot: each pane's content is resolved from `Snapshot::previews` and `Snapshot::win_buffers` by the pane's own Neovim window handle, so the gather reads live values with no RPC and never calls `pane_status`. A pane whose window is in neither map refuses that tab's whole gather, and the tab contributes its cache.
-
 **Tab order is page order — the order the bar draws — and never the order the tabs were opened in.** `AdwTabBar` lets the user rearrange the bar by dragging a tab, with no property that turns that off, and the restore path replays a saved window's tabs positionally, so persisting the order pages were created in would discard that arrangement at the next launch and then write the discard back.
 
-**A restored tab contributes its saved tab until its own first gather succeeds**, as saved and not as `app_state::restored_tab` rewrote it, with only its sidebar following the live one; for a tab whose layout binds no pane, that is forever. So a launch that finds a file missing does not write the loss back, and a tab restored empty because its directory vanished keeps the saved tab until its own empty-tab gather replaces it, never touching that directory's project state by absence. A tab the user opened has no seed and contributes nothing until its gate opens.
+**A restored tab hands its core the saved tab as its seed**, which the core writes until it captures its own; for a tab whose layout binds no pane, that is forever. `persistence::build` hands it, with the empty flag and the sidebar, before the tab's first wake. A tab the user opened has no seed, and its core writes nothing until it captures.
 
 **Each tab restores at its own directory.** Each saved tab is planned through `workspace::launch_decision` with its `directory` alone: a usable one restores the tab there, and a missing one, `""`, `$HOME` or `/` restores an empty tab whose Neovim starts where the decision says. Each tab persists its own Neovim's working directory, so a tab moved with `:tcd` comes back where it was.
 
 **A terminal launch shows its directory without dropping a saved window.** When the process cwd is a usable project that no saved tab holds, `restore_plans` puts one fresh window there in front of the saved windows, which all restore; when a saved tab holds it, the session restores exactly as saved. That keeps the Linux idiom of a terminal launch showing its directory.
-
-**A folder tab always writes its root, a lone empty edit pane included.** A tab's open buffer paths have no persistence channel of their own — they ride only inside its root's panes — so a save side that skipped a lone pane would silently stop persisting the single most common shape there is: one window, one tab, one pane, one file. Only an empty tab writes `root: null`, as [§2](../../specs/application-state.md#tab) allows.
 
 **The restore side skips a rebuild by content, never by arity**, and the rule is core's: a lone empty edit pane, which a fresh tab already shows, rebuilds nothing but still takes its saved focus, zoom and drawer, and any other root rebuilds ([Restoring a saved tab](../../specs/pane-model.md#restoring-a-saved-tab)).
 
@@ -42,7 +36,7 @@ An empty tab and its window are titled "Wolf", `title::WINDOW_TITLE_FALLBACK`, n
 
 A focus or a minimize during a quit updates the order and commits nothing, since the quit path has already committed the whole session. Restore seeds the order from the plans, frontmost first with each window's minimized flag, once every window is built and before any is presented. On a compositor that focuses each window as it maps, those focuses then re-rank the windows in map order, and the restore's present chain makes that order the saved one ([The coordinator and its windows](the-coordinator-and-its-windows.md)).
 
-Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection change moves the tab to the front, a tab that closes or moves away is forgotten, and a restore reseeds it with the active tab first and the rest in page order, since opening each planned tab selects it in turn. A window's `active_tab` is the selected tab's index among the tabs that contributed, or, when the selected tab contributed nothing, the most recently selected contributing tab's.
+Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection change moves the tab to the front, a tab that closes or moves away is forgotten, and a restore reseeds it with the active tab first and the rest in page order, since opening each planned tab selects it in turn. A window's `active_tab` is the selected tab's index, or the most recently selected tab's when the selected tab is not in the window, and the store's join moves it onto the tabs left when a tab's core has posted nothing (`wolf_core::app_state::join_windows`).
 
 ## New Tab
 
@@ -52,33 +46,32 @@ A typed `:cd` out of that empty tab is not Open Folder and ignores the captured 
 
 ## The extras
 
-A folder tab also writes [§2](../../specs/application-state.md#tab)'s extras: its `focused` pane, its sidebar's page, query and toggles, and its drawer, open or closed and always with its share, plus each edit pane's `cursor` and `top_line` and each preview's `scroll`. `focused` and `zoomed` are written through `pane_layout::pane_ref`, as a tree leaf's depth-first index or `"drawer"` for the bound drawer, so a zoomed or focused drawer is saved as one. An empty tab writes its whole sidebar and no root, zoom, focus or drawer, since nothing it holds names a pane.
+A folder tab also writes [§2](../../specs/application-state.md#tab)'s extras: its `focused` pane, its sidebar's page, query and toggles, and its drawer, plus each edit pane's `cursor` and `top_line` and each preview's `scroll`. Core's capture writes them all but the sidebar, which `persistence` hands core from the tab's record below, and an empty tab writes its whole sidebar and nothing that names a pane.
 
 **Each tab keeps its own drawer share**, in its core, and a relaunch restores it through core's restore. The pane view reads it through `DrawerShare::restored`, which refuses a share that is not finite and strictly between 0 and 1. How the divider follows it is [Window structure](window-structure.md)'s.
 
-**The sidebar's page and the search panel's fields are recorded per tab, while the widgets stay per window.** The selected tab's record follows the widgets: the shell records it before every gather of the window and into the tab a switch leaves. A new tab records the Files page, an empty query and the initial toggles, as New Window's does. A switch shows the selected tab's recorded page and leaves the panel's query, toggles and rows alone, since the panel is per window ([Window structure](window-structure.md)).
+**The sidebar's page and the search panel's fields are recorded per tab, while the widgets stay per window.** The selected tab's record follows the widgets: the shell records it before every commit of the window and into the tab a switch leaves. A new tab records the Files page, an empty query and the initial toggles, as New Window's does. A switch shows the selected tab's recorded page and leaves the panel's query, toggles and rows alone, since the panel is per window ([Window structure](window-structure.md)).
 
 At launch, when Open Folder fills a tab, and when a moved tab arrives in a window it is alone in, the panel takes the selected tab's record, and runs its search only on the Search page, in a tab with a project, for a query that is not blank. An empty tab's search would be rooted at its Neovim's home directory. A background tab's saved query and toggles therefore give way to the panel's once that tab is selected, which is the price of one panel per window.
 
 ## Capture moments
 
-**Cursor, top line and scroll are captured at [§4's moments](../../specs/application-state.md#cursor-and-scroll-capture) only, never on every wake.** Each pane view keeps the last captured view of each tree leaf, and the gather writes it, so a save carries the view of the last capture. An edit pane's read is the blocking `WolfCore::window_cursor`, issued only while `state_seam::may_capture_cursor` holds, `Alive` alone, and a failed read keeps the last view.
+**Cursor, top line and scroll are captured at [§4's moments](../../specs/application-state.md#cursor-and-scroll-capture) only, never on every wake.** Core captures the pane focus leaves itself. At the other moments GNOME asks each tab's core to capture every pane with `WolfCore::capture_views`, which reads an edit pane's cursor only while that core's Neovim is `Alive`.
 
-- **A focus change.** The pane view captures the pane focus left when it reads a layout whose active pane moved.
 - **A tab switched away from.** The selection callback names the tab it left, which is captured after its sidebar record. Tab 0's page is selected before the tab is registered, so `open_tab` records that tab as shown itself, or the first switch away from it would name no tab.
 - **A window closing.** Only the `KeepSubtree` arm captures; the other two write nothing of the window that survives.
-- **Quit.** Every window is captured after `shutting_down` latches and before any Neovim exits.
+- **Quit.** Every window's cores capture after `shutting_down` latches and before any Neovim exits.
 
-The restart path never captures: `reset_after_restart` forgets the published layout and clears the views, since a dead Neovim's windows are gone. A closed pane drops its view.
+The restart path asks for no capture, and core forgets a dead Neovim's views when its restart generation moves.
 
-**A preview's scroll is pushed by its page, never read.** `evaluate_javascript` is asynchronous, so a quit could not wait for a read. Each preview's `WebView` carries a user script that posts the scroll fraction to a script message handler at load and on scrolling, at most once per animation frame, and the pane keeps the last report `preview_ui::reported_scroll` accepts; a capture copies it.
+**A preview's scroll is pushed by its page, never read.** `evaluate_javascript` is asynchronous, so a quit could not wait for a read. Each preview's `WebView` carries a user script that posts the scroll fraction to a script message handler at load and on scrolling, at most once per animation frame, and the pane hands each report `preview_ui::reported_scroll` accepts to core with `WolfCore::set_preview_scroll`.
 
 ## Restoring the extras
 
-`tab_view::open_tab` hands every planned tab that is not empty and has a saved tab to core's `restore_panes`, which rebuilds it and applies the extras ([Restoring a saved tab](../../specs/pane-model.md#restoring-a-saved-tab)). Once the published restore phase leaves `Waiting`, the pane view seeds each leaf's saved view, unless the restore failed or the restored leaves do not number the saved root's, since a leaf Neovim could not make would shift the views onto the wrong panes. The restored views seed the views cache, so a pane no capture reaches before the next save keeps its saved view.
+`tab_view::open_tab` hands every planned tab that is not empty and has a saved tab to core's `restore_panes`, which rebuilds it and applies the extras ([Restoring a saved tab](../../specs/pane-model.md#restoring-a-saved-tab)). Once the published restore phase leaves `Waiting`, core seeds each leaf's saved view for its captures, and the pane view seeds each preview's saved scroll and each edit pane's pending view, each unless the restore failed or the restored leaves do not number the saved root's, since a leaf Neovim could not make would shift the views onto the wrong panes.
 
 **A restored edit view is applied a second time, once the tab's shown grids have settled.** The rebuild applies it at Neovim's own window size, and sizing each grid afterwards re-scrolls the window ([why](../wolf-core/layout-and-state.md#a-saved-view-is-applied-twice)). So each restored edit pane holds its view as pending. Once core's restore is past `AwaitingDrawer`, and every pane readiness counts is sized as it requested, the pane view sends each shown pane's view through `WolfCore::set_window_cursor`.
 
 Each view applies once, and a later resize re-scrolls by Neovim's own rule. A pane a zoom hides keeps its view until it is shown and settled. Readiness waits until every shown pane's view is queued, so the view lands ahead of any typed key.
 
-**A view still waiting to apply keeps its seed.** Until a restored preview's scroll is applied at its page's load the page reports the top, and until an edit pane's view is applied again Neovim shows a re-scrolled top line. A capture skips such a pane, so a save keeps the saved view rather than the passing one.
+**A view still waiting to apply keeps its seed.** Until a restored preview's scroll is applied at its page's load the page reports the top, and until an edit pane's view is applied again Neovim shows a re-scrolled top line. So the pane reports no scroll while a restored one waits, and the pane view holds each pending edit view in core with `WolfCore::hold_view` until `set_window_cursor` has sent it, and a save meanwhile keeps the saved view rather than the passing one ([why](../wolf-core/layout-and-state.md#core-captures-the-saved-tab)).

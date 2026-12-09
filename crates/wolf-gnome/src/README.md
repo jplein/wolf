@@ -52,6 +52,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 ## Application state
 
 - The search chord and a sidebar toggle click show the sidebar through `state_seam::sidebar_is_shown`, and New Tab captures what it shows ([why](../../../notes/wolf-gnome/application-state.md#new-tab)). A tab switch first records the sidebar into, and captures, the tab it leaves ([why](../../../notes/wolf-gnome/application-state.md#the-extras)), as does a window's last tab leaving it, which no switch follows.
+- Each tab's core captures and posts its own tab. `persistence` hands it what only GNOME holds, the empty flag and the sidebar, before the tab's first wake and on every change; a preview pane reports its scroll to core; and the pane view holds each restored edit pane's view in core with `WolfCore::hold_view` until it applies it again ([why](../../../notes/wolf-gnome/application-state.md#restoring-the-extras)).
 - `open_folder::plan` builds its tab through `state_seam`'s per-tab helpers, as the launch restore does, so the two cannot drift.
 - A configured appearance reaches a preview's page only through libadwaita and WebKitGTK, so a GTK version bump can end it with nothing here changed ([why](../../../notes/crates-wolf-gnome-src-decisions.md#the-previews-light-and-dark)).
 

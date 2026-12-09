@@ -1,6 +1,6 @@
 # wolf-core/src decisions: layout and state
 
-Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+Last verified at commit `a864105de8293f56e7d532edea3cd04df29a9d12`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -30,13 +30,43 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 
 `AppStateStore` keeps [§1](../../specs/application-state.md#1-storage)'s `window_state` and `project_state` tables on one `wolf.sqlite` connection and writes both in one immediate transaction per write, so no crash or failed statement leaves a window state beside project states from another write ([§4](../../specs/application-state.md#one-transaction-per-write)). A failed write rolls back whole, and `flush` still returns: it reports that the write was attempted, never that it committed.
 
-A failed write, one that cannot open `wolf.sqlite` included, clears the store's unchanged-tree baseline while its tree is still the latest, so the next `submit` writes even an identical tree, the one at quit included. Otherwise the failed write would be taken for saved state and every identical submit skipped. When a newer tree is pending, that tree is the baseline already, and the next pass writes it.
+The store holds two inputs: the tabs cores post with `set_tab`, keyed by `TabId`, and the windows the front-end last submitted, whose `TabEntry::Core` entries name those tabs. It joins them with `app_state::join_windows` on every submit and every post, so a core's change writes with no commit from its front-end, and the one writer, its throttle, its unchanged-tree check and its transaction serve both. A `TabEntry::Saved` is a saved tab no core holds, which macOS keeps for a tab whose core failed to start, so the next launch tries it again.
 
-`submit` replaces each number that is not finite as [§4](../../specs/application-state.md#4-saving) says, before it compares the tree with the baseline. `serde_json` writes such a number as `null`, which no `f64` parses, and `NaN` never equals itself, so an unsanitized tree would never match the baseline and every submit would write. A broken layout takes equal weights rather than a zero, because a zero weight collapses its pane and all-zero weights fail GNOME's `PaneTree::from_layout`.
+The join leaves out a core entry with nothing posted and a window with no entry left, and a join with no window left changes nothing. A tab no core has captured or been seeded with has nothing to write, and writing its window anyway would put an empty tab, or an empty session, over a good save.
+
+`forget_tab`, which `shutdown` and `kill` call, drops a tab at once only when the windows last submitted do not name it. Otherwise it marks the tab, and the first submit that no longer names it drops it. macOS's close burst submits the windows as they stood at its first close while it tears the cores down in turn, so a tab dropped at its core's teardown would vanish from the windows that burst writes.
+
+A failed write, one that cannot open `wolf.sqlite` included, clears the store's unchanged-tree baseline while its tree is still the latest, so the next join writes even an identical tree, the one at quit included. Otherwise the failed write would be taken for saved state and every identical tree skipped. When a newer tree is pending, that tree is the baseline already, and the next pass writes it.
+
+The join replaces each number that is not finite as [§4](../../specs/application-state.md#4-saving) says, before it compares the tree with the baseline. `serde_json` writes such a number as `null`, which no `f64` parses, and `NaN` never equals itself, so an unsanitized tree would never match the baseline and every submit would write. A broken layout takes equal weights rather than a zero, because a zero weight collapses its pane and all-zero weights fail GNOME's `PaneTree::from_layout`.
 
 `window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session.
 
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
+
+## Core captures the saved tab
+
+Each core captures its own tab, by the pure rules of `saved_tab.rs`, and posts it to the store; the front-ends gather nothing. A gather in each front-end is two rules that nothing compares, and they disagree exactly where a tab cannot be read, after a failed restore or with its folder missing. One rule in core holds for both, and it keeps the saved tab beside the pane model, as session state, which [the session plan](../session-implementation-plan.md) has a session server own.
+
+What a capture may write is [§4](../../specs/application-state.md#4-saving)'s rule, and `saved_tab.rs`'s module doc gives why a folder tab always writes its root and why one unread leaf refuses the whole capture. The choices where the front-ends differed:
+
+- A failed restore keeps writing the seed, the tab as saved, rather than the fallback pane it shows. The fallback is not what the user saved, and writing it would lose the split at the next launch.
+- A tab restored empty because its folder was missing keeps writing the seed until it has a folder, rather than the empty tab it shows. So remounting a volume brings the session back, and the folder's project state is never touched by its absence.
+- The seed is the saved tab as read, never as `app_state::restored_tab` rewrites it, so a launch that finds a file missing does not write the loss back. It carries the live sidebar.
+- The views a restore saved seed the restored leaves only when they number the saved root's leaves, and never for a failed restore: a leaf Neovim could not make leaves the tree, and the views would shift onto the wrong panes.
+- The sidebar is written as the front-end hands it: macOS hands an empty query and GNOME omits one, which keeps each platform's saved sidebar as it is.
+
+**The front-end hands core what only it holds**: the folder flag, the sidebar, each preview's scroll and, on GNOME, a hold on a restored view. An unchanged folder flag or sidebar saves nothing, so a front-end hands both at every commit. The folder flag is set before the tab's first wake, since a capture without it would write an empty tab's Neovim's home directory as a folder, with that directory's project state.
+
+A preview's scroll is reported by its page, never read: a read of a web view is asynchronous, so a quit could not wait for it. No scroll is reported while a restored scroll waits to apply, since the page shows the top until then. Core keeps the reports by window and forgets them, with the views, when the restart generation moves, because a fresh Neovim numbers its windows from the same start.
+
+**A front-end may hold a restored edit pane's view** with `WolfCore::hold_view`, and a capture then keeps the seeded view and reads nothing. A front-end that sizes its grids after the rebuild applies each view again once they settle ([why](#a-saved-view-is-applied-twice)), and until then Neovim shows a re-scrolled top line. A background tab that is never shown keeps its view pending until quit, which captures every tab, so without the hold that tab would save the top line Neovim happens to show. macOS applies no edit view again, so it holds none.
+
+An edit pane's view is read with `WolfCore::window_cursor`, which asks Neovim, rather than from the snapshot's viewport mirror, which carries no column and lags Neovim by a flush that a quit right after a keystroke would lose.
+
+## The focus-leave capture blocks
+
+`sync_panes`, `pane_op` and `place_file` capture the pane the focus leaves before they return, and for an edit pane that is a `window_cursor` call, which waits behind the input queued before it. A front-end capturing the pane itself would make the same read right after the operation, so the UI waits no longer. An asynchronous read is rejected: its late answer would have to be ordered against the synchronous reads `capture_views` makes at quit, for nothing gained. A test that wedges Neovim around a focus change sees the operation return only once Neovim has moved, unless the pane focus leaves is a terminal, whose capture reads nothing.
 
 ## One connection for the recency stores
 

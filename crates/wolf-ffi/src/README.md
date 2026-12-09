@@ -57,6 +57,6 @@ A discriminant module declares its constants through `discriminants!`, which als
 
 ## Application state
 
-The window state crosses as a builder of free functions that replays each tab's tree in post order; `wolf_ffi_app_state_begin`'s doc gives the order of calls ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)).
+The windows a commit submits cross as a builder of free functions; `wolf_ffi_app_state_begin`'s doc gives the order of calls. A tab a core holds goes by its tab ID alone, since `assign_tab_id` has its core post its own tab to the shared store, and only a saved tab no core holds replays its tree, in post order ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-application-state-builder)). What only the front-end holds of a tab, its folder flag, sidebar and preview scrolls, it hands the core through the handle's setters, and `capture_views` captures every pane at the moments the front-end owns.
 
 Every window shares one process-wide store, and `shutdown` does not flush it: the final write is the front-end's `wolf_ffi_app_state_flush`, before any Neovim exits.

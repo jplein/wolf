@@ -8,7 +8,7 @@ When you add behavior to wolf-macos, the decision belongs here and the wiring be
 
 The subdirectories are folders of this module, not modules of their own, and this README covers them. Each type's doc comment carries its contract.
 
-- `Persistence/` holds the decisions behind the window state of [application-state.md](../../../../specs/application-state.md): what each live view writes to it, in what order, how a pane layout encodes, how windows, tabs and layouts restore, and Open Folder's step.
+- `Persistence/` holds the decisions behind the window state of [application-state.md](../../../../specs/application-state.md): which windows a commit names and when, how a saved tab no core holds encodes, how windows, tabs and layouts restore, and Open Folder's step. Each tab's core captures its own tab.
 - `Render/` holds what a render wake repaints of an editor pane, how a grid row decodes into paint, and the per-core wake coalescing. The reasons that span it and WolfMacOS's views are [what a render wake repaints](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#what-a-render-wake-repaints).
 - `Sidebar/` holds the rules of the file-tree and search panels, the View menu's checkmarks and the toolbar's sidebar control.
 - `Terminal/` holds a terminal pane's cell styles, damage, sizing, pointer mapping and input routing, and the terminal picker's rows. The reasons that span it and [WolfMacOS's terminal views](../WolfMacOS/README.md#terminal-panes) are [the terminal-panes decisions](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#terminal-panes).
@@ -53,7 +53,8 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## The window state
 
-- `PaneLayoutCodec`'s post-order token stream is the order [wolf-ffi's app-state builder](../../../wolf-ffi/src/README.md#application-state) replays, so neither side changes it alone.
+- `PaneLayoutCodec`'s post-order token stream is the order [wolf-ffi's app-state builder](../../../wolf-ffi/src/README.md#application-state) replays, so neither side changes it alone. It encodes only a saved tab no core holds, never live state.
+- `SessionSeam.windowState` names each live tab by its core's tab ID, `WindowStateCodec.Tab.core`, since the core posts its own tab.
 - A saved tab is restored by core, through `WolfCoreHandle.restore_panes`, which renders its layout-rebuild document in Rust, never in Swift ([why](../../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
 ## The sidebar

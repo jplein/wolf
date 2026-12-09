@@ -82,4 +82,6 @@ A site that needs only a grid's size, the default colours, the cursor's grid or 
 
 ## The application-state builder
 
-A recursive tree cannot cross a scalar bridge as one value, so the front-end replays each tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side.
+A recursive tree cannot cross a scalar bridge as one value, so the front-end replays a tab's tree through free functions as post-order tokens, and the builder reassembles it on the Rust side. Only a saved tab no core holds crosses so, such as one read at launch whose core failed to start, which macOS keeps so the next launch tries it again. A tab a core holds crosses as its ID, since that core captures and posts its own tab ([why](wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+
+The scratch keeps a core tab as a tab with directory `""` and nothing to restore, so Open Folder's queries over the scratch, which it fills with whole tabs of the live directories, see only those.

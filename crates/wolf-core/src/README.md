@@ -13,7 +13,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
-- An enum that crosses the FFI by discriminant is append-only: `Command`, `PaletteRowKind` and `Liveness`. Reordering a variant breaks wolf-ffi's constants and their Swift ports, and so does removing one, but for a `Command`, whose `command_kind` value is then retired ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
+- An enum that crosses the FFI by discriminant is append-only: `Command`, `PaletteRowKind` and `Liveness`. Reordering or removing a variant breaks wolf-ffi's constants and their Swift ports, but for a retired `Command` ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
 - The `redraw` module's decode and fold types, `redraw::publish`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
@@ -21,7 +21,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - Each core owns a tokio runtime of `RUNTIME_WORKER_THREADS` workers, and nothing holds one for long: blocking work runs on its blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. The redraw fold names an out-of-band facet for publishing only when a notification changes it, so an unchanged one takes no write lock, advances no `generation` and wakes nothing.
-- The nav-history mutex is never held with the snapshot lock: the redraw handler's effects take it after the snapshot write drops, and `WolfCore` takes it alone.
+- The nav-history mutex is never held with the snapshot lock.
 - A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
 ## Input and blocking queries
@@ -33,12 +33,12 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
-- Core calls an `init.lua` helper only through the Lua code a `LuaHelper` variant gives, never a helper name typed into a string, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, whose variants the redraw handler's decoder and request handler match with no wildcard arm ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
+- Core calls an `init.lua` helper only through the Lua code a `LuaHelper` variant gives, never a helper name typed into a string, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, matched with no wildcard arm ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
 
 ## Liveness and restart
 
 - Liveness (`liveness.rs`) changes only through its transition helpers, each waking once per real change, and only `reset_alive` leaves `Dead`.
-- A restart starts the render state over, but for the commands queue, and the terminal sessions live on ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
+- A restart starts the render state over, but for the commands queue, and the terminal sessions live on; core itself reopens the open files in the directory Neovim had moved to ([why](../../../notes/wolf-core/threading.md#liveness-and-restart)).
 - The restart generation stamped on each input, not liveness, decides what a restart drops.
 - Core decides automatic restarts (`restart_budget.rs`): a front-end asks `may_auto_restart` and keeps no count, and the user's `restart_nvim` never asks.
 - `shutdown` quits Neovim with `qa!`; a close Neovim did not check takes `kill`, which keeps the swap files ([why](../../../notes/crates-wolf-core-src-decisions.md#how-core-embeds-neovim)).
@@ -46,7 +46,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## The render state
 
 - `Snapshot` holds only flushed redraw state, each grid an immutable `GridFrame` behind an `Arc`, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake and what advances `generation` and `seq`.
-- The redraw handler (`redraw.rs`) decodes each notification into an `Event` (`redraw/decode.rs`), applies it with the pure `RedrawFold` (`redraw/fold.rs`), and carries out the `FoldOutcome` it returns (`redraw/effects.rs`): the publish, then the other effects, then the wake. The fold's state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
+- The redraw handler decodes each notification into an `Event`, applies it with the pure `RedrawFold`, and carries out the `FoldOutcome` it returns: the publish, then the other effects, then the wake. The fold's state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
 - The cells and queues the redraw handler shares with the rest of core, `WakeFn` among them, live in `shared.rs`.
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
 
@@ -69,8 +69,8 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - `state_dir()` (`state.rs`) holds `wolf.sqlite` and the directories Wolf keeps for Neovim, and `WOLF_STATE_DIR` overrides it. What Wolf creates there is private, but the user's `runtime_user/` and `parsers_user/` are never narrowed ([why](../../../notes/crates-wolf-core-src-decisions.md#private-state), [why](../../../notes/crates-wolf-core-src-decisions.md#the-bundle-is-wolfs-state_dir-is-the-users)).
 - A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash, and `migrate_legacy_swap_dir` runs before anything creates it ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage), and a heal deletes the file only while the path names the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
-- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)), and every store is infallible and silent. `RecentDirs` and `CommandMru` order by a monotonic `seq`, not a timestamp, which each record reads and writes in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
-- A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)).
+- A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)), and every store is infallible and silent. `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
+- A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)). A step that moves the focus off an edit pane reads its cursor, behind queued input ([why](../../../notes/wolf-core/layout-and-state.md#the-focus-leave-capture-blocks)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 ## Sessions
@@ -85,7 +85,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 ## Pure modules
 
-- `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status`, `nav_history` and `pane_model` do no IO, so they are tested headlessly.
+- `rank`, `buffer_picker`, `palette`, `tree`, `search_tree`, `pane_status`, `nav_history`, `pane_model` and `saved_tab` do no IO, so they are tested headlessly.
 - One matcher, `rank.rs`'s, ranks the file pickers, the buffer picker and the palette, each projecting its candidates into `FileEntry`s, and the file pickers take its bounded form, `rank_matches_top_n`.
 - A tree view reads the published `FileSearchState::tree`, never the free `children_of`.
 

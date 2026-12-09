@@ -75,9 +75,9 @@ The subdirectories are folders of this module, not modules of their own, and thi
 
 ## The window state
 
-- `StatePersistence` writes no state itself: it asks for the coordinator's coalesced snapshot, which `AppDelegate` gathers from every live tab and submits whole ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-front-end-owns-every-write)).
-- A cursor or a scroll position is captured into `PaneContainerView.paneViews` at [§4](../../../../specs/application-state.md#cursor-and-scroll-capture)'s moments, never read at write time ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
-- A launch restore asks core to rebuild the tab through `restore_panes`, and the view seeds `paneViews` and the previews' saved scrolls from the saved tab once core's restore leaves waiting ([Restoring a saved tab](../../../../specs/pane-model.md#restoring-a-saved-tab), [why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
+- `StatePersistence` writes no state itself: it asks for the coordinator's coalesced commit, which `AppDelegate` submits as the live windows naming their tabs by their cores' tab IDs, while each tab's core captures and posts its own tab ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#state-is-a-tree-and-the-coordinator-submits-its-windows)). A tab hands its core its folder flag before the core's first wake, and its sidebar at each commit, through `WolfWindowController.pushTabState()`.
+- Core captures the pane focus leaves, and `WolfWindowController.captureViewports()` asks it to capture every pane at [§4](../../../../specs/application-state.md#cursor-and-scroll-capture)'s other moments. A preview reports its scroll to core with `set_preview_scroll` ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
+- A launch restore hands core the tab as saved through `seed_tab`, and asks core to rebuild it through `restore_panes`; the view seeds only the previews' saved scrolls, once core's restore leaves waiting ([Restoring a saved tab](../../../../specs/pane-model.md#restoring-a-saved-tab), [why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions-coordinator.md#the-per-tab-extras)).
 
 ## Opening folders and files
 
