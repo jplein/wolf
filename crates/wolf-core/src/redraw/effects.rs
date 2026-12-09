@@ -2,8 +2,8 @@
 //!
 //! The publish comes first, under one snapshot write lock; then every other effect in the
 //! outcome's order, each taking its own lock only after the snapshot lock dropped; then the
-//! wake. No lock is held across an effect, so no session, drawer or navigation lock ever nests
-//! in the snapshot lock.
+//! wake. The snapshot lock is held across no effect, so no session, drawer or navigation lock
+//! ever nests in it.
 
 use std::collections::HashMap;
 use std::path::PathBuf;

@@ -500,8 +500,8 @@ local function emit_cursor(chan, buf, win)
 	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
 end
 
--- The scan runs inside nvim_win_set_buf with the scratch's window current, so the source's cursor
--- is read from a normal window that shows it, if any does.
+-- The scan can run with a preview scratch's window current, as after wolf_open_preview, so the
+-- source's cursor is read from a normal window that shows it, if any does.
 local function emit_cursor_shown(chan, buf)
 	for _, w in ipairs(vim.fn.win_findbuf(buf)) do
 		if vim.fn.win_gettype(w) == "" then

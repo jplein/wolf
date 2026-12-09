@@ -9,7 +9,8 @@
 //!   [`Snapshot`](crate::render::Snapshot), and returns a [`FoldOutcome`].
 //! - `effects` carries the outcome out: it publishes into the shared snapshot under one write
 //!   lock, then reaches the rest of core with no snapshot lock held, then fires the front-end
-//!   wake. No lock is held across an `.await`.
+//!   wake. The snapshot lock is never held across an `.await`; the fold's own lock is, as the
+//!   handler's `fold` field says.
 
 pub mod decode;
 mod effects;
