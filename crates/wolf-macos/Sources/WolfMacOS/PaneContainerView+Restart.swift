@@ -30,13 +30,12 @@ extension PaneContainerView {
   /// Core's pane model starts over, its panes, zoom and focus included, and puts the tab's
   /// terminals and drawer back once a pane binds. The view drops what it keeps by window
   /// handle, since a fresh nvim numbers its windows from 1000 again: a divider drag, every
-  /// captured view, every preview web view and per-window preview map, and every terminal
+  /// saved scroll still waiting, every preview web view and per-window preview map, and every terminal
   /// view. `pendingRestoreViews` is kept, as core keeps a saved tab still waiting to be
   /// rebuilt, and so is `reportedArea`, which core keeps too.
   func resetAfterRestart() {
     activeDivider = nil
     draggingDrawerEdge = false
-    paneViews.removeAll()
     pendingSavedScrolls.removeAll()
     for win in Array(previewWebViews.keys) {
       removePreviewWebView(win)

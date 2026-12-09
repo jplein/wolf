@@ -51,7 +51,7 @@ The falsifying edits are in production code only; each should turn its own ID re
 | P1  | premise: the current window shows ``zb.md`` and ``W_za`` still shows ``za.md`` | none | n/a |
 | C1  | after ``:WolfZoomPane``: ``cur == W_zb``, ``w(W_zb) == L1.w``, ``h(W_zb) == L1.h``, and ``W_za`` still listed with ``w < L1.w`` (hidden, kept at its size) | the ``case .zoomPane:`` body becomes ``break`` | C1 (zb about half of L1.w) |
 | Q   | each launch exits with status 0 within ``QUIT_TIMEOUT_S`` of ``:WolfQuitApplication`` | the ``case .quitApplication:`` body becomes ``break`` | Q, at its first check in run 1; the harness then kills the app |
-| R1  | run 1's window state: one window; one tab; tab ``directory == P``; root a ``vertical`` layout of exactly two ``edit`` panes, tails ``za.md`` then ``zb.md``; tab ``zoomed == 1`` | ``WolfWindowController.liveTab()``: drop the ``zoomed: paneContainer.zoomedPaneId`` argument to ``SessionSeam.gatherTab`` (it defaults to ``nil``) | R1 (no leaf zoomed) |
+| R1  | run 1's window state: one window; one tab; tab ``directory == P``; root a ``vertical`` layout of exactly two ``edit`` panes, tails ``za.md`` then ``zb.md``; tab ``zoomed == 1`` | ``crates/wolf-core/src/saved_tab.rs``, ``captured_tab``: write ``zoomed: None`` | R1 (no leaf zoomed) |
 | P2  | premise: see the scenario | none | n/a |
 | R2  | run 2: two editor windows, no drawer; the current one shows ``zb.md`` at ``w == L1.w`` and ``h == L1.h``; the other window ``w < L1.w`` | ``crates/wolf-core/src/pane_model/restore.rs``, ``restore_extras``: delete its last ``if let Some(RestoreTarget::Pane(id)) = targets.zoom { self.apply_zoom(ZoomEvent::Restore(id)); }`` block, the re-zoom of a saved leaf zoom with no drawer | R2 (zb about half of L1.w) |
 | C2  | after ``:WolfTerminal`` in run 2: exactly one drawer window (``w:wolf_drawer``), which is current, with ``0 < h < L1.h`` | the ``case .terminal:`` body becomes ``break`` | C2 (no drawer) |
@@ -899,7 +899,7 @@ def check_saved_zoom(state_path: str, project: str) -> None:
         raise SmokeFailure(
             "R1",
             f"run 1 saved zoomed {tab.get('zoomed')!r}; want 1, the zb.md pane. null means the "
-            "save wrote no zoom: liveTab() did not pass zoomedPaneId to SessionSeam.gatherTab. "
+            "save wrote no zoom: core's captured_tab (wolf_core::saved_tab) dropped the zoom. "
             f"0 means the zoom went to the wrong pane. {where}",
         )
 

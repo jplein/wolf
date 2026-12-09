@@ -7,78 +7,11 @@ import XCTest
 
 final class SessionSeamTests: XCTestCase {
 
-  private typealias Content = [PaneId: SessionSeam.LeafContent]
-
-  private let p1: PaneId = 1
-  private let p2: PaneId = 2
-  private let p3: PaneId = 3
-
-  /// A folder view's reported working directory.
+  /// A folder tab's directory.
   private let folder = "/Users/alice/projects/notes"
 
-  /// What Neovim reports as the cwd of a view with no folder: its launch directory, home.
-  /// It must never be persisted as the tab's folder.
-  private let home = "/Users/alice"
-
-  /// Three distinct files, none named after anything the assertions look for but its own leaf.
-  private let fileA = "/Users/alice/projects/notes/alpha.md"
-  private let fileB = "/Users/alice/projects/notes/beta.md"
+  /// The file of the orphan tab, named after nothing the assertions look for but its own tab.
   private let fileC = "/Users/alice/projects/notes/gamma.md"
-
-  /// The tab the restore seeded a view with: the saved state that must survive a refusal.
-  private var seed: RestoreSeam.SavedTab {
-    RestoreSeam.SavedTab(
-      cwd: folder, sidebarVisible: false,
-      layout: .split(
-        orientation: .horizontal, weights: [0.7, 0.3],
-        children: [
-          .leaf(path: fileA, preview: false), .leaf(path: fileB, preview: false),
-        ]))
-  }
-
-  /// A live tab that differs from `seed` in every field.
-  private var live: RestoreSeam.SavedTab {
-    RestoreSeam.SavedTab(
-      cwd: "/Users/alice/projects/other", sidebarVisible: true,
-      layout: .leaf(path: fileC, preview: false))
-  }
-
-  /// `[p1, [p2 / p3]]`: a vertical split whose second child is a horizontal split.
-  private var nested: PaneLayout {
-    .split(
-      orientation: .vertical,
-      children: [
-        .leaf(p1),
-        .split(orientation: .horizontal, children: [.leaf(p2), .leaf(p3)], weights: [0.25, 0.75]),
-      ],
-      weights: [0.6, 0.4])
-  }
-
-  /// The drawer's pane id in the gather tests: no leaf of `nested`.
-  private let drawer: PaneId = 9
-
-  /// Three distinct edit leaves over `nested`, in depth-first order.
-  private var nestedContent: Content {
-    [p1: .buffer(path: fileA), p2: .buffer(path: fileB), p3: .buffer(path: fileC)]
-  }
-
-  private func gather(
-    hasFolder: Bool = true, cwd: String? = nil, sidebarVisible: Bool = true,
-    layout: PaneLayout, content: Content, zoomed: PaneId? = nil,
-    views: [PaneId: SavedPaneView] = [:], active: PaneId? = nil,
-    drawer: SessionSeam.LiveDrawer? = nil, sidebar: RestoreSeam.SavedSidebar = .init()
-  ) -> SessionSeam.TabGather {
-    SessionSeam.gatherTab(
-      hasFolder: hasFolder, cwd: cwd ?? folder, sidebarVisible: sidebarVisible, layout: layout,
-      content: content, zoomed: zoomed, views: views, active: active, drawer: drawer,
-      sidebar: sidebar)
-  }
-
-  /// The tab a ready gather persists, or `nil` for a refusal.
-  private func readyTab(_ gather: SessionSeam.TabGather) -> RestoreSeam.SavedTab? {
-    guard case .ready(let tab) = gather else { return nil }
-    return tab
-  }
 
   // MARK: - Closing a view (C2)
 
@@ -232,212 +165,6 @@ final class SessionSeamTests: XCTestCase {
         + "no session is ever written")
   }
 
-  // MARK: - Gathering a tab (C3a, C5)
-
-  func testAnEmptyStateLonePaneContributesNoLayout() {
-    XCTAssertEqual(
-      gather(
-        hasFolder: false, cwd: home, sidebarVisible: false, layout: .leaf(p1),
-        content: [p1: .buffer(path: "")]),
-      .ready(RestoreSeam.SavedTab(cwd: "", sidebarVisible: false, layout: nil)),
-      "an empty-state lone unnamed pane is saved with cwd \"\" and no layout: a layout "
-        + "persists an empty leaf, and the launch cwd (home) as cwd restores home as a folder")
-    XCTAssertEqual(
-      gather(layout: .leaf(p1), content: [p1: .buffer(path: fileA)]),
-      .ready(
-        RestoreSeam.SavedTab(
-          cwd: folder, sidebarVisible: true, layout: .leaf(path: fileA, preview: false))),
-      "a lone pane showing a file must persist its one leaf; nil drops the file at relaunch")
-    XCTAssertEqual(
-      gather(layout: .leaf(p1), content: [p1: .preview(source: fileA)]),
-      .ready(
-        RestoreSeam.SavedTab(
-          cwd: folder, sidebarVisible: true, layout: .leaf(path: fileA, preview: true))),
-      "a lone preview pane must persist a preview leaf; nil or preview: false loses the preview")
-  }
-
-  func testEveryLeafResolvesByItsWindow() {
-    let expected = SavedPaneNode.split(
-      orientation: .vertical, weights: [0.6, 0.4],
-      children: [
-        .leaf(path: fileA, preview: false),
-        .split(
-          orientation: .horizontal, weights: [0.25, 0.75],
-          children: [.leaf(path: fileB, preview: true), .leaf(path: "", preview: false)]),
-      ])
-    XCTAssertEqual(
-      gather(
-        layout: nested,
-        content: [p1: .buffer(path: fileA), p2: .preview(source: fileB), p3: .buffer(path: "")]),
-      .ready(RestoreSeam.SavedTab(cwd: folder, sidebarVisible: true, layout: expected)),
-      "each leaf must carry its own window's content and the tree its weights: a path of \"\" "
-        + "loses a file, preview: false reopens a preview as an editor, other weights resize "
-        + "the panes, and .refuse writes nothing for a fully reported tab")
-  }
-
-  func testATerminalPanePersistsAsATerminalLeaf() {
-    let sub = "/Users/alice/projects/notes/sub"
-    XCTAssertEqual(
-      gather(
-        layout: .split(
-          orientation: .vertical, children: [.leaf(p1), .leaf(p2)], weights: [0.5, 0.5]),
-        content: [p1: .buffer(path: fileA), p2: .terminal(cwd: sub)]),
-      .ready(
-        RestoreSeam.SavedTab(
-          cwd: folder, sidebarVisible: true,
-          layout: .split(
-            orientation: .vertical, weights: [0.5, 0.5],
-            children: [
-              .leaf(path: fileA, preview: false),
-              .leaf(path: sub, preview: false, terminal: true),
-            ]))),
-      "a terminal pane must persist as a terminal leaf carrying its cwd; terminal: false means "
-        + ".terminal is mapped like .buffer and the pane restores as an editor of its directory")
-    XCTAssertEqual(
-      gather(layout: .leaf(p1), content: [p1: .terminal(cwd: "")]),
-      .ready(
-        RestoreSeam.SavedTab(
-          cwd: folder, sidebarVisible: true,
-          layout: .leaf(path: "", preview: false, terminal: true))),
-      "a lone terminal pane with no known cwd must still persist its leaf; nil means it was "
-        + "taken for the empty-state lone pane")
-  }
-
-  func testAnUnreportedLeafRefusesTheTab() {
-    XCTAssertEqual(
-      gather(
-        layout: nested,
-        content: [p1: .buffer(path: fileA), p2: .unreported, p3: .buffer(path: fileC)]),
-      .refuse,
-      "a leaf whose window is not reported yet must refuse the tab; .ready writes that leaf "
-        + "as an empty path (or the startup Untitled.md) and the file is lost at relaunch")
-    XCTAssertEqual(
-      gather(layout: nested, content: [p1: .buffer(path: fileA), p3: .buffer(path: fileC)]),
-      .refuse,
-      "a leaf missing from content (no window bound yet) must refuse the tab like .unreported")
-    XCTAssertEqual(
-      gather(layout: .leaf(p1), content: [p1: .unreported]), .refuse,
-      "an unreported lone pane must refuse the tab; .ready commits it layout-less, which "
-        + "restores as an empty pane")
-    XCTAssertEqual(
-      gather(layout: .leaf(p1), content: [:]), .refuse,
-      "a lone pane with no window yet must refuse the tab, as the launch commit sees it")
-  }
-
-  func testAFolderTabWithNoReportedCwdRefuses() {
-    let content: Content = [p1: .buffer(path: fileA)]
-    XCTAssertEqual(
-      gather(hasFolder: true, cwd: "", layout: .leaf(p1), content: content), .refuse,
-      "a folder view whose cwd is not reported yet must refuse: .ready writes cwd \"\", "
-        + "which restores the folder as the empty state")
-    XCTAssertEqual(
-      gather(hasFolder: true, cwd: folder, layout: .leaf(p1), content: content),
-      .ready(
-        RestoreSeam.SavedTab(
-          cwd: folder, sidebarVisible: true, layout: .leaf(path: fileA, preview: false))),
-      "the same tab with its cwd reported must be ready; .refuse here means the refusal "
-        + "above holds for every tab, not for a missing cwd")
-  }
-
-  /// S3: a zoomed leaf persists as the leaf's mark, and a zoomed drawer as `drawer.zoomed`.
-  func testGatherTabPersistsTheZoomedLeafAndAZoomedDrawer() {
-    let open = SessionSeam.LiveDrawer(pane: drawer, share: 0.4)
-    func leaves(zoomingB: Bool) -> SavedPaneNode {
-      .split(
-        orientation: .vertical, weights: [0.6, 0.4],
-        children: [
-          .leaf(path: fileA, preview: false),
-          .split(
-            orientation: .horizontal, weights: [0.25, 0.75],
-            children: [
-              .leaf(path: fileB, preview: false, zoomed: zoomingB),
-              .leaf(path: fileC, preview: false),
-            ]),
-        ])
-    }
-
-    let onPane = readyTab(gather(layout: nested, content: nestedContent, zoomed: p2, drawer: open))
-    XCTAssertEqual(
-      onPane?.layout, leaves(zoomingB: true),
-      "zoomed on pane 2, the saved layout must mark its leaf, beta.md, and no other. No mark"
-        + " means gatherTab drops the zoom from the saved state, so a relaunch restores unzoomed")
-    XCTAssertEqual(
-      onPane?.drawer, RestoreSeam.SavedDrawer(open: true, share: 0.4, zoomed: false),
-      "zoomed on pane 2, the open drawer must persist unzoomed; zoomed: true means drawer.zoomed"
-        + " is set for any zoom rather than for the drawer's own")
-
-    let onDrawer = readyTab(
-      gather(layout: nested, content: nestedContent, zoomed: drawer, drawer: open))
-    XCTAssertEqual(
-      onDrawer?.layout, leaves(zoomingB: false),
-      "zoomed on the drawer, which is no leaf of the layout, the saved layout must mark no leaf")
-    XCTAssertEqual(
-      onDrawer?.drawer, RestoreSeam.SavedDrawer(open: true, share: 0.4, zoomed: true),
-      "zoomed on the drawer, the saved drawer must carry zoomed: true; false means a zoomed"
-        + " drawer persists unzoomed and a relaunch shows every pane")
-  }
-
-  /// S2: the focus, the drawer, each leaf's view and the sidebar reach the saved tab.
-  func testGatherTabPersistsFocusDrawerViewsAndSidebar() {
-    let open = SessionSeam.LiveDrawer(pane: drawer, share: 0.4)
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent, active: p2, drawer: open))?
-        .focused, .pane(1),
-      "active on pane 2, depth-first leaf 1, the saved focus must be .pane(1); nil means the"
-        + " focus is not gathered, and .pane(2) that it is the pane id rather than the index")
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent, active: drawer, drawer: open))?
-        .focused, .drawer,
-      "active on the open drawer, the saved focus must be .drawer; nil means an active drawer is"
-        + " taken for a pane that is no leaf")
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent, active: drawer))?.focused, nil,
-      "with no drawer passed, an active id that is no leaf must persist no focus")
-
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent, drawer: open))?.drawer,
-      RestoreSeam.SavedDrawer(open: true, share: 0.4),
-      "an open drawer at a share of 0.4 must persist open at 0.4; open: false means a drawer"
-        + " with a pane is taken for a closed one")
-    XCTAssertEqual(
-      readyTab(
-        gather(
-          layout: nested, content: nestedContent,
-          drawer: SessionSeam.LiveDrawer(pane: nil, share: 0.25)))?.drawer,
-      RestoreSeam.SavedDrawer(open: false, share: 0.25),
-      "a closed drawer must persist closed, keeping its share of 0.25")
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent))?.drawer, nil,
-      "with no drawer passed, the saved tab must carry none")
-
-    let edited = SavedPaneView(cursor: .init(line: 12, col: 4), topLine: 7)
-    let scrolled = SavedPaneView(scroll: 0.25)
-    XCTAssertEqual(
-      readyTab(
-        gather(layout: nested, content: nestedContent, views: [p1: edited, p3: scrolled]))?
-        .layout?.leafViews,
-      [edited, SavedPaneView(), scrolled],
-      "each leaf must carry its own pane's view, and pane 2, which has none, an empty one;"
-        + " empty views throughout mean gatherTab does not pass `views` to encode")
-
-    let sidebar = RestoreSeam.SavedSidebar(
-      mode: .search, query: "TODO", caseSensitive: true, useRegex: false, allFiles: true)
-    XCTAssertEqual(
-      readyTab(gather(layout: nested, content: nestedContent, sidebar: sidebar))?.sidebar,
-      sidebar,
-      "the sidebar must pass through to the saved tab; SavedSidebar() means it is dropped")
-
-    let empty = readyTab(
-      gather(
-        hasFolder: false, cwd: home, layout: .leaf(p1), content: [p1: .buffer(path: "")],
-        active: p1, drawer: open, sidebar: sidebar))
-    XCTAssertEqual(
-      empty,
-      RestoreSeam.SavedTab(cwd: "", sidebarVisible: true, layout: nil, sidebar: sidebar),
-      "a view without a folder must persist its sidebar with no layout, focus or drawer; a focus"
-        + " or a drawer here is restored into a tab with no panes")
-  }
-
   /// S4: the quit captures every view, then commits, then flushes, then tears every view down.
   func testTerminateCapturesEveryViewBeforeTheFinalWriteAndFlushesBeforeTeardown() {
     var log: [String] = []
@@ -449,74 +176,6 @@ final class SessionSeamTests: XCTestCase {
       "every view must be captured before the final write, and the write flushed before any"
         + " Neovim exits (§4). A commit before a capture writes the cursors of the last focus"
         + " change; a teardown before the flush can lose the write")
-  }
-
-  // MARK: - Contribution and its cache (C1, C5, C6, C7)
-
-  func testARefusedGatherContributesTheCache() {
-    XCTAssertEqual(
-      SessionSeam.contribution(mayGather: true, gather: .refuse, cache: seed), seed,
-      "a refused gather must contribute the cached tab: nil drops the window's files from "
-        + "the window state, which is how a launch commit erased every restored tab")
-    XCTAssertNil(
-      SessionSeam.contribution(mayGather: true, gather: .refuse, cache: nil),
-      "a refused gather with no cache contributes nothing rather than an invented tab")
-  }
-
-  func testAReadyGatherReplacesTheCache() {
-    XCTAssertEqual(
-      SessionSeam.contribution(mayGather: true, gather: .ready(live), cache: seed), live,
-      "a ready gather must replace the cache; returning the cache freezes the session at "
-        + "launch, so files opened since are never saved")
-  }
-
-  func testAShutGateNeverGathers() {
-    var gathered = false
-    func recordingGather() -> SessionSeam.TabGather {
-      gathered = true
-      return .ready(live)
-    }
-    XCTAssertEqual(
-      SessionSeam.contribution(mayGather: false, gather: recordingGather(), cache: seed), seed,
-      "a shut gate must contribute the cache: the live tab of a failed or missing-folder "
-        + "restore overwrites the saved folder and files")
-    XCTAssertFalse(gathered, "a shut gate must not evaluate the gather, which reads the FFI")
-
-    gathered = false
-    XCTAssertEqual(
-      SessionSeam.contribution(mayGather: true, gather: recordingGather(), cache: seed), live,
-      "an open gate must evaluate the gather and contribute its tab")
-    XCTAssertTrue(
-      gathered, "the recording gather never ran with the gate open, so the check above is void")
-  }
-
-  func testAFailedRestoreKeepsTheSeed() {
-    XCTAssertFalse(
-      SessionSeam.mayGather(hasFolder: true, restoredCwd: folder, restoreFailed: true),
-      "a view whose rebuild failed shows one fallback pane; gathering it replaces the saved "
-        + "split and files with that pane")
-    XCTAssertFalse(
-      SessionSeam.mayGather(hasFolder: true, restoredCwd: nil, restoreFailed: true),
-      "restoreFailed alone must shut the gate, whatever the restored cwd")
-    XCTAssertTrue(
-      SessionSeam.mayGather(hasFolder: true, restoredCwd: folder, restoreFailed: false),
-      "a restored folder view whose rebuild succeeded must gather, or its later edits are lost")
-  }
-
-  func testAMissingRestoredFolderKeepsTheSeedUntilAFolderOpens() {
-    XCTAssertFalse(
-      SessionSeam.mayGather(hasFolder: false, restoredCwd: "/Volumes/gone", restoreFailed: false),
-      "a view restored to the empty state because its saved folder was missing must keep "
-        + "its seed: gathering writes the empty state over the folder and its files")
-    XCTAssertTrue(
-      SessionSeam.mayGather(hasFolder: true, restoredCwd: "/Volumes/gone", restoreFailed: false),
-      "once that view opens a folder it must gather again, or the new folder is never saved")
-    XCTAssertTrue(
-      SessionSeam.mayGather(hasFolder: false, restoredCwd: "", restoreFailed: false),
-      "a view restored from a saved empty state has nothing to keep and must gather")
-    XCTAssertTrue(
-      SessionSeam.mayGather(hasFolder: false, restoredCwd: nil, restoreFailed: false),
-      "a view that was never restored must gather")
   }
 
   // MARK: - Orphaned slots (C6)
@@ -555,28 +214,30 @@ final class SessionSeamTests: XCTestCase {
   private let frame2 = CGRect(x: 300, y: 40, width: 1000, height: 700)
   private let frameO = CGRect(x: 600, y: 60, width: 900, height: 500)
 
-  /// A lone-leaf folder tab on `file`, distinct per file.
+  /// A lone-leaf folder tab on `file`: an orphan, a saved tab no core holds.
   private func savedTab(_ file: String) -> RestoreSeam.SavedTab {
     RestoreSeam.SavedTab(
       cwd: folder, sidebarVisible: true, layout: .leaf(path: file, preview: false))
   }
 
-  /// `W1`: tab 1 contributes nothing, tabs 2 and 3 contribute, and `selected` is selected.
-  private func w1(selected: Int) -> SessionSeam.LiveWindow {
+  /// The core tab ID of live tab `id`, distinct per tab.
+  private func wolfTabId(_ id: Int) -> String {
+    "00000000-0000-4000-8000-00000000000\(id)"
+  }
+
+  private func liveTab(_ id: Int) -> SessionSeam.LiveTab {
+    SessionSeam.LiveTab(id: id, wolfTabId: wolfTabId(id))
+  }
+
+  /// `W1`: tabs 1, 2 and 3, `selected` selected.
+  private func w1(selected: Int?) -> SessionSeam.LiveWindow {
     SessionSeam.LiveWindow(
-      frame: frame1,
-      tabs: [
-        SessionSeam.LiveTab(id: 1, tab: nil),
-        SessionSeam.LiveTab(id: 2, tab: savedTab(fileA)),
-        SessionSeam.LiveTab(id: 3, tab: savedTab(fileB)),
-      ],
-      selected: selected)
+      frame: frame1, tabs: [liveTab(1), liveTab(2), liveTab(3)], selected: selected)
   }
 
   /// `W2`: tab 4 alone, selected.
   private var w2: SessionSeam.LiveWindow {
-    SessionSeam.LiveWindow(
-      frame: frame2, tabs: [SessionSeam.LiveTab(id: 4, tab: savedTab(fileC))], selected: 4)
+    SessionSeam.LiveWindow(frame: frame2, tabs: [liveTab(4)], selected: 4)
   }
 
   /// Tab 3 focused last, tab 2 before it, and tab 4 first.
@@ -588,7 +249,7 @@ final class SessionSeamTests: XCTestCase {
     return stacking
   }
 
-  func testTheWindowStateIsInStackingOrderWithEachWindowsContributingTabs() {
+  func testTheWindowStateIsInStackingOrderWithEachWindowsCoreTabs() {
     let windows = SessionSeam.windowState(
       live: [w2, w1(selected: 3)], stacking: focusOrder, orphans: [])
     XCTAssertEqual(
@@ -597,40 +258,39 @@ final class SessionSeamTests: XCTestCase {
         + "second; [W2, W1] means windowState keeps the input order, not the stacking order")
     guard let first = windows.first else { return }
     XCTAssertEqual(
-      first.tabs, [savedTab(fileA), savedTab(fileB)],
-      "W1 must hold the two tabs that contribute, in tab order; tab 1 contributes nothing")
+      first.tabs, [1, 2, 3].map { .core(id: wolfTabId($0)) },
+      "W1 must name each of its tabs by its core tab ID, in tab order; a missing tab is one the"
+        + " commit left for its core to fill, which only the store may judge")
     XCTAssertEqual(
-      first.activeTab, 1,
-      "the selected tab 3 is the second contributing tab; 2 means activeTab indexes every "
-        + "live tab, the one that contributes nothing included, which points past the end")
+      first.activeTab, 2,
+      "the selected tab 3 is W1's third tab, so activeTab must be 2")
     XCTAssertEqual(
-      first.recency, [1, 0],
-      "tab 3 was focused after tab 2, so recency lists index 1 first; [0, 1] means recency "
-        + "is the tab order")
+      first.recency, [2, 1, 0],
+      "tab 3 was focused after tab 2, and tab 1 never, so recency lists index 2, then 1, then 0;"
+        + " [0, 1, 2] means recency is the tab order")
     XCTAssertEqual(
       windows.map(\.minimized), [false, false], "neither window was minimized")
   }
 
-  func testASelectedTabThatContributesNothingFallsBackToTheMostRecentTab() {
+  func testAWindowWithNoSelectedTabTakesTheMostRecentTab() {
     let windows = SessionSeam.windowState(
-      live: [w2, w1(selected: 1)], stacking: focusOrder, orphans: [])
+      live: [w2, w1(selected: nil)], stacking: focusOrder, orphans: [])
     XCTAssertEqual(
       windows.first?.frame, frame1, "premise: W1 comes first, as in the sibling test")
     XCTAssertEqual(
-      windows.first?.activeTab, 1,
-      "the selected tab 1 contributes nothing, so the active tab must be the most recently "
-        + "focused contributing one, tab 3 at index 1; 0 means the fallback is the first tab")
+      windows.first?.activeTab, 2,
+      "with no tab selected the active tab must be the most recently focused one, tab 3 at"
+        + " index 2; 0 means the fallback is the first tab")
   }
 
-  func testAWindowWithNoContributingTabIsDropped() {
-    let empty = SessionSeam.LiveWindow(
-      frame: frameO, tabs: [SessionSeam.LiveTab(id: 5, tab: nil)], selected: 5)
+  func testAWindowWithNoTabIsDropped() {
+    let empty = SessionSeam.LiveWindow(frame: frameO, tabs: [], selected: nil)
     let windows = SessionSeam.windowState(
       live: [empty, w2], stacking: focusOrder, orphans: [])
     XCTAssertEqual(
       windows.map(\.frame), [frame2],
-      "a window none of whose tabs contributes must be absent; a window with no tabs is not "
-        + "a §2 window, and an extra entry here writes one")
+      "a window with no tab must be absent; a window with no tabs is not a §2 window, and an"
+        + " extra entry here writes one")
   }
 
   func testOrphansMergeByMinimizedThenStackingOrder() {
@@ -639,7 +299,8 @@ final class SessionSeamTests: XCTestCase {
     stacking.focus(2)
     stacking.minimize([1, 2, 3])
     let orphan = WindowStateCodec.Window(
-      frame: frameO, activeTab: 0, minimized: false, tabs: [savedTab(fileC)], recency: [])
+      frame: frameO, activeTab: 0, minimized: false, tabs: [.saved(savedTab(fileC))],
+      recency: [])
     let windows = SessionSeam.windowState(
       live: [w1(selected: 2), w2], stacking: stacking, orphans: [orphan])
     XCTAssertEqual(
@@ -651,5 +312,8 @@ final class SessionSeamTests: XCTestCase {
       windows.map(\.minimized), [false, false, true],
       "W1's tabs were all minimized through the stacking, so its window must be written "
         + "minimized; false means windowState never asks the stacking")
+    XCTAssertEqual(
+      windows.dropFirst().first?.tabs, [.saved(savedTab(fileC))],
+      "the orphan must keep its saved tab as given")
   }
 }

@@ -13,7 +13,7 @@
 //! The smokes that click a tab, through [`tab_bar_y`] and [`two_tab_x`], pin
 //! `gtk-titlebar-style: native`, because those points are on the tab bar's own row.
 
-use wolf_core::app_state::{Drawer, Frame, Sidebar, SidebarMode, Tab, TabContent};
+use wolf_core::app_state::{Drawer, Frame, Sidebar, SidebarMode, Tab, TabContent, WindowEntry};
 
 use super::panes::TABS_FIRST_TAB_CENTRE_FRACTION;
 use super::pointer::SCROLL_AXIS_VALUE;
@@ -82,7 +82,15 @@ pub(crate) fn plant_window_state(smoke: &str, cwd: &Path, planted: &WindowState)
             .iter()
             .map(|window| (0..window.tabs.len()).collect())
             .collect();
-        store.submit(planted.clone(), recency);
+        store.submit(
+            planted
+                .windows
+                .iter()
+                .cloned()
+                .map(WindowEntry::from)
+                .collect(),
+            recency,
+        );
         assert!(
             store.flush(PLANT_FLUSH),
             "{smoke}: planting the window state in {} did not flush within {PLANT_FLUSH:?}, so \

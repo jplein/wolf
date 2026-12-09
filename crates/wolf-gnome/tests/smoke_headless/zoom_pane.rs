@@ -1712,7 +1712,7 @@ fn a_zoomed_pane_survives_relaunch_under_cage() {
         Some(PaneRef::Pane(1)),
         "{SMOKE}: run 1 saved the tab's zoom as {:?}; want Some(Pane(1)), \
          {RELAUNCH_ZOOMED_FILE}'s depth-first index. None means the save side wrote no zoom: \
-         `layout_snapshot` answered no index for the zoomed pane. Some(Pane(0)) means it \
+         core's `captured_tab` named no pane for the zoom. Some(Pane(0)) means it \
          indexes the wrong pane; Some(Drawer) means it took the pane for the drawer. File: {}",
         tab.content.zoomed,
         run1_state_file.display()

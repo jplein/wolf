@@ -204,7 +204,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let tabCore = startTabCore(launchCwd: tab.launchCwd)
       else { continue }
       let restoredTab = RestoredTabState(
-        saved: loadedTab.saved, rebuild: tab.hasFolder ? loadedTab.rebuild : nil)
+        saved: loadedTab.saved, tab: loadedTab.tab, rebuild: tab.hasFolder ? loadedTab.rebuild : nil
+      )
       let controller = makeController(
         tabId: mintTabId(), tabCore: tabCore, restoredTab: restoredTab, placement: .system,
         hasFolder: tab.hasFolder)
@@ -235,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       return WindowStateCodec.Window(
         frame: window.frame ?? .zero,
         activeTab: orphan.positions.firstIndex(of: window.activeTab) ?? 0,
-        minimized: window.minimized, tabs: orphan.positions.map { window.tabs[$0].saved },
+        minimized: window.minimized, tabs: orphan.positions.map { .saved(window.tabs[$0].saved) },
         recency: [])
     }
   }
@@ -925,7 +926,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       saved: RestoreSeam.SavedTab(
         cwd: directory, sidebarVisible: saved.sidebarVisible, layout: saved.layout,
         focused: saved.focused, sidebar: saved.sidebar, drawer: saved.drawer),
-      rebuild: project.tab.rebuild)
+      tab: project.tab.tab, rebuild: project.tab.rebuild)
   }
 
   /// Raises the tab whose `tabId` equals `tabId` (the palette's "Switch to
@@ -983,15 +984,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// are not torn down count. Windows are grouped by their native tab group (a solo
   /// window is its own group); tab order comes from `tabGroup.windows`. Each group's
   /// frame is its selected tab's normal frame, else any member's, else the selected
-  /// window's frame. Every tab contributes its `persistedTab()`, and
-  /// `SessionSeam.windowState` orders the windows by the stacking order and merges
+  /// window's frame. Every tab hands its core its folder flag and sidebar
+  /// (`pushTabState()`) and is named by its core's tab ID, since each core posts its own tab,
+  /// and `SessionSeam.windowState` orders the windows by the stacking order and merges
   /// `orphanWindows` in. `SessionSeam.committedWindows` decides whether anything is
   /// committed at all: `nil` commits nothing.
   private func gatherTree() -> [WindowStateCodec.Window]? {
     let gathered = liveGroups().map { group in
       SessionSeam.LiveWindow(
         frame: group.normalFrame ?? group.selectedWindow.frame,
-        tabs: group.members.map { SessionSeam.LiveTab(id: $0.tabId, tab: $0.persistedTab()) },
+        tabs: group.members.map { member in
+          member.pushTabState()
+          return SessionSeam.LiveTab(id: member.tabId, wolfTabId: member.tabCore.wolfTabId)
+        },
         selected: group.selected?.tabId)
     }
     return SessionSeam.committedWindows(

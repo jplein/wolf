@@ -668,15 +668,14 @@ fn second_core_on_a_live_owners_file_shows_no_swap_notice() {
 /// stale swap for `<cwd>/Untitled.md`, so on restart the fresh nvim's `VimEnter` naming
 /// consults `_G.wolf_untitled_swap_exists`, sees that swap and names its OWN startup
 /// buffer `<cwd>/Untitled 2.md` — leaving `<cwd>/Untitled.md` unclaimed, so the
-/// subsequent Tier-1 reopen `:e <cwd>/Untitled.md` genuinely LOADS the file into a new
+/// restart's own Tier-1 reopen of `<cwd>/Untitled.md` genuinely LOADS the file into a new
 /// buffer, whose `BufNew` re-arm drops `'shortmess'` `A` for the dead owner's swap, so
 /// `SwapExists` fires and silently recovers (`v:swapchoice = "r"`). Without that name
 /// avoidance the startup buffer would itself have taken `<cwd>/Untitled.md` WITHOUT
 /// loading it, the reopen would merely have switched to that already-named empty buffer,
 /// `SwapExists` would NOT have fired and the dead owner's unsaved edit would be lost
-/// ("shadowed"). This drives EXACTLY the `nvim_restart.rs` Tier-1 reopen path
-/// (`open_files` -> reopen) and asserts the typed text is recovered, so it is
-/// the end-to-end guard that the shadow stays PREVENTED.
+/// ("shadowed"). The test sends no open of its own after the restart, and asserts the
+/// typed text is recovered, so it is the end-to-end guard that the shadow stays PREVENTED.
 #[test]
 fn restart_recovers_unsaved_untitled_buffer() {
     // Fresh, canonicalized cwd (stable across the restart => stable durable swap dir).
@@ -717,26 +716,17 @@ fn restart_recovers_unsaved_untitled_buffer() {
     ex_command(&core, "preserve");
     sleep(PRESERVE_SETTLE);
 
-    // Capture the Tier-1 set BEFORE the restart (respawn wipes the mirror). Reopen
-    // order: non-active first, ACTIVE last — EXACTLY as `nvim_restart.rs` does.
+    // The restart reopens the Tier-1 set it reads before the respawn wipes the mirror.
     let mirror = core
         .open_files()
         .expect("mirror must be present before the restart");
-    let active = mirror.active.clone();
-    let mut reopen: Vec<PathBuf> = mirror
-        .files
-        .iter()
-        .filter(|p| active.as_deref() != Some(p.as_path()))
-        .cloned()
-        .collect();
-    if let Some(a) = active {
-        reopen.push(a);
-    }
     assert!(
-        reopen
+        mirror
+            .files
             .iter()
             .any(|p| p.file_name().and_then(|s| s.to_str()) == Some("Untitled.md")),
-        "the captured Tier-1 reopen set must include Untitled.md, got {reopen:?}"
+        "the Tier-1 set the restart reopens must include Untitled.md, got {:?}",
+        mirror.files
     );
 
     // Crash nvim (SIGKILL: the swap owner dies WITHOUT cleaning up), wait for Dead.
@@ -763,13 +753,8 @@ fn restart_recovers_unsaved_untitled_buffer() {
         "nvim must be Alive after the restart"
     );
 
-    // Reopening <cwd>/Untitled.md must recover the dead owner's swap. It is a real load only because
-    // the fresh nvim named its startup buffer `Untitled 2.md`; otherwise that buffer would shadow it.
-    waiter.wait_for_flush(&core, FLUSH_TIMEOUT, || {
-        for path in &reopen {
-            core.send_input(InputEvent::Open { path: path.clone() });
-        }
-    });
+    // The restart's reopen of <cwd>/Untitled.md must recover the dead owner's swap. It is a real
+    // load only because the fresh nvim named its startup buffer `Untitled 2.md`.
 
     // The recovered buffer must show the edit on row 0; under the restart shadow SwapExists never
     // fires and row 0 is empty.
@@ -1292,12 +1277,15 @@ fn rename_onto_a_short_path_with_a_stale_swap_keeps_swap_off() {
     );
     let stale_bytes = std::fs::read(&stale).expect("failed to read the stale swap");
 
-    // Session 2, same cwd => same swap dir: a long-path buffer, saved onto Untitled.md.
-    core.restart_nvim().expect("restart_nvim should be Ok");
-    assert_eq!(
-        core.liveness(),
-        Liveness::Alive,
-        "nvim must be Alive after restart"
+    // Session 2, a cold start in the same cwd: a restart would reopen the crashed session's
+    // Untitled.md, which would then hold the name the save below targets.
+    let _ = core.shutdown();
+    let (core, waiter) = start_core_in(&cwd);
+    poll_until(
+        &waiter,
+        "session 2's initial editor window after attach",
+        || !core.read_snapshot().windows.is_empty(),
+        |&ok| ok,
     );
     open_fixture(&core, &waiter, &source);
     let before = current_swap_state(&core, &probe);

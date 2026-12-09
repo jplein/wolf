@@ -59,7 +59,7 @@ extension PaneContainerView {
     let win = activeWin
     guard win != 0 else { return nil }
     // `previews()` yields borrowed `FfiPreviewRef`s valid only for the loop body,
-    // so the path is copied out INSIDE the iteration (as `leafContents` does).
+    // so the path is copied out INSIDE the iteration.
     for preview in handle.previews() where preview.win() == win {
       return preview.source_path().toString()
     }
@@ -435,15 +435,20 @@ extension PaneContainerView {
 
   /// Caches the scroll state a preview page pushed out (invoked by that pane's
   /// `PreviewScrollStateHandler` on every cursor follow, every rAF-throttled user
-  /// scroll, and once at document start).
+  /// scroll, and once at document start), and reports its scroll fraction to core, which the
+  /// saved tab's next capture of the pane takes (`set_preview_scroll`).
   ///
-  /// Deliberately does NOTHING else — no repaint, no wake, no reload. It is a pure
-  /// cache write on the main thread, at most once per animation frame per preview,
-  /// whose only reader is the synchronous capture in `reloadDirtyPreviews`. A late
-  /// message for an already-removed window writes a dead entry, which the next
-  /// `syncPreviewWebViews` prune drops; that is benign.
+  /// Deliberately does NOTHING else — no repaint, no wake, no reload. It is a cache write
+  /// on the main thread, at most once per animation frame per preview, read by the
+  /// synchronous capture in `reloadDirtyPreviews`. Nothing is reported before the page has
+  /// loaded or while its saved scroll still waits to apply, since the page then shows a scroll
+  /// the user never chose. A late message for an already-removed window writes a dead entry,
+  /// which the next `syncPreviewWebViews` prune drops; that is benign.
   func recordPreviewScrollState(win: Int64, state: PreviewScrollSeam.ScrollState) {
     previewScrollStates[win] = state
+    if previewLoadedWins.contains(win), pendingSavedScrolls[win] == nil {
+      handle.set_preview_scroll(win, PreviewScrollSeam.scrollFraction(state))
+    }
   }
 
   /// Caches — or, with a `nil` selection, CLEARS — the selection a preview page

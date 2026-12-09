@@ -586,8 +586,8 @@ pub struct WinBuffer {
 ///
 /// Maintained out-of-band via the `wolf_open_files` notification (the
 /// `WolfOpenFiles` autocmds in `runtime/nvim/init.lua`), replacing
-/// [`Snapshot::open_files`]. Read by [`crate::api::WolfCore::open_files`] BEFORE a
-/// restart, so the front-end can reopen the files a crashed nvim had open. Paths
+/// [`Snapshot::open_files`]. Read by [`crate::api::WolfCore::restart_nvim`] BEFORE a
+/// restart, so core reopens the files a crashed nvim had open. Paths
 /// are canonicalized (raw fallback).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TabFiles {

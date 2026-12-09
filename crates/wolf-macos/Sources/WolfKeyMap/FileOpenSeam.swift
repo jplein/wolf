@@ -108,7 +108,7 @@ public enum FileOpenSeam {
         WindowStateCodec.Window(
           frame: .zero, activeTab: 0, minimized: false,
           tabs: window.tabs.map {
-            RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil)
+            .saved(RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil))
           },
           recency: [])
       }

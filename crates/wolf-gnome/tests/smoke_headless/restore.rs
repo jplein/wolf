@@ -9,7 +9,7 @@ use super::pointer::{
 };
 use super::recovery::with_nvim_pid_helper;
 use super::*;
-use wolf_core::app_state::{Frame, Tab, TabContent};
+use wolf_core::app_state::{Frame, Tab, TabContent, WindowEntry};
 
 /// Pixels the single divider is dragged right in
 /// [`dragged_divider_weights_survive_relaunch_under_cage`].
@@ -1856,17 +1856,16 @@ fn single_pane_file_survives_relaunch_under_cage() {
             assert!(
                 !path.is_empty(),
                 "{SMOKE}: run 1 persisted a lone leaf with an EMPTY path. The pane was showing \
-                 {SOLO_FILE}, so this means `layout_snapshot` could not resolve the pane's buffer \
-                 path: either the pane had no resolved grid, or `pane_status(grid).abs_path` came \
-                 back empty because nvim had not reported its per-window buffer map yet. That is \
-                 precisely what `may_snapshot`'s `reported_windows >= 1` gate exists to prevent. \
+                 {SOLO_FILE}, so this means core's `captured_tab` wrote the leaf without its \
+                 buffer's path: nvim had not reported its per-window buffer map yet, which core's \
+                 capture must refuse, keeping its last good tab, rather than write as \"\". \
                  File: {}",
                 run1_state_file.display()
             );
             assert!(
                 !preview,
                 "{SMOKE}: run 1 persisted the lone pane as a preview. The pane was an editor on \
-                 {SOLO_FILE}, so `pane_layout::encode` mapped its `LeafContent` to the wrong kind; \
+                 {SOLO_FILE}, so core's `captured_tab` mapped its leaf content to the wrong kind; \
                  a preview here would make the restore call `wolf_preview_file` instead of \
                  `:edit`. File: {}",
                 run1_state_file.display()
@@ -1892,7 +1891,7 @@ fn single_pane_file_survives_relaunch_under_cage() {
              — they ride only inside the tab's `root` — so an arity guard makes the single most \
              common shape (one window, one tab, one pane, one file) persist its directory and \
              nothing else, and the file is not reopened on relaunch. That is the exact macOS bug \
-             this smoke exists to keep out of the GTK front-end; see `state_seam::tab_entry`. A \
+             this smoke exists to keep out of the GTK front-end; see core's `captured_tab`. A \
              LAYOUT here would instead mean the run-1 scenario somehow split the pane. File: {}",
             tab.content.root,
             run1_state_file.display()
@@ -2128,12 +2127,12 @@ fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &st
                      reported abs_path need not be string-equal to anything this test could \
                      construct — but the name itself is exact, and the three fixtures are \
                      deliberately different names. ANOTHER tab's file here means the tabs were \
-                     assembled or restored in the wrong ORDER, which the next gather writes back, \
+                     assembled or restored in the wrong ORDER, which the next capture writes back, \
                      so the swap compounds on every run. `Untitled.md` means that tab's `:e` never \
                      landed. An EMPTY path means the pane was resolved from a window that is in \
                      neither `Snapshot::previews` nor `Snapshot::win_buffers` and mapped to `\"\"` \
-                     instead of refusing — the silent-loss shape `pane_layout::resolve_leaves` \
-                     exists to make unreachable. File: {}",
+                     instead of refusing — the silent-loss shape core's `captured_tab` exists to \
+                     make unreachable. File: {}",
                     file.display()
                 );
             }
@@ -2205,14 +2204,14 @@ fn assert_frozen_tabs(smoke: &str, stage: &str, state_dir: &Path, diagnosis: &st
 ///
 /// ## What it does NOT prove
 ///
-/// **Nothing here observes a REFUSED gather.** `pane_layout::resolve_leaves`'
-/// all-or-nothing rule needs a leaf whose Neovim window has left both snapshot maps
-/// while its pane survives, which is timing-dependent under a compositor. Its table
-/// is what covers it.
+/// **Nothing here observes a REFUSED capture.** Core's `captured_tab` refuses a tab
+/// with a leaf whose Neovim window has left both snapshot maps while its pane
+/// survives, which is timing-dependent under a compositor.
+/// `crates/wolf-core/tests/saved_tab_rules.rs` is what covers it.
 ///
-/// **Nothing here rests on a SEED.** `tests/app_state_seam.rs`'s
-/// `a_restored_tab_contributes_its_saved_tab` covers a tab whose own gather never
-/// succeeds, which under a compositor needs its layout to bind no pane at all.
+/// **Nothing here rests on a SEED.** `crates/wolf-core/tests/saved_tab.rs` covers a
+/// tab whose own capture is refused, which under a compositor needs its layout to bind
+/// no pane at all.
 #[test]
 fn three_tabs_survive_a_relaunch_under_cage() {
     const SMOKE: &str = "three_tabs_survive_a_relaunch_under_cage";
@@ -2276,8 +2275,8 @@ fn three_tabs_survive_a_relaunch_under_cage() {
              Neovim each, when it quit, so this is the SAVE side and nothing else. ONE tab is the \
              red for two different defects, and the NAME the survivor carries tells them apart: \
              talfa.md means `state_seam::window_entry` truncated its tabs vec, since \
-             `truncate(1)` keeps the FIRST entry; tcharlie.md means `window::cached_window` \
-             gathered `tabs.selected()` alone instead of every entry, since that is the tab the \
+             `truncate(1)` keeps the FIRST entry; tcharlie.md means `window::window_entry` \
+             named `tabs.selected()` alone instead of every entry, since that is the tab the \
              user was on at the quit.",
         );
     }
@@ -2620,7 +2619,7 @@ fn two_windows_two_neovims_and_two_saved_sessions_under_cage() {
              {got:?}; want {expected:?}. Read it this way: a tab missing means the save dropped \
              it; a directory other than {project:?} means a tab's Neovim is not where the \
              scenario put it, and \"\" means that tab was saved as an empty tab; A's second tab \
-             with zoomed None means the zoom was not saved (`layout_snapshot` answers no index), \
+             with zoomed None means the zoom was not saved (core's `captured_tab` names no pane), \
              and Some(Pane(0)) that it names the wrong pane; an active tab of 0 means the \
              selected tab is not what is written. Frozen copy: {}",
             run1_state_dir.display()
@@ -3149,7 +3148,15 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
     let smoke_state = smoke_state_dir(&cwd);
     {
         let store = AppStateStore::open(&smoke_state);
-        store.submit(planted.clone(), vec![vec![0]; 3]);
+        store.submit(
+            planted
+                .windows
+                .iter()
+                .cloned()
+                .map(WindowEntry::from)
+                .collect(),
+            vec![vec![0]; 3],
+        );
         assert!(
             store.flush(THREEWIN_PLANT_FLUSH),
             "{SMOKE}: planting the three-window state in {} did not flush within \
@@ -3580,12 +3587,12 @@ fn dragged_divider_weights_survive_relaunch_under_cage() {
                 "{SMOKE}: run 1 persisted weights {weights:?}, whose gap is {} — below the \
                  {MIN_WEIGHT_GAP} that only a DRAGGED divider can produce. **`[0.5, 0.5]` HERE IS \
                  THE WHOLE POINT OF THIS SMOKE**: it means the drag never reached the layout's \
-                 weights, so `layout_snapshot` serialized the equal shares `split` left behind. \
+                 weights, so core's `captured_tab` saved the equal shares `split` left behind. \
                  The precondition above already proved the divider DID move on screen \
                  ({base_left}/{base_right} cells before, {drag_left}/{drag_right} after), so this \
                  is the write-back — `install_paned_position`'s `notify::position` handler and \
-                 core's `PaneOp::Resize` — and not the gesture. The pure twin is \
-                 `pane_layout::tests::encode_carries_a_dragged_weight_vector`. File: {}",
+                 core's `PaneOp::Resize` — and not the gesture. The core twin is \
+                 `saved_tab.rs`'s `a_split_and_a_resize_write_the_tree_and_weights`. File: {}",
                 weights[0] - weights[1],
                 run1_state_file.display()
             );

@@ -45,13 +45,13 @@ final class OpenFolderRestoreTests: XCTestCase {
         children: [.leaf(path: first, preview: false), .leaf(path: second, preview: false)]))
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: savedFrame, activeTab: 0, minimized: false, tabs: [tab], recency: [0])
+        frame: savedFrame, activeTab: 0, minimized: false, tabs: [.saved(tab)], recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window holding D must flush")
     WindowStateCodec.submit([
       WindowStateCodec.Window(
         frame: CGRect(x: 10, y: 20, width: 800, height: 600), activeTab: 0, minimized: false,
-        tabs: [RestoreSeam.SavedTab(cwd: elsewhere, sidebarVisible: true, layout: nil)],
+        tabs: [.saved(RestoreSeam.SavedTab(cwd: elsewhere, sidebarVisible: true, layout: nil))],
         recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window without D must flush")
@@ -74,14 +74,14 @@ final class OpenFolderRestoreTests: XCTestCase {
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
+    attachSavedTab(fixture.handle)
     container.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
 
     var shown: [String] = []
     let reported = fixture.wake {
       guard container.paneCount == 2 else { return false }
-      let contents = container.leafContents()
-      shown = leafIds(container.paneLayout).compactMap { id -> String? in
-        if case .buffer(let path) = contents[id], !path.isEmpty {
+      shown = savedLeaves(fixture.handle).compactMap { leaf -> String? in
+        if case .edit(let path, _) = leaf, !path.isEmpty {
           return (path as NSString).lastPathComponent
         }
         return nil
@@ -104,10 +104,5 @@ final class OpenFolderRestoreTests: XCTestCase {
       WindowStateCodec.loadProject(wolf_ffi_app_state_project_state(unseen)),
       "no project state was ever written for this directory, so loadProject must answer nil, "
         + "which Open Folder takes for a fresh tab; a project means found() was ignored")
-  }
-
-  /// The leaf ids of `layout`, in depth-first order.
-  private func leafIds(_ layout: PaneLayout?) -> [PaneId] {
-    layout?.leaves() ?? []
   }
 }

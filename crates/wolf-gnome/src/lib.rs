@@ -43,10 +43,9 @@
 //! - [`window_title`]: the working directory rendered as a window title ([`title`]).
 //! - [`mod@titlebar_background`]: the header bar's and tab bar's background from `WolfTitlebar`
 //!   and `Normal`, and an empty tab's view's, from `Normal`.
-//! - [`mod@pane_layout`]: the codec between the live pane layout and the persisted tree.
 //! - [`mod@open_folder`]: Open Folder's step for a directory, and the plan of the tab it opens.
 //! - [`mod@open_request`]: where a path opened from outside Wolf goes: its tab.
-//! - [`restore_plans`]: one launch plan per saved window, and the write-side rules
+//! - [`restore_plans`]: one launch plan per saved window, and the windows a commit names
 //!   ([`state_seam`]).
 //! - [`mod@liveness_ui`]: the crash and stall recovery rules.
 //! - [`mod@nav_ui`]: which pane a Back or Forward press acts on, and when it may.
@@ -68,9 +67,9 @@
 //! first (window size, active tab, minimized, and one [`state_seam::TabPlan`] per
 //! saved tab at its own directory). Each [`mod@window`] opens every saved tab with
 //! its own Neovim, each restoring its saved tab through
-//! core's pane model (`WolfCore::restore_panes`), and, via [`persistence`],
-//! gathers EVERY tab on every commit and at `close-request`; the window assembles
-//! its tabs into an entry and the coordinator orders the entries by the
+//! core's pane model (`WolfCore::restore_panes`). Each tab's core captures and posts its
+//! own tab to the store, handed what only the front-end holds through [`persistence`]; the
+//! window names its tabs in an entry and the coordinator orders the entries by the
 //! [`mod@stacking`] order it keeps from focus changes and submits them.
 //!
 //! [`window::build`] builds an `adw::ApplicationWindow` with a
@@ -162,7 +161,6 @@ mod overlay_style;
 #[path = "overlays/palette.rs"]
 pub mod palette;
 pub mod pane_damage;
-pub mod pane_layout;
 pub mod pane_view;
 pub mod persistence;
 #[path = "overlays/picker.rs"]
@@ -212,9 +210,7 @@ pub mod workspace;
 pub use command_action::{ui_action_for, UiAction};
 pub use geometry::{cell_at, grid_size_for};
 pub use input::gdk_key;
-pub use liveness_ui::{
-    liveness_ui, reopen_order, restart_button_rect, LivenessUi, OverlayMode, RestartOutcome,
-};
+pub use liveness_ui::{liveness_ui, restart_button_rect, LivenessUi, OverlayMode, RestartOutcome};
 pub use render::{paint, CellMetrics};
 pub use state_seam::{restore_plans, RestorePlan};
 pub use title::{window_title, WINDOW_TITLE_FALLBACK};

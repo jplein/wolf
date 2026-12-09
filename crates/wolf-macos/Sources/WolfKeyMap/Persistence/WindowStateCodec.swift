@@ -6,12 +6,24 @@ import Foundation
 /// Converts between the front-end's persistence types and the `wolf_ffi_app_state_*` surface,
 /// in the shape `specs/application-state.md` §2 defines.
 ///
+/// A commit's window names each live tab by its core's tab ID, since the core captures and posts
+/// its own tab, and carries a saved tab no core holds, such as an orphan whose core failed to
+/// start, whole. Only such a saved tab is encoded here, never live state.
+///
 /// A pane zoom travels as the tab's `zoomed` pane index, the depth-first index of the first leaf
 /// `SavedPaneNode` marks zoomed, and is read back onto that leaf; a drawer zoom travels as the
 /// `drawer` reference and is read back as `SavedDrawer.zoomed`. An empty tab (`cwd == ""`)
-/// writes its sidebar and no root, focus, zoom or drawer, whatever its cache holds. A folder tab
+/// writes its sidebar and no root, focus, zoom or drawer, whatever its layout holds. A folder tab
 /// with no layout writes a lone edit pane on no file, which reads back as no layout.
 public enum WindowStateCodec {
+  /// One tab of a window a commit writes.
+  public enum Tab: Equatable {
+    /// The tab the core with this tab ID captures and posts.
+    case core(id: String)
+    /// A saved tab no core holds, written as given.
+    case saved(RestoreSeam.SavedTab)
+  }
+
   /// One window a commit writes, frontmost first.
   public struct Window: Equatable {
     /// The window's normal frame.
@@ -20,13 +32,12 @@ public enum WindowStateCodec {
     public let activeTab: Int
     public let minimized: Bool
     /// The window's tabs, in tab-bar order.
-    public let tabs: [RestoreSeam.SavedTab]
+    public let tabs: [Tab]
     /// Indices into `tabs`, most recently selected first, for §4's project-state rule.
     public let recency: [Int]
 
     public init(
-      frame: CGRect, activeTab: Int, minimized: Bool, tabs: [RestoreSeam.SavedTab],
-      recency: [Int]
+      frame: CGRect, activeTab: Int, minimized: Bool, tabs: [Tab], recency: [Int]
     ) {
       self.frame = frame
       self.activeTab = activeTab
@@ -45,8 +56,11 @@ public enum WindowStateCodec {
 
   /// One saved tab, as saved and as it restores.
   public struct LoadedTab {
-    /// The tab as saved, which a view caches until it can gather its own.
+    /// The tab as saved, which the launch plans from.
     public let saved: RestoreSeam.SavedTab
+    /// The tab as saved on the bridge, which its core writes until it captures its own
+    /// (`WolfCoreHandle.seed_tab`).
+    public let tab: FfiAppTab
     /// The restored tab to rebuild, `nil` when it has no root.
     public let rebuild: Rebuild?
   }
@@ -141,7 +155,10 @@ public enum WindowStateCodec {
         window.frame.size.height, UInt32(clamping: window.activeTab))
       if window.minimized { wolf_ffi_app_state_window_minimized(true) }
       for tab in window.tabs {
-        submitTab(tab)
+        switch tab {
+        case .core(let id): wolf_ffi_app_state_add_core_tab(id)
+        case .saved(let saved): submitTab(saved)
+        }
       }
       for index in window.recency {
         wolf_ffi_app_state_push_recency(UInt32(clamping: index))
@@ -220,14 +237,8 @@ public enum WindowStateCodec {
       tab.cwd, tab.sidebarVisible, focused.0.rawValue, focused.1, zoomed.0.rawValue, zoomed.1)
     let sidebar = tab.sidebar
     if sidebar != RestoreSeam.SavedSidebar() {
-      let mode: SidebarMode
-      switch sidebar.mode {
-      case .tree: mode = .tree
-      case .search: mode = .search
-      case nil: mode = .unset
-      }
       wolf_ffi_app_state_tab_sidebar(
-        mode.rawValue, sidebar.query ?? "", sidebar.caseSensitive ?? false,
+        sidebarMode(sidebar).rawValue, sidebar.query ?? "", sidebar.caseSensitive ?? false,
         sidebar.useRegex ?? false, sidebar.allFiles ?? false)
     }
     guard folder else { return }
@@ -235,6 +246,26 @@ public enum WindowStateCodec {
       wolf_ffi_app_state_tab_drawer(drawer.open, drawer.share)
     }
     pushRoot(tab.layout ?? .leaf(path: "", preview: false))
+  }
+
+  /// Hands `handle`'s core the tab's sidebar, `visible` and `sidebar`, which its saved tab
+  /// writes: a `SavedSidebar()` hands `visible` alone, as `submitTab` writes a saved tab's.
+  public static func setSidebar(
+    _ handle: WolfCoreHandleRef, visible: Bool, sidebar: RestoreSeam.SavedSidebar
+  ) {
+    let mode: SidebarMode = sidebar == RestoreSeam.SavedSidebar() ? .unset : sidebarMode(sidebar)
+    handle.set_sidebar(
+      visible, mode.rawValue, sidebar.query ?? "", sidebar.caseSensitive ?? false,
+      sidebar.useRegex ?? false, sidebar.allFiles ?? false)
+  }
+
+  /// The `sidebar_mode` discriminant of `sidebar`'s mode.
+  private static func sidebarMode(_ sidebar: RestoreSeam.SavedSidebar) -> SidebarMode {
+    switch sidebar.mode {
+    case .tree: return .tree
+    case .search: return .search
+    case nil: return .unset
+    }
   }
 
   /// A pane reference as a `pane_ref` kind and its index.
@@ -282,7 +313,7 @@ public enum WindowStateCodec {
       restored.has_root()
       ? Rebuild(layout: project(restored.root(), zoomed: zoomedIndex(restored)), tab: restored)
       : nil
-    return LoadedTab(saved: saved, rebuild: rebuild)
+    return LoadedTab(saved: saved, tab: tab.owned(), rebuild: rebuild)
   }
 
   /// The tab's focused pane, `nil` when it saved none.

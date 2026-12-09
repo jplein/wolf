@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use wolf_core::app_state::{self, ProjectState, Tab, TabContent};
+use wolf_core::app_state::{self, Frame, ProjectState, Tab, TabContent, Window, WindowState};
 
 use crate::coordinator::WindowId;
 use crate::stacking::{StackingOrder, TabRecency};
@@ -38,10 +38,11 @@ pub enum Step {
 /// The step for `directory`, which is already canonical, from a tab that is empty
 /// when `current_empty`.
 ///
-/// The windows are put in `stacking` order and handed, directory-only, to
-/// [`app_state::project_tab`], so the tab focused is the one §4's rule picks.
-/// Live directories, never a tab's cached contribution: a tab whose gate is shut
-/// contributes its cache, which can name another directory.
+/// The windows are put in `stacking` order, each with its selected tab as the active one
+/// (its most recent tab when none is selected) and its tab recency, and handed,
+/// directory-only, to [`app_state::project_tab`], so the tab focused is the one §4's rule
+/// picks. Live directories, never a tab's saved one, which can name another directory while
+/// its core cannot capture.
 #[must_use]
 pub fn step(
     directory: &str,
@@ -50,33 +51,43 @@ pub fn step(
     current_empty: bool,
 ) -> Step {
     let ids: Vec<WindowId> = windows.iter().map(|w| w.id).collect();
-    let entries = windows
-        .iter()
-        .filter_map(|window| {
-            let tabs = window
+    // A window with no tab names no directory.
+    let ordered: Vec<&LiveWindow> = stacking
+        .order(&ids)
+        .into_iter()
+        .filter_map(|id| windows.iter().find(|w| w.id == id && !w.tabs.is_empty()))
+        .collect();
+    let mut state = WindowState::default();
+    let mut recency = Vec::new();
+    for window in &ordered {
+        let tab_ids: Vec<TabId> = window.tabs.iter().map(|(id, _)| *id).collect();
+        let recent = window.recency.indices(&tab_ids);
+        let active_tab = window
+            .selected
+            .and_then(|selected| tab_ids.iter().position(|&id| id == selected))
+            .or_else(|| recent.first().copied())
+            .unwrap_or(0);
+        state.windows.push(Window {
+            frame: Frame {
+                x: None,
+                y: None,
+                width: 0.0,
+                height: 0.0,
+            },
+            active_tab,
+            tabs: window
                 .tabs
                 .iter()
-                .map(|(id, dir)| {
-                    let tab = Tab {
-                        directory: dir.clone(),
-                        content: TabContent::default(),
-                    };
-                    (*id, tab)
+                .map(|(_, directory)| Tab {
+                    directory: directory.clone(),
+                    content: TabContent::default(),
                 })
-                .collect();
-            state_seam::window_entry(0, 0, tabs, window.selected, &window.recency)
-                .map(|(entry, recent)| (window.id, entry, recent))
-        })
-        .collect();
-    let found = state_seam::window_state(entries, stacking)
-        .and_then(|(state, recency)| app_state::project_tab(&state, &recency, directory));
-    if let Some((w, t)) = found {
-        // `window_state` keeps the windows `window_entry` answered, in stacking order.
-        let ordered: Vec<&LiveWindow> = stacking
-            .order(&ids)
-            .into_iter()
-            .filter_map(|id| windows.iter().find(|w| w.id == id && !w.tabs.is_empty()))
-            .collect();
+                .collect(),
+            minimized: false,
+        });
+        recency.push(recent);
+    }
+    if let Some((w, t)) = app_state::project_tab(&state, &recency, directory) {
         if let Some((tab, _)) = ordered.get(w).and_then(|window| window.tabs.get(t)) {
             return Step::Focus {
                 window: ordered[w].id,

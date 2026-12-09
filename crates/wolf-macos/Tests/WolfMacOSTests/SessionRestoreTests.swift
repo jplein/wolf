@@ -46,7 +46,7 @@ final class SessionRestoreTests: XCTestCase {
     WindowStateCodec.submit([
       WindowStateCodec.Window(
         frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
-        minimized: false, tabs: [tab], recency: [0])
+        minimized: false, tabs: [.saved(tab)], recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window state must flush")
     do {
@@ -59,6 +59,7 @@ final class SessionRestoreTests: XCTestCase {
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
+    attachSavedTab(fixture.handle)
     let loaded = WindowStateCodec.load(wolf_ffi_app_state_window_state())
     guard let saved = loaded.last?.tabs.last else {
       XCTFail("premise: the committed window state must load back with its tab")
@@ -77,9 +78,8 @@ final class SessionRestoreTests: XCTestCase {
     var shown: [String] = []
     let reported = fixture.wake {
       guard container.paneCount == 2 else { return false }
-      let contents = container.leafContents()
-      shown = leafIds(container.paneLayout).compactMap { id -> String? in
-        if case .buffer(let path) = contents[id], !path.isEmpty {
+      shown = savedLeaves(fixture.handle).compactMap { leaf -> String? in
+        if case .edit(let path, _) = leaf, !path.isEmpty {
           return (path as NSString).lastPathComponent
         }
         return nil
@@ -109,10 +109,5 @@ final class SessionRestoreTests: XCTestCase {
       zoomedAt, [],
       "the zoom named the pane that restored empty, so the view must stay unzoomed at every "
         + "wake; zoomed means the rebuild layout kept the saved zoom")
-  }
-
-  /// The leaf ids of `layout`, in depth-first order.
-  private func leafIds(_ layout: PaneLayout?) -> [PaneId] {
-    layout?.leaves() ?? []
   }
 }

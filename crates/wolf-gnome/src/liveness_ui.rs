@@ -19,8 +19,6 @@
 //! 2. [`overlay_message`] — the message string each overlay mode carries.
 //! 3. [`restart_outcome`] — what to do after `WolfCore::restart_nvim()` returns,
 //!    given that an `Ok(false)` is a no-op rather than a failure.
-//! 4. [`reopen_order`] — the order the captured Tier-1 files are reopened in, with
-//!    the ACTIVE path last so it lands focused.
 //!
 //! Plus [`restart_button_rect`], the derived geometry of the "Restart Neovim"
 //! button inside the overlay — the single source of truth shared by the widget
@@ -35,8 +33,6 @@
 //! [`crate::command_action::ui_action_for`] relies on, and it exists because a
 //! silently-mishandled liveness state looks exactly like a working one until an
 //! editor freezes.
-
-use std::path::{Path, PathBuf};
 
 use wolf_core::{Liveness, WolfCore};
 
@@ -213,37 +209,6 @@ pub fn restart_outcome(respawned: bool, fresh: Liveness) -> RestartOutcome {
     } else {
         RestartOutcome::Refresh(liveness_ui(fresh, false))
     }
-}
-
-/// Orders the captured Tier-1 file set for reopening, with `active` LAST.
-///
-/// Every entry of `files` that is not equal to `active` comes first, in input
-/// order, then `active` (when `Some`) is appended. Reopening is a sequence of
-/// `InputEvent::Open`s on one ordered channel, so the LAST path opened is the one
-/// that ends up focused — which is why the active file must be appended rather
-/// than merely retained.
-///
-/// Details that are decisions, not accidents:
-///
-/// - ALL occurrences of `active` are filtered out of `files`, not just the first.
-/// - `active` is appended even when it was NOT a member of `files`: the active
-///   path is reopened unconditionally.
-/// - Non-active entries are NOT deduplicated (`TabFiles::files` is
-///   already unique, and silently collapsing duplicates here would hide a core
-///   bug rather than fix one).
-/// - `files` empty + `Some(active)` yields `[active]`; `None` active yields
-///   `files` verbatim.
-#[must_use]
-pub fn reopen_order(files: &[PathBuf], active: Option<&Path>) -> Vec<PathBuf> {
-    let mut order: Vec<PathBuf> = files
-        .iter()
-        .filter(|path| Some(path.as_path()) != active)
-        .cloned()
-        .collect();
-    if let Some(active) = active {
-        order.push(active.to_path_buf());
-    }
-    order
 }
 
 /// The restart button's rect — `(x, y, w, h)` — RELATIVE TO THE OVERLAY CHILD's
@@ -777,170 +742,6 @@ mod tests {
                 "restart_outcome(true, {fresh:?}) must be Respawned and carry no LivenessUi at \
                  all — an actual respawn is decided by the core's Ok(true), never by a liveness \
                  reading that may not have caught up yet"
-            );
-        }
-    }
-
-    // === reopen_order ===
-
-    /// A file in the captured Tier-1 set.
-    const ALPHA: &str = "/w/alpha.md";
-    /// A second file in the captured Tier-1 set.
-    const BRAVO: &str = "/w/bravo.md";
-    /// A third file in the captured Tier-1 set.
-    const CHARLIE: &str = "/w/charlie.md";
-    /// The recovered unnamed buffer `wolf-core`'s restart tests observe in a real
-    /// captured set, so at least one row is the shape production actually sees.
-    const UNTITLED: &str = "/w/Untitled.md";
-
-    /// One `reopen_order` table row.
-    struct ReopenCase {
-        desc: &'static str,
-        files: &'static [&'static str],
-        active: Option<&'static str>,
-        expected: &'static [&'static str],
-    }
-
-    /// The reopen-order scenarios, as data.
-    ///
-    /// A `const` item (rather than a local `let` array) because several tests walk the
-    /// same rows — the table pins each expected ORDER, and
-    /// `active_is_always_last` states the one rule that must hold across all of
-    /// them. Same shape as `mouse::tests::ACC_CASES`.
-    const REOPEN_CASES: &[ReopenCase] = &[
-        ReopenCase {
-            desc: "an active file earlier in the set is moved to the END so it lands focused",
-            files: &[ALPHA, UNTITLED],
-            active: Some(ALPHA),
-            expected: &[UNTITLED, ALPHA],
-        },
-        ReopenCase {
-            desc: "the real crash-recovery set: [Untitled.md, bravo] with bravo active",
-            files: &[UNTITLED, BRAVO],
-            active: Some(BRAVO),
-            expected: &[UNTITLED, BRAVO],
-        },
-        ReopenCase {
-            desc: "an active file that is NOT a member of the set is appended anyway",
-            files: &[ALPHA, BRAVO],
-            active: Some(CHARLIE),
-            expected: &[ALPHA, BRAVO, CHARLIE],
-        },
-        ReopenCase {
-            desc: "no active file: the set is reopened verbatim",
-            files: &[ALPHA, BRAVO, CHARLIE],
-            active: None,
-            expected: &[ALPHA, BRAVO, CHARLIE],
-        },
-        ReopenCase {
-            desc: "an empty set with an active file yields just that file",
-            files: &[],
-            active: Some(ALPHA),
-            expected: &[ALPHA],
-        },
-        ReopenCase {
-            desc: "an empty set with no active file yields nothing to reopen",
-            files: &[],
-            active: None,
-            expected: &[],
-        },
-        ReopenCase {
-            desc: "EVERY occurrence of the active path is filtered, not merely the first",
-            files: &[ALPHA, BRAVO, ALPHA, CHARLIE, ALPHA],
-            active: Some(ALPHA),
-            expected: &[BRAVO, CHARLIE, ALPHA],
-        },
-        ReopenCase {
-            desc: "non-active duplicates are KEPT: not deduplicating is a decision",
-            files: &[BRAVO, ALPHA, BRAVO, CHARLIE],
-            active: Some(ALPHA),
-            expected: &[BRAVO, BRAVO, CHARLIE, ALPHA],
-        },
-        ReopenCase {
-            desc: "the relative order of the non-active entries is preserved",
-            files: &[CHARLIE, BRAVO, ALPHA, UNTITLED],
-            active: Some(BRAVO),
-            expected: &[CHARLIE, ALPHA, UNTITLED, BRAVO],
-        },
-        ReopenCase {
-            desc: "the active file is the only entry",
-            files: &[ALPHA],
-            active: Some(ALPHA),
-            expected: &[ALPHA],
-        },
-        ReopenCase {
-            desc: "no active file: even a duplicate is reopened verbatim",
-            files: &[ALPHA, ALPHA],
-            active: None,
-            expected: &[ALPHA, ALPHA],
-        },
-    ];
-
-    /// Materializes a row's `files` into the owned form `reopen_order` takes.
-    fn paths(names: &[&str]) -> Vec<PathBuf> {
-        names.iter().copied().map(PathBuf::from).collect()
-    }
-
-    #[test]
-    fn reopen_order_table() {
-        for case in REOPEN_CASES {
-            let files = paths(case.files);
-            let active = case.active.map(Path::new);
-            let got = reopen_order(&files, active);
-            assert_eq!(
-                got,
-                paths(case.expected),
-                "reopen_order({:?}, {:?}) must reopen {:?} — {}",
-                case.files,
-                case.active,
-                case.expected,
-                case.desc
-            );
-        }
-    }
-
-    /// The one rule that must hold over every row, stated on its own so a failure
-    /// names the rule rather than a row index.
-    ///
-    /// Reopening is a sequence of `InputEvent::Open`s on one ordered channel, so
-    /// the LAST path opened is the one that ends up focused. This is exactly the
-    /// property the crash-recovery cage smoke discriminates end to end: reopening
-    /// the active file first instead of last leaves the recovered `Untitled.md`
-    /// focused, and the smoke's OCR of the fixture's heading goes missing.
-    #[test]
-    fn active_is_always_last() {
-        for case in REOPEN_CASES {
-            let files = paths(case.files);
-            let got = reopen_order(&files, case.active.map(Path::new));
-
-            let Some(active) = case.active.map(Path::new) else {
-                assert_eq!(
-                    got, files,
-                    "reopen_order with NO active file must return the captured set verbatim \
-                     — {}",
-                    case.desc
-                );
-                continue;
-            };
-
-            assert_eq!(
-                got.last().map(PathBuf::as_path),
-                Some(active),
-                "reopen_order({:?}, {:?}) put {:?} last; the ACTIVE path must always be reopened \
-                 LAST so it is the buffer that ends up focused — {}",
-                case.files,
-                case.active,
-                got.last(),
-                case.desc
-            );
-
-            let hits = got.iter().filter(|path| path.as_path() == active).count();
-            assert_eq!(
-                hits, 1,
-                "reopen_order({:?}, {:?}) reopened the active path {hits} times; it must appear \
-                 EXACTLY once — every occurrence is filtered out of the captured set and then it \
-                 is appended a single time — {}",
-                case.files, case.active, case.desc
             );
         }
     }

@@ -1,9 +1,11 @@
 //! The application-state store: the `window_state` and `project_state` tables of
 //! `wolf.sqlite`, written through a coalescing writer thread.
 //!
-//! The front-end submits the whole [`WindowState`] plus, per window, its tabs'
-//! selection recency, which is input to §4's rule and never persisted. Each write
-//! is one transaction that replaces the window state, upserts the project state of
+//! Each core posts its tab under its [`TabId`] ([`AppStateStore::set_tab`]), and the front-end
+//! submits its windows, each naming its tabs by those IDs, plus, per window, its tabs'
+//! selection recency, which is input to §4's rule and never persisted
+//! ([`AppStateStore::submit`]). The store joins the two by [`app_state::join_windows`] on every
+//! submit and every post, and writes the joined tree. Each write is one transaction that replaces the window state, upserts the project state of
 //! every directory with an open tab, chosen by [`app_state::project_states`],
 //! leaves every other project state untouched, and enforces
 //! [`PROJECT_STATE_LIMIT`]. See `specs/application-state.md#4-saving` and
@@ -13,6 +15,7 @@
 //! build is neither read nor written by this store for the rest of the process,
 //! and the other table still is.
 
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,8 +24,11 @@ use parking_lot::{Condvar, Mutex};
 use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 
-use crate::app_state::{self, Layout, Node, Pane, ProjectState, Window, WindowState};
+use crate::app_state::{
+    self, Layout, Node, Pane, ProjectState, Tab, TabEntry, Window, WindowEntry, WindowState,
+};
 use crate::db::{Table, TablePolicy, TableSpec};
+use crate::tab_id::TabId;
 
 /// The most rows `project_state` keeps; each write deletes the least recently
 /// used beyond it.
@@ -53,14 +59,58 @@ static PROJECT_STATE: TableSpec = TableSpec {
     policy: TablePolicy::State { migrations: &[] },
 };
 
-/// What the writer thread and [`AppStateStore::flush`] rendezvous on.
-/// `generation` counts changed trees; `written` is the highest generation whose
+/// A tab a core posted, and whether its core has gone ([`AppStateStore::forget_tab`]).
+struct Posted {
+    tab: Tab,
+    forgotten: bool,
+}
+
+/// What the writer thread and [`AppStateStore::flush`] rendezvous on: the windows and recency
+/// last submitted, the posted tabs, and the joined, sanitized tree with its recency, which the
+/// writer writes. `generation` counts changed trees; `written` is the highest generation whose
 /// write was attempted, failures included, so `flush` cannot hang on a bad disk.
 struct Cell {
+    windows: Vec<WindowEntry>,
+    submitted_recency: Vec<Vec<usize>>,
+    tabs: HashMap<TabId, Posted>,
     state: Option<WindowState>,
     recency: Vec<Vec<usize>>,
     generation: u64,
     written: u64,
+}
+
+impl Cell {
+    /// Whether the windows last submitted name tab `id`.
+    fn names(&self, id: TabId) -> bool {
+        self.windows
+            .iter()
+            .flat_map(|window| &window.tabs)
+            .any(|entry| *entry == TabEntry::Core(id))
+    }
+
+    /// Joins the submitted windows with the posted tabs, and makes the joined tree the one to
+    /// write when it differs from the last. Returns whether the writer has a new tree. A join
+    /// with no window left changes nothing.
+    fn join(&mut self) -> bool {
+        let tabs: HashMap<TabId, Tab> = self
+            .tabs
+            .iter()
+            .map(|(id, posted)| (*id, posted.tab.clone()))
+            .collect();
+        let Some((mut state, recency)) =
+            app_state::join_windows(&self.windows, &tabs, &self.submitted_recency)
+        else {
+            return false;
+        };
+        sanitize(&mut state);
+        self.recency = recency;
+        if self.state.as_ref() == Some(&state) {
+            return false;
+        }
+        self.state = Some(state);
+        self.generation += 1;
+        true
+    }
 }
 
 /// The shared innards behind every clone of an [`AppStateStore`].
@@ -90,6 +140,9 @@ impl AppStateStore {
         let inner = Arc::new(Inner {
             table: Table::open_all(dir, &[&WINDOW_STATE, &PROJECT_STATE]),
             cell: Mutex::new(Cell {
+                windows: Vec::new(),
+                submitted_recency: Vec::new(),
+                tabs: HashMap::new(),
                 state: None,
                 recency: Vec::new(),
                 generation: 0,
@@ -174,26 +227,69 @@ impl AppStateStore {
             .flatten()
     }
 
-    /// Submits the whole window state, with `recency[w]` window `w`'s tab indices,
-    /// most recently selected first.
+    /// Submits the front-end's windows, in stacking order, frontmost first, with `recency[w]`
+    /// window `w`'s tab indices, most recently selected first.
     ///
-    /// Wakes the writer only when `state` differs from the last submitted tree.
-    /// A changed `recency` with an equal tree is kept for the next write and
-    /// writes nothing, since recency is not persisted. The first submit always
-    /// writes, and so does the first after a failed write.
+    /// A window names the tabs its cores post by [`TabEntry::Core`] and carries a saved tab no
+    /// core holds as [`TabEntry::Saved`]; [`app_state::join_windows`] says how the two join. A
+    /// tab [`forget_tab`](Self::forget_tab) marked is dropped once `windows` do not name it.
+    ///
+    /// Wakes the writer only when the joined tree differs from the last one. A changed
+    /// `recency` with an equal tree is kept for the next write and writes nothing, since
+    /// recency is not persisted. A join with no window left writes nothing and leaves the
+    /// last tree standing. The first joined tree always writes, and so does the first after
+    /// a failed write.
     ///
     /// A number that is not finite is saved as `specs/application-state.md#4-saving`
     /// says, and the tree is compared after that cleaning.
-    pub fn submit(&self, mut state: WindowState, recency: Vec<Vec<usize>>) {
-        sanitize(&mut state);
+    pub fn submit(&self, windows: Vec<WindowEntry>, recency: Vec<Vec<usize>>) {
         let mut cell = self.inner.cell.lock();
-        cell.recency = recency;
-        if cell.state.as_ref() == Some(&state) {
+        cell.windows = windows;
+        cell.submitted_recency = recency;
+        let named: Vec<TabId> = cell
+            .tabs
+            .iter()
+            .filter(|(id, posted)| posted.forgotten && !cell.names(**id))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in named {
+            cell.tabs.remove(&id);
+        }
+        if cell.join() {
+            self.inner.cond.notify_all();
+        }
+    }
+
+    /// Records `tab` as the tab the core with ID `id` posts, and joins it with the windows
+    /// last submitted, so a change writes with no submit.
+    pub fn set_tab(&self, id: TabId, tab: Tab) {
+        let mut cell = self.inner.cell.lock();
+        cell.tabs.insert(
+            id,
+            Posted {
+                tab,
+                forgotten: false,
+            },
+        );
+        if cell.join() {
+            self.inner.cond.notify_all();
+        }
+    }
+
+    /// Forgets the tab of the core with ID `id`, whose core has gone: at once when the windows
+    /// last submitted do not name it, else at the first submit that does not, so the windows
+    /// a front-end submits as it closes them still write the tabs they name.
+    pub fn forget_tab(&self, id: TabId) {
+        let mut cell = self.inner.cell.lock();
+        if cell.names(id) {
+            if let Some(posted) = cell.tabs.get_mut(&id) {
+                posted.forgotten = true;
+            }
             return;
         }
-        cell.state = Some(state);
-        cell.generation += 1;
-        self.inner.cond.notify_all();
+        if cell.tabs.remove(&id).is_some() && cell.join() {
+            self.inner.cond.notify_all();
+        }
     }
 
     /// Blocks until every submit so far has had its write attempted, failures

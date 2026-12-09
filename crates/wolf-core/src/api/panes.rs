@@ -3,14 +3,16 @@
 //!
 //! `specs/pane-model.md` is the contract. Each step reads one owned [`View`] of core, with the
 //! report count read before the snapshot, and runs the model with no lock held. No model borrow
-//! is held while an effect runs: a blocking effect's answer goes back into the model.
+//! is held while an effect runs: a blocking effect's answer goes back into the model. After each
+//! step that publishes, core captures the pane the focus left and saves its tab
+//! (`crate::api::saved_tab`).
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use crate::api::WolfCore;
-use crate::app_state::TabContent;
+use crate::app_state::{self, TabContent};
 use crate::input::InputEvent;
 use crate::layout::SplitOrientation;
 use crate::liveness::Liveness;
@@ -21,7 +23,9 @@ use crate::terminal::TerminalTarget;
 
 impl WolfCore {
     /// Applies what Neovim reported since the last call to the pane model, carries out what it
-    /// causes, and publishes the layout. Returns whether the published layout changed.
+    /// causes, and publishes the layout. Returns whether the published layout changed. Then it
+    /// captures the view of a pane the focus left, which reads its cursor from Neovim, and saves
+    /// the tab.
     ///
     /// A front-end that reads [`pane_layout`](Self::pane_layout) calls this on each wake, and
     /// never [`drain_intents`](Self::drain_intents): both take the same intents. It may block on
@@ -37,10 +41,13 @@ impl WolfCore {
             let intents = log.drain_stamped();
             (intents, log.reports())
         };
+        let before = self.pane_layout.borrow().active;
         let view = self.pane_view(reports);
         let effects = self.pane_model.borrow_mut().sync(&view, intents);
         self.perform_pane_effects(effects);
         let changed = self.publish_panes();
+        self.capture_left(before);
+        self.save_tab();
         self.pane_busy.set(false);
         changed
     }
@@ -61,23 +68,32 @@ impl WolfCore {
     /// Applies a layout operation and publishes the layout. A split or a close is Neovim's to
     /// make, and reaches the layout on a later [`sync_panes`](Self::sync_panes); every other
     /// operation is in the layout when this returns.
+    ///
+    /// The view of a pane the focus left is captured, and the tab saved, as on `sync_panes`.
     pub fn pane_op(&self, op: PaneOp) {
+        let before = self.pane_layout.borrow().active;
         let view = self.pane_view_now();
         let effects = self.pane_model.borrow_mut().op(op, &view);
         self.perform_pane_effects(effects);
         self.publish_panes();
+        self.capture_left(before);
+        self.save_tab();
     }
 
     /// Restores the saved tab `content`, as `app_state::restored_tab` rewrites it, on the first
     /// [`sync_panes`](Self::sync_panes) with exactly one pane bound, replacing an earlier request.
     /// The layout's `restore` phase says where it stands.
+    ///
+    /// The restored leaves start with the views `content` saved, once the rebuild is done.
     pub fn restore_panes(&self, content: &TabContent) {
         {
             let mut model = self.pane_model.borrow_mut();
             model.check_restart(self.restart_generation());
             model.request_restore(content);
         }
+        self.note_restored_root(app_state::restored_tab(content).root);
         self.publish_panes();
+        self.save_tab();
     }
 
     /// Opens `path`, at `(line, col)` when `at` is given, in the pane
@@ -89,6 +105,7 @@ impl WolfCore {
     ///
     /// [`OpenTarget::File`]: crate::OpenTarget::File
     pub fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>) {
+        let before = self.pane_layout.borrow().active;
         let view = self.pane_view_now();
         let open = FileOpen {
             path,
@@ -98,6 +115,8 @@ impl WolfCore {
         let effects = self.pane_model.borrow_mut().place_file(open, &view);
         self.perform_pane_effects(effects);
         self.publish_panes();
+        self.capture_left(before);
+        self.save_tab();
     }
 
     /// The window Preview or Edit in Another Pane binds into from the active pane, preferring

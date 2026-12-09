@@ -644,8 +644,9 @@ final class ZoomPaneTests: XCTestCase {
 
   // MARK: - Z13: a save and restore of the layout
 
-  /// A zoom survives the production save and restore: the zoomed leaf is gathered, submitted
-  /// through `WindowStateCodec` into the window state, read back and restored, rebuilt in a
+  /// A zoom survives the production save and restore: the tab core saves marks the zoomed leaf,
+  /// and a window naming that core's tab is submitted through `WindowStateCodec` into the window
+  /// state, read back and restored, rebuilt in a
   /// second core through `rebuild_tab` and re-zoomed, with Neovim's current window on it and the
   /// saved weights behind it. `restored()` replaces at most A, whose startup buffer is no file
   /// on disk, in place, so B keeps index 1 and its zoom.
@@ -662,7 +663,7 @@ final class ZoomPaneTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: dir) }
     let filePath = canonical(file.path)
 
-    guard let saved = saveWithBZoomed(editing: file.path, cwd: dir.path) else { return }
+    guard let saved = saveWithBZoomed(editing: file.path) else { return }
 
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -674,9 +675,14 @@ final class ZoomPaneTests: XCTestCase {
       return
     }
     container.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
-    let rebuilt = fixture.wake { container.paneCount == 3 }
+    // The saved tab holds the open drawer, which the restore reopens before it zooms.
+    let rebuilt = fixture.wake {
+      container.paneCount == 3 && container.published.restore == .restored
+    }
     XCTAssertTrue(
-      rebuilt, "premise: the restore must rebuild three tree panes: \(container.paneCount)")
+      rebuilt,
+      "premise: the restore must rebuild three tree panes and end restored:"
+        + " \(container.paneCount) pane(s), phase \(container.published.restore)")
     guard rebuilt else { return }
 
     var unzoomedAt: [String] = []
@@ -686,7 +692,7 @@ final class ZoomPaneTests: XCTestCase {
     XCTAssertEqual(
       unzoomedAt, [],
       "the restored view must be zoomed at every wake. Unzoomed at all means the zoom is lost"
-        + " on the way through gatherTab, submit, the load or core's restore; unzoomed after"
+        + " on the way through core's capture, submit, the load or core's restore; unzoomed after"
         + " a zoomed wake means Neovim reported another pane after the rebuild")
     let frames = container.visiblePaneFrames
     guard frames.count == 1, let zoomedFrame = frames.first else {
@@ -708,10 +714,15 @@ final class ZoomPaneTests: XCTestCase {
 
     container.toggleZoom()
     XCTAssertEqual(
-      container.visiblePaneFrames.count, 3,
-      "unzoomed, all three restored panes must show: \(container.visiblePaneFrames)")
+      container.visiblePaneFrames.count, 4,
+      "unzoomed, the three restored tree panes and the drawer the saved tab holds open must"
+        + " show: \(container.visiblePaneFrames)")
+    XCTAssertNotNil(
+      container.drawerPane,
+      "unzoomed, the drawer the saved tab holds open must be bound; nil means the restore did not"
+        + " reopen it, so a fourth frame is not the drawer")
     XCTAssertEqual(
-      container.paneLayout.map { PaneLayoutCodec.encode($0, paths: [:], previews: []) }, saved,
+      container.paneLayout.map(topology), saved,
       "unzoomed, the topology and weights must be those saved, the dragged divider included")
   }
 
@@ -817,13 +828,24 @@ final class ZoomPaneTests: XCTestCase {
     return zoomed
   }
 
+  /// `layout`'s topology and weights, with no pane ids, so the layouts of two cores compare.
+  private func topology(_ layout: PaneLayout) -> String {
+    switch layout {
+    case .leaf:
+      return "leaf"
+    case .split(let orientation, let children, let weights):
+      return "\(orientation)\(weights)[\(children.map(topology).joined(separator: ", "))]"
+    }
+  }
+
   /// Builds `vertical[A, horizontal[B, C]]` in a first core, drags A's divider, edits `path`
-  /// into B and zooms it, then submits the tab through `WindowStateCodec` and flushes.
+  /// into B and zooms it, then submits a window naming the core's tab through
+  /// `WindowStateCodec` and flushes until the tab core saved is written zoomed on B.
   /// Returns the layout's topology and weights, with no paths, after shutting the core down;
   /// `nil`, with the test failed, when a step does not happen.
   private func saveWithBZoomed(
-    editing path: String, cwd: String, file: StaticString = #filePath, line: UInt = #line
-  ) -> SavedPaneNode? {
+    editing path: String, file: StaticString = #filePath, line: UInt = #line
+  ) -> String? {
     guard let fixture = TerminalViewFixture(file: file, line: line) else { return nil }
     defer { fixture.shutdown() }
     let handle = fixture.handle
@@ -854,35 +876,28 @@ final class ZoomPaneTests: XCTestCase {
       XCTFail("premise: the zoomed view must hold a tree", file: file, line: line)
       return nil
     }
-    let shape = PaneLayoutCodec.encode(current, paths: [:], previews: [])
+    let shape = topology(current)
 
-    var gathered: RestoreSeam.SavedTab?
-    fixture.wake {
-      if let tree = container.paneLayout,
-        case .ready(let tab) = SessionSeam.gatherTab(
-          hasFolder: true, cwd: cwd, sidebarVisible: true, layout: tree,
-          content: container.leafContents(), zoomed: container.zoomedPaneId)
-      {
-        gathered = tab
-      }
-      return gathered != nil
-    }
-    guard let tab = gathered, let layout = tab.layout else {
-      XCTFail("premise: the tab must gather with a layout", file: file, line: line)
-      return nil
-    }
-    XCTAssertEqual(
-      layout.zoomedLeafIndex, 1,
-      "the gathered layout must mark B, depth-first leaf 1; nil means the zoom is dropped from"
-        + " the saved state", file: file, line: line)
-
+    let tabId = attachSavedTab(handle)
     WindowStateCodec.submit([
       WindowStateCodec.Window(
         frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
-        minimized: false, tabs: [tab], recency: [0])
+        minimized: false, tabs: [.core(id: tabId)], recency: [0])
     ])
+    var zoomedLeaf: Int?
+    let written = fixture.wake {
+      guard wolf_ffi_app_state_flush() else { return false }
+      let tab = WindowStateCodec.load(wolf_ffi_app_state_window_state()).last?.tabs.last
+      zoomedLeaf = tab?.saved.layout?.zoomedLeafIndex
+      return zoomedLeaf == 1
+    }
     XCTAssertTrue(
-      wolf_ffi_app_state_flush(), "premise: the window state must flush", file: file, line: line)
+      written,
+      "the written tab must mark B, depth-first leaf 1, zoomed; read"
+        + " \(String(describing: zoomedLeaf)). nil means core's capture drops the zoom from the"
+        + " saved state, or the window naming the core's tab was never written",
+      file: file, line: line)
+    guard written else { return nil }
     return shape
   }
 

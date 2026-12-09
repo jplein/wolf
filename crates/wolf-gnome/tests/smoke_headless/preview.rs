@@ -1155,7 +1155,7 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 /// `pane_view`'s lazily-created `webkit6::WebView` inside the per-pane overlay host,
 /// the `previews` × `markdown_ticks` join that decides a reload, the JSON body swap
 /// that performs one, the preview-only statusbar built from `preview_ui::preview_status`,
-/// and `layout_snapshot`'s per-pane preview flag. Measured before this smoke existed:
+/// and the preview kind core's `captured_tab` saves per pane. Measured before this smoke existed:
 /// with `AppShell::open_preview` neutered by an early `return`, the whole workspace
 /// stayed green.
 ///
@@ -1194,7 +1194,7 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 /// | 5 | readback A is `{Preview: <source>, <other>}` | **discriminator** — Neovim really bound a preview scratch, of the right source, in one of two windows |
 /// | 6 | capture A carries [`PREVIEW_OCR_BODY`] | **discriminator** — the web view rendered the document |
 /// | 7 | capture A carries [`PREVIEW_OCR_STATUS`] | **discriminator** — a preview pane's statusbar comes from `preview_ui::preview_status` |
-/// | 8 | the frozen save's two panes | **discriminator** — `layout_snapshot` persists the per-pane preview flag, against the SOURCE path |
+/// | 8 | the frozen save's two panes | **discriminator** — core's `captured_tab` persists the per-pane preview kind, against the SOURCE path |
 /// | 9 | readback B is `{Preview: <source>, <source>}` | **discriminator** — Edit-in-another-pane bound the source into the OTHER pane, over the other file, WITHOUT replacing the preview or splitting |
 /// | 10 | capture B carries [`PREVIEW_OCR_BODY`] | precondition — the preview still shows its document after the Edit leg, so a red assertion 11 is about the body swap and not a blank or lost pane |
 /// | 11 | capture B carries [`PREVIEW_OCR_LIVE`] | **discriminator** — the LIVE EDIT reached the DOM through the JSON body swap |
@@ -1433,7 +1433,7 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
                 want,
                 "{SMOKE}: the frozen state persisted panes {got:?}, not {want:?} (each entry is \
                  `(file name, preview kind)`, sorted). `Some(false)` on BOTH is a stubbed flag \
-                 — `layout_snapshot` writing `preview: false` unconditionally, so a \
+                 — core's `captured_tab` writing every leaf as an edit pane, so a \
                  preview pane is saved as kind `edit`, restored with `:edit`, and the next launch \
                  reopens the SOURCE where the preview was. A `None` NAME on the preview pane \
                  means `preview_status`'s `abs_path` came back empty or relativized, which the \
@@ -1447,10 +1447,10 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         other => panic!(
             "{SMOKE}: the frozen state persisted `root: {other:?}` for two side-by-side panes, \
              not a two-child Vertical layout. A `None` means the tab was saved as an empty tab. A \
-             lone pane means the split never reached the pane tree at all, or the gather gate \
-             refused every wake and the tab contributed nothing newer — which implicates \
-             `snapshot_readiness`, whose reported count must be `win_buffers.len() + \
-             previews.len()`, since a preview window appears in neither map otherwise. File: {}",
+             lone pane means the split never reached the pane tree at all, or core refused \
+             every capture and kept writing its last good tab — which implicates \
+             `captured_tab`'s contents, which must resolve a preview leaf through `previews`, \
+             since a preview window is not in `win_buffers`. File: {}",
             frozen_state_file.display()
         ),
     }

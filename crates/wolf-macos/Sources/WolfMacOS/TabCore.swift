@@ -219,14 +219,10 @@ final class TabCore {
     respawnNeovim()
   }
 
-  /// Restarts the captive Neovim IN PLACE after a crash/stall and reopens the
-  /// tab's Tier-1 file set.
+  /// Restarts the captive Neovim IN PLACE after a crash/stall, then resets the tab's view.
   ///
-  /// CAPTURES the open-file mirror and cwd BEFORE the restart (a respawn replaces the
-  /// mirror); these are snapshot reads a dead core still answers. Then it
-  /// `handle.restart()`s, resets the tab's view and runs
-  /// `LivenessSeam.restoreSteps(for:launchCwd:)`, which re-roots the tab and reopens
-  /// its files with the active one LAST so it lands focused. Guarded against re-entry.
+  /// Core reopens the tab's open files itself, the active one last, in the directory its
+  /// Neovim had moved to (`WolfCoreHandle.restart`). Guarded against re-entry.
   ///
   /// When no restart happened, it applies only the overlay of a fresh decision,
   /// never its `autoRestart`: scheduling is `onWake`'s alone, behind
@@ -235,12 +231,6 @@ final class TabCore {
     guard !restarting else { return }
     restarting = true
     defer { restarting = false }
-
-    let openFiles = handle.open_files()
-    let captured = LivenessSeam.CapturedView(
-      cwd: handle.cwd().toString(),
-      files: openFiles.files().map { $0.as_str().toString() },
-      activePath: openFiles.active_path().toString())
 
     // Only an actual restart reopens. `false` means nvim self-recovered first, the respawn failed
     // or the core is gone, so refresh only the overlay from a fresh liveness read.
@@ -253,15 +243,6 @@ final class TabCore {
     }
 
     view?.resetAfterRestart()
-    // The pump applies these in order, so the opens resolve against the re-rooted cwd.
-    for step in LivenessSeam.restoreSteps(for: captured, launchCwd: launchCwd) {
-      switch step {
-      case .chdir(let path):
-        handle.chdir(path)
-      case .open(let path):
-        handle.open(path)
-      }
-    }
 
     // The banner is independent of the liveness overlay, which the fresh nvim's Alive wake clears
     // at once. Only the success path flashes it.

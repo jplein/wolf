@@ -15,7 +15,7 @@
 
 use super::recovery::with_nvim_pid_helper;
 use super::*;
-use wolf_core::app_state::{Frame, Tab, TabContent};
+use wolf_core::app_state::{Frame, Tab, TabContent, WindowEntry};
 use wolf_core::{PaletteRowKind, PaletteWindow};
 
 /// How long a planting's flush may take before the smoke gives up on it.
@@ -348,7 +348,15 @@ pub(crate) fn plant(smoke: &str, state_dir: &Path, states: &[WindowState]) {
         let store = AppStateStore::open(state_dir);
         for planted in states {
             let recency = vec![Vec::new(); planted.windows.len()];
-            store.submit(planted.clone(), recency);
+            store.submit(
+                planted
+                    .windows
+                    .iter()
+                    .cloned()
+                    .map(WindowEntry::from)
+                    .collect(),
+                recency,
+            );
             assert!(
                 store.flush(OF_PLANT_FLUSH),
                 "{smoke}: planting a window state in {} did not flush within \

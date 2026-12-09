@@ -1,7 +1,6 @@
 //! Table-driven tests for the pure seams behind a terminal pane: `terminal::style`,
 //! `terminal::damage`, `terminal::geometry`, `terminal::input`, the smoke hook's parse,
-//! `scrollbar::terminal_viewport`, `clipboard_ui::copy_decision`'s terminal arm, and
-//! `pane_layout`'s terminal leaf.
+//! `scrollbar::terminal_viewport` and `clipboard_ui::copy_decision`'s terminal arm.
 //!
 //! No display, no Neovim and no session: every input is a hand-built `TerminalCell`,
 //! `TerminalFrame` or literal, and every expected value is written out by hand, never
@@ -13,16 +12,14 @@ use std::sync::Arc;
 
 use gdk::ModifierType;
 
-use wolf_core::app_state::{Layout, Node, Pane, PaneOrientation};
 use wolf_core::{
-    LayoutNode, Liveness, MouseButton, ResolvedStyle, Rgb, SplitOrientation, TerminalCell,
-    TerminalCellWidth, TerminalCommand, TerminalCursor, TerminalCursorStyle, TerminalFrame,
-    TerminalId, TerminalScrollbar, TerminalUnderline,
+    Liveness, MouseButton, ResolvedStyle, Rgb, TerminalCell, TerminalCellWidth, TerminalCommand,
+    TerminalCursor, TerminalCursorStyle, TerminalFrame, TerminalId, TerminalScrollbar,
+    TerminalUnderline,
 };
 use wolf_gnome::clipboard_ui::{copy_decision, CopyPress};
 use wolf_gnome::editor_inset::GridRect;
 use wolf_gnome::layout::PaneId;
-use wolf_gnome::pane_layout::{encode, resolve_leaves, WinContent};
 use wolf_gnome::scrollbar::terminal_viewport;
 use wolf_gnome::terminal::damage::{effective_painted_version, rows_to_repaint, PaintKey};
 use wolf_gnome::terminal::geometry::{pointer_pixels, size, sizer, TerminalSize};
@@ -908,48 +905,4 @@ fn copy_in_a_terminal_pane_needs_a_core_but_not_a_live_neovim() {
             copy_decision(liveness, None)
         );
     }
-}
-
-#[test]
-fn a_terminal_pane_persists_as_a_terminal_leaf() {
-    let (editor, terminal, lone): (PaneId, PaneId, PaneId) = (1, 2, 3);
-    let contents = resolve_leaves(&[
-        (editor, WinContent::Buffer("/proj/a.md".to_owned())),
-        (terminal, WinContent::Terminal("/proj/sub".to_owned())),
-        (lone, WinContent::Terminal(String::new())),
-    ])
-    .expect("every pane resolves, so resolve_leaves must not refuse");
-    let layout = LayoutNode::Split {
-        orientation: SplitOrientation::Vertical,
-        children: vec![LayoutNode::Leaf(editor), LayoutNode::Leaf(terminal)],
-        weights: vec![0.25, 0.75],
-    };
-    assert_eq!(
-        encode(&layout, &contents),
-        Node::Layout(Layout {
-            orientation: PaneOrientation::Vertical,
-            weights: vec![0.25, 0.75],
-            children: vec![
-                Node::Pane(Pane::Edit {
-                    path: "/proj/a.md".to_owned(),
-                    cursor: None,
-                    top_line: None,
-                }),
-                Node::Pane(Pane::Terminal {
-                    path: "/proj/sub".to_owned(),
-                }),
-            ],
-        }),
-        "a terminal pane must encode as a pane of kind terminal carrying its cwd, beside an edit \
-         pane; an edit pane in the second place means WinContent::Terminal resolves like a \
-         buffer"
-    );
-
-    assert_eq!(
-        encode(&LayoutNode::Leaf(lone), &contents),
-        Node::Pane(Pane::Terminal {
-            path: String::new(),
-        }),
-        "a lone terminal pane with no known cwd must encode as a terminal pane with an empty path"
-    );
 }

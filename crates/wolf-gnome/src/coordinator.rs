@@ -48,20 +48,18 @@
 //!
 //! ## The state protocol
 //!
-//! Each window CONTRIBUTES a `Window` entry and its tab recency, assembled from its
-//! own tabs' contributions ([`crate::persistence::StateHandle::refresh_tab`],
-//! gathered per tab), and the coordinator orders them by the stacking order and
-//! submits the window state.
+//! Each tab's core captures its tab and posts it to the store under its tab ID
+//! (`wolf_core::saved_tab`). Each window submits a `WindowEntry` naming its tabs by those
+//! IDs, with its tab recency ([`crate::window::WindowHandle::window_entry`]), and the
+//! coordinator orders them by the stacking order and submits them; the store joins the
+//! windows with the posted tabs (`wolf_core::app_state::join_windows`).
 //!
-//! **"An empty contribution set commits nothing" holds at TWO levels**, and
-//! for the same reason at each. A tab whose [`crate::state_seam::may_snapshot`]
-//! gate is shut — or whose leaves would not resolve — contributes what it last
-//! cached rather than vanishing; a window none of whose tabs contributed
-//! contributes nothing at all rather than a `tabs: []` window
-//! ([`crate::state_seam::window_entry`]); and a contribution set of windows that
-//! is empty commits NOTHING — see [`crate::state_seam::window_state`], whose
-//! `None` is what stops a launch that never bound a pane from overwriting a good
-//! save with an empty one.
+//! **"Nothing to write writes nothing" holds at every level.** A core whose tab cannot be
+//! read posts what it last captured, else its seed; a tab whose core has posted nothing is
+//! left out by the join, and so is a window left with no tab; and a submit of no window at
+//! all ([`crate::state_seam::window_state`]'s `None`), or one the join leaves with none,
+//! writes nothing, which is what stops a launch that never bound a pane from overwriting a
+//! good save with an empty one.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -73,7 +71,7 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use wolf_core::app_state::{ProjectState, WindowState};
+use wolf_core::app_state::{ProjectState, WindowEntry};
 use wolf_core::{
     AppStateStore, OpenListener, OpenWait, PaletteWindow, TakenRequest, WakeFn, WolfConfig,
 };
@@ -747,6 +745,13 @@ impl Coordinator {
         Rc::clone(&self.inner.shared_tabs)
     }
 
+    /// The state store, which each tab's core posts its tab to; `None` with no state
+    /// directory.
+    #[must_use]
+    pub fn store(&self) -> Option<AppStateStore> {
+        self.inner.store.clone()
+    }
+
     /// Builds one window holding `content` and registers it, presenting it when `present`
     /// holds. Answers its handle, or `None` when it did not open.
     fn open_window(
@@ -898,14 +903,13 @@ impl Coordinator {
         id
     }
 
-    /// Commits the tree on `waking`'s render wake: refresh that window's tabs,
-    /// then assemble from every window's cache.
+    /// Commits the tree on `waking`'s render wake: records that window's sidebar into its
+    /// selected tab, then submits every window.
     ///
-    /// O(1) gather and O(N) assembly, and `AppStateStore::submit` still no-ops on
-    /// an identical tree — so "a snapshot on every wake is affordable" holds
-    /// unchanged.
+    /// No RPC and O(N) assembly, and `AppStateStore::submit` still no-ops on an identical
+    /// tree — so "a commit on every wake is affordable" holds.
     pub fn commit(&self, waking: WindowId) {
-        self.refresh(waking);
+        self.record_sidebar(waking);
         self.commit_tree();
     }
 
@@ -953,12 +957,11 @@ impl Coordinator {
         match state_seam::close_commit(self.inner.shutting_down.get(), others) {
             CloseCommit::Skip => {}
             CloseCommit::KeepSubtree => {
-                // Gathered while the cores and panes are alive: after a core is taken out the gate refuses
-                // the subtree and the session is silently not saved.
+                // Captured while the cores are alive: a core taken out captures nothing.
                 if let Some(handle) = self.handles().into_iter().find(|h| h.id() == id) {
                     handle.capture_viewports();
                 }
-                self.refresh(id);
+                self.record_sidebar(id);
                 self.commit_tree();
                 self.flush();
             }
@@ -1000,11 +1003,10 @@ impl Coordinator {
     /// each window's close handler answers [`CloseCommit::Skip`] and does not
     /// re-commit a tree that shrinks by one window per close. The open channel's
     /// listener goes next, so no `wolf` gets `Taken` from an app that is exiting. Every
-    /// window's panes are captured then, before any Neovim exits
-    /// (`specs/application-state.md` §4). The
-    /// refresh runs BEFORE any window is closed, because a window whose core has gone
-    /// contributes nothing. The flush runs before the closes so a wedged writer cannot
-    /// lose the tree that was just assembled.
+    /// window's cores capture their panes then, before any Neovim exits
+    /// (`specs/application-state.md` §4). The commit runs BEFORE any window is closed,
+    /// because a core that has gone posts nothing more. The flush runs before the closes so
+    /// a wedged writer cannot lose the tree that was just assembled.
     ///
     /// Every window the APPLICATION holds is closed, not merely every window the
     /// coordinator registered: a transient toplevel such as the About window is
@@ -1030,7 +1032,9 @@ impl Coordinator {
         for handle in self.handles() {
             handle.capture_viewports();
         }
-        self.refresh_all();
+        for handle in self.handles() {
+            handle.record_selected_sidebar();
+        }
         self.commit_tree();
         self.flush();
         for handle in self.handles() {
@@ -1069,7 +1073,7 @@ impl Coordinator {
     /// query like any other.
     ///
     /// Each entry's `cwd` is that window's [`WindowHandle::display_cwd`] — the
-    /// directory its active tab contributes to the saved window state — so a window is offered under
+    /// directory its selected tab's core saves — so a window is offered under
     /// the directory it would be RESTORED at, and an empty-state window carries
     /// `""`, which core renders as "Switch to Window: Untitled". One rule with two
     /// consumers, rather than a second notion of where a window is.
@@ -1162,37 +1166,30 @@ impl Coordinator {
         self.inner.windows.borrow().clone()
     }
 
-    /// Re-gathers one window's tabs, if it is still registered.
-    fn refresh(&self, id: WindowId) {
+    /// Records one window's sidebar into its selected tab, if it is still registered.
+    fn record_sidebar(&self, id: WindowId) {
         if let Some(handle) = self.handles().into_iter().find(|handle| handle.id() == id) {
-            handle.refresh_subtree();
+            handle.record_selected_sidebar();
         }
     }
 
-    /// Re-gathers every window's tabs.
-    fn refresh_all(&self) {
-        for handle in self.handles() {
-            handle.refresh_subtree();
-        }
-    }
-
-    /// Assembles the window state from every window's cached entry, in stacking
-    /// order, with each window's tab recency.
-    fn assemble(&self) -> Option<(WindowState, Vec<Vec<usize>>)> {
+    /// Assembles the windows to submit from every window's entry, in stacking order, with
+    /// each window's tab recency.
+    fn assemble(&self) -> Option<(Vec<WindowEntry>, Vec<Vec<usize>>)> {
         let windows = self
             .handles()
             .iter()
             .filter_map(|handle| {
-                let (window, recency) = handle.cached_window()?;
+                let (window, recency) = handle.window_entry()?;
                 Some((handle.id(), window, recency))
             })
             .collect();
         state_seam::window_state(windows, &self.inner.stacking.borrow())
     }
 
-    /// Submits the assembled window state to the store, or submits nothing at all, as
-    /// while a tab is between two windows: it is in neither, so the pre-move state stands
-    /// until it lands.
+    /// Submits the assembled windows to the store, or submits nothing at all, as while a
+    /// tab is between two windows: it is in neither, so the windows submitted before the
+    /// move stand until it lands, joined with the tab's newer posts.
     fn commit_tree(&self) {
         let Some(store) = &self.inner.store else {
             return;
@@ -1200,10 +1197,10 @@ impl Coordinator {
         if self.inner.shared_tabs.is_moving() {
             return;
         }
-        let Some((state, recency)) = self.assemble() else {
+        let Some((windows, recency)) = self.assemble() else {
             return;
         };
-        store.submit(state, recency);
+        store.submit(windows, recency);
     }
 
     /// Blocks until the writer thread has landed everything submitted so far.

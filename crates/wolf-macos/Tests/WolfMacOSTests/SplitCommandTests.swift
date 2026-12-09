@@ -10,7 +10,7 @@ import XCTest
 /// The palette's Split Horizontal and Split Vertical rows reach
 /// `PaneContainerView.splitActivePane(_:)` through `WolfWindowController.splitPane(_:)`. No
 /// palette or key window renders here, so each test calls `splitActivePane(_:)` over a real core
-/// and Neovim and reads the result from `paneLayout`, `leafContents()` and the bridge.
+/// and Neovim and reads the result from `paneLayout`, the tab core saves and the bridge.
 ///
 /// Split Horizontal is Vim's `:split`, panes stacked, so the new leaf and its origin must share a
 /// `.horizontal` split; Split Vertical is `:vsplit`, side by side, under a `.vertical` one.
@@ -120,6 +120,7 @@ final class SplitCommandTests: XCTestCase {
     defer { fixture.shutdown() }
     let handle = fixture.handle
     let container = fixture.container
+    attachSavedTab(handle)
 
     let session = fixture.live.openTerminal("exec /bin/sh")
     XCTAssertNotEqual(session, 0, "premise: open_terminal must start a session in the window")
@@ -151,13 +152,21 @@ final class SplitCommandTests: XCTestCase {
       let new = newLeafBeside(origin, before: [origin], in: container, orientation: orientation)
     else { return }
 
-    let contents = container.leafContents()
-    for leaf in [origin, new] {
-      if case .terminal? = contents[leaf] { continue }
-      XCTFail(
-        "leaf \(leaf) must be a terminal pane, not \(String(describing: contents[leaf])):"
-          + " a terminal pane's split must give a terminal pane")
+    let order = container.published.leaves
+    let indices = [origin, new].compactMap { order.firstIndex(of: $0) }
+    var saved: [SavedLeaf] = []
+    let terminals = fixture.wake {
+      saved = savedLeaves(handle)
+      return indices.count == 2
+        && indices.allSatisfy { index in
+          if case .terminal? = saved.dropFirst(index).first { return true }
+          return false
+        }
     }
+    XCTAssertTrue(
+      terminals,
+      "leaves \(origin) and \(new), at \(indices) of \(order), must be saved as terminal panes:"
+        + " a terminal pane's split must give a terminal pane. Saved: \(saved)")
     let shown = Set(fixture.terminalViews.map { $0.session })
     XCTAssertEqual(
       shown, Set(live),
@@ -172,17 +181,27 @@ final class SplitCommandTests: XCTestCase {
     guard let fixture = PreviewViewFixture() else { return }
     defer { fixture.shutdown() }
     let container = fixture.container
-    let before = container.leafContents()
-    let previewLeaves = before.filter {
-      if case .preview = $0.value { return true }
-      return false
+    attachSavedTab(fixture.handle)
+    var before: [SavedLeaf] = []
+    let previewed = fixture.base.wake {
+      before = savedLeaves(fixture.handle)
+      return before.count == container.paneCount
+        && before.filter {
+          if case .preview = $0 { return true }
+          return false
+        }.count == 1
     }
-    guard previewLeaves.count == 1, let origin = previewLeaves.first?.key,
-      case .preview(let source)? = previewLeaves.first?.value
+    guard previewed,
+      let index = before.firstIndex(where: {
+        if case .preview = $0 { return true }
+        return false
+      }),
+      let origin = container.published.leaves.dropFirst(index).first
     else {
-      XCTFail("premise: exactly one leaf must be a preview: \(before)")
+      XCTFail("premise: exactly one saved leaf must be a preview: \(before)")
       return
     }
+    let source = before[index].path
     XCTAssertEqual(
       (source as NSString).resolvingSymlinksInPath,
       (fixture.probePath as NSString).resolvingSymlinksInPath,
@@ -206,13 +225,26 @@ final class SplitCommandTests: XCTestCase {
         origin, before: beforeLeaves, in: container, orientation: orientation)
     else { return }
 
-    let after = container.leafContents()
-    XCTAssertEqual(
-      after[new], .preview(source: source),
-      "the new pane must preview the same source \(source), not"
-        + " \(String(describing: after[new]))")
-    XCTAssertEqual(
-      after[origin], .preview(source: source), "the split preview pane must keep its preview")
+    let order = container.published.leaves
+    let previewsSource = { (leaf: SavedLeaf?) -> Bool in
+      if case .preview(let shown, _)? = leaf { return shown == source }
+      return false
+    }
+    var after: [SavedLeaf] = []
+    var newIndex: Int?
+    var originIndex: Int?
+    let saved = fixture.base.wake {
+      after = savedLeaves(fixture.handle)
+      newIndex = order.firstIndex(of: new)
+      originIndex = order.firstIndex(of: origin)
+      return previewsSource(newIndex.flatMap { after.dropFirst($0).first })
+        && previewsSource(originIndex.flatMap { after.dropFirst($0).first })
+    }
+    XCTAssertTrue(
+      saved,
+      "the new pane, leaf \(String(describing: newIndex)), must be saved previewing the same"
+        + " source \(source), and the split preview pane, leaf"
+        + " \(String(describing: originIndex)), must keep its preview. Saved: \(after)")
   }
 
   /// Split Horizontal in an editor pane stacks a new pane on the same buffer and makes it active.

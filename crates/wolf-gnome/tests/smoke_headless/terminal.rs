@@ -16,7 +16,7 @@ use super::*;
 /// It exists for two separate assertions, and the second one is why its BODY is
 /// sixteen lines rather than a bare heading.
 ///
-/// **The persisted-layout leg.** `layout_snapshot` iterates `tree.leaves()`,
+/// **The persisted-layout leg.** Core's `captured_tab` walks the tree's leaves,
 /// so the assertion is that the frozen window state holds exactly one pane and that
 /// the pane is THIS file. The fixture is what makes the second half of that
 /// discriminating — and only the second half. With the `:e` removed the tab still
@@ -814,8 +814,8 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         band_png.display()
     );
 
-    // Assertion 4 (leg c): from the frozen copy. `layout_snapshot` iterates `tree.leaves()` and the
-    // drawer is outside the tree; the falsifier changes that construction.
+    // Assertion 4 (leg c): from the frozen copy. Core's `captured_tab` walks the tree's leaves and
+    // the drawer is outside the tree; the falsifier changes that construction.
     let saved = frozen_window_state(&frozen, SMOKE, "the save frozen while the drawer was open");
     let window = saved.windows.first().unwrap_or_else(|| {
         panic!(
@@ -847,7 +847,7 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         leaves.iter().all(|(_, terminal)| !terminal),
         "{SMOKE}: the frozen window state persists a TERMINAL pane: {leaves:?} (path, terminal). \
          The drawer is never a layout leaf: a tab's drawer persists as its `drawer` \
-         (specs/terminal-panes.md, Session restore), so a terminal pane here means the drawer became a leaf of core's pane tree and `layout_snapshot` wrote it, and the \
+         (specs/terminal-panes.md, Session restore), so a terminal pane here means the drawer became a leaf of core's pane tree and core's `captured_tab` wrote it, and the \
          next launch would restore it as a split terminal pane. File: {}",
         frozen_state_file.display()
     );
@@ -856,8 +856,8 @@ fn terminal_drawer_opens_and_is_not_persisted_under_cage() {
         1,
         "{SMOKE}: the frozen window state persists {} panes, want exactly 1. The window held one \
          editor pane and the drawer at freeze time, so TWO panes mean the drawer reached the \
-         persisted layout — check that `leaf_contents` and `layout_snapshot` walk \
-         `tree.leaves()` only. The panes were {leaves:?}. File: {}",
+         persisted layout — check that core's `captured_tab` walks the tree's leaves only. The \
+         panes were {leaves:?}. File: {}",
         leaves.len(),
         frozen_state_file.display()
     );

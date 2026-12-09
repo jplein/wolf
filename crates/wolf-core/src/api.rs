@@ -80,6 +80,7 @@ pub const RUNTIME_THREAD_NAME: &str = "wolf-core-rt";
 const DESCRIPTOR_SOFT_LIMIT: libc::rlim_t = 10_240;
 
 mod panes;
+mod saved_tab;
 
 /// Configuration to start a [`WolfCore`].
 #[derive(Clone, Debug)]
@@ -314,6 +315,8 @@ pub struct WolfCore {
     pane_layout: RefCell<Arc<PaneLayout>>,
     /// Whether a `sync_panes` runs, so a nested one returns at once.
     pane_busy: Cell<bool>,
+    /// The tab this core captures and posts. A borrow is never held across an RPC.
+    saved: RefCell<saved_tab::SavedTabState>,
 }
 
 /// The process's canonicalized home directory, resolved at most once.
@@ -607,6 +610,7 @@ impl WolfCore {
             pane_model: RefCell::new(PaneModel::new(0)),
             pane_layout: RefCell::new(Arc::default()),
             pane_busy: Cell::new(false),
+            saved: RefCell::new(saved_tab::SavedTabState::default()),
         })
     }
 
@@ -2065,14 +2069,19 @@ impl WolfCore {
     /// Reaps the Neovim child even when it is WEDGED (the `shutdown` reap force-kills after
     /// a bounded `child.wait()`) or already dead (a crashed core still returns
     /// `Ok`).
+    ///
+    /// A store attached with [`save_tab_to`](Self::save_tab_to) forgets the tab, once the
+    /// windows its front-end submits no longer name it.
     pub fn shutdown(self) -> Result<(), CoreError> {
         let WolfCore {
             runtime,
             nvim,
             terminals,
             waits,
+            saved,
             ..
         } = self;
+        saved.into_inner().forget();
         waits.end_all();
         terminals.shutdown();
         let nvim = nvim.into_inner();
@@ -2086,15 +2095,18 @@ impl WolfCore {
     /// sending `qa!`, so the swap files of its unsaved buffers survive.
     ///
     /// It is for a close the tab's Neovim did not check: one that is not alive, or gave no
-    /// answer. A Neovim that was only busy would obey a `qa!` once free.
+    /// answer. A Neovim that was only busy would obey a `qa!` once free. An attached store
+    /// forgets the tab as on `shutdown`.
     pub fn kill(self) {
         let WolfCore {
             runtime,
             nvim,
             terminals,
             waits,
+            saved,
             ..
         } = self;
+        saved.into_inner().forget();
         waits.end_all();
         terminals.shutdown();
         let mut nvim = nvim.into_inner();
@@ -2117,8 +2129,8 @@ impl WolfCore {
     ///
     /// A cheap, lock-free SNAPSHOT READ with NO nvim RPC, which a dead core still
     /// answers. [`Snapshot::open_files`] is maintained out-of-band by the
-    /// `wolf_open_files` notification. The front-end CAPTURES this BEFORE a restart
-    /// and reopens the files afterward.
+    /// `wolf_open_files` notification. [`restart_nvim`](Self::restart_nvim) reads it before
+    /// the respawn, and reopens the files after it.
     #[must_use]
     pub fn open_files(&self) -> Option<TabFiles> {
         self.read_snapshot().open_files.clone()
@@ -2135,23 +2147,26 @@ impl WolfCore {
 
     /// Restarts the captive Neovim IN PLACE after a crash or stall: force-kills the
     /// old process, respawns a fresh nvim in the same cwd, re-runs the full setup
-    /// chain, and swaps the new process + handle in.
+    /// chain, swaps the new process + handle in, and reopens the open files, active last,
+    /// in the directory Neovim had moved to.
     ///
     /// Returns whether an ACTUAL respawn happened:
     /// - `Ok(true)` — the old process was killed, a fresh nvim was spawned, the
     ///   full setup chain succeeded, and the new process + handle were swapped in.
     ///   Post-`Ok(true)` contract: [`liveness`](Self::liveness) is `Alive`
-    ///   and [`list_buffers`](Self::list_buffers) is empty (the respawn starts
-    ///   clean). The render snapshot starts over as at [`start`](Self::start), so
+    ///   and [`list_buffers`](Self::list_buffers) holds the reopened files once their `Open`s
+    ///   apply. The render snapshot starts over as at [`start`](Self::start), so
     ///   none of the dead nvim's windows, grids or command line is left: a fresh
     ///   nvim numbers its windows from 1000 again. It carries `seq`, which never goes
     ///   back, and [`Snapshot::open_files`] and [`Snapshot::tab_cwd`], which the fresh
     ///   nvim replaces during setup.
     ///   The layout intents and the navigation history are emptied. A caller that
     ///   holds a [`read_snapshot`](Self::read_snapshot) guard across this call gets
-    ///   the reset at the next write instead. Reopening the Tier-1 files +
-    ///   rebinding panes is the FRONT-END's job (off the mirror captured before
-    ///   the restart) — this method reopens nothing. Every wait handed to
+    ///   the reset at the next write instead. The [`open_files`](Self::open_files) and
+    ///   [`live_cwd`](Self::live_cwd) read before the kill are put back as input queued to the
+    ///   fresh nvim: an [`InputEvent::Chdir`] when the directory differs from the launch one,
+    ///   then an [`InputEvent::Open`] per file, the active one last so it is current, ahead of
+    ///   any rebind. Every wait handed to
     ///   [`wait_on`](Self::wait_on) has ended with `1`, since the dead nvim's buffers are gone.
     ///   Typing [`send_input`](Self::send_input) enqueued before the swap is dropped
     ///   rather than delivered to the fresh nvim, so a half-typed Ex command cannot
@@ -2196,6 +2211,12 @@ impl WolfCore {
         }
         // Counted before the respawn, so a respawn that keeps failing meets the limit too.
         self.restart_budget.lock().record(Instant::now());
+        // Read before the reset below, which hands the mirror to the fresh nvim to replace.
+        let moved_to = self.live_cwd();
+        let reopen = self
+            .open_files()
+            .map(|files| reopen_order(&files.files, files.active.as_deref()))
+            .unwrap_or_default();
 
         // `shutting_down` is set first so the old supervisor does not re-fire Dead. The `RefMut`
         // stays in this sync frame, never across an `.await` (`clippy::await_holding_refcell_ref`).
@@ -2242,6 +2263,13 @@ impl WolfCore {
             let mut target = self.shared_handle.write();
             target.nvim = new_handle;
             target.generation += 1;
+        }
+        let launched = std::fs::canonicalize(&self.cwd).unwrap_or_else(|_| self.cwd.clone());
+        if let Some(path) = moved_to.filter(|dir| *dir != launched) {
+            self.send_input(InputEvent::Chdir { path });
+        }
+        for path in reopen {
+            self.send_input(InputEvent::Open { path });
         }
         Ok(true)
     }
@@ -2400,6 +2428,22 @@ impl WolfCore {
             }
         }
     }
+}
+
+/// The order a restart reopens a tab's open `files` in: every file but `active`, in order,
+/// then `active`, even when `files` lacks it. Each reopen is an `Open` on one ordered channel,
+/// so the last is current. Every occurrence of `active` is moved, and other duplicates are
+/// kept: `TabFiles::files` holds none, and collapsing them would hide a bug rather than fix it.
+fn reopen_order(files: &[PathBuf], active: Option<&Path>) -> Vec<PathBuf> {
+    let mut order: Vec<PathBuf> = files
+        .iter()
+        .filter(|path| Some(path.as_path()) != active)
+        .cloned()
+        .collect();
+    if let Some(active) = active {
+        order.push(active.to_path_buf());
+    }
+    order
 }
 
 /// Runs `fut` to completion on `runtime`, bounded by `timeout`.
@@ -2627,5 +2671,156 @@ mod descriptor_limit_tests {
             Some(LOW_HARD_LIMIT),
             "a hard limit below the cap must bound the raise"
         );
+    }
+}
+
+#[cfg(test)]
+mod reopen_order_tests {
+    //! Unit tests of `reopen_order`, the order a restart reopens the open files in.
+    //! `tests/nvim_restart.rs` covers the reopen itself in a restarted core.
+
+    use std::path::{Path, PathBuf};
+
+    use super::reopen_order;
+
+    /// A file in the open-file set.
+    const ALPHA: &str = "/w/alpha.md";
+    /// A second file in the open-file set.
+    const BRAVO: &str = "/w/bravo.md";
+    /// A third file in the open-file set.
+    const CHARLIE: &str = "/w/charlie.md";
+    /// The never-saved startup buffer the restart tests see in a real open-file set.
+    const UNTITLED: &str = "/w/Untitled.md";
+
+    /// One `reopen_order` table row.
+    struct ReopenCase {
+        desc: &'static str,
+        files: &'static [&'static str],
+        active: Option<&'static str>,
+        expected: &'static [&'static str],
+    }
+
+    /// The reopen-order scenarios, which `reopen_order_table` and `active_is_always_last` walk.
+    const REOPEN_CASES: &[ReopenCase] = &[
+        ReopenCase {
+            desc: "an active file earlier in the set is moved to the end so it lands focused",
+            files: &[ALPHA, UNTITLED],
+            active: Some(ALPHA),
+            expected: &[UNTITLED, ALPHA],
+        },
+        ReopenCase {
+            desc: "the real crash-recovery set: [Untitled.md, bravo] with bravo active",
+            files: &[UNTITLED, BRAVO],
+            active: Some(BRAVO),
+            expected: &[UNTITLED, BRAVO],
+        },
+        ReopenCase {
+            desc: "an active file that is not a member of the set is appended anyway",
+            files: &[ALPHA, BRAVO],
+            active: Some(CHARLIE),
+            expected: &[ALPHA, BRAVO, CHARLIE],
+        },
+        ReopenCase {
+            desc: "no active file: the set is reopened verbatim",
+            files: &[ALPHA, BRAVO, CHARLIE],
+            active: None,
+            expected: &[ALPHA, BRAVO, CHARLIE],
+        },
+        ReopenCase {
+            desc: "an empty set with an active file yields just that file",
+            files: &[],
+            active: Some(ALPHA),
+            expected: &[ALPHA],
+        },
+        ReopenCase {
+            desc: "an empty set with no active file yields nothing to reopen",
+            files: &[],
+            active: None,
+            expected: &[],
+        },
+        ReopenCase {
+            desc: "every occurrence of the active path is filtered, not merely the first",
+            files: &[ALPHA, BRAVO, ALPHA, CHARLIE, ALPHA],
+            active: Some(ALPHA),
+            expected: &[BRAVO, CHARLIE, ALPHA],
+        },
+        ReopenCase {
+            desc: "non-active duplicates are kept: not deduplicating is a decision",
+            files: &[BRAVO, ALPHA, BRAVO, CHARLIE],
+            active: Some(ALPHA),
+            expected: &[BRAVO, BRAVO, CHARLIE, ALPHA],
+        },
+        ReopenCase {
+            desc: "the relative order of the non-active entries is preserved",
+            files: &[CHARLIE, BRAVO, ALPHA, UNTITLED],
+            active: Some(BRAVO),
+            expected: &[CHARLIE, ALPHA, UNTITLED, BRAVO],
+        },
+        ReopenCase {
+            desc: "the active file is the only entry",
+            files: &[ALPHA],
+            active: Some(ALPHA),
+            expected: &[ALPHA],
+        },
+        ReopenCase {
+            desc: "no active file: even a duplicate is reopened verbatim",
+            files: &[ALPHA, ALPHA],
+            active: None,
+            expected: &[ALPHA, ALPHA],
+        },
+    ];
+
+    /// A row's `files` in the owned form `reopen_order` takes.
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names.iter().copied().map(PathBuf::from).collect()
+    }
+
+    #[test]
+    fn reopen_order_table() {
+        for case in REOPEN_CASES {
+            let got = reopen_order(&paths(case.files), case.active.map(Path::new));
+            assert_eq!(
+                got,
+                paths(case.expected),
+                "reopen_order({:?}, {:?}) must reopen {:?}: {}",
+                case.files,
+                case.active,
+                case.expected,
+                case.desc
+            );
+        }
+    }
+
+    /// The rule every row keeps: each reopen is an `Open` on one ordered channel, so the active
+    /// file, opened last and once, is the one left current.
+    #[test]
+    fn active_is_always_last() {
+        for case in REOPEN_CASES {
+            let files = paths(case.files);
+            let got = reopen_order(&files, case.active.map(Path::new));
+            let Some(active) = case.active.map(Path::new) else {
+                assert_eq!(
+                    got, files,
+                    "with no active file the set must be reopened verbatim: {}",
+                    case.desc
+                );
+                continue;
+            };
+            assert_eq!(
+                got.last().map(PathBuf::as_path),
+                Some(active),
+                "reopen_order({:?}, {:?}) put {:?} last; the active path must be reopened last: {}",
+                case.files,
+                case.active,
+                got.last(),
+                case.desc
+            );
+            let hits = got.iter().filter(|path| path.as_path() == active).count();
+            assert_eq!(
+                hits, 1,
+                "reopen_order({:?}, {:?}) reopened the active path {hits} times, not once: {}",
+                case.files, case.active, case.desc
+            );
+        }
     }
 }

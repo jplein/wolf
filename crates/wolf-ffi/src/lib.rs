@@ -275,18 +275,41 @@ mod ffi {
         fn other_pane_window(&self, prefer_right: bool) -> Option<i64>;
         // Restores saved tab `tab` into core's pane model once its first pane binds.
         fn restore_panes(&self, tab: &FfiAppTab);
+        // Takes `tab`, as saved, as the tab core writes until it captures its own.
+        fn seed_tab(&self, tab: &FfiAppTab);
+        // Whether the tab has a folder; without one core writes an empty tab. Set before the
+        // tab's first wake.
+        fn set_has_folder(&self, has_folder: bool);
+        // The tab's sidebar, which core writes as handed. A `sidebar_mode` of UNSET or an unknown
+        // one hands `visible` alone; TREE or SEARCH hands every field, an empty query included.
+        fn set_sidebar(
+            &self,
+            visible: bool,
+            mode: u8,
+            query: String,
+            case_sensitive: bool,
+            use_regex: bool,
+            all_files: bool,
+        );
+        // The scroll preview window `win` reports, the fraction of its page above the viewport;
+        // none while a restored scroll waits to apply. A value that is not finite is ignored.
+        fn set_preview_scroll(&self, win: i64, scroll: f64);
+        // Captures every pane's view, then saves the tab: at a tab switched away from, a window
+        // closing and quit. Blocks briefly on each edit pane's cursor.
+        fn capture_views(&self);
+        // Whether core has a saved tab for this tab; false for a gone core.
+        fn has_saved_tab(&self) -> bool;
+        // The tab core last saved; an empty tab when there is none.
+        fn saved_tab(&self) -> FfiAppTab;
         // `mod liveness`, a lock-free read with no RPC, polled on each wake to drive the crash/stall
         // overlay. DEAD when the core is gone.
         fn liveness(&self) -> u8;
-        // Force-kills and respawns the captive nvim in place, re-running setup; false when the core
-        // is gone or the respawn failed. Capture `open_files` first.
+        // Force-kills and respawns the captive nvim in place, re-running setup, and reopens its
+        // open files; false when the core is gone or the respawn failed.
         fn restart(&self) -> bool;
         // `WolfCore::may_auto_restart`: whether core restarts the dead nvim by itself, one answer
         // per death; false when the core is gone or its nvim is not dead.
         fn may_auto_restart(&self) -> bool;
-        // The tab's Tier-1 open-file mirror, a snapshot read with no RPC; capture it before a
-        // `restart`. Empty-backed when the core is gone or Neovim has not reported it.
-        fn open_files(&self) -> FfiOpenFiles;
         // `nvim_ui_set_focus`: true when the core's tab gains focus (FocusGained -> WolfAutoRead
         // `:checktime`), false when it loses it. nvim fires the autocmd on every call.
         fn set_ui_focus(&self, gained: bool);
@@ -581,16 +604,6 @@ mod ffi {
     }
 
     extern "Rust" {
-        type FfiOpenFiles;
-
-        // The current window's buffer's absolute path, or "" for an unnamed buffer.
-        fn active_path(&self) -> String;
-        // The listed file-backed paths (absolute) to reopen after a restart; reopen the active
-        // one last so it lands focused.
-        fn files(&self) -> Vec<String>;
-    }
-
-    extern "Rust" {
         type FfiPreview;
 
         // The preview WINDOW handle (the pane showing the web view).
@@ -797,6 +810,8 @@ mod ffi {
         fn drawer_share(&self) -> f64;
         // The tab as `app_state::restored_tab` restores it: missing files become empty panes.
         fn restored(&self) -> FfiAppTab;
+        // An owned copy of the tab as saved, which a launch keeps to hand core as its seed.
+        fn owned(&self) -> FfiAppTab;
     }
 
     extern "Rust" {
@@ -848,7 +863,8 @@ mod ffi {
     }
 
     extern "Rust" {
-        // Clears the app-state scratch: the window state, its recency and the node stack.
+        // Clears the app-state scratch: the window state, its recency and the node stack. A
+        // window's tabs are core tabs, named by ID, and whole tabs, saved tabs no core holds.
         fn wolf_ffi_app_state_begin();
         // Pushes a window; x and y are dropped when `has_position` is false.
         fn wolf_ffi_app_state_add_window(
@@ -861,7 +877,11 @@ mod ffi {
         );
         // Sets the last window's `minimized`; a no-op with no window.
         fn wolf_ffi_app_state_window_minimized(minimized: bool);
-        // Pushes a tab onto the last window; each reference is a `pane_ref` kind and an index.
+        // Pushes the tab of the core with ID `tab_id` onto the last window; an ID that does not
+        // parse names no tab.
+        fn wolf_ffi_app_state_add_core_tab(tab_id: String);
+        // Pushes a whole tab, a saved tab no core holds, onto the last window; each reference is
+        // a `pane_ref` kind and an index.
         fn wolf_ffi_app_state_add_tab(
             directory: String,
             sidebar_visible: bool,
@@ -892,7 +912,8 @@ mod ffi {
         fn wolf_ffi_app_state_commit_root();
         // Appends a tab index to the last window's recency, most recent first.
         fn wolf_ffi_app_state_push_recency(tab: u32);
-        // Submits the scratch window state with its recency to the shared app-state store.
+        // Submits the scratch windows with their recency to the shared app-state store, which
+        // joins each core tab with the tab that core posts.
         fn wolf_ffi_app_state_commit();
         // Blocks until the pending app-state write is attempted (bounded by
         // `STATE_FLUSH_TIMEOUT`); true when all flushed in time or no store exists.
@@ -1686,11 +1707,57 @@ fn shared_app_state() -> Option<AppStateStore> {
 
 /// The app-state builder's scratch: the window state, each window's recency, and
 /// the `(node, weight)` stack one tab's tree is replayed onto in post order.
+///
+/// `cores[w][t]` says what tab `t` of window `w` is: `None` for a whole tab, else the core
+/// tab's ID, `Some(None)` for an ID that did not parse. `state` holds a core tab as a tab with
+/// directory `""` and nothing to restore, so the queries over the scratch see only whole tabs.
 #[derive(Default)]
 struct AppScratch {
     state: app::WindowState,
+    cores: Vec<Vec<Option<Option<TabId>>>>,
     recency: Vec<Vec<usize>>,
     stack: Vec<(app::Node, f64)>,
+}
+
+impl AppScratch {
+    /// The windows and recency to submit: whole tabs as [`app::TabEntry::Saved`], core tabs as
+    /// [`app::TabEntry::Core`], and a core tab whose ID did not parse left out, with the active
+    /// tab and the recency moved onto the entries left.
+    fn entries(&self) -> (Vec<app::WindowEntry>, Vec<Vec<usize>>) {
+        let mut windows = Vec::new();
+        let mut recency = Vec::new();
+        for (w, window) in self.state.windows.iter().enumerate() {
+            let cores = self.cores.get(w).map_or(&[][..], Vec::as_slice);
+            let mut index = Vec::with_capacity(window.tabs.len());
+            let mut tabs = Vec::new();
+            for (t, tab) in window.tabs.iter().enumerate() {
+                let entry = match cores.get(t).copied().flatten() {
+                    None => Some(app::TabEntry::Saved(tab.clone())),
+                    Some(id) => id.map(app::TabEntry::Core),
+                };
+                index.push(entry.as_ref().map(|_| tabs.len()));
+                tabs.extend(entry);
+            }
+            let new_index = |old: usize| index.get(old).copied().flatten();
+            windows.push(app::WindowEntry {
+                frame: window.frame,
+                // Past the last entry when the selected tab was left out, so the join falls back
+                // to the recency.
+                active_tab: new_index(window.active_tab).unwrap_or(usize::MAX),
+                minimized: window.minimized,
+                tabs,
+            });
+            recency.push(
+                self.recency
+                    .get(w)
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .filter_map(|&old| new_index(old))
+                    .collect(),
+            );
+        }
+        (windows, recency)
+    }
 }
 
 /// The process-wide app-state scratch. Driven from the AppKit main thread only, but
@@ -1727,8 +1794,11 @@ fn pane_ref_from_ffi(kind: u8, index: u32) -> Option<app::PaneRef> {
 /// Clears the app-state scratch, starting a fresh window state.
 ///
 /// The front-end then calls [`wolf_ffi_app_state_add_window`] per window,
-/// frontmost first, each followed by its tabs, their trees and the window's
-/// recency, then [`wolf_ffi_app_state_commit`].
+/// frontmost first, each followed by its tabs and the window's recency, then
+/// [`wolf_ffi_app_state_commit`]. A tab a core holds goes by its ID through
+/// [`wolf_ffi_app_state_add_core_tab`], since the core posts its own content; a whole tab,
+/// [`wolf_ffi_app_state_add_tab`] with its tree, is a saved tab no core holds, such as one
+/// read at launch whose core failed to start.
 pub fn wolf_ffi_app_state_begin() {
     guarded(None, (), || *app_scratch() = AppScratch::default());
 }
@@ -1756,6 +1826,7 @@ pub fn wolf_ffi_app_state_add_window(
             tabs: Vec::new(),
             minimized: false,
         });
+        scratch.cores.push(Vec::new());
         scratch.recency.push(Vec::new());
     })
 }
@@ -1769,9 +1840,26 @@ pub fn wolf_ffi_app_state_window_minimized(minimized: bool) {
     })
 }
 
-/// Pushes a tab with no root onto the last window, its `focused` and `zoomed`
-/// each a `pane_ref` kind plus an index. Sidebar mode, query, toggles and
-/// drawer start as nothing to restore. A no-op with no window.
+/// Pushes the tab of the core with ID `tab_id` onto the last window: the tab that core posts,
+/// which the store joins at the commit. An ID that does not parse names no tab, and the commit
+/// leaves it out. A no-op with no window.
+pub fn wolf_ffi_app_state_add_core_tab(tab_id: String) {
+    guarded(None, (), || {
+        let mut scratch = app_scratch();
+        let AppScratch { state, cores, .. } = &mut *scratch;
+        if let (Some(window), Some(cores)) = (state.windows.last_mut(), cores.last_mut()) {
+            window.tabs.push(app::Tab {
+                directory: String::new(),
+                content: app::TabContent::default(),
+            });
+            cores.push(Some(TabId::parse(&tab_id)));
+        }
+    })
+}
+
+/// Pushes a whole tab with no root onto the last window, its `focused` and `zoomed`
+/// each a `pane_ref` kind plus an index: a saved tab no core holds. Sidebar mode, query,
+/// toggles and drawer start as nothing to restore. A no-op with no window.
 pub fn wolf_ffi_app_state_add_tab(
     directory: String,
     sidebar_visible: bool,
@@ -1781,7 +1869,10 @@ pub fn wolf_ffi_app_state_add_tab(
     zoomed_index: u32,
 ) {
     guarded(None, (), || {
-        if let Some(window) = app_scratch().state.windows.last_mut() {
+        let mut scratch = app_scratch();
+        let AppScratch { state, cores, .. } = &mut *scratch;
+        if let (Some(window), Some(cores)) = (state.windows.last_mut(), cores.last_mut()) {
+            cores.push(None);
             window.tabs.push(app::Tab {
                 directory,
                 content: app::TabContent {
@@ -1960,16 +2051,14 @@ pub fn wolf_ffi_app_state_push_recency(tab: u32) {
     })
 }
 
-/// Submits the scratch window state and its recency to the shared app-state
-/// store, where an unchanged tree writes nothing. A no-op with no state dir.
+/// Submits the scratch windows and their recency to the shared app-state store, which joins
+/// each core tab with the tab its core posts, and where an unchanged tree writes nothing. A
+/// no-op with no state dir.
 pub fn wolf_ffi_app_state_commit() {
     guarded(None, (), || {
-        let (state, recency) = {
-            let scratch = app_scratch();
-            (scratch.state.clone(), scratch.recency.clone())
-        };
+        let (windows, recency) = app_scratch().entries();
         if let Some(store) = shared_app_state() {
-            store.submit(state, recency);
+            store.submit(windows, recency);
         }
     })
 }
@@ -2144,9 +2233,9 @@ pub struct WolfCoreHandle {
 /// the bundle's `Contents/Resources/terminfo`; see [`wolf_core::terminfo_dir_from_env`].
 ///
 /// A fresh wake token is minted (via `NEXT_WAKE_TOKEN`) and captured by the
-/// core's [`WakeFn`] so wakes route back to THIS tab. State persistence is not
-/// wired per-core: the coordinator walks the whole window/tab tree and
-/// commits it via the app-state builder free fns (see
+/// core's [`WakeFn`] so wakes route back to THIS tab. The core posts its tab to the shared
+/// app-state store once [`WolfCoreHandle::assign_tab_id`] names it, and the coordinator commits
+/// the windows naming the tabs through the app-state builder free fns (see
 /// [`wolf_ffi_app_state_begin`]).
 #[must_use]
 pub fn wolf_ffi_start(
@@ -2498,16 +2587,6 @@ pub struct FfiHistoryEntry {
     display: String,
     index: u32,
     is_current: bool,
-}
-
-/// The tab's Tier-1 open-file mirror, opaque to Swift.
-///
-/// Built by [`WolfCoreHandle::open_files`] from [`wolf_core::TabFiles`], as owned
-/// Strings. The front-end captures this BEFORE a restart and reopens `files` afterward (ACTIVE last so it lands
-/// focused).
-pub struct FfiOpenFiles {
-    active: String,
-    files: Vec<String>,
 }
 
 // --- FfiPaneStatus: one pane's statusbar strings (opaque to Swift) ---

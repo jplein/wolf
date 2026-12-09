@@ -304,9 +304,9 @@ final class ExtrasRestoreTests: XCTestCase {
 
   // MARK: - The views a restore seeds
 
-  /// A restored tab's saved views reach the view: the edit leaf's cursor and top line in
-  /// `paneViews`, and the preview leaf's scroll in `pendingSavedScrolls`, keyed by its window,
-  /// which no page loads offscreen to consume.
+  /// A restored tab's saved views are kept: the edit leaf's cursor and top line in the tab core
+  /// saves, and the preview leaf's scroll in `pendingSavedScrolls`, keyed by its window, which
+  /// no page loads offscreen to consume.
   func testARestoreSeedsTheSavedViewsAndAPreviewsScroll() {
     guard let dir = LiveCore.scratchDirectory(),
       let paths = write(["edited.md", "previewed.md"], lines: 30, in: dir)
@@ -324,6 +324,7 @@ final class ExtrasRestoreTests: XCTestCase {
       focused: .pane(0))
     guard save(tab), let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
+    attachSavedTab(fixture.handle)
     guard restoreSaved(fixture) else { return }
     let container = fixture.container
 
@@ -340,11 +341,16 @@ final class ExtrasRestoreTests: XCTestCase {
       XCTFail("premise: both restored leaves must be bound: leaves \(leaves)")
       return
     }
-    XCTAssertEqual(
-      container.paneViews[leaves[0]], edited,
-      "the edit leaf \(leaves[0]) must carry its saved view \(edited), not"
-        + " \(String(describing: container.paneViews[leaves[0]])). nil means the restore seeded"
-        + " no view, so the next save drops the saved cursor and top line")
+    var savedView: SavedPaneView?
+    let seeded = fixture.wake {
+      savedView = savedLeaves(fixture.handle).first?.view
+      return savedView == edited
+    }
+    XCTAssertTrue(
+      seeded,
+      "the tab core saves must carry the edit leaf's saved view \(edited), not"
+        + " \(String(describing: savedView)). No cursor means the restore seeded no view, so the"
+        + " next save drops the saved cursor and top line")
     XCTAssertEqual(
       container.pendingSavedScrolls[previewWin], 0.5,
       "the preview leaf's window \(previewWin) must hold its saved scroll 0.5; pending scrolls"
@@ -412,7 +418,7 @@ final class ExtrasRestoreTests: XCTestCase {
     WindowStateCodec.submit([
       WindowStateCodec.Window(
         frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
-        minimized: false, tabs: [tab], recency: [0])
+        minimized: false, tabs: [.saved(tab)], recency: [0])
     ])
     let flushed = wolf_ffi_app_state_flush()
     XCTAssertTrue(flushed, "premise: the window state must flush", file: file, line: line)

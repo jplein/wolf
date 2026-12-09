@@ -10,7 +10,12 @@
 //!
 //! - A `vim.uv.sleep` typed through the input pump holds Neovim's main loop, so a `FocusWin`
 //!   queued behind it is not applied until it ends. F1 waits a settle for the sleep to start, as
-//!   `nvim_liveness.rs` does, and asserts that Neovim stayed on the old window for a sync.
+//!   `nvim_liveness.rs` does, and asserts that a sync began with Neovim still on the old window.
+//!   F1's old pane shows a terminal session: core reads an edit pane's cursor when focus leaves
+//!   it, behind queued input, so a `Focus` from an edit pane returns only once Neovim has moved,
+//!   while a terminal pane's capture reads nothing from Neovim. That `:lua` typed with a
+//!   session's window current runs in Neovim is what `terminal_lifecycle.rs`'s
+//!   `a_session_survives_a_neovim_restart` relies on.
 //! - `q:` opens the command-line window and makes it Neovim's current window, which no pane
 //!   holds, and Neovim refuses `nvim_set_current_win` there with `E11`. Measured headless with
 //!   no UI attached; under core's UI F2 asserts the first half before it acts. The test makes
@@ -22,10 +27,11 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    ch, ctrl, ex_command, focus_pane_now, key, pane_window, poll_layout, poll_until, split_by_op,
-    start_panes, sync_settle, term_ctrl, term_key, win_terminal, FLUSH_TIMEOUT, POLL_INTERVAL,
+    ch, ctrl, ex_command, focus_pane_now, interactive_sh, key, open_session, pane_window,
+    poll_layout, poll_until, split_by_op, start_panes, sync_settle, term_ctrl, term_key,
+    win_terminal, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
-use wolf_core::{Key, LayoutNode, PaneOp, SplitOrientation, DRAWER_SHARE};
+use wolf_core::{Key, LayoutNode, PaneOp, SplitOrientation, TerminalTarget, DRAWER_SHARE};
 
 /// How long the wedge F1 types holds Neovim's main loop, in milliseconds: long enough for
 /// several syncs, well under the RPC timeout.
@@ -40,8 +46,15 @@ const NEGATIVE_SETTLE: Duration = Duration::from_millis(500);
 /// Tolerance for the share comparisons.
 const EPS: f64 = 1e-9;
 
-/// F1: a pane focused by an operation is active at once and stays active on every sync while
-/// Neovim still reports the window it was on, then once Neovim moves.
+/// F1: a pane focused by an operation is active at once and stays active on every sync that
+/// begins while Neovim still reports the window it was on, then once Neovim moves.
+///
+/// The pane focus leaves, A, shows a terminal session. Core reads an edit pane's cursor when
+/// focus leaves it, behind queued input, so from an edit pane `pane_op` would return only once
+/// Neovim had moved. A terminal pane's capture reads nothing from Neovim.
+///
+/// A sync counts by the window Neovim reported when it began, not when it returned: a sync that
+/// takes the focus back to A leaves B, an edit pane, and so returns only once Neovim has moved.
 #[test]
 fn a_focused_pane_is_active_before_neovim_moves() {
     let (core, waiter, _cwd, layout) = start_panes();
@@ -49,6 +62,14 @@ fn a_focused_pane_is_active_before_neovim_moves() {
     let (b, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
     let (a_win, b_win) = (pane_window(&layout, a), pane_window(&layout, b));
     focus_pane_now(&core, &waiter, a);
+    let session = open_session(&core, TerminalTarget::Window(a_win), interactive_sh());
+    poll_until(
+        &waiter,
+        "premise: the session to show in A's window, so that focus leaving A reads nothing from \
+         Neovim",
+        || win_terminal(&core, a_win),
+        |shown| *shown == Some(session),
+    );
 
     ex_command(
         &core,
@@ -61,17 +82,18 @@ fn a_focused_pane_is_active_before_neovim_moves() {
     let mut wrong = Vec::new();
     let deadline = Instant::now() + FLUSH_TIMEOUT;
     loop {
+        let reported = core.read_snapshot().active_win;
         core.sync_panes();
         let active = core.pane_layout().active;
-        let active_win = core.read_snapshot().active_win;
-        if active_win == Some(b_win) {
-            break;
-        }
-        if active_win == Some(a_win) {
+        if reported == Some(a_win) {
             held += 1;
             if active != Some(b) {
                 wrong.push(active);
             }
+        }
+        let active_win = core.read_snapshot().active_win;
+        if active_win == Some(b_win) {
+            break;
         }
         assert!(
             Instant::now() < deadline,
@@ -83,14 +105,14 @@ fn a_focused_pane_is_active_before_neovim_moves() {
     }
     assert!(
         held > 0,
-        "premise: the wedge must keep Neovim on {a}'s window {a_win} for at least one sync after \
-         the focus, or this case tests nothing; no sync saw it there"
+        "premise: the wedge must keep Neovim on {a}'s window {a_win} as at least one sync after \
+         the focus begins, or this case tests nothing; no sync began with Neovim there"
     );
     assert!(
         wrong.is_empty(),
-        "every sync while Neovim still reported {a}'s window must keep the focused pane {b} \
-         active; {} of {held} read {wrong:?}. Some({a}) means a wake that read Neovim's old \
-         window took the focus back",
+        "every sync that began while Neovim still reported {a}'s window must keep the focused \
+         pane {b} active; {} of {held} read {wrong:?}. Some({a}) means a wake that read Neovim's \
+         old window took the focus back",
         wrong.len()
     );
     let after = sync_settle(&core, &waiter, NEGATIVE_SETTLE);

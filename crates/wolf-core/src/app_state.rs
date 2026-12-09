@@ -1,6 +1,9 @@
 //! The application-state model of `specs/application-state.md` §2, the rule of §4
 //! that picks a directory's project state, and the restore-side helpers of §5.
 //!
+//! The model's producer is core: each core captures its tab (`crate::saved_tab`), and
+//! [`join_windows`] joins the tabs cores post with the [`WindowEntry`]s a front-end submits.
+//!
 //! The types serialize to the spec's JSON. These fields are always written, as
 //! `null` when unset: [`Frame::x`], [`Frame::y`], [`TabContent::root`] and
 //! [`TabContent::zoomed`]. These are optional when read, an absent one meaning
@@ -24,11 +27,13 @@
 //! `specs/application-state.md#which-tab-becomes-a-directorys-project-state` and
 //! `specs/application-state.md#5-restoring-at-launch`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use crate::tab_id::TabId;
 
 /// The axis along which a [`Layout`] divides its area.
 ///
@@ -67,6 +72,95 @@ pub struct Window {
     /// Whether the window is minimized. Written only when `true`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub minimized: bool,
+}
+
+/// One tab of a [`WindowEntry`]: the tab a core posts, or a saved tab no core holds.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TabEntry {
+    /// The tab the core with this ID posts to the store.
+    Core(TabId),
+    /// A saved tab no core holds, written as given, such as a tab whose core failed to start.
+    Saved(Tab),
+}
+
+/// One window as a front-end submits it: a [`Window`] whose tabs are [`TabEntry`]s, which
+/// [`join_windows`] resolves.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WindowEntry {
+    /// The window's normal frame, as [`Window::frame`].
+    pub frame: Frame,
+    /// The index into `tabs` of the selected tab.
+    pub active_tab: usize,
+    /// Whether the window is minimized.
+    pub minimized: bool,
+    /// The window's tabs, in tab-bar order.
+    pub tabs: Vec<TabEntry>,
+}
+
+impl From<Window> for WindowEntry {
+    /// The window with every tab a [`TabEntry::Saved`].
+    fn from(window: Window) -> Self {
+        WindowEntry {
+            frame: window.frame,
+            active_tab: window.active_tab,
+            minimized: window.minimized,
+            tabs: window.tabs.into_iter().map(TabEntry::Saved).collect(),
+        }
+    }
+}
+
+/// The window state `windows` name, each [`TabEntry::Core`] replaced by the tab `tabs` holds
+/// under its ID, with `recency` remapped to the tabs left. `None` when no window is left.
+///
+/// A core entry with nothing in `tabs` is left out, and so is a window with no entry left.
+/// A window's `active_tab` becomes its selected entry's new index when that entry is left,
+/// else the first entry of the window's recency that is left, else `0`. `recency[w]` names
+/// window `w`'s entries, most recently selected first; an index it names that is left out
+/// is dropped.
+#[must_use]
+pub fn join_windows(
+    windows: &[WindowEntry],
+    tabs: &HashMap<TabId, Tab>,
+    recency: &[Vec<usize>],
+) -> Option<(WindowState, Vec<Vec<usize>>)> {
+    let mut state = WindowState::default();
+    let mut joined_recency = Vec::new();
+    for (w, window) in windows.iter().enumerate() {
+        // The new index of each entry, `None` for one left out.
+        let mut index = Vec::with_capacity(window.tabs.len());
+        let mut kept = Vec::new();
+        for entry in &window.tabs {
+            let tab = match entry {
+                TabEntry::Core(id) => tabs.get(id),
+                TabEntry::Saved(tab) => Some(tab),
+            };
+            index.push(tab.map(|_| kept.len()));
+            if let Some(tab) = tab {
+                kept.push(tab.clone());
+            }
+        }
+        if kept.is_empty() {
+            continue;
+        }
+        let new_index = |old: usize| index.get(old).copied().flatten();
+        let recent: Vec<usize> = recency
+            .get(w)
+            .map_or(&[][..], Vec::as_slice)
+            .iter()
+            .filter_map(|&old| new_index(old))
+            .collect();
+        let active_tab = new_index(window.active_tab)
+            .or_else(|| recent.first().copied())
+            .unwrap_or(0);
+        state.windows.push(Window {
+            frame: window.frame,
+            active_tab,
+            tabs: kept,
+            minimized: window.minimized,
+        });
+        joined_recency.push(recent);
+    }
+    (!state.windows.is_empty()).then_some((state, joined_recency))
 }
 
 /// A window's normal frame. `x` and `y` are `None` on a platform that cannot
@@ -347,8 +441,8 @@ pub struct ProjectState {
 /// Empty recency is therefore correct at launch: §3 starts it with the active tab
 /// first, which never matters to rule 2, because rule 2 runs only when no window's
 /// active tab is in `directory`. It picks the saved project state, and §6's tab to
-/// focus. Directories compare as strings, since the front-ends write canonical
-/// absolute paths.
+/// focus. Directories compare as strings, since both sources write canonical absolute paths:
+/// core's captures, and the live directories a front-end's Open Folder query feeds.
 #[must_use]
 pub fn project_tab(
     state: &WindowState,

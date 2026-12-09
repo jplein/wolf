@@ -45,7 +45,7 @@ use std::thread;
 use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
-use wolf_core::app_state::{Frame, Tab, TabContent, Window, WindowState};
+use wolf_core::app_state::{Frame, Tab, TabContent, Window, WindowEntry, WindowState};
 use wolf_core::{AppStateStore, CommandMru, MruStore, RecentDirs};
 
 /// The shared database's file name, from `specs/application-state.md` §1.
@@ -553,7 +553,14 @@ fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
             }],
         }],
     };
-    left.submit(tree.clone(), vec![vec![0]]);
+    left.submit(
+        tree.windows
+            .iter()
+            .cloned()
+            .map(WindowEntry::from)
+            .collect(),
+        vec![vec![0]],
+    );
     assert!(
         left.flush(FLUSH_TIMEOUT),
         "flush must return true within {FLUSH_TIMEOUT:?}: the writer never attempted the write"

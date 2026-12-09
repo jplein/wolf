@@ -350,6 +350,8 @@ rust_test(
 
 wolf_nvim_test(name = "rebuild_tab")
 
+wolf_nvim_test(name = "saved_tab")
+
 # Real nvim. Re-executes its own binary under a scratch HOME holding a planted init_user.lua;
 # wolf-core is a direct dep so the test can call state_dir().
 wolf_nvim_test(

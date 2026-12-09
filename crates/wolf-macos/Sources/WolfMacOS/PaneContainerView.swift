@@ -82,23 +82,19 @@ final class PaneContainerView: NSView {
   /// `mouseDragged` sets the drawer's share; cleared on `mouseUp`.
   var draggingDrawerEdge = false
 
-  /// The saved tab a launch restore asked core to rebuild, whose leaf views
+  /// The saved tab a launch restore asked core to rebuild, whose saved preview scrolls
   /// `seedRestoredViews()` seeds once core's restore leaves waiting.
   var pendingRestoreViews: SavedPaneNode?
 
   /// The pane area's size in cells as last reported to core through `pane_set_area`.
   var reportedArea: (cols: Int, rows: Int)?
 
-  /// The last captured cursor, top line or scroll of each tree leaf (§4 "Cursor and scroll
-  /// capture"), which the window state writes. `captureViewports()` and a focus change fill it.
-  var paneViews: [PaneId: SavedPaneView] = [:]
-
   /// Whether core's restore of this view's saved tab failed, leaving the panes as they were.
   /// Its live layout is then not the saved one, so the saved tab keeps persisting.
   var restoreFailed: Bool { published.restore == .failed }
 
   /// The saved scroll fraction of each restored preview window, applied at its first
-  /// finished load in `previewDidFinishLoad`. A capture leaves a window here untouched.
+  /// finished load in `previewDidFinishLoad`. A window here reports no scroll to core.
   var pendingSavedScrolls: [Int64: Double] = [:]
 
   /// Invoked whenever the pane layout changes in a way that must be persisted (a
@@ -747,9 +743,8 @@ final class PaneContainerView: NSView {
   }
 
   /// Reads the layout core published and, when its version moved, stores it and acts on what
-  /// changed: a new active pane captures the view of the pane focus left, when that pane is
-  /// still bound, and reports the terminal focus; a launch restore's saved views are seeded.
-  /// Answers whether the version moved.
+  /// changed: a new active pane reports the terminal focus, and a launch restore's saved
+  /// scrolls are seeded. Answers whether the version moved.
   @discardableResult
   func readLayout() -> Bool {
     let next = PublishedLayout(ffi: handle.pane_layout())
@@ -757,9 +752,6 @@ final class PaneContainerView: NSView {
     let previous = published
     published = next
     if previous.active != next.active {
-      if let left = previous.active, next.bindings[left] != nil {
-        captureViewport(left)
-      }
       syncTerminalFocus()
     }
     seedRestoredViews()

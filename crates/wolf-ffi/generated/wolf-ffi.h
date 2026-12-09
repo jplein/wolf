@@ -63,18 +63,6 @@ void* __swift_bridge__$Vec_FfiTerminalCell$get_mut(void* vec_ptr, uintptr_t inde
 uintptr_t __swift_bridge__$Vec_FfiTerminalCell$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiTerminalCell$as_ptr(void* vec_ptr);
 
-typedef struct FfiOpenFiles FfiOpenFiles;
-void __swift_bridge__$FfiOpenFiles$_free(void* self);
-
-void* __swift_bridge__$Vec_FfiOpenFiles$new(void);
-void __swift_bridge__$Vec_FfiOpenFiles$drop(void* vec_ptr);
-void __swift_bridge__$Vec_FfiOpenFiles$push(void* vec_ptr, void* item_ptr);
-void* __swift_bridge__$Vec_FfiOpenFiles$pop(void* vec_ptr);
-void* __swift_bridge__$Vec_FfiOpenFiles$get(void* vec_ptr, uintptr_t index);
-void* __swift_bridge__$Vec_FfiOpenFiles$get_mut(void* vec_ptr, uintptr_t index);
-uintptr_t __swift_bridge__$Vec_FfiOpenFiles$len(void* vec_ptr);
-void* __swift_bridge__$Vec_FfiOpenFiles$as_ptr(void* vec_ptr);
-
 typedef struct FfiPreview FfiPreview;
 void __swift_bridge__$FfiPreview$_free(void* self);
 
@@ -546,10 +534,16 @@ void __swift_bridge__$WolfCoreHandle$place_file(void* self, void* path, uint64_t
 void __swift_bridge__$WolfCoreHandle$place_file_waiting(void* self, void* path, uint64_t line, uint64_t col, void* item);
 struct __private__OptionI64 __swift_bridge__$WolfCoreHandle$other_pane_window(void* self, bool prefer_right);
 void __swift_bridge__$WolfCoreHandle$restore_panes(void* self, void* tab);
+void __swift_bridge__$WolfCoreHandle$seed_tab(void* self, void* tab);
+void __swift_bridge__$WolfCoreHandle$set_has_folder(void* self, bool has_folder);
+void __swift_bridge__$WolfCoreHandle$set_sidebar(void* self, bool visible, uint8_t mode, void* query, bool case_sensitive, bool use_regex, bool all_files);
+void __swift_bridge__$WolfCoreHandle$set_preview_scroll(void* self, int64_t win, double scroll);
+void __swift_bridge__$WolfCoreHandle$capture_views(void* self);
+bool __swift_bridge__$WolfCoreHandle$has_saved_tab(void* self);
+void* __swift_bridge__$WolfCoreHandle$saved_tab(void* self);
 uint8_t __swift_bridge__$WolfCoreHandle$liveness(void* self);
 bool __swift_bridge__$WolfCoreHandle$restart(void* self);
 bool __swift_bridge__$WolfCoreHandle$may_auto_restart(void* self);
-void* __swift_bridge__$WolfCoreHandle$open_files(void* self);
 void __swift_bridge__$WolfCoreHandle$set_ui_focus(void* self, bool gained);
 void __swift_bridge__$WolfCoreHandle$shutdown(void* self);
 void __swift_bridge__$WolfCoreHandle$kill(void* self);
@@ -665,8 +659,6 @@ struct __swift_bridge__$FfiColor __swift_bridge__$FfiTerminalCell$bg(void* self)
 uint8_t __swift_bridge__$FfiTerminalCell$flags(void* self);
 uint8_t __swift_bridge__$FfiTerminalCell$underline(void* self);
 uint8_t __swift_bridge__$FfiTerminalCell$width(void* self);
-void* __swift_bridge__$FfiOpenFiles$active_path(void* self);
-void* __swift_bridge__$FfiOpenFiles$files(void* self);
 int64_t __swift_bridge__$FfiPreview$win(void* self);
 int64_t __swift_bridge__$FfiPreview$source_bufnr(void* self);
 void* __swift_bridge__$FfiPreview$source_name(void* self);
@@ -738,6 +730,7 @@ bool __swift_bridge__$FfiAppTab$has_drawer(void* self);
 bool __swift_bridge__$FfiAppTab$drawer_open(void* self);
 double __swift_bridge__$FfiAppTab$drawer_share(void* self);
 void* __swift_bridge__$FfiAppTab$restored(void* self);
+void* __swift_bridge__$FfiAppTab$owned(void* self);
 bool __swift_bridge__$FfiAppNode$is_pane(void* self);
 uint8_t __swift_bridge__$FfiAppNode$kind(void* self);
 void* __swift_bridge__$FfiAppNode$path(void* self);
@@ -765,6 +758,7 @@ uint32_t __swift_bridge__$FfiProjectTab$tab(void* self);
 void __swift_bridge__$wolf_ffi_app_state_begin(void);
 void __swift_bridge__$wolf_ffi_app_state_add_window(bool has_position, double x, double y, double width, double height, uint32_t active_tab);
 void __swift_bridge__$wolf_ffi_app_state_window_minimized(bool minimized);
+void __swift_bridge__$wolf_ffi_app_state_add_core_tab(void* tab_id);
 void __swift_bridge__$wolf_ffi_app_state_add_tab(void* directory, bool sidebar_visible, uint8_t focused_kind, uint32_t focused_index, uint8_t zoomed_kind, uint32_t zoomed_index);
 void __swift_bridge__$wolf_ffi_app_state_tab_sidebar(uint8_t mode, void* query, bool case_sensitive, bool use_regex, bool all_files);
 void __swift_bridge__$wolf_ffi_app_state_tab_drawer(bool open, double share);

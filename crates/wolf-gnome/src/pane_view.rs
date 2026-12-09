@@ -42,34 +42,21 @@
 //! an operation, and one sent outside a wake reads the layout at once
 //! ([`PaneInner::apply_layout`]).
 //!
-//! ## Layout persistence
+//! ## Layout restore
 //!
-//! This module is both halves of the pane-layout persistence path:
+//! Core captures and saves the tab (`wolf_core::saved_tab`); this module hands it the
+//! restore, each preview's reported scroll and the hold on each restored edit pane's view.
 //!
-//! - **Save.** [`PaneHandle::layout_snapshot`] walks the published tree and resolves
-//!   each leaf out of the snapshot's WINDOW-KEYED maps — `Snapshot::previews`, then
-//!   `Snapshot::win_buffers` — by the pane's own Neovim window handle
-//!   ([`PaneInner::leaf_contents`]), and encodes the result via
-//!   [`crate::pane_layout::encode_with_views`], with each leaf's last captured view,
-//!   the zoomed and active panes as references, and the drawer. It is called from
-//!   [`crate::persistence`] for EVERY tab on every render wake and at
-//!   `close-request`. [`PaneHandle::snapshot_readiness`] supplies the two counts
-//!   `state_seam::may_snapshot` gates on, so a snapshot taken before the first
-//!   pane binds can never wipe a good save.
-//!
-//!   The paths and the topology come from one snapshot read of the tab's own Neovim,
-//!   so a BACKGROUND tab is gathered live rather than last-known-good. Cursors, top
-//!   lines and scrolls are the views [`PaneHandle::capture_viewports`] and a focus
-//!   change captured. A leaf whose window is in neither map refuses the whole tab's
-//!   gather ([`crate::pane_layout::LayoutGather::Refuse`]), and the tab then
-//!   contributes its cached tab.
 //! - **Restore.** [`PaneHandle::request_layout_rebuild`] hands the saved tab to
 //!   `WolfCore::restore_panes` at launch. Core's pane model rebuilds it against the tab's
 //!   own Neovim on a later sync and applies the saved focus, zoom and drawer
 //!   (`specs/pane-model.md#restoring-a-saved-tab`). Once the published `restore` phase
-//!   leaves `Waiting`, [`PaneInner::seed_restored_views`] seeds each leaf's saved view, and
-//!   [`PaneInner::apply_pending_views`] applies each edit pane's view again once the tab's
-//!   shown grids have settled.
+//!   leaves `Waiting`, [`PaneInner::seed_restored_views`] seeds each preview's saved scroll
+//!   and each edit pane's saved view, and [`PaneInner::apply_pending_views`] applies each
+//!   edit pane's view again once the tab's shown grids have settled. Core holds that view
+//!   (`WolfCore::hold_view`) until then, so a capture keeps the seed.
+//! - **Scroll.** A preview's page reports its scroll, which goes to core
+//!   (`WolfCore::set_preview_scroll`) unless a restored scroll still waits to apply.
 //!
 //! ## Terminal panes
 //!
@@ -116,6 +103,7 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use wolf_core::app_state::{Node, TabContent};
+use wolf_core::saved_tab::{restored_views, PaneView};
 use wolf_core::{
     OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, RestorePhase,
     TerminalCommand, TerminalId, WindowCursor, WolfCore,
@@ -128,12 +116,10 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
-use crate::pane_layout::{self, LiveLayout, PaneView};
 use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
-use crate::state_seam;
 use crate::statusbar_layout::{
     self, StatusbarLayout, STATUSBAR_LINE_GAP, STATUSBAR_VERTICAL_PADDING,
 };
@@ -288,17 +274,15 @@ struct PaneWidgets {
     /// render lands click another carrying none, and the second file scrolls to the
     /// first file's anchor.
     pending_fragment: RefCell<Option<String>>,
-    /// The scroll fraction the view's page last reported through
-    /// [`preview_ui::SCROLL_REPORT_JS`], or `None` before its first report. It belongs to
-    /// the view and is cleared with `loaded`.
-    reported_scroll: Cell<Option<f64>>,
     /// A restored preview's saved scroll, waiting for its page's `LoadEvent::Finished`
-    /// edge ([`PaneInner::on_preview_load_finished`]). While it waits, a capture keeps
-    /// the seeded view rather than the top-of-page scroll the page reports at load.
+    /// edge ([`PaneInner::on_preview_load_finished`]). While it waits, no scroll is reported
+    /// to core, which keeps the saved one rather than the top-of-page scroll the page reports
+    /// at load.
     pending_scroll: Cell<Option<f64>>,
     /// A restored edit pane's saved view, waiting for its tab's shown grids to settle
-    /// ([`PaneInner::apply_pending_views`]). While it waits, a capture keeps the seeded
-    /// view rather than the top line Neovim re-scrolled the window to.
+    /// ([`PaneInner::apply_pending_views`]). While it waits, core holds the pane's view
+    /// (`WolfCore::hold_view`), so a capture keeps the seed rather than the top line Neovim
+    /// re-scrolled the window to.
     pending_view: Cell<Option<WindowCursor>>,
     /// The terminal session this pane's window shows, from `Snapshot::win_buffers`, or `None`
     /// for an editor pane. Filled once per wake by [`PaneInner::refresh_pane_state`].
@@ -354,7 +338,6 @@ impl PaneWidgets {
             root_style: RefCell::new(String::new()),
             app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
-            reported_scroll: Cell::new(None),
             pending_scroll: Cell::new(None),
             pending_view: Cell::new(None),
             terminal: Cell::new(None),
@@ -482,13 +465,6 @@ struct PaneInner {
     /// The drawer's divider and its guard, while both an editor widget and a drawer are shown;
     /// set by [`Self::rebuild_pane_area`] and read by [`Self::apply_drawer_frame`].
     drawer_divider: RefCell<Option<(gtk::Paned, Rc<DividerGuard>)>>,
-    /// The last captured view of each tree leaf, which the gather writes into the saved
-    /// tree ([`pane_layout::encode_with_views`]).
-    ///
-    /// Written only at `specs/application-state.md` §4's capture moments
-    /// ([`Self::capture_view`]) and seeded at restore, never on every wake, so a save
-    /// writes the view of the last capture. A restart clears it and captures nothing.
-    views: RefCell<HashMap<PaneId, PaneView>>,
     /// The saved root of the restore [`PaneHandle::request_layout_rebuild`] handed core, kept
     /// until the restore leaves `Waiting` and its views are seeded
     /// ([`Self::seed_restored_views`]).
@@ -582,7 +558,7 @@ impl PaneInner {
 
     /// Reads the layout core last published and, when its version moved, makes it this view's:
     /// binds the panes' widgets ([`Self::bind_widgets`]), seeds a restore's views
-    /// ([`Self::seed_restored_views`]), captures the view of a pane focus left, and rebuilds the
+    /// ([`Self::seed_restored_views`]), and rebuilds the
     /// pane area when the tree's shape, the drawer or the zoom changed. Answers whether the
     /// layout changed.
     ///
@@ -599,9 +575,6 @@ impl PaneInner {
         let previous = self.published.replace(next.clone());
         self.bind_widgets(&next);
         self.seed_restored_views(&next);
-        if let Some(left) = previous.active.filter(|p| Some(*p) != next.active) {
-            self.capture_view(left);
-        }
         let reshaped = previous.drawer != next.drawer
             || previous.zoomed != next.zoomed
             || match (&previous.root, &next.root) {
@@ -614,8 +587,8 @@ impl PaneInner {
         true
     }
 
-    /// Brings `panes` into line with `layout`: drops the widgets, and the captured view, of
-    /// every pane it no longer holds, takes each held pane's grid from its binding, and makes
+    /// Brings `panes` into line with `layout`: drops the widgets of every pane it no longer
+    /// holds, takes each held pane's grid from its binding, and makes
     /// widgets for each new pane. Core never rebinds a pane to another window, so a held pane's
     /// `win` stands.
     fn bind_widgets(self: &Rc<Self>, layout: &PaneLayout) {
@@ -631,7 +604,6 @@ impl PaneInner {
             for id in &gone {
                 panes.remove(id);
             }
-            self.views.borrow_mut().retain(|id, _| !gone.contains(id));
         }
         let fresh: Vec<PaneBinding> = {
             let panes = self.panes.borrow();
@@ -660,12 +632,11 @@ impl PaneInner {
     }
 
     /// Seeds each restored leaf's saved view once core's restore has left `Waiting`: its
-    /// `pending_scroll` or `pending_view`, and [`Self::views`], from the saved root
-    /// [`Self::restored_views`] keeps.
+    /// `pending_scroll` or `pending_view`, from the saved root [`Self::restored_views`] keeps.
     ///
     /// Nothing is seeded when the restore failed, or when the restored leaves do not number the
-    /// saved root's ([`pane_layout::leaf_count`]): a leaf Neovim could not make would shift the
-    /// views onto the wrong panes.
+    /// saved root's (`wolf_core::saved_tab::restored_views`): a leaf Neovim could not make would
+    /// shift the views onto the wrong panes.
     fn seed_restored_views(&self, layout: &PaneLayout) {
         if layout.restore == RestorePhase::Waiting {
             return;
@@ -673,12 +644,11 @@ impl PaneInner {
         let Some(saved) = self.restored_views.borrow_mut().take() else {
             return;
         };
-        let leaves = layout.leaves();
-        if layout.restore == RestorePhase::Failed || pane_layout::leaf_count(&saved) != leaves.len()
-        {
+        if layout.restore == RestorePhase::Failed {
             return;
         }
-        let seeded = pane_layout::saved_views(&saved, &leaves);
+        let seeded = restored_views(&saved, &layout.leaves());
+        let mut held = Vec::new();
         {
             let panes = self.panes.borrow();
             for (id, view) in &seeded {
@@ -689,11 +659,16 @@ impl PaneInner {
                     PaneView::Preview { scroll } => p.pending_scroll.set(Some(scroll)),
                     PaneView::Edit { cursor, top_line } => {
                         p.pending_view.set(Some(WindowCursor { cursor, top_line }));
+                        held.push(*id);
                     }
                 }
             }
         }
-        *self.views.borrow_mut() = seeded;
+        if let Some(core) = self.core.borrow().as_ref() {
+            for id in held {
+                core.hold_view(id, true);
+            }
+        }
     }
 
     /// Reads core's layout after an operation sent outside a wake, and redraws when it changed.
@@ -735,8 +710,7 @@ impl PaneInner {
     /// three take `read_snapshot()` or `live_cwd()` again internally, and
     /// `shell.rs`'s borrow-discipline section records that a re-entrant read can
     /// deadlock behind a queued writer. All of them are RPC-free, and they cost
-    /// exactly two per bound pane per wake — the same budget [`Self::layout_snapshot`]
-    /// spends, since that reads this cache rather than calling again.
+    /// exactly two per bound pane per wake.
     ///
     /// An EDITOR pane takes `pane_status` + `full_width_for_win`. A PREVIEW pane
     /// takes `display_path` + [`preview_ui::preview_status`] and its cap from
@@ -751,7 +725,7 @@ impl PaneInner {
     /// by side can legitimately differ, and one window's flag must never reframe
     /// another's.
     ///
-    /// Two-phase, like [`Self::layout_snapshot`]: the `panes` borrow that collects
+    /// Two-phase: the `panes` borrow that collects
     /// the targets is dropped before the core borrow is taken, the ONE snapshot
     /// guard that joins `Snapshot::previews` to `Snapshot::markdown_ticks` is bound
     /// to a local and dropped before any core call, and the core borrow is dropped
@@ -851,217 +825,6 @@ impl PaneInner {
         }
     }
 
-    /// Each leaf's persisted content, resolved from the snapshot's WINDOW-KEYED
-    /// maps by the pane's own Neovim window handle — or `None` if any leaf is
-    /// unresolvable.
-    ///
-    /// `Snapshot::previews` and `Snapshot::win_buffers` are filled from
-    /// `nvim_list_wins()` by `runtime/nvim/init.lua`, so this answers with no RPC and
-    /// no refresh.
-    ///
-    /// **There is no grid filter here, deliberately.** The grid is irrelevant to a
-    /// window-keyed read, and a leaf whose grid has not resolved is now covered by
-    /// the map lookup — it answers [`pane_layout::WinContent::Unknown`] and refuses
-    /// the tab, rather than being silently dropped into an empty leaf.
-    ///
-    /// The `""` a leaf may carry comes only from `win_buffers[win].path` being
-    /// genuinely `None` — a real unnamed buffer. Absence is never mapped onto it;
-    /// see [`pane_layout::resolve_leaves`].
-    fn leaf_contents(&self) -> Option<HashMap<PaneId, pane_layout::LeafContent>> {
-        // A terminal pane's session, beside its content, so its cwd is read once the guard drops.
-        let leaves: Vec<(PaneId, pane_layout::WinContent, Option<TerminalId>)> = {
-            let core_ref = self.core.borrow();
-            let core = core_ref.as_ref()?;
-            // ONE guard, bound to a local, dropped with the panes borrow at the end of this
-            // block and before any other call.
-            let snap = core.read_snapshot();
-            let leaves = self.published.borrow().leaves();
-            let panes = self.panes.borrow();
-            leaves
-                .into_iter()
-                .map(|id| {
-                    let terminal = panes
-                        .get(&id)
-                        .and_then(|p| snap.win_buffers.get(&p.win))
-                        .and_then(|buf| buf.terminal);
-                    let content = panes
-                        .get(&id)
-                        .map_or(pane_layout::WinContent::Unknown, |p| {
-                            match snap.previews.get(&p.win) {
-                                Some(info) => pane_layout::WinContent::Preview(
-                                    info.source_path.to_string_lossy().into_owned(),
-                                ),
-                                None => match snap.win_buffers.get(&p.win) {
-                                    Some(buf) => pane_layout::WinContent::Buffer(
-                                        buf.path
-                                            .as_ref()
-                                            // `None` is a real unnamed buffer, resolved as `""`, never the absent-window case above.
-                                            .map(|path| path.to_string_lossy().into_owned())
-                                            .unwrap_or_default(),
-                                    ),
-                                    None => pane_layout::WinContent::Unknown,
-                                },
-                            }
-                        });
-                    (id, content, terminal)
-                })
-                .collect()
-        };
-        let leaves: Vec<(PaneId, pane_layout::WinContent)> = {
-            let core_ref = self.core.borrow();
-            let core = core_ref.as_ref()?;
-            leaves
-                .into_iter()
-                .map(|(id, content, terminal)| match terminal {
-                    Some(session) => (
-                        id,
-                        pane_layout::WinContent::Terminal(
-                            core.terminal_cwd(session)
-                                .map(|cwd| cwd.to_string_lossy().into_owned())
-                                .unwrap_or_default(),
-                        ),
-                    ),
-                    None => (id, content),
-                })
-                .collect()
-        };
-        pane_layout::resolve_leaves(&leaves)
-    }
-
-    /// The tab's gather answer for the saved window state.
-    ///
-    /// [`pane_layout::LayoutGather::Refuse`] when [`Self::leaf_contents`] could not
-    /// resolve every leaf, which means "contribute the CACHE" one layer up rather
-    /// than "contribute nothing"; otherwise [`pane_layout::LayoutGather::Ready`]
-    /// carrying the encoded root, whatever its shape.
-    ///
-    /// No core call beyond the one snapshot read [`Self::leaf_contents`] takes, so
-    /// this is affordable for every tab on every render wake.
-    ///
-    /// **The terminal drawer is excluded BY CONSTRUCTION and needs no branch here.**
-    /// This walks the published tree's leaves, and the drawer is not one, so it never persists:
-    /// `specs/terminal-panes.md` § Session restore keeps the drawer out of the saved tree,
-    /// and a terminal leaf restores as a split pane, never as the drawer. Putting the
-    /// drawer in the tree is what would break this, not editing this function.
-    ///
-    /// The root carries each leaf's last captured view ([`Self::views`]). `zoomed` and
-    /// `focused` are [`pane_layout::pane_ref`]'s references to the zoomed and the active
-    /// pane, so a zoomed or focused drawer is saved as the drawer. The drawer entry is
-    /// whether a drawer is bound, with this tab's share. With no published tree, before the
-    /// first pane binds, it refuses.
-    fn layout_snapshot(&self) -> pane_layout::LayoutGather {
-        let published = self.published.borrow().clone();
-        let Some(layout) = published.root.as_ref() else {
-            return pane_layout::LayoutGather::Refuse;
-        };
-        let Some(contents) = self.leaf_contents() else {
-            return pane_layout::LayoutGather::Refuse;
-        };
-        let root = pane_layout::encode_with_views(layout, &contents, &self.views.borrow());
-        pane_layout::LayoutGather::Ready(LiveLayout {
-            root,
-            zoomed: pane_layout::pane_ref(layout, published.drawer, published.zoomed),
-            focused: pane_layout::pane_ref(layout, published.drawer, published.active),
-            drawer: wolf_core::app_state::Drawer {
-                open: published.drawer.is_some(),
-                share: published.drawer_share,
-            },
-        })
-    }
-
-    /// Captures tree leaf `pane`'s view into [`Self::views`], at one of
-    /// `specs/application-state.md` §4's moments.
-    ///
-    /// Skips a pane that is not bound, the drawer, which is no tree leaf, and a terminal pane. A preview takes
-    /// its last reported scroll, unless its saved scroll still waits to apply or nothing
-    /// was reported. An edit pane takes `WolfCore::window_cursor`, a BLOCKING RPC issued
-    /// only while [`state_seam::may_capture_cursor`] holds; a `None` keeps the last view.
-    /// An edit pane whose restored view still waits to apply ([`Self::apply_pending_views`])
-    /// keeps its seed, since until then Neovim shows a re-scrolled top line.
-    fn capture_view(&self, pane: PaneId) {
-        if !self.published.borrow().leaves().contains(&pane) {
-            return;
-        }
-        let bound = self.panes.borrow().get(&pane).map(|p| {
-            (
-                p.win,
-                p.preview.borrow().is_some(),
-                p.terminal.get().is_some(),
-                p.reported_scroll.get(),
-                p.pending_scroll.get().is_some(),
-                p.pending_view.get().is_some(),
-            )
-        });
-        let Some((win, preview, terminal, reported, waiting, view_waiting)) = bound else {
-            return;
-        };
-        if terminal {
-            return;
-        }
-        if preview {
-            if let (Some(scroll), false) = (reported, waiting) {
-                self.views
-                    .borrow_mut()
-                    .insert(pane, PaneView::Preview { scroll });
-            }
-            return;
-        }
-        if view_waiting {
-            return;
-        }
-        let read = {
-            let core_ref = self.core.borrow();
-            core_ref.as_ref().and_then(|core| {
-                state_seam::may_capture_cursor(Some(core.liveness()))
-                    .then(|| core.window_cursor(win))
-                    .flatten()
-            })
-        };
-        if let Some(read) = read {
-            self.views.borrow_mut().insert(
-                pane,
-                PaneView::Edit {
-                    cursor: read.cursor,
-                    top_line: read.top_line,
-                },
-            );
-        }
-    }
-
-    /// Captures every bound tree leaf's view ([`Self::capture_view`]).
-    fn capture_viewports(&self) {
-        let leaves = self.published.borrow().leaves();
-        for pane in leaves {
-            self.capture_view(pane);
-        }
-    }
-
-    /// `(panes with a RESOLVED grid, windows nvim has reported a buffer or a preview
-    /// source for)` — the two readiness counts [`crate::state_seam::may_snapshot`] gates on.
-    ///
-    /// The reported count is `win_buffers.len() + previews.len()`, not
-    /// `win_buffers.len()` alone: preview windows are omitted from `win_buffers`
-    /// entirely, so a tab in which EVERY window is a preview reports zero, and
-    /// `may_snapshot` refuses. Persistence then silently stops updating for that tab
-    /// — reachable by previewing into the active pane of a one-pane window. The two
-    /// maps are disjoint by construction, so summing them cannot double-count.
-    fn snapshot_readiness(&self) -> (usize, usize) {
-        let bound = self
-            .panes
-            .borrow()
-            .values()
-            .filter(|p| p.grid.get().is_some())
-            .count();
-        let reported = {
-            let core_ref = self.core.borrow();
-            core_ref.as_ref().map_or(0, |core| {
-                let snap = core.read_snapshot();
-                snap.win_buffers.len() + snap.previews.len()
-            })
-        };
-        (bound, reported)
-    }
-
     /// This tab's input readiness for the test-only readiness file (see
     /// [`crate::ready_seam`]): the bound panes, how many of them Neovim has sized
     /// to what this pane view requested, and whether core's restore of a saved tab
@@ -1137,19 +900,20 @@ impl PaneInner {
         if shown.is_empty() || self.settled_count(&shown) != shown.len() {
             return;
         }
-        let views: Vec<(i64, WindowCursor)> = {
+        let views: Vec<(PaneId, i64, WindowCursor)> = {
             let panes = self.panes.borrow();
             shown
                 .iter()
                 .filter_map(|(id, _, _)| {
                     let p = panes.get(id)?;
-                    Some((p.win, p.pending_view.take()?))
+                    Some((*id, p.win, p.pending_view.take()?))
                 })
                 .collect()
         };
         if let Some(core) = self.core.borrow().as_ref() {
-            for (win, view) in views {
+            for (id, win, view) in views {
                 core.set_window_cursor(win, view);
+                core.hold_view(id, false);
             }
         }
     }
@@ -1568,11 +1332,9 @@ impl PaneInner {
         self.sync_terminal_focus(false);
         self.terminal_sizers.borrow_mut().clear();
         self.sent_terminal_sizes.borrow_mut().clear();
-        // Forgotten, so the fresh Neovim's first layout reads as new and no view is captured
-        // from the dead Neovim's windows.
+        // Forgotten, so the fresh Neovim's first layout reads as new.
         self.published.replace(Arc::new(PaneLayout::default()));
         self.panes.borrow_mut().clear();
-        self.views.borrow_mut().clear();
         // Forgotten, so the fresh Neovim gets its size. `restored_views` stays: core keeps a
         // saved tab still waiting to be rebuilt.
         self.sent_global.set(None);
@@ -1675,28 +1437,6 @@ impl PaneHandle {
         if let Some(core) = self.inner.core.borrow().as_ref() {
             core.restore_panes(&restored);
         }
-    }
-
-    /// The tab's gather answer for the saved window state (see
-    /// [`PaneInner::layout_snapshot`]): `Refuse` means "contribute the cache".
-    #[must_use]
-    pub fn layout_snapshot(&self) -> pane_layout::LayoutGather {
-        self.inner.layout_snapshot()
-    }
-
-    /// Captures every tree leaf's cursor and top line, or preview scroll, for the next
-    /// save: `specs/application-state.md` §4's tab-switch, window-close and quit moments.
-    /// An edit pane's read is a BLOCKING `WolfCore::window_cursor`, issued only against
-    /// an `Alive` Neovim ([`crate::state_seam::may_capture_cursor`]).
-    pub fn capture_viewports(&self) {
-        self.inner.capture_viewports();
-    }
-
-    /// `(panes with a resolved grid, windows nvim has reported buffers for)`, for
-    /// `state_seam::may_snapshot` (see [`PaneInner::snapshot_readiness`]).
-    #[must_use]
-    pub fn snapshot_readiness(&self) -> (usize, usize) {
-        self.inner.snapshot_readiness()
     }
 
     /// This tab's input readiness for the test-only readiness file (see
@@ -1890,7 +1630,6 @@ pub fn build(core: &Rc<RefCell<Option<WolfCore>>>, metrics: &Rc<CellMetrics>) ->
         core: core.clone(),
         published: RefCell::new(Arc::new(PaneLayout::default())),
         drawer_divider: RefCell::new(None),
-        views: RefCell::new(HashMap::new()),
         restored_views: RefCell::new(None),
         preview_coalescer: RefCell::new(PreviewCoalescer::new()),
         terminal_sizers: RefCell::new(BTreeMap::new()),

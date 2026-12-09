@@ -142,9 +142,9 @@
 //! it anyway, for a reason that is not about blocking — see that module's docs.
 //!
 //! A TAB SWITCH adds one, on the tab it leaves rather than the selected one:
-//! [`AppShell::on_tab_selected`] captures that tab's panes, which reads each edit pane's
-//! cursor through `WolfCore::window_cursor`, gated by [`state_seam::may_capture_cursor`]
-//! on that tab's own core.
+//! [`AppShell::on_tab_selected`] has that tab's core capture its panes
+//! (`WolfCore::capture_views`), which reads each edit pane's cursor through
+//! `WolfCore::window_cursor` only while that core's Neovim is `Alive`.
 //!
 //! NEW TAB adds none beyond that switch: it starts a new Neovim process for the new tab and
 //! asks the selected one nothing, so it has no liveness gate. Starting a tab's core stays
@@ -190,9 +190,7 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use wolf_core::{
-    Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation, TabFiles, WolfCore,
-};
+use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation, WolfCore};
 
 use crate::about;
 use crate::actions::{self, BindingStatus};
@@ -203,7 +201,7 @@ use crate::coordinator::{self, CoordinatorInner, WindowId};
 use crate::crash_overlay::CrashOverlay;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
-use crate::liveness_ui::{reopen_order, restart_outcome, OverlayMode, RestartOutcome};
+use crate::liveness_ui::{restart_outcome, OverlayMode, RestartOutcome};
 use crate::nav_ui::{self, NavAvailability, NavPress};
 use crate::palette::{PaletteAction, PaletteHandle};
 use crate::picker::PickerHandle;
@@ -844,8 +842,8 @@ impl AppShell {
     }
 
     /// Records the window's sidebar page and search panel fields into the selected tab,
-    /// so its saved sidebar follows the widgets. `window::WindowHandle::refresh_subtree`
-    /// calls it before every gather of the window.
+    /// so its saved sidebar follows the widgets. `window::WindowHandle::record_selected_sidebar`
+    /// calls it before every commit of the window.
     pub fn record_selected_sidebar(&self) {
         if let Some(tab) = self.inner.tabs.selected() {
             tab.record_sidebar(self.inner.sidebar.page(), self.inner.search.fields());
@@ -1634,13 +1632,12 @@ impl AppShell {
         });
     }
 
-    /// Restarts `tab`'s captive Neovim in place and restores its Tier-1 file set, into that
-    /// tab alone. Core's pane model puts its terminals back
-    /// (`specs/pane-model.md#after-a-neovim-restart`).
+    /// Restarts `tab`'s captive Neovim in place, into that tab alone. Core reopens its open
+    /// files in the directory its Neovim had moved to (`WolfCore::restart_nvim`), and its pane
+    /// model puts its terminals back (`specs/pane-model.md#after-a-neovim-restart`).
     ///
     /// The ONE path shared by the automatic (`Dead`) restart and the overlay
-    /// button. Order matters: the open-file mirror is captured BEFORE the call
-    /// (a respawn wipes it), the front-end re-entrancy flag is cleared BEFORE
+    /// button. Order matters: the front-end re-entrancy flag is cleared BEFORE
     /// anything is acted on (so a re-entrant call from a widget callback cannot
     /// strand it set), and the banner is flashed on the SUCCESS path only, and only
     /// when the restarted tab is the one on screen.
@@ -1651,7 +1648,6 @@ impl AppShell {
         }
         restart.restarting.set(true);
 
-        let captured = self.capture_open_files(tab);
         let respawned = self.perform_restart(tab);
         let fresh = tab.liveness();
 
@@ -1672,7 +1668,6 @@ impl AppShell {
             }
             RestartOutcome::Respawned => {
                 tab.panes().reset_after_restart();
-                self.reopen_captured(tab, captured.as_ref());
                 if tab.is_selected() {
                     self.apply_overlay(OverlayMode::Hidden);
                     self.inner.crash_overlay.flash_banner();
@@ -1681,13 +1676,6 @@ impl AppShell {
                 tab.refresh(&self.inner.home);
             }
         }
-    }
-
-    /// Captures `tab`'s Tier-1 open-file mirror BEFORE a restart wipes it, a snapshot
-    /// read with no RPC that a dead core still answers.
-    fn capture_open_files(&self, tab: &TabHandle) -> Option<TabFiles> {
-        let core_ref = tab.core().borrow();
-        core_ref.as_ref()?.open_files()
     }
 
     /// Calls [`WolfCore::restart_nvim`] on `tab`'s core under a short borrow and
@@ -1725,27 +1713,6 @@ impl AppShell {
         self.inner.tabs.selected().and_then(|tab| tab.liveness())
     }
 
-    /// Reopens a captured Tier-1 file set in `tab`'s own Neovim, in
-    /// [`reopen_order`] — non-active files first, the ACTIVE one LAST so it lands
-    /// focused.
-    ///
-    /// `InputEvent::Open` is the same event the picker and the file tree send, so
-    /// the MRU is recorded identically: one path, no drift. Nothing in the loop can
-    /// re-enter the `RefCell`, so one short borrow covers the whole reopen.
-    fn reopen_captured(&self, tab: &TabHandle, captured: Option<&TabFiles>) {
-        let Some(captured) = captured else {
-            return;
-        };
-        let order = reopen_order(&captured.files, captured.active.as_deref());
-        let core_ref = tab.core().borrow();
-        let Some(core) = core_ref.as_ref() else {
-            return;
-        };
-        for path in order {
-            core.send_input(InputEvent::Open { path });
-        }
-    }
-
     /// Reacts to the end of `tab`'s wake: commits the window's state, and for the
     /// SELECTED tab settles the sidebar's root, refreshes the title, the bars and the
     /// navigation buttons, then drains and dispatches that tab's queued commands.
@@ -1768,8 +1735,8 @@ impl AppShell {
             self.refresh_titlebar();
             self.refresh_nav_buttons();
         }
-        // The coordinator re-gathers this window and commits the whole tree: one window's wake must not
-        // commit a tree that forgot the others.
+        // The coordinator records this window's sidebar and commits every window: one window's wake
+        // must not commit a tree that forgot the others.
         if let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) {
             let _guard = frame_metrics::scope(Bucket::WakeState);
             coordinator.commit(self.inner.window_id);

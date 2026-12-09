@@ -23,6 +23,9 @@ public func wolf_ffi_app_state_add_window(_ has_position: Bool, _ x: Double, _ y
 public func wolf_ffi_app_state_window_minimized(_ minimized: Bool) {
     __swift_bridge__$wolf_ffi_app_state_window_minimized(minimized)
 }
+public func wolf_ffi_app_state_add_core_tab<GenericIntoRustString: IntoRustString>(_ tab_id: GenericIntoRustString) {
+    __swift_bridge__$wolf_ffi_app_state_add_core_tab({ let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+}
 public func wolf_ffi_app_state_add_tab<GenericIntoRustString: IntoRustString>(_ directory: GenericIntoRustString, _ sidebar_visible: Bool, _ focused_kind: UInt8, _ focused_index: UInt32, _ zoomed_kind: UInt8, _ zoomed_index: UInt32) {
     __swift_bridge__$wolf_ffi_app_state_add_tab({ let rustString = directory.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), sidebar_visible, focused_kind, focused_index, zoomed_kind, zoomed_index)
 }
@@ -596,6 +599,34 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$restore_panes(ptr, tab.ptr)
     }
 
+    public func seed_tab(_ tab: FfiAppTabRef) {
+        __swift_bridge__$WolfCoreHandle$seed_tab(ptr, tab.ptr)
+    }
+
+    public func set_has_folder(_ has_folder: Bool) {
+        __swift_bridge__$WolfCoreHandle$set_has_folder(ptr, has_folder)
+    }
+
+    public func set_sidebar<GenericIntoRustString: IntoRustString>(_ visible: Bool, _ mode: UInt8, _ query: GenericIntoRustString, _ case_sensitive: Bool, _ use_regex: Bool, _ all_files: Bool) {
+        __swift_bridge__$WolfCoreHandle$set_sidebar(ptr, visible, mode, { let rustString = query.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), case_sensitive, use_regex, all_files)
+    }
+
+    public func set_preview_scroll(_ win: Int64, _ scroll: Double) {
+        __swift_bridge__$WolfCoreHandle$set_preview_scroll(ptr, win, scroll)
+    }
+
+    public func capture_views() {
+        __swift_bridge__$WolfCoreHandle$capture_views(ptr)
+    }
+
+    public func has_saved_tab() -> Bool {
+        __swift_bridge__$WolfCoreHandle$has_saved_tab(ptr)
+    }
+
+    public func saved_tab() -> FfiAppTab {
+        FfiAppTab(ptr: __swift_bridge__$WolfCoreHandle$saved_tab(ptr))
+    }
+
     public func liveness() -> UInt8 {
         __swift_bridge__$WolfCoreHandle$liveness(ptr)
     }
@@ -606,10 +637,6 @@ extension WolfCoreHandleRef {
 
     public func may_auto_restart() -> Bool {
         __swift_bridge__$WolfCoreHandle$may_auto_restart(ptr)
-    }
-
-    public func open_files() -> FfiOpenFiles {
-        FfiOpenFiles(ptr: __swift_bridge__$WolfCoreHandle$open_files(ptr))
     }
 
     public func set_ui_focus(_ gained: Bool) {
@@ -1346,90 +1373,6 @@ extension FfiTerminalCell: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiTerminalCell$len(vecPtr)
-    }
-}
-
-
-public class FfiOpenFiles: FfiOpenFilesRefMut {
-    var isOwned: Bool = true
-
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-
-    deinit {
-        if isOwned {
-            __swift_bridge__$FfiOpenFiles$_free(ptr)
-        }
-    }
-}
-public class FfiOpenFilesRefMut: FfiOpenFilesRef {
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-}
-public class FfiOpenFilesRef {
-    var ptr: UnsafeMutableRawPointer
-
-    public init(ptr: UnsafeMutableRawPointer) {
-        self.ptr = ptr
-    }
-}
-extension FfiOpenFilesRef {
-    public func active_path() -> RustString {
-        RustString(ptr: __swift_bridge__$FfiOpenFiles$active_path(ptr))
-    }
-
-    public func files() -> RustVec<RustString> {
-        RustVec(ptr: __swift_bridge__$FfiOpenFiles$files(ptr))
-    }
-}
-extension FfiOpenFiles: Vectorizable {
-    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
-        __swift_bridge__$Vec_FfiOpenFiles$new()
-    }
-
-    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
-        __swift_bridge__$Vec_FfiOpenFiles$drop(vecPtr)
-    }
-
-    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiOpenFiles) {
-        __swift_bridge__$Vec_FfiOpenFiles$push(vecPtr, {value.isOwned = false; return value.ptr;}())
-    }
-
-    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
-        let pointer = __swift_bridge__$Vec_FfiOpenFiles$pop(vecPtr)
-        if pointer == nil {
-            return nil
-        } else {
-            return (FfiOpenFiles(ptr: pointer!) as! Self)
-        }
-    }
-
-    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiOpenFilesRef> {
-        let pointer = __swift_bridge__$Vec_FfiOpenFiles$get(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiOpenFilesRef(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiOpenFilesRefMut> {
-        let pointer = __swift_bridge__$Vec_FfiOpenFiles$get_mut(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiOpenFilesRefMut(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiOpenFilesRef> {
-        UnsafePointer<FfiOpenFilesRef>(OpaquePointer(__swift_bridge__$Vec_FfiOpenFiles$as_ptr(vecPtr)))
-    }
-
-    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
-        __swift_bridge__$Vec_FfiOpenFiles$len(vecPtr)
     }
 }
 
@@ -2486,6 +2429,10 @@ extension FfiAppTabRef {
 
     public func restored() -> FfiAppTab {
         FfiAppTab(ptr: __swift_bridge__$FfiAppTab$restored(ptr))
+    }
+
+    public func owned() -> FfiAppTab {
+        FfiAppTab(ptr: __swift_bridge__$FfiAppTab$owned(ptr))
     }
 }
 extension FfiAppTab: Vectorizable {

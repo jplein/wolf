@@ -5,8 +5,7 @@
 //! Every decision this module acts on is [`mod@crate::tabs_ui`]'s — what closing
 //! a tab does, the title and tooltip a tab shows, and which tab's Neovim holds the
 //! UI focus.
-//! This file is the widget work of carrying those answers out, in the same
-//! relationship [`crate::persistence`] has to [`crate::state_seam`].
+//! This file is the widget work of carrying those answers out.
 //!
 //! ## What is per TAB and what is per WINDOW
 //!
@@ -88,8 +87,8 @@ use gtk::glib;
 
 use wolf_core::app_state::Tab;
 use wolf_core::{
-    CloseTabAnswer, CoreConfig, Liveness, PaneOp, TerminalId, UnsavedAnswer, WakeFn, WolfConfig,
-    WolfCore,
+    AppStateStore, CloseTabAnswer, CoreConfig, Liveness, PaneOp, TerminalId, UnsavedAnswer, WakeFn,
+    WolfConfig, WolfCore,
 };
 
 use crate::appearance;
@@ -155,6 +154,9 @@ pub struct TabsParts<'a> {
     pub config: &'a WolfConfig,
     /// The process's tab ids and tabs in transit, which the coordinator owns.
     pub shared: &'a Rc<SharedTabs>,
+    /// The process's application-state store, which the coordinator owns, and which each tab's
+    /// core posts its tab to; `None` with no state directory.
+    pub store: Option<AppStateStore>,
 }
 
 /// What [`TabsHandle::open_tab`] needs for ONE tab.
@@ -172,9 +174,8 @@ pub struct TabParts {
     ///
     /// Two consumers, and both are needed. The pane view realizes its root on this
     /// tab's first wake with a window grid, unless the tab is empty. And
-    /// [`crate::persistence`] keeps it as the SEED this tab contributes until its own
-    /// first gather succeeds — which for a tab whose realization bound no pane is
-    /// never.
+    /// [`crate::persistence`] hands it to core as the SEED the tab writes until its core
+    /// captures its own — which for a tab whose realization bound no pane is never.
     pub saved: Option<Tab>,
     /// The sidebar page the tab shows when selected.
     pub sidebar_page: SidebarPage,
@@ -226,9 +227,7 @@ struct TabInner {
     restart: TabRestart,
     /// This tab's pane view — its `DrawingArea`s, cmdline strip, toast and popup.
     panes: PaneHandle,
-    /// This tab's own contribution to the saved window state. Every tab's is read
-    /// by `window::WindowHandle::cached_window`, which orders them by
-    /// [`TabHandle::page_position`].
+    /// This tab's record of what its core is told about the tab it saves.
     state: StateHandle,
     /// This tab's empty-state page, an overlay child above its panes.
     empty_state: gtk::Widget,
@@ -443,10 +442,10 @@ impl TabHandle {
     /// the bar — `AdwTabBar` offers no property that turns dragging off — so it is the
     /// only authority for the order the user arranged. [`TabsHandle::entries`] is
     /// insertion order and does not track it. Read by
-    /// `window::WindowHandle::cached_window`, which pairs it with
-    /// [`TabHandle::cached_tab`] and sorts through
-    /// [`crate::state_seam::ordered_tab_states`] so the persisted order is the one
-    /// the user sees.
+    /// `window::WindowHandle::window_entry`, which pairs it with the tab's
+    /// [`TabHandle::wolf_tab_id`] and sorts through
+    /// [`crate::state_seam::ordered_tab_states`] so the saved order is the one the user
+    /// sees.
     ///
     /// `AdwTabView:shortcuts` keeps its default, which carries a
     /// `Ctrl+Shift+Page_Up` / `Ctrl+Shift+Page_Down` reorder chord — but whether that
@@ -520,10 +519,13 @@ impl TabHandle {
         self.inner.state.search_fields()
     }
 
-    /// Captures every pane's cursor and top line, or preview scroll; see
-    /// [`crate::pane_view::PaneHandle::capture_viewports`].
+    /// Asks this tab's core to capture every pane's cursor and top line, or preview scroll,
+    /// and save the tab (`WolfCore::capture_views`). A no-op once the core is gone.
     pub fn capture_viewports(&self) {
-        self.inner.panes.capture_viewports();
+        let core_ref = self.inner.core.borrow();
+        if let Some(core) = core_ref.as_ref() {
+            core.capture_views();
+        }
     }
 
     /// Records the user's sidebar PREFERENCE for this tab.
@@ -554,19 +556,6 @@ impl TabHandle {
     #[must_use]
     pub fn live_directory(&self) -> String {
         self.inner.state.live_directory()
-    }
-
-    /// Re-gathers this tab's persisted state.
-    pub fn refresh_tab(&self) {
-        self.inner.state.refresh_tab();
-    }
-
-    /// This tab's contribution to its window's entry; see
-    /// [`crate::persistence::StateHandle::cached_tab`] for what a tab that has
-    /// never gathered contributes.
-    #[must_use]
-    pub fn cached_tab(&self) -> Option<Tab> {
-        self.inner.state.cached_tab()
     }
 
     /// Refreshes this tab from its own core: its panes, its empty state's background
@@ -724,6 +713,8 @@ struct TabsInner {
     entries: RefCell<Vec<TabHandle>>,
     /// The process's tab ids and tabs in transit.
     shared: Rc<SharedTabs>,
+    /// The store each new tab's core posts its tab to.
+    store: Option<AppStateStore>,
     /// Set by [`TabsHandle::shutdown_all`]: the window is closing, and no tab may
     /// open over it.
     closing: Cell<bool>,
@@ -806,6 +797,9 @@ impl TabsInner {
         // Before anything else touches the core, so no terminal session starts without it.
         let wolf_tab_id = wolf_core::TabId::random();
         core.set_tab_id(wolf_tab_id);
+        if let Some(store) = &self.store {
+            core.save_tab_to(store.clone(), wolf_tab_id);
+        }
         let core: CoreCell = Rc::new(RefCell::new(Some(core)));
         // Before any widget, so the tab's panes first paint under the resolved scheme.
         appearance::apply_at_launch(&self.config, &core);
@@ -835,7 +829,6 @@ impl TabsInner {
 
         let state = persistence::build(StateParts {
             core: &core,
-            panes: &panes,
             launch_cwd: parts.cwd,
             empty: parts.empty,
             sidebar_shown: parts.sidebar_shown,
@@ -1134,7 +1127,7 @@ pub struct TabsHandle {
 /// [`TabsHandle::open_tab`] is callable from any point after this. It needs no
 /// window of its own — [`StateParts`] carries none, and the size that reaches
 /// the saved window state is read at commit time by
-/// `window::WindowHandle::cached_window`.
+/// `window::WindowHandle::window_entry`.
 #[must_use]
 pub fn build(parts: TabsParts<'_>) -> TabsHandle {
     let view = adw::TabView::new();
@@ -1152,6 +1145,7 @@ pub fn build(parts: TabsParts<'_>) -> TabsHandle {
             config: parts.config.clone(),
             entries: RefCell::new(Vec::new()),
             shared: parts.shared.clone(),
+            store: parts.store,
             closing: Cell::new(false),
             ui_focused: Cell::new(None),
             shown: Cell::new(None),
@@ -1347,8 +1341,8 @@ impl TabsHandle {
     /// The FOCUS, overlay and core answer: which tab's cmdline strip an overlay
     /// returns focus to, which tab a window-level toggle applies to, and which tab's
     /// core a window-level widget acts on. It has nothing to do with persistence — a
-    /// window persists EVERY tab, through [`TabHandle::cached_tab`], and reaches them
-    /// by [`TabsHandle::entries`].
+    /// window names EVERY tab, by [`TabHandle::wolf_tab_id`], and reaches them by
+    /// [`TabsHandle::entries`].
     #[must_use]
     pub fn selected(&self) -> Option<TabHandle> {
         self.inner.selected()
@@ -1398,7 +1392,7 @@ impl TabsHandle {
     /// deliberately rather than sorted for the others.
     ///
     /// The callers that need the user's arrangement pair each entry with
-    /// [`TabHandle::page_position`] and sort: `window::WindowHandle::cached_window`,
+    /// [`TabHandle::page_position`] and sort: `window::WindowHandle::window_entry`,
     /// through [`crate::state_seam::ordered_tab_states`], because
     /// [`crate::state_seam`]'s `restore_plans` replays a saved window's tabs
     /// positionally, and [`TabsHandle::seed_recency`].

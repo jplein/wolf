@@ -125,7 +125,7 @@ impl FfiAppWindow {
 
 impl FfiAppTab {
     /// A tab with no directory and nothing to restore.
-    fn empty() -> Self {
+    pub(crate) fn empty() -> Self {
         Self {
             directory: String::new(),
             content: app::TabContent::default(),
@@ -266,6 +266,29 @@ impl FfiAppTab {
             directory: self.directory.clone(),
             content: app::restored_tab(&self.content),
         })
+    }
+
+    /// An owned copy of the tab as saved, which a launch keeps to hand core as its seed through
+    /// [`WolfCoreHandle::seed_tab`](crate::WolfCoreHandle::seed_tab).
+    #[must_use]
+    pub fn owned(&self) -> FfiAppTab {
+        guarded(None, FfiAppTab::empty(), || self.clone())
+    }
+
+    /// A tab of `tab`'s directory and content.
+    pub(crate) fn from_tab(tab: app::Tab) -> Self {
+        Self {
+            directory: tab.directory,
+            content: tab.content,
+        }
+    }
+
+    /// The tab this is, as [`app::Tab`].
+    pub(crate) fn to_tab(&self) -> app::Tab {
+        app::Tab {
+            directory: self.directory.clone(),
+            content: self.content.clone(),
+        }
     }
 }
 

@@ -6,16 +6,15 @@ use std::path::PathBuf;
 
 use crate::discriminants::{
     close_tab_answer, kind, liveness, mouse_action, mouse_button, orientation, scroll_dir,
-    terminal_mods, terminal_mouse_kind, terminal_target, unsaved_answer,
+    sidebar_mode, terminal_mods, terminal_mouse_kind, terminal_target, unsaved_answer,
 };
 use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize, FfiHistoryEntry,
-    FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenFiles, FfiOpenItem, FfiPaneLayout,
-    FfiPaneStatus, FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame,
-    FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor,
-    WolfCoreHandle,
+    FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout, FfiPaneStatus,
+    FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
+    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::{
@@ -505,6 +504,108 @@ impl WolfCoreHandle {
         })
     }
 
+    /// Hands core `tab`, as saved, through [`WolfCore::seed_tab`]: the tab it writes until it
+    /// captures its own. A no-op once the core is shut down.
+    pub fn seed_tab(&self, tab: &FfiAppTab) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.seed_tab(tab.to_tab());
+            }
+        })
+    }
+
+    /// Whether the tab has a folder, through [`WolfCore::set_has_folder`]. A no-op once the core
+    /// is shut down.
+    pub fn set_has_folder(&self, has_folder: bool) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_has_folder(has_folder);
+            }
+        })
+    }
+
+    /// The tab's sidebar, through [`WolfCore::set_sidebar`]. A `mode` of `sidebar_mode::UNSET`
+    /// or an unknown one hands `visible` alone, with every other field `None`; `TREE` or `SEARCH`
+    /// hands every field, `query` included when it is `""`. A no-op once the core is shut down.
+    pub fn set_sidebar(
+        &self,
+        visible: bool,
+        mode: u8,
+        query: String,
+        case_sensitive: bool,
+        use_regex: bool,
+        all_files: bool,
+    ) {
+        guarded(Some(self), (), || {
+            let mode = match mode {
+                sidebar_mode::TREE => Some(app::SidebarMode::Tree),
+                sidebar_mode::SEARCH => Some(app::SidebarMode::Search),
+                _ => None,
+            };
+            let sidebar = match mode {
+                Some(mode) => app::Sidebar {
+                    visible,
+                    mode: Some(mode),
+                    query: Some(query),
+                    case_sensitive: Some(case_sensitive),
+                    use_regex: Some(use_regex),
+                    all_files: Some(all_files),
+                },
+                None => app::Sidebar {
+                    visible,
+                    ..app::Sidebar::default()
+                },
+            };
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_sidebar(sidebar);
+            }
+        })
+    }
+
+    /// The scroll preview window `win` reports, through [`WolfCore::set_preview_scroll`]. A
+    /// no-op once the core is shut down.
+    pub fn set_preview_scroll(&self, win: i64, scroll: f64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.set_preview_scroll(win, scroll);
+            }
+        })
+    }
+
+    /// Captures every pane's view and saves the tab, through [`WolfCore::capture_views`]. A
+    /// no-op once the core is shut down.
+    pub fn capture_views(&self) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.capture_views();
+            }
+        })
+    }
+
+    /// Whether core has a saved tab ([`WolfCore::saved_tab`]); `false` once shut down.
+    #[must_use]
+    pub fn has_saved_tab(&self) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(|core| core.saved_tab().is_some())
+        })
+    }
+
+    /// The tab core last saved ([`WolfCore::saved_tab`]); an empty tab with none, or once shut
+    /// down.
+    #[must_use]
+    pub fn saved_tab(&self) -> FfiAppTab {
+        guarded(Some(self), FfiAppTab::empty(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(WolfCore::saved_tab)
+                .map_or_else(FfiAppTab::empty, FfiAppTab::from_tab)
+        })
+    }
+
     /// Focuses a specific Neovim window (click-to-focus, or after resolving a
     /// focus-direction intent into a concrete neighbour). A no-op once the core
     /// has been shut down.
@@ -543,10 +644,8 @@ impl WolfCoreHandle {
     /// undisturbed, or a concurrent restart in flight), when the respawn FAILED
     /// (logged; liveness is left `Dead`), or when the core is gone.
     ///
-    /// The front-end drives the reopen ONLY when this returns `true`, off
-    /// the Tier-1 files it captured via [`open_files`](Self::open_files) BEFORE the
-    /// restart. On `false` the front-end re-reads
-    /// [`liveness`](Self::liveness) and refreshes its overlay instead.
+    /// Core reopens the open files itself, in the directory Neovim had moved to. On `false` the
+    /// front-end re-reads [`liveness`](Self::liveness) and refreshes its overlay instead.
     #[must_use]
     pub fn restart(&self) -> bool {
         guarded(Some(self), false, || {
@@ -575,19 +674,6 @@ impl WolfCoreHandle {
                 .borrow()
                 .as_ref()
                 .is_some_and(WolfCore::may_auto_restart)
-        })
-    }
-
-    /// The tab's Tier-1 open-file mirror (via [`WolfCore::open_files`]), a cheap
-    /// snapshot read (no RPC). An empty-backed [`FfiOpenFiles`] when the core is gone
-    /// or Neovim has not reported it. The front-end captures this BEFORE a restart
-    /// and reopens the files afterward.
-    #[must_use]
-    pub fn open_files(&self) -> FfiOpenFiles {
-        guarded(Some(self), FfiOpenFiles::from_tab_files(None), || {
-            let borrow = self.core.borrow();
-            let mirror = borrow.as_ref().and_then(WolfCore::open_files);
-            FfiOpenFiles::from_tab_files(mirror)
         })
     }
 
@@ -1357,6 +1443,9 @@ impl WolfCoreHandle {
     /// Mints a fresh [`TabId`], gives it to the core through [`WolfCore::set_tab_id`], so the
     /// terminal sessions it starts from now on carry it in `WOLF_TAB_ID`, and returns it
     /// lowercase. `""` once shut down.
+    ///
+    /// The core also posts its tab under that ID to the shared app-state store, when a state
+    /// dir resolved, through [`WolfCore::save_tab_to`].
     #[must_use]
     pub fn assign_tab_id(&self) -> String {
         guarded(Some(self), String::new(), || {
@@ -1366,6 +1455,9 @@ impl WolfCoreHandle {
             };
             let id = TabId::random();
             core.set_tab_id(id);
+            if let Some(store) = crate::shared_app_state() {
+                core.save_tab_to(store, id);
+            }
             id.to_string()
         })
     }

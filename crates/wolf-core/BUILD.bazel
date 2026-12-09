@@ -210,6 +210,22 @@ rust_test(
 wolf_nvim_test(name = "app_state_rebuild")
 
 rust_test(
+    name = "saved_tab_rules",
+    srcs = ["tests/saved_tab_rules.rs"],
+    crate_root = "tests/saved_tab_rules.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "saved_tab",
+    # Medium: one case runs two cores in turn, and several wait out a capture that must not come.
+    size = "medium",
+)
+
+rust_test(
     name = "palette_rank",
     srcs = ["tests/palette_rank.rs"],
     crate_root = "tests/palette_rank.rs",

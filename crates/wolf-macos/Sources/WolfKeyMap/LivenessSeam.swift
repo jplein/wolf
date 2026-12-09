@@ -92,46 +92,4 @@ public enum LivenessSeam {
         render: false, drain: true, persist: false)
     }
   }
-
-  /// One tab as captured before a restart. An empty `cwd` or `activePath` means
-  /// none.
-  public struct CapturedView: Equatable {
-    /// The tab's working directory.
-    public let cwd: String
-    /// The open file-backed buffers, in captured order.
-    public let files: [String]
-    /// The tab's active file.
-    public let activePath: String
-
-    /// Builds a captured view from its three fields.
-    public init(cwd: String, files: [String], activePath: String) {
-      self.cwd = cwd
-      self.files = files
-      self.activePath = activePath
-    }
-  }
-
-  /// One step of restoring a tab after a successful restart.
-  public enum RestoreStep: Equatable {
-    /// Change the fresh Neovim's directory to this one.
-    case chdir(String)
-    /// Open this file.
-    case open(String)
-  }
-
-  /// The restore steps for a captured tab whose Neovim was launched at `launchCwd`.
-  ///
-  /// A restart respawns Neovim in its launch directory, so a tab whose cwd moved
-  /// since, such as a typed `:cd` out of the empty state, is re-rooted with
-  /// `.chdir` before its files open; a non-empty cwd equal to `launchCwd` needs
-  /// none. The opens follow wolf-gnome's `reopen_order`: every file but the active
-  /// one in captured order, then the active one, even when `files` lacks it, so
-  /// it is left focused.
-  public static func restoreSteps(for view: CapturedView, launchCwd: String) -> [RestoreStep] {
-    var steps: [RestoreStep] = []
-    if !view.cwd.isEmpty && view.cwd != launchCwd { steps.append(.chdir(view.cwd)) }
-    steps += view.files.filter { $0 != view.activePath }.map { RestoreStep.open($0) }
-    if !view.activePath.isEmpty { steps.append(.open(view.activePath)) }
-    return steps
-  }
 }

@@ -402,7 +402,6 @@ impl PaneInner {
                 p.root_style.borrow_mut().clear();
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
-                p.reported_scroll.set(None);
                 p.pending_scroll.set(None);
             }
         }
@@ -564,14 +563,25 @@ impl PaneInner {
         });
     }
 
-    /// Records a scroll fraction pane `pane_id`'s page reported, when
-    /// [`preview_ui::reported_scroll`] accepts it.
+    /// Hands core the scroll fraction pane `pane_id`'s page reported, when
+    /// [`preview_ui::reported_scroll`] accepts it and no restored scroll waits to apply, which
+    /// core's next capture of the pane takes (`WolfCore::set_preview_scroll`).
     fn on_scroll_report(&self, pane_id: PaneId, value: f64) {
         let Some(scroll) = preview_ui::reported_scroll(value) else {
             return;
         };
-        if let Some(p) = self.panes.borrow().get(&pane_id) {
-            p.reported_scroll.set(Some(scroll));
+        let win = self
+            .panes
+            .borrow()
+            .get(&pane_id)
+            .filter(|p| p.pending_scroll.get().is_none())
+            .map(|p| p.win);
+        let Some(win) = win else {
+            return;
+        };
+        let core_ref = self.core.borrow();
+        if let Some(core) = core_ref.as_ref() {
+            core.set_preview_scroll(win, scroll);
         }
     }
 

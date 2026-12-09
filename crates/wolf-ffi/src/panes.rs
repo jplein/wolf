@@ -1,16 +1,16 @@
 //! The methods of the pane layout [`FfiPaneLayout`], and of the per-window and per-pane readers
-//! [`FfiLayoutIntent`], [`FfiWinInfo`], [`FfiPaneStatus`], [`FfiWinBuffer`], [`FfiWindowCursor`]
-//! and [`FfiOpenFiles`].
+//! [`FfiLayoutIntent`], [`FfiWinInfo`], [`FfiPaneStatus`], [`FfiWinBuffer`] and
+//! [`FfiWindowCursor`].
 
 use crate::discriminants::{focus_dir, intent_kind, orientation, restore_phase};
 use crate::{
-    guarded, FfiLayoutIntent, FfiOpenFiles, FfiPaneLayout, FfiPaneStatus, FfiWinBuffer, FfiWinInfo,
+    guarded, FfiLayoutIntent, FfiPaneLayout, FfiPaneStatus, FfiWinBuffer, FfiWinInfo,
     FfiWindowCursor,
 };
 use std::sync::Arc;
 use wolf_core::{
     FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneLayout, PaneStatus, RestorePhase,
-    SplitOrientation, TabFiles, WinInfo,
+    SplitOrientation, WinInfo,
 };
 
 /// The `orientation` discriminant of `o`.
@@ -282,43 +282,6 @@ impl FfiWinInfo {
             grid: info.grid,
             win: info.win,
             hidden: info.hidden,
-        }
-    }
-}
-
-impl FfiOpenFiles {
-    /// The current window's buffer's absolute path, or `""` for an unnamed buffer.
-    #[must_use]
-    pub fn active_path(&self) -> String {
-        guarded(None, String::new(), || self.active.clone())
-    }
-
-    /// The listed file-backed buffer paths (absolute), to reopen after a restart
-    /// with the active one last, so it lands focused.
-    #[must_use]
-    pub fn files(&self) -> Vec<String> {
-        guarded(None, Vec::new(), || self.files.clone())
-    }
-
-    /// Projects an optional [`wolf_core::TabFiles`] into the opaque bridge type
-    /// (an empty-backed value for `None` — a gone core or a mirror Neovim has not reported).
-    pub(crate) fn from_tab_files(mirror: Option<TabFiles>) -> Self {
-        match mirror {
-            Some(tf) => Self {
-                active: tf
-                    .active
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                files: tf
-                    .files
-                    .iter()
-                    .map(|p| p.to_string_lossy().into_owned())
-                    .collect(),
-            },
-            None => Self {
-                active: String::new(),
-                files: Vec::new(),
-            },
         }
     }
 }

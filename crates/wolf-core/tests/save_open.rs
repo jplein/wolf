@@ -572,6 +572,9 @@ fn focused_bufnr(core: &wolf_core::WolfCore, waiter: &common::FlushWaiter, what:
 /// `runtime/nvim/init.lua` names that buffer rather than making another, so here the stale number
 /// names a live buffer, and an unrefused save would write it. A2 confirms this under core.
 ///
+/// The restart reopens the dead Neovim's files, which can leave another buffer current, so the
+/// test shows buffer `pinned` again in the active window before it types.
+///
 /// The last save is pinned after the restart, to the same number and path, and must write. It
 /// shows that the fresh buffer was writable there, so the refusal is not a failed write, and
 /// that `restart_generation` moved with the restart. The typing before it is asserted only
@@ -598,12 +601,25 @@ fn save_buffer_as_pinned_before_a_restart_writes_nothing() {
          means it left the dead Neovim in place, so no restart came between pin and save"
     );
 
-    let fresh = focused_bufnr(&core, &waiter, "after the restart");
-    assert_eq!(
-        fresh, pinned,
-        "premise: the fresh Neovim's current buffer is {fresh}, the number pinned before the \
-         restart is {pinned}. Unequal means the stale number names no buffer the save would \
-         write, so a write refused here would also fail without the generation check"
+    // `list_buffers` answers only once the pump applied the restart's reopen, queued before it.
+    let _ = core.list_buffers();
+    let win = common::active_window(&core, &waiter);
+    core.switch_buffer(win, pinned);
+    common::poll_until(
+        &waiter,
+        &format!(
+            "A2, a premise: the fresh Neovim's active window {win} to show buffer {pinned}, the \
+             number pinned before the restart. A timeout means the stale number names no buffer \
+             in the fresh Neovim, so a write refused here would also fail without the \
+             generation check"
+        ),
+        || {
+            let snap = core.read_snapshot();
+            snap.active_win
+                .and_then(|win| snap.win_buffers.get(&win))
+                .map(|entry| entry.bufnr)
+        },
+        |bufnr| *bufnr == Some(pinned),
     );
 
     core.send_input(ch('i'));

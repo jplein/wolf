@@ -22,6 +22,13 @@
 //!   is not finite is saved with equal weights. So such a tree reads back, and resubmitting it
 //!   writes nothing.
 //! - A window whose saved JSON does not parse is skipped, and the other windows are read.
+//! - The window state written is the windows a front-end submits joined with the tabs cores
+//!   post: a post writes on its own; a core tab with nothing posted is left out, the active tab
+//!   moving onto the entries left, and so is a window left with no tab; a saved tab is written
+//!   as given; and a forgotten tab is written while the submitted windows still name it.
+//!
+//! The tests of everything but the join submit each window with every tab a saved one, through
+//! `WindowEntry::from`, so their trees are written as they were built.
 //!
 //! The database is read, seeded and tampered with through raw `rusqlite::Connection`s. The file
 //! and table names are the spec's literals, and the column names (`id`, `state`, `directory`,
@@ -34,9 +41,9 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension};
 use wolf_core::app_state::{
     Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
-    SidebarMode, Tab, TabContent, Window, WindowState,
+    SidebarMode, Tab, TabContent, TabEntry, Window, WindowEntry, WindowState,
 };
-use wolf_core::{AppStateStore, PROJECT_STATE_LIMIT};
+use wolf_core::{AppStateStore, TabId, PROJECT_STATE_LIMIT};
 
 /// The shared database's file name, from §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -198,9 +205,19 @@ fn full_state() -> WindowState {
     }
 }
 
+/// `state`'s windows as a front-end submits them, every tab a saved one no core holds.
+fn entries(state: &WindowState) -> Vec<WindowEntry> {
+    state
+        .windows
+        .iter()
+        .cloned()
+        .map(WindowEntry::from)
+        .collect()
+}
+
 /// Submits `state` with `recency` and asserts the write was attempted in time.
 fn submit_and_flush(store: &AppStateStore, state: &WindowState, recency: Vec<Vec<usize>>) {
-    store.submit(state.clone(), recency);
+    store.submit(entries(state), recency);
     assert!(
         store.flush(FLUSH_TIMEOUT),
         "flush must return true within {FLUSH_TIMEOUT:?}: the writer never attempted the write"
@@ -398,7 +415,7 @@ fn a_burst_writes_once() {
         .map(|i| one_window(800.0 + i as f64, vec![tab("/burst", "a")]))
         .collect();
     for tree in &trees {
-        store.submit(tree.clone(), vec![vec![0]]);
+        store.submit(entries(tree), vec![vec![0]]);
     }
     assert!(store.flush(FLUSH_TIMEOUT), "flush must return true");
 
@@ -422,7 +439,7 @@ fn flush_returns_once_the_pending_write_is_attempted() {
     let dir = tempfile::tempdir().expect("failed to create the state tempdir");
     let store = AppStateStore::open(dir.path());
     let state = one_window(900.0, vec![tab("/flush", "a")]);
-    store.submit(state.clone(), vec![vec![0]]);
+    store.submit(entries(&state), vec![vec![0]]);
     assert!(store.flush(FLUSH_TIMEOUT), "flush must return true");
     assert_eq!(
         stored_window_state(&raw(dir.path())),
@@ -878,5 +895,220 @@ fn a_window_that_does_not_parse_is_skipped() {
         }),
         "a window whose JSON does not parse must be skipped and the other window read. None means \
          one bad value dropped the whole session"
+    );
+}
+
+/// A window at `frame(0, width)` holding `tabs`, with `active_tab` selected.
+fn entry(width: f64, active_tab: usize, tabs: Vec<TabEntry>) -> WindowEntry {
+    WindowEntry {
+        frame: frame(0.0, width),
+        active_tab,
+        minimized: false,
+        tabs,
+    }
+}
+
+/// Submits `windows` with `recency` and asserts the write was attempted in time.
+fn submit_entries(store: &AppStateStore, windows: Vec<WindowEntry>, recency: Vec<Vec<usize>>) {
+    store.submit(windows, recency);
+    assert!(
+        store.flush(FLUSH_TIMEOUT),
+        "flush must return true within {FLUSH_TIMEOUT:?}: the writer never attempted the write"
+    );
+}
+
+/// Waits for every post so far to have its write attempted.
+fn flush_posts(store: &AppStateStore) {
+    assert!(
+        store.flush(FLUSH_TIMEOUT),
+        "flush must return true within {FLUSH_TIMEOUT:?}: the writer never attempted the write"
+    );
+}
+
+/// The tabs of each stored window, in window order; empty when nothing is stored.
+fn stored_tabs(store: &AppStateStore) -> Vec<Vec<Tab>> {
+    store
+        .window_state()
+        .map(|state| state.windows.into_iter().map(|w| w.tabs).collect())
+        .unwrap_or_default()
+}
+
+/// SV15: a window naming the tabs cores post writes those tabs, and a later post writes with no
+/// submit.
+#[test]
+fn a_window_writes_the_tabs_its_cores_post() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (a, b) = (TabId::random(), TabId::random());
+    store.set_tab(a, tab("/post/a", "first"));
+    store.set_tab(b, tab("/post/b", "first"));
+    submit_entries(
+        &store,
+        vec![entry(800.0, 1, vec![TabEntry::Core(a), TabEntry::Core(b)])],
+        vec![vec![1, 0]],
+    );
+    assert_eq!(
+        store.window_state(),
+        Some(WindowState {
+            windows: vec![Window {
+                frame: frame(0.0, 800.0),
+                active_tab: 1,
+                minimized: false,
+                tabs: vec![tab("/post/a", "first"), tab("/post/b", "first")],
+            }],
+        }),
+        "a window naming two posted tabs must be written with both, in its order, the second \
+         selected"
+    );
+
+    store.set_tab(a, tab("/post/a", "second"));
+    flush_posts(&store);
+    assert_eq!(
+        stored_tabs(&store),
+        vec![vec![tab("/post/a", "second"), tab("/post/b", "first")]],
+        "a post that changes a submitted window's tab must be written with no submit; the first \
+         tab still at its first post means a post waits for the front-end's next commit"
+    );
+}
+
+/// SV16: a core tab with nothing posted is left out, the active tab moves onto the entries left,
+/// and a window left with no tab is not written.
+#[test]
+fn a_core_tab_with_nothing_posted_is_left_out() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (a, unposted, b, alone) = (
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+        TabId::random(),
+    );
+    store.set_tab(a, tab("/gap/a", "a"));
+    store.set_tab(b, tab("/gap/b", "b"));
+    submit_entries(
+        &store,
+        vec![
+            entry(
+                800.0,
+                2,
+                vec![
+                    TabEntry::Core(a),
+                    TabEntry::Core(unposted),
+                    TabEntry::Core(b),
+                ],
+            ),
+            entry(900.0, 0, vec![TabEntry::Core(alone)]),
+        ],
+        vec![vec![2, 1, 0], vec![0]],
+    );
+
+    let state = store
+        .window_state()
+        .expect("a window with posted tabs must be written");
+    let first = state
+        .windows
+        .first()
+        .expect("the first window must be written");
+    assert_eq!(
+        first.tabs,
+        vec![tab("/gap/a", "a"), tab("/gap/b", "b")],
+        "the window's tab with nothing posted must be left out, its posted tabs kept in order; \
+         a third tab means an unposted entry was written as a tab of its own"
+    );
+    assert_eq!(
+        first.active_tab, 1,
+        "the selected tab, entry 2, must be written at its new index 1 once the unposted entry \
+         before it is left out; 2 means active_tab was copied unchanged"
+    );
+    assert_eq!(
+        state.windows.len(),
+        1,
+        "a window whose only tab has nothing posted must not be written; read {:?}",
+        state.windows
+    );
+}
+
+/// SV17: a saved tab no core holds is written as given beside a posted one.
+#[test]
+fn a_saved_entry_is_written_as_given() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let a = TabId::random();
+    store.set_tab(a, tab("/saved/a", "posted"));
+    submit_entries(
+        &store,
+        vec![entry(
+            800.0,
+            0,
+            vec![
+                TabEntry::Saved(tab("/saved/orphan", "orphan")),
+                TabEntry::Core(a),
+            ],
+        )],
+        vec![vec![0, 1]],
+    );
+    assert_eq!(
+        stored_tabs(&store),
+        vec![vec![
+            tab("/saved/orphan", "orphan"),
+            tab("/saved/a", "posted")
+        ]],
+        "a saved entry must be written as given, before the posted tab; the posted tab alone \
+         means saved entries were dropped"
+    );
+}
+
+/// SV18: a forgotten tab is written while the submitted windows name it, and left out from the
+/// first submit that does not.
+#[test]
+fn a_forgotten_tab_is_written_while_a_window_names_it() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (a, b) = (TabId::random(), TabId::random());
+    store.set_tab(a, tab("/forget/a", "a"));
+    store.set_tab(b, tab("/forget/b", "b"));
+    submit_entries(
+        &store,
+        vec![entry(800.0, 0, vec![TabEntry::Core(a)])],
+        vec![vec![0]],
+    );
+    assert_eq!(
+        stored_tabs(&store),
+        vec![vec![tab("/forget/a", "a")]],
+        "premise: the window naming the posted tab must be written with it"
+    );
+
+    store.forget_tab(a);
+    submit_entries(
+        &store,
+        vec![entry(900.0, 0, vec![TabEntry::Core(a)])],
+        vec![vec![0]],
+    );
+    let named = store.window_state();
+    assert_eq!(
+        named
+            .as_ref()
+            .map(|s| (s.windows[0].frame, s.windows[0].tabs.clone())),
+        Some((frame(0.0, 900.0), vec![tab("/forget/a", "a")])),
+        "a forgotten tab that the next submit still names must be written with that submit's \
+         window; the first submit's frame means the window was dropped, its tab gone at the \
+         forget"
+    );
+
+    submit_entries(
+        &store,
+        vec![entry(900.0, 0, vec![TabEntry::Core(b)])],
+        vec![vec![0]],
+    );
+    submit_entries(
+        &store,
+        vec![entry(900.0, 0, vec![TabEntry::Core(a), TabEntry::Core(b)])],
+        vec![vec![0, 1]],
+    );
+    assert_eq!(
+        stored_tabs(&store),
+        vec![vec![tab("/forget/b", "b")]],
+        "a forgotten tab must be left out once a submit has not named it, even when a later one \
+         names it again; tab a written means forget_tab kept its post"
     );
 }

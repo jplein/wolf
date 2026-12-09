@@ -1,10 +1,9 @@
 //! Table-driven tests for the application-state seam of `wolf_gnome::state_seam`: the launch
 //! plans `restore_plans` makes of a saved `wolf_core::app_state::WindowState`
 //! (`specs/application-state.md` §5), and the entries the save side builds of the live windows
-//! and tabs (§2 and §4), the schedule `present_after` gives a restore's presents, and the size a
-//! new window takes (§7). The per-tab extras are here too: the sidebar and drawer share each tab
-//! plans and writes, when a restored search runs, and the liveness gate on the cursor capture's
-//! blocking read.
+//! (§2 and §4), each tab named by its core's ID, the schedule `present_after` gives a restore's
+//! presents, and the size a new window takes (§7). The per-tab extras are here too: the sidebar
+//! and drawer share each tab plans and hands its core, and when a restored search runs.
 //!
 //! Pure: no display, no Neovim and no filesystem. `is_dir` answers from a fixed list, so a
 //! directory is "missing" by not being on it, and every expected value is written out by hand.
@@ -15,20 +14,18 @@
 use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{
-    Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, SidebarMode, Tab,
-    TabContent, Window, WindowState,
+    Drawer, Frame, Node, Pane, Sidebar, SidebarMode, Tab, TabContent, TabEntry, Window,
+    WindowEntry, WindowState,
 };
-use wolf_core::Liveness;
+use wolf_core::TabId as CoreTabId;
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::drawer::DrawerShare;
-use wolf_gnome::pane_layout::LiveLayout;
 use wolf_gnome::search_panel::{SearchFields, SearchToggles};
 use wolf_gnome::sidebar::SidebarPage;
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::state_seam::{
-    active_size, may_capture_cursor, new_window_size, present_after, restore_plans,
-    restore_runs_search, restored_sidebar, seeded_tab, sidebar_entry, tab_entry, window_entry,
-    window_state, RestorePlan,
+    active_size, new_window_size, present_after, restore_plans, restore_runs_search,
+    restored_sidebar, sidebar_entry, window_entry, window_state, RestorePlan,
 };
 use wolf_gnome::tabs_ui::TabId;
 
@@ -63,15 +60,6 @@ fn edit(path: &str) -> Node {
         path: path.to_owned(),
         cursor: None,
         top_line: None,
-    })
-}
-
-/// A vertical layout of edit panes on `paths`, evenly weighted.
-fn layout_of(paths: &[&str]) -> Node {
-    Node::Layout(Layout {
-        orientation: PaneOrientation::Vertical,
-        weights: vec![1.0 / paths.len() as f64; paths.len()],
-        children: paths.iter().map(|path| edit(path)).collect(),
     })
 }
 
@@ -363,26 +351,15 @@ fn a_saved_window_with_no_tabs_is_dropped() {
     );
 }
 
-/// A gathered layout of `root` with no zoom, no focus and a closed drawer at a new share.
-fn live_of(root: Node) -> LiveLayout {
-    LiveLayout {
-        root,
-        zoomed: None,
-        focused: None,
-        drawer: Drawer {
-            open: false,
-            share: 1.0 / 3.0,
-        },
-    }
+/// A core tab ID per [`TabId`], so each tab's entry names a distinct core tab.
+fn core_id(tab: TabId) -> CoreTabId {
+    CoreTabId::parse(&format!("00000000-0000-4000-8000-{:012}", tab.0))
+        .expect("a well-formed tab ID")
 }
 
-/// A window's live tab at `directory`, as the save side builds it: lone pane `marker`.
-fn live_tab(directory: &str, marker: &str) -> Tab {
-    tab_entry(
-        directory.to_owned(),
-        Sidebar::default(),
-        live_of(edit(&format!("{directory}/{marker}.md"))),
-    )
+/// A window's live tab `tab`, as the save side lists it: with its core's tab ID.
+fn live_tab(tab: TabId) -> (TabId, CoreTabId) {
+    (tab, core_id(tab))
 }
 
 /// Recency over [`T10`], [`T11`], [`T12`] with `first` the most recent and the rest in order.
@@ -392,23 +369,20 @@ fn recency_from(first: usize) -> TabRecency {
 
 /// G4a.
 #[test]
-fn the_active_tab_is_the_selected_tab_among_contributing_tabs() {
-    let tabs = vec![
-        (T10, live_tab(DIR_A, "ten")),
-        (T12, live_tab(DIR_A, "twelve")),
-    ];
+fn the_active_tab_is_the_selected_tab() {
+    let tabs = vec![live_tab(T10), live_tab(T12)];
     let (window, _) = window_entry(1000, 700, tabs, Some(T12), &recency_from(0))
-        .expect("a window with contributing tabs must contribute");
+        .expect("a window with tabs must contribute");
     assert_eq!(
         window.active_tab, 1,
-        "tab 12 is selected and is the second contributing tab, so active_tab must be 1. 0 \
-         means active_tab is always the first tab, or follows recency, where tab 10 leads"
+        "tab 12 is selected and is the window's second tab, so active_tab must be 1. 0 means \
+         active_tab is always the first tab, or follows recency, where tab 10 leads"
     );
 }
 
 /// G4b.
 #[test]
-fn a_selected_tab_that_did_not_contribute_falls_back_to_the_most_recent() {
+fn a_selected_tab_not_in_the_window_falls_back_to_the_most_recent() {
     let mut recency = recency_from(1);
     recency.select(T12);
     recency.select(T11);
@@ -417,45 +391,37 @@ fn a_selected_tab_that_did_not_contribute_falls_back_to_the_most_recent() {
         vec![1, 2, 0],
         "premise: the recency must read 11, 12, 10"
     );
-    let tabs = vec![
-        (T10, live_tab(DIR_A, "ten")),
-        (T12, live_tab(DIR_A, "twelve")),
-    ];
+    let tabs = vec![live_tab(T10), live_tab(T12)];
     let (window, _) = window_entry(1000, 700, tabs, Some(T11), &recency)
-        .expect("a window with contributing tabs must contribute");
+        .expect("a window with tabs must contribute");
     assert_eq!(
         window.active_tab, 1,
-        "the selected tab 11 contributed nothing, so active_tab must be the most recently \
-         selected contributing tab, 12, at index 1. 0 means the fallback is the first tab"
+        "the selected tab 11 is not among the window's tabs, so active_tab must be the most \
+         recently selected of them, 12, at index 1. 0 means the fallback is the first tab"
     );
 }
 
 /// G4c.
 #[test]
-fn recency_is_written_as_indices_into_the_contributing_tabs() {
-    let tabs = vec![
-        (T10, live_tab(DIR_A, "ten")),
-        (T12, live_tab(DIR_A, "twelve")),
-    ];
+fn recency_is_written_as_indices_into_the_window_s_tabs() {
+    let tabs = vec![live_tab(T10), live_tab(T12)];
     let (_, recency) = window_entry(1000, 700, tabs, Some(T12), &recency_from(2))
-        .expect("a window with contributing tabs must contribute");
+        .expect("a window with tabs must contribute");
     assert_eq!(
         recency,
         vec![1, 0],
-        "the recency 12, 10, 11 over the contributing tabs [10, 12] must be written as [1, 0]: \
-         indices into the contributing tabs, most recent first, the absent 11 skipped. [0, 1] \
-         means tab order is written instead"
+        "the recency 12, 10, 11 over the window's tabs [10, 12] must be written as [1, 0]: \
+         indices into the window's tabs, most recent first, the absent 11 skipped. [0, 1] means \
+         tab order is written instead"
     );
 }
 
 /// G4d.
 #[test]
-fn a_window_frame_has_no_position() {
-    let first = live_tab(DIR_A, "ten");
-    let second = live_tab(DIR_B, "twelve");
-    let tabs = vec![(T10, first.clone()), (T12, second.clone())];
+fn a_window_names_its_tabs_and_its_frame_has_no_position() {
+    let tabs = vec![live_tab(T10), live_tab(T12)];
     let (window, _) = window_entry(1234, 567, tabs, Some(T10), &recency_from(0))
-        .expect("a window with contributing tabs must contribute");
+        .expect("a window with tabs must contribute");
     assert_eq!(
         window.frame,
         frame(1234.0, 567.0),
@@ -464,8 +430,9 @@ fn a_window_frame_has_no_position() {
     );
     assert_eq!(
         window.tabs,
-        [first, second],
-        "the window must hold its contributing tabs as given, in order"
+        [TabEntry::Core(core_id(T10)), TabEntry::Core(core_id(T12))],
+        "the window must name each of its tabs by its core's tab ID, in order; a saved tab means \
+         the save side still writes the tab's content itself"
     );
     assert!(
         !window.minimized,
@@ -473,16 +440,16 @@ fn a_window_frame_has_no_position() {
     );
 }
 
-/// One contributing window for the stacking cases, whose frame width and tab count encode
-/// `id`, so the written order shows which window is where. Its recency lists its tabs last
-/// first, so each window's list differs from every other's.
-fn stacked(id: WindowId) -> (WindowId, Window, Vec<usize>) {
+/// One window for the stacking cases, whose frame width and tab count encode `id`, so the
+/// written order shows which window is where. Its recency lists its tabs last first, so each
+/// window's list differs from every other's.
+fn stacked(id: WindowId) -> (WindowId, WindowEntry, Vec<usize>) {
     let count = usize::from(id);
-    let window = Window {
+    let window = WindowEntry {
         frame: frame(1000.0 + f64::from(id), 700.0),
         active_tab: 0,
         tabs: (0..count)
-            .map(|tab| live_tab(DIR_A, &format!("window{id}tab{tab}")))
+            .map(|tab| TabEntry::Core(core_id(TabId(u64::from(id) * 100 + tab as u64))))
             .collect(),
         minimized: false,
     };
@@ -490,9 +457,8 @@ fn stacked(id: WindowId) -> (WindowId, Window, Vec<usize>) {
 }
 
 /// The id each written window came from, read back from the frame [`stacked`] gave it.
-fn written_ids(state: &WindowState) -> Vec<f64> {
-    state
-        .windows
+fn written_ids(windows: &[WindowEntry]) -> Vec<f64> {
+    windows
         .iter()
         .map(|window| window.frame.width - 1000.0)
         .collect()
@@ -502,10 +468,10 @@ fn written_ids(state: &WindowState) -> Vec<f64> {
 #[test]
 fn windows_are_written_in_stacking_order() {
     let stacking = StackingOrder::seeded(&[(2, false), (3, false), (1, false)]);
-    let (state, recency) = window_state(vec![stacked(1), stacked(2), stacked(3)], &stacking)
-        .expect("three contributing windows must commit a window state");
+    let (windows, recency) = window_state(vec![stacked(1), stacked(2), stacked(3)], &stacking)
+        .expect("three windows must commit a window state");
     assert_eq!(
-        written_ids(&state),
+        written_ids(&windows),
         [2.0, 3.0, 1.0],
         "the windows must be written in stacking order, 2, 3, 1, frontmost first. 1, 2, 3 \
          means they are written in registry order, so the saved frontmost window is wrong"
@@ -522,18 +488,14 @@ fn windows_are_written_in_stacking_order() {
 #[test]
 fn a_minimized_window_is_written_minimized_and_last() {
     let stacking = StackingOrder::seeded(&[(2, false), (3, true), (1, false)]);
-    let (state, _) = window_state(vec![stacked(1), stacked(2), stacked(3)], &stacking)
-        .expect("three contributing windows must commit a window state");
+    let (windows, _) = window_state(vec![stacked(1), stacked(2), stacked(3)], &stacking)
+        .expect("three windows must commit a window state");
     assert_eq!(
-        written_ids(&state),
+        written_ids(&windows),
         [2.0, 1.0, 3.0],
         "the minimized window 3 must be written behind every window that is not"
     );
-    let minimized: Vec<bool> = state
-        .windows
-        .iter()
-        .map(|window| window.minimized)
-        .collect();
+    let minimized: Vec<bool> = windows.iter().map(|window| window.minimized).collect();
     assert_eq!(
         minimized,
         [false, false, true],
@@ -548,153 +510,19 @@ fn no_window_commits_nothing() {
     assert_eq!(
         window_state(Vec::new(), &StackingOrder::default()),
         None,
-        "with no contributing window there is nothing to commit; Some of an empty state would \
-         overwrite a saved session with no window at all"
+        "with no window there is nothing to commit; Some of an empty state would overwrite a \
+         saved session with no window at all"
     );
 }
 
 /// G4h.
 #[test]
-fn a_window_with_no_contributing_tab_contributes_nothing() {
+fn a_window_with_no_tab_contributes_nothing() {
     assert_eq!(
         window_entry(1000, 700, Vec::new(), Some(T10), &recency_from(0)),
         None,
-        "a window none of whose tabs contributed must contribute nothing; Some with no tabs is \
-         a window §2 does not allow, and would be saved over the window's last known tabs"
-    );
-}
-
-/// A search sidebar with every field written, as `sidebar_entry` writes a Search page.
-fn search_sidebar(visible: bool, query: &str) -> Sidebar {
-    Sidebar {
-        visible,
-        mode: Some(SidebarMode::Search),
-        query: Some(query.to_owned()),
-        case_sensitive: Some(true),
-        use_regex: Some(false),
-        all_files: Some(true),
-    }
-}
-
-/// E1a to E1c, rewriting G5a.
-#[test]
-fn an_empty_tab_writes_its_sidebar_and_no_root_focus_zoom_or_drawer() {
-    let sidebar = search_sidebar(true, "zq");
-    let live = LiveLayout {
-        root: edit("/p/a/stray.md"),
-        zoomed: Some(PaneRef::Pane(0)),
-        focused: Some(PaneRef::Drawer),
-        drawer: Drawer {
-            open: true,
-            share: 0.4,
-        },
-    };
-    let tab = tab_entry(String::new(), sidebar.clone(), live);
-    assert_eq!(tab.directory, "", "an empty tab keeps its empty directory");
-    assert_eq!(
-        (tab.content.root.as_ref(), tab.content.zoomed),
-        (None, None),
-        "an empty tab must write root and zoomed as null, as §2 requires (root, zoomed); a root \
-         means the save side writes whatever the empty tab's Neovim shows"
-    );
-    assert_eq!(
-        tab.content.focused, None,
-        "an empty tab has no panes for `focused` to name, so it must write none; Some(Drawer) \
-         means the gathered focus is written whatever the tab's directory"
-    );
-    assert_eq!(
-        tab.content.drawer, None,
-        "an empty tab must write no drawer; Some means the gathered drawer is written whatever \
-         the tab's directory, so a project-less tab saves a drawer it cannot restore"
-    );
-    assert_eq!(
-        tab.content.sidebar, sidebar,
-        "an empty tab must still write its whole sidebar, mode, query and toggles included. Mode \
-         None with visible kept means only the preference is written for an empty tab"
-    );
-}
-
-/// E2a and E2b, rewriting G5b.
-#[test]
-fn a_folder_tab_writes_its_root_zoom_focus_drawer_and_sidebar() {
-    let root = layout_of(&["/p/a/left.md", "/p/a/right.md"]);
-    let sidebar = search_sidebar(false, "zq");
-    let drawer = Drawer {
-        open: false,
-        share: 0.25,
-    };
-    let live = LiveLayout {
-        root: root.clone(),
-        zoomed: Some(PaneRef::Pane(1)),
-        focused: Some(PaneRef::Pane(0)),
-        drawer,
-    };
-    let tab = tab_entry(DIR_A.to_owned(), sidebar.clone(), live);
-    assert_eq!(
-        tab,
-        Tab {
-            directory: DIR_A.to_owned(),
-            content: TabContent {
-                root: Some(root),
-                focused: Some(PaneRef::Pane(0)),
-                zoomed: Some(PaneRef::Pane(1)),
-                sidebar,
-                drawer: Some(drawer),
-            },
-        },
-        "a folder tab must write its directory, its root, its zoom and focus as given, its drawer \
-         closed with its share, and its whole sidebar. focused None means the gathered focus is \
-         dropped; drawer None means a closed drawer's share is not saved, so a relaunch opens it \
-         at a third; zoomed None means the zoom is dropped; a sidebar with mode None means only \
-         the preference is written"
-    );
-}
-
-/// G5c.
-#[test]
-fn a_lone_empty_pane_is_a_folder_tab_s_root() {
-    let tab = tab_entry(DIR_A.to_owned(), Sidebar::default(), live_of(edit("")));
-    assert_eq!(
-        tab.content.root,
-        Some(edit("")),
-        "a folder tab whose lone pane holds no file must still write that pane as its root, \
-         since §2 allows a null root only for an empty tab; None means the save side suppresses \
-         it"
-    );
-}
-
-/// E4a, rewriting G5d and G5e.
-#[test]
-fn a_restored_tab_contributes_its_saved_tab() {
-    let saved = saved_tab(DIR_A, "one", true);
-    let live = Sidebar {
-        visible: false,
-        mode: Some(SidebarMode::Search),
-        query: Some("zl".to_owned()),
-        case_sensitive: Some(false),
-        use_regex: Some(true),
-        all_files: Some(false),
-    };
-    assert_ne!(
-        (saved.content.sidebar.visible, saved.content.sidebar.mode),
-        (live.visible, live.mode),
-        "premise: the live sidebar must differ from the saved one in both its visibility and its \
-         mode, or a seed that copies only one of them reads the same"
-    );
-    let mut expected = saved.clone();
-    expected.content.sidebar = live.clone();
-    assert_eq!(
-        seeded_tab(Some(&saved), live.clone()),
-        Some(expected),
-        "a restored tab must contribute its saved tab with the live sidebar in place of the \
-         saved one, every field of it. The saved mode with the live visibility means only the \
-         preference is copied; None means a restored tab contributes nothing until its gather \
-         opens"
-    );
-    assert_eq!(
-        seeded_tab(None, live),
-        None,
-        "a tab with no saved tab has no seed"
+        "a window with no tab must contribute nothing; Some with no tabs is a window §2 does \
+         not allow"
     );
 }
 
@@ -895,27 +723,6 @@ fn a_restored_search_runs_only_on_a_search_page_with_a_query() {
              The Files row running means the page is not consulted; the empty row running means \
              a project-less tab searches its home directory; the spaces row running means the \
              query is not trimmed",
-            if want { "" } else { "not " }
-        );
-    }
-}
-
-/// E8a and E8b.
-#[test]
-fn a_cursor_is_captured_only_from_a_live_neovim() {
-    let cases = [
-        (Some(Liveness::Alive), true),
-        (Some(Liveness::NotResponding), false),
-        (Some(Liveness::Dead), false),
-        (None, false),
-    ];
-    for (liveness, want) in cases {
-        assert_eq!(
-            may_capture_cursor(liveness),
-            want,
-            "the capture's blocking cursor read must {}run for {liveness:?}. A NotResponding \
-             Neovim answering true means the capture would block the main thread on a stalled \
-             Neovim for the RPC timeout; Alive answering false means no cursor is ever captured",
             if want { "" } else { "not " }
         );
     }

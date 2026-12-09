@@ -515,9 +515,16 @@ final class OpenRequestFlowTests: XCTestCase {
     XCTAssertTrue(
       t1After.minX >= fNew.maxX - accuracy && t2After.minX >= fNew.maxX - accuracy,
       "both terminals must lie right of the new pane \(fNew): \(t1After), \(t2After)")
-    XCTAssertEqual(
-      shape(container.paneLayout, container.leafContents()), "v[buffer, h[terminal, terminal]]",
-      "the tree must be vertical[new, horizontal[T1, T2]], the new leaf the root's first child")
+    let wanted = "v[buffer, h[terminal, terminal]]"
+    var saved = ""
+    let reshaped = fixture.wake {
+      saved = savedShape(handle)
+      return saved == wanted
+    }
+    XCTAssertTrue(
+      reshaped,
+      "the tree core saves must be vertical[new, horizontal[T1, T2]], \(wanted), the new leaf"
+        + " the root's first child; read \(saved)")
     let live = Array(handle.live_terminals())
     XCTAssertTrue(
       live.contains(s1) && live.contains(s2), "both sessions must stay live: \(live)")
@@ -598,11 +605,12 @@ final class OpenRequestFlowTests: XCTestCase {
     WindowStateCodec.submit([
       WindowStateCodec.Window(
         frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
-        minimized: false, tabs: [saved], recency: [0])
+        minimized: false, tabs: [.saved(saved)], recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window state must flush")
     guard let live = LiveCore.start() else { return }
     defer { live.shutdown() }
+    attachSavedTab(live.handle)
     let container = PaneContainerView(
       handle: live.handle, metrics: live.metrics, optionAsAlt: false)
     let renderer = OffscreenRenderer(hosting: container, size: TerminalViewFixture.windowSize)
@@ -622,7 +630,7 @@ final class OpenRequestFlowTests: XCTestCase {
     var nvimWin: Int64 = 0
     let landed = live.waitFor(timeout: TerminalViewFixture.timeout) {
       container.onRenderWake()
-      shown = leafPaths(container)
+      shown = leafPaths(live.handle)
       let ids = leafIds(container.paneLayout)
       activeIndex = container.activePaneId.flatMap { ids.firstIndex(of: $0) }
       nvimWin = live.handle.active_win()
@@ -874,36 +882,17 @@ final class OpenRequestFlowTests: XCTestCase {
     }
   }
 
-  /// The file each tree leaf shows, in depth-first order; `""` for a leaf showing no file.
-  private func leafPaths(_ container: PaneContainerView) -> [String] {
-    let contents = container.leafContents()
-    return leafIds(container.paneLayout).map { id in
-      if case .buffer(let path) = contents[id] { return path }
+  /// The file each leaf of the tab `handle`'s core saved shows, in depth-first order; `""` for a
+  /// leaf that is no edit pane.
+  private func leafPaths(_ handle: WolfCoreHandle) -> [String] {
+    savedLeaves(handle).map { leaf in
+      if case .edit(let path, _) = leaf { return path }
       return ""
     }
   }
 
   private func leafIds(_ layout: PaneLayout?) -> [PaneId] {
     layout?.leaves() ?? []
-  }
-
-  /// The layout written as `v[…]` and `h[…]` of each leaf's kind.
-  private func shape(_ layout: PaneLayout?, _ contents: [PaneId: SessionSeam.LeafContent]) -> String
-  {
-    switch layout {
-    case nil:
-      return "no tree"
-    case .leaf(let id)?:
-      switch contents[id] {
-      case .buffer?: return "buffer"
-      case .terminal?: return "terminal"
-      case .preview?: return "preview"
-      default: return "unreported"
-      }
-    case .split(let orientation, let children, _)?:
-      let kind = orientation == .vertical ? "v" : "h"
-      return kind + "[" + children.map { shape($0, contents) }.joined(separator: ", ") + "]"
-    }
   }
 
   /// Types `:command` and Return into Neovim.

@@ -29,7 +29,7 @@ public struct SavedPaneView: Hashable {
 }
 
 /// A persistable, serializable mirror of a pane-split tree keyed by per-leaf
-/// buffer path (the shape the window state is gathered into). Either a leaf bound to a buffer
+/// buffer path (the shape a saved tab's tree is read into). Either a leaf bound to a buffer
 /// path (`""` for an unnamed buffer) or an n-ary split of child nodes along
 /// `orientation` with a parallel per-child `weights` vector.
 public enum SavedPaneNode: Hashable {
@@ -118,33 +118,6 @@ public enum PaneLayoutCodec {
     /// A split along `orientation` of the top `childCount` stack nodes, weighing
     /// `weight` within its parent split.
     case split(orientation: Orientation, childCount: Int, weight: Double)
-  }
-
-  /// Maps a `PaneLayout` (leaf ids) into a `SavedPaneNode` (leaf paths), looking
-  /// each leaf id up in `paths` (an unmapped leaf becomes an empty path) and marking
-  /// it a `preview` leaf when its id is in `previews`, a `terminal` leaf when it is
-  /// in `terminals`, and `zoomed` when it equals `zoomed`. A `zoomed` id that is no leaf
-  /// of `layout`, such as the drawer's, marks nothing. Each leaf carries its id's entry in
-  /// `views`, and an empty view when it has none.
-  public static func encode(
-    _ layout: PaneLayout, paths: [PaneId: String], previews: Set<PaneId>,
-    terminals: Set<PaneId> = [], zoomed: PaneId? = nil, views: [PaneId: SavedPaneView] = [:]
-  ) -> SavedPaneNode {
-    switch layout {
-    case .leaf(let id):
-      return .leaf(
-        path: paths[id] ?? "", preview: previews.contains(id),
-        terminal: terminals.contains(id), zoomed: id == zoomed,
-        view: views[id] ?? SavedPaneView())
-    case .split(let orientation, let children, let weights):
-      return .split(
-        orientation: orientation, weights: weights,
-        children: children.map {
-          encode(
-            $0, paths: paths, previews: previews, terminals: terminals, zoomed: zoomed,
-            views: views)
-        })
-    }
   }
 
   /// Flattens `node` into a post-order token stream (children before their split);

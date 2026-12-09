@@ -74,7 +74,7 @@ The helper also installs the tabpage lockout described under [Decisions](../runt
 
 #### `wolf_setup_open_files(chan)`
 
-Backs the crash-restart file restore. Notifies **`wolf_open_files`** with two arguments, `active_path` and `files`, on `BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`WinEnter`, and after a `BufDelete` through `vim.schedule`, because that event fires while the deleted buffer is still listed. Core replaces `Snapshot.open_files` with them, which the front-end reads before a restart and replays after.
+Backs the crash-restart file restore. Notifies **`wolf_open_files`** with two arguments, `active_path` and `files`, on `BufEnter`/`BufWinEnter`/`BufWritePost`/`BufFilePost`/`WinEnter`, and after a `BufDelete` through `vim.schedule`, because that event fires while the deleted buffer is still listed. Core replaces `Snapshot.open_files` with them, which core reads before a restart and reopens after it.
 
 `files` is Neovim's file-backed buflisted buffer set, with preview scratch, unnamed buffers and every buffer with a `buftype` excluded. `active_path` is the current window's buffer name, empty for an unnamed buffer, a preview scratch or a buffer with a `buftype`. The `buftype` filter keeps a scripted Neovim terminal's `term://` name out of the mirror, since replaying it after a crash would open an empty buffer named after the terminal in its place.
 

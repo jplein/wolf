@@ -27,7 +27,8 @@ private enum StateDirFence {
 /// `wolf.sqlite`, through the production seams and the bridge, with no window or Neovim.
 ///
 /// A quit is the terminate path's calls: `SessionSeam.windowState`, `WindowStateCodec.submit`,
-/// then `wolf_ffi_app_state_flush`. A relaunch is the launch's pure steps over the saved window
+/// then `wolf_ffi_app_state_flush`, with each core tab `windowState` names submitted as the saved
+/// tab its core would have posted, since no core runs here. A relaunch is the launch's pure steps over the saved window
 /// state, `WindowStateCodec.load`, `RestoreSeam.plan`, `RestoreSeam.selectedPosition` and
 /// `StackingOrder(seed:)` over fresh tab ids, followed by another quit, so what it writes is
 /// what a second launch reads.
@@ -76,12 +77,45 @@ final class WindowStateRoundTripTests: XCTestCase {
     }
   }
 
-  /// Commits `live` in `stacking`'s order and flushes, as the terminate path does.
+  /// One live window of a quit: its frame, its tabs by stacking id with the tab each one's core
+  /// posts, and the selected tab's id.
+  private struct QuitWindow {
+    let frame: CGRect
+    let tabs: [(id: Int, tab: RestoreSeam.SavedTab)]
+    let selected: Int?
+  }
+
+  /// Commits `live` in `stacking`'s order and flushes, as the terminate path does, each core tab
+  /// as the saved tab its core posts.
   private func quit(
-    _ live: [SessionSeam.LiveWindow], _ stacking: StackingOrder,
+    _ live: [QuitWindow], _ stacking: StackingOrder,
     file: StaticString = #filePath, line: UInt = #line
   ) {
-    WindowStateCodec.submit(SessionSeam.windowState(live: live, stacking: stacking, orphans: []))
+    var posted: [String: RestoreSeam.SavedTab] = [:]
+    let windows = live.map { window in
+      SessionSeam.LiveWindow(
+        frame: window.frame,
+        tabs: window.tabs.map { tab in
+          let wolfTabId = "core-\(tab.id)"
+          posted[wolfTabId] = tab.tab
+          return SessionSeam.LiveTab(id: tab.id, wolfTabId: wolfTabId)
+        },
+        selected: window.selected)
+    }
+    let committed = SessionSeam.windowState(live: windows, stacking: stacking, orphans: []).map {
+      window in
+      WindowStateCodec.Window(
+        frame: window.frame, activeTab: window.activeTab, minimized: window.minimized,
+        tabs: window.tabs.map { tab -> WindowStateCodec.Tab in
+          if case .core(let id) = tab, let saved = posted[id] { return .saved(saved) }
+          return tab
+        },
+        recency: window.recency)
+    }
+    XCTAssertEqual(
+      committed.flatMap(\.tabs).count, posted.count,
+      "premise: windowState must name every live tab once", file: file, line: line)
+    WindowStateCodec.submit(committed)
     XCTAssertTrue(
       wolf_ffi_app_state_flush(), "premise: the window state's write must be attempted in time",
       file: file, line: line)
@@ -96,7 +130,7 @@ final class WindowStateRoundTripTests: XCTestCase {
       isDirectory: { directories.contains($0) })
     var nextId = 100
     var seeds: [StackingOrder.SeedWindow] = []
-    var live: [SessionSeam.LiveWindow] = []
+    var live: [QuitWindow] = []
     for (index, window) in loaded.enumerated() {
       let positions = plan.filter { $0.groupIndex == index }.map(\.positionInGroup)
       let ids = positions.map { _ -> Int in
@@ -110,10 +144,10 @@ final class WindowStateRoundTripTests: XCTestCase {
         StackingOrder.SeedWindow(
           tabs: ids, activeTab: selected ?? 0, minimized: window.minimized))
       live.append(
-        SessionSeam.LiveWindow(
+        QuitWindow(
           frame: window.frame ?? .zero,
           tabs: zip(ids, positions).map {
-            SessionSeam.LiveTab(id: $0.0, tab: window.tabs[$0.1].saved)
+            (id: $0.0, tab: window.tabs[$0.1].saved)
           },
           selected: selected.map { ids[$0] }))
     }
@@ -147,15 +181,15 @@ final class WindowStateRoundTripTests: XCTestCase {
           .leaf(path: d3, preview: false, terminal: true),
         ]))
 
-    let w1 = SessionSeam.LiveWindow(
+    let w1 = QuitWindow(
       frame: frame1,
       tabs: [
-        SessionSeam.LiveTab(id: 1, tab: t0), SessionSeam.LiveTab(id: 2, tab: zoomed),
-        SessionSeam.LiveTab(id: 3, tab: empty),
+        (id: 1, tab: t0), (id: 2, tab: zoomed),
+        (id: 3, tab: empty),
       ],
       selected: 2)
-    let w2 = SessionSeam.LiveWindow(
-      frame: frame2, tabs: [SessionSeam.LiveTab(id: 4, tab: t3)], selected: 4)
+    let w2 = QuitWindow(
+      frame: frame2, tabs: [(id: 4, tab: t3)], selected: 4)
     var stacking = StackingOrder()
     for tab in [1, 3, 2, 4] { stacking.focus(tab) }
     quit([w1, w2], stacking)
@@ -206,10 +240,10 @@ final class WindowStateRoundTripTests: XCTestCase {
       cwd: d1, sidebarVisible: true, layout: .leaf(path: "\(d1)/alpha.md", preview: false))
     let t1 = RestoreSeam.SavedTab(
       cwd: d2, sidebarVisible: true, layout: .leaf(path: "\(d2)/beta.md", preview: false))
-    let w1 = SessionSeam.LiveWindow(
-      frame: frame1, tabs: [SessionSeam.LiveTab(id: 1, tab: t0)], selected: 1)
-    let w2 = SessionSeam.LiveWindow(
-      frame: frame2, tabs: [SessionSeam.LiveTab(id: 2, tab: t1)], selected: 2)
+    let w1 = QuitWindow(
+      frame: frame1, tabs: [(id: 1, tab: t0)], selected: 1)
+    let w2 = QuitWindow(
+      frame: frame2, tabs: [(id: 2, tab: t1)], selected: 2)
     var stacking = StackingOrder()
     for tab in [1, 2, 1] { stacking.focus(tab) }
     stacking.minimize([1])
@@ -244,19 +278,19 @@ final class WindowStateRoundTripTests: XCTestCase {
       RestoreSeam.SavedTab(
         cwd: dir, sidebarVisible: true, layout: .leaf(path: "\(dir)/\(name).md", preview: false))
     }
-    let front = SessionSeam.LiveWindow(
+    let front = QuitWindow(
       frame: frame1,
       tabs: [
-        SessionSeam.LiveTab(id: 1, tab: tab(d, "f1")),
-        SessionSeam.LiveTab(id: 2, tab: tab(e, "e1")),
-        SessionSeam.LiveTab(id: 3, tab: tab(e, "e2")),
+        (id: 1, tab: tab(d, "f1")),
+        (id: 2, tab: tab(e, "e1")),
+        (id: 3, tab: tab(e, "e2")),
       ],
       selected: 1)
-    let back = SessionSeam.LiveWindow(
+    let back = QuitWindow(
       frame: frame2,
       tabs: [
-        SessionSeam.LiveTab(id: 4, tab: tab(d, "b1")),
-        SessionSeam.LiveTab(id: 5, tab: tab(e, "e3")),
+        (id: 4, tab: tab(d, "b1")),
+        (id: 5, tab: tab(e, "e3")),
       ],
       selected: 4)
     var stacking = StackingOrder()
@@ -320,11 +354,11 @@ final class WindowStateRoundTripTests: XCTestCase {
     for tab in [3, 2, 1] { stacking.focus(tab) }
     quit(
       [
-        SessionSeam.LiveWindow(
+        QuitWindow(
           frame: frame1,
           tabs: [
-            SessionSeam.LiveTab(id: 1, tab: first), SessionSeam.LiveTab(id: 2, tab: second),
-            SessionSeam.LiveTab(id: 3, tab: empty),
+            (id: 1, tab: first), (id: 2, tab: second),
+            (id: 3, tab: empty),
           ],
           selected: 1)
       ], stacking)

@@ -34,11 +34,11 @@
 //!   built to receive a tab dropped outside every bar ([`WindowContent::Receiving`]) opens
 //!   no tab of its own: its first tab arrives from the window it left.
 //!
-//!   Writing back is [`crate::persistence`], one instance per TAB, each gathering
-//!   from its own tab's Neovim: every tab is re-gathered on every commit and as the
-//!   FIRST thing [`wire_close`] does, and [`WindowHandle::cached_window`] assembles
-//!   them into this window's entry in page order, with the tab recency. A window
-//!   gaining focus tells the coordinator, which keeps the stacking order.
+//!   Writing back is each tab's core's, which captures and posts its own tab; the tab
+//!   hands it what only the front-end holds through [`crate::persistence`]. A commit
+//!   submits this window's entry, [`WindowHandle::window_entry`], naming its tabs by
+//!   their cores' tab IDs in page order, with the tab recency. A window gaining focus
+//!   tells the coordinator, which keeps the stacking order.
 //! - **Paint:** per-pane painting and the mode-aware cursor live in
 //!   [`crate::pane_view`] (which paints through [`crate::grid_canvas`] and the pure
 //!   [`crate::cursor`] seam); this module installs no draw handler of its own.
@@ -83,8 +83,8 @@ use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gdk, glib};
-use wolf_core::app_state::{Tab, Window};
-use wolf_core::{InputEvent, OpenWait, TerminalId, WolfConfig};
+use wolf_core::app_state::WindowEntry;
+use wolf_core::{InputEvent, OpenWait, TerminalId, WolfConfig, WolfCore};
 
 use crate::buffer_picker::{self, BufferPickerHandle};
 use crate::coordinator::{self, Coordinator, CoordinatorInner, WindowId};
@@ -190,9 +190,8 @@ struct WindowInner {
     id: WindowId,
     /// The toplevel.
     window: adw::ApplicationWindow,
-    /// This window's tabs. The persistence glue is per TAB and lives inside them;
-    /// what this window contributes to the saved window state is EVERY tab's state in
-    /// page order — see [`WindowHandle::cached_window`].
+    /// This window's tabs. Each tab's core saves the tab; what this window submits names
+    /// EVERY tab in page order — see [`WindowHandle::window_entry`].
     tabs: TabsHandle,
     /// The shell, owned here for exactly the window's lifetime: every closure and
     /// tab drain that reaches it holds a `Weak`, and the coordinator drops this
@@ -337,22 +336,14 @@ impl WindowHandle {
         *handler.borrow_mut() = Some(id);
     }
 
-    /// Re-gathers EVERY tab's persisted state; see
-    /// [`crate::persistence::StateHandle::refresh_tab`].
-    ///
-    /// Every tab, not the selected one, and it costs no RPC: each tab's leaves are
-    /// resolved from its own Neovim's snapshot ([`crate::pane_layout::resolve_leaves`]).
-    /// The selected tab first records the window's sidebar page and search fields
-    /// ([`AppShell::record_selected_sidebar`]), so its saved sidebar is the one on screen.
-    pub fn refresh_subtree(&self) {
+    /// Records the window's sidebar page and search fields into the selected tab
+    /// ([`AppShell::record_selected_sidebar`]), whose core then saves the sidebar on screen.
+    pub fn record_selected_sidebar(&self) {
         self.inner.shell.record_selected_sidebar();
-        for tab in self.inner.tabs.entries() {
-            tab.refresh_tab();
-        }
     }
 
-    /// Captures every tab's pane cursors and preview scrolls, for a window closing and
-    /// for quit ([`crate::tab_view::TabHandle::capture_viewports`]).
+    /// Asks every tab's core to capture its pane cursors and preview scrolls, for a window
+    /// closing and for quit ([`crate::tab_view::TabHandle::capture_viewports`]).
     pub fn capture_viewports(&self) {
         for tab in self.inner.tabs.entries() {
             tab.capture_viewports();
@@ -368,24 +359,23 @@ impl WindowHandle {
         self.inner.window.default_size()
     }
 
-    /// This window's contribution to the saved window state: every tab that has
-    /// something to contribute, in PAGE order, under this window's size, with its
-    /// tab recency as indices into those tabs — or `None` when no tab contributed at
-    /// all ([`crate::state_seam::window_entry`]).
+    /// This window's entry in the submitted windows: every tab, by its core's tab ID, in
+    /// PAGE order, under this window's size, with its tab recency as indices into those
+    /// tabs — or `None` with no tab ([`crate::state_seam::window_entry`]).
     ///
     /// **PAGE order, not the order the tabs were opened in.**
     /// [`crate::tab_view::TabsHandle::entries`] is insertion order and libadwaita
-    /// lets the user rearrange the bar, so each cache is paired with its
+    /// lets the user rearrange the bar, so each tab is paired with its
     /// [`crate::tab_view::TabHandle::page_position`] and sorted by
     /// [`crate::state_seam::ordered_tab_states`]. That seam carries the reason.
     #[must_use]
-    pub fn cached_window(&self) -> Option<(Window, Vec<usize>)> {
-        let positioned: Vec<(i32, (TabId, Tab))> = self
+    pub fn window_entry(&self) -> Option<(WindowEntry, Vec<usize>)> {
+        let positioned: Vec<(i32, (TabId, wolf_core::TabId))> = self
             .inner
             .tabs
             .entries()
             .iter()
-            .filter_map(|tab| Some((tab.page_position(), (tab.id(), tab.cached_tab()?))))
+            .map(|tab| (tab.page_position(), (tab.id(), tab.wolf_tab_id())))
             .collect();
         // Position is never persisted on Wayland, so this is the whole geometry.
         let (width, height) = self.normal_size();
@@ -399,25 +389,23 @@ impl WindowHandle {
         )
     }
 
-    /// Where this window IS, for another window's palette: the directory its active
-    /// tab contributes to the saved window state.
+    /// Where this window IS, for another window's palette: the directory of the tab its
+    /// selected tab's core last saved (`WolfCore::saved_tab`).
     ///
-    /// Read out of the cached entry rather than recomputed, so the palette and
-    /// the persisted tree cannot disagree about a window's directory — the rule is
-    /// [`crate::state_seam::snapshot_cwd`]'s, applied once, in
-    /// [`crate::persistence::StateHandle::refresh_tab`]. An empty-state window
-    /// yields `""`, which `wolf_core::rank_palette` renders as "Untitled"; so does
-    /// a window whose gate has not opened yet, which has by definition persisted
-    /// nothing to be offered under.
+    /// Read out of the saved tab rather than recomputed, so the palette and the saved
+    /// window state cannot disagree about a window's directory. An empty-state window
+    /// yields `""`, which `wolf_core::rank_palette` renders as "Untitled"; so does a
+    /// window whose core has saved nothing yet, which has nothing to be offered under.
     #[must_use]
     pub fn display_cwd(&self) -> String {
-        self.cached_window()
-            .and_then(|(window, _)| {
-                window
-                    .tabs
-                    .get(window.active_tab)
-                    .map(|tab| tab.directory.clone())
+        self.inner
+            .tabs
+            .selected()
+            .and_then(|tab| {
+                let core_ref = tab.core().borrow();
+                core_ref.as_ref().and_then(WolfCore::saved_tab)
             })
+            .map(|tab| tab.directory)
             .unwrap_or_default()
     }
 
@@ -620,6 +608,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         metrics,
         config,
         shared: &coordinator.shared_tabs(),
+        store: coordinator.store(),
     });
     let (empty, launch_cwd, window_size, minimized) = match content {
         WindowContent::Planned(plan) => {
@@ -1338,9 +1327,9 @@ struct CloseParts<'a> {
 ///
 /// **The `coordinator.on_window_closing(id)` call is the first thing after that
 /// check, and that ordering is load-bearing.** It must run while the cores and
-/// the panes are still alive: a subtree gathered after a core is taken out sees no
-/// core, `state_seam::may_snapshot` refuses it, and the session is silently not
-/// saved. Moving it below any of the statements that follow
+/// the panes are still alive: a core taken out captures nothing and forgets its tab,
+/// so the views captured at the close would be lost and the session's write could miss
+/// it. Moving it below any of the statements that follow
 /// would leave the relaunch smokes
 /// (`pane_layout_survives_relaunch_under_cage`,
 /// `single_pane_file_survives_relaunch_under_cage`) with an empty saved window state.

@@ -7,15 +7,6 @@ import XCTest
 
 final class PaneLayoutCodecTests: XCTestCase {
 
-  private let p1: PaneId = 1
-  private let p2: PaneId = 2
-  private let p3: PaneId = 3
-
-  /// `V[p1, p2]` at equal weights.
-  private var twoPanes: PaneLayout {
-    .split(orientation: .vertical, children: [.leaf(p1), .leaf(p2)], weights: [0.5, 0.5])
-  }
-
   /// Counts every node (leaves + splits) in a `SavedPaneNode` tree.
   private func nodeCount(_ node: SavedPaneNode) -> Int {
     switch node {
@@ -96,68 +87,6 @@ final class PaneLayoutCodecTests: XCTestCase {
       "a split is never the empty-state leaf")
   }
 
-  // MARK: - encode: leaf ids -> paths (unmapped leaf -> "")
-
-  func testEncodeMapsLeafIdsToPaths() {
-    // Map P1, leave P2 unmapped so it must encode to "". No previews here.
-    let saved = PaneLayoutCodec.encode(
-      twoPanes, paths: [p1: "/notes/a.md"], previews: [])
-    XCTAssertEqual(
-      saved,
-      .split(
-        orientation: .vertical, weights: [0.5, 0.5],
-        children: [.leaf(path: "/notes/a.md", preview: false), .leaf(path: "", preview: false)]),
-      "encode substitutes each leaf id's path; an unmapped leaf becomes an empty path")
-  }
-
-  func testEncodeSingleLeaf() {
-    let saved = PaneLayoutCodec.encode(
-      .leaf(p1), paths: [p1: "/only.md"], previews: [])
-    XCTAssertEqual(
-      saved, .leaf(path: "/only.md", preview: false), "a single-pane tree encodes to a leaf")
-  }
-
-  // MARK: - encode: a leaf id in `previews` is marked preview: true (ROUND 2)
-
-  func testEncodeMarksPreviewLeaves() {
-    // P1 previews its source Markdown and P2 is a normal editor leaf. The preview leaf's path is
-    // the source file's, matching how the save path maps a preview window to its `source_path`.
-    let saved = PaneLayoutCodec.encode(
-      twoPanes,
-      paths: [p1: "/notes/source.md", p2: "/notes/b.md"],
-      previews: [p1])
-    XCTAssertEqual(
-      saved,
-      .split(
-        orientation: .vertical, weights: [0.5, 0.5],
-        children: [
-          .leaf(path: "/notes/source.md", preview: true),
-          .leaf(path: "/notes/b.md", preview: false),
-        ]),
-      "the leaf whose id is in `previews` encodes preview: true (path = source); the other false")
-  }
-
-  // MARK: - encode: a leaf id in `terminals` is marked terminal: true
-
-  func testEncodeMarksTerminalLeaves() {
-    // P1 is a terminal pane whose path is the directory its session starts in.
-    let saved = PaneLayoutCodec.encode(
-      twoPanes,
-      paths: [p1: "/notes/sub", p2: "/notes/b.md"],
-      previews: [],
-      terminals: [p1])
-    XCTAssertEqual(
-      saved,
-      .split(
-        orientation: .vertical, weights: [0.5, 0.5],
-        children: [
-          .leaf(path: "/notes/sub", preview: false, terminal: true),
-          .leaf(path: "/notes/b.md", preview: false),
-        ]),
-      "the leaf whose id is in `terminals` encodes terminal: true with its cwd; the other "
-        + "false. terminal: false on the first means encode ignores `terminals`")
-  }
-
   // MARK: - postOrderTokens <-> decodeTokens round-trips
 
   func testTokenRoundTripLeaf() {
@@ -216,38 +145,7 @@ final class PaneLayoutCodecTests: XCTestCase {
         + "token drops the flag, so the pane restores as an editor of its directory")
   }
 
-  // MARK: - The zoomed leaf (P1 to P3)
-
-  /// The drawer's id: never a layout leaf, as in the container.
-  private let drawerId: PaneId = 9
-
-  /// P1: `encode` marks the leaf whose id is `zoomed` and no other; a `zoomed` id that is not a
-  /// leaf of the layout, the drawer's, marks none.
-  func testEncodeMarksOnlyTheZoomedLeaf() {
-    let thirds = [1.0 / 3, 1.0 / 3, 1.0 / 3]
-    let layout: PaneLayout = .split(
-      orientation: .vertical, children: [.leaf(p1), .leaf(p2), .leaf(p3)], weights: thirds)
-    let paths: [PaneId: String] = [p1: "/notes/a.md", p2: "/notes/b.md", p3: "/notes/c.md"]
-    let unmarked: [SavedPaneNode] = [
-      .leaf(path: "/notes/a.md", preview: false),
-      .leaf(path: "/notes/b.md", preview: false),
-      .leaf(path: "/notes/c.md", preview: false),
-    ]
-    XCTAssertEqual(
-      PaneLayoutCodec.encode(layout, paths: paths, previews: [], zoomed: p2),
-      .split(
-        orientation: .vertical, weights: thirds,
-        children: [
-          unmarked[0], .leaf(path: "/notes/b.md", preview: false, zoomed: true), unmarked[2],
-        ]),
-      "zoomed on 2, only the middle leaf may carry zoomed: true. No mark means encode ignores"
-        + " `zoomed` and the zoom is never saved; a mark on 1 or 3 too means it marks every leaf")
-    XCTAssertEqual(
-      PaneLayoutCodec.encode(layout, paths: paths, previews: [], zoomed: drawerId),
-      .split(orientation: .vertical, weights: thirds, children: unmarked),
-      "zoomed on the drawer, which is not a layout leaf, no leaf may be marked: the drawer's"
-        + " zoom persists as SavedDrawer.zoomed, never as a leaf's mark")
-  }
+  // MARK: - The zoomed leaf (P2, P3)
 
   /// P2: `zoomedLeafIndex` is the depth-first index of the first marked leaf, the saved zoom
   /// the window state carries.
@@ -295,27 +193,24 @@ final class PaneLayoutCodecTests: XCTestCase {
 
   // MARK: - Per-leaf views (S5)
 
-  /// S5: `encode(views:)` puts each pane's view on its own leaf, and the view survives the
-  /// post-order tokens the FFI push-builder replays.
-  func testViewsRideEncodeAndTheTokenRoundTrip() {
-    let layout: PaneLayout = .split(
-      orientation: .vertical,
-      children: [
-        .leaf(p1),
-        .split(orientation: .horizontal, children: [.leaf(p2), .leaf(p3)], weights: [0.5, 0.5]),
-      ],
-      weights: [0.5, 0.5])
-    let paths: [PaneId: String] = [p1: "/notes/a.md", p2: "/notes/a.md", p3: "/notes/c.md"]
+  /// S5: each leaf's view survives the post-order tokens the FFI push-builder replays.
+  func testViewsRideTheTokenRoundTrip() {
     let edited = SavedPaneView(cursor: .init(line: 12, col: 4), topLine: 7)
     let scrolled = SavedPaneView(scroll: 0.25)
-
-    let node = PaneLayoutCodec.encode(
-      layout, paths: paths, previews: [p2], views: [p1: edited, p2: scrolled])
+    let node: SavedPaneNode = .split(
+      orientation: .vertical, weights: [0.5, 0.5],
+      children: [
+        .leaf(path: "/notes/a.md", preview: false, view: edited),
+        .split(
+          orientation: .horizontal, weights: [0.5, 0.5],
+          children: [
+            .leaf(path: "/notes/a.md", preview: true, view: scrolled),
+            .leaf(path: "/notes/c.md", preview: false),
+          ]),
+      ])
     XCTAssertEqual(
       node.leafViews, [edited, scrolled, SavedPaneView()],
-      "each leaf must carry its own pane's view, and pane 3, which has none, an empty one."
-        + " Empty views throughout mean encode ignores `views`; swapped ones that it keys them"
-        + " by something other than the leaf's id")
+      "premise: the tree must carry each leaf's view, and leaf 2, which has none, an empty one")
     XCTAssertTrue(
       SavedPaneNode.leaf(path: "", preview: false, view: edited).isEmptyLeaf,
       "a lone unnamed edit leaf is empty whatever its view, so a cursor on the startup buffer"
@@ -323,7 +218,7 @@ final class PaneLayoutCodecTests: XCTestCase {
 
     XCTAssertEqual(
       PaneLayoutCodec.decodeTokens(PaneLayoutCodec.postOrderTokens(node)), node,
-      "every leaf must round-trip through the tokens with its view; an empty view on leaf 1 or"
-        + " 2 means a token's view is dropped on emit or on decode")
+      "every leaf must round-trip through the tokens with its view; an empty view on leaf 0 or"
+        + " 1 means a token's view is dropped on emit or on decode")
   }
 }

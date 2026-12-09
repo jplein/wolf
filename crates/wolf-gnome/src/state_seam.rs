@@ -1,17 +1,17 @@
 //! The pure, GTK-free APPLICATION-STATE seam: what to restore at launch, and
-//! what to persist on each wake.
+//! which windows to submit on each wake.
 //!
 //! The launch plans and the write-side rules of `specs/application-state.md`, over
-//! [`wolf_core::app_state`]'s model. GTK-free, IO-free, and it never reads `$HOME`
+//! [`wolf_core::app_state`]'s model. Each tab's core captures and posts the tab itself, so a
+//! window names its tabs by their cores' tab IDs. GTK-free, IO-free, and it never reads `$HOME`
 //! or the process cwd — every input is injected, so the whole restore/persist
 //! rulebook is unit-testable headlessly with no temp dirs and no window, exactly
 //! like [`crate::layout`] and [`crate::workspace`].
 //!
-//! Its pure seams are `restore_plans`, `tab_entry`, `seeded_tab`, `sidebar_entry`,
-//! `ordered_tab_states`, `window_entry`, `window_state`, `close_commit`, `TabPlan`,
-//! `present_after`, `new_window_size`, `active_size`, `restored_window_size`,
-//! `sidebar_is_shown`, `snapshot_cwd`, `may_snapshot`, `restored_sidebar`,
-//! `restore_runs_search` and `may_capture_cursor`.
+//! Its pure seams are `restore_plans`, `sidebar_entry`, `ordered_tab_states`,
+//! `window_entry`, `window_state`, `close_commit`, `TabPlan`, `present_after`,
+//! `new_window_size`, `active_size`, `restored_window_size`, `sidebar_is_shown`,
+//! `snapshot_cwd`, `restored_sidebar` and `restore_runs_search`.
 //!
 //! ## What is deliberately NOT here
 //!
@@ -21,16 +21,16 @@
 //!   [`restored_window_size`] returns SIZE only.
 //! - **A per-window directory, sidebar or drawer share.** Each tab carries its own:
 //!   [`restore_plans`] plans every tab at its own saved directory, sidebar and share,
-//!   and [`tab_entry`] writes them per tab.
+//!   and each tab's core writes them.
 
 use std::path::{Path, PathBuf};
 
-use wolf_core::app_state::{Frame, Sidebar, SidebarMode, Tab, TabContent, Window, WindowState};
-use wolf_core::Liveness;
+use wolf_core::app_state::{
+    Frame, Sidebar, SidebarMode, Tab, TabEntry, Window, WindowEntry, WindowState,
+};
 
 use crate::coordinator::WindowId;
 use crate::drawer::DrawerShare;
-use crate::pane_layout::LiveLayout;
 use crate::search_panel::{SearchFields, SearchToggles};
 use crate::sidebar::SidebarPage;
 use crate::stacking::{StackingOrder, TabRecency};
@@ -74,8 +74,8 @@ pub struct TabPlan {
     /// the override in here would lose the preference on the first launch into an
     /// empty state, and the next save would then persist the fold.
     pub sidebar_visible: bool,
-    /// The tab as saved, or `None` for a fresh tab: its seed ([`seeded_tab`]), and
-    /// its rebuild when the tab is not empty.
+    /// The tab as saved, or `None` for a fresh tab: its core's seed
+    /// (`wolf_core::WolfCore::seed_tab`), and its rebuild when the tab is not empty.
     pub saved: Option<Tab>,
     /// The sidebar page the tab shows when selected, from [`restored_sidebar`].
     pub sidebar_page: SidebarPage,
@@ -326,7 +326,7 @@ pub fn active_size(
     restored_window_size(f64::from(*w), f64::from(*h))
 }
 
-/// The working directory to persist for the tab.
+/// The working directory of the tab, as Open Folder and a file's project read it.
 ///
 /// The EMPTY state persists `""` ALWAYS — never the nvim fallback cwd. A
 /// `LaunchDecision::EmptyState` hands nvim `$HOME` (or `/`) purely because a
@@ -344,90 +344,6 @@ pub fn snapshot_cwd(empty: bool, launch_cwd: &Path, live_cwd: Option<&Path>) -> 
         .unwrap_or(launch_cwd)
         .to_string_lossy()
         .into_owned()
-}
-
-/// Whether a live gather may replace a tab's cache at all.
-///
-/// `true` **iff** the captive nvim is [`Liveness::Alive`], at least one pane has a
-/// RESOLVED grid, and nvim has reported its per-window buffer map at least once
-/// (`reported_windows` is `Snapshot::win_buffers.len()`, empty until the first
-/// `wolf_windows` notification).
-///
-/// This gate is not tidiness — it prevents DATA LOSS. A snapshot taken while nvim
-/// is dead, before the first pane binds, or before the first buffer report would
-/// persist a lone empty pane (or a topology whose leaf paths are all empty) and
-/// DESTROY the user's saved layout. Gated, a crash instead preserves the last
-/// good save.
-///
-/// **The gate is read ONCE PER TAB, against that tab's own core**, and a refusal
-/// means "contribute the cached tab", not "vanish from the tree" — a tab whose
-/// panes have not bound yet keeps whatever it last persisted.
-///
-/// `reported_windows` is `Snapshot::win_buffers.len() + Snapshot::previews.len()`,
-/// both filled by `runtime/nvim/init.lua` from `nvim_list_wins()`. A tab's second
-/// refusal route is [`crate::pane_layout::resolve_leaves`], one layer down: a leaf
-/// whose window is in neither map refuses that tab's gather, and its cache is
-/// contributed instead. The two refusals compose — either one leaves the last good
-/// tab standing.
-///
-/// The match over [`Liveness`] is TOTAL with no `_` arm, so a new variant is an
-/// `E0004` here rather than a silent "not alive" — matching
-/// [`crate::liveness_ui()`] and [`crate::ui_action_for`].
-#[must_use]
-pub fn may_snapshot(liveness: Liveness, bound_panes: usize, reported_windows: usize) -> bool {
-    match liveness {
-        Liveness::Alive => bound_panes >= 1 && reported_windows >= 1,
-        // A stalled nvim's snapshot is stale by definition and a dead one's is
-        // empty; either would overwrite a good save with a worse one.
-        Liveness::NotResponding | Liveness::Dead => false,
-    }
-}
-
-/// Assembles ONE tab's persisted entry.
-///
-/// The one place a [`Tab`] is built on the write side. An empty tab, whose
-/// `directory` is `""`, writes its whole `sidebar` and no root, zoom, focus or drawer,
-/// since §2 allows a null root only there and nothing else names a pane. Every other
-/// tab writes its root, a lone empty edit pane included, `live`'s zoom and focus, and
-/// its drawer, open or closed, always with its share.
-#[must_use]
-pub fn tab_entry(directory: String, sidebar: Sidebar, live: LiveLayout) -> Tab {
-    let content = if directory.is_empty() {
-        TabContent {
-            root: None,
-            focused: None,
-            zoomed: None,
-            sidebar,
-            drawer: None,
-        }
-    } else {
-        TabContent {
-            root: Some(live.root),
-            focused: live.focused,
-            zoomed: live.zoomed,
-            sidebar,
-            drawer: Some(live.drawer),
-        }
-    };
-    Tab { directory, content }
-}
-
-/// What a restored tab contributes until its own first gather succeeds, or `None`
-/// for a tab with no saved tab: `saved` as it was saved, with the LIVE `sidebar` in
-/// place of its saved one.
-///
-/// A restored tab whose layout never binds a pane has no cache, so this is all it
-/// ever contributes. Seeding it is what stops a commit made before the tab has a
-/// pane erasing it, and a tab restored empty because its directory vanished keeps
-/// contributing its saved tab, so that directory's project state is never touched
-/// by absence. It is the tab as SAVED, never as `wolf_core::app_state::restored_tab`
-/// rewrote it, so a launch that finds a file missing does not write the loss back.
-/// A fresh tab has no seed and contributes nothing until its gate opens.
-#[must_use]
-pub fn seeded_tab(saved: Option<&Tab>, sidebar: Sidebar) -> Option<Tab> {
-    let mut tab = saved?.clone();
-    tab.content.sidebar = sidebar;
-    Some(tab)
 }
 
 /// A tab's saved sidebar: `visible`, the `page` as its mode, and the panel's toggles,
@@ -478,19 +394,6 @@ pub fn restore_runs_search(page: SidebarPage, empty: bool, query: &str) -> bool 
     page == SidebarPage::Search && !empty && !query.trim().is_empty()
 }
 
-/// Whether a viewport capture may issue its BLOCKING `WolfCore::window_cursor`: only
-/// against an [`Liveness::Alive`] Neovim, so a capture never stalls the main thread
-/// for the RPC timeout on a wedged or dead one.
-///
-/// TOTAL, with no `_` arm, as [`may_snapshot`] is.
-#[must_use]
-pub fn may_capture_cursor(liveness: Option<Liveness>) -> bool {
-    match liveness {
-        Some(Liveness::Alive) => true,
-        Some(Liveness::NotResponding | Liveness::Dead) | None => false,
-    }
-}
-
 /// A window's live tabs in PAGE order — the order they sit in the tab bar — from
 /// the `(page position, tab)` pairs its caller collected, with the positions
 /// stripped.
@@ -527,29 +430,27 @@ pub fn ordered_tab_states<T>(positioned: Vec<(i32, T)>) -> Vec<T> {
     positioned.into_iter().map(|(_, tab)| tab).collect()
 }
 
-/// Assembles ONE window's entry from its size and its contributing tabs, in page
-/// order with their ids, plus its recency as indices into those tabs — or `None`
-/// when no tab contributed.
+/// Assembles ONE window's entry from its size and its tabs, in page order, each with
+/// its id and its core's tab ID, plus its recency as indices into those tabs — or
+/// `None` when it has no tab.
 ///
-/// `x`/`y` are `None` unconditionally: window POSITION is never known on Wayland
-/// (see the module docs). `active_tab` is the `selected` tab's index among the
-/// contributing tabs, or, when it contributed nothing, the most recently selected
-/// contributing tab's. `minimized` is left `false`; [`window_state`] sets it.
+/// Every tab is a [`TabEntry::Core`], the tab its core posts; the store leaves out
+/// one whose core has posted nothing (`wolf_core::app_state::join_windows`). `x`/`y`
+/// are `None` unconditionally: window POSITION is never known on Wayland (see the
+/// module docs). `active_tab` is the `selected` tab's index, or, when it is not
+/// among `tabs`, the most recently selected tab's. `minimized` is left `false`;
+/// [`window_state`] sets it.
 ///
-/// # `None` means "commit nothing", exactly as it does for [`window_state`]
-///
-/// An empty `tabs` vec is not a window with no tabs: every tab's gate can be shut
-/// at once while its panes are still binding. A window with no tabs is not one §2
-/// allows, and committing it would replace the window's last known tabs with none.
-/// The window drops out of the contribution set instead.
+/// A window with no tabs is not one §2 allows, so it answers `None` and drops out of
+/// the submitted windows.
 #[must_use]
 pub fn window_entry(
     width: i32,
     height: i32,
-    tabs: Vec<(TabId, Tab)>,
+    tabs: Vec<(TabId, wolf_core::TabId)>,
     selected: Option<TabId>,
     recency: &TabRecency,
-) -> Option<(Window, Vec<usize>)> {
+) -> Option<(WindowEntry, Vec<usize>)> {
     if tabs.is_empty() {
         return None;
     }
@@ -559,7 +460,7 @@ pub fn window_entry(
         .and_then(|selected| ids.iter().position(|&id| id == selected))
         .or_else(|| recent.first().copied())
         .unwrap_or(0);
-    let window = Window {
+    let window = WindowEntry {
         frame: Frame {
             x: None,
             y: None,
@@ -567,35 +468,36 @@ pub fn window_entry(
             height: f64::from(height),
         },
         active_tab,
-        tabs: tabs.into_iter().map(|(_, tab)| tab).collect(),
+        tabs: tabs
+            .into_iter()
+            .map(|(_, core)| TabEntry::Core(core))
+            .collect(),
         minimized: false,
     };
     Some((window, recent))
 }
 
-/// Assembles the whole window state from the contributing windows, in stacking
-/// order, each marked minimized as `stacking` says, with each window's recency in
-/// the same order — or `None` when there are none.
+/// Orders the windows to submit by stacking order, each marked minimized as
+/// `stacking` says, with each window's recency in the same order — or `None` when
+/// there are none.
 ///
-/// # `None` means "commit nothing", never "commit nothing useful"
+/// # `None` means "submit nothing", never "submit nothing useful"
 ///
-/// An empty contribution set is not an empty session: it is a launch whose only
-/// core died before its first pane bound, or a moment when every window's
-/// [`may_snapshot`] gate is shut. Answering `Some` of an empty state would replace
-/// the user's whole saved session with no window at all. `None` means no submit,
-/// so the store keeps what it holds.
+/// No window is not an empty session: submitting none would replace the user's
+/// whole saved session with no window at all. `None` means no submit, so the store
+/// keeps what it holds, and so does a submit whose tabs no core has posted yet.
 #[must_use]
 pub fn window_state(
-    windows: Vec<(WindowId, Window, Vec<usize>)>,
+    windows: Vec<(WindowId, WindowEntry, Vec<usize>)>,
     stacking: &StackingOrder,
-) -> Option<(WindowState, Vec<Vec<usize>>)> {
+) -> Option<(Vec<WindowEntry>, Vec<Vec<usize>>)> {
     if windows.is_empty() {
         return None;
     }
     let ids: Vec<WindowId> = windows.iter().map(|(id, ..)| *id).collect();
-    let mut slots: Vec<Option<(WindowId, Window, Vec<usize>)>> =
+    let mut slots: Vec<Option<(WindowId, WindowEntry, Vec<usize>)>> =
         windows.into_iter().map(Some).collect();
-    let mut state = WindowState::default();
+    let mut state = Vec::new();
     let mut recency = Vec::new();
     for id in stacking.order(&ids) {
         let slot = slots
@@ -603,7 +505,7 @@ pub fn window_state(
             .find(|slot| slot.as_ref().is_some_and(|(w, ..)| *w == id));
         if let Some((_, mut window, recent)) = slot.and_then(Option::take) {
             window.minimized = stacking.is_minimized(id);
-            state.windows.push(window);
+            state.push(window);
             recency.push(recent);
         }
     }
@@ -726,16 +628,6 @@ mod tests {
     /// [`SAVED_W`] / [`SAVED_H`] as the restored pixel pair.
     const SAVED_SIZE: (i32, i32) = (1200, 640);
 
-    // --- `may_snapshot` domain ---------------------------------------------------
-    /// Every `Liveness` variant, so the table below covers the whole enum.
-    const LIVENESS_VARIANTS: [Liveness; 3] =
-        [Liveness::Alive, Liveness::NotResponding, Liveness::Dead];
-    /// Bound-pane counts probed: none, exactly one (the boundary), and several.
-    const BOUND_PANE_COUNTS: [usize; 3] = [0, 1, 3];
-    /// Reported-window counts probed: none (nvim has never sent `wolf_windows`) and
-    /// one.
-    const REPORTED_WINDOW_COUNTS: [usize; 2] = [0, 1];
-
     // --- `close_commit` domain ---------------------------------------------------
     /// Both values of the quit latch, so the table below covers the whole boolean.
     const SHUTTING_DOWN_STATES: [bool; 2] = [false, true];
@@ -750,24 +642,26 @@ mod tests {
             cursor: None,
             top_line: None,
         });
-        let live = LiveLayout {
-            root,
-            zoomed: None,
-            focused: None,
-            drawer: wolf_core::app_state::Drawer {
-                open: false,
-                share: DrawerShare::new().get(),
+        Tab {
+            directory: SAVED.to_string(),
+            content: wolf_core::app_state::TabContent {
+                root: Some(root),
+                focused: None,
+                zoomed: None,
+                sidebar: Sidebar::default(),
+                drawer: Some(wolf_core::app_state::Drawer {
+                    open: false,
+                    share: DrawerShare::new().get(),
+                }),
             },
-        };
-        tab_entry(SAVED.to_string(), Sidebar::default(), live)
+        }
     }
 
     // --- sidebar_is_shown: the user preference versus the empty state ---
 
     /// One [`sidebar_is_shown`] table row. The expectation is DATA, deliberately
     /// not re-derived from the same boolean expression the function under test uses
-    /// — a mirror implementation would agree with any bug it also contained (the
-    /// [`may_snapshot_table`] precedent).
+    /// — a mirror implementation would agree with any bug it also contained.
     struct SidebarCase {
         desc: &'static str,
         user_wants: bool,
@@ -1042,219 +936,6 @@ mod tests {
         }
     }
 
-    // --- may_snapshot: the data-loss gate ---
-
-    /// One [`may_snapshot`] table row. The expectation is DATA, deliberately not
-    /// re-derived from the same boolean expression the function under test uses — a
-    /// mirror implementation would agree with any bug it also contained.
-    struct SnapshotGateCase {
-        liveness: Liveness,
-        bound_panes: usize,
-        reported_windows: usize,
-        want: bool,
-    }
-
-    #[test]
-    fn may_snapshot_table() {
-        let cases = [
-            // --- Alive: the only variant that may ever snapshot -----------------
-            SnapshotGateCase {
-                liveness: Liveness::Alive,
-                bound_panes: 0,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Alive,
-                bound_panes: 0,
-                reported_windows: 1,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Alive,
-                bound_panes: 1,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                // The one allowed shape.
-                liveness: Liveness::Alive,
-                bound_panes: 1,
-                reported_windows: 1,
-                want: true,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Alive,
-                bound_panes: 3,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Alive,
-                bound_panes: 3,
-                reported_windows: 1,
-                want: true,
-            },
-            // --- NotResponding: a stalled nvim's snapshot is stale by definition -
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 0,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 0,
-                reported_windows: 1,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 1,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 1,
-                reported_windows: 1,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 3,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::NotResponding,
-                bound_panes: 3,
-                reported_windows: 1,
-                want: false,
-            },
-            // --- Dead: a dead nvim's snapshot is empty --------------------------
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 0,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 0,
-                reported_windows: 1,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 1,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 1,
-                reported_windows: 1,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 3,
-                reported_windows: 0,
-                want: false,
-            },
-            SnapshotGateCase {
-                liveness: Liveness::Dead,
-                bound_panes: 3,
-                reported_windows: 1,
-                want: false,
-            },
-        ];
-
-        for case in &cases {
-            assert_eq!(
-                may_snapshot(case.liveness, case.bound_panes, case.reported_windows),
-                case.want,
-                "may_snapshot({:?}, bound_panes = {}, reported_windows = {}) must be {}",
-                case.liveness,
-                case.bound_panes,
-                case.reported_windows,
-                case.want
-            );
-        }
-
-        // Assert the table's OWN size, so a row that quietly went missing cannot hide
-        // behind the rows that remain.
-        assert_eq!(
-            cases.len(),
-            LIVENESS_VARIANTS.len() * BOUND_PANE_COUNTS.len() * REPORTED_WINDOW_COUNTS.len(),
-            "the may_snapshot table must carry one row per (liveness, bound_panes, \
-             reported_windows) combination: {} x {} x {}",
-            LIVENESS_VARIANTS.len(),
-            BOUND_PANE_COUNTS.len(),
-            REPORTED_WINDOW_COUNTS.len()
-        );
-        assert_eq!(
-            LIVENESS_VARIANTS.len(),
-            3,
-            "`Liveness` has three variants and all three must appear above. `may_snapshot` matches \
-             it with NO `_` arm, so a new variant is an E0004 there — this assertion is what makes \
-             the missing table rows a test failure here rather than an untested arm"
-        );
-        // And every declared variant really does appear, so the count above cannot be
-        // satisfied by six rows of `Alive`.
-        for liveness in LIVENESS_VARIANTS {
-            assert!(
-                cases.iter().any(|case| case.liveness == liveness),
-                "no may_snapshot table row covers {liveness:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn only_alive_with_a_bound_pane_may_snapshot() {
-        // The rule over the whole domain, stated on its own so the failure names the
-        // consequence rather than a table row.
-        for liveness in LIVENESS_VARIANTS {
-            for bound in BOUND_PANE_COUNTS {
-                for reported in REPORTED_WINDOW_COUNTS {
-                    let got = may_snapshot(liveness, bound, reported);
-                    if got {
-                        assert_eq!(
-                            liveness,
-                            Liveness::Alive,
-                            "may_snapshot said YES while nvim is {liveness:?}. A snapshot taken \
-                             while nvim is dead or stalled persists `layout: None` (or a topology \
-                             whose leaf paths are all empty) and DESTROYS the user's saved layout \
-                             — a crash must preserve the last good save, not wipe it."
-                        );
-                        assert!(
-                            bound >= 1,
-                            "may_snapshot said YES with {bound} bound panes. Before the first pane \
-                             binds there is no grid to read a buffer path from, so the snapshot \
-                             would persist an empty layout OVER the user's saved one."
-                        );
-                        assert!(
-                            reported >= 1,
-                            "may_snapshot said YES with {reported} reported windows. \
-                             `Snapshot::win_buffers` is empty until nvim's first `wolf_windows` \
-                             notification, so every leaf path would be \"\" and the saved layout \
-                             would be replaced by a topology holding no files at all."
-                        );
-                    }
-                }
-            }
-        }
-
-        // Non-vacuity: the loop above is an implication, so it would pass trivially if
-        // `may_snapshot` were `|_, _, _| false`. Exactly one shape must be allowed.
-        assert!(
-            may_snapshot(Liveness::Alive, 1, 1),
-            "the happy path (Alive, one bound pane, one reported window) MUST be allowed — \
-             otherwise nothing is ever persisted and every assertion above holds vacuously"
-        );
-    }
-
     // --- ordered_tab_states: the persisted order is page order, the user's arrangement ---
 
     /// One [`ordered_tab_states`] row: the `(page position, tab)` pairs as they were
@@ -1277,8 +958,8 @@ mod tests {
     /// `adw::TabView`'s page positions. Dragging a tab along the bar reorders the
     /// pages — `AdwTabBar` does that with no property that turns it off, and nothing
     /// in this tree disables it — so the two orders diverge the first time a user
-    /// rearranges their tabs. `window::WindowHandle::cached_window` therefore pairs
-    /// each cached tab with `view.page_position(page)` and runs the pairs through here
+    /// rearranges their tabs. `window::WindowHandle::window_entry` therefore pairs
+    /// each tab with `view.page_position(page)` and runs the pairs through here
     /// before handing the result to [`window_entry`]. This is the ONE place that
     /// reconciliation happens.
     ///
@@ -1404,8 +1085,7 @@ mod tests {
 
     /// One [`close_commit`] table row. The expectation is DATA, deliberately not
     /// re-derived from the same match the function under test uses — a mirror
-    /// implementation would agree with any bug it also contained (the
-    /// [`may_snapshot_table`] precedent).
+    /// implementation would agree with any bug it also contained.
     struct CloseCase {
         desc: &'static str,
         shutting_down: bool,

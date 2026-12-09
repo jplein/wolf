@@ -1342,7 +1342,7 @@ fn assert_button_rect_fits(smoke: &str, rect: (f64, f64, f64, f64), overlay: (f6
 /// swap-recovery reopen path AND the "active path last" ordering rule.
 ///
 /// What discriminates the ORDER is the SCENARIO'S OWN RECOVERY POLL, not an OCR
-/// term. MEASURED by running the revert: with `reopen_order` pushing
+/// term. MEASURED by running the revert: with core's `reopen_order` pushing
 /// `active` FIRST, the focused buffer stays the recovered `Untitled.md`, the poll —
 /// which waits for `bufname('%')` to name the fixture — never satisfies, and the run
 /// ends at scenario exit **19** BEFORE any OCR assertion is reached. `bounceback`
@@ -1588,7 +1588,7 @@ fn nvim_crash_recovers_and_reopens_the_file_under_cage() {
          control capture passed, so it is not a rendering or OCR problem. Read the \
          {RESTART_OCR_BANNER:?} assertion below next: if the banner IS present while this is \
          absent, the app recovered and flashed the banner but painted something other than the \
-         reopened fixture. Do NOT go looking at `reopen_order` first: a reversed reopen order \
+         reopened fixture. Do NOT go looking at core's `reopen_order` first: a reversed reopen order \
          was MEASURED to fail EARLIER, at the scenario's own recovery poll (exit 19), \
          so it cannot be what brought you here. PNG kept at {}. OCR output was:\n{ocr_after}",
         out_png.display()

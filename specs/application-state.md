@@ -133,13 +133,17 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-The window state is written whenever its tree changes, through a writer that throttles and coalesces, and an unchanged tree writes nothing. A tab whose live state cannot be read yet, such as one whose Neovim is dead or whose panes are not bound, contributes its last known state rather than an empty one. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the sidebar and whether the tab has a folder, which its front-end hands it. The front-end submits only its windows: each one's frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. The window state is the two joined, written whenever it changes through a writer that throttles and coalesces, and an unchanged tree writes nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+
+A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
 JSON cannot hold a number that is not finite, so such a number is saved as unknown where the model allows it, a frame's `x` and `y` and a preview's `scroll`, and otherwise as `0`, except that a layout holding a weight that is not finite is saved with equal weights.
 
 ### Cursor and scroll capture
 
-Cursor, `top_line` and preview `scroll` change constantly, so they are captured at fixed moments rather than on every change: when focus moves to another pane, when a tab is switched away from, when a window closes, and at quit. A write carries the most recently captured values. At quit, once its check passes (§9), every tab is captured before any Neovim exits, then the final write happens, then the Neovims shut down. A crash loses the movement since the last capture.
+Cursor, `top_line` and preview `scroll` change constantly, so they are captured at fixed moments rather than on every change: when focus moves to another pane, when a tab is switched away from, when a window closes, and at quit. Core captures a pane when focus leaves it, and the front-end asks core to capture every pane of a tab at the other three moments. A preview's scroll is the one its page last reported to core, and none is reported while a restored scroll waits to apply. A write carries the most recently captured values.
+
+At quit, once its check passes (§9), every tab is captured before any Neovim exits, then the final write happens, then the Neovims shut down. A crash loses the movement since the last capture.
 
 ### One transaction per write
 
@@ -202,6 +206,8 @@ The window state (§2) holds the tab in the window it moved to, at its tab-bar p
 Every tab runs its own captive Neovim, on both platforms. It starts when the tab is created or restored, background tabs included, and ends when the tab closes. Tabs never share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.
 
 A crashed Neovim restarts by itself unless its tab's Neovim has been restarted `wolf_core::AUTO_RESTART_LIMIT` times within the last `wolf_core::AUTO_RESTART_WINDOW`. Every restart counts, the user's included, and so does a respawn that fails. Past the limit the tab stays in its crashed state, with its Restart Neovim button, until the user restarts it, even once the window has passed, so a Neovim that dies because of what it reopens is not restarted forever. That button restarts whatever the count.
+
+A restart reopens the files its Neovim had open, the active one last, in the working directory that Neovim had moved to. Pane topology does not survive it, as [After a Neovim restart](pane-model.md#after-a-neovim-restart) says.
 
 The cost is that tabs share nothing live: no registers, undo history or jump list, beyond what Neovim's shada file merges when an instance exits. Each tab also runs its own copy of every language server.
 

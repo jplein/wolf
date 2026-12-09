@@ -1627,10 +1627,10 @@ mod tests {
 
         assert_eq!(
             got.abs_path, SOURCE_UNDER_CWD,
-            "abs_path must be the source path verbatim. `pane_view::layout_snapshot` reads exactly \
-             this field into the persisted pane-layout leaf, and the saved state records no working \
-             directory to resolve a relative one against — so a display path here is silently \
-             unopenable on the next launch."
+            "abs_path must be the source path verbatim, the path core's capture \
+             (`wolf_core::saved_tab`) saves for a preview leaf, and the saved state records no \
+             working directory to resolve a relative one against — so a display path here is \
+             silently unopenable on the next launch."
         );
         assert_ne!(
             got.abs_path, got.display_path,

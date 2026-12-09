@@ -276,7 +276,7 @@ pub fn save_as_press(liveness: Option<Liveness>, target: SaveTarget<'_>) -> Save
 /// rules coincide, so nothing is lost.
 ///
 /// **Why the `cwd` passed in may be the empty state's home directory**, which a tab
-/// never treats as its project ([`crate::state_seam::snapshot_cwd`] persists `""` for
+/// never treats as its project (core's capture, `wolf_core::saved_tab`, saves `""` for
 /// it): a save dialog's folder is a starting point the user can change, not a
 /// declaration that a directory is a project, so home is a correct default here.
 #[must_use]

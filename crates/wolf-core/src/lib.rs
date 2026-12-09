@@ -61,6 +61,7 @@
 //!   `wolf_core::app_state::…`.
 //! - [`app_state_store`]: the application-state store ([`AppStateStore`]), the
 //!   `window_state` and `project_state` tables of `state_dir()/wolf.sqlite`.
+//! - [`saved_tab`]: the pure rules by which each core captures its tab for the window state.
 //! - [`api`]: the FFI-shaped front-end surface ([`WolfCore`]).
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
@@ -102,6 +103,7 @@ pub mod recent_dirs;
 pub mod redraw;
 pub mod render;
 pub mod restart_budget;
+pub mod saved_tab;
 pub mod search;
 pub mod search_tree;
 pub mod shared;

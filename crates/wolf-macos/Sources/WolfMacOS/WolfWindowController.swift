@@ -8,8 +8,10 @@ import WolfKeyMap
 /// One saved tab as the launch restores it, read out of the window state at launch. Each tab is
 /// its own captive Neovim.
 struct RestoredTabState {
-  /// The tab as saved, which seeds the view's cache until it can gather its own.
+  /// The tab as saved, which the view restores its sidebar from.
   let saved: RestoreSeam.SavedTab
+  /// The tab as saved on the bridge, which the tab's core writes until it captures its own.
+  let tab: FfiAppTab
   /// The restored tab to rebuild, `nil` for one with no root or no folder.
   let rebuild: WindowStateCodec.Rebuild?
 }
@@ -158,11 +160,6 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// terminate-time backstop). The coordinator's commit walk skips a torn-down view.
   private(set) var isTornDown = false
 
-  /// The tab this view last contributed to a commit, seeded from the restored tab, so
-  /// a commit while this view cannot be read still writes its saved files. See
-  /// `persistedTab()`.
-  private var persistedCache: RestoreSeam.SavedTab?
-
   /// The last live cwd observed on a render wake, so the dynamic Window menu is
   /// rebuilt (via the coordinator) ONLY when this window's cwd actually changes
   /// (its menu title is the full cwd path). `nil` until the first wake reads one.
@@ -198,7 +195,6 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     let seed = CellMetrics.defaultPointSize(config: config)
     self.defaultPointSize = seed
     self.currentPointSize = seed
-    self.persistedCache = restoredTab?.saved
     super.init()
   }
 
@@ -207,6 +203,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   func build() {
     let handle = tabCore.handle
     self.handle = handle
+    // Before any wake can let core capture: an empty tab must never write its Neovim's home as
+    // a folder, and a restored one writes its saved tab until it captures its own.
+    pushTabState()
+    if let restoredTab { handle.seed_tab(restoredTab.tab) }
 
     let paneContainer = PaneContainerView(
       handle: handle, metrics: metrics, optionAsAlt: config.macos_option_as_alt())
@@ -335,6 +335,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     window.makeFirstResponder(paneContainer)
     NSApp.activate(ignoringOtherApps: true)
     self.window = window
+    pushTabState()
 
     // Each change schedules a coalesced whole-tree snapshot; the coordinator also schedules one
     // right after this window is added, so the initial layout persists.
@@ -851,41 +852,21 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     window === candidate
   }
 
-  /// The tab this view contributes to a state commit (`AppDelegate.snapshotNow`):
-  /// its live state when `SessionSeam` can read all of it, otherwise the tab it last
-  /// contributed, which starts as the restored tab. `nil` only for a fresh view that
-  /// has never been readable. Each call stores its answer as the next fallback.
-  func persistedTab() -> RestoreSeam.SavedTab? {
-    let tab = SessionSeam.contribution(
-      mayGather: SessionSeam.mayGather(
-        hasFolder: hasFolder, restoredCwd: restoredTab?.saved.cwd,
-        restoreFailed: paneContainer?.restoreFailed ?? false),
-      gather: liveTab(), cache: persistedCache)
-    persistedCache = tab
-    return tab
+  /// Hands this tab's core what only the view holds of the tab it saves: whether it has a
+  /// folder and, once the window is built, its sidebar, as each commit records them
+  /// (`AppDelegate.snapshotNow`). Core ignores an unchanged value. A no-op once torn down.
+  func pushTabState() {
+    guard !isTornDown, let handle else { return }
+    handle.set_has_folder(hasFolder)
+    guard let window else { return }
+    WindowStateCodec.setSidebar(handle, visible: sidebarVisible, sidebar: window.savedSidebar)
   }
 
-  /// Reads this view's live state into the tab it persists, each pane's view being its
-  /// last capture.
-  private func liveTab() -> SessionSeam.TabGather {
-    guard let paneContainer, let handle, let layout = paneContainer.paneLayout else {
-      return .refuse
-    }
-    return SessionSeam.gatherTab(
-      hasFolder: hasFolder, cwd: handle.cwd().toString(),
-      sidebarVisible: sidebarVisible, layout: layout,
-      content: paneContainer.leafContents(), zoomed: paneContainer.zoomedPaneId,
-      views: paneContainer.paneViews, active: paneContainer.activePaneId,
-      drawer: SessionSeam.LiveDrawer(
-        pane: paneContainer.drawerPane, share: paneContainer.drawerShare),
-      sidebar: window?.savedSidebar ?? persistedCache?.sidebar ?? RestoreSeam.SavedSidebar())
-  }
-
-  /// Captures every pane's cursor, top line or scroll (§4), as a tab switch, a window close
-  /// and the quit do. A no-op once torn down.
+  /// Asks core to capture every pane's cursor, top line or scroll (§4), as a tab switch, a
+  /// window close and the quit do. A no-op once torn down.
   func captureViewports() {
     guard !isTornDown else { return }
-    paneContainer?.captureViewports()
+    handle?.capture_views()
   }
 
   /// Whether this window's active document is in Neovim visual mode

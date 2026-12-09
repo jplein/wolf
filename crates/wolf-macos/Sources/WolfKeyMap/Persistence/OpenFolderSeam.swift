@@ -40,7 +40,8 @@ public enum OpenFolderSeam {
   /// The windows are ordered by `stacking`, each with its selected tab as the active one (its
   /// most recent tab when none is selected) and its tab recency, and handed to
   /// `WindowStateCodec.projectTab`, so the tab focused is the one §4's rule picks. Live
-  /// directories, never a tab's cached contribution, which can name another directory.
+  /// directories, never a tab's saved one, which can name another directory while its core cannot
+  /// capture.
   /// `current` is the invoking tab, `nil` when no Wolf window is key.
   public static func step(
     directory: String, current: LiveTab?, windows: [LiveWindow], stacking: StackingOrder
@@ -54,7 +55,7 @@ public enum OpenFolderSeam {
       return WindowStateCodec.Window(
         frame: .zero, activeTab: active, minimized: false,
         tabs: window.tabs.map {
-          RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil)
+          .saved(RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil))
         },
         recency: recency)
     }
