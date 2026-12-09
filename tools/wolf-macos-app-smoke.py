@@ -53,9 +53,9 @@ The falsifying edits are in production code only; each should turn its own ID re
 | Q   | each launch exits with status 0 within ``QUIT_TIMEOUT_S`` of ``:WolfQuitApplication`` | the ``case .quitApplication:`` body becomes ``break`` | Q, at its first check in run 1; the harness then kills the app |
 | R1  | run 1's window state: one window; one tab; tab ``directory == P``; root a ``vertical`` layout of exactly two ``edit`` panes, tails ``za.md`` then ``zb.md``; tab ``zoomed == 1`` | ``WolfWindowController.liveTab()``: drop the ``zoomed: paneContainer.zoomedPaneId`` argument to ``SessionSeam.gatherTab`` (it defaults to ``nil``) | R1 (no leaf zoomed) |
 | P2  | premise: see the scenario | none | n/a |
-| R2  | run 2: two editor windows, no drawer; the current one shows ``zb.md`` at ``w == L1.w`` and ``h == L1.h``; the other window ``w < L1.w`` | ``PaneContainerView.rebuildLayout(from:tab:)``: delete the ``if let index = saved.zoomedLeafIndex ...`` re-zoom block | R2 (zb about half of L1.w) |
+| R2  | run 2: two editor windows, no drawer; the current one shows ``zb.md`` at ``w == L1.w`` and ``h == L1.h``; the other window ``w < L1.w`` | ``crates/wolf-core/src/pane_model/restore.rs``, ``restore_extras``: delete its last ``if let Some(RestoreTarget::Pane(id)) = targets.zoom { self.apply_zoom(ZoomEvent::Restore(id)); }`` block, the re-zoom of a saved leaf zoom with no drawer | R2 (zb about half of L1.w) |
 | C2  | after ``:WolfTerminal`` in run 2: exactly one drawer window (``w:wolf_drawer``), which is current, with ``0 < h < L1.h`` | the ``case .terminal:`` body becomes ``break`` | C2 (no drawer) |
-| C2z | at the same point, after C2: ``w(W_zb) < L1.w`` and ``h(W_zb) < L1.h`` (unzoomed, laid out above the drawer) | ``PaneZoom.zoomed(after:...)``: the ``.split``, ``.drawerOpen``, ``.focusMove`` and ``.toggleTerminal`` arms each ``return zoomed`` unchanged | C2z, with C2 green |
+| C2z | at the same point, after C2: ``w(W_zb) < L1.w`` and ``h(W_zb) < L1.h`` (unzoomed, laid out above the drawer) | ``crates/wolf-core/src/pane_model/zoom.rs``, ``zoomed_after``: the ``ZoomEvent::Split``, ``DrawerOpen``, ``FocusMove`` and ``ToggleTerminal`` arms each answer ``zoomed`` unchanged | C2z, with C2 green |
 
 Why each observable discriminates
 ---------------------------------
@@ -1154,7 +1154,7 @@ def _run_two_checks(app: App, nvim: Nvim, l1: Tuple[int, int]) -> None:
         if (cur.w, cur.h) != l1:
             return head + (
                 f"zb is {cur.w}x{cur.h}, want L1. About half L1.w means the restore rebuilt the "
-                "split but did not re-zoom it (rebuildLayout's zoomedLeafIndex block)."
+                "split but did not re-zoom it (core's restore_extras, ZoomEvent::Restore)."
             )
         return head + "the other window is not narrower than L1.w: it was not hidden at its size."
 
@@ -1204,7 +1204,7 @@ def _run_two_checks(app: App, nvim: Nvim, l1: Tuple[int, int]) -> None:
         if zb.w >= l1[0] and zb.h >= l1[1]:
             return head + (
                 f"zb is still {zb.w}x{zb.h}: Toggle Terminal left the restored zoom in place "
-                "(no PaneZoom event it set off unzoomed)."
+                "(no zoomed_after event it set off unzoomed)."
             )
         if zb.w >= l1[0]:
             return head + (

@@ -259,12 +259,10 @@ pub fn drawer_up_target(
 /// move in any direction would fall into the drawer, so `<C-w>k` from the top row
 /// would jump to the bottom of the window.
 ///
-/// **Deliberate divergence: `width`/`height` are the RAW pane-area size, not the
-/// editor height the macOS front-end passes
-/// (`crates/wolf-macos/Sources/WolfKeyMap/DrawerFocusSeam.swift`).** Here
-/// [`PaneTree::pane_rects`] feeds only ORDERING — `neighbor`'s cross-axis overlap
-/// and distance comparisons, and [`bottom_most_leaf`]'s maximum — and both consumers
-/// are scale-invariant, because the tiling scales every rect by the same factor.
+/// **`width`/`height` are the RAW pane-area size, not the editor height above an open
+/// drawer.** Here [`PaneTree::pane_rects`] feeds only ORDERING — `neighbor`'s
+/// cross-axis overlap and distance comparisons, and [`bottom_most_leaf`]'s maximum — and
+/// both consumers are scale-invariant, because the tiling scales every rect by the same factor.
 /// Threading the reduced height through would be unfalsifiable precision: no input
 /// exists for which it changes an answer. Said here because a reader would otherwise
 /// "fix" it.

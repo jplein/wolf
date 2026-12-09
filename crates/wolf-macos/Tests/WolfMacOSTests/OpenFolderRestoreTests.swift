@@ -107,12 +107,7 @@ final class OpenFolderRestoreTests: XCTestCase {
   }
 
   /// The leaf ids of `layout`, in depth-first order.
-  private func leafIds(_ layout: PaneLayout) -> [PaneId] {
-    switch layout {
-    case .leaf(let id):
-      return [id]
-    case .split(_, let children, _):
-      return children.flatMap(leafIds)
-    }
+  private func leafIds(_ layout: PaneLayout?) -> [PaneId] {
+    layout?.leaves() ?? []
   }
 }

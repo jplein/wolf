@@ -67,8 +67,8 @@ final class ViewportCaptureTests: XCTestCase {
     XCTAssertEqual(
       container.paneViews[s.idB], want,
       "leaving B for A must capture B's cursor (\(farLine), 0) and its top line \(s.topB), as"
-        + " Neovim reports them. nil or an older line means setActivePane does not capture the"
-        + " pane it leaves; another top line that it is not read from B's own window")
+        + " Neovim reports them. nil or an older line means the layout read does not capture"
+        + " the pane it leaves; another top line that it is not read from B's own window")
   }
 
   // MARK: - M2: the quit's capture

@@ -34,7 +34,7 @@ final class TerminalDrawerTests: XCTestCase {
       "after toggle_terminal() a terminal view must show the drawer's session in the bottom"
         + " strip; live sessions \(Array(handle.live_terminals())), terminal views at"
         + " \(fixture.terminalViews.map { $0.frame }). No session means toggle_terminal starts"
-        + " none; a session with no view means applyDrawerOpen bound no drawer pane; a view in"
+        + " none; a session with no view means core's layout bound no drawer pane; a view in"
         + " the upper half means the drawer was put into the pane tree")
     guard opened else { return }
     XCTAssertEqual(

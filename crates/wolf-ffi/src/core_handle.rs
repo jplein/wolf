@@ -5,23 +5,24 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use crate::discriminants::{
-    close_tab_answer, kind, liveness, mouse_action, mouse_button, scroll_dir, terminal_mods,
-    terminal_mouse_kind, terminal_target, unsaved_answer,
+    close_tab_answer, kind, liveness, mouse_action, mouse_button, orientation, scroll_dir,
+    terminal_mods, terminal_mouse_kind, terminal_target, unsaved_answer,
 };
 use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize, FfiHistoryEntry,
-    FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenFiles, FfiOpenItem, FfiPaneStatus,
-    FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
-    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, WolfCoreHandle,
+    FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenFiles, FfiOpenItem, FfiPaneLayout,
+    FfiPaneStatus, FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame,
+    FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor,
+    WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::{
     CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness, MouseAction, MouseButton,
-    MouseEvent, OpenTarget, ScrollDirection, ScrollEvent, SearchOptions, SplitOrientation, TabId,
-    TerminalCommand, TerminalId, TerminalMouseEvent, TerminalMouseKind, TerminalScrollEvent,
-    TerminalTarget, UnsavedAnswer, WolfCore,
+    MouseEvent, OpenTarget, OtherSide, PaneOp, ScrollDirection, ScrollEvent, SearchOptions,
+    SplitOrientation, TabId, TerminalCommand, TerminalId, TerminalMouseEvent, TerminalMouseKind,
+    TerminalScrollEvent, TerminalTarget, UnsavedAnswer, WolfCore,
 };
 
 impl WolfCoreHandle {
@@ -227,6 +228,9 @@ impl WolfCoreHandle {
     /// Drains and returns all pending layout intents (splits + focus-direction
     /// moves) in arrival order, each mapped into an opaque [`FfiLayoutIntent`].
     /// Returns an empty `Vec` when the core is gone.
+    ///
+    /// A caller that reads [`pane_layout`](Self::pane_layout) never calls this: core's pane
+    /// model takes the same intents through [`sync_panes`](Self::sync_panes).
     #[must_use]
     pub fn drain_intents(&self) -> Vec<FfiLayoutIntent> {
         guarded(Some(self), Vec::new(), || {
@@ -356,6 +360,147 @@ impl WolfCoreHandle {
             match (borrow.as_ref(), &item.target) {
                 (Some(core), OpenTarget::File(path)) => core.wait_on(path, wait),
                 _ => drop(wait),
+            }
+        })
+    }
+
+    /// Advances core's pane model through [`WolfCore::sync_panes`] and answers whether the
+    /// published layout changed; `false` once the core is shut down.
+    pub fn sync_panes(&self) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(WolfCore::sync_panes)
+        })
+    }
+
+    /// The pane layout last published, through [`WolfCore::pane_layout`]; version `0` with no
+    /// tree once the core is shut down.
+    #[must_use]
+    pub fn pane_layout(&self) -> FfiPaneLayout {
+        guarded(Some(self), FfiPaneLayout::empty(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or_else(FfiPaneLayout::empty, |core| {
+                    FfiPaneLayout::new(core.pane_layout())
+                })
+        })
+    }
+
+    /// Splits the active pane along `orientation`, an `orientation` discriminant; an unknown
+    /// value does nothing.
+    pub fn pane_split(&self, orientation: u8) {
+        guarded(Some(self), (), || {
+            let split = match orientation {
+                orientation::HORIZONTAL => SplitOrientation::Horizontal,
+                orientation::VERTICAL => SplitOrientation::Vertical,
+                _ => return,
+            };
+            self.pane_op(PaneOp::Split(split));
+        })
+    }
+
+    /// Closes the active pane, as Neovim decides.
+    pub fn pane_close(&self) {
+        guarded(Some(self), (), || self.pane_op(PaneOp::Close))
+    }
+
+    /// Zooms the active pane, or unzooms.
+    pub fn pane_toggle_zoom(&self) {
+        guarded(Some(self), (), || self.pane_op(PaneOp::ToggleZoom))
+    }
+
+    /// Opens, focuses or hides the drawer.
+    pub fn pane_toggle_drawer(&self) {
+        guarded(Some(self), (), || self.pane_op(PaneOp::ToggleDrawer))
+    }
+
+    /// Moves divider `boundary` of the split at `path`, the child indices from the root, so its
+    /// left or top child takes `fraction` of the pair.
+    pub fn pane_resize(&self, path: Vec<u32>, boundary: u32, fraction: f64) {
+        guarded(Some(self), (), || {
+            let widen = |i: u32| usize::try_from(i).unwrap_or(usize::MAX);
+            self.pane_op(PaneOp::Resize {
+                path: path.into_iter().map(widen).collect(),
+                boundary: widen(boundary),
+                fraction,
+            });
+        })
+    }
+
+    /// Sets the drawer's share of the pane area's height.
+    pub fn pane_resize_drawer(&self, share: f64) {
+        guarded(Some(self), (), || self.pane_op(PaneOp::ResizeDrawer(share)))
+    }
+
+    /// Makes pane `pane` active at once and moves Neovim to its window.
+    pub fn pane_focus(&self, pane: u64) {
+        guarded(Some(self), (), || self.pane_op(PaneOp::Focus(pane)))
+    }
+
+    /// Reports the pane area's size in cells, which a resize keeps the smallest pane in.
+    pub fn pane_set_area(&self, cols: u16, rows: u16) {
+        guarded(Some(self), (), || {
+            self.pane_op(PaneOp::SetArea { cols, rows })
+        })
+    }
+
+    /// Opens `path` in the pane core's pane model chooses, through [`WolfCore::place_file`], at
+    /// 1-based `line` and `col` when `line` is not `0`. A no-op once the core is shut down.
+    pub fn place_file(&self, path: String, line: u64, col: u64) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.place_file(PathBuf::from(path), position(line, col), None);
+            }
+        })
+    }
+
+    /// As [`place_file`](Self::place_file), taking `item`'s wait, as [`wait_on`](Self::wait_on)
+    /// does, and handing it to the tab once the file is placed. A core that has been shut down
+    /// drops the wait, which ends it with `1`.
+    pub fn place_file_waiting(&self, path: String, line: u64, col: u64, item: &FfiOpenItem) {
+        guarded(Some(self), (), || {
+            let wait = item.wait.borrow_mut().take();
+            match self.core.borrow().as_ref() {
+                Some(core) => core.place_file(PathBuf::from(path), position(line, col), wait),
+                None => drop(wait),
+            }
+        })
+    }
+
+    /// The window Preview or Edit in Another Pane binds into, preferring the right-hand side
+    /// when `prefer_right`, through [`WolfCore::other_pane_window`]: `Some(0)` to split, and
+    /// `None` from the drawer, with no pane, or once the core is shut down.
+    #[must_use]
+    pub fn other_pane_window(&self, prefer_right: bool) -> Option<i64> {
+        guarded(Some(self), None, || {
+            let side = if prefer_right {
+                OtherSide::Right
+            } else {
+                OtherSide::Left
+            };
+            self.core
+                .borrow()
+                .as_ref()
+                .and_then(|core| core.other_pane_window(side))
+        })
+    }
+
+    /// Hands `op` to [`WolfCore::pane_op`]; a no-op once the core is shut down.
+    fn pane_op(&self, op: PaneOp) {
+        if let Some(core) = self.core.borrow().as_ref() {
+            core.pane_op(op);
+        }
+    }
+
+    /// Restores saved tab `tab` into core's pane model through [`WolfCore::restore_panes`],
+    /// which applies `app_state::restored_tab` itself. A no-op once the core is shut down.
+    pub fn restore_panes(&self, tab: &FfiAppTab) {
+        guarded(Some(self), (), || {
+            if let Some(core) = self.core.borrow().as_ref() {
+                core.restore_panes(&tab.content);
             }
         })
     }
@@ -958,18 +1103,6 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Toggles the terminal drawer as [`WolfCoreHandle::toggle_terminal`] does, and answers
-    /// whether the toggle was queued: `false` when the drawer had no live session and none
-    /// could start, or once the core is gone.
-    pub fn try_toggle_terminal(&self) -> bool {
-        guarded(Some(self), false, || {
-            self.core
-                .borrow()
-                .as_ref()
-                .is_some_and(WolfCore::toggle_terminal)
-        })
-    }
-
     /// Toggles the active buffer's content width between the default column cap,
     /// `PaneContainerView.maxGridCols`, and full pane width via
     /// [`WolfCore::toggle_full_width`] (the `wolf_toggle_full_width` Lua helper; targets
@@ -1218,19 +1351,6 @@ impl WolfCoreHandle {
                 .borrow()
                 .as_ref()
                 .map_or(0, |c| c.edit_in_other(target_win))
-        })
-    }
-
-    /// Splits the whole tab vertically with `path` in a new, current window on the left, and
-    /// returns its handle, through [`WolfCore::open_split_left`]. No split intent follows, so
-    /// the caller binds the window itself. Blocks briefly; `0` on failure or once shut down.
-    #[must_use]
-    pub fn open_split_left(&self, path: String) -> i64 {
-        guarded(Some(self), 0, || {
-            self.core
-                .borrow()
-                .as_ref()
-                .map_or(0, |c| c.open_split_left(std::path::Path::new(&path)))
         })
     }
 
@@ -1810,4 +1930,9 @@ pub(crate) fn scroll_event_from_ffi(ev: &FfiScrollEvent) -> Option<ScrollEvent> 
         row: ev.row,
         col: ev.col,
     })
+}
+
+/// `(line, col)` for [`WolfCore::place_file`], or `None` when `line` is `0`: a line is 1-based.
+fn position(line: u64, col: u64) -> Option<(u64, u64)> {
+    (line != 0).then_some((line, col))
 }

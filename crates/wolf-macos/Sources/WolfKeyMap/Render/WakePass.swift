@@ -13,12 +13,12 @@ public enum WakePass: Equatable {
   case skip
 
   /// What a wake runs, from the snapshot's `generation`, the one the tab's last full pass read
-  /// (`nil` before the first), whether a layout intent waits, and whether the tab's window is
-  /// a tab its group does not show.
+  /// (`nil` before the first), whether the wake's sync changed the pane layout, and whether the
+  /// tab's window is a tab its group does not show.
   public static func decide(
-    generation: UInt64, painted: UInt64?, intentsPending: Bool, backgroundTab: Bool
+    generation: UInt64, painted: UInt64?, layoutChanged: Bool, backgroundTab: Bool
   ) -> WakePass {
-    if painted != generation || intentsPending { return .full }
+    if painted != generation || layoutChanged { return .full }
     return backgroundTab ? .skip : .terminals
   }
 

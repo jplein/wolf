@@ -29,10 +29,10 @@ final class PaneGeometryTests: XCTestCase {
   private let originY: Double = 120.0
 
   /// Tolerance for comparing the `Double` rect / offset components (ported from
-  /// `PaneTreeTests.swift`).
+  /// `PaneLayoutTests.swift`).
   private let eps: Double = 1e-9
 
-  // MARK: - Helpers (ported from PaneTreeTests' `approx` / `assertRect`)
+  // MARK: - Helpers (ported from PaneLayoutTests' `approx` / `assertRect`)
 
   /// Returns whether two doubles are within `eps`.
   private func approx(_ a: Double, _ b: Double) -> Bool {

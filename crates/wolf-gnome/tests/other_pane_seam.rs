@@ -1,10 +1,8 @@
 //! Table-driven tests for `wolf_gnome::other_pane_seam::target`, the pane Preview or Edit
 //! in Another Pane binds into.
 //!
-//! The cases mirror `crates/wolf-macos/Tests/WolfKeyMapTests/OtherPaneSeamTests.swift`
-//! case for case, with the same trees, ids and bounds, so the two ports cannot drift
-//! silently: a case added on one side belongs on the other. Swift's `.vertical` is
-//! [`Orientation::Vertical`], side by side.
+//! Core's `other_pane_target_rules`, in `crates/wolf-core/tests/pane_rules.rs`, ports these
+//! cases, so a case added on one side belongs on the other.
 //!
 //! Pure: no display, no Neovim and no compositor. Which window the shell passes for the
 //! answer is the preview smokes' question.

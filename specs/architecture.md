@@ -181,7 +181,7 @@ Rebuilding a saved layout runs the other way and is a three-party contract rathe
 
 Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid and terminal session, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom and the drawer), `place_file`, `other_pane_window` and `restore_panes`.
 
-The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. Neither front-end reads the layout yet: each keeps a pane tree of its own and drains the intents itself. [Pane model](pane-model.md) is the contract.
+The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. macOS reads the layout, and GNOME keeps a pane tree of its own and drains the intents itself. [Pane model](pane-model.md) is the contract.
 
 ### Output: commands (core → front-end)
 

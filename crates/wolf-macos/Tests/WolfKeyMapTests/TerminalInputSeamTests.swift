@@ -67,19 +67,21 @@ final class TerminalInputSeamTests: XCTestCase {
 
   // MARK: - committedText
 
-  func testOnePrintableASCIIScalarIsAKey() {
+  /// S6: one printable character is text like any other; core's `terminal_text` routes it
+  /// through the `<C-w>` router as a key.
+  func testOnePrintableASCIIScalarIsText() {
     XCTAssertEqual(
-      TerminalInputSeam.committedText("s"), Route.key(0x73),
-      "a commit of `s` must be a key, so the <C-w> router sees it as the chord's second key")
+      TerminalInputSeam.committedText("a"), Route.text("a"),
+      "a commit of `a` must go through terminal_text as text; .none drops a typed character")
     XCTAssertEqual(
-      TerminalInputSeam.committedText(" "), Route.key(0x20), "a space is a printable key")
+      TerminalInputSeam.committedText(" "), Route.text(" "), "a space is text too")
   }
 
   func testOtherTextIsText() {
     XCTAssertEqual(
       TerminalInputSeam.committedText("é"), Route.text("é"),
-      "a composed `é` must go through terminal_text: .key means any single scalar is taken as a"
-        + " key, which the spec reserves for input-method text")
+      "a composed `é` must go through terminal_text as text; .none means a non-ASCII scalar is"
+        + " dropped")
     XCTAssertEqual(
       TerminalInputSeam.committedText("ab"), Route.text("ab"),
       "a commit of two characters is text")
@@ -96,7 +98,7 @@ final class TerminalInputSeamTests: XCTestCase {
     XCTAssertEqual(TerminalInputSeam.committedText(""), Route.none, "an empty commit sends nothing")
     XCTAssertEqual(
       TerminalInputSeam.committedText("\u{1}"), Route.none,
-      "a control-only commit sends nothing: .key(1) would type Ctrl-A into the shell")
+      "a control-only commit sends nothing: text holding \\u{1} would type Ctrl-A into the shell")
   }
 
   // MARK: - focusReports

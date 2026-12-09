@@ -8,8 +8,9 @@ extension PaneContainerView {
   /// `NSEvent.buttonNumber` of the middle button.
   private static let middleButtonNumber = 2
 
-  /// The minimum columns a pane may shrink to when dragging a vertical divider.
-  private static let minPaneCols = 10
+  /// The minimum columns a pane may shrink to when dragging a vertical divider: core's floor,
+  /// `MIN_PANE_COLS`.
+  private static var minPaneCols: Int { Int(wolf_ffi_min_pane_cols()) }
 
   // MARK: - Input
 
@@ -276,7 +277,7 @@ extension PaneContainerView {
 
     for (id, rect) in paneRects() where rect.contains(point) {
       guard let binding = panes[id] else { return }
-      focusClickedPane(id, win: binding.win)
+      focusClickedPane(id)
       needsDisplay = true
       if terminalByPane[id] != nil {
         sendTerminalMouse(
@@ -301,7 +302,7 @@ extension PaneContainerView {
   override func mouseDragged(with event: NSEvent) {
     let point = convert(event.locationInWindow, from: nil)
 
-    // A divider drag reweights the two adjacent panes (clamped so neither drops
+    // A divider drag reweights the two adjacent panes in core's tree (clamped so neither drops
     // below the min grid size) and converges the grids; it is NOT a nvim drag.
     if let divider = activeDivider {
       let pointerPos =
@@ -321,11 +322,12 @@ extension PaneContainerView {
         minRows: Self.minPaneRows,
         leadingOverhead: overhead,
         trailingOverhead: overhead)
-      tree.setPairFraction(
-        path: divider.path, boundary: divider.boundary, leftFraction: fraction)
-      syncGridSizes()
-      window?.invalidateCursorRects(for: self)
-      needsDisplay = true
+      let path = RustVec<UInt32>()
+      for index in divider.path {
+        path.push(value: UInt32(clamping: index))
+      }
+      handle.pane_resize(path, UInt32(clamping: divider.boundary), fraction)
+      applyLayout()
       return
     }
 
@@ -336,9 +338,8 @@ extension PaneContainerView {
           pointerY: Double(point.y), paneAreaHeight: Double(paneAreaHeight),
           minPaneHeight: minPaneHeight)
       {
-        drawerWeight = weight
-        syncGridSizes()
-        needsDisplay = true
+        handle.pane_resize_drawer(weight)
+        applyLayout()
       }
       return
     }
@@ -482,13 +483,6 @@ extension PaneContainerView: NSTextInputClient {
     switch TerminalInputSeam.committedText(text) {
     case .none:
       return
-    case .key(let scalar):
-      // One printable ASCII character is a key, so core's `<C-w>` router sees it.
-      guard let char = Unicode.Scalar(scalar) else { return }
-      FrameMetrics.noteKeystroke()
-      for ev in KeyComposition.charEvents(for: String(Character(char))) {
-        handle.terminal_key(session, ev)
-      }
     case .text(let committed):
       FrameMetrics.noteKeystroke()
       handle.terminal_text(session, committed)

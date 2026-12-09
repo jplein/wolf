@@ -24,12 +24,9 @@ protocol TabCoreView: AnyObject {
   func hideNvimOverlay()
   /// Flashes the transient "Neovim was restarted" banner.
   func flashRestartNotice()
-  /// The tab's terminal sessions and whether its drawer is open, captured before a restart.
-  func capturedTerminals() -> (splits: [UInt64], drawerOpen: Bool)
-  /// Resets the tab's panes to one fresh pane after a successful restart.
+  /// Resets the tab's view of its panes after a successful restart; core's pane model rebinds
+  /// them, its terminals and drawer included.
   func resetAfterRestart()
-  /// Hands a restart's terminal restore to the tab, which runs it once its first pane binds.
-  func requestTerminalRestore(_ steps: [LivenessSeam.TerminalRestoreStep])
 }
 
 /// One tab's captive Neovim. Every tab owns one, started when the tab is created or restored
@@ -225,9 +222,9 @@ final class TabCore {
   /// Restarts the captive Neovim IN PLACE after a crash/stall and reopens the
   /// tab's Tier-1 file set.
   ///
-  /// CAPTURES the open-file mirror, cwd and terminals BEFORE the restart (a respawn
-  /// replaces the mirror); these are snapshot reads a dead core still answers. Then
-  /// it `handle.restart()`s, resets the tab to one fresh pane and runs
+  /// CAPTURES the open-file mirror and cwd BEFORE the restart (a respawn replaces the
+  /// mirror); these are snapshot reads a dead core still answers. Then it
+  /// `handle.restart()`s, resets the tab's view and runs
   /// `LivenessSeam.restoreSteps(for:launchCwd:)`, which re-roots the tab and reopens
   /// its files with the active one LAST so it lands focused. Guarded against re-entry.
   ///
@@ -244,7 +241,6 @@ final class TabCore {
       cwd: handle.cwd().toString(),
       files: openFiles.files().map { $0.as_str().toString() },
       activePath: openFiles.active_path().toString())
-    let terminals = view?.capturedTerminals() ?? (splits: [], drawerOpen: false)
 
     // Only an actual restart reopens. `false` means nvim self-recovered first, the respawn failed
     // or the core is gone, so refresh only the overlay from a fresh liveness read.
@@ -266,12 +262,6 @@ final class TabCore {
         handle.open(path)
       }
     }
-
-    // Sessions outlive Neovim; the tab puts its own back once its first pane binds.
-    let live = Set(Array(handle.live_terminals()))
-    view?.requestTerminalRestore(
-      LivenessSeam.terminalRestore(
-        splits: terminals.splits, drawerOpen: terminals.drawerOpen, live: live))
 
     // The banner is independent of the liveness overlay, which the fresh nvim's Alive wake clears
     // at once. Only the success path flashes it.

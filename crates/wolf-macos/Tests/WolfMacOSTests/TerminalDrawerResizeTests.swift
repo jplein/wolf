@@ -194,16 +194,19 @@ final class TerminalDrawerResizeTests: XCTestCase {
     return handle.read_frame_for_grid(grid).rows()
   }
 
-  /// The drawer's top edge, in the container's flipped coordinates, at the opening share. It
-  /// uses only `defaultWeight`, so this file compiles whatever the container holds.
+  /// Where `press` pressed, which `drag` and `release` move from.
+  private var pressedY: CGFloat = 0
+
+  /// The drawer's top edge, in the container's flipped coordinates, at the drawer's share.
   private func dividerY(_ fixture: TerminalViewFixture) -> CGFloat {
     let h = Double(fixture.container.bounds.height)
-    return CGFloat(h - (h * DrawerLayout.defaultWeight).rounded())
+    return CGFloat(h - (h * fixture.container.drawerShare).rounded())
   }
 
-  /// Presses on the drawer's top edge at the opening share.
+  /// Presses on the drawer's top edge, at the share the drawer has before the drag.
   private func press(_ fixture: TerminalViewFixture) -> Bool {
-    let point = CGPoint(x: x, y: dividerY(fixture))
+    pressedY = dividerY(fixture)
+    let point = CGPoint(x: x, y: pressedY)
     guard let event = fixture.mouseEvent(.leftMouseDown, at: point) else { return false }
     fixture.container.mouseDown(with: event)
     return true
@@ -211,7 +214,7 @@ final class TerminalDrawerResizeTests: XCTestCase {
 
   /// Drags the pointer `distance` above the edge `press` pressed.
   private func drag(_ fixture: TerminalViewFixture) -> Bool {
-    let point = CGPoint(x: x, y: dividerY(fixture) - distance)
+    let point = CGPoint(x: x, y: pressedY - distance)
     guard let event = fixture.mouseEvent(.leftMouseDragged, at: point) else { return false }
     fixture.container.mouseDragged(with: event)
     return true
@@ -219,7 +222,7 @@ final class TerminalDrawerResizeTests: XCTestCase {
 
   /// Releases the pointer where `drag` left it.
   private func release(_ fixture: TerminalViewFixture) {
-    let point = CGPoint(x: x, y: dividerY(fixture) - distance)
+    let point = CGPoint(x: x, y: pressedY - distance)
     guard let event = fixture.mouseEvent(.leftMouseUp, at: point) else { return }
     fixture.container.mouseUp(with: event)
   }

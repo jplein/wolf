@@ -13,14 +13,14 @@ extension PaneContainerView {
       + 2 * EditorInset.padding
   }
 
-  /// The editor/drawer split of the pane area at `drawerWeight`, with both sides
+  /// The editor/drawer split of the pane area at core's `drawerShare`, with both sides
   /// floored at `minPaneHeight`. Every caller reads this one value, so their geometry
   /// agrees.
   var drawerLayout: DrawerLayout {
     DrawerLayout(
       paneAreaHeight: Double(paneAreaHeight),
       hasDrawer: drawerPaneId != nil,
-      weight: drawerWeight,
+      weight: drawerShare,
       minPaneHeight: minPaneHeight)
   }
 
@@ -34,45 +34,13 @@ extension PaneContainerView {
   /// The open drawer's pane id, or `nil` while the drawer is closed.
   var drawerPane: PaneId? { drawerPaneId }
 
-  /// The drawer's share of the pane area, kept while the drawer is closed.
-  var drawerShare: Double { drawerWeight }
+  /// The drawer's share of the pane area's height, as core publishes it.
+  var drawerShare: Double { published.drawerShare }
 
-  /// Toggle Terminal: unzooms first, unless the drawer is the zoomed pane
-  /// (`PaneZoom.Event.toggleTerminal`), then opens, focuses or closes the drawer as it would
-  /// unzoomed. The helper decides by Neovim's current window, which `updateActivePane()`
-  /// follows, so the view adds no check of its own.
+  /// Toggle Terminal: core's pane model opens, focuses or hides the drawer, unzooming first
+  /// unless the drawer is the zoomed pane.
   func toggleTerminal() {
-    applyZoom(.toggleTerminal(drawer: drawerPaneId))
-    handle.toggle_terminal()
-  }
-
-  /// Applies a terminal-drawer open intent: bind a new pane to the drawer `win`
-  /// and record it in `drawerPaneId` (NOT in `tree` — the drawer is rendered as a
-  /// full-width, root-bottom pane outside the pure tree). Idempotent: a no-op once
-  /// a drawer is bound or a pane already follows `win`. A pane joining the layout
-  /// unzooms, as a split does.
-  func applyDrawerOpen(win: Int64) {
-    if drawerPaneId != nil || paneForWin(win) != nil { return }
-    zoomedPane = PaneZoom.zoomed(
-      after: .drawerOpen, zoomed: zoomedPane, active: activePane, panes: viewPanes)
-    let id = allocPaneId()
-    drawerPaneId = id
-    let grid = handle.grid_for_win(win)
-    panes[id] = PaneBinding(win: win, boundGrid: grid == 0 ? nil : grid)
-    setActivePane(id)
-    guard let (zoom, focus) = pendingDrawerRestore else { return }
-    pendingDrawerRestore = nil
-    switch zoom {
-    case .drawer:
-      // The open left Neovim on the drawer, so no wake unzooms it.
-      zoomedPane = PaneZoom.zoomed(after: .restore(id), zoomed: nil, active: nil, panes: viewPanes)
-    case .pane(let leaf):
-      pendingRestoreZoom = leaf
-    case nil:
-      break
-    }
-    if case .pane(let leaf) = focus, panes[leaf] != nil {
-      setActivePane(leaf)
-    }
+    handle.pane_toggle_drawer()
+    applyLayout()
   }
 }

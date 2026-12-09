@@ -1,6 +1,7 @@
 //! Integration tests of core's pane model against a real, hermetic Neovim: the first pane,
 //! splits from an operation and from typed commands, a focus chord, closes, the tab's last
-//! pane beside the drawer, a window that closes before it has a grid, and a resize.
+//! pane beside the drawer, a window that closes before it has a grid, a resize, and a split
+//! sent while Neovim's current window lags the active pane.
 //!
 //! Each case starts its own core in a fresh canonical cwd and reads the model only through
 //! `common::poll_layout`, which advances it as a front-end's wake does. Windows are joined to
@@ -303,6 +304,43 @@ fn a_resize_sets_the_weights_and_keeps_the_smallest_pane() {
         "in an 80x24 area, a resize to 0.25 must read [0.25, 0.75] and one to 0.01 [0.125, \
          0.875], 10 of 80 columns; read {quarter:?} then {clamped:?}. [0.01, 0.99] means the \
          area was not applied; [0.5, 0.5] that the resize did nothing"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// L8: a split acts on the active pane while Neovim's current window lags it: a raw `focus_win`
+/// of the right pane, still in flight, does not take the split from the active left pane.
+#[test]
+fn a_split_acts_on_the_active_pane_while_neovim_lags() {
+    let (core, waiter, _cwd, layout) = start_panes();
+    let left = layout.active.expect("an active first pane");
+    let (right, layout) = split_by_op(&core, &waiter, SplitOrientation::Vertical);
+    let (left_win, right_win) = (pane_window(&layout, left), pane_window(&layout, right));
+    focus_pane_now(&core, &waiter, left);
+
+    core.focus_win(right_win);
+    let lagging = core.read_snapshot().active_win;
+    core.pane_op(PaneOp::Split(SplitOrientation::Horizontal));
+    assert_eq!(
+        lagging,
+        Some(left_win),
+        "premise: Neovim's current window must still read the left pane's {left_win} when the \
+         split is sent, the right pane's being {right_win}, or the raw focus was not in flight"
+    );
+
+    let layout = poll_layout(&core, &waiter, "the split's pane to bind", |l| {
+        l.leaves().len() == 3
+    });
+    let new = layout.active.expect("the split's pane is active");
+    assert!(
+        matches!(&layout.root, Some(LayoutNode::Split { orientation: SplitOrientation::Vertical, children, .. })
+            if children.len() == 2
+                && children[1] == LayoutNode::Leaf(right)
+                && matches!(&children[0], LayoutNode::Split { orientation: SplitOrientation::Horizontal, children: column, .. }
+                    if column == &vec![LayoutNode::Leaf(left), LayoutNode::Leaf(new)])),
+        "Split(Horizontal) sent with {left} active must stack Horizontal[{left}, {new}] in the \
+         left slot and keep {right} a child of the root Vertical; the layout is {layout:?}. \
+         Horizontal[{right}, {new}] means the split followed Neovim's window, not the active pane"
     );
     core.shutdown().expect("shutdown should be Ok");
 }

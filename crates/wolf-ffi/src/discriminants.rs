@@ -244,7 +244,9 @@ pub(crate) mod palette_row_kind {
 }
 
 /// The split-orientation discriminants packed into
-/// [`FfiLayoutIntent::orientation`](crate::FfiLayoutIntent::orientation), mirroring the variant
+/// [`FfiLayoutIntent::orientation`](crate::FfiLayoutIntent::orientation) and
+/// [`FfiPaneLayout::node_orientations`](crate::FfiPaneLayout::node_orientations), and taken by
+/// [`WolfCoreHandle::pane_split`](crate::WolfCoreHandle::pane_split), mirroring the variant
 /// order of [`wolf_core::SplitOrientation`].
 pub(crate) mod orientation {
     discriminants! {
@@ -585,19 +587,23 @@ pub(crate) mod open_kind {
     }
 }
 
-/// The [`FfiPaneChoice::placement`](crate::FfiPaneChoice::placement) discriminants, mirroring the
-/// variant order of [`wolf_core::PanePlacement`].
-pub(crate) mod pane_placement {
+/// The [`FfiPaneLayout::restore`](crate::FfiPaneLayout::restore) discriminants, mirroring the
+/// variant order of [`wolf_core::RestorePhase`].
+pub(crate) mod restore_phase {
     discriminants! {
         u8;
-        /// Focus the editor pane already showing the file.
-        FOCUS = 0,
-        /// Open the file in the editor pane.
-        OPEN = 1,
-        /// Make the preview pane an editor pane showing the file.
-        CONVERT = 2,
-        /// Split the whole tab, the file in a new editor pane on the left.
-        SPLIT_LEFT = 3,
+        /// No restore was asked for.
+        NONE = 0,
+        /// The saved tab waits for the first pane, or for its rebuild.
+        WAITING = 1,
+        /// The tree is rebuilt, and the reopened drawer has yet to bind.
+        AWAITING_DRAWER = 2,
+        /// The restored zoom waits for Neovim to reach its pane.
+        AWAITING_ZOOM = 3,
+        /// The restore is done.
+        RESTORED = 4,
+        /// The restore could not run; the panes are as they were.
+        FAILED = 5,
     }
 }
 
@@ -635,5 +641,5 @@ pub(crate) const DISCRIMINANT_TABLES: &[(&str, &[(&str, u32)])] = &[
     ("terminal_cell_width", terminal_cell_width::ALL),
     ("terminal_flag", terminal_flag::ALL),
     ("open_kind", open_kind::ALL),
-    ("pane_placement", pane_placement::ALL),
+    ("restore_phase", restore_phase::ALL),
 ];

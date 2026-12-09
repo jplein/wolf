@@ -6,8 +6,6 @@ import Foundation
 private let delScalar: UInt32 = 0x7F
 /// The first printable scalar (space); every scalar below it is a C0 control.
 private let firstPrintableScalar: UInt32 = 0x20
-/// The last printable ASCII scalar (`~`).
-private let lastPrintableASCII: UInt32 = 0x7E
 
 /// Decides where a terminal pane's keys, committed text and focus changes go.
 public enum TerminalInputSeam {
@@ -15,9 +13,7 @@ public enum TerminalInputSeam {
   public enum TextRoute: Equatable {
     /// Nothing to send.
     case none
-    /// One printable ASCII scalar, sent as a key so core's `<C-w>` router sees it.
-    case key(UInt32)
-    /// Any other text, sent through `terminal_text`.
+    /// Text sent through `terminal_text`, whose `<C-w>` router sees one printable character.
     case text(String)
   }
 
@@ -38,19 +34,13 @@ public enum TerminalInputSeam {
     return !ctrl && !meta && !(optionAsAlt && alt) && !WolfKeyMap.isNamedKey(keyCode: keyCode)
   }
 
-  /// Routes committed `text`: exactly one printable ASCII scalar is a key, other text
-  /// with a printable scalar is text with its C0 and DEL scalars removed, and empty or
-  /// control-only text is nothing.
+  /// Routes committed `text`: text with a printable scalar is text with its C0 and DEL
+  /// scalars removed, and empty or control-only text is nothing.
   public static func committedText(_ text: String) -> TextRoute {
     let scalars = text.unicodeScalars.filter {
       $0.value >= firstPrintableScalar && $0.value != delScalar
     }
     guard !scalars.isEmpty else { return .none }
-    if text.unicodeScalars.count == 1, let only = scalars.first,
-      only.value <= lastPrintableASCII
-    {
-      return .key(only.value)
-    }
     var kept = String.UnicodeScalarView()
     kept.append(contentsOf: scalars)
     return .text(String(kept))

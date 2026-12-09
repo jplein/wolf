@@ -25,8 +25,8 @@ extension PaneContainerView {
 
   /// Show Terminal's choice: shows terminal `id` in the active pane, the drawer included
   /// (`specs/terminal-panes.md#the-drawer`), and refuses when core reports it exited. It focuses
-  /// the active pane's window first, as `closeActivePane()` does, because core binds into
-  /// Neovim's current window, and a focus move may still be in flight.
+  /// the active pane's window first, as core's pane model does for a close, because core binds
+  /// into Neovim's current window, and a focus move may still be in flight.
   func showTerminal(_ id: UInt64) {
     focusActiveWindow()
     if !handle.show_terminal(id) {
@@ -36,8 +36,8 @@ extension PaneContainerView {
 
   /// New Terminal: opens a new terminal in the active pane, the drawer included
   /// (`specs/terminal-panes.md#the-drawer`), as `:terminal` does there. It focuses the active
-  /// pane's window first, as `closeActivePane()` does, because core opens the terminal in
-  /// Neovim's current window, and a focus move may still be in flight.
+  /// pane's window first, as core's pane model does for a close, because core opens the
+  /// terminal in Neovim's current window, and a focus move may still be in flight.
   func newTerminal() {
     focusActiveWindow()
     handle.new_terminal()

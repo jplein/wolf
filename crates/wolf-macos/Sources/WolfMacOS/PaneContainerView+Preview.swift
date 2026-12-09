@@ -429,7 +429,7 @@ extension PaneContainerView {
   /// mouse event.
   func focusPreviewPane(win: Int64) {
     guard let id = paneForWin(win) else { return }
-    focusClickedPane(id, win: win)
+    focusClickedPane(id)
     needsDisplay = true
   }
 
@@ -634,7 +634,7 @@ extension PaneContainerView {
   }
 
   /// Previews the active pane's Markdown file in ANOTHER pane
-  /// (`:WolfPreviewInOtherPane`): the container resolves the target — prefer the
+  /// (`:WolfPreviewInOtherPane`): core's pane model resolves the target — prefer the
   /// pane to the RIGHT, else any other pane, else a split (`0`) — and core
   /// performs the bind (or the atomic split+bind) via `preview_in_other`. Focus
   /// stays in the source-editing pane. A `nil` resolution (the drawer is focused)
@@ -651,7 +651,7 @@ extension PaneContainerView {
   }
 
   /// Edits the active preview pane's SOURCE file in ANOTHER pane
-  /// (`:WolfEditInOtherPane`): the container resolves the target — prefer the
+  /// (`:WolfEditInOtherPane`): core's pane model resolves the target — prefer the
   /// pane to the LEFT, else any other pane, else a split (`0`) — and core
   /// performs the bind (or the atomic split+bind) via `edit_in_other`, focusing
   /// the pane now editing the source. A `nil` resolution (the drawer is focused)

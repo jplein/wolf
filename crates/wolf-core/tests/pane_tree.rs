@@ -2,11 +2,10 @@
 //! survivors' proportions kept, the geometric neighbour, the verbatim restore from a
 //! `LayoutNode`, the pair fraction a divider drag writes, and the smallest pane a resize keeps.
 //!
-//! Ported from `crates/wolf-gnome/src/layout.rs`'s tests and from
-//! `crates/wolf-macos/Tests/WolfKeyMapTests/PaneTreeTests.swift`,
-//! `PaneTreeWeightsTests.swift` and `DividerDragSeamTests.swift`, with the rules core takes
-//! where the two front-ends differ: a close keeps the survivors' proportions, as macOS's
-//! `normalize` does, and a drag moves one adjacent pair, as macOS's `setPairFraction` does.
+//! Ported from `crates/wolf-gnome/src/layout.rs`'s tests, with the smallest-pane cases of
+//! `crates/wolf-macos/Tests/WolfKeyMapTests/DividerDragSeamTests.swift`, and with the rules core
+//! takes where GNOME's tree differs: a close keeps the survivors' proportions, and a drag moves
+//! one adjacent pair.
 //!
 //! Pure: no Neovim, no display. `Vertical` places children side by side and divides width;
 //! `Horizontal` stacks them and divides height.

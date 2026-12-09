@@ -20,8 +20,8 @@ import XCTest
 final class SplitCommandTests: XCTestCase {
 
   /// The orientation of the split that holds `leaf` as a direct child, with that split's
-  /// children; `nil` when `leaf` is the root or absent.
-  private func parent(of leaf: PaneId, in layout: PaneLayout) -> (
+  /// children; `nil` when `leaf` is the root or absent, or there is no tree.
+  private func parent(of leaf: PaneId, in layout: PaneLayout?) -> (
     orientation: Orientation, children: [PaneLayout]
   )? {
     guard case .split(let orientation, let children, _) = layout else { return nil }
@@ -32,12 +32,9 @@ final class SplitCommandTests: XCTestCase {
     return nil
   }
 
-  /// Every leaf of `layout`, in order.
-  private func leaves(of layout: PaneLayout) -> [PaneId] {
-    switch layout {
-    case .leaf(let id): return [id]
-    case .split(_, let children, _): return children.flatMap { leaves(of: $0) }
-    }
+  /// Every leaf of `layout`, in order; none with no tree.
+  private func leaves(of layout: PaneLayout?) -> [PaneId] {
+    layout?.leaves() ?? []
   }
 
   /// Asserts the tree's one new leaf, absent from `before`, sits beside `origin` under a split
@@ -47,22 +44,23 @@ final class SplitCommandTests: XCTestCase {
     orientation: Orientation, file: StaticString = #filePath, line: UInt = #line
   ) -> PaneId? {
     let layout = container.paneLayout
+    let shown = String(describing: layout)
     let added = leaves(of: layout).filter { !before.contains($0) }
     guard added.count == 1, let new = added.first else {
       XCTFail(
-        "the split must add exactly one leaf to the tree, not \(added.count): layout \(layout)",
+        "the split must add exactly one leaf to the tree, not \(added.count): layout \(shown)",
         file: file, line: line)
       return nil
     }
     let holder = parent(of: new, in: layout)
     XCTAssertEqual(
       holder?.orientation, orientation,
-      "the new leaf must sit under a \(orientation) split: layout \(layout). The other"
+      "the new leaf must sit under a \(orientation) split: layout \(shown). The other"
         + " orientation means Split Horizontal and Split Vertical are swapped on the way to core",
       file: file, line: line)
     XCTAssertTrue(
       holder?.children.contains(.leaf(origin)) ?? false,
-      "the new leaf must be a sibling of the split pane's leaf \(origin): layout \(layout). Any"
+      "the new leaf must be a sibling of the split pane's leaf \(origin): layout \(shown). Any"
         + " other parent means the command split a pane other than the view's active one",
       file: file, line: line)
     return new
@@ -76,7 +74,9 @@ final class SplitCommandTests: XCTestCase {
     let container = fixture.container
     let originWin = container.activeWin
     guard case .leaf(let origin) = container.paneLayout else {
-      XCTFail("premise: the fixture must start with one leaf: \(container.paneLayout)")
+      XCTFail(
+        "premise: the fixture must start with one leaf: \(String(describing: container.paneLayout))"
+      )
       return
     }
     let originPath = handle.win_buffer(originWin).abs_path().toString()
@@ -301,7 +301,9 @@ final class SplitCommandTests: XCTestCase {
     let container = fixture.container
     let winA = container.activeWin
     guard case .leaf(let leafA) = container.paneLayout else {
-      XCTFail("premise: the fixture must start with one leaf: \(container.paneLayout)")
+      XCTFail(
+        "premise: the fixture must start with one leaf: \(String(describing: container.paneLayout))"
+      )
       return
     }
 
@@ -316,7 +318,8 @@ final class SplitCommandTests: XCTestCase {
     guard split else { return }
     let winB = container.activeWin
     guard let leafB = leaves(of: container.paneLayout).first(where: { $0 != leafA }) else {
-      XCTFail("premise: the split must leave a second leaf: \(container.paneLayout)")
+      XCTFail(
+        "premise: the split must leave a second leaf: \(String(describing: container.paneLayout))")
       return
     }
 
@@ -336,13 +339,14 @@ final class SplitCommandTests: XCTestCase {
     guard done else { return }
 
     let layout = container.paneLayout
+    let shown = String(describing: layout)
     XCTAssertEqual(
       parent(of: leafA, in: layout)?.orientation, .horizontal,
-      "the split must stack a pane under A, the view's active pane: layout \(layout). A left"
+      "the split must stack a pane under A, the view's active pane: layout \(shown). A left"
         + " under the side-by-side split means the split ran on Neovim's current window, B,"
         + " with no focus_win first")
     XCTAssertEqual(
       parent(of: leafB, in: layout)?.orientation, .vertical,
-      "B, Neovim's current window when the split ran, must not be split: layout \(layout)")
+      "B, Neovim's current window when the split ran, must not be split: layout \(shown)")
   }
 }

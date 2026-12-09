@@ -12,8 +12,8 @@ final class DividerHitTestTests: XCTestCase {
   /// Builds a vertical divider: a line at `x` spanning `y0..y0+height`.
   private func verticalDivider(
     x: Double, y0: Double, height: Double, path: [Int], boundary: Int
-  ) -> PaneTree.Divider {
-    PaneTree.Divider(
+  ) -> PaneLayout.Divider {
+    PaneLayout.Divider(
       orientation: .vertical, path: path, boundary: boundary,
       lineRect: Rect(x: x, y: y0, w: 0, h: height),
       pairStart: 0, pairSpan: height, before: 0, after: 0, fraction: 0.5)
@@ -22,8 +22,8 @@ final class DividerHitTestTests: XCTestCase {
   /// Builds a horizontal divider: a line at `y` spanning `x0..x0+width`.
   private func horizontalDivider(
     y: Double, x0: Double, width: Double, path: [Int], boundary: Int
-  ) -> PaneTree.Divider {
-    PaneTree.Divider(
+  ) -> PaneLayout.Divider {
+    PaneLayout.Divider(
       orientation: .horizontal, path: path, boundary: boundary,
       lineRect: Rect(x: x0, y: y, w: width, h: 0),
       pairStart: 0, pairSpan: width, before: 0, after: 0, fraction: 0.5)

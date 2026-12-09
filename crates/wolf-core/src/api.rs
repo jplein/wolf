@@ -1096,7 +1096,8 @@ impl WolfCore {
     ///
     /// Blocks briefly on the captive nvim through [`block_on_queued`](Self::block_on_queued), behind
     /// input queued before it. No
-    /// [`LayoutIntent::Split`] is emitted, so the front-end binds the window it is handed. An
+    /// [`LayoutIntent::Split`] is emitted, so the caller binds the window it is handed: core's
+    /// pane model, or a front-end that keeps its own pane tree. An
     /// RPC error, a timeout included, is logged and returns `0`. A split Neovim refuses
     /// returns `0` too, its error shown as a toast.
     #[must_use]
@@ -1293,8 +1294,8 @@ impl WolfCore {
 
     /// Realizes the saved pane-split tree described by `spec_json` in the current
     /// tabpage's single starting window (via `:split`/`:vsplit` + `:edit`) and
-    /// returns the resulting window handles in DFS/leaf order — the SAME order as
-    /// the front-end `PaneTree.leaves()` / `PaneTree.rebuilt`.
+    /// returns the resulting window handles in the depth-first order of the saved tree's
+    /// leaves, which the caller zips with its rebuilt leaves.
     ///
     /// Blocks briefly on the captive nvim via
     /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
@@ -1466,7 +1467,8 @@ impl WolfCore {
 
     /// Drains and returns all pending layout intents (in arrival order).
     ///
-    /// A front-end calls this on each wake that runs its editor pass, which a pending intent
+    /// A front-end that keeps its own pane tree calls this on each wake that runs its editor
+    /// pass, which a pending intent
     /// forces ([`has_pending_intents`](Self::has_pending_intents)), to consume any
     /// `wolf_layout` intents (splits / focus-direction moves) the redraw handler has pushed
     /// since the last drain. Returns an empty `Vec` if none are pending.

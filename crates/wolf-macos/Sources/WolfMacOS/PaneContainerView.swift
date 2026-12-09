@@ -7,21 +7,8 @@ import WebKit
 import WolfFFI
 import WolfKeyMap
 
-/// One pane's binding: the Neovim window it follows and the grid it paints
-/// (`nil` until resolved via `grid_for_win`).
-struct PaneBinding {
-  let win: Int64
-  var boundGrid: UInt64?
-}
-
 /// The split-panes editor container: a single painting view.
 final class PaneContainerView: NSView {
-  /// The id of the first (root) pane: the `PaneTree` is constructed with this as
-  /// its root leaf, so the first bound pane reuses it (no `split` needed).
-  static let firstPaneId: PaneId = 1
-  /// The lowest grid id that is an editor WINDOW grid (grid 1 is the outer/global
-  /// grid; window content lives on grids `>= 2`).
-  private static let minWindowGrid: UInt64 = 2
   /// The outer/global grid id (cmdline + messages).
   static let cmdlineGridId: UInt64 = 1
   /// Maximum Neovim grid width, in cells. A pane wider than this many columns caps
@@ -35,8 +22,9 @@ final class PaneContainerView: NSView {
   /// within this distance of a divider grabs it instead of forwarding to nvim, and
   /// the resize-cursor rect is this wide on each side of the line.
   static let dividerHitTolerance: CGFloat = 4
-  /// The minimum rows a pane may shrink to when dragging a horizontal divider.
-  static let minPaneRows = 3
+  /// The minimum rows a pane may shrink to when dragging a horizontal divider or the drawer's
+  /// edge: core's floor, `MIN_PANE_ROWS`.
+  static var minPaneRows: Int { Int(wolf_ffi_min_pane_rows()) }
 
   // -- Per-pane statusbar tuning --------------------------------------------
   /// Vertical padding above the first and below the last statusbar line (px).
@@ -83,103 +71,50 @@ final class PaneContainerView: NSView {
     didSet { nvimOverlay.onRestart = onRestart }
   }
 
-  /// The pure pane-layout tree (split/remove/neighbour/divider geometry). A `var`
-  /// so `requestLayoutRebuild` can replace it wholesale on launch restore via
-  /// `replaceTree(_:)`.
-  var tree = PaneTree(root: PaneContainerView.firstPaneId)
+  /// The pane layout core's pane model last published, as `readLayout()` read it. The view
+  /// keeps no pane state of its own: it paints this layout and sends core every operation.
+  private(set) var published = PublishedLayout.empty
 
   /// The interior divider a `mouseDown` grabbed, held across the drag so
   /// `mouseDragged` reweights the two adjacent panes; cleared on `mouseUp`.
-  var activeDivider: PaneTree.Divider?
+  var activeDivider: PaneLayout.Divider?
   /// Whether a `mouseDown` grabbed the drawer's top edge, held across the drag so
-  /// `mouseDragged` sets `drawerWeight`; cleared on `mouseUp`.
+  /// `mouseDragged` sets the drawer's share; cleared on `mouseUp`.
   var draggingDrawerEdge = false
-  /// The drawer's share of the pane area, set by a drag on its top edge. The view holds
-  /// it, outside `tree`, for this window's session: closing the drawer and a restart
-  /// keep it, a new view starts at `DrawerLayout.defaultWeight`, and a launch restore
-  /// sets the tab's saved share. The window state records it through `drawerShare`.
-  var drawerWeight: Double = DrawerLayout.defaultWeight
-  /// The pane Zoom Pane shows alone over the whole pane area, or `nil`. `PaneZoom` owns
-  /// every rule that sets it. Zoom is front-end geometry: it never touches `tree`, its
-  /// weights or `drawerWeight`, so an unzoom restores them exactly. It belongs to this
-  /// view; the window state records it through `zoomedPaneId`, and a launch restore re-zooms it.
-  var zoomedPane: PaneId?
 
-  /// A saved pane-split layout awaiting rebuild once this view's first pane binds
-  /// (consumed once in `onRenderWake`): Rust renders and realizes `tab`, and
-  /// `saved` is the same tree projected for the Swift `PaneTree`. `focused` and `drawer`
-  /// are the restored tab's.
-  var pendingLayoutRebuild:
-    (
-      saved: SavedPaneNode, tab: FfiAppTab, focused: RestoreSeam.SavedPaneRef?,
-      drawer: RestoreSeam.SavedDrawer?
-    )?
+  /// The saved tab a launch restore asked core to rebuild, whose leaf views
+  /// `seedRestoredViews()` seeds once core's restore leaves waiting.
+  var pendingRestoreViews: SavedPaneNode?
 
-  /// A pane a launch restore zooms or focuses, resolved to its id.
-  enum RestoreTarget: Equatable {
-    case pane(PaneId)
-    case drawer
-  }
-
-  /// The zoom and focus a restore applies once its reopened drawer binds, in `applyDrawerOpen`.
-  /// They wait because the open's `DrawerOpen` intent unzooms, and because Neovim reports the
-  /// drawer current before it emits that intent, so once it is drained `active_win` is the
-  /// drawer or the queued focus target, never an earlier pane.
-  var pendingDrawerRestore: (zoom: RestoreTarget?, focus: RestoreTarget?)?
-
-  /// The leaf a restore re-zooms once Neovim's current window is on it, in `updateActivePane`.
-  var pendingRestoreZoom: PaneId?
+  /// The pane area's size in cells as last reported to core through `pane_set_area`.
+  var reportedArea: (cols: Int, rows: Int)?
 
   /// The last captured cursor, top line or scroll of each tree leaf (§4 "Cursor and scroll
   /// capture"), which the window state writes. `captureViewports()` and a focus change fill it.
   var paneViews: [PaneId: SavedPaneView] = [:]
 
-  /// Whether this view's restore rebuild failed and it fell back to one pane. Its
-  /// live layout is then not the saved one, so the saved tab keeps persisting.
-  var restoreFailed = false
+  /// Whether core's restore of this view's saved tab failed, leaving the panes as they were.
+  /// Its live layout is then not the saved one, so the saved tab keeps persisting.
+  var restoreFailed: Bool { published.restore == .failed }
 
   /// The saved scroll fraction of each restored preview window, applied at its first
   /// finished load in `previewDidFinishLoad`. A capture leaves a window here untouched.
   var pendingSavedScrolls: [Int64: Double] = [:]
 
-  /// The terminal restore a crash-restart requested (`requestTerminalRestore`), run once
-  /// by `onRenderWake` after the first pane binds and no layout rebuild waits. See
-  /// `runPendingTerminalRestore`.
-  var pendingTerminalRestore: [LivenessSeam.TerminalRestoreStep]?
-
-  /// Files opened from outside Wolf (`openFile`), and files picked while the drawer is the
-  /// active pane (`openPickedFile`), in arrival order, waiting for the view to be ready: a
-  /// bound first pane, and no layout rebuild, drawer restore or terminal restore pending, any
-  /// of which would replace the pane a file lands in. A restart reset keeps them.
-  /// Each keeps the drained item holding its `wolf --wait`, if any, and the cursor to open at.
-  var pendingFileOpens: [(path: String, wait: FfiOpenItem?, cursor: (line: UInt64, col: UInt64)?)] =
-    []
-
   /// Invoked whenever the pane layout changes in a way that must be persisted (a
   /// divider drag ends, or a restore rebuild completes). Set by the window
   /// controller to `coordinator.scheduleStateSnapshot()`.
   var onLayoutChanged: (() -> Void)?
-  /// The per-pane bindings, keyed by `PaneId`.
-  var panes: [PaneId: PaneBinding] = [:]
-  /// The next pane id to allocate (starts at `firstPaneId`).
-  var nextPaneId: PaneId = PaneContainerView.firstPaneId
-  /// The currently active pane (cursor target + the one whose statusbar filename
-  /// is bold at full strength), if any.
-  var activePane: PaneId?
-  /// The pane a click made active before Neovim's current window moved there, which
-  /// `updateActivePane` keeps active until Neovim reports a move (`PendingFocus`).
-  var pendingFocus = PendingFocus()
-  /// The terminal-drawer pane, if open. Held in `panes` (so it paints /
-  /// hit-tests / sizes via `paneRects()`) but deliberately NOT in `tree` — it is a
-  /// full-width, root-bottom pane rendered OUTSIDE the pure `PaneTree` (preserving
-  /// its 1:1 parity with wolf-gnome). Bound on a `DrawerOpen` intent; cleared when
-  /// its window closes, on a layout rebuild, and on a restart reset
-  /// (`resetAfterRestart()`).
-  var drawerPaneId: PaneId?
-  /// The most-recently-active EDITOR pane (a live tree leaf, never the drawer).
-  /// The `<C-w>k` (drawer -> up) bridge targets this when it is still a leaf; it is
-  /// updated only in `setActivePane`.
-  var lastEditorPane: PaneId?
+  /// The bound panes' bindings, keyed by `PaneId`, the drawer's included.
+  var panes: [PaneId: PaneBinding] { published.bindings }
+  /// The active pane (cursor target + the one whose statusbar filename is bold at full
+  /// strength), if any.
+  var activePane: PaneId? { published.active }
+  /// The terminal-drawer pane, if open: in `panes`, so it paints, hit-tests and sizes via
+  /// `paneRects()`, but outside the published tree, a full-width strip below it.
+  var drawerPaneId: PaneId? { published.drawer }
+  /// The pane Zoom Pane shows alone over the whole pane area, or `nil`.
+  var zoomedPane: PaneId? { published.zoomed }
 
   // -- Markdown-preview hosting. Maps are keyed by window handle, which survives grid-id churn.
   // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#preview-scratch-grid
@@ -520,11 +455,12 @@ final class PaneContainerView: NSView {
   ///
   /// When the terminal drawer is open the editor tree tiles over the reduced
   /// `DrawerLayout.editorHeight` and the full-width drawer strip is appended below
-  /// it (`DrawerLayout.drawerRect`). The drawer pane lives OUTSIDE `tree`, so it is
-  /// appended here rather than produced by `tree.paneRects`.
+  /// it (`DrawerLayout.drawerRect`). The drawer pane lives outside the published tree, so it
+  /// is appended here rather than produced by `paneRects(width:height:)`.
   private func layoutRects() -> [(PaneId, CGRect)] {
     let dl = drawerLayout
-    var rects = tree.paneRects(width: Double(bounds.width), height: dl.editorHeight)
+    let tree = published.root?.paneRects(width: Double(bounds.width), height: dl.editorHeight)
+    var rects = (tree ?? [])
       .map {
         ($0.0, CGRect(x: $0.1.x, y: $0.1.y, width: $0.1.w, height: $0.1.h))
       }
@@ -536,12 +472,12 @@ final class PaneContainerView: NSView {
 
   /// The editor tree's interior dividers, in this view's (flipped) coordinates,
   /// over the SAME `DrawerLayout.editorHeight` as `layoutRects()`. The drawer lives
-  /// outside `tree`, so its top edge is not here: `isOnDrawerEdge(_:)` hit-tests it.
+  /// outside the tree, so its top edge is not here: `isOnDrawerEdge(_:)` hit-tests it.
   /// None while zoomed, since the dividers are hidden.
-  func editorDividers() -> [PaneTree.Divider] {
+  func editorDividers() -> [PaneLayout.Divider] {
     guard !PaneZoom.freezesLayout(zoomed: zoomedPane) else { return [] }
     let dl = drawerLayout
-    return tree.dividers(width: Double(bounds.width), height: dl.editorHeight)
+    return published.root?.dividers(width: Double(bounds.width), height: dl.editorHeight) ?? []
   }
 
   /// The per-pane GRID-RECT-inside-PANE-RECT geometry for `rect` (the pure seam
@@ -641,39 +577,26 @@ final class PaneContainerView: NSView {
       w: Double(cgRect.width), h: Double(cgRect.height))
   }
 
-  /// The number of live panes (`PaneTree` leaf count); 1 for a single unsplit
-  /// window. The drawer is outside `tree` and never counted.
-  var paneCount: Int { tree.leaves().count }
+  /// The number of editor panes, the published tree's leaves; 1 for a single unsplit window
+  /// and 0 before the first binds. The drawer is outside the tree and never counted.
+  var paneCount: Int { published.leaves.count }
 
   /// The active pane's id, the drawer's included, or `nil` before the first pane binds.
   var activePaneId: PaneId? { activePane }
 
-  /// Close Pane: closes the active pane through `close_pane`. On the tree's last leaf, even
-  /// beside the drawer, core closes the tab as `:q` does there or refuses unsaved changes, so
-  /// the view drops no close itself. It focuses the active pane's window first, on core's
-  /// ordered input channel, so the close acts on the pane the view shows active even while a
-  /// focus move is still in flight.
+  /// Close Pane: closes the active pane through core's pane model, which focuses its window
+  /// first, so the close acts on the pane the view shows active even while a focus move is
+  /// still in flight. On the tree's last leaf, even beside the drawer, core closes the tab as
+  /// `:q` does there or refuses unsaved changes.
   func closeActivePane() {
-    let win = activeWin
-    if win != 0 {
-      handle.focus_win(win)
-    }
-    handle.close_pane()
+    handle.pane_close()
   }
 
-  /// Split Horizontal or Split Vertical: splits the active pane. It focuses the active pane's
-  /// window first, as `closeActivePane()` does, so the split acts on this view's active pane
-  /// even while a focus move is still in flight. Core decides the new pane's kind from
+  /// Split Horizontal or Split Vertical: splits the active pane through core's pane model,
+  /// which focuses its window first, as for Close Pane. Core decides the new pane's kind from
   /// Neovim's current window, and refuses the drawer.
   func splitActivePane(_ orientation: Orientation) {
-    let win = activeWin
-    if win != 0 {
-      handle.focus_win(win)
-    }
-    switch orientation {
-    case .horizontal: handle.split_horizontal()
-    case .vertical: handle.split_vertical()
-    }
+    handle.pane_split(orientation.rawValue)
   }
 
   /// The nvim WINDOW handle of the ACTIVE pane, or `0` when there is none (or it
@@ -681,7 +604,7 @@ final class PaneContainerView: NSView {
   ///
   /// The window controller reads this accessor to address the per-pane navigation
   /// history. Preferred over `WolfCoreHandle.active_win()` because `activePane` is the
-  /// pane this view shows as active, which the container reconciles on each wake.
+  /// pane this view shows as active, which core makes active before Neovim moves there.
   var activeWin: Int64 { activePane.flatMap { panes[$0]?.win } ?? 0 }
 
   /// Re-measures against `newMetrics` (a per-window font-size change): swaps the
@@ -720,7 +643,9 @@ final class PaneContainerView: NSView {
   /// Resizes the outer grid (grid 1) to the whole view and each bound pane's grid
   /// to its current rectangle — but only when a size actually differs from what
   /// Neovim currently has, so this converges (no resize feedback loop). The
-  /// authoritative sizes still come back via core's `grid_resize`.
+  /// authoritative sizes still come back via core's `grid_resize`. It reports grid 1's
+  /// cells to core as the pane area, which a resize keeps the smallest pane in, when they
+  /// differ from the last report.
   ///
   /// A pane hidden by zoom is not in `paneRects()` and keeps its last size: Neovim
   /// re-divides only the grids the front-end has not sized, so the grid holds with no
@@ -735,6 +660,11 @@ final class PaneContainerView: NSView {
       handle.resize(
         UInt16(truncatingIfNeeded: global.cols),
         UInt16(truncatingIfNeeded: global.rows))
+    }
+    if reportedArea?.cols != global.cols || reportedArea?.rows != global.rows {
+      reportedArea = global
+      handle.pane_set_area(
+        UInt16(clamping: global.cols), UInt16(clamping: global.rows))
     }
 
     for (id, rect) in paneRects() {
@@ -797,46 +727,53 @@ final class PaneContainerView: NSView {
 
   // MARK: - Render-wake orchestration
 
-  /// Orchestrates a render wake (port of `PaneInner::on_render_wake`): ensure a
-  /// first pane exists, apply layout intents, collapse closed panes, resolve
-  /// pending grids, refresh the active pane, sync grid sizes, then invalidate what changed
-  /// (`invalidateDamage()`).
+  /// Orchestrates a render wake: advances core's pane model, reads the layout it published,
+  /// syncs grid sizes, then invalidates what changed (`invalidateDamage()`).
   func onRenderWake() {
     let frameStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.containerWake, frameStart) }
-    // Every path below ends here, the early returns included, so terminal views follow the wake
-    // and the damage is sampled after them.
+    // Terminal views follow the wake and the damage is sampled after them.
     defer {
       syncTerminalViews()
       invalidateDamage()
     }
 
-    // One-shot launch restore: once the first pane is bound, realize the saved split tree in nvim
-    // and rebind the panes.
-    if let (saved, tab, focused, drawer) = pendingLayoutRebuild {
-      ensureInitialPane()
-      if panes.isEmpty { return }  // no window grid yet; retry on the next wake.
-      pendingLayoutRebuild = nil
-      rebuildLayout(from: saved, tab: tab, focused: focused, drawer: drawer)
-      applyTitlebarTheme()
-      syncPreviewWebViews()
-      refreshOverlays()
-      return
-    }
-
-    ensureInitialPane()
-    runPendingTerminalRestore()
-    runPendingFileOpens()
-    applyIntents()
-    detectCloses()
-    zoomedPane = PaneZoom.zoomed(
-      after: .panesChanged, zoomed: zoomedPane, active: activePane, panes: viewPanes)
-    resolvePendingGrids()
-    updateActivePane()
+    _ = handle.sync_panes()
+    readLayout()
     syncGridSizes()
     applyTitlebarTheme()
     syncPreviewWebViews()
     refreshOverlays()
+  }
+
+  /// Reads the layout core published and, when its version moved, stores it and acts on what
+  /// changed: a new active pane captures the view of the pane focus left, when that pane is
+  /// still bound, and reports the terminal focus; a launch restore's saved views are seeded.
+  /// Answers whether the version moved.
+  @discardableResult
+  func readLayout() -> Bool {
+    let next = PublishedLayout(ffi: handle.pane_layout())
+    guard next.version != published.version else { return false }
+    let previous = published
+    published = next
+    if previous.active != next.active {
+      if let left = previous.active, next.bindings[left] != nil {
+        captureViewport(left)
+      }
+      syncTerminalFocus()
+    }
+    seedRestoredViews()
+    window?.invalidateCursorRects(for: self)
+    needsDisplay = true
+    return true
+  }
+
+  /// Follows an operation that changed the layout outside a render wake at once: reads the
+  /// layout and, when it moved, resizes the grids and the preview web views to it.
+  func applyLayout() {
+    guard readLayout() else { return }
+    syncGridSizes()
+    syncPreviewWebViews()
   }
 
   /// Refreshes the three bottom overlays from the live snapshot and lays them
@@ -929,111 +866,17 @@ final class PaneContainerView: NSView {
     win.applyTitlebarBackground(current)
   }
 
-  /// Creates the first pane (reusing `firstPaneId`, the tree root) once a window
-  /// grid (`>= 2`) appears. No-op once any pane exists.
-  private func ensureInitialPane() {
-    guard panes.isEmpty else { return }
-    guard let (win, grid) = pickInitialWindow() else { return }
-    let id = allocPaneId()
-    panes[id] = PaneBinding(win: win, boundGrid: grid)
-    setActivePane(id)
-  }
-
-  /// Drains and applies all pending layout intents (splits + focus moves).
-  private func applyIntents() {
-    for intent in handle.drain_intents() {
-      switch IntentKind(ffi: intent.kind()) {
-      case .split:
-        guard let orientation = Orientation(ffi: intent.orientation()) else { continue }
-        applySplit(orientation: orientation, from: intent.from(), win: intent.win())
-      case .focusDir:
-        guard let dir = FocusDir(ffi: intent.dir()) else { continue }
-        applyFocus(dir: dir, from: intent.from())
-      case .drawerOpen:
-        applyDrawerOpen(win: intent.win())
-      case nil:
-        continue
-      }
-    }
-  }
-
-  /// Applies a split intent: split the `from` pane (fallback: active pane), then
-  /// bind a new pane to `win` (grid resolved now or pending). Idempotent if a pane
-  /// already exists for `win`. A split this applies unzooms first, whatever made it, so
-  /// the new pane shows.
-  private func applySplit(orientation: Orientation, from: Int64, win: Int64) {
-    if paneForWin(win) != nil { return }
-    guard let target = paneForWin(from) ?? activePane else { return }
-    // A split fired from within the drawer is dropped front-end-side: the
-    // drawer is not a tree leaf, so it cannot host an editor split.
-    guard target != drawerPaneId else { return }
-    zoomedPane = PaneZoom.zoomed(
-      after: .split, zoomed: zoomedPane, active: activePane, panes: viewPanes)
-    let newId = allocPaneId()
-    tree.split(target, newId, orientation)
-    let grid = handle.grid_for_win(win)
-    panes[newId] = PaneBinding(win: win, boundGrid: grid == 0 ? nil : grid)
-    setActivePane(newId)
-  }
-
-  /// Applies a focus-direction intent, bridging editor <-> drawer since the drawer
-  /// lives outside `tree`.
-  ///
-  /// - From the DRAWER: `.up` bridges to an editor pane via
-  ///   `DrawerFocusSeam.drawerUpTarget` (the MRU editor leaf, else the bottom-most
-  ///   leaf); the other directions are no-ops (the drawer is full-width).
-  /// - From an EDITOR pane: resolve the `tree.neighbor`; on a nil neighbour going
-  ///   `.down` into an open drawer, focus the drawer (bottom-edge bridge).
-  ///
-  /// Only `focus_win` is called — `updateActivePane` reconciles `activePane` on the
-  /// next wake. The neighbour geometry MUST match `layoutRects()`, i.e. it resolves
-  /// over `DrawerLayout.editorHeight`, not the raw pane-area height.
-  ///
-  /// While zoomed the move starts from the zoomed pane and resolves in the unzoomed
-  /// layout (`PaneZoom.focusOrigin`): a target unzooms, and no target keeps the zoom.
-  private func applyFocus(dir: FocusDir, from: Int64) {
-    guard
-      let origin = PaneZoom.focusOrigin(zoomed: zoomedPane, from: paneForWin(from) ?? activePane)
-    else { return }
-    let target = DrawerFocusSeam.focusTarget(
-      from: origin, dir: dir, tree: tree, drawer: drawerPaneId, lastEditorPane: lastEditorPane,
-      width: Double(bounds.width), editorHeight: drawerLayout.editorHeight)
-    applyZoom(.focusMove(target: target))
-    if let target, let win = panes[target]?.win {
-      handle.focus_win(win)
-    }
+  /// The side Preview or Edit in Another Pane prefers.
+  enum OtherSide {
+    case left, right
   }
 
   /// Resolves the OTHER pane for an other-pane bind ("Preview in Another Pane" /
-  /// "Edit in Another Pane"): the pure `OtherPaneSeam.target` over the live
-  /// tree, resolved with the SAME width/height pair `applyFocus` uses (the
-  /// drawer-reduced `DrawerLayout.editorHeight`, so the geometry matches what
-  /// the user sees), then mapped to the target pane's nvim window handle.
-  ///
-  /// Returns `nil` when the command must no-op (no active pane, the active pane
-  /// is not a tree leaf — the drawer — or the resolved pane has no bound window
-  /// yet); `0` when core should split; the target pane's window handle
-  /// otherwise. While zoomed the zoomed pane is the only pane, so a tree pane gets
-  /// `0`, whose split unzooms, and the drawer `nil` (`PaneZoom.otherPaneTarget`).
-  func otherPaneTarget(prefer: OtherPaneSeam.Side) -> Int64? {
-    guard let active = activePane else { return nil }
-    let dl = drawerLayout
-    let resolved: OtherPaneSeam.Target?
-    if let zoomed = zoomedPane {
-      resolved = PaneZoom.otherPaneTarget(zoomed: zoomed, drawer: drawerPaneId)
-    } else {
-      resolved = OtherPaneSeam.target(
-        active: active, prefer: prefer, tree: tree,
-        width: Double(bounds.width), height: dl.editorHeight)
-    }
-    guard let target = resolved else { return nil }
-    switch target {
-    case .split:
-      return 0
-    case .existing(let pane):
-      guard let win = panes[pane]?.win, win != 0 else { return nil }
-      return win
-    }
+  /// "Edit in Another Pane") through core's pane model: `nil` when the command must no-op
+  /// (from the drawer, or with no pane), `0` when core should split, as with a lone pane or
+  /// while zoomed, and the target pane's window handle otherwise.
+  func otherPaneTarget(prefer: OtherSide) -> Int64? {
+    handle.other_pane_window(prefer == .right)
   }
 
   /// Says why a user action did not happen: logs `message`, and shows it in this tab's message
@@ -1050,137 +893,19 @@ final class PaneContainerView: NSView {
     handle.echo_error(message)
   }
 
-  /// Detects panes whose bound grid has vanished (a window close) and collapses
-  /// them from the tree, never emptying the tree.
-  private func detectCloses() {
-    let liveGrids = Set(handle.windows().map { $0.grid() })
-    let closed = panes.compactMap { id, binding -> PaneId? in
-      if let grid = binding.boundGrid, !liveGrids.contains(grid) { return id }
-      return nil
-    }
-    if closed.isEmpty { return }
-
-    // The drawer is not a tree leaf: when its grid dies, drop it from `panes` and clear
-    // `drawerPaneId` without the last-leaf guard or `tree.remove`.
-    var closedDrawer: PaneId?
-    if let drawer = drawerPaneId, closed.contains(drawer) {
-      closedDrawer = drawer
-      panes.removeValue(forKey: drawer)
-      drawerPaneId = nil
-    }
-
-    for id in closed where id != closedDrawer {
-      // Never empty the tree (nvim guards last-window close, but be safe).
-      if tree.leaves().count <= 1 { break }
-      tree.remove(id)
-      panes.removeValue(forKey: id)
-      paneViews.removeValue(forKey: id)
-    }
-    if let active = activePane, panes[active] == nil {
-      setActivePane(tree.leaves().first)
-    }
-  }
-
-  /// Resolves any pane whose grid is still pending via `grid_for_win`.
-  func resolvePendingGrids() {
-    for (id, binding) in panes where binding.boundGrid == nil {
-      let grid = handle.grid_for_win(binding.win)
-      if grid != 0 {
-        panes[id]?.boundGrid = grid
-      }
-    }
-  }
-
-  /// Refreshes the active pane from `active_win` (fallback: the pane owning the
-  /// cursor's grid).
-  ///
-  /// Neovim's current window is trusted: on another pane than the zoomed one, left by a
-  /// path the view does not intercept (`<C-w>w`, `:wincmd`), it is a focus move, which
-  /// unzooms (`PaneZoom.Event.focusMove`), and the view follows it. Nothing changes while
-  /// `pendingFocus` holds a click's pane, before Neovim reports a move from the window it was on.
-  private func updateActivePane() {
-    var target: PaneId?
-    let active = handle.active_win()
-    if pendingFocus.holds(activeWin: active, isBound: { panes[$0] != nil }) { return }
-    if active != 0 {
-      target = paneForWin(active)
-    }
-    if target == nil {
-      let cursorGrid = handle.cursor_grid()
-      target = panes.first(where: { $0.value.boundGrid == cursorGrid })?.key
-    }
-    if let leaf = pendingRestoreZoom, target == leaf {
-      pendingRestoreZoom = nil
-      zoomedPane = PaneZoom.zoomed(
-        after: .restore(leaf), zoomed: nil, active: nil, panes: viewPanes)
-    }
-    applyZoom(.focusMove(target: target))
-    if let id = target, activePane != id {
-      setActivePane(id)
-    }
-  }
-
   // MARK: - Helpers
-
-  /// Allocates the next pane id.
-  func allocPaneId() -> PaneId {
-    let id = nextPaneId
-    nextPaneId += 1
-    return id
-  }
 
   /// Returns the pane bound to window handle `win`, if any.
   func paneForWin(_ win: Int64) -> PaneId? {
     panes.first(where: { $0.value.win == win })?.key
   }
 
-  /// Sets the active pane (the one with the bold statusbar filename) and requests a
-  /// redraw.
-  ///
-  /// Also records the most-recently-active EDITOR pane (a live tree leaf, never the
-  /// drawer) into `lastEditorPane`, which the `<C-w>k` drawer -> up bridge targets.
-  /// All focus changes funnel through here, so this one update covers them, and so does
-  /// the capture of the pane focus leaves (§4), when that pane is still bound.
-  func setActivePane(_ pane: PaneId?) {
-    if let previous = activePane, previous != pane, panes[previous] != nil {
-      captureViewport(previous)
-    }
-    if let pane, pane != drawerPaneId, tree.leaves().contains(pane) {
-      lastEditorPane = pane
-    }
-    if activePane != pane {
-      activePane = pane
-      needsDisplay = true
-    }
-    syncTerminalFocus()
-  }
-
-  /// Click-to-focus: queues `focus_win` for pane `id`'s window `win` and makes the pane active at
-  /// once, so keys typed before Neovim applies the move reach it, a terminal's session among them.
-  /// `pendingFocus` keeps `updateActivePane` from reading Neovim's earlier window back meanwhile.
-  func focusClickedPane(_ id: PaneId, win: Int64) {
-    pendingFocus.request(pane: id, win: win, current: handle.active_win())
-    handle.focus_win(win)
-    setActivePane(id)
-  }
-
-  /// Picks the window to bind the first pane to: the active window if it is a
-  /// real, visible window grid (`>= 2`), else the lowest visible window grid.
-  private func pickInitialWindow() -> (win: Int64, grid: UInt64)? {
-    let windows = handle.windows()
-    let active = handle.active_win()
-    if active != 0 {
-      for w in windows
-      where w.win() == active && w.grid() >= Self.minWindowGrid && !w.hidden() {
-        return (active, w.grid())
-      }
-    }
-    var best: (win: Int64, grid: UInt64)?
-    for w in windows where w.grid() >= Self.minWindowGrid && !w.hidden() {
-      if best == nil || w.grid() < best!.grid {
-        best = (w.win(), w.grid())
-      }
-    }
-    return best
+  /// Click-to-focus: makes pane `id` active at once through core's pane model, which moves
+  /// Neovim to its window, so keys typed before Neovim applies the move reach it, a terminal's
+  /// session among them. Core holds the pane active against wakes that still read Neovim's
+  /// earlier window.
+  func focusClickedPane(_ id: PaneId) {
+    handle.pane_focus(id)
+    applyLayout()
   }
 }

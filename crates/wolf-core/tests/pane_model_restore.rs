@@ -1,8 +1,9 @@
 //! Integration tests of restoring a saved tab into core's pane model against a real, hermetic
 //! Neovim, and of rebinding the model after a Neovim restart: the tree and its weights, the
-//! focus, the zoom and the drawer of a saved tab; a leaf whose load raises and a split Neovim
-//! refuses, each failing that leaf alone; the restore's failure exits; file opens waiting for
-//! the restore; and the panes, terminals and drawer put back after a restart.
+//! focus, the zoom and the drawer of a saved tab, and a saved drawer share out of range; a leaf
+//! whose load raises and a split Neovim refuses, each failing that leaf alone; the restore's
+//! failure exits; file opens waiting for the restore; and the panes, terminals and drawer put
+//! back after a restart.
 //!
 //! The saved tabs hold Markdown files written into the core's canonical cwd. Each restore is
 //! requested with `restore_panes` before or after the model's first sync, as its case says,
@@ -33,7 +34,7 @@ use common::{
 use wolf_core::app_state::{Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, TabContent};
 use wolf_core::{
     LayoutNode, Liveness, PaneId, PaneLayout, PaneOp, RestorePhase, SplitOrientation,
-    TerminalTarget, WolfCore,
+    TerminalTarget, WolfCore, DRAWER_SHARE,
 };
 
 /// Tolerance for the weight and share comparisons.
@@ -258,6 +259,40 @@ fn a_saved_drawer_reopens_with_its_share() {
         "a drawer saved open at 0.4 with pane 0 focused must restore: Restored, the drawer bound \
          at a share of 0.4, and leaf 0 active; the layout is {layout:?}. A drawer of None means \
          the restore never reopened it; the drawer active means the saved focus was dropped"
+    );
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// R8: a saved drawer share outside the unit interval is ignored, and the share stays the
+/// opening one.
+#[test]
+fn a_saved_share_outside_the_unit_interval_is_ignored() {
+    let (core, waiter, cwd) = start_unsynced();
+    let (a, b) = (write_md(&cwd, "a.md"), write_md(&cwd, "b.md"));
+    let mut content = tab(
+        layout_node(
+            PaneOrientation::Vertical,
+            vec![0.5, 0.5],
+            vec![edit(&a), edit(&b)],
+        ),
+        Some(PaneRef::Pane(0)),
+        None,
+    );
+    content.drawer = Some(Drawer {
+        open: false,
+        share: 1.5,
+    });
+    core.restore_panes(&content);
+    let layout = restore_end(&core, &waiter);
+    assert!(
+        layout.restore == RestorePhase::Restored && layout.leaves().len() == 2,
+        "premise: the two-leaf tab must restore, or its drawer share is never read: {layout:?}"
+    );
+    assert!(
+        (layout.drawer_share - DRAWER_SHARE).abs() < EPS,
+        "a saved share of 1.5 must leave the drawer's share at DRAWER_SHARE {DRAWER_SHARE}; read \
+         {}. 1.5 means the saved share was taken unchecked",
+        layout.drawer_share
     );
     core.shutdown().expect("shutdown should be Ok");
 }

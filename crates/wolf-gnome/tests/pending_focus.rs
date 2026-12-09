@@ -1,9 +1,8 @@
 //! Tests for `wolf_gnome::pending_focus::PendingFocus`, the pane a click or a placed file made
 //! active, held against render wakes that still read Neovim's window from before the request.
 //!
-//! The F ids, panes and windows are those of
-//! `crates/wolf-macos/Tests/WolfKeyMapTests/PendingFocusTests.swift`, so a case added on one
-//! side belongs on the other.
+//! The F ids, panes and windows are those of core's `crates/wolf-core/tests/pane_rules.rs`,
+//! which ports them, so a case added on one side belongs on the other.
 //!
 //! Pure: no display, no Neovim and no compositor. The wiring of a click and a wake into the
 //! pane view is a person's check.

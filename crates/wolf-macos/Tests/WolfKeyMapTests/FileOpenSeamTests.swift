@@ -10,15 +10,14 @@ private typealias LiveWindow = OpenFolderSeam.LiveWindow
 
 /// `FileOpenSeam` routes a request from outside Wolf, `specs/cli-and-file-open.md` §4 and §5.1:
 /// a live `WOLF_TAB_ID` names the current tab, or the tab a file opens in, and otherwise the
-/// current tab is the frontmost window's active tab and a file goes to its project. It also
-/// decodes core's §5.2 pane choice for a tab's layout.
+/// current tab is the frontmost window's active tab and a file goes to its project.
 ///
 /// Every live window list is passed out of stacking order, so only the stacking can put the
-/// current tab right, and tab ids never equal a tab index. Routes, targets and placements are
-/// compared through `describe`, so no conformance is assumed.
+/// current tab right, and tab ids never equal a tab index. Routes are compared through
+/// `describe`, so no conformance is assumed.
 ///
-/// The project lookup and the pane choice run through wolf-ffi's builder scratch, never the
-/// store, so this file needs no `StateDirFence`.
+/// The project lookup runs through wolf-ffi's builder scratch, never the store, so this file
+/// needs no `StateDirFence`.
 final class FileOpenSeamTests: XCTestCase {
 
   private let dirA = "/wolf-file-open-test/alpha"
@@ -151,87 +150,6 @@ final class FileOpenSeamTests: XCTestCase {
         + "lookup was given no open directories")
   }
 
-  // MARK: - C1 to C5: the pane choice
-
-  private let fileF = "/wolf-file-open-test/alpha/f.md"
-  private let fileX = "/wolf-file-open-test/alpha/x.md"
-  private let fileY = "/wolf-file-open-test/alpha/y.md"
-
-  private func edit(_ path: String, zoomed: Bool = false) -> SavedPaneNode {
-    .leaf(path: path, preview: false, zoomed: zoomed)
-  }
-
-  private func vertical(_ children: SavedPaneNode...) -> SavedPaneNode {
-    .split(
-      orientation: .vertical,
-      weights: Array(
-        repeating: 1.0 / Double(children.count),
-        count: children.count), children: children)
-  }
-
-  func testATerminalOnlyLayoutSplitsLeft() {
-    let terminals = SavedPaneNode.split(
-      orientation: .horizontal, weights: [0.5, 0.5],
-      children: [
-        .leaf(path: dirA, preview: false, terminal: true),
-        .leaf(path: dirA, preview: false, terminal: true),
-      ])
-    let choice = FileOpenSeam.choosePane(
-      fileF, layout: terminals, focused: 0, drawerZoomed: false)
-    XCTAssertEqual(
-      describe(choice.placement), "splitLeft",
-      "§5.2 rule 4: with only terminal panes, the file gets a new pane split off the whole tab; "
-        + "open(0) means terminal leaves reached core as edit panes")
-  }
-
-  func testTheFocusedEditorPaneTakesTheFile() {
-    let choice = FileOpenSeam.choosePane(
-      fileF, layout: vertical(edit(fileX), edit(fileY)), focused: 1, drawerZoomed: false)
-    XCTAssertEqual(
-      describe(choice.placement), "open(1)",
-      "§5.2 rule 1: the focused editor pane, 1, takes the file; open(0) means the focus never "
-        + "reached core, so the leftmost editor pane was chosen")
-    XCTAssertFalse(choice.unzoom, "an unzoomed layout must not ask to unzoom")
-  }
-
-  func testAZoomedPaneOrDrawerIsUnzoomed() {
-    let zoomedPane = FileOpenSeam.choosePane(
-      fileF, layout: vertical(edit(fileX), edit(fileY, zoomed: true)), focused: 1,
-      drawerZoomed: false)
-    XCTAssertTrue(
-      zoomedPane.unzoom,
-      "§5.2: a zoomed pane is unzoomed first; false means the zoomed leaf's mark never reached "
-        + "core")
-    let zoomedDrawer = FileOpenSeam.choosePane(
-      fileF, layout: vertical(edit(fileX), edit(fileY)), focused: nil, drawerZoomed: true)
-    XCTAssertTrue(
-      zoomedDrawer.unzoom,
-      "a zoomed drawer is unzoomed first too; false means the drawer's zoom never reached core")
-    XCTAssertEqual(
-      describe(zoomedDrawer.placement), "open(0)",
-      "with the drawer focused, the leftmost editor pane, 0, takes the file")
-  }
-
-  func testAPreviewBesideATerminalBecomesTheEditor() {
-    let layout = vertical(
-      .leaf(path: fileX, preview: true), .leaf(path: dirA, preview: false, terminal: true))
-    let choice = FileOpenSeam.choosePane(fileF, layout: layout, focused: 1, drawerZoomed: false)
-    XCTAssertEqual(
-      describe(choice.placement), "convert(0)",
-      "§5.2 rule 3: with no editor pane, the leftmost preview, 0, becomes the editor; open(0) "
-        + "means CONVERT decodes as OPEN, so the preview is never replaced, and splitLeft that "
-        + "the preview reached core as a terminal")
-  }
-
-  func testAnEditorPaneAlreadyOnTheFileIsFocused() {
-    let choice = FileOpenSeam.choosePane(
-      fileF, layout: vertical(edit(fileX), edit(fileF)), focused: 0, drawerZoomed: false)
-    XCTAssertEqual(
-      describe(choice.placement), "focus(1)",
-      "§5.2: the editor pane already on the file, 1, is focused; open(0) means the leaves' paths "
-        + "never reached core")
-  }
-
   // MARK: - Helpers
 
   /// A fresh repository under `TEST_TMPDIR`, canonical as core reports paths: a directory with a
@@ -259,15 +177,6 @@ final class FileOpenSeamTests: XCTestCase {
       return "openFile(\(file), \(tab))"
     case .openFileInProject(let file, let project, let current):
       return "openFileInProject(\(file), \(project), \(label(current)))"
-    }
-  }
-
-  private func describe(_ placement: FileOpenSeam.Placement) -> String {
-    switch placement {
-    case .focus(let index): return "focus(\(index))"
-    case .open(let index): return "open(\(index))"
-    case .convert(let index): return "convert(\(index))"
-    case .splitLeft: return "splitLeft"
     }
   }
 }

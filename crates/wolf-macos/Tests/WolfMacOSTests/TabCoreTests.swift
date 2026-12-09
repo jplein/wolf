@@ -24,9 +24,7 @@ private final class RecordingTabCoreView: TabCoreView {
   func showNvimOverlay(_ mode: NvimStatusMode) { overlays.append(mode) }
   func hideNvimOverlay() {}
   func flashRestartNotice() { flashes += 1 }
-  func capturedTerminals() -> (splits: [UInt64], drawerOpen: Bool) { ([], false) }
   func resetAfterRestart() { resets += 1 }
-  func requestTerminalRestore(_ steps: [LivenessSeam.TerminalRestoreStep]) {}
 
   /// Whether any overlay shown was the crash overlay.
   var showedCrash: Bool {

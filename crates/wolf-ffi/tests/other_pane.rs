@@ -162,7 +162,7 @@ fn preview_in_other_splits_right_and_keeps_focus() {
     );
 
     // The split surfaces as an ordinary VERTICAL Split intent from the original
-    // window (applySplit inserts the new pane AFTER `from`, so it lands right).
+    // window (the pane model's split puts the new pane AFTER `from`, so it lands right).
     let (orientation, split_from, new_win) =
         poll_for_split_intent(&handle, "preview_in_other(0) split");
     assert_eq!(

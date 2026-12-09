@@ -1,10 +1,9 @@
 //! Real-nvim integration test for the pane-layout REBUILD API:
 //! `WolfCore::rebuild_layout(spec_json)` realizes a saved pane-split tree in the
 //! current tabpage's single starting window (via `:split`/`:vsplit` + `:edit`)
-//! and returns the resulting window handles in DFS order — the SAME order
-//! as `PaneTree.leaves()` / `PaneTree.rebuilt`, so the front-end can zip each
-//! handle to its rebuilt leaf. nvim produces only the WINDOW COUNT + TOPOLOGY +
-//! per-window BUFFER; sizes come later from the front-end's weights.
+//! and returns the resulting window handles in depth-first leaf order, so the caller can zip
+//! each handle to its rebuilt leaf. nvim produces only the WINDOW COUNT + TOPOLOGY +
+//! per-window BUFFER; sizes come later from the pane weights.
 //!
 //! These drive a REAL, hermetic nvim (no mocks) via `WOLF_NVIM_BIN`; the common
 //! helpers PANIC loudly if it is unset. Following `pane_buffers.rs` /

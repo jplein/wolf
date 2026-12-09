@@ -19,9 +19,7 @@ private final class RestartCountingView: TabCoreView {
   func showNvimOverlay(_ mode: NvimStatusMode) {}
   func hideNvimOverlay() {}
   func flashRestartNotice() { flashes += 1 }
-  func capturedTerminals() -> (splits: [UInt64], drawerOpen: Bool) { ([], false) }
   func resetAfterRestart() {}
-  func requestTerminalRestore(_ steps: [LivenessSeam.TerminalRestoreStep]) {}
 }
 
 /// The tab IDs of `specs/cli-and-file-open.md` §3 over real cores from `TabCore.start`, as

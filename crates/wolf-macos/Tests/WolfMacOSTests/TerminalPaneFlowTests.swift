@@ -46,8 +46,8 @@ final class TerminalPaneFlowTests: XCTestCase {
       left,
       "<C-w>h in the terminal pane must focus the editor window \(editorWin): active window"
         + " \(handle.active_win()), active terminal \(String(describing: container.activeTerminal))."
-        + " Unchanged means applyFocus ignores a FocusDir whose origin is a terminal pane, or"
-        + " the chord went to the shell")
+        + " Unchanged means the pane model ignores a FocusDir whose origin is a terminal pane,"
+        + " or the chord went to the shell")
 
     fixture.neovimChord("l")
     let back = fixture.wake {
@@ -76,9 +76,9 @@ final class TerminalPaneFlowTests: XCTestCase {
         + " window; the first session focused means the new pane was never focused")
   }
 
-  /// After Neovim is killed and restarted, the restore a view requests puts its split
-  /// session into a new pane of the tree and reopens the drawer on the drawer's session,
-  /// each still showing what its shell printed before the kill.
+  /// After Neovim is killed and restarted, core's pane model puts the split session into a new
+  /// pane of the tree and reopens the drawer on the drawer's session, each still showing what
+  /// its shell printed before the kill, with no restore step from the view.
   func testARestartRebindsTheSplitSessionAndReopensTheDrawer() {
     guard let fixture = TerminalViewFixture() else { return }
     defer { fixture.shutdown() }
@@ -108,12 +108,6 @@ final class TerminalPaneFlowTests: XCTestCase {
       },
       "premise: both shells must print their markers before the kill")
 
-    let captured = container.capturedTerminals()
-    XCTAssertEqual(
-      captured.splits, [pane],
-      "capturedTerminals() must name the tree's terminal leaf's session, and not the drawer's")
-    XCTAssertTrue(captured.drawerOpen, "capturedTerminals() must report the drawer open")
-
     // The drawer's placeholder is nofile and not in terminal mode, so Neovim takes the command.
     fixture.typeEx("lua (vim.uv or vim.loop).kill(vim.fn.getpid(), 9)")
     let died = fixture.live.waitFor(timeout: TerminalViewFixture.timeout) {
@@ -124,10 +118,6 @@ final class TerminalPaneFlowTests: XCTestCase {
     XCTAssertTrue(handle.restart(), "restart() on a dead Neovim must respawn it")
 
     container.resetAfterRestart()
-    container.requestTerminalRestore(
-      LivenessSeam.terminalRestore(
-        splits: captured.splits, drawerOpen: captured.drawerOpen,
-        live: Set(Array(handle.live_terminals()))))
 
     let restored = fixture.wake {
       guard container.paneCount == 2, let paneView = fixture.view(showing: pane),
@@ -140,9 +130,9 @@ final class TerminalPaneFlowTests: XCTestCase {
       "after the restart the tree must hold two leaves, the editor and a terminal pane on the"
         + " SAME session \(pane), and the drawer strip must show the drawer's session \(drawer):"
         + " \(container.paneCount) pane(s), terminal views"
-        + " \(fixture.terminalViews.map { ($0.session, $0.frame) }). One pane means the split"
-        + " was never rebound (queue_bind_terminal queued nothing); no drawer view means the"
-        + " .drawer step was skipped")
+        + " \(fixture.terminalViews.map { ($0.session, $0.frame) }). One pane means core never"
+        + " rebound the split, or the wake never synced the pane model; no drawer view means"
+        + " core never reopened the drawer")
     XCTAssertTrue(
       fixture.text(of: pane).contains("pane-8") && fixture.text(of: drawer).contains("drawer-10"),
       "the restored panes must show the surviving sessions' output, not new shells")

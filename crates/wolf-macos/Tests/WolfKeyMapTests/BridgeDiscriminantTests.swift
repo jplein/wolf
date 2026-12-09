@@ -58,7 +58,7 @@ final class BridgeDiscriminantTests: XCTestCase {
     mirror(TerminalCellStyle.Width.self),
     mirror(TerminalCellStyle.Flag.self),
     mirror(FileOpenSeam.OpenKind.self),
-    mirror(FileOpenSeam.PanePlacement.self),
+    mirror(RestorePhase.self),
   ]
 
   // MARK: - every module has one mirror, name for name and value for value
@@ -291,16 +291,6 @@ final class BridgeDiscriminantTests: XCTestCase {
     }
   }
 
-  /// D15.
-  func testAnUnknownPanePlacementSplitsLeft() {
-    for raw in unknowns("pane_placement", FileOpenSeam.PanePlacement.self) {
-      XCTAssertEqual(
-        FileOpenSeam.PanePlacement(ffi: raw), .splitLeft,
-        "pane_placement \(raw), which no case holds, must decode to .splitLeft, a new pane"
-          + " replacing none: .open or .convert replaces a pane's buffer, .focus opens nothing")
-    }
-  }
-
   /// D16.
   func testAnUnknownPaneKindIsAnEditor() {
     for raw in unknowns("pane_kind", WindowStateCodec.PaneKind.self) {
@@ -338,6 +328,16 @@ final class BridgeDiscriminantTests: XCTestCase {
         WindowStateCodec.Tristate(ffi: raw), .unset,
         "tristate \(raw), which no case holds, must decode to .unset: .on or .off restores a"
           + " search toggle the tab never saved")
+    }
+  }
+
+  /// D20.
+  func testAnUnknownRestorePhaseIsAFailure() {
+    for raw in unknowns("restore_phase", RestorePhase.self) {
+      XCTAssertEqual(
+        RestorePhase(ffi: raw), .failed,
+        "restore_phase \(raw), which no case holds, must decode to .failed, which keeps the saved"
+          + " tab persisting: .restored or .none lets the view's layout overwrite it")
     }
   }
 

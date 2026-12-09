@@ -1,15 +1,12 @@
 //! The methods of the saved-state readers: [`FfiAppState`] and the windows, tabs and nodes it
-//! vends, [`FfiProjectState`], [`FfiProjectTab`] and [`FfiPaneChoice`], and their packing helpers.
+//! vends, [`FfiProjectState`] and [`FfiProjectTab`], and their packing helpers.
 
-use crate::discriminants::{
-    orientation, pane_kind, pane_placement, pane_ref, sidebar_mode, tristate,
-};
+use crate::discriminants::{orientation, pane_kind, pane_ref, sidebar_mode, tristate};
 use crate::{
-    empty_edit_pane, guarded, FfiAppNode, FfiAppState, FfiAppTab, FfiAppWindow, FfiPaneChoice,
-    FfiProjectState, FfiProjectTab,
+    empty_edit_pane, guarded, FfiAppNode, FfiAppState, FfiAppTab, FfiAppWindow, FfiProjectState,
+    FfiProjectTab,
 };
 use wolf_core::app_state as app;
-use wolf_core::{PaneChoice, PanePlacement};
 
 /// The `pane_ref` discriminant and index of `r`.
 fn pane_ref_to_ffi(r: Option<app::PaneRef>) -> (u8, u32) {
@@ -51,48 +48,6 @@ impl FfiProjectTab {
         guarded(None, 0, || {
             self.found
                 .map_or(0, |(_, t)| u32::try_from(t).unwrap_or(u32::MAX))
-        })
-    }
-}
-
-impl FfiPaneChoice {
-    /// The answer for a tab with no panes: a split on the left, with nothing to unzoom.
-    pub(crate) fn split_left() -> Self {
-        Self {
-            choice: PaneChoice {
-                unzoom: false,
-                placement: PanePlacement::SplitLeft,
-            },
-        }
-    }
-
-    /// Whether the tab's zoom, a pane's or the drawer's, is undone first.
-    #[must_use]
-    pub fn unzoom(&self) -> bool {
-        guarded(None, false, || self.choice.unzoom)
-    }
-
-    /// The placement's `pane_placement` discriminant.
-    #[must_use]
-    pub fn placement(&self) -> u8 {
-        guarded(None, pane_placement::SPLIT_LEFT, || {
-            match self.choice.placement {
-                PanePlacement::Focus(_) => pane_placement::FOCUS,
-                PanePlacement::Open(_) => pane_placement::OPEN,
-                PanePlacement::Convert(_) => pane_placement::CONVERT,
-                PanePlacement::SplitLeft => pane_placement::SPLIT_LEFT,
-            }
-        })
-    }
-
-    /// The depth-first pane index the placement names, `0` for a split.
-    #[must_use]
-    pub fn pane(&self) -> u32 {
-        guarded(None, 0, || match self.choice.placement {
-            PanePlacement::Focus(i) | PanePlacement::Open(i) | PanePlacement::Convert(i) => {
-                u32::try_from(i).unwrap_or(u32::MAX)
-            }
-            PanePlacement::SplitLeft => 0,
         })
     }
 }

@@ -1,12 +1,187 @@
-//! The methods of the per-window and per-pane readers [`FfiLayoutIntent`], [`FfiWinInfo`],
-//! [`FfiPaneStatus`], [`FfiWinBuffer`], [`FfiWindowCursor`] and [`FfiOpenFiles`].
+//! The methods of the pane layout [`FfiPaneLayout`], and of the per-window and per-pane readers
+//! [`FfiLayoutIntent`], [`FfiWinInfo`], [`FfiPaneStatus`], [`FfiWinBuffer`], [`FfiWindowCursor`]
+//! and [`FfiOpenFiles`].
 
-use crate::discriminants::{focus_dir, intent_kind, orientation};
+use crate::discriminants::{focus_dir, intent_kind, orientation, restore_phase};
 use crate::{
-    guarded, FfiLayoutIntent, FfiOpenFiles, FfiPaneStatus, FfiWinBuffer, FfiWinInfo,
+    guarded, FfiLayoutIntent, FfiOpenFiles, FfiPaneLayout, FfiPaneStatus, FfiWinBuffer, FfiWinInfo,
     FfiWindowCursor,
 };
-use wolf_core::{FocusDir, LayoutIntent, PaneStatus, SplitOrientation, TabFiles, WinInfo};
+use std::sync::Arc;
+use wolf_core::{
+    FocusDir, LayoutIntent, LayoutNode, PaneBinding, PaneLayout, PaneStatus, RestorePhase,
+    SplitOrientation, TabFiles, WinInfo,
+};
+
+/// The `orientation` discriminant of `o`.
+fn orientation_to_ffi(o: SplitOrientation) -> u8 {
+    match o {
+        SplitOrientation::Horizontal => orientation::HORIZONTAL,
+        SplitOrientation::Vertical => orientation::VERTICAL,
+    }
+}
+
+impl FfiPaneLayout {
+    /// Wraps a published layout.
+    pub(crate) fn new(layout: Arc<PaneLayout>) -> Self {
+        Self { layout }
+    }
+
+    /// The layout with no tree, version `0`, a gone core's.
+    pub(crate) fn empty() -> Self {
+        Self::new(Arc::new(PaneLayout::default()))
+    }
+
+    /// Calls `visit` on each node of the tree in pre-order, a split before its children, with
+    /// the node's weight in its parent split, `1` for the root.
+    fn walk(&self, mut visit: impl FnMut(&LayoutNode, f64)) {
+        fn go(node: &LayoutNode, weight: f64, visit: &mut impl FnMut(&LayoutNode, f64)) {
+            visit(node, weight);
+            if let LayoutNode::Split {
+                weights, children, ..
+            } = node
+            {
+                for (i, child) in children.iter().enumerate() {
+                    go(child, weights.get(i).copied().unwrap_or(0.0), visit);
+                }
+            }
+        }
+        if let Some(root) = &self.layout.root {
+            go(root, 1.0, &mut visit);
+        }
+    }
+
+    /// One value per bound pane, in the layout's order.
+    fn per_pane<T>(&self, value: impl Fn(&PaneBinding) -> T) -> Vec<T> {
+        self.layout.panes.iter().map(value).collect()
+    }
+
+    /// `0` before anything is published, then one more per published change.
+    #[must_use]
+    pub fn version(&self) -> u64 {
+        guarded(None, 0, || self.layout.version)
+    }
+
+    /// Per tree node in pre-order: a leaf's pane id, `0` for a split. Empty with no tree.
+    #[must_use]
+    pub fn node_panes(&self) -> Vec<u64> {
+        guarded(None, Vec::new(), || {
+            let mut out = Vec::new();
+            self.walk(|node, _| {
+                out.push(match node {
+                    LayoutNode::Leaf(id) => *id,
+                    LayoutNode::Split { .. } => 0,
+                });
+            });
+            out
+        })
+    }
+
+    /// Per tree node in pre-order: a split's `orientation` discriminant, `0` for a leaf.
+    #[must_use]
+    pub fn node_orientations(&self) -> Vec<u8> {
+        guarded(None, Vec::new(), || {
+            let mut out = Vec::new();
+            self.walk(|node, _| {
+                out.push(match node {
+                    LayoutNode::Leaf(_) => 0,
+                    LayoutNode::Split { orientation, .. } => orientation_to_ffi(*orientation),
+                });
+            });
+            out
+        })
+    }
+
+    /// Per tree node in pre-order: a split's child count, `0` for a leaf.
+    #[must_use]
+    pub fn node_children(&self) -> Vec<u32> {
+        guarded(None, Vec::new(), || {
+            let mut out = Vec::new();
+            self.walk(|node, _| {
+                out.push(match node {
+                    LayoutNode::Leaf(_) => 0,
+                    LayoutNode::Split { children, .. } => {
+                        u32::try_from(children.len()).unwrap_or(u32::MAX)
+                    }
+                });
+            });
+            out
+        })
+    }
+
+    /// Per tree node in pre-order: its weight in its parent split, `1` for the root.
+    #[must_use]
+    pub fn node_weights(&self) -> Vec<f64> {
+        guarded(None, Vec::new(), || {
+            let mut out = Vec::new();
+            self.walk(|_, weight| out.push(weight));
+            out
+        })
+    }
+
+    /// The drawer's pane id, `0` while the drawer is closed.
+    #[must_use]
+    pub fn drawer(&self) -> u64 {
+        guarded(None, 0, || self.layout.drawer.unwrap_or(0))
+    }
+
+    /// The active pane's id, `0` for none.
+    #[must_use]
+    pub fn active(&self) -> u64 {
+        guarded(None, 0, || self.layout.active.unwrap_or(0))
+    }
+
+    /// The zoomed pane's id, `0` for none.
+    #[must_use]
+    pub fn zoomed(&self) -> u64 {
+        guarded(None, 0, || self.layout.zoomed.unwrap_or(0))
+    }
+
+    /// The drawer's share of the pane area's height.
+    #[must_use]
+    pub fn drawer_share(&self) -> f64 {
+        guarded(None, 0.0, || self.layout.drawer_share)
+    }
+
+    /// Per bound pane, the tree's leaves depth-first then the drawer: its id.
+    #[must_use]
+    pub fn pane_ids(&self) -> Vec<u64> {
+        guarded(None, Vec::new(), || self.per_pane(|p| p.id))
+    }
+
+    /// Per bound pane: its Neovim window.
+    #[must_use]
+    pub fn pane_wins(&self) -> Vec<i64> {
+        guarded(None, Vec::new(), || self.per_pane(|p| p.win))
+    }
+
+    /// Per bound pane: its window's grid, `0` before a flush reports it.
+    #[must_use]
+    pub fn pane_grids(&self) -> Vec<u64> {
+        guarded(None, Vec::new(), || self.per_pane(|p| p.grid.unwrap_or(0)))
+    }
+
+    /// Per bound pane: the terminal session its window shows, `0` for an editor pane.
+    #[must_use]
+    pub fn pane_terminals(&self) -> Vec<u64> {
+        guarded(None, Vec::new(), || {
+            self.per_pane(|p| p.terminal.map_or(0, |t| t.0))
+        })
+    }
+
+    /// Where the restore of a saved tab stands, a `restore_phase` discriminant.
+    #[must_use]
+    pub fn restore(&self) -> u8 {
+        guarded(None, restore_phase::NONE, || match self.layout.restore {
+            RestorePhase::None => restore_phase::NONE,
+            RestorePhase::Waiting => restore_phase::WAITING,
+            RestorePhase::AwaitingDrawer => restore_phase::AWAITING_DRAWER,
+            RestorePhase::AwaitingZoom => restore_phase::AWAITING_ZOOM,
+            RestorePhase::Restored => restore_phase::RESTORED,
+            RestorePhase::Failed => restore_phase::FAILED,
+        })
+    }
+}
 
 impl FfiLayoutIntent {
     /// The intent kind (`intent_kind::SPLIT` / `FOCUS_DIR` / `DRAWER_OPEN`).
@@ -54,10 +229,7 @@ impl FfiLayoutIntent {
                 win,
             } => Self {
                 kind: intent_kind::SPLIT,
-                orientation: match o {
-                    SplitOrientation::Horizontal => orientation::HORIZONTAL,
-                    SplitOrientation::Vertical => orientation::VERTICAL,
-                },
+                orientation: orientation_to_ffi(o),
                 dir: 0,
                 from,
                 win,

@@ -15,6 +15,9 @@
 //! pane's handle carries a core session (`win_buffer(h).terminal() != 0`), and the edit pane's
 //! carries none.
 //!
+//! The first tab, passed to `restore_panes` on a third fresh core, reaches `RESTORED` in core's
+//! pane model with two leaves whose windows show the left and right panes' files.
+//!
 //! ## One `#[test]`
 //!
 //! The whole flow lives in one `#[test]`: it sets the process-global `WOLF_STATE_DIR` before the
@@ -42,6 +45,9 @@ const TERMINAL: u8 = 2;
 const REF_NONE: u8 = 0;
 // `orientation`
 const VERTICAL: u8 = 1;
+// `restore_phase`
+const RESTORE_RESTORED: u8 = 4;
+const RESTORE_FAILED: u8 = 5;
 
 /// The number of panes in each saved tab, and so of rebuilt windows.
 const TWO_PANES: u32 = 2;
@@ -154,7 +160,7 @@ fn rebuild_tab_realizes_a_restored_saved_tab() {
     let left_str = left.to_string_lossy().into_owned();
 
     // --- 1. Two edit panes rebuild in leaf order. ------------------------------------------
-    let tab = commit_and_restore(
+    let first_tab = commit_and_restore(
         &cwd_str,
         [
             (EDIT, left_str.clone()),
@@ -162,7 +168,7 @@ fn rebuild_tab_realizes_a_restored_saved_tab() {
         ],
     );
     let handle = start_with_one_window(cwd.path());
-    let handles = handle.rebuild_tab(&tab);
+    let handles = handle.rebuild_tab(&first_tab);
     assert_eq!(
         handles.len(),
         TWO_PANES as usize,
@@ -216,6 +222,35 @@ fn rebuild_tab_realizes_a_restored_saved_tab() {
         0,
         "the edit pane's window must carry no session"
     );
+    handle.shutdown();
+
+    // --- 3. The first tab restores into core's pane model. ---------------------------------
+    let handle = start_with_one_window(cwd.path());
+    handle.restore_panes(&first_tab);
+    let (restore, leaves) = poll_until(
+        "the pane model's restore of the two-pane tab to end, RESTORED or FAILED",
+        || {
+            handle.sync_panes();
+            let layout = handle.pane_layout();
+            let (ids, wins) = (layout.pane_ids(), layout.pane_wins());
+            let leaves: Vec<i64> = layout
+                .node_panes()
+                .iter()
+                .filter(|&&p| p != 0)
+                .filter_map(|p| ids.iter().position(|id| id == p).map(|i| wins[i]))
+                .collect();
+            (layout.restore(), leaves)
+        },
+        |(restore, _)| *restore == RESTORE_RESTORED || *restore == RESTORE_FAILED,
+    );
+    assert!(
+        restore == RESTORE_RESTORED && leaves.len() == TWO_PANES as usize,
+        "restore_panes of the saved two-pane tab must end RESTORED ({RESTORE_RESTORED}) with two \
+         bound leaves; read phase {restore} and leaf windows {leaves:?}. FAILED \
+         ({RESTORE_FAILED}) means core refused the tab"
+    );
+    poll_win_basename(&handle, leaves[0], 0, LEFT_NAME);
+    poll_win_basename(&handle, leaves[1], 1, RIGHT_NAME);
 
     handle.shutdown();
     std::env::remove_var("WOLF_STATE_DIR");

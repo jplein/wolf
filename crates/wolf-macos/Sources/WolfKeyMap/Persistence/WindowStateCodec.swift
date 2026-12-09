@@ -36,15 +36,11 @@ public enum WindowStateCodec {
     }
   }
 
-  /// What a restored tab rebuilds: the layout the view builds its panes from, and the bridge tab
-  /// `WolfCoreHandle.rebuild_tab` realizes. Both are the tab after `FfiAppTab.restored()`.
+  /// What a restored tab rebuilds: the layout whose saved views the view seeds, and the bridge
+  /// tab `WolfCoreHandle.restore_panes` restores. Both are the tab after `FfiAppTab.restored()`.
   public struct Rebuild {
     public let layout: SavedPaneNode
     public let tab: FfiAppTab
-    /// The restored tab's focused pane.
-    public let focused: RestoreSeam.SavedPaneRef?
-    /// The restored tab's drawer.
-    public let drawer: RestoreSeam.SavedDrawer?
   }
 
   /// One saved tab, as saved and as it restores.
@@ -172,30 +168,6 @@ public enum WindowStateCodec {
     return wolf_ffi_app_state_project_directory(file).toString()
   }
 
-  /// Core's §5.2 pane choice for `file` in one tab laid out as `layout`, its zoomed leaf marked,
-  /// with leaf `focused` focused, `nil` for none, and the drawer zoomed when `drawerZoomed`.
-  /// Replaces the builder's scratch with that tab and pushes its root whatever its directory,
-  /// unlike `submitTab`.
-  static func choosePane(
-    _ file: String, layout: SavedPaneNode, focused: Int?, drawerZoomed: Bool
-  ) -> FfiPaneChoice {
-    wolf_ffi_app_state_begin()
-    wolf_ffi_app_state_add_window(false, 0, 0, 0, 0, 0)
-    let focus = reference(focused.map { .pane($0) })
-    let zoomed: (PaneRef, UInt32)
-    if let index = layout.zoomedLeafIndex {
-      zoomed = (.pane, UInt32(clamping: index))
-    } else if drawerZoomed {
-      zoomed = (.drawer, 0)
-    } else {
-      zoomed = (.none, 0)
-    }
-    wolf_ffi_app_state_add_tab(
-      "", true, focus.0.rawValue, focus.1, zoomed.0.rawValue, zoomed.1)
-    pushRoot(layout)
-    return wolf_ffi_app_state_choose_pane(file)
-  }
-
   /// Reads a directory's project state, `nil` when it has none.
   public static func loadProject(_ project: FfiProjectState) -> LoadedProject? {
     guard project.found() else { return nil }
@@ -308,9 +280,7 @@ public enum WindowStateCodec {
     let restored = tab.restored()
     let rebuild =
       restored.has_root()
-      ? Rebuild(
-        layout: project(restored.root(), zoomed: zoomedIndex(restored)), tab: restored,
-        focused: focusedRef(restored), drawer: drawer(restored))
+      ? Rebuild(layout: project(restored.root(), zoomed: zoomedIndex(restored)), tab: restored)
       : nil
     return LoadedTab(saved: saved, rebuild: rebuild)
   }

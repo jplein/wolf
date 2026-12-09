@@ -13,13 +13,8 @@ import Foundation
 /// A non-finite `paneAreaHeight`, `weight` or `minPaneHeight`, or a non-positive
 /// `paneAreaHeight`, collapses both heights to zero, with or without a drawer.
 public struct DrawerLayout {
-  /// The share (fraction of the pane-area height) a drawer opens at: ~1/3, matching
-  /// the `wolf_toggle_terminal` Lua helper's `botright <lines/3>split`. A drag on the
-  /// drawer's top edge replaces it, through `draggedWeight`.
-  public static let defaultWeight: Double = 1.0 / 3.0
-
   /// The editor region's height, in points: `hasDrawer ? paneAreaHeight -
-  /// drawerHeight : paneAreaHeight`, or 0 when the input collapses. The `PaneTree`
+  /// drawerHeight : paneAreaHeight`, or 0 when the input collapses. The pane tree
   /// tiles over this height.
   public let editorHeight: Double
   /// The drawer strip's height, in points: with a drawer,
@@ -73,13 +68,6 @@ public struct DrawerLayout {
     let floor = max(minPaneHeight, 0)
     guard paneAreaHeight >= 2 * floor else { return nil }
     return min(max(paneAreaHeight - pointerY, floor), paneAreaHeight - floor) / paneAreaHeight
-  }
-
-  /// The share a saved drawer restores at: `share` when it is finite and strictly between 0
-  /// and 1, else ``defaultWeight``, since a non-finite weight collapses the layout to zero
-  /// heights.
-  public static func restoredWeight(_ share: Double) -> Double {
-    share.isFinite && share > 0 && share < 1 ? share : defaultWeight
   }
 
   /// The full-width drawer rectangle: a bottom strip at `y == editorHeight`,

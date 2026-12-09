@@ -73,7 +73,7 @@ Three entry points route here:
 - the nvim-drained path (`WolfWindowController.drainAndDispatchCommands`, passing `self` as the controller); and
 - the command palette (`WolfWindowController.activatePaletteRow`, whose `.staticCommand` rows decode `row.commandKind` and dispatch the same way).
 
-`.previewInOtherPane` and `.editInOtherPane` add a wrinkle: their core calls take a front-end-derived argument, where every other command's dispatch is argument-free. The controller delegates to `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`, which resolve the target window from the pane geometry (`0` to request a split) and pass it to the blocking `preview_in_other` / `edit_in_other` calls.
+`.previewInOtherPane` and `.editInOtherPane` add a wrinkle: their core calls take a front-end-derived argument, where every other command's dispatch is argument-free. The controller delegates to `PaneContainerView.previewInOtherPane()` and `editInOtherPane()`, which ask core's pane model for the target window through `other_pane_window` (`0` to request a split) and pass it to the blocking `preview_in_other` / `edit_in_other` calls.
 
 ## 7. The editor-affecting path back into nvim
 

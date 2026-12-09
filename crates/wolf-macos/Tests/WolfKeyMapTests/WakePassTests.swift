@@ -9,7 +9,7 @@ final class WakePassTests: XCTestCase {
   /// M1: a tab whose full pass never ran runs it on its first wake, whatever else holds.
   func testTheFirstWakeRunsTheFullPass() {
     let pass = WakePass.decide(
-      generation: 5, painted: nil, intentsPending: false, backgroundTab: false)
+      generation: 5, painted: nil, layoutChanged: false, backgroundTab: false)
     XCTAssertEqual(
       pass, .full,
       "a tab with no full pass yet (painted nil) must run the full pass on generation 5, not "
@@ -20,40 +20,40 @@ final class WakePassTests: XCTestCase {
   /// pass, in a background tab too.
   func testAMovedGenerationRunsTheFullPass() {
     let pass = WakePass.decide(
-      generation: 6, painted: 5, intentsPending: false, backgroundTab: true)
+      generation: 6, painted: 5, layoutChanged: false, backgroundTab: true)
     XCTAssertEqual(
       pass, .full,
       "generation 6 after a full pass that read 5 must run the full pass, not \(pass): .skip "
         + "means a changed generation is not compared, so a background tab misses the change")
   }
 
-  /// M3: a pending layout intent forces the full pass although `generation` did not move.
-  func testAPendingIntentRunsTheFullPass() {
+  /// M3: a layout change forces the full pass although `generation` did not move.
+  func testALayoutChangeRunsTheFullPass() {
     let pass = WakePass.decide(
-      generation: 5, painted: 5, intentsPending: true, backgroundTab: true)
+      generation: 5, painted: 5, layoutChanged: true, backgroundTab: true)
     XCTAssertEqual(
       pass, .full,
-      "a wake with an intent pending must run the full pass, which drains it, not \(pass): "
-        + ".skip means the intent waits until something else moves the generation")
+      "a wake that changed the layout must run the full pass, which paints it, not \(pass): "
+        + ".skip means the change waits until something else moves the generation")
   }
 
   /// M4: in the tab its window shows, an unmoved `generation` runs only the terminal panes.
   func testAnUnmovedGenerationInTheShownTabRunsTerminals() {
     let pass = WakePass.decide(
-      generation: 5, painted: 5, intentsPending: false, backgroundTab: false)
+      generation: 5, painted: 5, layoutChanged: false, backgroundTab: false)
     XCTAssertEqual(
       pass, .terminals,
-      "a shown tab's wake that moved no generation and brought no intent must run only the "
+      "a shown tab's wake that moved no generation and changed no layout must run only the "
         + "terminal panes, not \(pass): .skip leaves a terminal publish unpainted")
   }
 
   /// M5: in a background tab, an unmoved `generation` runs nothing.
   func testAnUnmovedGenerationInABackgroundTabSkips() {
     let pass = WakePass.decide(
-      generation: 5, painted: 5, intentsPending: false, backgroundTab: true)
+      generation: 5, painted: 5, layoutChanged: false, backgroundTab: true)
     XCTAssertEqual(
       pass, .skip,
-      "a background tab's wake that moved no generation and brought no intent must run "
+      "a background tab's wake that moved no generation and changed no layout must run "
         + "nothing, not \(pass): .terminals repaints panes no one sees")
   }
 

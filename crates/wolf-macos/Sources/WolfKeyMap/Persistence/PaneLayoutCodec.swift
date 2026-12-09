@@ -1,4 +1,4 @@
-// Pure codec between the `PaneTree` layout and its persisted and FFI shapes.
+// Pure codec between the published `PaneLayout` and its persisted and FFI shapes.
 
 /// The per-pane view values a leaf persists: an edit pane's `cursor` and `topLine`, and a
 /// preview's `scroll`, each `nil` when not captured (`specs/application-state.md#pane`).
@@ -47,8 +47,8 @@ public enum SavedPaneNode: Hashable {
   /// `weights`.
   case split(orientation: Orientation, weights: [Double], children: [SavedPaneNode])
 
-  /// The number of leaves under this node (`1` for a leaf). The rebuild path zips
-  /// exactly this many nvim window handles to the rebuilt leaves.
+  /// The number of leaves under this node (`1` for a leaf). A restore seeds the saved views
+  /// only when core's restored tree has exactly this many leaves.
   public var leafCount: Int {
     switch self {
     case .leaf:
@@ -58,8 +58,7 @@ public enum SavedPaneNode: Hashable {
     }
   }
 
-  /// The depth-first index of the first leaf marked `zoomed`, or `nil` when none is: the
-  /// index into the leaf ids `PaneTree.rebuilt(from:firstLeafId:)` returns.
+  /// The depth-first index of the first leaf marked `zoomed`, or `nil` when none is.
   public var zoomedLeafIndex: Int? {
     var index = 0
     func find(_ node: SavedPaneNode) -> Int? {

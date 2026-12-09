@@ -5,9 +5,9 @@
 //!
 //! Each test ports a front-end's table, named on it, keeping its case ids: GNOME's
 //! `drawer.rs`, `pending_focus.rs`, `pane_view/initial.rs` and `wake_pass.rs` tests, and its
-//! `pane_zoom.rs` and `other_pane_seam.rs` tests, whose K, E, F and G ids are the macOS
-//! tables' too. Core's rules take no width or height where the front-ends' did: both
-//! consumers of the rects are scale-invariant, so core resolves them over the unit square.
+//! `pane_zoom.rs` and `other_pane_seam.rs` tests. Core's rules take no width or height where
+//! GNOME's do: both consumers of the rects are scale-invariant, so core resolves them over the
+//! unit square.
 //!
 //! Pure: no Neovim, no display. How the model applies these rules to a running Neovim is the
 //! `pane_model_*` files' question.

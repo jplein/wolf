@@ -486,11 +486,11 @@ impl PaneModel {
         }
         match op {
             PaneOp::Split(orientation) => {
-                self.focus_neovim_on_active(view, &mut fx);
+                self.focus_neovim_on_active(&mut fx);
                 fx.push(PaneEffect::Input(InputEvent::SplitPane { orientation }));
             }
             PaneOp::Close => {
-                self.focus_neovim_on_active(view, &mut fx);
+                self.focus_neovim_on_active(&mut fx);
                 fx.push(PaneEffect::Input(InputEvent::ClosePane));
             }
             PaneOp::Resize {
@@ -660,15 +660,18 @@ impl PaneModel {
         }
     }
 
-    /// Queues a `FocusWin` of the active pane's window when Neovim's current window is not it.
-    fn focus_neovim_on_active(&self, view: &View, fx: &mut Vec<PaneEffect>) {
+    /// Queues a `FocusWin` of the active pane's window, so a split or a close acts on it.
+    ///
+    /// Queued even when the snapshot's current window is already the pane's: a focus still in
+    /// flight, such as a raw `focus_win` or a focus chord, leaves the snapshot on the window
+    /// Neovim is leaving, and the operation must land where the active pane is. A focus of the
+    /// window Neovim is on fires no autocommand.
+    fn focus_neovim_on_active(&self, fx: &mut Vec<PaneEffect>) {
         if let Some(win) = self.active.and_then(|a| self.win_of(a)) {
-            if view.active_win != Some(win) {
-                fx.push(PaneEffect::FocusWin {
-                    win,
-                    watched: false,
-                });
-            }
+            fx.push(PaneEffect::FocusWin {
+                win,
+                watched: false,
+            });
         }
     }
 

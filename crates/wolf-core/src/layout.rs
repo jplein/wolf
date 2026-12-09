@@ -65,8 +65,8 @@ pub enum LayoutIntent {
         win: i64,
     },
     /// A PURE focus-move request. `from` is the window that was current when the
-    /// chord fired. nvim did NOT change focus; the shell resolves the neighbour
-    /// in `dir` and drives the focus change itself.
+    /// chord fired. nvim did NOT change focus; core's pane model, or a front-end that
+    /// keeps its own tree, resolves the neighbour in `dir` and moves Neovim there.
     FocusDir {
         /// The direction to move focus.
         dir: FocusDir,

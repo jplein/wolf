@@ -2,8 +2,7 @@
 
 import Foundation
 
-/// Routes an open request to Open Folder, to a named tab, or to a file's project, and decodes
-/// core's pane choice for a tab. AppKit-free: the coordinator passes its live windows as tab ids
+/// Routes an open request to Open Folder, to a named tab, or to a file's project. AppKit-free: the coordinator passes its live windows as tab ids
 /// and directories, as it does to `OpenFolderSeam`.
 public enum FileOpenSeam {
   /// What a request asks for, as core resolved it.
@@ -21,7 +20,7 @@ public enum FileOpenSeam {
     public let target: Target
     /// The request's `WOLF_TAB_ID`, lowercase; `""` when it has none.
     public let tabId: String
-    /// The drained item to hand to `WolfCoreHandle.wait_on` once the file is placed; `nil` when
+    /// The drained item to hand to `WolfCoreHandle.place_file_waiting` with the file; `nil` when
     /// the request does not wait. Dropping it unhanded ends the command's wait with `1`.
     public let wait: FfiOpenItem?
 
@@ -128,59 +127,5 @@ public enum FileOpenSeam {
     let tabs = ids[front]
     if let selected = windows[front].selected, tabs.contains(selected) { return selected }
     return stacking.recency(tabs).first.map { tabs[$0] }
-  }
-
-  /// The pane of a `PaneChoice`; each index counts `PaneTree.leaves()` depth-first.
-  public enum Placement {
-    /// An editor pane already shows the file: focus it.
-    case focus(Int)
-    /// Open the file in this editor pane.
-    case open(Int)
-    /// Make this preview pane an editor pane showing the file.
-    case convert(Int)
-    /// Split the whole tab, the file in a new editor pane on the left.
-    case splitLeft
-  }
-
-  /// Where §5.2 puts a file in a tab.
-  public struct PaneChoice {
-    /// Whether the tab's zoom, a pane's or the drawer's, is undone first.
-    public let unzoom: Bool
-    public let placement: Placement
-  }
-
-  /// Mirrors wolf-ffi's `mod pane_placement`.
-  enum PanePlacement: UInt8, BridgeDiscriminant {
-    case focus = 0
-    case open = 1
-    case convert = 2
-    case splitLeft = 3
-
-    static let bridgeTable = "pane_placement"
-
-    /// Decodes `FfiPaneChoice.placement()`; an unknown value is reported and is `.splitLeft`,
-    /// a new pane that replaces none.
-    init(ffi: UInt8) {
-      self = Self.decoding(ffi) ?? .splitLeft
-    }
-  }
-
-  /// Core's §5.2 choice for `file` in a tab laid out as `layout`, whose zoomed leaf is marked,
-  /// with leaf `focused` active, `nil` when the drawer is, and its drawer zoomed when
-  /// `drawerZoomed`. `file` is in core's resolved form, as a request's is.
-  public static func choosePane(
-    _ file: String, layout: SavedPaneNode, focused: Int?, drawerZoomed: Bool
-  ) -> PaneChoice {
-    let choice = WindowStateCodec.choosePane(
-      file, layout: layout, focused: focused, drawerZoomed: drawerZoomed)
-    let index = Int(choice.pane())
-    let placement: Placement
-    switch PanePlacement(ffi: choice.placement()) {
-    case .focus: placement = .focus(index)
-    case .open: placement = .open(index)
-    case .convert: placement = .convert(index)
-    case .splitLeft: placement = .splitLeft
-    }
-    return PaneChoice(unzoom: choice.unzoom(), placement: placement)
   }
 }

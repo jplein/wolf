@@ -111,6 +111,8 @@ wolf_nvim_test(
 
 wolf_nvim_test(name = "panes")
 
+wolf_nvim_test(name = "pane_layout")
+
 wolf_nvim_test(name = "grid_frame")
 
 wolf_nvim_test(name = "pane_status")

@@ -29,6 +29,9 @@ final class DrawerLayoutTests: XCTestCase {
   /// expectations.
   private let minPane: Double = 63.0
 
+  /// The drawer's opening share of the pane area, a third.
+  private let oneThird: Double = 1.0 / 3.0
+
   // MARK: - Helpers (ported from EditorInsetTests' `approx` / `assertRectEqual`)
 
   /// Returns whether two doubles are within `eps`.
@@ -60,20 +63,12 @@ final class DrawerLayoutTests: XCTestCase {
       "\(desc): drawerHeight must be \(drawer), got \(dl.drawerHeight)", file: file, line: line)
   }
 
-  // MARK: - defaultWeight constant pinned
-
-  func testDefaultWeightIsOneThird() {
-    XCTAssertEqual(
-      DrawerLayout.defaultWeight, 1.0 / 3.0, accuracy: eps,
-      "DrawerLayout.defaultWeight is pinned at 1/3")
-  }
-
   // MARK: - No drawer: editor fills the whole pane area, no drawer rect
 
   func testNoDrawerFillsEditorHeightAndNilRect() {
     let dl = DrawerLayout(
       paneAreaHeight: evenPaneAreaHeight, hasDrawer: false,
-      weight: DrawerLayout.defaultWeight, minPaneHeight: minPane)
+      weight: oneThird, minPaneHeight: minPane)
 
     XCTAssertEqual(
       dl.editorHeight, evenPaneAreaHeight, accuracy: eps,
@@ -91,10 +86,10 @@ final class DrawerLayoutTests: XCTestCase {
   func testWithDrawerOneThirdBottomStrip() {
     let dl = DrawerLayout(
       paneAreaHeight: evenPaneAreaHeight, hasDrawer: true,
-      weight: DrawerLayout.defaultWeight, minPaneHeight: minPane)
+      weight: oneThird, minPaneHeight: minPane)
 
     // drawerHeight == (600 * 1/3).rounded() == 200; editor takes the rest.
-    let expectedDrawerHeight = (evenPaneAreaHeight * DrawerLayout.defaultWeight).rounded()
+    let expectedDrawerHeight = (evenPaneAreaHeight * oneThird).rounded()
     XCTAssertEqual(
       dl.drawerHeight, expectedDrawerHeight, accuracy: eps,
       "drawerHeight == round(paneAreaHeight * weight)")
@@ -127,10 +122,10 @@ final class DrawerLayoutTests: XCTestCase {
   func testWithDrawerRoundsHeight() {
     let dl = DrawerLayout(
       paneAreaHeight: oddPaneAreaHeight, hasDrawer: true,
-      weight: DrawerLayout.defaultWeight, minPaneHeight: minPane)
+      weight: oneThird, minPaneHeight: minPane)
 
     XCTAssertEqual(
-      dl.drawerHeight, (oddPaneAreaHeight * DrawerLayout.defaultWeight).rounded(),
+      dl.drawerHeight, (oddPaneAreaHeight * oneThird).rounded(),
       accuracy: eps, "drawerHeight rounds paneAreaHeight * weight to a whole pixel")
     XCTAssertEqual(
       dl.editorHeight + dl.drawerHeight, oddPaneAreaHeight, accuracy: eps,
@@ -142,7 +137,7 @@ final class DrawerLayoutTests: XCTestCase {
   func testTinyPaneAreaStaysNonNegative() {
     let dl = DrawerLayout(
       paneAreaHeight: tinyPaneAreaHeight, hasDrawer: true,
-      weight: DrawerLayout.defaultWeight, minPaneHeight: minPane)
+      weight: oneThird, minPaneHeight: minPane)
 
     XCTAssertGreaterThanOrEqual(
       dl.editorHeight, 0.0, "editorHeight is never negative even for a tiny pane area")
@@ -339,25 +334,5 @@ final class DrawerLayoutTests: XCTestCase {
       paneAreaHeight: 0, hasDrawer: true, weight: 1.0 / 3.0, minPaneHeight: 63,
       editor: 0, drawer: 0,
       "a zero pane area with a drawer gives (0, 0)")
-  }
-
-  /// S9: a saved share restores only when it is a fraction strictly inside the pane area, since a
-  /// non-finite weight collapses the layout to zero heights and 0 or 1 leaves one side empty.
-  func testARestoredShareIsKeptOnlyWhenItIsAFractionOfTheArea() {
-    XCTAssertEqual(
-      DrawerLayout.restoredWeight(0.5), 0.5,
-      "a saved share of 0.5 must restore as 0.5; \(DrawerLayout.defaultWeight) means every"
-        + " saved share is replaced by the default")
-    XCTAssertEqual(
-      DrawerLayout.restoredWeight(0.05), 0.05,
-      "a small saved share inside (0, 1) must be kept; the minimum height floors it on layout")
-    let rejected: [Double] = [.nan, .infinity, -.infinity, 0, 1, -0.2, 1.4]
-    for share in rejected {
-      XCTAssertEqual(
-        DrawerLayout.restoredWeight(share), DrawerLayout.defaultWeight,
-        "a saved share of \(share) is no fraction strictly between 0 and 1, so it must restore"
-          + " as the default \(DrawerLayout.defaultWeight); \(share) itself means the share is"
-          + " returned unchecked")
-    }
   }
 }

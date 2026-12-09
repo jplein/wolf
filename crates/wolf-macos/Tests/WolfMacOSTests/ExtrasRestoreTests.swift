@@ -8,8 +8,8 @@ import XCTest
 
 /// The extras of `specs/application-state.md` §5 restored the way the launch restores them: a
 /// tab submitted through `WindowStateCodec` and flushed, read back with `load`, and handed to
-/// `PaneContainerView.requestLayoutRebuild(_:tab:focused:drawer:)` with its `rebuild`, over a
-/// real core, Neovim and `/bin/sh`.
+/// `PaneContainerView.requestLayoutRebuild(_:tab:)` with its `rebuild`, over a real core,
+/// Neovim and `/bin/sh`.
 ///
 /// Panes are told apart by the file their window shows, read with `win_buffer`, and the drawer
 /// by the terminal session its window shows. A focus or a zoom is sampled at every wake of a
@@ -121,8 +121,8 @@ final class ExtrasRestoreTests: XCTestCase {
 
     XCTAssertEqual(
       container.drawerShare, 0.5,
-      "the restored drawer's share must be the saved 0.5; \(DrawerLayout.defaultWeight) means the"
-        + " restore ignores the saved share")
+      "the restored drawer's share must be the saved 0.5, not \(container.drawerShare); the"
+        + " opening third means the restore ignores the saved share")
     let mid = container.bounds.height - (container.bounds.height * 0.5).rounded()
     guard let frame = container.visiblePaneFrames[drawer.win] else {
       XCTFail(
@@ -302,6 +302,85 @@ final class ExtrasRestoreTests: XCTestCase {
         + " failed start")
   }
 
+  // MARK: - The views a restore seeds
+
+  /// A restored tab's saved views reach the view: the edit leaf's cursor and top line in
+  /// `paneViews`, and the preview leaf's scroll in `pendingSavedScrolls`, keyed by its window,
+  /// which no page loads offscreen to consume.
+  func testARestoreSeedsTheSavedViewsAndAPreviewsScroll() {
+    guard let dir = LiveCore.scratchDirectory(),
+      let paths = write(["edited.md", "previewed.md"], lines: 30, in: dir)
+    else { return }
+    let edited = SavedPaneView(cursor: .init(line: 12, col: 2), topLine: 5)
+    let scrolled = SavedPaneView(scroll: 0.5)
+    let tab = RestoreSeam.SavedTab(
+      cwd: dir, sidebarVisible: true,
+      layout: .split(
+        orientation: .vertical, weights: [0.5, 0.5],
+        children: [
+          .leaf(path: paths[0], preview: false, view: edited),
+          .leaf(path: paths[1], preview: true, view: scrolled),
+        ]),
+      focused: .pane(0))
+    guard save(tab), let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    guard restoreSaved(fixture) else { return }
+    let container = fixture.container
+
+    let restored = fixture.wake {
+      container.published.restore == .restored && container.paneCount == 2
+    }
+    XCTAssertTrue(
+      restored,
+      "premise: the restore must end restored with two panes: phase"
+        + " \(container.published.restore), \(container.paneCount) pane(s)")
+    guard restored else { return }
+    let leaves = container.paneLayout?.leaves() ?? []
+    guard leaves.count == 2, let previewWin = container.panes[leaves[1]]?.win else {
+      XCTFail("premise: both restored leaves must be bound: leaves \(leaves)")
+      return
+    }
+    XCTAssertEqual(
+      container.paneViews[leaves[0]], edited,
+      "the edit leaf \(leaves[0]) must carry its saved view \(edited), not"
+        + " \(String(describing: container.paneViews[leaves[0]])). nil means the restore seeded"
+        + " no view, so the next save drops the saved cursor and top line")
+    XCTAssertEqual(
+      container.pendingSavedScrolls[previewWin], 0.5,
+      "the preview leaf's window \(previewWin) must hold its saved scroll 0.5; pending scrolls"
+        + " \(container.pendingSavedScrolls). An entry under another key means the scroll is"
+        + " keyed by something other than the leaf's window")
+  }
+
+  // MARK: - A restore over more than one pane
+
+  /// A restore requested while two panes are bound fails, and the two panes stay.
+  func testARestoreWithTwoPanesBoundFailsAndKeepsThem() {
+    guard let dir = LiveCore.scratchDirectory(),
+      let paths = write(["lone.md"], lines: 3, in: dir)
+    else { return }
+    let tab = RestoreSeam.SavedTab(
+      cwd: dir, sidebarVisible: true, layout: .leaf(path: paths[0], preview: false))
+    guard save(tab), let fixture = TerminalViewFixture() else { return }
+    defer { fixture.shutdown() }
+    let container = fixture.container
+
+    container.splitActivePane(.vertical)
+    let split = fixture.wake { container.paneCount == 2 }
+    XCTAssertTrue(
+      split, "premise: the split must bind a second pane: \(container.paneCount) pane(s)")
+    guard split, restoreSaved(fixture) else { return }
+
+    let failed = fixture.wake { container.restoreFailed }
+    XCTAssertTrue(
+      failed,
+      "a restore requested over two bound panes must fail: phase"
+        + " \(container.published.restore). false keeps the saved tab from persisting its"
+        + " failure, so the view's two panes overwrite it")
+    XCTAssertEqual(
+      container.paneCount, 2, "the failed restore must keep both panes bound")
+  }
+
   // MARK: - Helpers
 
   /// Writes `lines` numbered lines to each of `names` in `dir` and returns their paths; `nil`,
@@ -352,8 +431,7 @@ final class ExtrasRestoreTests: XCTestCase {
         file: file, line: line)
       return false
     }
-    fixture.container.requestLayoutRebuild(
-      rebuild.layout, tab: rebuild.tab, focused: rebuild.focused, drawer: rebuild.drawer)
+    fixture.container.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
     return true
   }
 

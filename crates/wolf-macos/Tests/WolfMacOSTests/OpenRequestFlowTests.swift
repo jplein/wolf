@@ -614,8 +614,7 @@ final class OpenRequestFlowTests: XCTestCase {
       XCTFail("premise: the saved tab must load back with a rebuild")
       return
     }
-    container.requestLayoutRebuild(
-      rebuild.layout, tab: rebuild.tab, focused: rebuild.focused, drawer: rebuild.drawer)
+    container.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
 
     container.openFile(f)
     var shown: [String] = []
@@ -640,7 +639,8 @@ final class OpenRequestFlowTests: XCTestCase {
         + " active means the open ran before the rebuild and the rebuild replaced it")
     XCTAssertEqual(
       container.paneCount, 2,
-      "opening a file already shown must not split or close a pane: \(container.paneLayout)")
+      "opening a file already shown must not split or close a pane:"
+        + " \(String(describing: container.paneLayout))")
   }
 
   /// E12: two files opened before the first bind both open: the first is loaded in Neovim, the
@@ -734,8 +734,9 @@ final class OpenRequestFlowTests: XCTestCase {
     XCTAssertEqual(
       wolf.terminationStatus, 0,
       "wolf --wait must exit 0 when its buffer closes; 1 means the wait was dropped on its way"
-        + " to the core: Request(owning:) kept no item, openFile never called wait_on, or"
-        + " WolfCoreHandle.wait_on dropped it. stderr: \(stderr ?? "")")
+        + " to the core: Request(owning:) kept no item, openFile never called"
+        + " place_file_waiting, or WolfCoreHandle.place_file_waiting dropped it. stderr:"
+        + " \(stderr ?? "")")
   }
 
   // MARK: - Helpers
@@ -882,25 +883,24 @@ final class OpenRequestFlowTests: XCTestCase {
     }
   }
 
-  private func leafIds(_ layout: PaneLayout) -> [PaneId] {
-    switch layout {
-    case .leaf(let id): return [id]
-    case .split(_, let children, _): return children.flatMap(leafIds)
-    }
+  private func leafIds(_ layout: PaneLayout?) -> [PaneId] {
+    layout?.leaves() ?? []
   }
 
   /// The layout written as `v[…]` and `h[…]` of each leaf's kind.
-  private func shape(_ layout: PaneLayout, _ contents: [PaneId: SessionSeam.LeafContent]) -> String
+  private func shape(_ layout: PaneLayout?, _ contents: [PaneId: SessionSeam.LeafContent]) -> String
   {
     switch layout {
-    case .leaf(let id):
+    case nil:
+      return "no tree"
+    case .leaf(let id)?:
       switch contents[id] {
       case .buffer?: return "buffer"
       case .terminal?: return "terminal"
       case .preview?: return "preview"
       default: return "unreported"
       }
-    case .split(let orientation, let children, _):
+    case .split(let orientation, let children, _)?:
       let kind = orientation == .vertical ? "v" : "h"
       return kind + "[" + children.map { shape($0, contents) }.joined(separator: ", ") + "]"
     }

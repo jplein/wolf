@@ -11,7 +11,7 @@ final class PaneOcclusionTests: XCTestCase {
 
   /// The grid rect's left edge (px).
   private let gridX: Double = 100.0
-  /// The grid rect's top edge (px). `Rect.y` grows DOWNWARD (see `PaneTree.swift`).
+  /// The grid rect's top edge (px). `Rect.y` grows DOWNWARD (see `PaneLayout.swift`).
   private let gridY: Double = 200.0
   /// The grid rect's width (px).
   private let gridW: Double = 400.0

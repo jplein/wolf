@@ -12,13 +12,13 @@ A tree split carries its orientation, one weight per child and its children: a `
 
 `shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
 
-Neither front-end reads the layout yet: each keeps a pane tree of its own and drains the intents itself.
+The macOS front-end reads the layout. GNOME's keeps a pane tree of its own and drains the intents itself.
 
 ## Layout operations
 
 `pane_op` takes the operations, and every one but a split or a close is in the published layout when it returns.
 
-- **Split** and **Close** act on the active pane. When Neovim's current window is not the active pane's, a focus of it is queued first. Neovim decides: a split arrives as a split intent, and a close as the window going.
+- **Split** and **Close** act on the active pane: a focus of its window is queued first, so they act on it even while Neovim's current window lags it. Neovim decides: a split arrives as a split intent, and a close as the window going.
 - **Resize** moves one divider of the tree, named by the split's child indices from the root and the divider's index, as [Sizes](#sizes) says.
 - **Resize Drawer** sets the drawer's share of the pane area's height, as [Sizes](#sizes) says.
 - **Focus** makes a pane active at once and moves Neovim to its window, as [Focus](#focus) says.

@@ -65,9 +65,6 @@ public func wolf_ffi_app_state_project_state<GenericIntoRustString: IntoRustStri
 public func wolf_ffi_app_state_project_tab<GenericIntoRustString: IntoRustString>(_ directory: GenericIntoRustString) -> FfiProjectTab {
     FfiProjectTab(ptr: __swift_bridge__$wolf_ffi_app_state_project_tab({ let rustString = directory.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
-public func wolf_ffi_app_state_choose_pane<GenericIntoRustString: IntoRustString>(_ file: GenericIntoRustString) -> FfiPaneChoice {
-    FfiPaneChoice(ptr: __swift_bridge__$wolf_ffi_app_state_choose_pane({ let rustString = file.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
-}
 public func wolf_ffi_app_state_project_directory<GenericIntoRustString: IntoRustString>(_ file: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_app_state_project_directory({ let rustString = file.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
@@ -82,6 +79,12 @@ public func wolf_ffi_open_drain() -> RustVec<FfiOpenItem> {
 }
 public func wolf_ffi_open_item<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString) -> FfiOpenItem {
     FfiOpenItem(ptr: __swift_bridge__$wolf_ffi_open_item({ let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_min_pane_cols() -> UInt16 {
+    __swift_bridge__$wolf_ffi_min_pane_cols()
+}
+public func wolf_ffi_min_pane_rows() -> UInt16 {
+    __swift_bridge__$wolf_ffi_min_pane_rows()
 }
 public func wolf_ffi_command_kind_end() -> UInt8 {
     __swift_bridge__$wolf_ffi_command_kind_end()
@@ -537,6 +540,62 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$wait_on(ptr, item.ptr)
     }
 
+    public func sync_panes() -> Bool {
+        __swift_bridge__$WolfCoreHandle$sync_panes(ptr)
+    }
+
+    public func pane_layout() -> FfiPaneLayout {
+        FfiPaneLayout(ptr: __swift_bridge__$WolfCoreHandle$pane_layout(ptr))
+    }
+
+    public func pane_split(_ orientation: UInt8) {
+        __swift_bridge__$WolfCoreHandle$pane_split(ptr, orientation)
+    }
+
+    public func pane_close() {
+        __swift_bridge__$WolfCoreHandle$pane_close(ptr)
+    }
+
+    public func pane_toggle_zoom() {
+        __swift_bridge__$WolfCoreHandle$pane_toggle_zoom(ptr)
+    }
+
+    public func pane_toggle_drawer() {
+        __swift_bridge__$WolfCoreHandle$pane_toggle_drawer(ptr)
+    }
+
+    public func pane_resize(_ path: RustVec<UInt32>, _ boundary: UInt32, _ fraction: Double) {
+        __swift_bridge__$WolfCoreHandle$pane_resize(ptr, { let val = path; val.isOwned = false; return val.ptr }(), boundary, fraction)
+    }
+
+    public func pane_resize_drawer(_ share: Double) {
+        __swift_bridge__$WolfCoreHandle$pane_resize_drawer(ptr, share)
+    }
+
+    public func pane_focus(_ pane: UInt64) {
+        __swift_bridge__$WolfCoreHandle$pane_focus(ptr, pane)
+    }
+
+    public func pane_set_area(_ cols: UInt16, _ rows: UInt16) {
+        __swift_bridge__$WolfCoreHandle$pane_set_area(ptr, cols, rows)
+    }
+
+    public func place_file<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString, _ line: UInt64, _ col: UInt64) {
+        __swift_bridge__$WolfCoreHandle$place_file(ptr, { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), line, col)
+    }
+
+    public func place_file_waiting<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString, _ line: UInt64, _ col: UInt64, _ item: FfiOpenItemRef) {
+        __swift_bridge__$WolfCoreHandle$place_file_waiting(ptr, { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), line, col, item.ptr)
+    }
+
+    public func other_pane_window(_ prefer_right: Bool) -> Optional<Int64> {
+        __swift_bridge__$WolfCoreHandle$other_pane_window(ptr, prefer_right).intoSwiftRepr()
+    }
+
+    public func restore_panes(_ tab: FfiAppTabRef) {
+        __swift_bridge__$WolfCoreHandle$restore_panes(ptr, tab.ptr)
+    }
+
     public func liveness() -> UInt8 {
         __swift_bridge__$WolfCoreHandle$liveness(ptr)
     }
@@ -673,10 +732,6 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$toggle_terminal(ptr)
     }
 
-    public func try_toggle_terminal() -> Bool {
-        __swift_bridge__$WolfCoreHandle$try_toggle_terminal(ptr)
-    }
-
     public func toggle_full_width() {
         __swift_bridge__$WolfCoreHandle$toggle_full_width(ptr)
     }
@@ -743,10 +798,6 @@ extension WolfCoreHandleRef {
 
     public func edit_in_other(_ target_win: Int64) -> Int64 {
         __swift_bridge__$WolfCoreHandle$edit_in_other(ptr, target_win)
-    }
-
-    public func open_split_left<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString) -> Int64 {
-        __swift_bridge__$WolfCoreHandle$open_split_left(ptr, { let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 
     public func assign_tab_id() -> RustString {
@@ -2811,94 +2862,6 @@ extension FfiProjectTab: Vectorizable {
 }
 
 
-public class FfiPaneChoice: FfiPaneChoiceRefMut {
-    var isOwned: Bool = true
-
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-
-    deinit {
-        if isOwned {
-            __swift_bridge__$FfiPaneChoice$_free(ptr)
-        }
-    }
-}
-public class FfiPaneChoiceRefMut: FfiPaneChoiceRef {
-    public override init(ptr: UnsafeMutableRawPointer) {
-        super.init(ptr: ptr)
-    }
-}
-public class FfiPaneChoiceRef {
-    var ptr: UnsafeMutableRawPointer
-
-    public init(ptr: UnsafeMutableRawPointer) {
-        self.ptr = ptr
-    }
-}
-extension FfiPaneChoiceRef {
-    public func unzoom() -> Bool {
-        __swift_bridge__$FfiPaneChoice$unzoom(ptr)
-    }
-
-    public func placement() -> UInt8 {
-        __swift_bridge__$FfiPaneChoice$placement(ptr)
-    }
-
-    public func pane() -> UInt32 {
-        __swift_bridge__$FfiPaneChoice$pane(ptr)
-    }
-}
-extension FfiPaneChoice: Vectorizable {
-    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
-        __swift_bridge__$Vec_FfiPaneChoice$new()
-    }
-
-    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
-        __swift_bridge__$Vec_FfiPaneChoice$drop(vecPtr)
-    }
-
-    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiPaneChoice) {
-        __swift_bridge__$Vec_FfiPaneChoice$push(vecPtr, {value.isOwned = false; return value.ptr;}())
-    }
-
-    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
-        let pointer = __swift_bridge__$Vec_FfiPaneChoice$pop(vecPtr)
-        if pointer == nil {
-            return nil
-        } else {
-            return (FfiPaneChoice(ptr: pointer!) as! Self)
-        }
-    }
-
-    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPaneChoiceRef> {
-        let pointer = __swift_bridge__$Vec_FfiPaneChoice$get(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiPaneChoiceRef(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPaneChoiceRefMut> {
-        let pointer = __swift_bridge__$Vec_FfiPaneChoice$get_mut(vecPtr, index)
-        if pointer == nil {
-            return nil
-        } else {
-            return FfiPaneChoiceRefMut(ptr: pointer!)
-        }
-    }
-
-    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiPaneChoiceRef> {
-        UnsafePointer<FfiPaneChoiceRef>(OpaquePointer(__swift_bridge__$Vec_FfiPaneChoice$as_ptr(vecPtr)))
-    }
-
-    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
-        __swift_bridge__$Vec_FfiPaneChoice$len(vecPtr)
-    }
-}
-
-
 public class FfiOpenItem: FfiOpenItemRefMut {
     var isOwned: Bool = true
 
@@ -3527,6 +3490,138 @@ extension FfiLayoutIntent: Vectorizable {
 
     public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
         __swift_bridge__$Vec_FfiLayoutIntent$len(vecPtr)
+    }
+}
+
+
+public class FfiPaneLayout: FfiPaneLayoutRefMut {
+    var isOwned: Bool = true
+
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+
+    deinit {
+        if isOwned {
+            __swift_bridge__$FfiPaneLayout$_free(ptr)
+        }
+    }
+}
+public class FfiPaneLayoutRefMut: FfiPaneLayoutRef {
+    public override init(ptr: UnsafeMutableRawPointer) {
+        super.init(ptr: ptr)
+    }
+}
+public class FfiPaneLayoutRef {
+    var ptr: UnsafeMutableRawPointer
+
+    public init(ptr: UnsafeMutableRawPointer) {
+        self.ptr = ptr
+    }
+}
+extension FfiPaneLayoutRef {
+    public func version() -> UInt64 {
+        __swift_bridge__$FfiPaneLayout$version(ptr)
+    }
+
+    public func node_panes() -> RustVec<UInt64> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$node_panes(ptr))
+    }
+
+    public func node_orientations() -> RustVec<UInt8> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$node_orientations(ptr))
+    }
+
+    public func node_children() -> RustVec<UInt32> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$node_children(ptr))
+    }
+
+    public func node_weights() -> RustVec<Double> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$node_weights(ptr))
+    }
+
+    public func drawer() -> UInt64 {
+        __swift_bridge__$FfiPaneLayout$drawer(ptr)
+    }
+
+    public func active() -> UInt64 {
+        __swift_bridge__$FfiPaneLayout$active(ptr)
+    }
+
+    public func zoomed() -> UInt64 {
+        __swift_bridge__$FfiPaneLayout$zoomed(ptr)
+    }
+
+    public func drawer_share() -> Double {
+        __swift_bridge__$FfiPaneLayout$drawer_share(ptr)
+    }
+
+    public func pane_ids() -> RustVec<UInt64> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_ids(ptr))
+    }
+
+    public func pane_wins() -> RustVec<Int64> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_wins(ptr))
+    }
+
+    public func pane_grids() -> RustVec<UInt64> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_grids(ptr))
+    }
+
+    public func pane_terminals() -> RustVec<UInt64> {
+        RustVec(ptr: __swift_bridge__$FfiPaneLayout$pane_terminals(ptr))
+    }
+
+    public func restore() -> UInt8 {
+        __swift_bridge__$FfiPaneLayout$restore(ptr)
+    }
+}
+extension FfiPaneLayout: Vectorizable {
+    public static func vecOfSelfNew() -> UnsafeMutableRawPointer {
+        __swift_bridge__$Vec_FfiPaneLayout$new()
+    }
+
+    public static func vecOfSelfFree(vecPtr: UnsafeMutableRawPointer) {
+        __swift_bridge__$Vec_FfiPaneLayout$drop(vecPtr)
+    }
+
+    public static func vecOfSelfPush(vecPtr: UnsafeMutableRawPointer, value: FfiPaneLayout) {
+        __swift_bridge__$Vec_FfiPaneLayout$push(vecPtr, {value.isOwned = false; return value.ptr;}())
+    }
+
+    public static func vecOfSelfPop(vecPtr: UnsafeMutableRawPointer) -> Optional<Self> {
+        let pointer = __swift_bridge__$Vec_FfiPaneLayout$pop(vecPtr)
+        if pointer == nil {
+            return nil
+        } else {
+            return (FfiPaneLayout(ptr: pointer!) as! Self)
+        }
+    }
+
+    public static func vecOfSelfGet(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPaneLayoutRef> {
+        let pointer = __swift_bridge__$Vec_FfiPaneLayout$get(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiPaneLayoutRef(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfGetMut(vecPtr: UnsafeMutableRawPointer, index: UInt) -> Optional<FfiPaneLayoutRefMut> {
+        let pointer = __swift_bridge__$Vec_FfiPaneLayout$get_mut(vecPtr, index)
+        if pointer == nil {
+            return nil
+        } else {
+            return FfiPaneLayoutRefMut(ptr: pointer!)
+        }
+    }
+
+    public static func vecOfSelfAsPtr(vecPtr: UnsafeMutableRawPointer) -> UnsafePointer<FfiPaneLayoutRef> {
+        UnsafePointer<FfiPaneLayoutRef>(OpaquePointer(__swift_bridge__$Vec_FfiPaneLayout$as_ptr(vecPtr)))
+    }
+
+    public static func vecOfSelfLen(vecPtr: UnsafeMutableRawPointer) -> UInt {
+        __swift_bridge__$Vec_FfiPaneLayout$len(vecPtr)
     }
 }
 

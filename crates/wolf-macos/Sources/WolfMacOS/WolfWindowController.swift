@@ -212,15 +212,14 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       handle: handle, metrics: metrics, optionAsAlt: config.macos_option_as_alt())
     self.paneContainer = paneContainer
 
-    // A divider drag (or a restore rebuild) persists the whole-tree snapshot.
+    // A divider drag (or a restore) persists the whole-tree snapshot.
     paneContainer.onLayoutChanged = { [weak self] in
       self?.coordinator?.scheduleStateSnapshot()
     }
     // Rebuild any saved layout, including a single leaf, which reopens its file or preview in the
     // tab's sole window.
     if let rebuild = restoredTab?.rebuild {
-      paneContainer.requestLayoutRebuild(
-        rebuild.layout, tab: rebuild.tab, focused: rebuild.focused, drawer: rebuild.drawer)
+      paneContainer.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
     }
 
     // The sidebar owns its own file-search session. `start()` waits for the end of this method,
@@ -370,8 +369,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     tabCore.view = self
   }
 
-  /// Drives this window's render wake, by `WakePass.decide`. The full pass applies layout
-  /// intents, redraws every pane and the cmdline strip, then reveals/bolds the current buffer
+  /// Drives this window's render wake, by `WakePass.decide`. The full pass reads core's pane
+  /// layout, redraws every pane and the cmdline strip, then reveals/bolds the current buffer
   /// in the sidebar; the terminal pass repaints only the terminal panes; a skipped wake runs
   /// nothing. Paints only: the tab core calls `drainAndDispatchCommands()` after it, in every
   /// liveness state.
@@ -386,7 +385,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       let generation = handle.snapshot_generation()
       switch WakePass.decide(
         generation: generation, painted: paintedGeneration,
-        intentsPending: handle.has_pending_intents(),
+        layoutChanged: handle.sync_panes(),
         backgroundTab: paneContainer.isBackgroundTab)
       {
       case .skip:
@@ -400,8 +399,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
 
     paneContainer?.onRenderWake()
-    // Two lock-free snapshot reads, no RPC. Must run after the pane container reconciles
-    // `activePane`, so `historyWin` addresses the pane the user now sees.
+    // Two lock-free snapshot reads, no RPC. Must run after the pane container reads core's
+    // layout, so `historyWin` addresses the pane the user now sees.
     window?.refreshHistoryToolbar(canBack: historyCanBack, canForward: historyCanForward)
     // An empty-state window never scans or reroots; the first wake after `didOpenFolder()` reroots
     // the tree at the opened folder.
@@ -453,8 +452,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     paneContainer?.flashRestartNotice()
   }
 
-  /// Resets the pane container to one fresh pane after a crash-restart, which the
-  /// next render wake binds to the new nvim's window.
+  /// Resets the pane container after a crash-restart; core's pane model binds the new
+  /// nvim's window on a later sync.
   func resetAfterRestart() {
     paneContainer?.resetAfterRestart()
   }
@@ -475,18 +474,6 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// and version-gated like `onTreeWake()`.
   func onSearchWake() {
     search?.scheduleRefresh()
-  }
-
-  /// This view's terminal panes' sessions and whether its drawer is open, captured
-  /// BEFORE a restart drops the window bindings; nothing when no pane container exists.
-  func capturedTerminals() -> (splits: [UInt64], drawerOpen: Bool) {
-    paneContainer?.capturedTerminals() ?? ([], false)
-  }
-
-  /// Hands a crash-restart's terminal restore to the pane container, which runs it once
-  /// this view's first pane binds.
-  func requestTerminalRestore(_ steps: [LivenessSeam.TerminalRestoreStep]) {
-    paneContainer?.requestTerminalRestore(steps)
   }
 
   /// Transitions this window from the empty state into an open project on a typed `:cd`:
@@ -881,10 +868,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Reads this view's live state into the tab it persists, each pane's view being its
   /// last capture.
   private func liveTab() -> SessionSeam.TabGather {
-    guard let paneContainer, let handle else { return .refuse }
+    guard let paneContainer, let handle, let layout = paneContainer.paneLayout else {
+      return .refuse
+    }
     return SessionSeam.gatherTab(
       hasFolder: hasFolder, cwd: handle.cwd().toString(),
-      sidebarVisible: sidebarVisible, layout: paneContainer.paneLayout,
+      sidebarVisible: sidebarVisible, layout: layout,
       content: paneContainer.leafContents(), zoomed: paneContainer.zoomedPaneId,
       views: paneContainer.paneViews, active: paneContainer.activePaneId,
       drawer: SessionSeam.LiveDrawer(
@@ -939,8 +928,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// toolbar buttons: this VIEW's active pane, falling back to core's global
   /// `active_win()` before the container has bound one. `0` when neither resolves.
   ///
-  /// The container's own `activeWin` is PREFERRED because `activePane` is the pane
-  /// the user is looking at. The terminal drawer's pane IS in `panes`, but core never
+  /// The container's own `activeWin` is PREFERRED because its active pane, core's, is the
+  /// pane the user is looking at. The terminal drawer's pane IS in `panes`, but core never
   /// gives it history, so `historyCanBack` correctly reports `false` when it is
   /// focused.
   var historyWin: Int64 {

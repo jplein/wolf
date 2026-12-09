@@ -71,10 +71,9 @@ use std::time::Duration;
 
 use wolf_core::app_state as app;
 use wolf_core::{
-    choose_pane, project_directory, AppStateStore, BufInfo, Command, CommandMru, CoreConfig,
-    FileSearch, GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget, OpenWait,
-    PaletteWindow, PaneChoice, ResolvedStyle, Rgb, SearchSession, TabId, TerminalFrame, WakeFn,
-    WolfCore,
+    project_directory, AppStateStore, BufInfo, Command, CommandMru, CoreConfig, FileSearch,
+    GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget, OpenWait, PaletteWindow,
+    ResolvedStyle, Rgb, SearchSession, TabId, TerminalFrame, WakeFn, WolfCore,
 };
 
 use discriminants::{
@@ -220,8 +219,8 @@ mod ffi {
         // Resizes a single window `grid` (in cells); nvim echoes the authoritative
         // size back via `grid_resize`.
         fn resize_grid(&self, grid: u64, cols: u16, rows: u16);
-        // Drains and returns all pending layout intents (splits + focus moves) in
-        // arrival order. `FfiLayoutIntent` is opaque so a `Vec` is supported.
+        // Drains and returns all pending layout intents (splits + focus moves) in arrival order;
+        // a caller that reads `pane_layout` never calls it. `FfiLayoutIntent` is opaque.
         fn drain_intents(&self) -> Vec<FfiLayoutIntent>;
         // Whether a layout intent waits for `drain_intents`; false for a gone core.
         fn has_pending_intents(&self) -> bool;
@@ -243,6 +242,39 @@ mod ffi {
         // Hands `item`'s wait to this core, queued behind the file's placement; a wait it cannot
         // take ends with 1.
         fn wait_on(&self, item: &FfiOpenItem);
+        // Advances core's pane model from what Neovim reported and publishes the layout; whether
+        // the layout changed. Called on each wake; false for a gone core.
+        fn sync_panes(&self) -> bool;
+        // The pane layout last published; version 0 and no pane for a gone core.
+        fn pane_layout(&self) -> FfiPaneLayout;
+        // Splits the active pane along an `orientation` discriminant; an unknown one does nothing.
+        fn pane_split(&self, orientation: u8);
+        // Closes the active pane, as Neovim decides.
+        fn pane_close(&self);
+        // Zooms the active pane, or unzooms.
+        fn pane_toggle_zoom(&self);
+        // Opens, focuses or hides the drawer.
+        fn pane_toggle_drawer(&self);
+        // Moves divider `boundary` of the split at child-index `path` so its left or top child
+        // takes `fraction` of the pair.
+        fn pane_resize(&self, path: Vec<u32>, boundary: u32, fraction: f64);
+        // Sets the drawer's share of the pane area's height.
+        fn pane_resize_drawer(&self, share: f64);
+        // Makes pane `pane` active at once and moves Neovim to its window.
+        fn pane_focus(&self, pane: u64);
+        // The pane area's size in cells, which a resize keeps the smallest pane in.
+        fn pane_set_area(&self, cols: u16, rows: u16);
+        // Opens `path` in the pane core's pane model chooses, at 1-based `line` and `col` when
+        // `line` is not 0.
+        fn place_file(&self, path: String, line: u64, col: u64);
+        // As `place_file`, handing the tab `item`'s wait once the file is placed; a gone core ends
+        // the wait with 1.
+        fn place_file_waiting(&self, path: String, line: u64, col: u64, item: &FfiOpenItem);
+        // The window Preview or Edit in Another Pane binds into: 0 to split, none from the drawer,
+        // with no pane or for a gone core.
+        fn other_pane_window(&self, prefer_right: bool) -> Option<i64>;
+        // Restores saved tab `tab` into core's pane model once its first pane binds.
+        fn restore_panes(&self, tab: &FfiAppTab);
         // `mod liveness`, a lock-free read with no RPC, polled on each wake to drive the crash/stall
         // overlay. DEAD when the core is gone.
         fn liveness(&self) -> u8;
@@ -345,9 +377,6 @@ mod ffi {
         // Toggles the terminal drawer through `WolfCore::toggle_terminal`, which
         // starts the drawer's session when none is live.
         fn toggle_terminal(&self);
-        // Toggles as `toggle_terminal` does and answers whether the toggle was queued: false
-        // when the drawer's session could not start, or once the core is gone.
-        fn try_toggle_terminal(&self) -> bool;
         // Toggles content width between the `PaneContainerView.maxGridCols` cap and full pane width
         // via the `wolf_toggle_full_width` Lua helper, which targets a preview scratch's source buffer.
         fn toggle_full_width(&self);
@@ -399,9 +428,6 @@ mod ffi {
         // Edits the active preview's source in `target_win` if usable, else splits (source lands
         // left), and focuses that pane. Blocks briefly; returns the bound bufnr, 0 on failure.
         fn edit_in_other(&self, target_win: i64) -> i64;
-        // Splits the whole tab with `path` in a new current window on the left, and returns its
-        // handle. No Split intent follows. Blocks briefly; 0 on failure.
-        fn open_split_left(&self, path: String) -> i64;
         // Mints a fresh tab ID, gives it to the core for the terminal sessions it starts, and
         // returns it lowercase; "" once the core is gone.
         fn assign_tab_id(&self) -> String;
@@ -878,23 +904,9 @@ mod ffi {
         // The tab Open Folder focuses for `directory`, by `app_state::project_tab` over the
         // scratch and its recency. Clears nothing and never opens the store.
         fn wolf_ffi_app_state_project_tab(directory: String) -> FfiProjectTab;
-        // Where `file` goes in the scratch's last window's last tab, by `file_open::choose_pane`.
-        // Reads the scratch only.
-        fn wolf_ffi_app_state_choose_pane(file: String) -> FfiPaneChoice;
         // `file`'s project directory, by `file_open::project_directory` over the directories of
         // every scratch tab. Reads the scratch only.
         fn wolf_ffi_app_state_project_directory(file: String) -> String;
-    }
-
-    extern "Rust" {
-        type FfiPaneChoice;
-
-        // Whether the tab's zoom is undone first.
-        fn unzoom(&self) -> bool;
-        // A `pane_placement` discriminant.
-        fn placement(&self) -> u8;
-        // The depth-first pane index the placement names; 0 for `SPLIT_LEFT`.
-        fn pane(&self) -> u32;
     }
 
     extern "Rust" {
@@ -1021,6 +1033,44 @@ mod ffi {
         // For a SPLIT: the new window handle; for a DRAWER_OPEN: the new drawer
         // window handle; 0 for a FOCUS_DIR.
         fn win(&self) -> i64;
+    }
+
+    extern "Rust" {
+        type FfiPaneLayout;
+
+        // 0 before anything is published, then one more per published change.
+        fn version(&self) -> u64;
+        // Per tree node in pre-order, a split before its children: a leaf's pane id, 0 for a split.
+        fn node_panes(&self) -> Vec<u64>;
+        // Per node: a split's `orientation` discriminant, 0 for a leaf.
+        fn node_orientations(&self) -> Vec<u8>;
+        // Per node: a split's child count, 0 for a leaf.
+        fn node_children(&self) -> Vec<u32>;
+        // Per node: its weight in its parent split, 1 for the root.
+        fn node_weights(&self) -> Vec<f64>;
+        // The drawer's, the active and the zoomed pane's id; 0 for none.
+        fn drawer(&self) -> u64;
+        fn active(&self) -> u64;
+        fn zoomed(&self) -> u64;
+        // The drawer's share of the pane area's height.
+        fn drawer_share(&self) -> f64;
+        // Per bound pane, the tree's leaves depth-first then the drawer: its id, window, grid and
+        // terminal session, 0 for no grid or session.
+        fn pane_ids(&self) -> Vec<u64>;
+        fn pane_wins(&self) -> Vec<i64>;
+        fn pane_grids(&self) -> Vec<u64>;
+        fn pane_terminals(&self) -> Vec<u64>;
+        // A `restore_phase` discriminant.
+        fn restore(&self) -> u8;
+    }
+
+    extern "Rust" {
+        // A free fn needing no live core: the fewest columns a resize leaves either side of a
+        // divider, `wolf_core::MIN_PANE_COLS`.
+        fn wolf_ffi_min_pane_cols() -> u16;
+        // A free fn needing no live core: the fewest rows a resize leaves either side of a
+        // divider, the drawer's included, `wolf_core::MIN_PANE_ROWS`.
+        fn wolf_ffi_min_pane_rows() -> u16;
     }
 
     extern "Rust" {
@@ -1988,28 +2038,6 @@ pub struct FfiProjectTab {
     found: Option<(usize, usize)>,
 }
 
-/// Where `file` goes in the scratch's last window's last tab, by
-/// [`wolf_core::choose_pane`]: the front-end feeds the one tab it asks about. With no tab, a
-/// default tab answers [`PanePlacement::SplitLeft`](wolf_core::PanePlacement::SplitLeft).
-///
-/// Reads the scratch only, like [`wolf_ffi_app_state_project_tab`].
-#[must_use]
-pub fn wolf_ffi_app_state_choose_pane(file: String) -> FfiPaneChoice {
-    guarded(None, FfiPaneChoice::split_left(), || {
-        let scratch = app_scratch();
-        let tab = scratch
-            .state
-            .windows
-            .last()
-            .and_then(|window| window.tabs.last())
-            .map(|tab| tab.content.clone())
-            .unwrap_or_default();
-        FfiPaneChoice {
-            choice: choose_pane(&tab, std::path::Path::new(&file)),
-        }
-    })
-}
-
 /// `file`'s project directory, by [`wolf_core::project_directory`] over the non-empty
 /// directories of every scratch tab, which the front-end feeds as the live tabs' directories.
 ///
@@ -2029,11 +2057,6 @@ pub fn wolf_ffi_app_state_project_directory(file: String) -> String {
             .to_string_lossy()
             .into_owned()
     })
-}
-
-/// [`wolf_ffi_app_state_choose_pane`]'s answer (opaque to Swift).
-pub struct FfiPaneChoice {
-    choice: PaneChoice,
 }
 
 /// The saved window state (opaque to Swift), vending its windows.
@@ -2213,6 +2236,30 @@ pub struct FfiGridRow {
     bg: Vec<u32>,
     special: Vec<u32>,
     flags: Vec<u8>,
+}
+
+/// The pane layout core's pane model published (opaque to Swift), read through its columns: a
+/// recursive tree cannot cross the bridge as one value, so it crosses in pre-order.
+pub struct FfiPaneLayout {
+    layout: Arc<wolf_core::PaneLayout>,
+}
+
+/// Returns [`wolf_core::MIN_PANE_COLS`], the fewest columns a resize leaves either side of a
+/// divider, so the front-end's drag clamp reads core's floor rather than a copy.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_min_pane_cols() -> u16 {
+    guarded(None, 0, || wolf_core::MIN_PANE_COLS)
+}
+
+/// Returns [`wolf_core::MIN_PANE_ROWS`], the fewest rows a resize leaves either side of a
+/// divider, the drawer's included.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_min_pane_rows() -> u16 {
+    guarded(None, 0, || wolf_core::MIN_PANE_ROWS)
 }
 
 // --- FfiLayoutIntent: a drained layout intent (opaque to Swift) ---

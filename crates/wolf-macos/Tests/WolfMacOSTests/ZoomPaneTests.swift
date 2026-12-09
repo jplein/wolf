@@ -686,7 +686,7 @@ final class ZoomPaneTests: XCTestCase {
     XCTAssertEqual(
       unzoomedAt, [],
       "the restored view must be zoomed at every wake. Unzoomed at all means the zoom is lost"
-        + " on the way through gatherTab, submit, the load or rebuildLayout; unzoomed after"
+        + " on the way through gatherTab, submit, the load or core's restore; unzoomed after"
         + " a zoomed wake means Neovim reported another pane after the rebuild")
     let frames = container.visiblePaneFrames
     guard frames.count == 1, let zoomedFrame = frames.first else {
@@ -711,7 +711,7 @@ final class ZoomPaneTests: XCTestCase {
       container.visiblePaneFrames.count, 3,
       "unzoomed, all three restored panes must show: \(container.visiblePaneFrames)")
     XCTAssertEqual(
-      PaneLayoutCodec.encode(container.paneLayout, paths: [:], previews: []), saved,
+      container.paneLayout.map { PaneLayoutCodec.encode($0, paths: [:], previews: []) }, saved,
       "unzoomed, the topology and weights must be those saved, the dragged divider included")
   }
 
@@ -850,13 +850,18 @@ final class ZoomPaneTests: XCTestCase {
       "premise: :edit must show \(path) in B: \(handle.win_buffer(l.wB).abs_path().toString())",
       file: file, line: line)
     guard edited, zoom(fixture, on: l.wB, file: file, line: line) else { return nil }
-    let shape = PaneLayoutCodec.encode(container.paneLayout, paths: [:], previews: [])
+    guard let current = container.paneLayout else {
+      XCTFail("premise: the zoomed view must hold a tree", file: file, line: line)
+      return nil
+    }
+    let shape = PaneLayoutCodec.encode(current, paths: [:], previews: [])
 
     var gathered: RestoreSeam.SavedTab?
     fixture.wake {
-      if case .ready(let tab) = SessionSeam.gatherTab(
-        hasFolder: true, cwd: cwd, sidebarVisible: true, layout: container.paneLayout,
-        content: container.leafContents(), zoomed: container.zoomedPaneId)
+      if let tree = container.paneLayout,
+        case .ready(let tab) = SessionSeam.gatherTab(
+          hasFolder: true, cwd: cwd, sidebarVisible: true, layout: tree,
+          content: container.leafContents(), zoomed: container.zoomedPaneId)
       {
         gathered = tab
       }

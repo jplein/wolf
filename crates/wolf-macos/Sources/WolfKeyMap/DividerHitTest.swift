@@ -1,4 +1,4 @@
-// Pure divider picking over a pre-computed `PaneTree.Divider` list.
+// Pure divider picking over a pre-computed `PaneLayout.Divider` list.
 
 import Foundation
 
@@ -15,9 +15,9 @@ public enum DividerHitTest {
   /// divider is the transpose. A point beyond the span (off the ends of the line)
   /// does NOT hit even when on the line's axis.
   public static func hit(
-    _ dividers: [PaneTree.Divider], point: (x: Double, y: Double), tolerance: Double
-  ) -> PaneTree.Divider? {
-    var best: (divider: PaneTree.Divider, distance: Double)?
+    _ dividers: [PaneLayout.Divider], point: (x: Double, y: Double), tolerance: Double
+  ) -> PaneLayout.Divider? {
+    var best: (divider: PaneLayout.Divider, distance: Double)?
     for divider in dividers {
       guard let distance = distance(to: divider, point: point) else {
         continue
@@ -32,7 +32,7 @@ public enum DividerHitTest {
   /// The perpendicular distance from `point` to `divider`'s line, or `nil` when
   /// the point falls outside the line segment's span.
   private static func distance(
-    to divider: PaneTree.Divider, point: (x: Double, y: Double)
+    to divider: PaneLayout.Divider, point: (x: Double, y: Double)
   ) -> Double? {
     let line = divider.lineRect
     switch divider.orientation {

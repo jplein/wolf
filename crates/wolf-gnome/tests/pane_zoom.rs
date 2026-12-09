@@ -2,8 +2,9 @@
 //! leaf's trip through `wolf_gnome::pane_layout`: which pane a toggle zooms, which events
 //! unzoom it or re-zoom it, and how the mark is saved and found again.
 //!
-//! The K ids are those of `crates/wolf-macos/Tests/WolfKeyMapTests/PaneZoomTests.swift`, so a
-//! case added for a rule both front-ends apply has its twin on the other side. K6 has no case
+//! The K ids are those of core's `crates/wolf-core/tests/pane_rules.rs`, which ports these
+//! rules, and K6 and K10 those of `crates/wolf-macos/Tests/WolfKeyMapTests/PaneZoomTests.swift`,
+//! the zoom geometry macOS keeps, so a case added on one side has its twin. K6 has no case
 //! here: it tests freezing the dividers, and no divider exists while a GNOME view is zoomed.
 //! K10 tests `shown_alone` over bound ids where the Swift tests `visibleRects` over rects,
 //! since GTK allocates the one host shown and needs no rect. K11 to K13 compose
