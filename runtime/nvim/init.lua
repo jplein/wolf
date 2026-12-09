@@ -1569,7 +1569,7 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 	end)
 end
 
--- Handles come back in DFS leaf order, matching the front-end's PaneTree.leaves(); a leaf Neovim
+-- Handles come back in DFS leaf order, matching the caller's depth-first leaves; a leaf Neovim
 -- cannot make returns 0. See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
 function _G.wolf_rebuild_layout(spec_json)
 	local ok, spec = pcall(vim.json.decode, spec_json)
@@ -2575,7 +2575,7 @@ function _G.wolf_edit_in_other(target_win)
 end
 
 -- Opens `path` in a new window left of the whole tab, current, and returns its handle once core
--- holds it. No wolf_layout: the front-end binds the window itself.
+-- holds it. No wolf_layout: the caller binds the window itself.
 function _G.wolf_open_split_left(path)
 	if not wolf_path_cmd("vsplit", path, false, { split = "topleft" }) then
 		return 0

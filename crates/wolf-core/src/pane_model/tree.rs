@@ -408,10 +408,6 @@ fn frame_layout(frame: &Frame) -> LayoutNode {
 }
 
 /// Sets each of `weights` to `1 / n`.
-#[allow(
-    clippy::cast_precision_loss,
-    reason = "pane counts are tiny, so 1/n is exact enough for weights"
-)]
 fn equalize(weights: &mut [f64]) {
     let n = weights.len();
     if n == 0 {

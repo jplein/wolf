@@ -12,7 +12,7 @@ A tree split carries its orientation, one weight per child and its children: a `
 
 `shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
 
-Neither front-end reads the layout yet: each keeps a pane tree of its own by these rules and drains the intents itself.
+Neither front-end reads the layout yet: each keeps a pane tree of its own and drains the intents itself.
 
 ## Layout operations
 
