@@ -62,11 +62,7 @@ A preview's scroll is reported by its page, never read: a read of a web view is 
 
 **A front-end may hold a restored edit pane's view** with `WolfCore::hold_view`, and a capture then keeps the seeded view and reads nothing. A front-end that sizes its grids after the rebuild applies each view again once they settle ([why](#a-saved-view-is-applied-twice)), and until then Neovim shows a re-scrolled top line. A background tab that is never shown keeps its view pending until quit, which captures every tab, so without the hold that tab would save the top line Neovim happens to show. macOS applies no edit view again, so it holds none.
 
-An edit pane's view is read with `WolfCore::window_cursor`, which asks Neovim, rather than from the snapshot's viewport mirror, which carries no column and lags Neovim by a flush that a quit right after a keystroke would lose.
-
-## The focus-leave capture blocks
-
-`sync_panes`, `pane_op` and `place_file` capture the pane the focus leaves before they return, and for an edit pane that is a `window_cursor` call, which waits behind the input queued before it. A front-end capturing the pane itself would make the same read right after the operation, so the UI waits no longer. An asynchronous read is rejected: its late answer would have to be ordered against the synchronous reads `capture_views` makes at quit, for nothing gained. A test that wedges Neovim around a focus change sees the operation return only once Neovim has moved, unless the pane focus leaves is a terminal, whose capture reads nothing.
+`sync_panes`, `pane_op` and `place_file` capture the pane the focus leaves before they return. An edit pane's view is read with `WolfCore::window_cursor`, from the snapshot's viewport, which carries the cursor's byte column, so a capture never waits on Neovim. It lags Neovim by a flush, so a capture, a quit's included, can miss the last movement ([why](threading.md#which-calls-block)).
 
 ## One connection for the recency stores
 

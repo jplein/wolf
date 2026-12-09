@@ -20,7 +20,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## Threads and locks
 
 - Each core owns a tokio runtime of `RUNTIME_WORKER_THREADS` workers, and nothing holds one for long: blocking work runs on its blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
-- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. The redraw fold names an out-of-band facet for publishing only when a notification changes it, so an unchanged one takes no write lock, advances no `generation` and wakes nothing.
+- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. A notification that leaves an out-of-band facet unchanged takes no write lock, advances no `generation` and wakes nothing.
 - The nav-history mutex is never held with the snapshot lock.
 - A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
@@ -28,7 +28,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 - Input rides one ordered channel to the input pump (`pump.rs`), where a blocking query takes its turn behind the input queued before it ([§7](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)).
 - A step that must follow queued input is queued too, as `queue_bind_terminal` is, since `bind_terminal` reaches Neovim ahead of it ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
-- A blocking query falls back to empty, zero or `NoAnswer` on an RPC error or timeout.
+- A `WolfCore` method reads the snapshot when it holds the answer, and a hot-path one rides the input channel and answers nothing. Any other is a blocking query, once per user action, falling back to empty, zero or `NoAnswer` on an error or timeout ([why](../../../notes/wolf-core/threading.md#which-calls-block)).
 - `terminal_text` sends exactly one printable ASCII character through the `<C-w>` prefix router as a key, as [Input](../../../specs/terminal-panes.md#input) says, and any other text as it is.
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
@@ -69,7 +69,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash, and `migrate_legacy_swap_dir` runs before anything creates it ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage), and a heal deletes the file only while the path names the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
 - A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)), and every store is infallible and silent. `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
-- A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)). A step that moves the focus off an edit pane reads its cursor, behind queued input ([why](../../../notes/wolf-core/layout-and-state.md#the-focus-leave-capture-blocks)).
+- A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 ## Sessions

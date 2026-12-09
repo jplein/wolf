@@ -32,6 +32,6 @@ The files are `bp*` and the asserted words `bufpick*`, so the query matches a na
 
 ## Navigation history smoke
 
-This covers the whole per-pane navigation path: the capture-phase chord controller resolving `<Alt>Left` through `actions::action_for_key` to `win.history-back`, installed from `command_action::ui_action_for_front_end_action` because it has no `wolf_core::Command`; `shell::perform`'s `UiAction::HistoryBack` arm; `nav_ui::nav_press`; `WolfCore::history_back` moving the pane through `_G.wolf_history_set_buf`; and the repaint.
+This covers the whole per-pane navigation path: the capture-phase chord controller resolving `<Alt>Left` through `actions::action_for_key` to `win.history-back`, installed from `command_action::ui_action_for_front_end_action` because it has no `wolf_core::Command`; `shell::perform`'s `UiAction::HistoryBack` arm; `nav_ui::nav_press`; `WolfCore::history_back` queueing the move, which core's input pump makes through `_G.wolf_history_set_buf`; and the repaint.
 
 Both fixture names are unlike their asserted words, the `PICKER_FILE_NAME` rule, which `restore_fixture_names_cannot_satisfy_their_own_assertions` checks. OCR alone cannot tell "Back worked" from "the second `:e` never happened", since both leave the first file's heading on screen, so the captive Neovim writes `bufname('%')` before the chord as a precondition and after it as the discriminator.

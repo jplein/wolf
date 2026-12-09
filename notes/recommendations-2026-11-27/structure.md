@@ -159,7 +159,7 @@ On macOS the file picker, the command palette and the buffer picker share their 
 
 ### D3. Smaller duplication
 
-Partly done: the real-Neovim test-target row, by the `wolf_nvim_test` macro of cleanup task 5, the `wolf-ffi` test-helpers row, by prep task 3, and the spawn-and-bind row, by session-a task 1. The GNOME liveness-gate row: Open; folded into the session plan's b8. The rest: Open; post-session cleanup.
+Partly done: the real-Neovim test-target row, by the `wolf_nvim_test` macro of cleanup task 5, the `wolf-ffi` test-helpers row, by prep task 3, and the spawn-and-bind row, by session-a task 1. The GNOME liveness-gate row: Open; post-session cleanup, since session-b task 8 left each gate guarding a call it still refuses. The rest: Open; post-session cleanup.
 
 | What                                                   | Copies                                                                                                            | Where                                                                        |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
