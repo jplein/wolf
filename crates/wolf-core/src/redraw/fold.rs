@@ -75,6 +75,9 @@ pub enum Effect {
     NoteDrawer(TerminalId),
     /// Queue a layout intent for the front-end.
     PushIntent(LayoutIntent),
+    /// Count one more applied `wolf_windows` report, changed or not, for the stamps of the layout
+    /// intents after it.
+    WindowsReported,
     /// Queue a command for the front-end.
     PushCommand(Command),
     /// Neovim's working directory.
@@ -340,6 +343,7 @@ impl RedrawFold {
         if let Some(id) = drawer {
             outcome.effects.push(Effect::NoteDrawer(id));
         }
+        outcome.effects.push(Effect::WindowsReported);
         outcome
     }
 }

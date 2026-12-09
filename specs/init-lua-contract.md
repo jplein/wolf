@@ -32,7 +32,7 @@ It exposes `_G.wolf_emit_windows`, and `_G.wolf_sync_windows`, which emits at on
 
 #### `wolf_setup_layout(chan)`
 
-Rebinds the window chords and routes the typed quit, close and split commands to report layout intents, because the shell owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../crates/wolf-core/src/layout.rs):
+Rebinds the window chords and routes the typed quit, close and split commands to report layout intents, because Wolf, not Neovim, owns pane layout. Notifies **`wolf_layout`** with a map keyed by `action`, parsed by [`layout.rs`](../crates/wolf-core/src/layout.rs):
 
 - `{ action = "split", orientation = "h"|"v", from, win }` — nvim splits first, then reports both handles.
 - `{ action = "focus_dir", dir = "left"|"right"|"up"|"down", from }` — a pure intent: the shell resolves the neighbour and moves focus.
@@ -146,7 +146,7 @@ Runs `wolf_path_cmd(cmd, path, bang)` with buffer `buf` current, through `nvim_b
 
 #### `wolf_rebuild_layout(spec_json)`
 
-Realizes a saved pane-split tree in the current tabpage's lone window and returns the window handles in depth-first leaf order, so each handle zips to its rebuilt leaf. A malformed spec returns an empty list.
+Realizes a saved pane-split tree in the current tabpage's lone window and returns the window handles in depth-first leaf order, so each handle zips to its rebuilt leaf. A malformed spec returns an empty list. A leaf whose load raises keeps its window, the error shown as a toast. A split Neovim refuses, as for want of room, makes no window for that split's remaining children, whose leaves return `0`, so the list has one entry per leaf.
 
 `spec_json` is a JSON string: a leaf is `{ leaf = true, path, preview, terminal, zoomed }`, where an edit leaf may add `cursor = { line, col }` and `top_line`, the focused leaf adds `focused = true`, and a split is `{ orientation = "h"|"v", weights, children }`. Core's `app_state` builds it ([why](../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format)).
 
@@ -272,7 +272,7 @@ A target `wolf_preview_in_other` would use has the source bound into it, as `wol
 
 #### `wolf_open_split_left(path)`
 
-Opens `path` with `topleft vsplit` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods), a new window left of the whole tab, and returns that window, which is current, or `0` when the split fails, its error shown as a toast. It emits no `wolf_layout` split, because a front-end applies a split intent to the pane it came from, never to the whole tab; the caller binds the window it is handed. A missing `path` opens as a new buffer for it.
+Opens `path` with `topleft vsplit` through [`wolf_path_cmd`](#wolf_path_cmdcmd-path-bang-mods), a new window left of the whole tab, and returns that window, which is current, or `0` when the split fails, its error shown as a toast. It ends with `_G.wolf_sync_windows`, so core's snapshot holds the window when it returns. It emits no `wolf_layout` split, because a front-end applies a split intent to the pane it came from, never to the whole tab; the caller binds the window it is handed. A missing `path` opens as a new buffer for it.
 
 #### `wolf_wait_register(path, id)`
 

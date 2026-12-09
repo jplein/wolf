@@ -8,21 +8,24 @@
 //! or binary it runs. [`require_nvim_bin`] panics when no pinned Neovim resolves, because these
 //! test bodies handle no skip.
 //!
-//! The helpers defined below are wolf-core's own: [`poll_until`], [`short_tempdir`], the temp
+//! The helpers defined below are wolf-core's own: [`poll_until`] and [`poll_layout`],
+//! [`short_tempdir`], the temp
 //! `.md` files, the `start_core_with_*` starters and [`open_conflicted_note`], the input
 //! constructors, [`ex_command`], [`insert_text`], [`self_sigkill`], [`probe_values`] and
 //! [`shipped_en_spell_file`], the notification counter [`count_notifications`] and
-//! [`notification_count`], the terminal extras built on the shared session helpers,
-//! [`thread_names`] and [`child_labels`].
+//! [`notification_count`], the terminal extras built on the shared session helpers, the pane-model
+//! steps from [`start_panes`] to [`sync_settle`], [`thread_names`] and [`child_labels`].
 
 #![allow(dead_code, unused_imports)] // Not every helper is used by every test binary.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use wolf_core::{
-    InputEvent, Key, KeyEvent, TerminalCommand, TerminalFrame, TerminalId, TerminalTarget, WolfCore,
+    InputEvent, Key, KeyEvent, PaneId, PaneLayout, PaneOp, SplitOrientation, TerminalCommand,
+    TerminalFrame, TerminalId, TerminalTarget, WolfCore,
 };
 
 pub use wolf_test_support::{
@@ -66,6 +69,30 @@ pub fn poll_until<T: std::fmt::Debug>(
         std::thread::sleep(POLL_INTERVAL);
     }
 }
+
+/// Polls core's pane model until `done` accepts the layout it publishes, and returns that layout.
+/// Panics as [`poll_until`] does.
+///
+/// Each try calls [`WolfCore::sync_panes`] before [`WolfCore::pane_layout`], as a front-end's wake
+/// does, so the model takes the layout intents: a test that polls with it never calls
+/// `drain_intents`.
+pub fn poll_layout(
+    core: &WolfCore,
+    waiter: &FlushWaiter,
+    desc: &str,
+    done: impl Fn(&PaneLayout) -> bool,
+) -> Arc<PaneLayout> {
+    poll_until(
+        waiter,
+        desc,
+        || {
+            core.sync_panes();
+            core.pane_layout()
+        },
+        |layout| done(layout),
+    )
+}
+
 /// Neovim's `BASENAMELEN` (`NAME_MAX - 5`): the byte length a `//`-style swap name is
 /// cut to before `.swp` is appended, so a cut name is 254 bytes long.
 ///
@@ -706,6 +733,111 @@ pub fn term_ctrl(key: Key) -> KeyEvent {
 pub fn run_line(core: &WolfCore, id: TerminalId, line: &str) {
     core.terminal_text(id, line);
     core.terminal_key(id, term_key(Key::Enter));
+}
+
+// --- Core's pane model --------------------------------------------------------
+
+/// Starts a core in a fresh canonical cwd and waits for its first pane, as [`wait_first_pane`].
+/// Returns the core, its waiter, the cwd and that layout.
+pub fn start_panes() -> (WolfCore, FlushWaiter, PathBuf, Arc<PaneLayout>) {
+    let cwd = std::fs::canonicalize(fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (core, waiter) = start_core_at(cwd.clone());
+    let layout = wait_first_pane(&core, &waiter);
+    (core, waiter, cwd, layout)
+}
+
+/// Polls until the pane model's first pane is active and bound to a window with a grid.
+pub fn wait_first_pane(core: &WolfCore, waiter: &FlushWaiter) -> Arc<PaneLayout> {
+    poll_layout(
+        core,
+        waiter,
+        "the first pane to bind to Neovim's window and its grid, and to be active",
+        |l| {
+            l.root.is_some()
+                && l.active
+                    .and_then(|a| l.pane(a))
+                    .is_some_and(|p| p.grid.is_some())
+        },
+    )
+}
+
+/// The window `pane` is bound to in `layout`. Panics naming the layout when it binds no such
+/// pane.
+pub fn pane_window(layout: &PaneLayout, pane: PaneId) -> i64 {
+    layout
+        .pane(pane)
+        .unwrap_or_else(|| panic!("pane {pane} is bound to no window in {layout:?}"))
+        .win
+}
+
+/// Applies `PaneOp::Split(orientation)` and polls until a pane the layout did not hold is
+/// active and bound to a window with a grid. Returns that pane and the layout.
+pub fn split_by_op(
+    core: &WolfCore,
+    waiter: &FlushWaiter,
+    orientation: SplitOrientation,
+) -> (PaneId, Arc<PaneLayout>) {
+    let before = core.pane_layout().leaves();
+    core.pane_op(PaneOp::Split(orientation));
+    let layout = poll_layout(
+        core,
+        waiter,
+        &format!("a new {orientation:?} pane beside {before:?}, active and bound to a grid"),
+        |l| {
+            l.active.is_some_and(|a| {
+                !before.contains(&a)
+                    && l.leaves().contains(&a)
+                    && l.pane(a).is_some_and(|p| p.grid.is_some())
+            })
+        },
+    );
+    let new = layout
+        .active
+        .expect("poll_layout returned only once a new pane was active");
+    (new, layout)
+}
+
+/// Applies `PaneOp::Focus(pane)` and polls until the pane is active and Neovim's current window
+/// is the one it is bound to. Returns the layout.
+pub fn focus_pane_now(core: &WolfCore, waiter: &FlushWaiter, pane: PaneId) -> Arc<PaneLayout> {
+    core.pane_op(PaneOp::Focus(pane));
+    let (layout, _) = poll_until(
+        waiter,
+        &format!("pane {pane} to be active with Neovim's current window its own"),
+        || {
+            core.sync_panes();
+            let layout = core.pane_layout();
+            let active_win = core.read_snapshot().active_win;
+            (layout, active_win)
+        },
+        |(l, active_win)| {
+            l.active == Some(pane) && l.pane(pane).is_some_and(|p| Some(p.win) == *active_win)
+        },
+    );
+    layout
+}
+
+/// The file name of the buffer window `win` shows, by the snapshot's `win_buffers`.
+pub fn window_file(core: &WolfCore, win: i64) -> Option<String> {
+    core.read_snapshot()
+        .win_buffers
+        .get(&win)
+        .and_then(|buffer| buffer.path.as_ref())
+        .and_then(|path| path.file_name())
+        .map(|name| name.to_string_lossy().into_owned())
+}
+
+/// Advances the pane model for `dur`, as a front-end's wakes would, so a change that must not
+/// happen has its chance to. Returns the last layout.
+pub fn sync_settle(core: &WolfCore, waiter: &FlushWaiter, dur: Duration) -> Arc<PaneLayout> {
+    let deadline = Instant::now() + dur;
+    while Instant::now() < deadline {
+        core.sync_panes();
+        waiter.drain();
+        std::thread::sleep(POLL_INTERVAL);
+    }
+    core.sync_panes();
+    core.pane_layout()
 }
 
 // --- The process's own threads ---------------------------------------------------

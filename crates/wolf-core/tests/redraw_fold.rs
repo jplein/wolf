@@ -239,9 +239,10 @@ fn a_window_the_report_leaves_out_leaves_previews_and_full_width() {
     );
 }
 
-/// A report that repeats the state changes nothing: no facet, no effect and no wake.
+/// Every report is counted, changed or not, and a report that repeats the state does nothing
+/// else: no facet, no other effect and no wake.
 #[test]
-fn a_repeated_windows_report_changes_nothing() {
+fn a_repeated_windows_report_is_only_counted() {
     let report = vec![
         window(WIN_A, true, WindowShows::Buffer(buffer_a())),
         window(WIN_B, false, WindowShows::Buffer(buffer_b())),
@@ -255,14 +256,22 @@ fn a_repeated_windows_report_changes_nothing() {
         "premise: the first report changes the empty state, so it names the Windows facet; the \
          outcome is {first:?}"
     );
+    assert!(
+        first.effects.contains(&Effect::WindowsReported),
+        "a report that changes the windows must be counted too; its effects are {:?}",
+        first.effects
+    );
 
     let second = fold.apply(Event::Windows(report));
 
     assert_eq!(
         second,
-        FoldOutcome::default(),
-        "a report equal to the state must name no facet, no effect and no wake; left is the \
-         second report's outcome"
+        FoldOutcome {
+            effects: vec![Effect::WindowsReported],
+            ..FoldOutcome::default()
+        },
+        "a report equal to the state must name no facet and no wake, and no effect but the \
+         count of it; left is the second report's outcome"
     );
 }
 

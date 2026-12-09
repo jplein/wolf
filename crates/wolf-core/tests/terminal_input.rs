@@ -225,6 +225,38 @@ fn ctrl_w_v_splits_vertically_with_a_new_session() {
     router_split_makes_a_new_session('v', SplitOrientation::Vertical);
 }
 
+/// One printable character sent as text, as an input method commits a typed letter, goes
+/// through the `<C-w>` prefix router as a key would: `<C-w>` then the text `v` splits the
+/// placeholder window vertically, where a text path would send the shell `^Wv`.
+#[test]
+fn one_printable_text_reaches_the_ctrl_w_router() {
+    let (core, waiter, _cwd) = start_core();
+    let win = active_window(&core, &waiter);
+    let id = open_session(&core, TerminalTarget::Window(0), interactive_sh());
+    let _ = core.drain_intents();
+
+    core.terminal_key(id, term_ctrl(Key::Char('w')));
+    core.terminal_text(id, "v");
+    let (orientation, from) = wait_for_intent(
+        &core,
+        "a Split intent from <C-w> then the text v; none means the text went to the shell as is",
+        |intent| match intent {
+            LayoutIntent::Split {
+                orientation, from, ..
+            } => Some((*orientation, *from)),
+            _ => None,
+        },
+    );
+    assert_eq!(
+        (orientation, from),
+        (SplitOrientation::Vertical, win),
+        "<C-w> then the text v must split the placeholder window {win} vertically, not \
+         {orientation:?} from {from}."
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
 /// `<C-w>c` and `<C-w>q` close the placeholder window of a two-window tabpage, and its terminal
 /// keeps running, hidden.
 #[test]

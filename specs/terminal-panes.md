@@ -155,7 +155,9 @@ A prefix router in core, shared by both front-ends, replaces the terminal-mode `
 
 A named timeout of 1 s, Neovim's `timeoutlen`, flushes a held `^W`. Word-erase therefore keeps working except before those eight keys and the arrows.
 
-Keys go through libghostty-vt's key encoder, configured from the terminal's modes: cursor-key and keypad application modes, kitty keyboard flags, and modifyOtherKeys. Core maps `KeyEvent` to the encoder, with alt as the encoder's alt. `meta` chords are front-end accelerators and never reach a terminal. If the encoder needs a field `KeyEvent` lacks, such as the physical key, g01 adds it and g02 and g03 fill it. Text from an input method or a dead key arrives as UTF-8 through `terminal_text`.
+Keys go through libghostty-vt's key encoder, configured from the terminal's modes: cursor-key and keypad application modes, kitty keyboard flags, and modifyOtherKeys. Core maps `KeyEvent` to the encoder, with alt as the encoder's alt. `meta` chords are front-end accelerators and never reach a terminal. If the encoder needs a field `KeyEvent` lacks, such as the physical key, g01 adds it and g02 and g03 fill it.
+
+Text from an input method or a dead key arrives as UTF-8 through `terminal_text`, which sends exactly one printable ASCII character through the `<C-w>` prefix router as a key, as a typed one would be.
 
 Paste goes through libghostty-vt's paste encoder, bracketed when mode 2004 is set, with no unsafe-paste confirmation. The Paste command in a terminal pane goes there, not to `nvim_paste`. Copy copies the session's selection, which libghostty-vt holds and a drag makes, not a Neovim yank.
 

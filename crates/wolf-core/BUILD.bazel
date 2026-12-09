@@ -293,6 +293,54 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "pane_tree",
+    srcs = ["tests/pane_tree.rs"],
+    crate_root = "tests/pane_tree.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "pane_rules",
+    srcs = ["tests/pane_rules.rs"],
+    crate_root = "tests/pane_rules.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+wolf_nvim_test(
+    name = "pane_model_layout",
+    # Medium: the last-pane case waits out a settle for a close that must not happen.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "pane_model_focus",
+    # Medium: one case holds Neovim in a wedge, and the drawer cases start shells.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "pane_model_zoom",
+    # Medium: each unzoom path starts a core of its own, and one waits out a settle.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(
+    name = "pane_model_restore",
+    # Medium: one case restarts Neovim, and the restores start shells and build many windows.
+    size = "medium",
+)
+
+# Unsandboxed also for the real shells in ptys.
+wolf_nvim_test(name = "pane_model_targets")
+
 wolf_nvim_test(name = "pane_buffers")
 
 wolf_nvim_test(name = "buffer_switch")

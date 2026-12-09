@@ -111,7 +111,7 @@ See [Command lifecycle](command-lifecycle.md) for the per-command inventory, the
 
 The boundary is narrow and FFI-shaped (decision 1): only plain data crosses it, and no callback crosses it mid-stream. Everything below is delivered in one of three shapes.
 
-- **A snapshot read under a wake.** Core folds state into a lock-guarded value and fires the front-end's wake callback; the front-end reads it on its UI thread and paints. Render state and the streaming sessions all use this shape.
+- **A snapshot read under a wake.** Core folds state into a lock-guarded value and fires the front-end's wake callback; the front-end reads it on its UI thread and paints. Render state, the streaming sessions and the pane layout use this shape, the layout read once `sync_panes` has advanced it.
 - **A drainable queue.** Core enqueues discrete requests — layout intents, commands — in arrival order, and the front-end drains them on each wake.
 - **A blocking query.** A few calls need an answer from Neovim before the front-end can act. Each returns a neutral fallback (`""`, `0`, `None`, an empty `Vec`) on any error or timeout, so no error channel crosses the boundary and a wedged nvim is indistinguishable from an empty answer.
 
@@ -167,23 +167,21 @@ A content-search session also hands the front-ends the rows they draw. `SearchSe
 
 ### Output: intents (core → front-end)
 
-An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's [`wolf_layout`](init-lua-contract.md#wolf_setup_layoutchan) notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. The shell owns the resulting pane geometry and binds each pane to a Neovim window and its grid.
+An intent is something only the platform can do, requested abstractly. Layout is the realized channel: core parses the captive nvim's [`wolf_layout`](init-lua-contract.md#wolf_setup_layoutchan) notifications into `LayoutIntent::Split { orientation, from, win }`, `FocusDir { dir, from }`, and `DrawerOpen { win }`, queued for `drain_intents()`. Core's pane model applies them and binds each pane to a Neovim window and its grid, and a front-end that keeps a pane tree of its own drains them itself.
 
-The asymmetry between the three is the load-bearing part. A split and a drawer-open are performed by nvim and also reported, so the window and its grid genuinely exist by the time the shell reacts; a focus move is a pure intent that nvim does not act on, leaving the shell to resolve the neighbour in its own layout; a close has no intent in either direction and is observed through the `win_close` redraw event. Reversing any of the three breaks the side that depends on the other behaviour ([`layout.rs`](../crates/wolf-core/src/layout.rs)).
+The asymmetry between the three is the load-bearing part. A split and a drawer-open are performed by nvim and also reported, so the window and its grid genuinely exist by the time the shell reacts; a focus move is a pure intent that nvim does not act on, leaving the pane model, or a front-end's own tree, to resolve the neighbour; a close has no intent in either direction and is observed through the `win_close` redraw event. Reversing any of the three breaks the side that depends on the other behaviour ([`layout.rs`](../crates/wolf-core/src/layout.rs)).
 
-Zoom Pane is front-end geometry: nothing of it crosses the boundary as an intent, an input event or a Neovim command, and only the saved application state records it. The `zoom_pane` command toggles a view's active pane, the drawer included, between zoomed and not. A zoomed pane fills the whole pane area, and every other pane is hidden while its Neovim window, buffer and terminal session live on at their last grid and session size. With nothing to hide, one pane and no drawer, it does nothing.
-
-Each of these unzooms a view: Zoom Pane again; the zoomed pane closing by any path, such as Close Pane, `:close` or its shell exiting; a pane joining the layout, through the drawer opening or any split the front-end applies, from the split commands, `<C-w>s` or `<C-w>v`, `:split` or `:vsplit`, or an other-pane command, which unzooms first and then splits; a focus move to another pane; and Toggle Terminal. While zoomed, the other-pane commands treat the zoomed pane as the only pane and take their split path.
-
-A focus move to another pane, by the `<C-w>` focus chords, a terminal pane's chords, or any path that moves Neovim's current window, such as `<C-w>w` or `:wincmd`, unzooms and focuses that pane. Its target is resolved from the zoomed pane in the unzoomed layout, as if the move had been made unzoomed, and a move with no target there keeps the zoom and the focus. Toggle Terminal unzooms and then opens the drawer, focuses it, or closes it as it would unzoomed. When the drawer is the zoomed pane, Toggle Terminal closes it, and the close unzooms as any zoomed pane's does.
-
-A saved tab records the unzoomed layout and its zoomed pane, as [application-state.md](application-state.md) §2 and §5 define. A relaunch rebuilds the layout, the rebuild ending with Neovim's current window on the zoomed pane so that no focus move is left in flight to unzoom it, and then re-zooms it. The tab restores unzoomed when that pane is not restored: its file or preview source is gone, the rebuild falls back to one pane, or the restored pane has nothing to hide.
-
-A Neovim crash-restart unzooms, because it rebuilds no saved leaf: the view's tree goes, each live split session comes back in a new split, and the drawer comes back through Toggle Terminal, each of which unzooms. A launch rebuild still pending at the restart is the exception, since it rebuilds the saved leaves and so re-zooms its leaf as a launch does. Unzooming restores the layout exactly, divider weights and the drawer's share included, fitted to the window's size at that moment, so a resize while zoomed resizes only the zoomed pane.
+Zoom Pane is pane-model state that never reaches Neovim; [Pane model](pane-model.md#zoom) owns what it does and every path that unzooms.
 
 The non-layout intents — open and save dialogs, the window title, modified-versus-clean state — are designed and deferred.
 
 Rebuilding a saved layout runs the other way and is a three-party contract rather than a two-party one. A front-end hands core a saved tree, core renders it to a JSON document, and `init.lua` decodes that document and recreates the windows, returning their handles in the same depth-first order the leaves were emitted in. The document deliberately differs from the saved tree's own serde shape, so core's renderer is its only producer — no front-end renders it, macOS included, which hands core the saved tab back across the FFI — and the renderer and the Lua decoder must agree; changing it on one side silently breaks the other. Once the handles return, core starts a session for each terminal leaf and binds it into that leaf's window.
+
+### Output: the pane layout (core → front-end)
+
+Core keeps each tab's pane model: the tree of editor panes, each pane's window, grid and terminal session, the active pane, the zoom, the drawer and its share, and the restore of a saved tab. `sync_panes`, called from a front-end's wake, advances it from the intents and the snapshot, and the front-end then reads the published `PaneLayout`, a snapshot under a wake. Operations reach it through `pane_op` (split, close, resize, focus, zoom and the drawer), `place_file`, `other_pane_window` and `restore_panes`.
+
+The front-end keeps painting, the pixel geometry of each pane from the weights, divider dragging, sizing each grid and session from its pane, keyboard focus and the pane area's size in cells, which it reports. Neither front-end reads the layout yet: each keeps a pane tree of its own by the same rules and drains the intents itself. [Pane model](pane-model.md) is the contract.
 
 ### Output: commands (core → front-end)
 
@@ -197,7 +195,7 @@ What a previewed document may do — the content security policy in that head, p
 
 A pane's mode is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
 
-Their other-pane flavors, `preview_in_other(target_win)` and `edit_in_other(target_win)`, split the decision across the boundary: the front-end chooses the target window from its own pane-tree geometry and passes it to core, with `0` requesting a split. The split and bind then happen atomically in the Lua helper, and a split surfaces to the shell as an ordinary vertical `Split` intent.
+Their other-pane flavors, `preview_in_other(target_win)` and `edit_in_other(target_win)`, split the decision across the boundary: the target window comes from the pane model's tree, as `other_pane_window` answers it, or from a front-end's own tree by the same rule, and is passed to core, with `0` requesting a split. The split and bind then happen atomically in the Lua helper, and a split surfaces to the shell as an ordinary vertical `Split` intent.
 
 Pane mode also routes navigation: a preview-mode pane previews whatever a picker, an open dialog, or a sidebar row (the file tree, a search result) chooses, through `preview_file(win, path)` or `preview_buffer(win, bufnr)`. `preview_file` is also the link-follow entry, and its `path` must be absolute, because core does no relative resolution and Neovim would otherwise resolve it against its own working directory rather than the document's. Each returns the source bufnr or `0`, and on `0` the front-end falls back to a plain open or buffer switch, converting the pane to edit mode.
 
@@ -278,5 +276,5 @@ Both platforms build libghostty-vt from its release tarball with a pinned Zig an
 
 These are scoped deliberately, and each has a clear direction.
 
-- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which [`wolf_do_split`](init-lua-contract.md#wolf_setup_layoutchan) in `runtime/nvim/init.lua` reports, from the drawer's `drawer_open`, or from a window core hands back to the front-end that asked for it, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
+- **Only windows Wolf opens itself become panes.** A pane comes from a `Split` intent, which [`wolf_do_split`](init-lua-contract.md#wolf_setup_layoutchan) in `runtime/nvim/init.lua` reports, from the drawer's `drawer_open`, or from a window a core call hands back, as the whole-tab split and a restored layout are. A window created another way — `:help`, quickfix, a location list, `:pedit`, `:diffsplit` — still gets a grid and a `WinInfo` but no pane, so its content is not shown. The direction is to auto-pane any unbound window grid.
 - **Floating and external windows are ignored**, so they never appear as panes.

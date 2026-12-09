@@ -1,0 +1,110 @@
+# Pane model
+
+Core keeps each tab's pane model: the tree of editor panes, each pane's binding to a Neovim window, its grid and its terminal session, the active pane, the zoom, the terminal drawer and its share, the restore of a saved tab, the rebinding after a Neovim restart, and the panes the other-pane commands and a placed file land in. Wolf, not Neovim, owns the pane layout, and this model is where core holds it. It is one side of [the core↔front-end contract](architecture.md#the-corefront-end-contract).
+
+## What core publishes
+
+`WolfCore::sync_panes` advances the model on the caller's thread: it takes the layout intents and what Neovim reported since the last call, carries out what they cause, and publishes the result. A front-end calls it from each wake and then reads `pane_layout`, a shared, immutable `PaneLayout`. A caller that reads the layout never calls `drain_intents`, because both take the same intents. A call made while one runs returns at once.
+
+`PaneLayout` holds a `version`, `0` before anything is published and one more per published change; the tree as `root`, `None` until the first pane binds and while every tree pane has closed; the drawer's pane and its share; every bound pane's binding to its window, grid and terminal session, the tree's leaves depth-first and then the drawer; the active pane; the zoomed pane; and the restore's phase.
+
+A tree split carries its orientation, one weight per child and its children: a `Vertical` split places its children side by side and divides width, a `Horizontal` one stacks them and divides height.
+
+`shown_terminals` names the sessions the pane area shows: every pane's, or the zoomed pane's alone while it is bound. A pane id is allocated from 1 per core and never reused, a Neovim restart included.
+
+Neither front-end reads the layout yet: each keeps a pane tree of its own by these rules and drains the intents itself.
+
+## Layout operations
+
+`pane_op` takes the operations, and every one but a split or a close is in the published layout when it returns.
+
+- **Split** and **Close** act on the active pane. When Neovim's current window is not the active pane's, a focus of it is queued first. Neovim decides: a split arrives as a split intent, and a close as the window going.
+- **Resize** moves one divider of the tree, named by the split's child indices from the root and the divider's index, as [Sizes](#sizes) says.
+- **Resize Drawer** sets the drawer's share of the pane area's height, as [Sizes](#sizes) says.
+- **Focus** makes a pane active at once and moves Neovim to its window, as [Focus](#focus) says.
+- **Toggle Zoom** and **Toggle Drawer** are [Zoom Pane](#zoom) and [Toggle Terminal](#the-drawer).
+- **Set Area** records the pane area's size in cells, which a resize keeps the smallest pane in.
+
+`place_file` opens a file in the pane [§5.2](cli-and-file-open.md#52-choosing-the-pane) chooses, `other_pane_window` answers the window an other-pane command binds into, and `restore_panes` restores a saved tab. Every operation but Set Area, and every placed file, cancels what a restore still waits for on its reopened drawer, as [Restoring a saved tab](#restoring-a-saved-tab) says.
+
+## Panes and their windows
+
+With no tree pane bound, the tree's root binds to Neovim's current window once a flush has reported that window's grid, and never to another window, unless the drawer holds it; it becomes the active pane. A split intent binds a new pane to its window, splitting the pane bound to the window it came from, else the active pane, and the new pane becomes active. A split from the drawer, and one whose window a pane already holds, is ignored.
+
+A pane closes when its window leaves Neovim, by either of two signals: the grid it is bound to is gone, or a `wolf_windows` report applied after the pane's window was known to exist does not list the window. The second closes a pane whose window closed before it ever had a grid. Each intent carries the count of reports applied before it, so a pane bound from an intent closes on the first report after that intent that lacks its window, and a pane bound from a blocking call's answer counts from the reports applied when the call returned.
+
+A closed tree pane leaves the tree, and its neighbours keep their proportions. When the last tree pane closes, the tree is empty until the first pane binds again. A closed drawer unbinds. When the active pane closes, the first leaf becomes active.
+
+A pane's grid binds once a flush reports it. A pane's terminal session is the one its window last reported showing.
+
+## Sizes
+
+A close keeps the survivors' proportions: each split's remaining weights are scaled back to a sum of 1. A split of the same orientation as the frame holding its pane adds a sibling right after that pane and evens the row or column out; a split across it nests the pane and the new one at half each.
+
+A resize moves one adjacent pair: the left or top child takes the requested fraction of the pair's combined weight, and every other weight stays. Each side keeps at least `MIN_PANE_COLS` columns or `MIN_PANE_ROWS` rows of the pane area, which a pair too small for both sides answers with the midpoint, and no weight reaches zero. The pair's span in cells is its split's extent in the pane area along the split's axis, times the pair's share of the split. Before the pane area's size is set, only the arithmetic floor applies, and a fraction that is not finite is refused.
+
+The drawer's share starts at `DRAWER_SHARE`, a third, the height `init.lua` opens the drawer at. A resize of it is clamped as a stacked pair of the tree above and the drawer below would be across the whole pane area, and a share that is not finite is refused. Neither the drawer closing nor a Neovim restart resets the share.
+
+## Focus
+
+Neovim's current window decides the active pane: the pane bound to it, else the pane whose grid holds the cursor. A window no pane holds, such as the command-line window, leaves the active pane where it is.
+
+A focus by an operation or a placed file makes its pane active at once, so typing reaches it before Neovim moves, and queues Neovim's move to its window. Until Neovim answers, a sync that still reads the window Neovim was on keeps the requested pane active. A report of any other window ends the request and is followed, and so does the pane's window closing. When Neovim refuses the move, as it does in the command-line window, the pane active before the request becomes active again, and the model follows Neovim's window from there.
+
+The focus chords, `<C-w>h`, `<C-w>j`, `<C-w>k` and `<C-w>l`, are intents that Neovim does not act on. The model resolves the move from the pane the chord was typed in and moves Neovim to the target. In the tree, the target is the nearest pane that way overlapping the origin on the other axis.
+
+The drawer is full width at the bottom, outside the tree, so the move bridges its edge. Up from the drawer goes to the editor pane active last while it is a leaf, else to the bottom-most leaf, the leftmost on a tie. A move down from a tree pane with no neighbour that way goes into an open drawer. Any other move from the drawer, and any other move off the tree's edge, does nothing.
+
+## Zoom
+
+Zoom Pane is pane-model state: nothing of it crosses to Neovim as an intent, an input event or a command, and only the saved application state records it. It toggles the active pane, the drawer included, between zoomed and not, and moves Neovim to the zoomed pane. A zoomed pane fills the whole pane area, and every other pane is hidden while its Neovim window, buffer and terminal session live on at their last grid and session size. With nothing to hide, one pane and no drawer, it does nothing.
+
+Each of these unzooms: Zoom Pane again; the zoomed pane closing by any path, such as Close Pane, `:close` or its shell exiting; a pane joining the layout, through the drawer opening or any split, from the split commands, `<C-w>s` or `<C-w>v`, `:split` or `:vsplit`, or an other-pane command, which unzooms first and then splits; a focus move to another pane; Toggle Terminal; and a placed file. A hidden pane closing keeps the zoom. While zoomed, the other-pane commands treat the zoomed pane as the only pane and take their split path.
+
+A focus move to another pane, by the focus chords, a terminal pane's chords, or any path that moves Neovim's current window, such as `<C-w>w` or `:wincmd`, unzooms and focuses that pane. Its target is resolved from the zoomed pane in the unzoomed layout, as if the move had been made unzoomed, and a move with no target there keeps the zoom and the focus. Toggle Terminal unzooms and then opens the drawer, focuses it, or closes it as it would unzoomed. When the drawer is the zoomed pane, Toggle Terminal closes it, and the close unzooms as any zoomed pane's does.
+
+A saved tab records the unzoomed layout and its zoomed pane, as [application-state.md](application-state.md) §2 and §5 define, and its restore re-zooms that pane, as [Restoring a saved tab](#restoring-a-saved-tab) says. The tab restores unzoomed when that pane is not restored: its file or preview source is gone, its leaf could not be made, or the restored pane has nothing to hide.
+
+A Neovim restart unzooms, because it rebuilds no saved leaf, as [After a Neovim restart](#after-a-neovim-restart) says. A saved tab still waiting to be rebuilt at the restart is the exception, since it rebuilds the saved leaves and so re-zooms its leaf. Unzooming restores the layout exactly, divider weights and the drawer's share included.
+
+## The drawer
+
+The drawer's pane binds when Neovim reports the drawer open, outside the tree, and becomes active. Toggle Drawer is `WolfCore::toggle_terminal`, which opens, focuses or hides the drawer by [the drawer's cases](terminal-panes.md#the-drawer). Hiding it is a plain window close, which unbinds its pane and forgets the editor pane active last.
+
+Close on the tab's last tree pane takes `:q`'s path whatever the drawer holds, since the drawer is no pane of the tree: the tab is asked to close, and the pane stays.
+
+## Restoring a saved tab
+
+`restore_panes` takes a saved tab, rewritten as [§5](application-state.md#5-restoring-at-launch) restores one, and waits for a sync with exactly one pane bound, the drawer counted; a later request replaces it. With more than one pane bound the restore fails and the panes stay. A tab whose root is empty, or a lone edit pane with no file, rebuilds nothing, and its extras below apply to the bound pane.
+
+Any other root is checked before Neovim is asked to make anything: a split with fewer than two children, a weight count other than its child count, a weight that is not finite or is negative, weights summing to zero, more than `MAX_RESTORE_LEAVES` leaves or a nesting deeper than `MAX_RESTORE_DEPTH` fail the restore and keep the pane.
+
+Otherwise core rebuilds the windows through [`wolf_rebuild_layout`](init-lua-contract.md#wolf_rebuild_layoutspec_json), blocking, and the sync ends there. No answer at all, or a count other than the leaf count, fails the restore. Otherwise the saved tree, its weights copied as they are, replaces the pane, and a leaf Neovim could not make leaves the tree as a close does.
+
+Then the extras apply. The drawer takes its saved share when it is finite and between 0 and 1. The saved focus becomes active, else the first leaf; a saved zoom wins the focus, and a reference to a leaf the rebuild dropped names nothing. With no drawer saved open, or one whose shell cannot start, a saved leaf zoom applies at once and the restore ends.
+
+A drawer saved open is reopened, and when the focus is a leaf, Neovim is then moved to that leaf. When the drawer binds, a saved drawer zoom applies, and a saved leaf zoom waits for Neovim to reach its leaf. A focused leaf becomes active and holds as any focus request does under [Focus](#focus), while Neovim is still on the drawer's window, and a refusal gives the drawer back; otherwise the drawer is active.
+
+The phases are `Waiting` until the rebuild, `AwaitingDrawer` until the reopened drawer binds, `AwaitingZoom` until Neovim reaches the zoomed leaf, then `Restored`, or `Failed`. An operation or a placed file while the drawer has yet to bind drops the restore's pending zoom and focus and ends it. A placed file while the zoom waits drops that zoom and ends the restore, as it undoes any zoom.
+
+## After a Neovim restart
+
+When the restart generation moves, the model notes the terminal sessions its tree's panes showed, in leaf order, and whether the drawer was bound, then starts over with no pane: no tree, no active pane, no zoom, no drawer and no focus request. A restore waiting on its reopened drawer or on its zoom ends. A saved tab still waiting to be rebuilt, the drawer's share, the pane area and the files waiting to be placed are kept.
+
+Once a pane binds again and no saved tab waits, each noted session still running goes back once, in ascending order, into a new vertical split, and then the drawer reopens if it was bound, starting a new shell when its session ended. Pane topology does not survive a restart.
+
+## Opening a file and the other pane
+
+A placed file waits, in order with the others, until a pane is bound, no saved tab waits to be rebuilt, Neovim is `Alive`, and every tree pane's window has been reported. Placing reads the tree as §5.2 does: a terminal pane is a terminal, a preview window a preview of its source, and any other window an editor pane of its file. A zoom is undone first.
+
+A pane already showing the file gets the focus, and the file opens at its line only when one is given. An editor or preview pane chosen to open it gets the focus and the file. Each focus is a focus request, as under [Focus](#focus).
+
+The whole-tab split adds a pane left of the whole tree, bound to the window Neovim makes, active. A `wolf --wait` goes to the tab once its file is placed, however it was placed.
+
+The other-pane commands bind into the neighbour on their preferred side of the active pane, Right for Preview in Another Pane and Left for Edit in Another Pane, else the next or previous leaf, wrapping. A lone pane, or a zoomed one, asks for a split, which `other_pane_window` answers as `0`, and the drawer gets nothing.
+
+## What stays the front-end's
+
+The front-end paints, and turns the weights into each pane's pixel rectangle. It hit-tests the dividers and turns a drag into a pair fraction. It sizes each grid through `resize_grid` and each session through `resize_terminal` from its pane, and reports the pane area's size in cells with Set Area.
+
+It applies a restored edit pane's saved view again once the pane's grid has settled, and a preview's saved scroll. It owns keyboard focus, and which of `shown_terminals` a tab that is not selected shows.

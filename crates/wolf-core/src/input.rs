@@ -552,14 +552,17 @@ pub fn key_to_notation(ev: &KeyEvent) -> String {
 /// Every call goes through `nvim`'s [`Rpc::request`], so the input pump's driver
 /// sees each one and can keep taking input while it waits.
 ///
-/// Returns `true` when every call came back `Ok`, which means nvim answered them
-/// all: a call nvim answers with an error is reported, logged and its Ex error
-/// echoed, and still counts as answered. Only a transport failure (`SendError`,
-/// `InternalReceiveError`, `DecodeError`) is an `Err`, so `false` means some call
-/// never reached nvim or never got its answer.
-pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> bool {
+/// Returns whether every call came back `Ok`, which means nvim answered them all: a call nvim
+/// answers with an error is reported, logged and its Ex error echoed, and still counts as
+/// answered. Only a transport failure (`SendError`, `InternalReceiveError`, `DecodeError`) is an
+/// `Err`. It also returns whether Neovim took the batch's [`FocusWin`](InputEvent::FocusWin),
+/// when it holds one.
+pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> BatchOutcome {
     let mut pending_keys = String::new();
-    let mut answered = true;
+    let mut outcome = BatchOutcome {
+        answered: true,
+        focus: None,
+    };
 
     async fn flush_keys(nvim: &mut impl Rpc, keys: &mut String) -> bool {
         if keys.is_empty() {
@@ -576,17 +579,54 @@ pub(crate) async fn apply_batch(nvim: &mut impl Rpc, events: &[InputEvent]) -> b
     for event in events {
         match event {
             InputEvent::Key(ev) => pending_keys.push_str(&key_to_notation(ev)),
+            InputEvent::FocusWin { win } => {
+                outcome.answered &= flush_keys(nvim, &mut pending_keys).await;
+                match set_current_win(nvim, *win).await {
+                    Ok(accepted) => outcome.focus = Some(accepted),
+                    Err(e) => {
+                        tracing::warn!("input apply failed: {e}");
+                        outcome.answered = false;
+                        outcome.focus = Some(false);
+                    }
+                }
+            }
             other => {
-                answered &= flush_keys(nvim, &mut pending_keys).await;
+                outcome.answered &= flush_keys(nvim, &mut pending_keys).await;
                 if let Err(e) = apply(nvim, other).await {
                     tracing::warn!("input apply failed: {e}");
-                    answered = false;
+                    outcome.answered = false;
                 }
             }
         }
     }
-    answered &= flush_keys(nvim, &mut pending_keys).await;
-    answered
+    outcome.answered &= flush_keys(nvim, &mut pending_keys).await;
+    outcome
+}
+
+/// What [`apply_batch`] answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BatchOutcome {
+    /// Whether nvim answered every call.
+    pub(crate) answered: bool,
+    /// Whether Neovim took the batch's `FocusWin`: `None` for a batch with none, and `false` for
+    /// an error answer or a call that got no answer. A batch holds at most one event that is not
+    /// fast input, so at most one `FocusWin`.
+    pub(crate) focus: Option<bool>,
+}
+
+/// Makes `win` Neovim's current window, and answers whether Neovim did: an error answer, such as
+/// `E11` in the command-line window, is reported as [`send`] reports one and answers `false`.
+async fn set_current_win(nvim: &mut impl Rpc, win: i64) -> Result<bool, Box<CallError>> {
+    // Generic RPC accepts a plain i64 as the Window handle, the form the redraw stream decodes
+    // handles into (see `crate::redraw::decode::ext_handle`).
+    let method = "nvim_set_current_win";
+    match nvim.request(method, vec![Value::from(win)]).await? {
+        Ok(_) => Ok(true),
+        Err(err) => {
+            report(nvim, method, &err).await?;
+            Ok(false)
+        }
+    }
 }
 
 /// Applies an input event by issuing the appropriate generic RPC to Neovim.
@@ -618,11 +658,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
             )
             .await
         }
-        InputEvent::FocusWin { win } => {
-            // Generic RPC accepts a plain i64 as the Window handle, the form the redraw stream
-            // decodes handles into (see `crate::redraw::decode::ext_handle`).
-            send(nvim, "nvim_set_current_win", vec![Value::from(*win)]).await
-        }
+        InputEvent::FocusWin { win } => set_current_win(nvim, *win).await.map(|_| ()),
         InputEvent::Open { path } => path_command(nvim, "edit", path, false).await,
         InputEvent::OpenAt { path, line, col } => open_at(nvim, path, *line, *col).await,
         InputEvent::Save => command(nvim, "write").await,

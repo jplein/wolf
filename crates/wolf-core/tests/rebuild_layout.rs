@@ -1043,3 +1043,67 @@ fn rebuild_ends_on_the_focused_leaf() {
          over the zoomed one, which leaves the restored zoom on a pane Neovim is not on"
     );
 }
+
+/// (l) A leaf whose load raises keeps its window, and so does every leaf after it: the rebuild
+/// returns one distinct, nonzero handle per leaf (C7). The raise is a `BufReadPre` autocmd that
+/// calls `error()` for `boom.md`, whose preview loads it; the case counts the autocmd's runs to
+/// show that the load did raise.
+#[test]
+fn a_leaf_whose_load_raises_keeps_every_handle() {
+    let cwd = std::fs::canonicalize(common::fresh_cwd()).expect("failed to canonicalize the cwd");
+    let (core, _waiter) = common::start_core_at(cwd.clone());
+    let probe = cwd.join("probe.txt");
+    common::ex_command(
+        &core,
+        "lua vim.api.nvim_create_autocmd('BufReadPre', { pattern = '*/boom.md', callback = \
+         function() vim.g.boom_hits = (vim.g.boom_hits or 0) + 1 error('boom') end }) \
+         vim.g.boom_ready = 1",
+    );
+    assert_eq!(
+        common::probe_values(&core, &["g:boom_ready"], &probe),
+        vec!["1".to_owned()],
+        "premise: the raising BufReadPre autocmd must be installed"
+    );
+    let paths: Vec<String> = ["a.md", "boom.md", "c.md"]
+        .iter()
+        .map(|name| {
+            let path = cwd.join(name);
+            std::fs::write(&path, DOC).unwrap_or_else(|e| panic!("writing {name}: {e}"));
+            path.to_str().expect("a UTF-8 temp path").to_owned()
+        })
+        .collect();
+    let spec = rebuild_spec(
+        split(
+            PaneOrientation::Vertical,
+            vec![1.0 / 3.0; 3],
+            vec![
+                edit_pane(&paths[0]),
+                Node::Pane(Pane::Preview {
+                    path: paths[1].clone(),
+                    scroll: None,
+                }),
+                edit_pane(&paths[2]),
+            ],
+        ),
+        None,
+        None,
+    );
+
+    let handles = core.rebuild_layout(&spec);
+    let hits: u64 = common::probe_values(&core, &["get(g:, 'boom_hits', 0)"], &probe)[0]
+        .parse()
+        .expect("a count");
+    assert!(
+        hits > 0,
+        "premise: the preview of boom.md must have run the raising autocmd; it ran {hits} times"
+    );
+    assert_eq!(
+        handles.len(),
+        3,
+        "a three-leaf rebuild whose middle leaf's load raises must still return three handles, \
+         not {handles:?}: an empty list means the raise aborted the whole rebuild"
+    );
+    assert_distinct_handles(&handles);
+
+    core.shutdown().expect("shutdown should be Ok");
+}

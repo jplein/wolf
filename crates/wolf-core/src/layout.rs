@@ -1,17 +1,18 @@
 //! Layout intents: the Neovim->shell INTENT CHANNEL types.
 //!
-//! Under the split-panes design (see the crate README and `specs/architecture.md`), the
-//! SHELL owns the pane layout. Neovim's split/focus chords and Ex-commands are
+//! Under the split-panes design (see the crate README and `specs/architecture.md`), Wolf, not
+//! Neovim, owns the pane layout. Neovim's split/focus chords and Ex-commands are
 //! overridden in `runtime/nvim/init.lua` to `rpcnotify` a `wolf_layout` payload
 //! instead of (or in addition to) performing the native window op. [`crate::redraw`]
 //! parses that payload into a [`LayoutIntent`] and pushes it onto a drainable
-//! queue; the front-end consumes intents on wake via [`crate::api::WolfCore::drain_intents`].
+//! queue, which core's pane model takes through [`crate::api::WolfCore::sync_panes`], or a
+//! front-end that keeps its own pane tree through [`crate::api::WolfCore::drain_intents`].
 //!
 //! Asymmetry: a SPLIT is PERFORMED by nvim (so it really creates the
 //! window + grid and emits `win_pos`) AND reported as a [`LayoutIntent::Split`] so
-//! the shell learns the orientation and which pane to split. A focus MOVE is a
-//! PURE intent ([`LayoutIntent::FocusDir`]): nvim does NOT change focus; the shell
-//! computes the neighbouring pane in its own layout and drives the focus change.
+//! the tree learns the orientation and which pane to split. A focus MOVE is a
+//! PURE intent ([`LayoutIntent::FocusDir`]): nvim does NOT change focus; the neighbouring
+//! pane is resolved in that tree, which drives the focus change.
 //! A CLOSE is performed by nvim (guarded against closing the last window) and the
 //! shell observes it via the `win_close` redraw event — there is no close intent.
 //!

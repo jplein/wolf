@@ -28,7 +28,7 @@ use crate::liveness;
 use crate::nvim::decode_waits_on_user;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::render::{SharedSnapshot, Snapshot};
-use crate::shared::{TrackedCwd, WakeFn};
+use crate::shared::{SharedFocusLedger, TrackedCwd, WakeFn};
 
 /// How long the input pump waits after the first event of a burst for siblings
 /// to enqueue, so a synchronous run of `send_input` calls coalesces into one
@@ -113,6 +113,8 @@ pub(crate) struct Pump {
     pub(crate) wake: WakeFn,
     /// How long a call may stay unanswered before the pump calls it a stall.
     pub(crate) rpc_timeout: Duration,
+    /// The `FocusWin` tickets, the next of which each batch holding a `FocusWin` answers.
+    pub(crate) focus_ledger: SharedFocusLedger,
 }
 
 impl Pump {
@@ -215,9 +217,16 @@ impl Pump {
             wake: &self.wake,
             rpc_timeout: self.rpc_timeout,
         };
-        let answered = input::apply_batch(&mut driver, batch).await;
-        if answered && self.shared_handle.read().generation == target.generation {
+        let outcome = input::apply_batch(&mut driver, batch).await;
+        if outcome.answered && self.shared_handle.read().generation == target.generation {
             liveness::clear_not_responding(&self.liveness, &self.wake);
+        }
+        // A restart drops no `FocusWin`, so each answer is the next ticket's; a refusal wakes the
+        // front-end, whose sync gives the pane back.
+        if let Some(accepted) = outcome.focus {
+            if self.focus_ledger.lock().answer(accepted) {
+                (self.wake)();
+            }
         }
 
         // Each open is recorded under nvim's live cwd, read per batch to follow `:cd`/`:tcd`.

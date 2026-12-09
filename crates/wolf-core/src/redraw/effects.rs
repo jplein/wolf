@@ -191,7 +191,8 @@ impl FacetFields {
 pub(crate) struct Effects {
     /// The published snapshot.
     pub(crate) snapshot: SharedSnapshot,
-    /// The layout intents a front-end drains.
+    /// The layout intents a front-end or the pane model drains, and the reports counted for
+    /// their stamps.
     pub(crate) intents: IntentQueue,
     /// The commands a front-end drains.
     pub(crate) commands: CommandQueue,
@@ -247,7 +248,9 @@ impl Effects {
             Effect::DropHighlights => self.highlight_cache.invalidate(),
             // The toggle reads the snapshot while it holds the drawer lock.
             Effect::NoteDrawer(id) => self.terminals.note_drawer(id),
-            Effect::PushIntent(intent) => self.intents.lock().push_back(intent),
+            Effect::PushIntent(intent) => self.intents.lock().push(intent),
+            // After the publish, so a counted report is in the snapshot.
+            Effect::WindowsReported => self.intents.lock().note_report(),
             Effect::PushCommand(command) => self.commands.lock().push_back(command),
             Effect::SetCwd(dir) => *self.cwd.write() = Some(dir),
             // The writer records off this handler, so a busy database holds back no notification.

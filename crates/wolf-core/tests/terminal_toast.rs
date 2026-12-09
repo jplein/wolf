@@ -280,11 +280,11 @@ fn text_sent_to_a_session_dismisses_a_toast() {
     let id = open_shell(&core, &waiter);
     show_toast(&core, &waiter, MARKER);
 
-    core.terminal_text(id, "y");
+    core.terminal_text(id, "yz");
     assert_dismissed(
         &core,
         &waiter,
-        "terminal_text sent `y` to the session. A timeout means text to a terminal session \
+        "terminal_text sent `yz` to the session. A timeout means text to a terminal session \
          never dismisses the toast",
     );
 
@@ -496,7 +496,7 @@ fn a_confirm_prompt_survives_terminal_input_and_the_drawer_toggle() {
     );
 
     core.terminal_key(id, term_key(Key::Char('x')));
-    core.terminal_text(id, "y");
+    core.terminal_text(id, "yz");
     core.terminal_paste(id, "z");
     core.terminal_mouse(id, mouse(TerminalMouseKind::Press, Some(MouseButton::Left)));
     core.terminal_scroll(id, scroll_up());

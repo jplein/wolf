@@ -535,7 +535,7 @@ function _G.wolf_setup_window_tracking(chan)
 	-- The sources the last scan found previewed.
 	local shown = {}
 	-- Scans every tabpage's windows and notifies core, only at a settled point: from the scheduled
-	-- delivery below, or from wolf_sync_windows once a rebuild is realized.
+	-- delivery below, or from wolf_sync_windows once a helper's windows are made.
 	local function emit_now()
 		local list = {}
 		for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -1569,12 +1569,23 @@ function _G.wolf_set_window_cursor(win, line, col, top_line)
 	end)
 end
 
--- Handles come back in DFS leaf order, which must match the front-end's PaneTree.leaves(). See
--- specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
+-- Handles come back in DFS leaf order, matching the front-end's PaneTree.leaves(); a leaf Neovim
+-- cannot make returns 0. See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
 function _G.wolf_rebuild_layout(spec_json)
 	local ok, spec = pcall(vim.json.decode, spec_json)
 	if not ok or spec == nil then
 		return {}
+	end
+
+	local function leaf_count(node)
+		if node.leaf then
+			return 1
+		end
+		local count = 0
+		for _, child in ipairs(node.children or {}) do
+			count = count + leaf_count(child)
+		end
+		return count
 	end
 
 	local zoomed_win = nil
@@ -1592,14 +1603,19 @@ function _G.wolf_rebuild_layout(spec_json)
 				-- Core starts the session and binds it here once the handles return; path is its cwd.
 				return { win }
 			end
-			if node.preview and node.path ~= nil and node.path ~= "" then
-				-- Convert this window into a preview in place, keeping its handle for the DFS correspondence;
-				-- on failure the inherited buffer stays and the handle is still returned.
-				wolf_preview_file(win, node.path)
-			elseif node.path ~= nil and node.path ~= "" then
-				wolf_path_cmd("edit", node.path)
-				local cursor = type(node.cursor) == "table" and node.cursor or {}
-				apply_window_view(win, cursor.line, cursor.col, node.top_line)
+			-- A load that raises keeps the window and the inherited buffer, so the leaf still returns it.
+			local loaded, err = pcall(function()
+				if node.preview and node.path ~= nil and node.path ~= "" then
+					-- Converts this window into a preview in place, keeping its handle for the DFS order.
+					wolf_preview_file(win, node.path)
+				elseif node.path ~= nil and node.path ~= "" then
+					wolf_path_cmd("edit", node.path)
+					local cursor = type(node.cursor) == "table" and node.cursor or {}
+					apply_window_view(win, cursor.line, cursor.col, node.top_line)
+				end
+			end)
+			if not loaded then
+				echo_error(err)
 			end
 			return { win }
 		end
@@ -1608,20 +1624,34 @@ function _G.wolf_rebuild_layout(spec_json)
 		local n = #children
 		local vertical = node.orientation == "v"
 
-		-- Regions open rightbelow, so they read left-to-right / top-to-bottom, child 0 first.
+		-- Regions open rightbelow, so they read left-to-right / top-to-bottom, child 0 first. The first
+		-- split Neovim refuses, as for want of room, ends the regions.
 		local regions = { vim.api.nvim_get_current_win() }
 		for _ = 2, n do
-			vim.api.nvim_set_current_win(regions[#regions])
-			vim.cmd(vertical and "rightbelow vsplit" or "rightbelow split")
+			local split, err = pcall(function()
+				vim.api.nvim_set_current_win(regions[#regions])
+				vim.cmd(vertical and "rightbelow vsplit" or "rightbelow split")
+			end)
+			if not split then
+				echo_error(err)
+				break
+			end
 			regions[#regions + 1] = vim.api.nvim_get_current_win()
 		end
 
-		-- Recurse into each region, gathering the DFS leaf handles in order.
+		-- Recurse into each region, gathering the DFS leaf handles in order; a child with no region
+		-- gives a 0 per leaf under it.
 		local handles = {}
 		for i = 1, n do
-			vim.api.nvim_set_current_win(regions[i])
-			for _, h in ipairs(realize(children[i])) do
-				handles[#handles + 1] = h
+			if regions[i] ~= nil then
+				vim.api.nvim_set_current_win(regions[i])
+				for _, h in ipairs(realize(children[i])) do
+					handles[#handles + 1] = h
+				end
+			else
+				for _ = 1, leaf_count(children[i]) do
+					handles[#handles + 1] = 0
+				end
 			end
 		end
 		return handles
@@ -2544,13 +2574,17 @@ function _G.wolf_edit_in_other(target_win)
 	return 0
 end
 
--- Opens `path` in a new window left of the whole tab, current, and returns its handle. No
--- wolf_layout: the front-end binds the window itself. A missing path opens as a new buffer.
+-- Opens `path` in a new window left of the whole tab, current, and returns its handle once core
+-- holds it. No wolf_layout: the front-end binds the window itself.
 function _G.wolf_open_split_left(path)
 	if not wolf_path_cmd("vsplit", path, false, { split = "topleft" }) then
 		return 0
 	end
-	return vim.api.nvim_get_current_win()
+	local win = vim.api.nvim_get_current_win()
+	if _G.wolf_sync_windows then
+		_G.wolf_sync_windows()
+	end
+	return win
 end
 
 -- See specs/init-lua-contract.md#wolf_setup_previewchan.

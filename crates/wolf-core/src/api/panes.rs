@@ -1,0 +1,235 @@
+//! [`WolfCore`]'s pane methods: they advance the pane model on the caller's thread, carry out
+//! the effects it returns, and publish its layout.
+//!
+//! `specs/pane-model.md` is the contract. Each step reads one owned [`View`] of core, with the
+//! report count read before the snapshot, and runs the model with no lock held. No model borrow
+//! is held while an effect runs: a blocking effect's answer goes back into the model.
+
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use crate::api::WolfCore;
+use crate::app_state::TabContent;
+use crate::input::InputEvent;
+use crate::layout::SplitOrientation;
+use crate::liveness::Liveness;
+use crate::open_channel::OpenWait;
+use crate::pane_model::{FileOpen, OtherSide, PaneEffect, PaneLayout, PaneOp, View, Waiter};
+use crate::pump::Queued;
+use crate::terminal::TerminalTarget;
+
+impl WolfCore {
+    /// Applies what Neovim reported since the last call to the pane model, carries out what it
+    /// causes, and publishes the layout. Returns whether the published layout changed.
+    ///
+    /// A front-end that reads [`pane_layout`](Self::pane_layout) calls this on each wake, and
+    /// never [`drain_intents`](Self::drain_intents): both take the same intents. It may block on
+    /// Neovim while it restores a saved tab or splits the whole tab for a placed file. A call
+    /// made while one runs returns `false` at once.
+    pub fn sync_panes(&self) -> bool {
+        if self.pane_busy.replace(true) {
+            return false;
+        }
+        // The count first, under the drain's lock: the snapshot then holds every report it counts.
+        let (intents, reports) = {
+            let mut log = self.intents.lock();
+            let intents = log.drain_stamped();
+            (intents, log.reports())
+        };
+        let view = self.pane_view(reports);
+        let effects = self.pane_model.borrow_mut().sync(&view, intents);
+        self.perform_pane_effects(effects);
+        let changed = self.publish_panes();
+        self.pane_busy.set(false);
+        changed
+    }
+
+    /// The pane layout last published: `version` `0` and no pane before the first
+    /// [`sync_panes`](Self::sync_panes) binds one.
+    #[must_use]
+    pub fn pane_layout(&self) -> Arc<PaneLayout> {
+        if !self.pane_busy.get() {
+            self.pane_model
+                .borrow_mut()
+                .check_restart(self.restart_generation());
+            self.publish_panes();
+        }
+        self.pane_layout.borrow().clone()
+    }
+
+    /// Applies a layout operation and publishes the layout. A split or a close is Neovim's to
+    /// make, and reaches the layout on a later [`sync_panes`](Self::sync_panes); every other
+    /// operation is in the layout when this returns.
+    pub fn pane_op(&self, op: PaneOp) {
+        let view = self.pane_view_now();
+        let effects = self.pane_model.borrow_mut().op(op, &view);
+        self.perform_pane_effects(effects);
+        self.publish_panes();
+    }
+
+    /// Restores the saved tab `content`, as `app_state::restored_tab` rewrites it, on the first
+    /// [`sync_panes`](Self::sync_panes) with exactly one pane bound, replacing an earlier request.
+    /// The layout's `restore` phase says where it stands.
+    pub fn restore_panes(&self, content: &TabContent) {
+        {
+            let mut model = self.pane_model.borrow_mut();
+            model.check_restart(self.restart_generation());
+            model.request_restore(content);
+        }
+        self.publish_panes();
+    }
+
+    /// Opens `path`, at `(line, col)` when `at` is given, in the pane
+    /// `specs/cli-and-file-open.md` §5.2 chooses, and hands `wait` to the tab once it is placed.
+    ///
+    /// Opens are placed in order, now or on a later [`sync_panes`](Self::sync_panes), once a pane
+    /// is bound, no saved tab waits to be rebuilt, Neovim is `Alive` and every pane's window has
+    /// been reported. `path` is in the form the panes report, [`OpenTarget::File`]'s.
+    ///
+    /// [`OpenTarget::File`]: crate::OpenTarget::File
+    pub fn place_file(&self, path: PathBuf, at: Option<(u64, u64)>, wait: Option<OpenWait>) {
+        let view = self.pane_view_now();
+        let open = FileOpen {
+            path,
+            at,
+            wait: wait.map(Waiter),
+        };
+        let effects = self.pane_model.borrow_mut().place_file(open, &view);
+        self.perform_pane_effects(effects);
+        self.publish_panes();
+    }
+
+    /// The window Preview or Edit in Another Pane binds into from the active pane, preferring
+    /// `side`: `Some(0)` to split, as with a lone pane or while zoomed, and `None` from the drawer
+    /// or with no pane.
+    #[must_use]
+    pub fn other_pane_window(&self, side: OtherSide) -> Option<i64> {
+        self.pane_model
+            .borrow_mut()
+            .check_restart(self.restart_generation());
+        self.publish_panes();
+        self.pane_model.borrow().other_pane_window(side)
+    }
+
+    /// The view of a step that drains no intent: the report count, then the snapshot.
+    fn pane_view_now(&self) -> View {
+        let reports = self.intents.lock().reports();
+        self.pane_view(reports)
+    }
+
+    /// One owned view of core, `reports` read before the snapshot.
+    fn pane_view(&self, reports: u64) -> View {
+        let generation = self.restart_generation();
+        let alive = self.liveness() == Liveness::Alive;
+        let live_terminals = self.live_terminals();
+        let refused = self.focus_ledger.lock().refused();
+        let snap = self.snapshot.read();
+        View {
+            active_win: snap.active_win,
+            cursor_grid: snap.cursor.grid,
+            windows: snap
+                .windows
+                .values()
+                .filter(|w| !w.hidden)
+                .map(|w| (w.win, w.grid))
+                .collect(),
+            grids: snap.grids.keys().copied().collect(),
+            reported: snap.full_width.keys().copied().collect(),
+            buffers: snap.win_buffers.clone(),
+            previews: snap
+                .previews
+                .iter()
+                .map(|(win, preview)| (*win, preview.source_path.clone()))
+                .collect(),
+            reports,
+            generation,
+            alive,
+            live_terminals,
+            refused,
+        }
+    }
+
+    /// Carries out `effects` in order. A blocking effect's answer goes back into the model, and
+    /// what that returns runs next, ahead of the rest.
+    fn perform_pane_effects(&self, effects: Vec<PaneEffect>) {
+        let mut queue: VecDeque<PaneEffect> = effects.into();
+        while let Some(effect) = queue.pop_front() {
+            let next = match effect {
+                PaneEffect::FocusWin { win, watched } => {
+                    let ticket = self.queue_focus_win(win, watched);
+                    if let Some(ticket) = ticket.filter(|_| watched) {
+                        self.pane_model.borrow_mut().watch_sent(ticket);
+                    }
+                    Vec::new()
+                }
+                PaneEffect::Input(event) => {
+                    self.send_input(event);
+                    Vec::new()
+                }
+                PaneEffect::ToggleTerminal => {
+                    self.toggle_terminal();
+                    Vec::new()
+                }
+                PaneEffect::BindTerminal(id) => {
+                    let target = TerminalTarget::Split {
+                        win: 0,
+                        orientation: SplitOrientation::Vertical,
+                    };
+                    if !self.queue_bind_terminal(id, target) {
+                        tracing::warn!("terminal {} ended before the restart could show it", id.0);
+                    }
+                    Vec::new()
+                }
+                PaneEffect::Wait { path, wait } => {
+                    self.wait_on(&path, wait.0);
+                    Vec::new()
+                }
+                PaneEffect::Rebuild { spec } => {
+                    let handles = self.rebuild_leaves(&spec);
+                    let view = self.pane_view_now();
+                    self.pane_model.borrow_mut().rebuilt(&handles, &view)
+                }
+                PaneEffect::ReopenDrawer { focus_win } => {
+                    let started = self.toggle_terminal();
+                    let ticket = focus_win
+                        .filter(|_| started)
+                        .and_then(|win| self.queue_focus_win(win, true));
+                    self.pane_model.borrow_mut().restore_drawer(started, ticket);
+                    Vec::new()
+                }
+                PaneEffect::SplitLeft { path } => {
+                    let win = self.open_split_left(&path);
+                    let view = self.pane_view_now();
+                    self.pane_model.borrow_mut().split_left_done(win, &view)
+                }
+            };
+            for effect in next.into_iter().rev() {
+                queue.push_front(effect);
+            }
+        }
+    }
+
+    /// Queues a `FocusWin` of `win`, watched when `watch`, and returns its ticket.
+    fn queue_focus_win(&self, win: i64, watch: bool) -> Option<u64> {
+        self.enqueue_focus(
+            self.restart_generation(),
+            Queued::Input(InputEvent::FocusWin { win }),
+            watch,
+        )
+    }
+
+    /// Publishes the model's layout when it changed, with the next `version`. Returns whether it
+    /// changed.
+    fn publish_panes(&self) -> bool {
+        let mut layout = self.pane_model.borrow().layout();
+        let mut published = self.pane_layout.borrow_mut();
+        layout.version = published.version;
+        if layout == **published {
+            return false;
+        }
+        layout.version += 1;
+        *published = Arc::new(layout);
+        true
+    }
+}

@@ -17,7 +17,7 @@ use std::time::Duration;
 use parking_lot::{Mutex, RwLock};
 
 use crate::files::SearchRegistry;
-use crate::input::{KeyEvent, MouseButton, Nvim, ScrollDirection};
+use crate::input::{Key, KeyEvent, MouseButton, Nvim, ScrollDirection};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::nvim::NvimError;
 use crate::pump::PumpTarget;
@@ -507,7 +507,7 @@ impl TerminalRegistry {
                 if let Some(from) = self.placeholder_win(id) {
                     self.intents
                         .lock()
-                        .push_back(LayoutIntent::FocusDir { dir, from });
+                        .push(LayoutIntent::FocusDir { dir, from });
                     (self.wake)();
                 }
             }
@@ -515,7 +515,24 @@ impl TerminalRegistry {
         }
     }
 
+    /// Sends `text` to session `id`. Exactly one printable ASCII character goes through
+    /// [`key`](Self::key) as a key with no modifier, so the `<C-w>` router sees a typed letter
+    /// whichever path delivered it; anything else goes to the session as it is.
     pub(crate) fn text(&self, id: TerminalId, text: &str) {
+        let mut chars = text.chars();
+        if let (Some(c @ ' '..='~'), None) = (chars.next(), chars.next()) {
+            self.key(
+                id,
+                KeyEvent {
+                    key: Key::Char(c),
+                    ctrl: false,
+                    shift: false,
+                    alt: false,
+                    meta: false,
+                },
+            );
+            return;
+        }
         if let Some(session) = self.get(id) {
             self.dismiss_toast();
             session.text(text);

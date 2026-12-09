@@ -21,6 +21,8 @@
 //! - [`buffer_picker`]: pure candidate assembly + ranking for the buffer picker.
 //! - [`palette`]: pure candidate assembly + ranking for the command palette.
 //! - [`mod@pane_status`]: pure display-string math for the per-pane statusbar.
+//! - [`pane_model`]: each tab's pane tree, its bindings to Neovim windows, focus, zoom, the
+//!   drawer and the restore of a saved tab, which [`WolfCore::sync_panes`] advances.
 //! - [`layout`]: the Neovim->shell layout-intent types ([`LayoutIntent`]).
 //! - [`logging`]: the process-global stderr `tracing` subscriber
 //!   ([`init_tracing`], installed once at startup, gated by `WOLF_LOG`).
@@ -91,6 +93,7 @@ pub mod nav_history;
 pub mod nvim;
 pub mod open_channel;
 pub mod palette;
+pub mod pane_model;
 pub mod pane_status;
 mod pump;
 pub mod rank;
@@ -147,6 +150,14 @@ pub use open_channel::{
     TakenRequest, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
 };
 pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
+pub use pane_model::{
+    bottom_most_leaf, drawer_up_target, focus_origin, focus_target, other_pane_target,
+    pick_initial_window, restore_targets, terminal_restore, zoomed_after, zoomed_other_pane_target,
+    DrawerState, FocusHold, LayoutNode, OtherPaneTarget, OtherSide, PaneBinding, PaneId,
+    PaneLayout, PaneOp, PaneRect, PaneTree, PendingFocus, RestorePhase, RestoreTarget,
+    RestoreTargets, TerminalRestore, ZoomEvent, DRAWER_SHARE, MAX_RESTORE_DEPTH,
+    MAX_RESTORE_LEAVES, MIN_PANE_COLS, MIN_PANE_ROWS,
+};
 pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;
 pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey};

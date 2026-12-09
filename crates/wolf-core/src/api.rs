@@ -10,7 +10,7 @@
 //! wake callback, fired on `flush` and on a terminal session's publish; no per-event
 //! callbacks cross the boundary.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -34,6 +34,7 @@ use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{MenuRow, NavHistory, NavMove, NavTarget, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
+use crate::pane_model::{PaneLayout, PaneModel};
 use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recency::RecencyWriter;
 use crate::recent_dirs::RecentDirs;
@@ -41,7 +42,9 @@ use crate::redraw::{Effects, RedrawHandler};
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
-use crate::shared::{CommandQueue, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
+use crate::shared::{
+    CommandQueue, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn,
+};
 use crate::state::{
     backup_dir, migrate_legacy_swap_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir,
     spell_dir, state_dir, swap_dir_for,
@@ -75,6 +78,8 @@ pub const RUNTIME_THREAD_NAME: &str = "wolf-core-rt";
 /// setrlimit(2) gives for `RLIMIT_NOFILE` there.
 /// See notes/crates-wolf-core-src-decisions.md#the-descriptor-limit
 const DESCRIPTOR_SOFT_LIMIT: libc::rlim_t = 10_240;
+
+mod panes;
 
 /// Configuration to start a [`WolfCore`].
 #[derive(Clone, Debug)]
@@ -186,7 +191,8 @@ pub struct WolfCore {
     snapshot: SharedSnapshot,
     /// The drainable layout-intent queue. The redraw handler pushes parsed
     /// `wolf_layout` intents here; the front-end consumes them via
-    /// [`WolfCore::drain_intents`] on wake.
+    /// [`WolfCore::drain_intents`] on wake, or the pane model through
+    /// [`WolfCore::sync_panes`].
     intents: IntentQueue,
     /// The drainable command queue. The redraw handler pushes user-triggered
     /// `wolf_command` commands (`:Wolf<Pascal>` Ex-commands / `require('wolf')`
@@ -299,6 +305,15 @@ pub struct WolfCore {
     /// The `wolf --wait` commands waiting on this tab's buffers, shared with the redraw handler
     /// and the supervisor. Dropped with the core, so a lost wait answers `1`.
     waits: WaitRegistry,
+    /// The `FocusWin` tickets, shared with the input pump, which answers them.
+    focus_ledger: SharedFocusLedger,
+    /// The pane model. A borrow is never held while one of its effects runs, since a blocking
+    /// effect's answer goes back into it.
+    pane_model: RefCell<PaneModel>,
+    /// The pane layout last published.
+    pane_layout: RefCell<Arc<PaneLayout>>,
+    /// Whether a `sync_panes` runs, so a nested one returns at once.
+    pane_busy: Cell<bool>,
 }
 
 /// The process's canonicalized home directory, resolved at most once.
@@ -455,7 +470,7 @@ impl WolfCore {
         let tracked_cwd: TrackedCwd = Arc::new(RwLock::new(None));
 
         let snapshot = SharedSnapshot::new(cfg.cols as usize, cfg.rows as usize);
-        let intents: IntentQueue = Arc::new(Mutex::new(VecDeque::new()));
+        let intents: IntentQueue = Arc::new(Mutex::new(IntentLog::default()));
         let commands: CommandQueue = Arc::new(Mutex::new(VecDeque::new()));
         let nav_history: NavHistoryCell =
             Arc::new(Mutex::new(crate::nav_history::NavHistory::default()));
@@ -549,6 +564,7 @@ impl WolfCore {
             generation: 0,
         }));
         terminals.attach_rpc(shared_handle.clone());
+        let focus_ledger = SharedFocusLedger::default();
         let pump = Pump {
             rx: input_rx,
             shared_handle: shared_handle.clone(),
@@ -559,6 +575,7 @@ impl WolfCore {
             liveness: liveness.clone(),
             wake: wake.clone(),
             rpc_timeout,
+            focus_ledger: focus_ledger.clone(),
         };
         runtime.spawn(pump.run());
 
@@ -586,6 +603,10 @@ impl WolfCore {
             search_registry,
             terminals,
             waits,
+            focus_ledger,
+            pane_model: RefCell::new(PaneModel::new(0)),
+            pane_layout: RefCell::new(Arc::default()),
+            pane_busy: Cell::new(false),
         })
     }
 
@@ -652,6 +673,26 @@ impl WolfCore {
     /// Stamps `event` with `generation` and queues it for the input pump. Returns whether the
     /// pump took it.
     fn enqueue_at(&self, generation: u64, event: Queued) -> bool {
+        if matches!(event, Queued::Input(InputEvent::FocusWin { .. })) {
+            return self.enqueue_focus(generation, event, false).is_some();
+        }
+        self.send_queued(generation, event)
+    }
+
+    /// Queues a `FocusWin` `event` as [`enqueue_at`](Self::enqueue_at) does and issues its
+    /// ticket, watched when `watch`. Returns the ticket, or `None` when the pump is gone.
+    ///
+    /// The ledger's lock is held across the send, so the pump answers no ticket before its watch
+    /// is set.
+    fn enqueue_focus(&self, generation: u64, event: Queued, watch: bool) -> Option<u64> {
+        let mut ledger = self.focus_ledger.lock();
+        self.send_queued(generation, event)
+            .then(|| ledger.issue(watch))
+    }
+
+    /// Hands `event`, stamped with `generation`, to the input pump. Returns whether the pump took
+    /// it.
+    fn send_queued(&self, generation: u64, event: Queued) -> bool {
         if self
             .input_tx
             .send(QueuedInput { generation, event })
@@ -1277,8 +1318,24 @@ impl WolfCore {
     /// it into that window, blocking as [`open_terminal`](Self::open_terminal) does. A
     /// window target moves no focus and emits no intent, so the returned handles still zip
     /// onto the front-end's leaves; a leaf whose session cannot start keeps an empty window.
+    ///
+    /// A leaf Neovim could not make, as behind a split it refused for want of room, leaves the
+    /// whole answer empty, so the handles zip onto every leaf or none. Core's pane model takes
+    /// the rebuild's every window instead
+    /// (specs/pane-model.md#restoring-a-saved-tab).
     #[must_use]
     pub fn rebuild_layout(&self, spec_json: &str) -> Vec<i64> {
+        let handles = self.rebuild_leaves(spec_json);
+        if handles.contains(&0) {
+            return Vec::new();
+        }
+        handles
+    }
+
+    /// [`rebuild_layout`](Self::rebuild_layout)'s call: one handle per leaf, `0` for a leaf
+    /// Neovim could not make, or no handle at all on an RPC error. A terminal leaf with a window
+    /// gets its session.
+    fn rebuild_leaves(&self, spec_json: &str) -> Vec<i64> {
         let handles = {
             let nvim = self.nvim.borrow();
             match self.block_on_rpc("rebuild_layout", nvim.rebuild_layout(spec_json)) {
@@ -1290,7 +1347,7 @@ impl WolfCore {
             }
         };
         for (index, path) in terminal_leaves(spec_json) {
-            let Some(&win) = handles.get(index) else {
+            let Some(&win) = handles.get(index).filter(|win| **win != 0) else {
                 continue;
             };
             let open = terminal::spawn_and_bind(
@@ -1413,10 +1470,12 @@ impl WolfCore {
     /// forces ([`has_pending_intents`](Self::has_pending_intents)), to consume any
     /// `wolf_layout` intents (splits / focus-direction moves) the redraw handler has pushed
     /// since the last drain. Returns an empty `Vec` if none are pending.
+    ///
+    /// A caller that reads [`pane_layout`](Self::pane_layout) never calls this: the pane model
+    /// takes the same intents through [`sync_panes`](Self::sync_panes).
     #[must_use]
     pub fn drain_intents(&self) -> Vec<LayoutIntent> {
-        let mut queue = self.intents.lock();
-        queue.drain(..).collect()
+        self.intents.lock().drain()
     }
 
     /// Whether a layout intent waits for [`drain_intents`](Self::drain_intents). A wake that
@@ -1920,7 +1979,10 @@ impl WolfCore {
         self.terminals.key(id, key);
     }
 
-    /// Sends text to session `id` as typed, such as an input method's commit.
+    /// Sends text to session `id` as typed, such as an input method's commit. Exactly one
+    /// printable ASCII character (`' '..='~'`) goes through the `<C-w>` prefix router as a key
+    /// with no modifier, as [`terminal_key`](Self::terminal_key) would send it; anything else,
+    /// control characters included, goes as it is.
     pub fn terminal_text(&self, id: TerminalId, text: &str) {
         self.terminals.text(id, text);
     }
