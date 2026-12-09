@@ -1,6 +1,6 @@
 # wolf-core/src decisions: opening files
 
-Last verified at commit `1abfb83b013b22dd42b5e13ae533b4f0346c99cd`.
+Last verified at commit `5ef7d834f609c86d735bbb394bb6ebdac1ef9779`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -21,9 +21,22 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 - The accept loop polls the listener beside one end of a socket pair that `Drop` closes, so a drop stops it at once rather than at the next connection.
 - The 103-byte limit measures the socket path as given, so a relative state directory passes. The tests rely on it, because Bazel's test `TMPDIR` on macOS leaves no room for an absolute socket path.
 - The wire is one JSON object per line, and unknown keys are ignored, so either side can gain a field. A path that is not UTF-8 has no JSON string, so the command refuses it.
+- The listener answers a request naming a command it does not carry out `not-implemented`, so an app older than its `wolf` names the command it lacks, and one naming no command `bad-request`, so no line is read as an open it did not ask for. `read_request` reads `command` from the parsed object before it reads the request's fields, rather than through an internally tagged enum, which would report an unknown name and a malformed line as one error.
 - A linked worktree is recognised by reading `.git` and `commondir`, not by running `git`: a GUI app's `PATH` is minimal, and on macOS `/usr/bin/git` is an Xcode shim that can prompt.
 - On macOS the command's `launcher` runs `/usr/bin/open -b` on Wolf's bundle identifier, which `crates/wolf-macos/Info.plist` also holds. Under a non-empty `WOLF_STATE_DIR` there is no launcher: an app started by Launch Services inherits no environment, so it listens in the default state directory and never in the override, and a launch could only wait out `LAUNCH_TIMEOUT`. This also keeps every test, which sets `WOLF_STATE_DIR`, from launching an installed Wolf.
 - On Linux the `launcher` starts the `wolf-gnome` beside the executable, the package's `bin/` layout, and with none there is no launcher, which keeps a test's copied `wolf` from launching anything. The child inherits the environment, so it listens where the command connects and the `WOLF_STATE_DIR` rule does not apply; a relative `WOLF_STATE_DIR` is made absolute, since the child starts elsewhere.
 - The Linux child starts in `/`, so its restore adds no window for the command's directory and a cold launch restores the session alone; the request carries its own absolute path. It gets no `WOLF_TAB_ID`, since the app belongs to no tab.
 - The Linux child's stdout and stderr are nulled when they are a terminal, since writing to a closed terminal would fail every later `eprintln!`, and inherited otherwise, for the journal or a smoke's log. It runs in its own process group, so a terminal's hangup does not reach it.
 - [§5.2](../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's whole-tab split is `WolfCore::open_split_left`, a `topleft vsplit` that answers the new window synchronously and emits no `Split` intent. A `Split` intent names the pane it split from, which a front-end splits, never the whole tab, so the caller binds the window it is handed: core's pane model, or a front-end that keeps its own pane tree.
+
+## The command line
+
+[The `wolf` command line](../../specs/wolf-command.md) owns the grammar `bin/wolf.rs` parses. These are the decisions behind how it does.
+
+- The parser, both helps, the usage lines and the reserved words read only `FLAGS` and `COMMANDS`, plus the verbs and nouns, so help and the reserved words cannot drift from what the parser accepts, and a flag's letter, defined once, means the same in every command.
+- Parsed values live in a map keyed by the flag's long name, never in typed fields per command. A command not carried out checks its values and never reads them, and rustc's `dead_code` fails the lint on a field nothing reads.
+- A command not carried out answers `not-implemented` before it connects, so it launches no Wolf and waits out no `LAUNCH_TIMEOUT` to answer nothing. Its command line is checked first, so one that is wrong is refused the same way once the command is carried out.
+- Help wins over every usage error on its command line, so `help` added to a wrong command line shows what is right. Under `--output json` help is an object too, so every JSON run prints exactly one object.
+- `open-file` and the first form answer `null` for `window` and `tab`, because the listener answers `taken` before a front-end places the path (above). Naming the tab needs a front-end to answer after it places the path, which no front-end does.
+- `--session` defaults to `WOLF_SESSION_ID` only where it is required. On `new-window` and `new-tab` it is optional and attaches, so a default would attach every `wolf new-tab` run where `WOLF_SESSION_ID` is set to that session, when an empty tab was asked for.
+- `exit_status` matches `ErrorCode` with no wildcard arm, so a new code cannot reach a user without an exit status chosen for it.

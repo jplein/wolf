@@ -2,7 +2,7 @@
 
 The platform-agnostic Rust core of Wolf. Core contains everything Neovim-related and draws no pixels: it spawns a hermetic, pinned `nvim --embed`, attaches as a multigrid UI, folds the entire `redraw` event stream into a render-state snapshot, surfaces a Neovim-to-shell layout-intent channel for native split panes, keeps each tab's pane model and publishes its layout, accepts abstract input events, and signals the front-end through a single wake callback when a new frame is ready. It also owns the terminal sessions, each a shell in a pty emulated through [`wolf-vt`](../wolf-vt/README.md), which Neovim shows as placeholder windows and the front-end paints from their own frames.
 
-The crate also holds the [`wolf` command](../../specs/cli-and-file-open.md) and the channel the command reaches a running Wolf through, with the rules that place the path it opens.
+The crate also holds the [`wolf` command](../../specs/wolf-command.md) and [the channel](../../specs/cli-and-file-open.md) the command reaches a running Wolf through, with the rules that place the path it opens.
 
 The rationale for this directory's decisions is in [wolf-core's decisions](../../notes/crates-wolf-core-decisions.md). The modules' decisions are in [`src/README.md`](src/README.md), with a decisions file of their own.
 

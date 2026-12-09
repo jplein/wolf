@@ -80,6 +80,8 @@ c2 includes the per-version copy on macOS and a package with no GTK.
 
 Group F needs no server. It touches each front-end's window and tab code and not the pane files group B rewrites, so it can run beside A or B. Until c6, `new-window` and `new-tab` open empty tabs only. c6 adds the session commands and the two attaching flags, and d5 adds `--host`.
 
+f2 leaves f3 these premises. Wolf answers `open-file` and the first form at `taken`, before a front-end places the path, so their `window` and `tab` are `null` until a front-end answers after placing it. Each command not carried out answers `not-implemented` in `wolf` itself, before it connects, and `wolf_core::ErrorCode` has no code for an unknown ID or a refusal, which exit `1`. `WOLF_SESSION_ID` defaults `--session` only on `get-session` and `delete-session`.
+
 The order is A, B, C, D, E, with F beside A or B. A is useful alone. C delivers the first two scenarios, D the remote one, and E the last.
 
 ### Tests

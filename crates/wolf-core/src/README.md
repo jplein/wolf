@@ -1,8 +1,8 @@
 # wolf-core/src
 
-The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model, whose published layout a front-end can render; the state under `state_dir()`; the Markdown preview; and the placement of a path opened from outside Wolf. They draw nothing.
+The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model; the state under `state_dir()`; the Markdown preview; and the placement of a path opened from outside Wolf. They draw nothing.
 
-Each module's `//!` doc says what it owns, and each public item's doc comment its contract. The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
+The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
 
 ## Layout
 
@@ -27,9 +27,9 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## Input and blocking queries
 
 - Input rides one ordered channel to the input pump (`pump.rs`), where a blocking query takes its turn behind the input queued before it ([§7](../../../specs/command-lifecycle.md#7-the-editor-affecting-path-back-into-nvim)).
-- A step that must follow queued input is queued too, as `queue_bind_terminal` is, since `bind_terminal` reaches Neovim ahead of it ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
+- A step that must follow queued input is queued too, as `queue_bind_terminal` is ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
 - A `WolfCore` method reads the snapshot when it holds the answer, and a hot-path one rides the input channel and answers nothing. Any other is a blocking query, once per user action, falling back to empty, zero or `NoAnswer` on an error or timeout ([why](../../../notes/wolf-core/threading.md#which-calls-block)).
-- `terminal_text` sends exactly one printable ASCII character through the `<C-w>` prefix router as a key, as [Input](../../../specs/terminal-panes.md#input) says, and any other text as it is.
+- `terminal_text` follows [Input](../../../specs/terminal-panes.md#input) on what goes through the `<C-w>` prefix router.
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
@@ -52,7 +52,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## The pane model
 
 - `pane_model.rs` and its children hold each tab's panes and their bindings, focus, zoom, the drawer, restore and restart, by [Pane model](../../../specs/pane-model.md). They are pure: each step takes an owned `View` of core and returns `PaneEffect`s for `api/panes.rs` to carry out ([why](../../../notes/wolf-core/pane-model.md#why-core-keeps-the-pane-model)).
-- `sync_panes` advances the model on the caller's thread, holding no model borrow while an effect runs, since a blocking effect's answer goes back into it. A caller that reads `pane_layout` never calls `drain_intents`, since they drain the same `IntentLog` ([why](../../../notes/wolf-core/pane-model.md#the-model-advances-on-the-callers-thread)).
+- `sync_panes` advances the model on the caller's thread, holding no model borrow while an effect runs. A caller that reads `pane_layout` never calls `drain_intents` ([why](../../../notes/wolf-core/pane-model.md#the-model-advances-on-the-callers-thread)).
 - Each intent is stamped with the count of `wolf_windows` reports applied before it, and a pane closes on a later report that lacks its window. A sync takes the intents and the count under one `IntentLog` lock, then reads the snapshot ([why](../../../notes/wolf-core/pane-model.md#a-pane-closes-on-a-report-that-lacks-its-window)).
 - A focus request ends on Neovim's answer to its `FocusWin`, matched by the ticket `FocusLedger` issues as core queues it ([why](../../../notes/wolf-core/pane-model.md#a-focus-request-ends-on-its-answer)).
 - A close keeps the survivors' proportions, a resize moves one adjacent pair, and each side of the pair keeps `MIN_PANE_COLS` by `MIN_PANE_ROWS` of the area `PaneOp::SetArea` reports ([why](../../../notes/wolf-core/pane-model.md#proportions-pairs-and-the-smallest-pane)).
@@ -97,6 +97,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 
 ## Opening files from outside Wolf
 
-- [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) owns the contract, and [the opening-files part](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf) the decisions behind core's half. `bin/wolf.rs` is the command.
+- [The `wolf` command line](../../../specs/wolf-command.md) owns the grammar, output and exit statuses, [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) the channel and the placement, and [the opening-files part](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf) the decisions behind core's half.
+- `bin/wolf.rs` is the command. Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
 - One `OpenListener` serves an app process, on std threads rather than a core's runtime. Its accept loop waits `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.
