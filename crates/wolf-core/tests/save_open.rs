@@ -169,7 +169,7 @@ fn wait_for<T>(what: &str, read: impl Fn() -> Option<T>) -> T {
 
 /// The path `Snapshot::current_file` will carry once `path` becomes the buffer's name.
 ///
-/// `redraw::apply_current_file` CANONICALIZES every path it stores, while `tempfile`
+/// `wolf_core::redraw::decode` CANONICALIZES every path core stores, while `tempfile`
 /// builds its paths out of `TMPDIR` verbatim. On a host whose `TMPDIR` resolves through
 /// a symlink the two spellings name one file and never compare equal, so a poll against
 /// the raw path spins to its deadline and reports a rename that in fact happened. The

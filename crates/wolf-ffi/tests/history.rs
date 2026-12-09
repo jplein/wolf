@@ -74,7 +74,7 @@ fn wait_for_entries(
 
 /// Types `:e {name}` and blocks until the newest row of `win`'s history is `name`.
 ///
-/// `current_file()` is notified during `:edit`, but the history fold runs on the `wolf_buffers`
+/// `current_file()` is notified during `:edit`, but the history fold runs on the `wolf_windows`
 /// emit, which `vim.schedule` holds back while typed input is pending. An `:e` sent on
 /// `current_file()` alone can run before that emit, and the earlier file then never gets a row.
 fn edit_and_wait_for_top_row(handle: &wolf_ffi::WolfCoreHandle, win: i64, name: &str) {

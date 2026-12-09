@@ -2,7 +2,7 @@
 //! bug: isolated cells inside an orlando `OrlandoCodeBlock` gray region
 //! rendering with the default (black) background in the macOS app.
 //!
-//! ROOT CAUSE (fixed in `wolf-core/src/redraw.rs::grid_line`): Neovim emits a
+//! ROOT CAUSE (fixed in `wolf-core/src/redraw/fold.rs`'s `grid_line`): Neovim emits a
 //! zero-width trailing clear-to-EOL cell `[" ", hl 0, repeat 0]` at the end of
 //! many `grid_line` events. The parser used to clamp `repeat` with `.max(1)`,
 //! turning that no-op into a spurious one-cell write of a default-highlight

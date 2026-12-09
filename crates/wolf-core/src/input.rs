@@ -620,7 +620,7 @@ pub(crate) async fn apply(nvim: &mut impl Rpc, event: &InputEvent) -> Result<(),
         }
         InputEvent::FocusWin { win } => {
             // Generic RPC accepts a plain i64 as the Window handle, the form the redraw stream
-            // decodes handles into (see `crate::redraw::ext_handle`).
+            // decodes handles into (see `crate::redraw::decode::ext_handle`).
             send(nvim, "nvim_set_current_win", vec![Value::from(*win)]).await
         }
         InputEvent::Open { path } => path_command(nvim, "edit", path, false).await,

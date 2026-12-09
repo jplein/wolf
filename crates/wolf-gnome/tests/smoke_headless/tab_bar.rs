@@ -141,8 +141,8 @@ fn hidden_sidebar_tab(directory: &str) -> Tab {
 /// Tab 1 leaves `B` from a one-shot `FocusLost` autocmd. The switch to tab 0 sends tab 1's
 /// Neovim `set_ui_focus(false)`, which fires it once tab 1 has left the selection, so the `:cd`
 /// runs in a background tab with no timing race. The autocmd's `redraw!` makes Neovim flush
-/// after the `:cd`, which is the wake the core relies on to report a changed cwd (`redraw.rs`'s
-/// `CWD_EVENT` arm).
+/// after the `:cd`, which is the wake the core relies on to report a changed cwd, since core's
+/// `wolf_cwd` handling wakes nothing of its own.
 ///
 /// The `FocusLost` autocmd is `++nested` because autocommands do not nest by default
 /// (`:help autocmd-nested`): without it the `:cd` fires no `DirChanged`. `getcwd()` still moves,

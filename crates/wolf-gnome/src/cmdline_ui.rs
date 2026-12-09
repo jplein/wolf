@@ -36,7 +36,7 @@
 //!
 //! ## The answered-prompt rule belongs to core
 //!
-//! A `confirm` dialog is resolved inside Neovim, and `wolf_core::redraw::cmdline_hide`
+//! A `confirm` dialog is resolved inside Neovim, and `wolf_core::redraw::fold`'s `cmdline_hide`
 //! moves the confirm toast's messages into `PendingConfirm` and hides the toast,
 //! restoring them only when a matching re-prompt arrives in a later flush. So the
 //! front-end owes no dismissal logic of its own: [`prompt_answered`] names the
@@ -331,7 +331,7 @@ pub fn toast_is_shown(visible: bool, lines: usize) -> bool {
 
 /// Whether a `confirm` prompt that was on screen has stopped being shown.
 ///
-/// Core owns the decision and this is only its observable: `redraw::cmdline_hide`
+/// Core owns the decision and this is only its observable: `wolf_core::redraw::fold`'s `cmdline_hide`
 /// stashes a confirm toast's messages and hides the toast on EVERY hide, restoring
 /// them when a matching re-prompt arrives in a later flush. So the predicate is
 /// exactly "a prompt was showing and the toast is hidden this frame", which is a

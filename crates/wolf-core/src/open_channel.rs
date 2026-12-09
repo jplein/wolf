@@ -23,7 +23,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::file_open::OpenTarget;
-use crate::redraw::WakeFn;
+use crate::shared::WakeFn;
 use crate::tab_id::TabId;
 
 /// The socket's file name inside the state directory.

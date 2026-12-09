@@ -531,7 +531,7 @@ fn the_placeholder_is_bound_in_win_buffers() {
         sh_script("exec sleep 1000"),
     );
 
-    // D4: the bind ends with wolf_sync_buffers, so the binding is in the snapshot on return.
+    // D4: the bind ends with wolf_sync_windows, so the binding is in the snapshot on return.
     let bound = core.read_snapshot().win_buffers.get(&win).cloned();
     let bound = bound.unwrap_or_else(|| {
         panic!("window {win} has no win_buffers entry right after open_terminal returned")
@@ -540,7 +540,7 @@ fn the_placeholder_is_bound_in_win_buffers() {
         bound.terminal,
         Some(id),
         "right after open_terminal returns, window {win}'s WinBuffer must carry {id:?}, not {:?}. \
-         None means init.lua sends no id, core ignores the sixth element of wolf_buffers, or \
+         None means init.lua sends no id, core ignores the terminal_id element of wolf_windows, or \
          open_terminal returns before the binding is applied.",
         bound.terminal
     );

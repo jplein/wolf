@@ -624,9 +624,9 @@ wait_ready "$app_pid" 11 "wolf-gnome :qa smoke"
 
 # Quit-all. init.lua's do_quit sees `all` and fires
 # `vim.rpcnotify(chan, "wolf_command", "close_tab")` (behind its unsaved-changes check;
-# the startup buffer is untouched here, so the check does not trip). redraw.rs queues
-# the command AND fires the wake, so the GTK drain runs promptly. This is the window's
-# only tab, so closing it closes the window.
+# the startup buffer is untouched here, so the check does not trip). Core's redraw
+# handler queues the command AND fires the wake, so the GTK drain runs promptly. This
+# is the window's only tab, so closing it closes the window.
 wtype -- ":qa"
 wtype -k Return
 
@@ -1588,9 +1588,10 @@ fn colon_qa_closes_the_window_under_cage() {
         status.success(),
         "cage :qa scenario exited unsuccessfully ({status}). This is the load-bearing proof of \
          the WHOLE command drain: `:qa` -> init.lua's do_quit -> `wolf_command close_tab` -> \
-         redraw.rs queues it AND fires the wake -> `WolfCore::drain_commands` on the render wake \
-         -> `UiAction::CloseTab` -> the tab's `close-page` -> `tabs_ui::close_outcome`'s last-tab \
-         arm -> `window.close()` -> clean `WolfCore::shutdown`. The \
+         core's redraw handler queues it AND fires the wake -> `WolfCore::drain_commands` on \
+         the render wake -> `UiAction::CloseTab` -> the tab's `close-page` -> \
+         `tabs_ui::close_outcome`'s last-tab arm -> `window.close()` -> clean \
+         `WolfCore::shutdown`. The \
          scenario reports WHICH half failed through its exit code; read it before anything else. \
          \n\
          Exit 11: the app died before it was ready for input. That is a LAUNCH failure, not a \

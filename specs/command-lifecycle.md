@@ -51,7 +51,7 @@ The native front-end never learns the ids; it speaks only the discriminant. Thre
 
 Both faces converge on the same drain path.
 
-**Face A (inside nvim).** A `:WolfXxx` Ex-command or a `require('wolf').xxx()` call fires the `wolf_command` notification. In `crates/wolf-core/src/redraw.rs`, `handle_notify` routes `COMMAND_EVENT` (`"wolf_command"`) through `Command::from_id` — an unknown id is dropped — and pushes the resulting `Command` onto the sibling `CommandQueue`, then wakes the front-end. That queue is a brief `Mutex`, never held across an `.await`, and a command bumps no `seq`.
+**Face A (inside nvim).** A `:WolfXxx` Ex-command or a `require('wolf').xxx()` call fires the `wolf_command` notification. Core's redraw handler decodes it through `Command::from_id` in `crates/wolf-core/src/redraw/decode.rs`, dropping an unknown id, and its effects push the resulting `Command` onto the sibling `CommandQueue`, then wake the front-end. That queue is a brief `Mutex`, never held across an `.await`, and a command bumps no `seq`.
 
 `crates/wolf-core/src/api.rs::drain_commands` consumes the queue in arrival order, and the FFI's `WolfCoreHandle::drain_commands` maps each entry through `FfiCommand::from_command` into its discriminant. On macOS, `WolfWindowController.drainAndDispatchCommands` runs on each render wake, decodes every `FfiCommand.kind()` with `CommandKind(ffi:)`, and dispatches against its own window.
 

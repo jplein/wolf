@@ -10,7 +10,7 @@
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use crate::redraw::WakeFn;
+use crate::shared::WakeFn;
 
 /// The captive Neovim's liveness state, written by the supervisor (crash
 /// detection), and the timeout paths of `WolfCore`'s blocking queries and the input

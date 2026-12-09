@@ -22,8 +22,8 @@
 //! ## What backs it
 //!
 //! The `wolf_core::InputEvent::ToggleFullWidth` variant, the
-//! `Snapshot.current_is_full_width` / `full_width` state, the `wolf_full_width`
-//! notification, and the `wolf_toggle_full_width()` / `wolf_setup_full_width()`
+//! `Snapshot.current_is_full_width` / `full_width` state, the `wolf_windows`
+//! notification, and the `wolf_toggle_full_width()` / `wolf_setup_window_tracking()`
 //! helpers in `runtime/nvim/init.lua`. The `//crates/wolf-ffi:full_width`
 //! `rust_test` target runs this file under Bazel.
 //!
@@ -185,7 +185,7 @@ fn full_width_flag_flows_to_the_preview_source() {
          preview row's source_full_width() must start false"
     );
 
-    // --- 3. Toggle the source full width; the re-emitted `wolf_preview` row's flag follows.
+    // --- 3. Toggle the source full width; the re-emitted `wolf_windows` preview's flag follows.
     // Wait for the gate to go false first, or `focus_markdown_source` reads a stale true.
     wait_for_markdown_active(
         &handle,

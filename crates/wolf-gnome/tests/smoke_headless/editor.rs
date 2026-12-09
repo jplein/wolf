@@ -3585,7 +3585,7 @@ pub(crate) const SAVE_AS_GDK_DEBUG: &str = "no-portals";
 /// The other half of that premise is on the core side and is read out of the source
 /// rather than assumed: `:enew` fires `BufEnter`, init.lua's current-file autocmd emits
 /// `expand('%:p')` — the empty string for an unnamed buffer — and
-/// `redraw::apply_current_file` maps an EMPTY path to `None` rather than leaving the
+/// `wolf_core::redraw::decode` maps an EMPTY path to `None` rather than leaving the
 /// previous value in place. So `Snapshot::current_file` really does become `None` here,
 /// which is what makes `save_ui::save_press` answer `Choose`. Were it to keep the
 /// startup buffer's `<cwd>/Untitled.md`, the chord would answer `Write` and this

@@ -478,7 +478,7 @@ sleep "$SETTLE"
 wtype -k Return
 
 # The COLD open budget: the blocking open_preview RPC, the wake that carries the
-# wolf_preview notification, the lazily-created WebView's WebProcess spawn, the
+# wolf_windows notification, the lazily-created WebView's WebProcess spawn, the
 # blocking render_preview and the full load_html.
 sleep "$PREVIEW_SETTLE"
 
@@ -892,7 +892,7 @@ wtype -- ":WolfPreviewInOtherPane"
 wtype -k Return
 
 # The COLD open budget: the blocking open_preview RPC, the wake carrying the
-# wolf_preview notification, the lazily-created WebView's WebProcess spawn, the
+# wolf_windows notification, the lazily-created WebView's WebProcess spawn, the
 # blocking render_preview and the full load_html. PREVIEW_SCENARIO's doc comment
 # carries the measurement behind this value.
 sleep "$PREVIEW_SETTLE"

@@ -2103,7 +2103,7 @@ fn window_title_shows_the_working_directory_under_cage() {
 ///
 /// Two facts make the seed the whole store, and neither is asserted here:
 /// `cage_command` hands the app a fresh per-run `WOLF_STATE_DIR`, and
-/// `wolf_core::redraw::apply_cwd` never records a launch working directory, so neither
+/// `wolf_core::redraw::fold` never records a launch working directory, so neither
 /// window's Neovim adds a row by starting.
 ///
 /// ## Assertions, classified

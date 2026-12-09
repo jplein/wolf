@@ -21,8 +21,8 @@ use crate::input::{KeyEvent, MouseButton, Nvim, ScrollDirection};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::nvim::NvimError;
 use crate::pump::PumpTarget;
-use crate::redraw::{IntentQueue, TrackedCwd, WakeFn};
 use crate::render::{Rgb, SharedSnapshot};
+use crate::shared::{IntentQueue, TrackedCwd, WakeFn};
 use crate::tab_id::TabId;
 
 use router::Route;

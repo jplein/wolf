@@ -135,7 +135,7 @@ fn poll_snapshot<T>(
 }
 
 /// Resolves the Neovim buffer NUMBER of the buffer showing `path`, by polling the
-/// per-window `win_buffers` map (fed by the `wolf_buffers` notification) for an
+/// per-window `win_buffers` map (fed by the `wolf_windows` notification) for an
 /// entry whose canonicalized path matches.
 ///
 /// Both sides are canonicalized: `/tmp` and `/var` are symlinks on macOS and core

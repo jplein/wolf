@@ -66,10 +66,9 @@
 //! never `None` in the first place. Exactly two inputs make it answer `None`, and
 //! neither occurs.
 //!
-//! * An EMPTY source path. `runtime/nvim/init.lua`, inside
-//!   `wolf_setup_preview`'s `emit_previews`, filters an empty
-//!   `b:wolf_preview_source` out of the `wolf_preview` notification, so a preview of
-//!   a buffer with no name never reaches `Snapshot::previews`, never becomes a
+//! * An EMPTY source path. An empty `b:wolf_preview_source` reaches core in the
+//!   `wolf_windows` report, and core's fold keeps that window out of `Snapshot::previews`,
+//!   so a preview of a buffer with no name never reaches `Snapshot::previews`, never becomes a
 //!   [`crate::pane_view`] preview pane, and never gets a web view at all. MEASURED
 //!   under `cage` on 2026-08-06: `:enew` plus `:setlocal filetype=markdown` plus
 //!   `:WolfPreview` binds a preview scratch inside Neovim, and the front end draws
@@ -698,10 +697,9 @@ mod tests {
     /// [`file_uri_for`]'s DOMAIN: it answers `Some` for every source path the running
     /// application can produce, and exactly two inputs make it answer `None`.
     ///
-    /// * An EMPTY source path. `wolf_setup_preview`'s `emit_previews` in
-    ///   `runtime/nvim/init.lua` filters an empty
-    ///   `b:wolf_preview_source` out of the `wolf_preview` notification, so a preview
-    ///   of a nameless buffer never reaches `Snapshot::previews`, never becomes a pane
+    /// * An EMPTY source path. An empty `b:wolf_preview_source` reaches core in the
+    ///   `wolf_windows` report, and core's fold keeps that window out of
+    ///   `Snapshot::previews`, so a preview of a nameless buffer never reaches `Snapshot::previews`, never becomes a pane
     ///   and never gets a web view at all. MEASURED under `cage` on 2026-08-06:
     ///   `:enew` + `:setlocal filetype=markdown` + `:WolfPreview` emitted ZERO
     ///   `decide-policy` lines and drew two ordinary editor panes.

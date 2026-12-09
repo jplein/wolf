@@ -74,7 +74,7 @@ impl PaneInner {
     /// and from [`Self::apply_layout_rebuild`] after its own `refresh_pane_state`, for
     /// the same reason that path re-runs the other per-wake steps.
     ///
-    /// **Nothing on this path may be gated on `Snapshot::seq`.** The `wolf_preview`
+    /// **Nothing on this path may be gated on `Snapshot::seq`.** The `wolf_windows`
     /// and `wolf_markdown_dirty` notifications that carry a preview's source and its
     /// `changedtick` fire the wake WITHOUT bumping `seq`, so a `seq` gate would
     /// suppress every reload this function exists to issue.

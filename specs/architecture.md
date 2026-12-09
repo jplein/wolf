@@ -77,7 +77,7 @@ Core attaches with `ext_linegrid`, `ext_multigrid`, `ext_popupmenu`, `ext_messag
 
 How the three surfaces are presented is a front-end decision, per decision 2: each paints them from the snapshot fields with whatever native widget suits it, and both front-ends realize all three. The captive `init.lua` sets `wildoptions+=pum`, so cmdline completion arrives as a vertical popup rather than the horizontal wildmenu.
 
-Two contract details bind any presentation. A `confirm()` dialog splits across two of the three fields — its question is a `confirm`-kind message in `toast` and its options line is `cmdline.prompt` — so a front-end that shows only one of them leaves the dialog unanswerable. And core, not the front-end, decides when a prompt toast goes ([why](../notes/crates/wolf-core/src/redraw.rs.md#confirm-dialog-stash)).
+Two contract details bind any presentation. A `confirm()` dialog splits across two of the three fields — its question is a `confirm`-kind message in `toast` and its options line is `cmdline.prompt` — so a front-end that shows only one of them leaves the dialog unanswerable. And core, not the front-end, decides when a prompt toast goes ([why](../notes/crates/wolf-core/src/redraw/fold.rs.md#confirm-dialog-stash)).
 
 The toast is also where a failure reaches the user. Neovim shows no error that an RPC request raised, so core logs every error Neovim answers an input event's request with, and echoes the Ex error in it as an `ErrorMsg`.
 
@@ -138,12 +138,11 @@ The native widget surfaces are folded from the same notifications and published 
 - `pum: Pum` — `visible`, `items` (`word`/`kind`/`menu`/`info`), `selected`, and the anchor `grid`/`row`/`col`, where `grid == -1` anchors to the command line.
 - `toast: Toast` — `visible` plus `messages`, each a `kind`, an `id` and styled `lines`.
 
-The remaining facets arrive out-of-band, each from its own [`wolf_*` notification](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
+The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-contract.md#setup-helpers), each advancing `generation` and firing the wake when it changes the facet, without bumping `seq`:
 
 - `current_file: Option<PathBuf>`, `current_filetype: String`, `current_is_preview: bool`, `current_is_full_width: bool` — the active buffer, all four from one notification. `is_markdown_active`, `is_preview_active` and `is_full_width_active` read them as command gates.
 - `active_win: Option<i64>` — the focused window.
-- `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>` — per-window buffer state keyed by window handle. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows.
-- `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>` — per-window, keyed by window handle.
+- `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>` — per-window state keyed by window handle, all four from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, and every window is in `full_width`.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors (see "Theming"); every channel is `Option`.

@@ -8,7 +8,7 @@
 //!
 //! These drive a REAL, hermetic nvim (no mocks) via `WOLF_NVIM_BIN`; the common
 //! helpers PANIC loudly if it is unset. Following `pane_buffers.rs` /
-//! `layout_intents.rs`: window creation + the `wolf_buffers` notification arrive
+//! `layout_intents.rs`: window creation + the `wolf_windows` notification arrive
 //! across several flushes, so every assertion POLLS with a generous timeout,
 //! draining wakes as it goes. The one exception is
 //! `rebuild_reports_every_leaf_window_on_return`, which pins that the rebuild itself
@@ -78,7 +78,7 @@ const DOC: &str = "# Rebuild Layout\nbody\n";
 const UNTITLED_STARTUP: &str = "Untitled.md";
 
 /// How long the `WinLeave` sleeper of [`rebuild_reports_every_leaf_window_on_return`] holds
-/// Neovim's main loop, in milliseconds, which delays the coalesced `wolf_buffers` emit queued
+/// Neovim's main loop, in milliseconds, which delays the coalesced `wolf_windows` emit queued
 /// behind it.
 ///
 /// It must outlast the test's one read after the rebuild returns, so that a removed guarantee
@@ -466,7 +466,7 @@ fn rebuild_single_empty_leaf() {
 ///
 /// This is the guarantee a launch-time state commit relies on. Without it, the first leaf's
 /// window still maps to the startup `Untitled.md` and the split windows are absent until the
-/// `vim.schedule`-coalesced `wolf_buffers` emit is applied, and a commit in that gap persists
+/// `vim.schedule`-coalesced `wolf_windows` emit is applied, and a commit in that gap persists
 /// `Untitled.md` (or nothing) in place of the restored files. The guarantee is unconditional,
 /// so the rebuild follows only the sleeper's install, with no front-end gate in its premise.
 ///
@@ -547,7 +547,7 @@ fn rebuild_reports_every_leaf_window_on_return() {
         match seen {
             None => panic!(
                 "leaf {i}'s window {win} is absent from win_buffers when rebuild_layout \
-                 returns: the rebuild returned before the wolf_buffers emit reporting its split \
+                 returns: the rebuild returned before the wolf_windows emit reporting its split \
                  windows was applied"
             ),
             Some(path) => assert_eq!(

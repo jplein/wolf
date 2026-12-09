@@ -37,7 +37,9 @@
 //! - [`recent_dirs`]: the global recent-directories MRU cache (SQLite).
 //! - [`rank`]: pure fuzzy-match + ranking for the file picker.
 //! - [`input`]: abstract input events and their translation to Neovim RPC.
-//! - [`redraw`]: the `redraw` handler that folds events into the snapshot.
+//! - [`redraw`]: the handler that decodes Neovim's notifications, folds them into the
+//!   snapshot state and carries out what each causes.
+//! - [`shared`]: the cells and queues the redraw handler shares with the rest of core.
 //! - [`nvim`]: spawning/supervising the captive, hermetic Neovim.
 //! - [`lua_helper`]: the `init.lua` helpers core calls ([`LuaHelper`]).
 //! - [`restart_budget`]: how often core restarts a crashed Neovim by itself
@@ -99,6 +101,7 @@ pub mod render;
 pub mod restart_budget;
 pub mod search;
 pub mod search_tree;
+pub mod shared;
 pub mod state;
 pub mod tab_id;
 pub mod terminal;
@@ -148,7 +151,7 @@ pub use pane_status::{pane_status, PaneStatus, NO_NAME};
 pub use pump::SAVE_AS_AFTER_RESTART;
 pub use rank::{rank_matches, rank_matches_top_n, Match, MatchKey};
 pub use recent_dirs::{RecentDirs, RECENT_DIRS_LIMIT};
-pub use redraw::{LuaNotification, LuaRequest, WakeFn};
+pub use redraw::{LuaNotification, LuaRequest};
 pub use render::{
     Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
     HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewInfo, Pum, PumItem,
@@ -164,6 +167,7 @@ pub use search_tree::{
     context_window, file_label, project, project_rows, ContextWindow, ProjectedFile, ProjectedLine,
     SearchFileGroup, SearchProjection, SearchProjectionCache, SEARCH_MAX_BUDGET, SEARCH_MAX_ROWS,
 };
+pub use shared::WakeFn;
 pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,

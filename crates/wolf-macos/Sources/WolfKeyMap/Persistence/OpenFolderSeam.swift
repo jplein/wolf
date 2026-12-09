@@ -77,8 +77,8 @@ public enum OpenFolderSeam {
     return reportedCwd.isEmpty ? launchCwd : reportedCwd
   }
 
-  /// `path` as core's `apply_cwd` canonicalizes a directory, through `realpath(3)`, falling back
-  /// to `path` as given when it does not resolve.
+  /// `path` as core's `wolf_core::redraw::decode` canonicalizes a directory, through
+  /// `realpath(3)`, falling back to `path` as given when it does not resolve.
   ///
   /// Never Foundation's `resolvingSymlinksInPath`, which maps `/private/tmp` to `/tmp`: tab
   /// directories and project-state keys are core's `/private/tmp`.

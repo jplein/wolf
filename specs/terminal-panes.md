@@ -81,7 +81,7 @@ The placeholder buffer is created by an `init.lua` helper and is:
 - tagged `b:wolf_terminal_id = <id>` and `b:wolf_full_width = true`;
 - `bufhidden=hide`, so closing its window hides the terminal and keeps the buffer for the next time it is shown.
 
-Being unnamed and `nofile` keeps the path-based trackers (`current_file`, `buffers`, `open_files`) blind to it. `wolf_buffers` reports the id per window as `Snapshot.win_buffers[win].terminal: Option<TerminalId>`. A pane is a terminal pane exactly when its window has one; like preview mode, this is derived and never stored.
+Being unnamed and `nofile` keeps the path-based trackers (`current_file`, `buffers`, `open_files`) blind to it. `wolf_windows` reports the id per window as `Snapshot.win_buffers[win].terminal: Option<TerminalId>`. A pane is a terminal pane exactly when its window has one; like preview mode, this is derived and never stored.
 
 Splitting a terminal pane, with `<C-w>s` or `<C-w>v` in the pane, or with a split command while it is the active pane, splits the placeholder window and gives the new window a new session, one pty per pane. Its cwd is the origin shell's directory: its `OSC 7` report, else the operating system's view of the shell process's cwd, else the tabpage cwd. The split reaches the front-end as an ordinary `Split` intent.
 

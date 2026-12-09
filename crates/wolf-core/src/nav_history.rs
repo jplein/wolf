@@ -4,8 +4,8 @@
 //! Pure, GUI-free and IO-free — the label pipeline is path MATH only and never
 //! touches the filesystem — so this module sits beside [`crate::buffer_picker`]
 //! and [`mod@crate::pane_status`] rather than in the redraw fold. The fold in
-//! [`crate::redraw`] derives a [`NavTarget`] per WINDOW after every `wolf_buffers`
-//! / `wolf_preview` emit and hands it to [`NavHistory::observe`]; the six
+//! [`crate::redraw`] derives a [`NavTarget`] per WINDOW after every `wolf_windows`
+//! that changes the windows and hands it to [`NavHistory::observe`]; the six
 //! `WolfCore::history_*` methods read and move it.
 //!
 //! ## What is tracked
@@ -32,9 +32,8 @@
 //!
 //! [`derive_target`] returns `None` when a window is in neither the buffer map nor
 //! the preview map, and the fold iterates only the UNION of the two maps' keys —
-//! so such a window yields **no entry, no push, and no prune**. This is what makes
-//! the arrival ORDER of the two notifications irrelevant during a preview
-//! transition (there is a transient frame in which the window is in neither map).
+//! so such a window, as a preview whose source names no document is, yields **no entry,
+//! no push, and no prune**.
 //!
 //! ## Feedback-loop suppression
 //!
@@ -43,7 +42,7 @@
 //! BEFORE the caller issues the nvim RPC, so a fold racing the RPC's autocmds
 //! already sees it. The very next [`PaneHistory::observe`] for that pane clears it
 //! unconditionally, on every branch: a MATCHING change is absorbed (it is our own
-//! move landing, echoed back through `wolf_buffers`), a NON-matching one is a
+//! move landing, echoed back through `wolf_windows`), a NON-matching one is a
 //! genuine navigation and PUSHES.
 //!
 //! **`expected` is never a gate on pushing.** Branch 4 of the observe rule fires
@@ -60,7 +59,7 @@
 //!
 //! ## Known limits (documented, deliberately NOT fixed)
 //!
-//! * Two Back presses issued faster than the first `wolf_buffers` emit is folded
+//! * Two Back presses issued faster than the first `wolf_windows` emit is folded
 //!   leave that first emit non-matching (`expected` has already been overwritten),
 //!   producing one spurious push. This is exactly what the locked rule specifies.
 //!   The window is sub-millisecond because `WolfCore::history_back` blocks on the
@@ -404,8 +403,8 @@ impl PaneHistory {
 
 /// Every pane's navigation history, keyed by nvim WINDOW handle.
 ///
-/// Lives behind the `NavHistoryCell` mutex (see [`crate::redraw`]), written by the
-/// redraw fold and read/moved by the six `WolfCore::history_*` methods.
+/// Lives behind the `NavHistoryCell` mutex (see [`crate::shared`]), written by the
+/// redraw handler's effects and read/moved by the six `WolfCore::history_*` methods.
 #[derive(Clone, Debug, Default)]
 pub struct NavHistory {
     /// Per-window stacks. A window with no entry has never been observed (or was
@@ -424,7 +423,7 @@ impl NavHistory {
     ///
     /// ## Why the change filter lives here
     ///
-    /// `wolf_buffers` / `wolf_preview` are WHOLESALE re-emits of every window's
+    /// `wolf_windows` is a WHOLESALE re-emit of every window's
     /// current state, and Neovim fires the driving autocmds several times for one
     /// user action (`BufEnter`, `BufWinEnter`, `BufFilePost`, `WinEnter`, ... — and
     /// across several event-loop ticks, so the Lua side's per-tick coalescing cannot
@@ -535,10 +534,9 @@ impl NavHistory {
 /// 4. a named buffer → [`NavTarget::Edit`];
 /// 5. otherwise → [`NavTarget::Untitled`], tracked by bufnr.
 ///
-/// A window present in NEITHER map yields `None`: **no entry, no push, no prune**.
-/// The fold iterates only the union of the two maps' keys, so such a window is
-/// never even observed — which is what makes the arrival order of the two
-/// notifications irrelevant during a preview transition.
+/// A window present in NEITHER map, as a preview whose source names no document is,
+/// yields `None`: **no entry, no push, no prune**. The fold iterates only the union of the
+/// two maps' keys, so such a window is never even observed.
 #[must_use]
 pub fn derive_target(buf: Option<&WinBuffer>, preview_source: Option<&Path>) -> Option<NavTarget> {
     if let Some(source) = preview_source {

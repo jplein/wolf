@@ -28,17 +28,14 @@ const QUIET_FOR: Duration = Duration::from_millis(500);
 /// Triggers that make `init.lua` send a notification repeating what core already publishes,
 /// each with the notification counted to prove it was sent.
 const UNCHANGED_TRIGGERS: &[(&str, &str)] = &[
-    (
-        "lua _G.wolf_emit_full_width(); _G.wolf_emit_previews()",
-        "wolf_full_width",
-    ),
+    ("lua _G.wolf_emit_windows()", "wolf_windows"),
     ("lua vim.cmd('doautocmd WinEnter')", "wolf_active_win"),
     ("lua vim.cmd('doautocmd DirChanged')", "wolf_tab_cwd"),
     ("lua vim.cmd('doautocmd ColorScheme')", "wolf_theme"),
 ];
 
 /// The trigger that flips the active window's buffer to full width and sends the change.
-const FULL_WIDTH_ON: &str = "lua vim.b.wolf_full_width = true; _G.wolf_emit_full_width()";
+const FULL_WIDTH_ON: &str = "lua vim.b.wolf_full_width = true; _G.wolf_emit_windows()";
 
 /// What a front-end can count at one moment: wakes so far, and the published `seq` and
 /// `generation`.
@@ -210,13 +207,13 @@ fn a_changed_facet_wakes_once_and_advances_generation_once() {
     assert_eq!(
         delta.handler_wakes(),
         1,
-        "one changed wolf_full_width must wake exactly once beyond the flushes: left is the \
+        "one changed wolf_windows must wake exactly once beyond the flushes: left is the \
          wakes less the flushes. {delta:?}, from {before:?} to {after:?}"
     );
     assert_eq!(
         delta.out_of_band_generations(),
         1,
-        "one changed wolf_full_width must advance generation exactly once beyond the flushes: \
+        "one changed wolf_windows must advance generation exactly once beyond the flushes: \
          left is its advance less seq's. {delta:?}, from {before:?} to {after:?}"
     );
     assert_no_toast(&core, "after the full-width flip");

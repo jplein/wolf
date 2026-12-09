@@ -1557,7 +1557,7 @@ mod tests {
     /// Every assertion here holds GIVEN an empty recent-dirs slice, which is what
     /// this test passes. The smoke gets that from two independent facts, neither of
     /// which this test can check: the same fresh `WOLF_STATE_DIR` leaves
-    /// the folder MRU empty, and `wolf_core::redraw::apply_cwd` never records
+    /// the folder MRU empty, and `wolf_core::redraw::fold` never records
     /// the LAUNCH working directory (the initial `wolf_cwd` emit is flagged), so
     /// nothing is added before the chord fires. A recorded directory whose path
     /// happened to contain `n`, `e` and `w` in that order would otherwise rank

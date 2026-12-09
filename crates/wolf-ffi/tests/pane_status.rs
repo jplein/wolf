@@ -18,7 +18,7 @@
 //! `pane_status_for_grid(grid).filename()` with a non-empty cwd-relative
 //! `display_path()`, and its `abs_path()` equals the opened file's CANONICAL
 //! absolute path (the raw, never-relativized buffer path core stores — canonical
-//! because `apply_buffers` canonicalizes each `nvim_buf_get_name`); and after a
+//! because core's decode canonicalizes each buffer window's name); and after a
 //! `:vsplit` + opening a SECOND file in the new window, the two window grids report
 //! DISTINCT filenames (per-window, not global).
 //!
@@ -77,7 +77,7 @@ fn pane_status_reports_filename_and_path_per_grid() {
         |(filename, display_path)| filename == "alpha.md" && !display_path.is_empty(),
     );
 
-    // --- 3b. abs_path() is raw but canonicalized by core's `apply_buffers`, so compare against a
+    // --- 3b. abs_path() is raw but canonicalized by core's decode, so compare against a
     // canonicalized expectation (macOS `/var` -> `/private/var`).
     let expected_abs = std::fs::canonicalize(tmp.path().join("alpha.md"))
         .expect("alpha.md should canonicalize to an absolute path")

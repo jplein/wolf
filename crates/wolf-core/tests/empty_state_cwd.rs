@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use wolf_core::{RecentDirs, WolfCore};
 
-/// The cwd record rides the async `wolf_cwd` notification through `apply_cwd`, so
+/// The cwd record rides the async `wolf_cwd` notification through `wolf_core::redraw::fold`, so
 /// the recorded row trails the visible redraw flush slightly. Poll rather than
 /// guess a sleep. Mirrors `recent_dirs_records.rs`'s poll budget.
 const RECENT_POLL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,8 +45,8 @@ fn launch_cwd_is_not_recorded_but_real_cd_is() {
     let (_dir_x, cwd_x) = temp_cwd();
     let (core, waiter) = start_core_in_with_waiter(&cwd_x);
 
-    // The startup `wolf_cwd` emit updates only the tracked-cwd cell (`apply_cwd` skips the initial
-    // emit's record), so the hermetic MRU must be empty before any `:cd`.
+    // The startup `wolf_cwd` emit only updates the tracked-cwd cell (`wolf_core::redraw::fold`
+    // skips its record), so the hermetic MRU must be empty before any `:cd`.
     let before_any_cd = core.recent_dirs();
     assert!(
         before_any_cd.is_empty(),

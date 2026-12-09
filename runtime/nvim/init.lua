@@ -450,101 +450,162 @@ function _G.wolf_setup_current_file_tracking(chan)
 	emit()
 end
 
--- Set only through wolf_suppress_buffers: a flag left true kills buffer tracking for the session.
--- See specs/init-lua-contract.md#wolf_suppress_buffersfn.
-_G.wolf_buffers_suppressed = false
+-- The valid source bufnrs that a window on any tabpage previews through a scratch with a source.
+local function sweep()
+	local sources = {}
+	for _, win in ipairs(vim.api.nvim_list_wins()) do
+		local buf = vim.api.nvim_win_get_buf(win)
+		local src = vim.b[buf].wolf_preview_source
+		local source_bufnr = vim.b[buf].wolf_preview_source_bufnr
+		if src ~= nil and src ~= "" and source_bufnr ~= nil and vim.api.nvim_buf_is_valid(source_bufnr) then
+			sources[source_bufnr] = true
+		end
+	end
+	return sources
+end
+
+local function emit_dirty(chan, buf)
+	if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype == "markdown" then
+		vim.rpcnotify(chan, "wolf_markdown_dirty", buf, vim.api.nvim_buf_get_changedtick(buf))
+	end
+end
+
+-- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
+local function emit_cursor(chan, buf, win)
+	win = win or vim.api.nvim_get_current_win()
+	if not buf or not vim.api.nvim_buf_is_valid(buf) then
+		return
+	end
+	-- line('.', win) / charcol('.', win) read that window, so only the buffer it shows may report.
+	if vim.api.nvim_win_get_buf(win) ~= buf then
+		return
+	end
+	-- Load-bearing: bufload() fires BufEnter in nvim's autocmd window with a fabricated (1, 0) cursor.
+	-- Only a normal window has a real one; see runtime/nvim/README.md#decisions.
+	if vim.fn.win_gettype(win) ~= "" then
+		return
+	end
+	-- Explicit, unlike wolf_markdown_dirty's incidental exclusion: a :filetype detect on a scratch
+	-- must never leak a cursor that describes the rendered text.
+	if vim.bo[buf].filetype ~= "markdown" or vim.b[buf].wolf_preview_source ~= nil then
+		return
+	end
+	local line = vim.fn.line(".", win)
+	-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
+	-- char_len, which the front-end tolerates.
+	local char_col = vim.fn.charcol(".", win) - 1
+	if char_col < 0 then
+		char_col = 0
+	end
+	vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
+end
+
+-- The scan runs inside nvim_win_set_buf with the scratch's window current, so the source's cursor
+-- is read from a normal window that shows it, if any does.
+local function emit_cursor_shown(chan, buf)
+	for _, w in ipairs(vim.fn.win_findbuf(buf)) do
+		if vim.fn.win_gettype(w) == "" then
+			emit_cursor(chan, buf, w)
+			return
+		end
+	end
+end
+
+-- Set only through wolf_suppress_windows: a flag left true kills window tracking for the session.
+-- See specs/init-lua-contract.md#wolf_suppress_windowsfn.
+_G.wolf_windows_suppressed = false
 
 -- Nests: only the outermost call re-emits, and an error is re-raised after the flag is restored.
-function _G.wolf_suppress_buffers(fn)
-	local prev = _G.wolf_buffers_suppressed
-	_G.wolf_buffers_suppressed = true
+function _G.wolf_suppress_windows(fn)
+	local prev = _G.wolf_windows_suppressed
+	_G.wolf_windows_suppressed = true
 	local ok, err = pcall(fn)
-	_G.wolf_buffers_suppressed = prev
-	if not prev and _G.wolf_emit_buffers then
-		_G.wolf_emit_buffers()
+	_G.wolf_windows_suppressed = prev
+	if not prev and _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if not ok then
 		error(err, 0)
 	end
 end
 
--- Spans every tabpage (nvim_list_wins). Coalesced via vim.schedule, but for wolf_sync_buffers; see
--- runtime/nvim/README.md#decisions and notes/runtime/nvim/init.lua.md#buffer-tracking-emits.
-function _G.wolf_setup_buffer_tracking(chan)
-	local group = vim.api.nvim_create_augroup("WolfBuffers", { clear = true })
-	-- Scans every window and notifies core. Called only at a settled point: from the
-	-- scheduled callback below, or from wolf_sync_buffers once a rebuild is realized.
+-- See specs/init-lua-contract.md#wolf_setup_window_trackingchan.
+function _G.wolf_setup_window_tracking(chan)
+	local group = vim.api.nvim_create_augroup("WolfWindows", { clear = true })
+	-- The sources the last scan found previewed.
+	local shown = {}
+	-- Scans every tabpage's windows and notifies core, only at a settled point: from the scheduled
+	-- delivery below, or from wolf_sync_windows once a rebuild is realized.
 	local function emit_now()
 		local list = {}
 		for _, win in ipairs(vim.api.nvim_list_wins()) do
 			local buf = vim.api.nvim_win_get_buf(win)
-			-- Skip preview scratches: their name is not a real path, and win_buffers / previews must stay
-			-- disjoint for the history fold.
-			if vim.b[buf].wolf_preview_source == nil then
-				list[#list + 1] = {
-					win,
-					vim.api.nvim_buf_get_name(buf),
-					buf,
-					vim.w[win].wolf_drawer == true,
-					vim.b[buf].wolf_terminal_id or 0,
-				}
+			local preview = false
+			local src = vim.b[buf].wolf_preview_source
+			if src ~= nil then
+				local source_bufnr = vim.b[buf].wolf_preview_source_bufnr or -1
+				-- 3rd element: the SOURCE buffer's full-width flag, so the front-end caps this preview's content
+				-- (`PaneContainerView.maxGridCols`, `editor_inset::MAX_GRID_COLS`) or lets it fill the pane.
+				local source_full_width = false
+				if source_bufnr ~= -1 and vim.api.nvim_buf_is_valid(source_bufnr) then
+					source_full_width = vim.b[source_bufnr].wolf_full_width == true
+				end
+				preview = { source_bufnr, src, source_full_width }
+			end
+			list[#list + 1] = {
+				win,
+				vim.api.nvim_buf_get_name(buf),
+				buf,
+				vim.w[win].wolf_drawer == true,
+				vim.b[buf].wolf_terminal_id or 0,
+				vim.b[buf].wolf_full_width == true,
+				preview,
+			}
+		end
+		-- A newly previewed source sends its tick and cursor before wolf_windows, so the preview
+		-- starts current rather than from values that went stale while nothing was sent.
+		local sources = sweep()
+		for source in pairs(sources) do
+			if not shown[source] then
+				emit_dirty(chan, source)
+				emit_cursor_shown(chan, source)
 			end
 		end
-		vim.rpcnotify(chan, "wolf_buffers", list)
+		shown = sources
+		vim.rpcnotify(chan, "wolf_windows", list)
 	end
 
-	-- Arms a coalesced emit. A burst of autocmds within one event-loop iteration
-	-- produces exactly ONE notification, carrying the SETTLED state.
+	-- Coalesced via vim.schedule, but for wolf_sync_windows; see runtime/nvim/README.md#decisions
+	-- and notes/runtime/nvim/init.lua.md#buffer-tracking-emits.
 	local pending = false
+	local function deliver_windows()
+		pending = false
+		if _G.wolf_windows_suppressed then
+			return
+		end
+		emit_now()
+	end
 	local function emit()
 		-- Suppression is checked when armed and again at delivery: a suppressed region may open between.
-		if _G.wolf_buffers_suppressed or pending then
+		if _G.wolf_windows_suppressed or pending then
 			return
 		end
 		pending = true
-		vim.schedule(function()
-			pending = false
-			if _G.wolf_buffers_suppressed then
-				return
-			end
-			emit_now()
-		end)
+		vim.schedule(deliver_windows)
 	end
-	-- Expose the emit closure so wolf_suppress_buffers can re-emit the final state
-	-- once a multi-step window build finishes.
-	_G.wolf_emit_buffers = emit
+	-- Exposed so wolf_suppress_windows can re-emit the final state once a multi-step window build
+	-- finishes, and for re-emits after a flag write, which fires no autocmd.
+	_G.wolf_emit_windows = emit
 	-- Emits now, then waits on a request core answers only once that emit is applied.
 	-- See specs/init-lua-contract.md#wolf_rebuild_layoutspec_json.
-	function _G.wolf_sync_buffers()
-		if not _G.wolf_buffers_suppressed then
+	function _G.wolf_sync_windows()
+		if not _G.wolf_windows_suppressed then
 			emit_now()
 		end
 		pcall(vim.rpcrequest, chan, "wolf_barrier")
 	end
-	vim.api.nvim_create_autocmd({ "BufEnter", "BufWinEnter", "BufFilePost", "WinEnter", "WinNew", "WinClosed" }, {
-		group = group,
-		callback = emit,
-	})
-	-- Initial emit so the startup window layout is reflected without a change.
-	emit()
-end
-
--- See specs/init-lua-contract.md#wolf_setup_full_widthchan.
-function _G.wolf_setup_full_width(chan)
-	local group = vim.api.nvim_create_augroup("WolfFullWidth", { clear = true })
-	local function emit()
-		local list = {}
-		for _, win in ipairs(vim.api.nvim_list_wins()) do
-			local buf = vim.api.nvim_win_get_buf(win)
-			list[#list + 1] = { win, vim.b[buf].wolf_full_width == true }
-		end
-		vim.rpcnotify(chan, "wolf_full_width", list)
-	end
-	-- Expose the emit closure so wolf_toggle_full_width can re-emit after flipping the
-	-- flag (a background flip fires no window event).
-	_G.wolf_emit_full_width = emit
 	vim.api.nvim_create_autocmd(
-		{ "BufEnter", "BufWinEnter", "WinEnter", "WinNew", "WinClosed" },
+		{ "BufEnter", "BufWinEnter", "BufFilePost", "WinEnter", "WinNew", "WinClosed", "BufWinLeave" },
 		{
 			group = group,
 			callback = emit,
@@ -1574,8 +1635,8 @@ function _G.wolf_rebuild_layout(spec_json)
 		vim.api.nvim_set_current_win(current_win)
 	end
 	-- Core reports every returned window before the RPC answers.
-	if _G.wolf_sync_buffers then
-		_G.wolf_sync_buffers()
+	if _G.wolf_sync_windows then
+		_G.wolf_sync_windows()
 	end
 	return handles
 end
@@ -1649,7 +1710,7 @@ function _G.wolf_toggle_terminal(id)
 		return
 	end
 	-- Suppressed: the build's synchronous WinNew / BufEnter would report an untagged window.
-	wolf_suppress_buffers(function()
+	wolf_suppress_windows(function()
 		if drawer ~= nil then
 			vim.api.nvim_set_current_win(drawer)
 		else
@@ -1667,9 +1728,6 @@ function _G.wolf_toggle_terminal(id)
 	-- The autocmds fired while the build was suppressed, before the window was tagged.
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
-	end
-	if _G.wolf_emit_full_width then
-		_G.wolf_emit_full_width()
 	end
 end
 
@@ -1710,7 +1768,7 @@ function _G.wolf_setup_terminals(chan)
 	abbrev("te", "lua wolf_open_terminal()")
 end
 
--- Returns the window the placeholder went into, or 0. Ends with wolf_sync_buffers, so core's
+-- Returns the window the placeholder went into, or 0. Ends with wolf_sync_windows, so core's
 -- snapshot holds the binding when the RPC answers.
 function _G.wolf_terminal_bind(id, win, split)
 	if exited_terminals[id] then
@@ -1724,7 +1782,7 @@ function _G.wolf_terminal_bind(id, win, split)
 	end
 	local target = 0
 	local created = nil
-	local ok = pcall(wolf_suppress_buffers, function()
+	local ok = pcall(wolf_suppress_windows, function()
 		local buf = find_placeholder(id)
 		if buf == nil then
 			buf = placeholder_buf(id)
@@ -1750,11 +1808,8 @@ function _G.wolf_terminal_bind(id, win, split)
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
 	end
-	if _G.wolf_emit_full_width then
-		_G.wolf_emit_full_width()
-	end
-	if _G.wolf_sync_buffers then
-		_G.wolf_sync_buffers()
+	if _G.wolf_sync_windows then
+		_G.wolf_sync_windows()
 	end
 	return target
 end
@@ -1811,16 +1866,13 @@ function _G.wolf_toggle_full_width()
 		buf = source_bufnr
 	end
 	vim.b[buf].wolf_full_width = not (vim.b[buf].wolf_full_width == true)
-	-- Re-emit the three state channels the toggle affects (guarded: the emitters only
+	-- Re-emit the current file and the windows, which the toggle affects (guarded: the emitters only
 	-- exist once their respective setup helpers have run).
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
 	end
-	if _G.wolf_emit_full_width then
-		_G.wolf_emit_full_width()
-	end
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 end
 
@@ -1897,11 +1949,17 @@ function _G.wolf_setup_open_files(chan)
 		"BufWinEnter",
 		"BufWritePost",
 		"BufFilePost",
-		"BufDelete",
 		"WinEnter",
 	}, {
 		group = group,
 		callback = emit,
+	})
+	-- BufDelete fires while its buffer is still listed, so this emit waits until the delete is done.
+	vim.api.nvim_create_autocmd("BufDelete", {
+		group = group,
+		callback = function()
+			vim.schedule(emit)
+		end,
 	})
 	-- Initial emit so the startup open-file set is reflected without an event.
 	emit()
@@ -1985,7 +2043,7 @@ end
 
 -- Navigation-history helpers (back / forward / jump): window-scoped, never :edit.
 
--- The current-file re-emit is load-bearing after a background bind; the previews one is hardening.
+-- The current-file re-emit is load-bearing after a background bind; the windows one is hardening.
 -- See runtime/nvim/README.md#decisions.
 function _G.wolf_history_set_buf(win, bufnr)
 	if win == nil or bufnr == nil or win == 0 or bufnr == 0 then
@@ -2000,8 +2058,8 @@ function _G.wolf_history_set_buf(win, bufnr)
 	if not _G.wolf_switch_buffer(win, bufnr) then
 		return 0
 	end
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
@@ -2264,8 +2322,8 @@ function _G.wolf_open_preview()
 
 	-- Hardening: BufWinEnter already re-sweeps after the bind; the explicit emit makes the update
 	-- independent of autocmd ordering. See runtime/nvim/README.md#decisions.
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	-- Load-bearing: the bind's BufWinEnter ran with the scratch current; re-assert the active buffer.
 	if _G.wolf_emit_current_file then
@@ -2299,10 +2357,10 @@ function _G.wolf_edit_source()
 	-- In place: replace the current window's preview with the source.
 	edit_into(0)
 
-	-- The current-file re-emit is load-bearing, previews is hardening; see
+	-- The current-file re-emit is load-bearing, windows is hardening; see
 	-- runtime/nvim/README.md#decisions.
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
@@ -2345,10 +2403,10 @@ function _G.wolf_preview_buffer(win, bufnr)
 		vim.api.nvim_win_set_buf(0, preview_buf)
 	end
 
-	-- The current-file re-emit is load-bearing, previews is hardening; see
+	-- The current-file re-emit is load-bearing, windows is hardening; see
 	-- runtime/nvim/README.md#decisions.
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
@@ -2425,9 +2483,9 @@ function _G.wolf_preview_in_other(target_win)
 		vim.api.nvim_set_current_win(from)
 	end
 
-	-- Re-emits as in wolf_open_preview: current-file is load-bearing, previews is hardening.
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	-- Re-emits as in wolf_open_preview: current-file is load-bearing, windows is hardening.
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
@@ -2473,9 +2531,9 @@ function _G.wolf_edit_in_other(target_win)
 	end
 
 	-- Same re-emits as wolf_edit_source: current-file is LOAD-BEARING (focus and
-	-- the current buffer changed), previews is hardening.
-	if _G.wolf_emit_previews then
-		_G.wolf_emit_previews()
+	-- the current buffer changed), windows is hardening.
+	if _G.wolf_emit_windows then
+		_G.wolf_emit_windows()
 	end
 	if _G.wolf_emit_current_file then
 		_G.wolf_emit_current_file()
@@ -2499,120 +2557,23 @@ end
 function _G.wolf_setup_preview(chan)
 	local group = vim.api.nvim_create_augroup("WolfPreview", { clear = true })
 
-	-- The wolf_preview list, and the set of the valid source bufnrs it names.
-	local function sweep()
-		local list = {}
-		local sources = {}
-		for _, win in ipairs(vim.api.nvim_list_wins()) do
-			local buf = vim.api.nvim_win_get_buf(win)
-			local src = vim.b[buf].wolf_preview_source
-			if src ~= nil and src ~= "" then
-				local source_bufnr = vim.b[buf].wolf_preview_source_bufnr or -1
-				-- 4th element: the SOURCE buffer's full-width flag, so the front-end caps this preview's content
-				-- (`PaneContainerView.maxGridCols`, `editor_inset::MAX_GRID_COLS`) or lets it fill the pane.
-				local full_width = false
-				if source_bufnr ~= -1 and vim.api.nvim_buf_is_valid(source_bufnr) then
-					full_width = vim.b[source_bufnr].wolf_full_width == true
-					sources[source_bufnr] = true
-				end
-				list[#list + 1] = { win, source_bufnr, src, full_width }
-			end
-		end
-		return list, sources
-	end
-
 	-- Only a previewed buffer's tick and cursor are sent, since nothing else reads them.
 	-- See specs/init-lua-contract.md#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent
 	local function previewed(buf)
-		local _, sources = sweep()
-		return sources[buf] == true
+		return sweep()[buf] == true
 	end
 
-	local function emit_dirty(buf)
-		if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype == "markdown" then
-			vim.rpcnotify(chan, "wolf_markdown_dirty", buf, vim.api.nvim_buf_get_changedtick(buf))
-		end
+	-- Exposed (it closes over `chan`) so wolf_open_preview can re-emit BEFORE it binds the preview
+	-- scratch into a window -- see the call site.
+	_G.wolf_emit_markdown_cursor = function(buf, win)
+		emit_cursor(chan, buf, win)
 	end
-
-	-- Flat scalars (bufnr, line, char_col), never a table; core upserts them by source bufnr.
-	local function emit_cursor(buf, win)
-		win = win or vim.api.nvim_get_current_win()
-		if not buf or not vim.api.nvim_buf_is_valid(buf) then
-			return
-		end
-		-- line('.', win) / charcol('.', win) read that window, so only the buffer it shows may report.
-		if vim.api.nvim_win_get_buf(win) ~= buf then
-			return
-		end
-		-- Load-bearing: bufload() fires BufEnter in nvim's autocmd window with a fabricated (1, 0) cursor.
-		-- Only a normal window has a real one; see runtime/nvim/README.md#decisions.
-		if vim.fn.win_gettype(win) ~= "" then
-			return
-		end
-		-- Explicit, unlike wolf_markdown_dirty's incidental exclusion: a :filetype detect on a scratch
-		-- must never leak a cursor that describes the rendered text.
-		if vim.bo[buf].filetype ~= "markdown" or vim.b[buf].wolf_preview_source ~= nil then
-			return
-		end
-		local line = vim.fn.line(".", win)
-		-- 0-based character column for the wl-{L}-{C} markers. Past end-of-line in insert mode this is
-		-- char_len, which the front-end tolerates.
-		local char_col = vim.fn.charcol(".", win) - 1
-		if char_col < 0 then
-			char_col = 0
-		end
-		vim.rpcnotify(chan, "wolf_markdown_cursor", buf, line, char_col)
-	end
-
-	-- Expose the emit closure (it closes over `chan`) so wolf_open_preview can
-	-- re-emit BEFORE it binds the preview scratch into a window -- see the call site.
-	_G.wolf_emit_markdown_cursor = emit_cursor
-
-	-- The scan runs inside nvim_win_set_buf with the scratch's window current, so the source's cursor
-	-- is read from a normal window that shows it, if any does.
-	local function emit_cursor_shown(buf)
-		for _, w in ipairs(vim.fn.win_findbuf(buf)) do
-			if vim.fn.win_gettype(w) == "" then
-				emit_cursor(buf, w)
-				return
-			end
-		end
-	end
-
-	-- The sources the last scan found previewed.
-	local shown = {}
-
-	local function emit_previews()
-		local list, sources = sweep()
-		-- A newly previewed source sends its tick and cursor before wolf_preview, so the preview
-		-- starts current rather than from values that went stale while nothing was sent.
-		for source in pairs(sources) do
-			if not shown[source] then
-				emit_dirty(source)
-				emit_cursor_shown(source)
-			end
-		end
-		shown = sources
-		vim.rpcnotify(chan, "wolf_preview", list)
-	end
-
-	-- Exposed for re-emits: hardening after a bind, load-bearing after wolf_toggle_full_width, since
-	-- writing a buffer variable fires no autocmd.
-	_G.wolf_emit_previews = emit_previews
-
-	vim.api.nvim_create_autocmd(
-		{ "WinEnter", "BufWinEnter", "WinNew", "WinClosed", "BufWinLeave" },
-		{
-			group = group,
-			callback = emit_previews,
-		}
-	)
 
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI", "BufWritePost" }, {
 		group = group,
 		callback = function(ev)
 			if previewed(ev.buf) then
-				emit_dirty(ev.buf)
+				emit_dirty(chan, ev.buf)
 			end
 		end,
 	})
@@ -2625,12 +2586,9 @@ function _G.wolf_setup_preview(chan)
 			if not previewed(ev.buf) then
 				return
 			end
-			emit_cursor(ev.buf)
+			emit_cursor(chan, ev.buf)
 		end,
 	})
-
-	-- Initial emit so an already-open preview is reflected without a window event.
-	emit_previews()
 end
 
 -- Must stay the last statement, so init_user.lua overrides what init.lua sets as it loads.

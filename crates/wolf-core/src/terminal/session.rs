@@ -26,8 +26,8 @@ use super::{
     TERMINAL_SCROLLBACK_LINES,
 };
 use crate::input::{Key, KeyEvent, MouseButton, ScrollDirection};
-use crate::redraw::WakeFn;
 use crate::render::Rgb;
+use crate::shared::WakeFn;
 
 /// The longest the reader sleeps before it checks whether the shell exited, so a shell whose
 /// background job keeps the pty open is still reported.

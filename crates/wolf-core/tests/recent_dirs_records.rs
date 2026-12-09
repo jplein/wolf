@@ -1,7 +1,7 @@
 //! Real-nvim end-to-end test of the record-on-`:cd` path for the GLOBAL
 //! recent-directories MRU: a `:cd <dir>` typed into the embedded nvim must flow
-//! through `apply_cwd` and land `<dir>` at the TOP of the always-on recent-dirs
-//! store (the `folder_mru` table of `<state-dir>/wolf.sqlite`).
+//! through `wolf_core::redraw::fold` and land `<dir>` at the TOP of the always-on
+//! recent-dirs store (the `folder_mru` table of `<state-dir>/wolf.sqlite`).
 //!
 //! This drives a REAL, hermetic Neovim process (no mocks) and requires
 //! `WOLF_NVIM_BIN` (the shared harness fails loudly if it is unset). Modeled on
@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use wolf_core::{RecentDirs, WolfCore};
 
-/// The cwd record rides the async `wolf_cwd` notification through `apply_cwd`, so
+/// The cwd record rides the async `wolf_cwd` notification through `wolf_core::redraw::fold`, so
 /// the recorded row trails the visible redraw flush slightly. Poll rather than
 /// guess a sleep.
 const RECENT_POLL_TIMEOUT: Duration = Duration::from_secs(10);

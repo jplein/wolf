@@ -26,6 +26,7 @@ use crate::command::Command;
 use crate::command_mru::CommandMru;
 use crate::db::Table;
 use crate::files::{self, FileSearch, FileSearchState};
+use crate::highlight_cache::HighlightCache;
 use crate::input::{InputEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
@@ -36,10 +37,11 @@ use crate::open_channel::{OpenWait, WaitRegistry};
 use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recency::RecencyWriter;
 use crate::recent_dirs::RecentDirs;
-use crate::redraw::{CommandQueue, IntentQueue, NavHistoryCell, RedrawHandler, TrackedCwd, WakeFn};
+use crate::redraw::{Effects, RedrawHandler};
 use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
+use crate::shared::{CommandQueue, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
 use crate::state::{
     backup_dir, migrate_legacy_swap_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir,
     spell_dir, state_dir, swap_dir_for,
@@ -221,16 +223,15 @@ pub struct WolfCore {
     /// redraw handler hands it. Read back via [`WolfCore::recent_dirs`].
     recent_dirs: RecentDirs,
     /// Every pane's navigation history (back/forward), keyed by nvim WINDOW handle.
-    /// Created once at [`WolfCore::start`] and cloned into the redraw handler, which
-    /// FOLDS a derived target into it after every `wolf_buffers` / `wolf_preview`
-    /// emit and PRUNES a closed window's stack on `win_close`. Read and moved by the
+    /// Created once at [`WolfCore::start`] and cloned into the redraw handler, whose effects
+    /// fold a target per window into it after each `wolf_windows` that changes the windows,
+    /// and prune a closed window's stack at `win_close`. Read and moved by the
     /// six `history_*` methods.
     ///
     /// LOCK DISCIPLINE: this mutex is NEVER held across a blocking query or its wait
     /// for a turn ([`wait_turn`](Self::wait_turn)) and NEVER held while the snapshot
-    /// lock is held from this side. The redraw fold takes them in the OPPOSITE order
-    /// (snapshot then nav) but has no `.await`/RPC in between, so there is no
-    /// lock-order cycle.
+    /// lock is held, on either side: the redraw handler's effects take it after the snapshot
+    /// write lock drops.
     nav_history: NavHistoryCell,
     /// The always-on GLOBAL command-palette MRU (`command_mru` in `<state_dir>/wolf.sqlite`).
     /// Constructed once at [`WolfCore::start`] from [`state_dir`] (or
@@ -482,18 +483,19 @@ impl WolfCore {
         });
 
         let waits = WaitRegistry::default();
-        let handler = RedrawHandler::new(
-            snapshot.clone_handle(),
-            intents.clone(),
-            commands.clone(),
-            tracked_cwd.clone(),
-            recency.clone(),
-            nav_history.clone(),
-            search_registry.clone(),
-            terminals.clone(),
-            waits.clone(),
-            wake.clone(),
-        );
+        let handler = RedrawHandler::new(Effects {
+            snapshot: snapshot.clone_handle(),
+            intents: intents.clone(),
+            commands: commands.clone(),
+            cwd: tracked_cwd.clone(),
+            recency: recency.clone(),
+            nav_history: nav_history.clone(),
+            search_registry: search_registry.clone(),
+            terminals: terminals.clone(),
+            waits: waits.clone(),
+            wake: wake.clone(),
+            highlight_cache: HighlightCache::default(),
+        });
 
         // Liveness transitions do not bump `seq`, so the front-end observes them through the raw
         // wake, not a flush.
@@ -823,7 +825,7 @@ impl WolfCore {
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_open_preview` helper (see
     /// [`crate::nvim::NvimProcess::open_preview`]). The bind never creates a pane;
     /// the front-end learns the source↔preview mapping on the next wake (via the
-    /// `wolf_preview` notification), so no synchronous window handle is needed. An
+    /// `wolf_windows` notification), so no synchronous window handle is needed. An
     /// RPC error (including a [`NvimError::Timeout`] on a wedged nvim) is logged
     /// and returns `0`.
     #[must_use]
@@ -921,7 +923,7 @@ impl WolfCore {
     /// `WOLF_RPC_TIMEOUT_MS`) to run the `wolf_edit_source` helper (see
     /// [`crate::nvim::NvimProcess::edit_source`]). The bind never creates a pane;
     /// the front-end learns the updated snapshot on the next wake (via the
-    /// `wolf_preview` / `wolf_current_file` notifications), so no synchronous
+    /// `wolf_windows` / `wolf_current_file` notifications), so no synchronous
     /// window handle is needed. An RPC error (including a [`NvimError::Timeout`] on
     /// a wedged nvim) is logged and returns `0`.
     #[must_use]
@@ -1092,7 +1094,7 @@ impl WolfCore {
     ///
     /// The cursor moves (and the pane's feedback-loop `expected` is armed) at the turn,
     /// BEFORE the nvim RPC is issued, so a redraw fold racing that RPC's autocmds already
-    /// sees it and ABSORBS the resulting `wolf_buffers` emit instead of pushing a
+    /// sees it and ABSORBS the resulting `wolf_windows` emit instead of pushing a
     /// duplicate entry. When the nvim-side helper reports failure (a `:bwipeout`ed
     /// buffer, a deleted or non-Markdown preview source) the cursor is REVERTED —
     /// see [`crate::nav_history`].
@@ -1240,7 +1242,7 @@ impl WolfCore {
     /// Returns whether the window with handle `win` is in FULL-WIDTH mode.
     ///
     /// A cheap, synchronous main-thread read of [`Snapshot::full_width_for_win`]
-    /// (the per-window `full_width` map, fed out-of-band via `wolf_full_width`). The
+    /// (the per-window `full_width` map, fed out-of-band via `wolf_windows`). The
     /// front-end threads this into a pane's geometry, where `false` caps the grid at
     /// `PaneContainerView.maxGridCols` on macOS and `editor_inset::MAX_GRID_COLS` on GTK.
     #[must_use]
@@ -1264,7 +1266,7 @@ impl WolfCore {
     /// [`NvimError::Timeout`] on a wedged nvim) is logged and returns `vec![]`.
     ///
     /// When it returns, [`Snapshot::win_buffers`] and [`Snapshot::previews`] already
-    /// report every returned window: the helper ends with a `wolf_buffers` emit and a
+    /// report every returned window: the helper ends with `wolf_sync_windows`'s emit and a
     /// `wolf_barrier` request core answers only once that emit is applied. Neovim's current
     /// window and [`Snapshot::active_win`] are then the first zoomed leaf's window, else the
     /// focused leaf's, when the document marks one.
@@ -1534,7 +1536,7 @@ impl WolfCore {
     }
 
     /// Records `dir` at the top of the global recent directories, canonicalized
-    /// as the redraw handler canonicalizes a `wolf_cwd` directory, falling back to
+    /// as the redraw handler's decode canonicalizes a `wolf_cwd` directory, falling back to
     /// the path as given.
     ///
     /// A front-end calls it when Open Folder lands a tab on `dir`
@@ -1563,8 +1565,8 @@ impl WolfCore {
     ///
     /// A cheap, synchronous main-thread read of the SAME `tracked_cwd` cell
     /// [`mru_recent`](Self::mru_recent) reads (a clone-out of the `RwLock` guard,
-    /// no `getcwd()` RPC). The value is ALREADY canonicalized (the redraw handler
-    /// canonicalizes it in `apply_cwd` before storing), so callers get a clean
+    /// no `getcwd()` RPC). The value is ALREADY canonicalized (the redraw handler's
+    /// decode canonicalizes it before storing), so callers get a clean
     /// canonical path with no further work. Tracks `:cd`/`:lcd`/`:tcd` via the
     /// `wolf_cwd`/`DirChanged` notification; `None` until nvim first reports.
     #[must_use]
@@ -2192,7 +2194,7 @@ impl WolfCore {
     ///
     /// No nvim RPC is issued on this path. [`live_cwd`](Self::live_cwd) is a cheap
     /// synchronous read of the tracked-cwd cell, ALREADY canonicalized (the redraw
-    /// handler canonicalizes it in `apply_cwd` before storing), so it is returned
+    /// handler's decode canonicalizes it before storing), so it is returned
     /// as-is with no further work. It follows `:cd`/`:lcd`/`:tcd`, and uses the
     /// last-known value if a directory change is still mid-flight (the notification
     /// has not landed yet). Only before nvim's first `wolf_cwd` emit — when

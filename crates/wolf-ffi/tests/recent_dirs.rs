@@ -6,7 +6,7 @@
 //!     It delegates to `WolfCore::recent_dirs()` and maps each `PathBuf` via
 //!     `to_string_lossy().into_owned()`.
 //!
-//! The store records every cwd change but nvim's initial launch cwd (`apply_cwd`
+//! The store records every cwd change but nvim's initial launch cwd (`wolf_core::redraw::fold`
 //! skips the flagged initial emit), writes to `<state_dir>/wolf.sqlite`, and
 //! is GLOBAL, so the test asserts membership and order rather than length.
 //!
@@ -151,7 +151,7 @@ fn recent_dirs_reports_chdir_targets_newest_first() {
          ({canonical_b:?}, idx {idx_b}); A first means it was re-recorded. Got {after_recreate:?}"
     );
 
-    // --- 7. record_recent_dir: Open Folder's record of the launch dir, which apply_cwd skips.
+    // --- 7. record_recent_dir: Open Folder's record of the launch dir, which core's fold skips.
     let canonical_launch = tmp_cwd
         .path()
         .canonicalize()

@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use rmpv::Value;
-use wolf_core::redraw::{FoldOutcome, RedrawFold};
+use wolf_core::redraw::{publish, redraw_events, Event, FoldOutcome, RedrawFold};
 use wolf_core::{GridFrame, Rgb, SharedSnapshot, ThemeColors, ThemeGroup};
 
 /// The outer grid's width, which [`SharedSnapshot::new`] creates grid 1 at.
@@ -38,7 +38,7 @@ const TICK: u64 = 9;
 
 /// A fold over a shared snapshot, with the runtime that drives it.
 struct Fold {
-    /// Drives the fold's `async` apply on the test thread.
+    /// Drives the `async` publish on the test thread.
     rt: tokio::runtime::Runtime,
     /// The published snapshot, as a front-end holds it.
     shared: SharedSnapshot,
@@ -58,13 +58,16 @@ impl Fold {
         let rt = tokio::runtime::Builder::new_current_thread()
             .build()
             .expect("current-thread runtime");
-        let fold = RedrawFold::new(shared.clone());
+        let fold = RedrawFold::new(&shared);
         Self { rt, shared, fold }
     }
 
-    /// Applies one `redraw` notification's batch.
+    /// Applies one `redraw` notification's batch and publishes what it returned.
     fn apply(&mut self, batch: Vec<Value>) -> FoldOutcome {
-        self.rt.block_on(self.fold.apply(batch))
+        let outcome = self.fold.apply(Event::Redraw(redraw_events(batch)));
+        self.rt
+            .block_on(publish(&self.shared, &mut self.fold, &outcome));
+        outcome
     }
 
     /// Applies `events` followed by a `flush`, and asserts the flush published.

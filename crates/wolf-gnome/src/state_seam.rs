@@ -350,7 +350,7 @@ pub fn snapshot_cwd(empty: bool, launch_cwd: &Path, live_cwd: Option<&Path>) -> 
 /// `true` **iff** the captive nvim is [`Liveness::Alive`], at least one pane has a
 /// RESOLVED grid, and nvim has reported its per-window buffer map at least once
 /// (`reported_windows` is `Snapshot::win_buffers.len()`, empty until the first
-/// `wolf_buffers` notification).
+/// `wolf_windows` notification).
 ///
 /// This gate is not tidiness — it prevents DATA LOSS. A snapshot taken while nvim
 /// is dead, before the first pane binds, or before the first buffer report would
@@ -731,7 +731,7 @@ mod tests {
         [Liveness::Alive, Liveness::NotResponding, Liveness::Dead];
     /// Bound-pane counts probed: none, exactly one (the boundary), and several.
     const BOUND_PANE_COUNTS: [usize; 3] = [0, 1, 3];
-    /// Reported-window counts probed: none (nvim has never sent `wolf_buffers`) and
+    /// Reported-window counts probed: none (nvim has never sent `wolf_windows`) and
     /// one.
     const REPORTED_WINDOW_COUNTS: [usize; 2] = [0, 1];
 
@@ -1236,7 +1236,7 @@ mod tests {
                         assert!(
                             reported >= 1,
                             "may_snapshot said YES with {reported} reported windows. \
-                             `Snapshot::win_buffers` is empty until nvim's first `wolf_buffers` \
+                             `Snapshot::win_buffers` is empty until nvim's first `wolf_windows` \
                              notification, so every leaf path would be \"\" and the saved layout \
                              would be replaced by a topology holding no files at all."
                         );

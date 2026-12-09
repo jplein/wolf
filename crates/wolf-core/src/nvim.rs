@@ -25,7 +25,8 @@ use crate::command::COMMAND_SPECS;
 use crate::highlight_cache::HighlightCache;
 use crate::input::Nvim;
 use crate::lua_helper::LuaHelper;
-use crate::redraw::{RedrawHandler, WakeFn};
+use crate::redraw::RedrawHandler;
+use crate::shared::WakeFn;
 use crate::state::{create_private_dir, ensure_private_dir};
 
 /// Application name pinned for the captive nvim, isolating its state dirs.
@@ -874,17 +875,13 @@ impl NvimProcess {
         }
     }
 
-    /// Installs the preview tracking + dirty-signal + cursor-signal autocmds inside
-    /// the captive nvim.
+    /// Installs the preview dirty-signal + cursor-signal autocmds inside the captive nvim.
     ///
-    /// Mirrors [`setup_buffer_tracking`](Self::setup_buffer_tracking): looks up this
+    /// Mirrors [`setup_window_tracking`](Self::setup_window_tracking): looks up this
     /// RPC channel's id via `nvim_get_api_info`, then calls the
     /// `_G.wolf_setup_preview` helper (defined in `runtime/nvim/init.lua`) over
     /// `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper registers
-    /// the `WolfPreview` augroup: a `WinEnter`/`BufWinEnter`/`WinNew`/`WinClosed`/
-    /// `BufWinLeave` window-scan that `rpcnotify`s `wolf_preview` with
-    /// `[preview_win, source_bufnr, source_abs_path, source_full_width]` tuples
-    /// (emitting once immediately), plus `TextChanged`/`TextChangedI`/`BufWritePost`
+    /// the `WolfPreview` augroup: `TextChanged`/`TextChangedI`/`BufWritePost`
     /// autocmds that `rpcnotify` `wolf_markdown_dirty` with `[source_bufnr, changedtick]`,
     /// plus `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds that
     /// `rpcnotify` `wolf_markdown_cursor` with the three FLAT scalars
@@ -895,9 +892,10 @@ impl NvimProcess {
     /// Both Markdown notifications are gated on the buffer being PREVIEWED: a window on
     /// any tabpage shows its preview scratch, as a sweep of the windows at that event
     /// finds. Nothing else reads them, and each costs core a write lock and a wake.
-    /// When the window scan finds a preview of a source that the scan before it did
-    /// not, it sends that source's dirty tick, and its cursor read from a normal window
-    /// showing it, before its own `wolf_preview`, so the preview starts current.
+    /// The window scan of [`setup_window_tracking`](Self::setup_window_tracking) decides what
+    /// is previewed: when it finds a preview of a source that the scan before it did not, it
+    /// sends that source's dirty tick, and its cursor read from a normal window showing it,
+    /// before the `wolf_windows` that reports the preview, so the preview starts current.
     /// `_G.wolf_emit_markdown_cursor` sends ungated, for a buffer a preview is about to
     /// show: `_G.wolf_open_preview` sends the cursor before binding a preview scratch
     /// into a window, so a freshly opened preview has an anchor immediately.
@@ -966,7 +964,7 @@ impl NvimProcess {
     /// creates the splits with `:split`/`:vsplit`, `:edit`s each non-empty leaf
     /// path, applies an edit leaf's `cursor` and `top_line` with the line clamped
     /// to the buffer, and returns the window handles in DFS order. Each handle is decoded
-    /// via [`crate::redraw::ext_handle`].
+    /// via [`crate::redraw::decode::ext_handle`].
     pub fn rebuild_layout(
         &self,
         spec_json: &str,
@@ -992,7 +990,7 @@ impl NvimProcess {
             entries
                 .iter()
                 .map(|v| {
-                    crate::redraw::ext_handle(v).ok_or_else(|| {
+                    crate::redraw::decode::ext_handle(v).ok_or_else(|| {
                         NvimError::Rpc(format!("wolf_rebuild_layout handle undecodable: {v:?}"))
                     })
                 })
@@ -1282,17 +1280,16 @@ impl NvimProcess {
         Ok(())
     }
 
-    /// Installs the per-window buffer tracking autocmds inside the captive nvim.
+    /// Installs the per-window tracking autocmds inside the captive nvim.
     ///
     /// Mirrors [`setup_current_file_tracking`](Self::setup_current_file_tracking):
     /// looks up this RPC channel's id via `nvim_get_api_info`, then calls the
-    /// `_G.wolf_setup_buffer_tracking` helper (defined in `runtime/nvim/init.lua`)
+    /// `_G.wolf_setup_window_tracking` helper (defined in `runtime/nvim/init.lua`)
     /// over `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper
-    /// registers `BufEnter`/`BufWinEnter`/`BufFilePost`/`WinEnter`/`WinNew`/
-    /// `WinClosed` autocmds that `rpcnotify` `wolf_buffers` with a list of
-    /// `[win, nvim_buf_get_name(buf)]` pairs for ALL windows, and emits once
-    /// immediately.
-    pub async fn setup_buffer_tracking(&self) -> Result<(), NvimError> {
+    /// installs the `WolfWindows` augroup, whose `BufEnter`/`BufWinEnter`/`BufFilePost`/
+    /// `WinEnter`/`WinNew`/`WinClosed`/`BufWinLeave` autocmds schedule one `wolf_windows`
+    /// notification reporting what every window shows, and emits once at setup.
+    pub async fn setup_window_tracking(&self) -> Result<(), NvimError> {
         let info = self
             .nvim
             .call("nvim_get_api_info", vec![])
@@ -1315,50 +1312,7 @@ impl NvimProcess {
             .call(
                 "nvim_exec_lua",
                 vec![
-                    Value::from(LuaHelper::SetupBufferTracking.call()),
-                    Value::Array(vec![Value::from(chan)]),
-                ],
-            )
-            .await
-            .map_err(|e| NvimError::Rpc(e.to_string()))?
-            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-        Ok(())
-    }
-
-    /// Installs the per-window full-width tracking autocmds inside the captive nvim.
-    ///
-    /// Mirrors [`setup_buffer_tracking`](Self::setup_buffer_tracking): looks up this
-    /// RPC channel's id via `nvim_get_api_info`, then calls the
-    /// `_G.wolf_setup_full_width` helper (defined in `runtime/nvim/init.lua`) over
-    /// `nvim_exec_lua`, passing the channel id as a Lua vararg. The helper registers
-    /// `BufEnter`/`BufWinEnter`/`WinEnter`/`WinNew`/`WinClosed` autocmds that
-    /// `rpcnotify` `wolf_full_width` with a list of
-    /// `[win, vim.b[buf].wolf_full_width == true]` pairs for ALL windows, and emits
-    /// once immediately.
-    pub async fn setup_full_width(&self) -> Result<(), NvimError> {
-        let info = self
-            .nvim
-            .call("nvim_get_api_info", vec![])
-            .await
-            .map_err(|e| NvimError::Rpc(e.to_string()))?
-            .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-
-        let chan = info
-            .as_array()
-            .and_then(|a| a.first())
-            .and_then(Value::as_i64)
-            .ok_or_else(|| {
-                NvimError::Rpc(format!(
-                    "nvim_get_api_info returned no channel id: {info:?}"
-                ))
-            })?;
-
-        let _ = self
-            .nvim
-            .call(
-                "nvim_exec_lua",
-                vec![
-                    Value::from(LuaHelper::SetupFullWidth.call()),
+                    Value::from(LuaHelper::SetupWindowTracking.call()),
                     Value::Array(vec![Value::from(chan)]),
                 ],
             )
@@ -1614,8 +1568,7 @@ impl NvimProcess {
     async fn set_up(&self, cfg: &NvimConfig) -> Result<(), NvimError> {
         self.ui_attach(cfg.initial_cols, cfg.initial_rows).await?;
         self.setup_current_file_tracking().await?;
-        self.setup_buffer_tracking().await?;
-        self.setup_full_width().await?;
+        self.setup_window_tracking().await?;
         self.setup_layout().await?;
         self.setup_dir_tracking().await?;
         self.setup_theme_tracking().await?;
@@ -1640,7 +1593,7 @@ async fn exec_lua_int(nvim: Nvim, helper: LuaHelper, args: Vec<Value>) -> Result
         .await
         .map_err(|e| NvimError::Rpc(e.to_string()))?
         .map_err(|e| NvimError::Rpc(format!("{e:?}")))?;
-    Ok(crate::redraw::ext_handle(&value).unwrap_or(0))
+    Ok(crate::redraw::decode::ext_handle(&value).unwrap_or(0))
 }
 
 /// Shows terminal session `id` in window `win` (`0` for the current window), splitting it

@@ -672,7 +672,7 @@ SETTLE=1.0
 # keystroke that Neovim answers by itself. The second follows a round trip with seven
 # hops: :WolfFullWidth -> the command queue -> the front-end's drain on the next wake
 # -> InputEvent::ToggleFullWidth -> wolf_toggle_full_width flipping b:wolf_full_width
-# -> wolf_emit_full_width -> the snapshot -> the NEXT wake's sync_pane_grids issuing
+# -> wolf_emit_windows -> the snapshot -> the NEXT wake's sync_pane_grids issuing
 # resize_grid -> Neovim's flush. Every hop is a separate main-loop turn, and the
 # resize is fire-and-forget, so nothing here is observable to poll for.
 TOGGLE_SETTLE=2.0

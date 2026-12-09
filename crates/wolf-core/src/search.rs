@@ -47,8 +47,8 @@ use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::redraw::WakeFn;
 use crate::search_tree::{SearchProjection, SearchProjectionCache};
+use crate::shared::WakeFn;
 
 /// Number of matches accumulated before a batch is appended to the shared state
 /// (and a wake fired). Keeps lock hold-times short while still streaming results

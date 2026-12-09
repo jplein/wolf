@@ -424,8 +424,8 @@ struct ShellInner {
     ///
     /// Seeded in [`build`] from the canonicalized [`ShellParts::launch_cwd`].
     /// Canonicalizing the seed is load-bearing: `live_cwd` is already canonical
-    /// (core's `apply_cwd` canonicalizes) while a restored directory need not be,
-    /// and a textual mismatch would cost a spurious full re-root — a whole fresh
+    /// (`wolf_core::redraw::decode` canonicalizes it) while a restored directory need not
+    /// be, and a textual mismatch would cost a spurious full re-root — a whole fresh
     /// traversal — on every launch.
     rooted_cwd: RefCell<Option<PathBuf>>,
     /// The crash/stall overlay + banner, driven by [`AppShell::on_liveness_wake`].
@@ -1187,7 +1187,7 @@ impl AppShell {
                 let cell = self.selected_core();
                 let core_ref = cell.borrow();
                 if let Some(core) = core_ref.as_ref() {
-                    // The bufnr is discarded: the next wake's `wolf_preview` notification carries the new bind.
+                    // The bufnr is discarded: the next wake's `wolf_windows` notification carries the new bind.
                     let _ = core.open_preview();
                 }
             }

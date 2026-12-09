@@ -1,15 +1,15 @@
 //! REAL-NVIM integration tests for the per-pane navigation history: the
-//! `wolf_buffers` -> `Snapshot.win_buffers` parse, the `fold_nav_targets` fold
-//! over `win_buffers` + `previews`, the `win_close` prune, and the six
+//! `wolf_windows` -> `Snapshot.win_buffers` parse, the redraw fold's navigation
+//! steps over `win_buffers` + `previews`, the `win_close` prune, and the six
 //! `WolfCore::history_*` methods that move the pane through the two
 //! `_G.wolf_history_*` Lua helpers.
 //!
 //! These drive a REAL, hermetic nvim (NO mocks, per the project testing policy)
 //! via `WOLF_NVIM_BIN`; the common helpers PANIC loudly if it is unset (matching
 //! the rest of the wolf-core suite). They mirror `pane_buffers.rs` /
-//! `current_file.rs`: the `wolf_buffers` / `wolf_preview` notifications arrive
-//! SEPARATELY from redraw flushes, so every assertion POLLS with a generous
-//! timeout, draining wakes as it goes.
+//! `current_file.rs`: the `wolf_windows` notification arrives SEPARATELY from
+//! redraw flushes, so every assertion POLLS with a generous timeout, draining
+//! wakes as it goes.
 //!
 //! ## Surface under test
 //!
@@ -52,7 +52,7 @@
 //!   * core derives no target for a window whose `WinBuffer.terminal` carries a session, and
 //!     prunes that window's stack, so a window that becomes a terminal pane through
 //!     `:terminal` loses the entries it had and Back cannot replace its placeholder;
-//!   * `_G.wolf_toggle_terminal`'s OPEN path runs inside `_G.wolf_suppress_buffers`, which
+//!   * `_G.wolf_toggle_terminal`'s OPEN path runs inside `_G.wolf_suppress_windows`, which
 //!     drops emits mid-build and re-emits exactly ONCE at the end, so the `botright split`
 //!     whose brand-new window still shows the PREVIOUS buffer never reaches core's fold.
 
@@ -95,7 +95,7 @@ const SECOND_JUMP_LINE: u64 = 9;
 /// The outer/global grid id. Window content lives on grids >= 2.
 const GLOBAL_GRID: u64 = 1;
 
-/// How long to let late `wolf_buffers` / `wolf_preview` emits settle before
+/// How long to let late `wolf_windows` emits settle before
 /// asserting that NOTHING was pushed. Generous so a late emit cannot sneak a false
 /// positive past the assertion (mirrors `pane_buffers.rs`'s `UNNAMED_SETTLE`).
 const HISTORY_SETTLE: Duration = Duration::from_secs(2);
@@ -367,7 +367,7 @@ fn type_into_buffer(core: &WolfCore, text: &str) {
 
 /// The bufnr `Snapshot.win_buffers` reports for window `win`.
 ///
-/// This reads the buffer the WINDOW actually holds (the `wolf_buffers` emit walks
+/// This reads the buffer the WINDOW actually holds (the `wolf_windows` emit walks
 /// windows, not the buffer list), which is the only place a `bufadd`-created
 /// duplicate is visible: `bufadd` leaves the new buffer UNLISTED, so
 /// [`buffer_is_modified`]'s `getbufinfo({'buflisted': 1})` never sees it.
@@ -409,7 +409,7 @@ fn poll_buffer_modified(core: &WolfCore, waiter: &FlushWaiter, bufnr: i64) {
 
 /// The core browser loop over `:e` navigation, including the **load-bearing
 /// feedback-loop assertion**: `history_back` really MOVES the pane, and the
-/// `wolf_buffers` emit that move causes is ABSORBED rather than pushed.
+/// `wolf_windows` emit that move causes is ABSORBED rather than pushed.
 ///
 /// The absorb is witnessed WITHOUT reaching into private state: had the echo
 /// pushed, it would have truncated `b.md` away and parked the cursor at the top,
@@ -459,7 +459,7 @@ fn back_moves_the_pane_and_the_resulting_emit_is_absorbed() {
     );
     poll_pane_filename(&core, &waiter, grid, "a.md");
 
-    // --- 3. ...and the resulting wolf_buffers emit is ABSORBED ---------------
+    // --- 3. ...and the resulting wolf_windows emit is ABSORBED ---------------
     settle(&waiter, HISTORY_SETTLE);
     let rows_after = core.history_entries(win);
     assert_eq!(
@@ -1214,7 +1214,7 @@ fn win_buffers_carries_bufnrs_unnamed_windows_and_skips_previews() {
     let snap = core.read_snapshot();
     assert!(
         !snap.win_buffers.contains_key(&preview_win),
-        "preview scratch panes are SKIPPED by the wolf_buffers emit"
+        "preview scratch panes stay out of win_buffers"
     );
     assert!(
         !snap.buffers.contains_key(&preview_win),
@@ -1240,7 +1240,7 @@ fn win_buffers_carries_bufnrs_unnamed_windows_and_skips_previews() {
 ///
 /// ## What actually discriminates
 ///
-/// **Bufnr identity**, read from the `wolf_buffers` emit
+/// **Bufnr identity**, read from the `wolf_windows` emit
 /// ([`Snapshot::win_buffers`], which reports whatever buffer the WINDOW holds). A
 /// duplicate created by `bufadd` is UNLISTED, so `getbufinfo({'buflisted': 1})`
 /// never sees it and the ORIGINAL would still report modified — only the
@@ -1432,7 +1432,7 @@ fn back_to_a_symlinked_path_rebinds_the_same_buffer() {
 ///
 /// [`terminal_panes_and_the_drawer_have_no_history`] covers the
 /// drawer's OWN (empty) history on the open path. This covers the SURVIVOR pane
-/// across the full round trip: the OPEN path needs `wolf_suppress_buffers` (the
+/// across the full round trip: the OPEN path needs `wolf_suppress_windows` (the
 /// `botright split` fires `WinNew`/`WinEnter` while the new window still shows the
 /// PREVIOUS buffer), while the HIDE path needs no suppression at all — the drawer
 /// window is gone, `win_close` prunes it, and the survivors' derived targets are
@@ -1789,7 +1789,7 @@ fn a_back_whose_bind_throws_returns_false_and_reverts_the_cursor() {
 /// Every other test in this file drives the window nvim is currently in, where the
 /// ordinary autocmds fire along the way. This one drives a window that is NOT
 /// current, which is what `_G.wolf_history_set_buf`'s trailing
-/// `_G.wolf_emit_previews()` + `_G.wolf_emit_current_file()` exist for (mirroring
+/// `_G.wolf_emit_windows()` + `_G.wolf_emit_current_file()` exist for (mirroring
 /// `wolf_preview_file` / `wolf_edit_source`, which carry the same pair for the same
 /// reason).
 ///
@@ -1891,7 +1891,7 @@ fn back_in_a_background_pane_updates_it_without_moving_focus() {
     assert_ne!(
         core.pane_status(grid_b).filename,
         "a.md",
-        "precondition: a previewing pane is SKIPPED by the wolf_buffers emit, so \
+        "precondition: a previewing pane stays out of win_buffers, so \
          pane B's statusbar names no file at all right now"
     );
     let rows_b_before = displays(&core.history_entries(win_b));
@@ -2427,7 +2427,7 @@ fn changing_directory_records_no_navigation_entry() {
     );
 
     // --- 3. Positive control (the discriminator): without it, all of the above also passes against
-    // a core that records nothing, e.g. a deleted `hist.observe(..)` in `fold_nav_targets`.
+    // a core that records nothing, e.g. a deleted `history.observe(..)` in the effects' `Nav` arm.
     core.send_input(InputEvent::Open { path: d_abs });
     poll_pane_filename(&core, &waiter, grid, "d.md");
     poll_history(&core, &waiter, win, "a d.md row on top", |rows| {

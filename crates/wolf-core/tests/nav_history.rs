@@ -107,7 +107,7 @@ fn named_buffer(bufnr: i64, path: &str) -> WinBuffer {
 ///
 /// `back` / `forward` / `jump` record an `expected` target for the pane. The very
 /// next derived change that MATCHES it is ABSORBED (our own move landing, echoed
-/// back through `wolf_buffers`); a NON-matching one is a genuine navigation and
+/// back through `wolf_windows`); a NON-matching one is a genuine navigation and
 /// PUSHES. Without this the pane's own back-move would immediately push a new
 /// entry and Back could never actually go back.
 ///
@@ -255,7 +255,7 @@ fn every_visit_is_kept_the_stack_never_dedups() {
 }
 
 /// An IDEMPOTENT re-emit of the current target pushes nothing (`observe` branch
-/// 2). nvim re-emits `wolf_buffers` on many autocmds, so this fires constantly.
+/// 2). nvim re-emits `wolf_windows` on many autocmds, so this fires constantly.
 #[test]
 fn idempotent_reemit_pushes_only_once() {
     let x = edit("/p/x.md");
@@ -833,7 +833,7 @@ fn prune_clears_the_repeat_filter_so_the_pane_can_be_reseeded() {
     );
 }
 
-/// The filter is keyed PER WINDOW. Every `wolf_buffers` emit reports every window,
+/// The filter is keyed PER WINDOW. Every `wolf_windows` emit reports every window,
 /// so the same target is routinely folded for two panes; a global filter would
 /// silently swallow the second pane's first sighting.
 #[test]

@@ -185,8 +185,8 @@
 //!    there is **no** byte→character conversion anywhere in the chain, and none is
 //!    needed. Do NOT add one, and do not switch the Lua side to `col('.')`: that
 //!    would silently mis-anchor every line containing a multibyte character.
-//! 2. [`crate::redraw`]'s `MARKDOWN_CURSOR_EVENT` / `apply_markdown_cursor` upserts
-//!    it into `Snapshot::markdown_cursors`, keyed by the SOURCE buffer number (the
+//! 2. [`crate::redraw::fold`] upserts the `wolf_markdown_cursor` position
+//!    into `Snapshot::markdown_cursors`, keyed by the SOURCE buffer number (the
 //!    same key as `markdown_ticks`). No `seq` bump.
 //! 3. `wolf-ffi` joins that cursor per preview window as
 //!    `FfiPreview::source_cursor_line()` / `source_cursor_col()`.

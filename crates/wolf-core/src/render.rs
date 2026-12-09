@@ -1,8 +1,8 @@
 //! Render-state model: the toolkit-agnostic, in-memory description of what should
 //! be drawn on screen.
 //!
-//! `wolf-core` folds Neovim's `redraw` event stream into a working copy and
-//! publishes it at each `flush` into a [`Snapshot`] held behind a single
+//! `wolf-core` folds Neovim's notifications into the redraw handler's own state and
+//! publishes it at each `flush`, and each facet change, into a [`Snapshot`] held behind a single
 //! [`SharedSnapshot`] lock. Front-ends read the snapshot on their UI thread (after
 //! a wake) and paint it natively. Nothing here draws pixels or references any GUI
 //! toolkit.
@@ -510,12 +510,12 @@ pub struct ThemeColors {
     pub titlebar: ThemeGroup,
 }
 
-/// Where a preview pane's source Markdown lives, learned from the `wolf_preview`
+/// Where a preview pane's source Markdown lives, learned from the `wolf_windows`
 /// notification.
 ///
 /// A preview pane is backed by a real Neovim scratch buffer named
 /// `Preview: <basename>` carrying `b:wolf_preview_source`. The
-/// `wolf_preview` autocmd scans windows for that buffer variable and reports, per
+/// `wolf_windows` autocmds scan windows for that buffer variable and report, per
 /// preview window (keyed in [`Snapshot::previews`] by the preview WINDOW handle),
 /// the SOURCE buffer's number and absolute path so the front-end can pull rendered
 /// HTML via [`crate::api::WolfCore::render_preview`].
@@ -528,8 +528,7 @@ pub struct PreviewInfo {
     pub source_path: PathBuf,
     /// Whether the SOURCE Markdown buffer is in full-width mode (it carries a
     /// truthy `b:wolf_full_width`). Updated out-of-band from the redraw stream via
-    /// the `wolf_preview` notification (a 4th tuple element added to the existing
-    /// preview autocmd emit; see [`crate::redraw`]). The front-end frames this
+    /// the `wolf_windows` notification (see [`crate::redraw`]). The front-end frames this
     /// preview pane's web view to the capped+centered rect when `false`, or the
     /// full inset pane when `true`. Defaults to `false`.
     pub source_full_width: bool,
@@ -558,7 +557,7 @@ pub struct MarkdownCursor {
     pub col: u32,
 }
 
-/// What ONE window is showing, from the `wolf_buffers` notification.
+/// What ONE window is showing, from the `wolf_windows` notification.
 ///
 /// The PARALLEL companion to [`Snapshot::buffers`] (which stays byte-identical for
 /// its existing consumers): where `buffers` carries only a named window's path,
@@ -762,9 +761,9 @@ impl Toast {
 /// A `confirm()` dialog resolving (a valid answer or `<Esc>`) and re-prompting
 /// (an invalid key) produce BYTE-IDENTICAL `cmdline_hide` batches that differ
 /// only temporally: on an invalid key Neovim re-emits a matching `cmdline_show`
-/// in a LATER flush. To distinguish the two, `crate::redraw::cmdline_hide`
+/// in a LATER flush. To distinguish the two, `crate::redraw::fold`'s `cmdline_hide`
 /// moves the confirm toast's messages here (hiding the toast so a genuine
-/// resolve shows cleared immediately), and `crate::redraw::cmdline_show`
+/// resolve shows cleared immediately), and `crate::redraw::fold`'s `cmdline_show`
 /// restores them IFF the re-prompt's prompt string matches the stashed one;
 /// otherwise the stash is dropped.
 ///
@@ -781,9 +780,9 @@ pub struct PendingConfirm {
 
 /// Render state as of the last redraw `flush`, plus the out-of-band facets.
 ///
-/// The redraw handler folds each `redraw` notification into a working copy that only it
-/// reads, and at `flush` swaps that copy's redraw-borne fields in here under one write lock,
-/// so a read never sees a screen update partly applied.
+/// The redraw handler folds each notification into its own state, which only it reads, and at
+/// `flush` swaps that state's redraw-borne fields in here under one write lock, so a read never
+/// sees a screen update partly applied.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
     /// All live cell grids, keyed by grid id, each an immutable [`GridFrame`]. Always contains
@@ -811,7 +810,7 @@ pub struct Snapshot {
     /// Per-window buffer paths, keyed by the Neovim WINDOW handle (`WinInfo.win`,
     /// an `i64`), each an absolute canonicalized buffer path. Unnamed windows are
     /// ABSENT from the map. Updated out-of-band from the redraw stream via the
-    /// `wolf_buffers` notification (see [`crate::redraw`]): the whole map is
+    /// `wolf_windows` notification (see [`crate::redraw`]): the whole map is
     /// WHOLESALE-REPLACED on each emit, so stale/closed windows vanish. Because it
     /// is not a redraw frame, updating it does NOT bump `seq`; the front-end joins
     /// a grid → window → buffer path via [`crate::api::WolfCore::pane_status`].
@@ -823,7 +822,7 @@ pub struct Snapshot {
     /// [`buffers`](Self::buffers), which OMITS unnamed windows), the drawer flag and
     /// the terminal session. Preview scratch panes are EXCLUDED (they are in
     /// [`previews`](Self::previews) instead). Updated out-of-band from the redraw
-    /// stream via the same `wolf_buffers` notification that fills
+    /// stream via the same `wolf_windows` notification that fills
     /// [`buffers`](Self::buffers) (see [`crate::redraw`]): the whole map is
     /// WHOLESALE-REPLACED on each emit, so stale/closed windows vanish. Because it
     /// is not a redraw frame, updating it does NOT bump `seq`. Read by the
@@ -864,7 +863,7 @@ pub struct Snapshot {
     pub current_is_full_width: bool,
     /// Per-window full-width flags, keyed by the Neovim WINDOW handle
     /// (`WinInfo.win`, an `i64`). Updated out-of-band from the redraw stream via the
-    /// `wolf_full_width` notification (see [`crate::redraw`]): the whole map is
+    /// `wolf_windows` notification (see [`crate::redraw`]): the whole map is
     /// WHOLESALE-REPLACED on each emit, so stale/closed windows vanish. A window
     /// ABSENT from the map defaults to `false`, the capped default. Because it is
     /// not a redraw frame, updating it does NOT bump `seq`; the front-end threads a
@@ -873,7 +872,7 @@ pub struct Snapshot {
     /// `editor_inset::MAX_GRID_COLS` on GTK. Defaults to empty.
     pub full_width: HashMap<i64, bool>,
     /// Per-preview-window source info, keyed by the preview WINDOW handle (an
-    /// `i64`). Updated out-of-band from the redraw stream via the `wolf_preview`
+    /// `i64`). Updated out-of-band from the redraw stream via the `wolf_windows`
     /// notification (see [`crate::redraw`]): the whole map is WHOLESALE-REPLACED on
     /// each emit, so closed preview windows vanish. Because it is not a redraw
     /// frame, updating it does NOT bump `seq`. Defaults to empty.
@@ -927,7 +926,7 @@ pub struct Snapshot {
     /// A confirm() prompt's toast messages stashed across the one-flush window
     /// between the dialog's `cmdline_hide` and a possible re-prompt
     /// `cmdline_show` (see [`PendingConfirm`]). Internal render-fold bookkeeping:
-    /// it lives in the redraw handler's working copy and is never published, so the
+    /// it lives in the redraw handler's fold and is never published, so the
     /// shared snapshot's is always `None`.
     pub pending_confirm: Option<PendingConfirm>,
     /// Monotonic frame sequence number, bumped on each `flush`.
@@ -1344,44 +1343,6 @@ mod tests {
         });
     }
 
-    /// With a respawn reset pending, `publish_changed` writes a value equal to the dead nvim's,
-    /// so the reset its write applies first cannot wipe it.
-    #[test]
-    fn publish_changed_writes_an_unchanged_value_while_a_reset_is_pending() {
-        let shared = SharedSnapshot::new(TEST_COLS, TEST_ROWS);
-        seed_dead_nvim_state(&mut shared.write());
-        {
-            let _reader = shared.read();
-            shared.reset_for_respawn();
-        }
-        assert!(
-            shared.reset_pending.load(Ordering::SeqCst),
-            "premise: a reset made under a reader must be left pending"
-        );
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .build()
-            .expect("current-thread runtime");
-        let applied = rt.block_on(shared.publish_changed(
-            |snap| snap.active_win == Some(TEST_WIN),
-            |snap| snap.active_win = Some(TEST_WIN),
-        ));
-        assert!(
-            applied,
-            "with a reset pending, an active window equal to the dead nvim's must be written"
-        );
-        drop(shared.write());
-        let snap = shared.read();
-        assert!(
-            snap.windows.is_empty(),
-            "premise: the pending reset must have been applied"
-        );
-        assert_eq!(
-            snap.active_win,
-            Some(TEST_WIN),
-            "the fresh nvim's active window must survive the pending reset and the next write"
-        );
-    }
-
     /// A message of `kind` holding one line of `text`.
     fn message(kind: &str, text: &str) -> Message {
         Message {
@@ -1450,6 +1411,16 @@ const TOAST_HIDDEN: u8 = 1;
 /// [`TOAST_HIDDEN`], because a clear includes a hide.
 const TOAST_CLEARED: u8 = 2;
 
+/// A toast dismissal made in the published snapshot, which the redraw fold applies to its own
+/// state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ToastDismissal {
+    /// A [`Snapshot::dismiss_toast`].
+    Hidden,
+    /// A [`Snapshot::clear_dismissable_toast`], which includes a hide.
+    Cleared,
+}
+
 /// A shared, lock-guarded [`Snapshot`].
 ///
 /// Cloning shares the same underlying lock (it is an `Arc`), the same initial size
@@ -1464,11 +1435,11 @@ pub struct SharedSnapshot {
     /// Set by [`reset_for_respawn`](Self::reset_for_respawn) when a reader held the lock;
     /// the next [`write`](Self::write) or [`write_async`](Self::write_async) applies it.
     reset_pending: Arc<AtomicBool>,
-    /// Set by [`reset_for_respawn`](Self::reset_for_respawn); the redraw fold's
-    /// [`catch_up`](Self::catch_up) applies it to the working copy.
+    /// Set by [`reset_for_respawn`](Self::reset_for_respawn); the redraw handler takes it, by
+    /// [`take_fold_reset`](Self::take_fold_reset), and resets its fold.
     fold_reset: Arc<AtomicBool>,
-    /// The strongest toast dismissal made in the published snapshot since the redraw fold last
-    /// applied one to its working copy, by [`apply_toast_dismissal`](Self::apply_toast_dismissal).
+    /// The strongest toast dismissal made in the published snapshot since the redraw handler last
+    /// took one for its fold, by [`take_toast_dismissal`](Self::take_toast_dismissal).
     toast_dismissal: Arc<AtomicU8>,
     /// Whether the published toast holds anything a dismissal would remove, as the last
     /// [`SnapshotWriteGuard`] to drop left it. Input reads it without the lock.
@@ -1532,8 +1503,9 @@ impl SharedSnapshot {
     ///
     /// Never blocks on the lock: a caller may hold a read guard across a restart on this
     /// very thread. When a reader keeps the lock past [`RESET_LOCK_WAIT`], the reset is
-    /// left pending and the next writer applies it before anything else. The redraw fold's
-    /// working copy is reset at its next batch, by [`catch_up`](Self::catch_up).
+    /// left pending and the next writer applies it before anything else. The redraw
+    /// handler's fold is reset before its next notification, which it takes by
+    /// [`take_fold_reset`](Self::take_fold_reset).
     pub(crate) fn reset_for_respawn(&self) {
         self.fold_reset.store(true, Ordering::SeqCst);
         if let Some(guard) = self.inner.try_write_for(RESET_LOCK_WAIT) {
@@ -1583,30 +1555,35 @@ impl SharedSnapshot {
         snap.dismiss_toast()
     }
 
-    /// Brings the redraw fold's `working` copy up to date with what changed the published
-    /// snapshot from outside the fold: a respawn reset, then a toast dismissal it has yet to
-    /// apply. The fold calls it at the start of every batch.
-    pub(crate) fn catch_up(&self, working: &mut Snapshot) {
-        if self.fold_reset.swap(false, Ordering::SeqCst) {
-            reset_snapshot(working, self.cols, self.rows);
-        }
-        self.apply_toast_dismissal(working);
+    /// Takes the reset [`reset_for_respawn`](Self::reset_for_respawn) recorded for the redraw fold,
+    /// returning whether there was one.
+    pub(crate) fn take_fold_reset(&self) -> bool {
+        self.fold_reset.swap(false, Ordering::SeqCst)
     }
 
-    /// Applies to the redraw fold's `working` copy the toast dismissal recorded since the fold
-    /// last applied one. The fold calls it before a batch's events, in
-    /// [`catch_up`](Self::catch_up), and after them, under the write guard of a publish.
-    pub(crate) fn apply_toast_dismissal(&self, working: &mut Snapshot) {
+    /// Takes the strongest toast dismissal made in the published snapshot since the redraw fold
+    /// last took one.
+    pub(crate) fn take_toast_dismissal(&self) -> Option<ToastDismissal> {
         match self
             .toast_dismissal
             .swap(NO_TOAST_DISMISSAL, Ordering::SeqCst)
         {
-            TOAST_CLEARED => working.clear_dismissable_toast(),
-            TOAST_HIDDEN => {
-                working.dismiss_toast();
-            }
-            _ => {}
+            TOAST_CLEARED => Some(ToastDismissal::Cleared),
+            TOAST_HIDDEN => Some(ToastDismissal::Hidden),
+            _ => None,
         }
+    }
+
+    /// The size the snapshot was created at, `(cols, rows)`, which a respawn reset starts over
+    /// from.
+    pub(crate) fn size(&self) -> (usize, usize) {
+        (self.cols, self.rows)
+    }
+
+    /// Whether a respawn reset is left for the next writer.
+    #[cfg(test)]
+    pub(crate) fn reset_is_pending(&self) -> bool {
+        self.reset_pending.load(Ordering::SeqCst)
     }
 
     /// Whether the published toast holds anything a dismissal would remove, read without the
@@ -1666,32 +1643,6 @@ impl SharedSnapshot {
         }
     }
 
-    /// Applies `change` to the published snapshot unless `unchanged` finds the value it would
-    /// write already published, and returns whether it applied it. A facet handler wakes only on
-    /// `true`, so a notification that changes nothing takes no write lock, advances no
-    /// [`Snapshot::generation`] and fires no wake.
-    ///
-    /// While a [`reset_for_respawn`](Self::reset_for_respawn) is pending it applies `change`
-    /// without comparing. Readers then still see the dead nvim's snapshot, which a fresh nvim's
-    /// first notifications often equal, since it reuses the same handles, and the reset that the
-    /// next write applies would wipe a value skipped here.
-    ///
-    /// The compare takes the read lock and the change the write lock, and no other writer
-    /// changes a facet between the two: nvim-rs applies notifications one at a time in its
-    /// handler loop, and a restart resets the snapshot, or leaves the reset pending, only after
-    /// the dead process's handler loop has ended and before the fresh one starts.
-    pub(crate) async fn publish_changed(
-        &self,
-        unchanged: impl FnOnce(&Snapshot) -> bool,
-        change: impl FnOnce(&mut Snapshot),
-    ) -> bool {
-        let apply = self.reset_pending.load(Ordering::SeqCst) || !unchanged(&self.read());
-        if apply {
-            change(&mut *self.write_async().await);
-        }
-        apply
-    }
-
     /// Clones the handle (shares the same underlying lock).
     #[must_use]
     pub fn clone_handle(&self) -> Self {
@@ -1701,7 +1652,7 @@ impl SharedSnapshot {
 
 /// Replaces `snap` with a fresh `cols * rows` snapshot, keeping `seq`, `generation`,
 /// `open_files` and `tab_cwd`; see [`SharedSnapshot::reset_for_respawn`].
-fn reset_snapshot(snap: &mut Snapshot, cols: usize, rows: usize) {
+pub(crate) fn reset_snapshot(snap: &mut Snapshot, cols: usize, rows: usize) {
     let mut fresh = Snapshot::new(cols, rows);
     fresh.seq = snap.seq;
     fresh.generation = snap.generation;

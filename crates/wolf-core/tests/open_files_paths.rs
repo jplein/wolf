@@ -1,7 +1,8 @@
-//! Real-nvim tests of the real paths in the Tier-1 open-file mirror
-//! ([`wolf_core::WolfCore::open_files`]): core resolves a listed buffer's real path
-//! once, when its name first arrives, and a focus change resolves no listed buffer again, while a
-//! buffer renamed to another name takes that name's real path.
+//! Real-nvim tests of the Tier-1 open-file mirror ([`wolf_core::WolfCore::open_files`]): its real
+//! paths and its deletions. Core resolves a listed buffer's real path once, when its name first
+//! arrives, and a focus change resolves no listed buffer again, while a buffer renamed to another
+//! name takes that name's real path. A listed buffer that no window shows leaves the mirror when
+//! `:bdelete` deletes it.
 //!
 //! A re-resolution is made visible by retargeting symlinks after core has resolved them: a buffer
 //! named by a link resolves to the link's first target, and a second resolution would give the
@@ -18,6 +19,9 @@
 //!   name, as the focus case's `:bnext` loads its second buffer.
 //! - `:file <link>` renames the current buffer to the link's path and fires `BufFilePost`, so the
 //!   mirror gets the new name.
+//! - `:bdelete` of a listed buffer fires `BufDelete` while `getbufinfo({ buflisted = 1 })` still
+//!   lists it, and a callback `vim.schedule`d from it runs once it is unlisted. A hidden buffer's
+//!   delete fires no later event that sends the mirror, so only a send after the delete drops it.
 //!
 //! The focus case lists only the links and never their targets, because `:badd` of a link to a
 //! file another listed buffer already names adds no buffer.
@@ -39,6 +43,12 @@ const FIRST_TARGETS: &str = "one";
 
 /// The directory the focus case retargets every link into once core has resolved them.
 const RETARGETS: &str = "two";
+
+/// The file the deletion case keeps shown in the current window.
+const SHOWN: &str = "shown.txt";
+
+/// The file the deletion case lists, hides and then deletes with `:bdelete`.
+const HIDDEN: &str = "hidden.txt";
 
 /// The name of the focus case's `i`th link, and of its targets under [`FIRST_TARGETS`] and
 /// [`RETARGETS`].
@@ -237,6 +247,53 @@ fn a_renamed_buffer_takes_its_new_real_path() {
         renamed.files.contains(&target),
         "the listed files must hold the renamed buffer's real path {target:?}; they are {:?}",
         renamed.files
+    );
+
+    core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A listed buffer that no window shows leaves the mirror's files when `:bdelete` deletes it,
+/// while the shown buffer stays listed and active.
+#[test]
+fn a_deleted_hidden_buffer_leaves_the_open_files() {
+    let (_dir, root) = fixture_root();
+    let shown = root.join(SHOWN);
+    let hidden = root.join(HIDDEN);
+    fs::write(&shown, "shown\n").expect("failed to write the shown file");
+    fs::write(&hidden, "hidden\n").expect("failed to write the hidden file");
+
+    let (core, waiter) = common::start_core_at(root.clone());
+    common::ex_command(&core, &format!("edit {SHOWN}"));
+    common::ex_command(&core, &format!("edit {HIDDEN}"));
+    common::ex_command(&core, "edit #");
+    common::poll_until(
+        &waiter,
+        "the mirror to list both files, with the shown one active and the other hidden",
+        || current_tab_files(&core),
+        |tab| {
+            tab.as_ref().is_some_and(|tab| {
+                tab.active.as_deref() == Some(shown.as_path())
+                    && tab.files.contains(&shown)
+                    && tab.files.contains(&hidden)
+            })
+        },
+    );
+
+    common::ex_command(&core, &format!("bdelete {HIDDEN}"));
+    let after = common::poll_until(
+        &waiter,
+        &format!("the deleted hidden buffer {hidden:?} to leave the mirror's files"),
+        || current_tab_files(&core),
+        |tab| tab.as_ref().is_some_and(|tab| !tab.files.contains(&hidden)),
+    )
+    .expect("the poll returned only once the mirror was reported");
+
+    assert!(
+        after.files.contains(&shown) && after.active.as_deref() == Some(shown.as_path()),
+        "the shown buffer {shown:?} must stay listed and active after the hidden one is \
+         deleted; the mirror's files are {:?} and its active path {:?}",
+        after.files,
+        after.active
     );
 
     core.shutdown().expect("shutdown should be Ok");

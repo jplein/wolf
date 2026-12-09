@@ -1,11 +1,11 @@
 //! Real-nvim test of `WolfCore::record_recent_dir`, the record a front-end makes when Open
 //! Folder lands a tab on a directory (`specs/application-state.md` §6).
 //!
-//! A tab Open Folder fills or opens starts its Neovim in the folder, and `apply_cwd` never
-//! records a launch directory, so without this call the folder would never reach the
-//! recent-directories list. The test starts a core in `A`, proves the launch left `A`
-//! unrecorded, then records `A` through a non-canonical spelling and expects canonical `A` on
-//! top, through the in-process accessor and the on-disk table alike.
+//! A tab Open Folder fills or opens starts its Neovim in the folder, and
+//! `wolf_core::redraw::fold` never records a launch directory, so without this call the folder
+//! would never reach the recent-directories list. The test starts a core in `A`, proves the
+//! launch left `A` unrecorded, then records `A` through a non-canonical spelling and expects
+//! canonical `A` on top, through the in-process accessor and the on-disk table alike.
 //!
 //! A file of its own: it sets the process-global `WOLF_STATE_DIR` before the core starts, so it
 //! must not share a binary with another test that sets it.
@@ -35,7 +35,7 @@ fn record_recent_dir_puts_the_canonical_launch_directory_on_top() {
     common::poll_until(
         &waiter,
         "live_cwd() to report the launch directory A; never means the startup `wolf_cwd` \
-         notification did not reach apply_cwd",
+         notification did not reach core's redraw fold",
         || core.live_cwd(),
         |cwd| cwd.as_deref() == Some(cwd_a.as_path()),
     );
@@ -44,7 +44,7 @@ fn record_recent_dir_puts_the_canonical_launch_directory_on_top() {
     assert!(
         !before.iter().any(|p| p == &cwd_a),
         "precondition: the launch directory A must not be in the recent-dirs MRU before \
-         record_recent_dir; if it is, apply_cwd records launch directories and this test \
+         record_recent_dir; if it is, core's redraw fold records launch directories and this test \
          cannot tell record_recent_dir's record from that one. Got {before:?}"
     );
 

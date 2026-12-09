@@ -51,7 +51,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use parking_lot::{ArcRwLockReadGuard, Mutex, RawRwLock, RwLock};
 
 use crate::mru::MruStore;
-use crate::redraw::WakeFn;
+use crate::shared::WakeFn;
 use crate::tree::{TreeIndex, TreeIndexBuilder};
 
 /// How long the streaming traversal buffers what it finds before it publishes

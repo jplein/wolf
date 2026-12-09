@@ -278,6 +278,8 @@ wolf_nvim_test(name = "markdown_highlight_cache")
 
 wolf_nvim_test(name = "out_of_band_wakes")
 
+wolf_nvim_test(name = "windows_notification")
+
 wolf_nvim_test(name = "flush_waiter")
 
 wolf_nvim_test(name = "test_threads")
@@ -509,6 +511,16 @@ rust_test(
     name = "redraw_frames",
     srcs = ["tests/redraw_frames.rs"],
     crate_root = "tests/redraw_frames.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+# Headless: the redraw fold's decoded events in, its state and outcome out.
+rust_test(
+    name = "redraw_fold",
+    srcs = ["tests/redraw_fold.rs"],
+    crate_root = "tests/redraw_fold.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),

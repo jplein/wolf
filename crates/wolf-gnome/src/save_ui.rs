@@ -38,7 +38,7 @@
 //! there is no working behaviour to diverge from.
 //!
 //! **`None` is the only spelling of nameless that production produces.**
-//! `wolf_core::redraw`'s `apply_current_file` maps an empty `expand('%:p')` to `None`
+//! `wolf_core::redraw::decode` maps an empty `expand('%:p')` to `None`
 //! before it ever lands in `Snapshot::current_file`, so `Some("")` never reaches this
 //! seam from a snapshot — a focused preview pane included, though `runtime/nvim`'s
 //! current-file autocmd does emit the empty string for one. The empty-path filter in
@@ -201,7 +201,7 @@ const TERMINAL_PANE: &str = "the focused pane is a terminal, which has no file t
 /// The buffer's usable file NAME, or `None` when it has none.
 ///
 /// The empty-path filter is DEFENSIVE. A snapshot never carries one:
-/// `wolf_core::redraw`'s `apply_current_file` maps an empty `expand('%:p')` to `None`,
+/// `wolf_core::redraw::decode` maps an empty `expand('%:p')` to `None`,
 /// so production spells nameless `None` and never `Some("")`. But [`SaveTarget`] and
 /// [`save_dialog_proposal`] are public, so an empty path can arrive from a caller, and
 /// this states where it lands rather than leaving it to `Path::file_name`'s incidental
@@ -435,7 +435,7 @@ mod tests {
     };
 
     /// The DEFENSIVE row: an empty path, which no snapshot produces —
-    /// `redraw::apply_current_file` maps an empty `expand('%:p')` to `None` — but
+    /// `wolf_core::redraw::decode` maps an empty `expand('%:p')` to `None` — but
     /// which a hand-built [`SaveTarget`] can carry, the struct being public. It pins
     /// that an empty path is treated as NO NAME rather than as one.
     const EMPTY_PATH: NamedTarget = NamedTarget {
@@ -450,7 +450,7 @@ mod tests {
     /// A focused Markdown preview pane in the shape production really presents:
     /// `is_preview` set and NO path at all. `runtime/nvim/init.lua`'s current-file
     /// autocmd emits the empty string for a preview scratch, and
-    /// `redraw::apply_current_file` maps that to `None` on the way in.
+    /// `wolf_core::redraw::decode` maps that to `None` on the way in.
     const PREVIEW: NamedTarget = NamedTarget {
         name: "PREVIEW",
         desc: "a focused Markdown preview pane, in the shape production presents it — no path, \

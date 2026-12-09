@@ -27,8 +27,8 @@ use crate::input::{self, CallResult, InputEvent, Nvim, Rpc};
 use crate::liveness;
 use crate::nvim::decode_waits_on_user;
 use crate::recency::{RecencyWrite, RecencyWriter};
-use crate::redraw::{TrackedCwd, WakeFn};
 use crate::render::{SharedSnapshot, Snapshot};
+use crate::shared::{TrackedCwd, WakeFn};
 
 /// How long the input pump waits after the first event of a burst for siblings
 /// to enqueue, so a synchronous run of `send_input` calls coalesces into one

@@ -158,7 +158,7 @@ final class OpenFolderSeamTests: XCTestCase {
   func testCanonicalDirectoryKeepsThePrivatePrefixCoreUses() {
     XCTAssertEqual(
       OpenFolderSeam.canonicalDirectory("/tmp"), "/private/tmp",
-      "macOS links /tmp to /private/tmp, and core's apply_cwd canonicalizes to /private/tmp, "
+      "macOS links /tmp to /private/tmp, and core's decode canonicalizes to /private/tmp, "
         + "so tab directories and project-state keys use that form; \"/tmp\" means the path "
         + "came back as given or Foundation's resolvingSymlinksInPath stripped /private")
   }

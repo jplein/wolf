@@ -1,12 +1,12 @@
 //! Integration tests for the per-pane statusbar's CORE surface: the snapshot
 //! carries a per-window buffer-path map (`Snapshot.buffers`) fed by the
-//! `wolf_buffers` notification, and `WolfCore::pane_status(grid)` joins a
+//! `wolf_windows` notification, and `WolfCore::pane_status(grid)` joins a
 //! grid -> window -> buffer path and formats it via the pure `pane_status` fn.
 //!
 //! These drive a REAL, hermetic nvim (no mocks) via `WOLF_NVIM_BIN`; the common
 //! helpers PANIC loudly if it is unset (matching the rest of the wolf-core suite —
 //! wolf-core has no SKIP path, unlike wolf-ffi). They mirror `current_file.rs` /
-//! `redraw_multigrid.rs`: because the `wolf_buffers` notification arrives SEPARATE
+//! `redraw_multigrid.rs`: because the `wolf_windows` notification arrives SEPARATE
 //! from redraw flushes and per-window layout changes lag across several flushes,
 //! every assertion POLLS with a generous timeout, draining wakes as it goes.
 //!
@@ -35,7 +35,7 @@ const DOC: &str = "# Pane Buffers\nbody\n";
 /// the active window grid in these scenarios (mirrors `redraw_multigrid.rs`).
 const GLOBAL_GRID: u64 = 1;
 
-/// How long to let the initial `wolf_buffers` emit settle before asserting that an
+/// How long to let the initial `wolf_windows` emit settle before asserting that an
 /// unnamed buffer reports `[No Name]`. Generous so a late emit can't sneak a false
 /// positive past the assertion.
 const UNNAMED_SETTLE: Duration = Duration::from_secs(2);
@@ -132,7 +132,7 @@ fn wait_two_grids_by_name(
     }
 }
 
-/// Burns `dur` draining wakes, so a late `wolf_buffers` emit lands BEFORE a
+/// Burns `dur` draining wakes, so a late `wolf_windows` emit lands BEFORE a
 /// "nothing changed" assertion runs.
 fn settle(waiter: &FlushWaiter, dur: Duration) {
     let deadline = Instant::now() + dur;
@@ -261,7 +261,7 @@ fn unnamed_buffer_reports_no_name() {
     // name and must report NO_NAME.
     ex_command(&core, "enew");
 
-    // Wait until the `wolf_buffers` emit reflects the unnamed buffer (pane_status for
+    // Wait until the `wolf_windows` emit reflects the unnamed buffer (pane_status for
     // this grid reports NO_NAME rather than the pre-`:enew` `Untitled.md`).
     poll_pane_status(
         &core,
@@ -271,7 +271,7 @@ fn unnamed_buffer_reports_no_name() {
         |filename, _| filename == NO_NAME,
     );
 
-    // Let any late `wolf_buffers` emit settle, draining wakes, to be sure the unnamed
+    // Let any late `wolf_windows` emit settle, draining wakes, to be sure the unnamed
     // buffer STAYS at NO_NAME / "" (no stray rename sneaks in).
     let settle_deadline = Instant::now() + UNNAMED_SETTLE;
     while Instant::now() < settle_deadline {
@@ -359,7 +359,7 @@ fn closing_split_drops_that_window_survivor_keeps_file() {
 }
 
 // Regression guards: `Snapshot.buffers` and `pane_status(grid)`, its only production consumer,
-// must not depend on the `bufnr`/`is_drawer`/`terminal_id` fields of the `wolf_buffers` tuple.
+// must not depend on the `bufnr`/`is_drawer`/`terminal_id` fields of the `wolf_windows` tuple.
 
 /// `Snapshot.buffers` still holds CANONICALIZED paths keyed by WINDOW handle and
 /// still OMITS unnamed windows; `pane_status(grid)` is unchanged for a NAMED
