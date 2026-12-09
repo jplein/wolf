@@ -1,6 +1,6 @@
 # `crates/wolf-gnome/src/pane_view/preview.rs`
 
-Last verified at commit `e38d3ae5b233067a1d6955f5561305139067cec4`.
+Last verified at commit `c2dc5689178783e8d3ccea3a67d08b43d3cde0cf`.
 
 ## Every due pane has a view
 
@@ -10,4 +10,4 @@ Last verified at commit `e38d3ae5b233067a1d6955f5561305139067cec4`.
 - `apply_pushed_bodies` runs only at the end of `refresh_previews`, after `sync_preview_view` over every pane in that same call, and every wake that runs `refresh_pane_state` runs `refresh_previews` later in that wake.
 - A pane's widgets are made when `read_layout` reads a layout binding it: on a wake, before that wake's `refresh_pane_state` and `refresh_previews`, or on an operation sent outside a wake, which leaves `current_load` `None` until the next wake. So a pane has a view before it can be due.
 
-Moving any of them records a body that was loaded into nothing, leaving the pane blank until core pushes its next body. A body core no longer holds by the time it is read is skipped and not recorded, since core drops a body only with the last preview of its source.
+Moving any of them records a body that was loaded into nothing, leaving the pane blank until core pushes its next body. A body core no longer holds by the time it is read is skipped and not recorded, since core drops a body only once no preview shows its source, or when Neovim restarts.
