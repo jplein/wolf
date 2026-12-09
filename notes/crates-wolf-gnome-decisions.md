@@ -1,6 +1,6 @@
 # wolf-gnome decisions
 
-Last verified at commit `24af6404466d9cc099af52ccec8d7c89155bc6f5`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/README.md`](../crates/wolf-gnome/README.md). Its directories have decisions files of their own: [`src/`'s](crates-wolf-gnome-src-decisions.md), [`src/pane_view/`'s](crates-wolf-gnome-src-pane_view-decisions.md), [`src/preview/`'s](crates-wolf-gnome-src-preview-decisions.md), [`src/sidebar/`'s](crates-wolf-gnome-src-sidebar-decisions.md), [`tests/`'s](crates-wolf-gnome-tests-decisions.md) and [`tests/smoke_headless/`'s](crates-wolf-gnome-tests-smoke_headless-decisions.md).
 
@@ -8,9 +8,9 @@ The rationale behind the decisions of [`crates/wolf-gnome/README.md`](../crates/
 
 This is the GTK 4 / libadwaita front-end: a runnable multi-window application that consumes [`wolf-core`](../crates/wolf-core/README.md) as an ordinary Rust crate dependency. It renders Neovim natively rather than embedding a terminal, so every pixel outside a preview comes from a Cairo/Pango paint of a core `Snapshot`, or of a session's `TerminalFrame` in a terminal pane. One process holds N windows of N tabs and one captive Neovim per tab; [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) owns that split.
 
-Split, close, and focus move are driven by core's layout-intent channel; a divider drag is the `gtk::Paned` handle's own gesture, landing in the pure tree's weights, or for the terminal drawer's divider in the tab's drawer share. Menu items, accelerators, and commands drained from Neovim all resolve through one `gio` action namespace, except a drained `close_tab`, which closes the tab whose Neovim queued it by handle ([Closing a tab asks its Neovim](crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)).
+Splits, closes, focus moves, zoom and the drawer are core's pane model's, whose published layout the pane view paints ([Pane model](../specs/pane-model.md)); a divider drag is the `gtk::Paned` handle's own gesture, sent to core as a resize of its pair, or for the terminal drawer's divider of the drawer's share. Menu items, accelerators, and commands drained from Neovim all resolve through one `gio` action namespace, except a drained `close_tab`, which closes the tab whose Neovim queued it by handle ([Closing a tab asks its Neovim](crates-wolf-gnome-src-decisions-closing.md#closing-a-tab-asks-its-neovim)).
 
-Files reach Neovim through `InputEvent::Open` and `InputEvent::OpenAt`, and a file from the `wolf` command, or one the picker, the sidebar or the open dialog opens while the drawer is the active pane, also through `WolfCore::open_split_left`; [`README.md`](../crates/wolf-gnome/README.md) states each. What is durable here is that `InputEvent::OpenAt`'s edit and cursor move happen inside one input-pump step, so no other event can interleave between them.
+Files reach Neovim through `InputEvent::Open` and `InputEvent::OpenAt`, while a file from the `wolf` command, or one the picker, the sidebar or the open dialog opens while the drawer is the active pane, reaches its tab's core through `WolfCore::place_file`; [`README.md`](../crates/wolf-gnome/README.md) states each. What is durable here is that `InputEvent::OpenAt`'s edit and cursor move happen inside one input-pump step, so no other event can interleave between them.
 
 ## Platform and build
 

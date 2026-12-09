@@ -1,6 +1,6 @@
 # Terminal panes
 
-Last verified at commit `63cb77c2575e673a9cc14565b296da20f028f908`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
@@ -10,11 +10,11 @@ A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisi
 
 The cursor is drawn over the blit and never into the surface, so a cursor move damages no row. It draws steady, as blinking text does, because a blink needs the periodic timer [Threading and the wake](../crates-wolf-gnome-src-decisions.md#threading-and-the-wake) forbids.
 
-**Input is routed at key time from the selected tab's active pane.** The overlay guard and the input-method precedence of [Window structure](window-structure.md) hold unchanged, so every press is offered to the window's `gtk::IMMulticontext` first; macOS bypasses its input context for Ctrl chords and named keys, and GTK's declining does that job here. A declined press reaches `terminal_key` through `gdk_key`. A commit of one printable ASCII character is sent as a key rather than as text, because GTK's simple context claims plain printables and core's `<C-w>` router would otherwise never see a chord's second key.
+**Input is routed at key time from the selected tab's active pane.** The overlay guard and the input-method precedence of [Window structure](window-structure.md) hold unchanged, so every press is offered to the window's `gtk::IMMulticontext` first; macOS bypasses its input context for Ctrl chords and named keys, and GTK's declining does that job here. A declined press reaches `terminal_key` through `gdk_key`. A commit, cleaned of its C0 and DEL characters, goes to core's `terminal_text`, which routes one printable ASCII character as a key, so its `<C-w>` router sees a chord's second key, which GTK's simple context commits as text.
 
 **The pane's gesture takes every button.** Over an editor pane a non-primary press returns before focusing anything or pinning, so editor panes stay primary-only. Over a terminal pane the primary, middle and secondary buttons each send a press, drag motion and a release, with the session and the button pinned at press, and only the primary press focuses the pane, as on macOS; core decides between the program's mouse tracking and a selection. Buttonless motion is sent only while the frame's `mouse_tracking` is on, and a wheel goes through the editor pane's accumulator and then as one `terminal_scroll` carrying the whole step count.
 
-**Each tab's wake sizes the sessions that tab shows**, after the grids are synced and the active pane updated. `geometry::sizer` picks one pane per session, the active pane before the last sizer, and `resize_terminal` goes out as [Sizing a session](../../specs/terminal-panes.md#sizing-a-session) says. An unallocated pane sends nothing, and a background tab's panes are unallocated, so only the selected tab sizes its sessions. A terminal shows in one pane at a time, so the sizer decides only while a move lands; `resize_grid` still sizes the placeholder's grid.
+**Each tab's wake sizes the sessions that tab shows**, after the published layout is read and the grids are synced. `geometry::sizer` picks one pane per session, the active pane before the last sizer, and `resize_terminal` goes out as [Sizing a session](../../specs/terminal-panes.md#sizing-a-session) says. An unallocated pane sends nothing, and a background tab's panes are unallocated, so only the selected tab sizes its sessions. A terminal shows in one pane at a time, so the sizer decides only while a move lands; `resize_grid` still sizes the placeholder's grid.
 
 **A session holds focus while its pane is the active pane of the selected tab of an active window.** Each pane view remembers the session it last reported and sends the loss before the gain. `TabsHandle::sync_terminal_focus` drives every tab, the unselected ones first, so a tab switch reports the loss first; it runs after each painting wake's pass and from a `notify::is-active` handler. A restart reports its own tab's loss before that tab's panes are dropped, because core rescans the file tree on it.
 
@@ -26,8 +26,8 @@ The same focus picks the cursor's shape under [the render contract](../../specs/
 
 **Neither picker guards on Neovim's liveness, unlike the buffer picker.** `WolfCore::terminal_list` takes brief locks and issues no RPC, and `show_terminal` and `close_terminal` never block, so an open never waits on Neovim. A tab with no running terminal refuses through `refusal::refuse` and opens nothing, since an empty list would say nothing the toast does not.
 
-**Show Terminal's choice and New Terminal's terminal go to core with no `focus_win` first**, as Close Pane and the split commands do; macOS sends one for the active pane first. Core binds into Neovim's current window, which is the active pane behind every queued `focus_win` here.
+**Show Terminal's choice and New Terminal's terminal go to core with no `focus_win` first**, while Close Pane and the split commands go through core's operations, which focus the active pane's window first; macOS sends one for the active pane first. Core binds into Neovim's current window, which is the active pane behind every queued `focus_win`.
 
-A full pass follows Neovim's current window unless `PendingFocus` holds a request, and every request queues its `focus_win` when it is made, or for `split_left` leaves Neovim on the new window through a blocking call ([A requested pane is active at once](../crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)). `apply_focus` and `toggle_zoom` queue a `focus_win` and wait for Neovim's report, so they move the active pane only once Neovim is there.
+Core's pane model follows Neovim's current window unless a focus request holds ([Focus](../../specs/pane-model.md#focus)), and a click and a placed file are such requests.
 
 **Show Terminal, Kill Terminal and New Terminal are reached from the palette and their `:Wolf…` Ex commands, not from the primary menu**, which leaves out Split and Zoom Pane too. No `ACTION_TABLE` row binds a chord to them.

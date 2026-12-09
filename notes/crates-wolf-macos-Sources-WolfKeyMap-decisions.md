@@ -22,7 +22,7 @@ Command+P and Command+N are key equivalents of menu items, which AppKit matches 
 
 ## The drawer is outside the pane tree
 
-Core's pane model holds the drawer outside its tree ([Focus](../specs/pane-model.md#focus)), as wolf-gnome's `layout.rs` does, so the published tree's geometry tiles the editor area alone. The drawer therefore has a geometry seam of its own, `DrawerLayout`, which splits the pane area between the tree and the drawer.
+Core's pane model holds the drawer outside its tree ([Focus](../specs/pane-model.md#focus)), as wolf-gnome renders it, so the published tree's geometry tiles the editor area alone. The drawer therefore has a geometry seam of its own, `DrawerLayout`, which splits the pane area between the tree and the drawer.
 
 ## One column cap places a pane's content
 

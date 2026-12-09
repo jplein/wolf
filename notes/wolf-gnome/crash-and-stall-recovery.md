@@ -1,6 +1,6 @@
 # Crash and stall recovery
 
-Last verified at commit `63cb77c2575e673a9cc14565b296da20f028f908`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
@@ -18,11 +18,11 @@ The overlay is opaque because its job is to hide the frozen last frame, so a use
 
 Only the open-file set comes back, reopened with the active file last because reopening is a sequence of ordered `InputEvent::Open`s. The pane topology is not restored across a restart, and neither is cursor or scroll position; do not confuse that with a quit and relaunch, which does restore the topology from the saved window state.
 
-The terminals its tree's panes showed come back as well, into the restarted tab, the only tab they belong to: each still running as a new vertical split, then the drawer if it was open, while a hidden terminal stays hidden ([how](../../specs/pane-model.md#after-a-neovim-restart)). That tab's pane view is reset first, which is load-bearing rather than cosmetic: a fresh Neovim re-attaches at the configured initial size, and only a widget allocation change tells core otherwise.
+The terminals its tree's panes showed come back as well, through core's pane model, into the restarted tab, the only tab they belong to: each still running as a new vertical split, then the drawer if it was open, while a hidden terminal stays hidden ([how](../../specs/pane-model.md#after-a-neovim-restart)). That tab's pane view is reset first, which is load-bearing rather than cosmetic: a fresh Neovim re-attaches at the configured initial size, and only a widget allocation change tells core otherwise.
 
-**Never issue a blocking RPC on the restart path.** Against a dead Neovim it freezes the main loop for the whole timeout budget on every crash. The open-file mirror is read out of the snapshot instead, and the pane view's reset sets its active pane directly rather than through the focus funnel, so it captures no cursor.
+**Never issue a blocking RPC on the restart path.** Against a dead Neovim it freezes the main loop for the whole timeout budget on every crash. The open-file mirror is read out of the snapshot instead, and the pane view's reset forgets the published layout, so it captures no cursor.
 
-Core marks a stall from a synchronous call's timeout arm and from its input pump, when one of its calls outlasts the budget with no Neovim prompt showing. The synchronous calls reachable from this crate are the layout rebuild, which a tab restored at launch or by Open Folder issues on its own first wake with a pane, against its own Neovim, and the calls a running window issues, below, counting Back and Forward as the one navigation move they are.
+Core marks a stall from a synchronous call's timeout arm and from its input pump, when one of its calls outlasts the budget with no Neovim prompt showing. The synchronous calls reachable from this crate are core's restore rebuild, which a tab restored at launch or by Open Folder runs on its first sync with a pane, against its own Neovim, and the calls a running window issues, below, counting Back and Forward as the one navigation move they are.
 
 **A restore costs one Neovim process per tab**: each tab's `WolfCore::start`, a spawn plus its setup calls, runs on the main thread before its window is presented, and each tab carrying a layout then issues one rebuild. `MAX_RESTORE_NEOVIMS` caps the tabs, and so the processes, one launch restores across every window, so a corrupt saved window state cannot fork dozens of Neovims; a window that only partly fits is truncated to its first tabs. `MAX_RESTORE_TABS` caps one window's tabs, and so its launch cost. None of these calls is reachable from the restart path.
 
@@ -30,13 +30,13 @@ Starting a tab's core stays outside the inventory, at restore, on New Tab, on Ne
 
 A running window reaches these: the buffer picker's candidate snapshot on Ctrl+Shift+E; a per-pane navigation move on Alt+Left or Alt+Right; the Copy yank on Ctrl+Shift+C; opening a Markdown preview and returning from one to its source, both reached from the command palette or from `:WolfPreview` / `:WolfEdit`; repointing a bound preview at a file, from a link clicked in it or a search result activated over it; an edit pane's cursor and top line through `WolfCore::window_cursor`, read at a pane focus change, a tab switch, a window's close and quit ([Application state](application-state.md#capture-moments)); and the preview render, which a burst of typing reaches, coalesced rather than issued per keystroke.
 
-A file from the `wolf` command, or one the picker, the sidebar or the Open dialog opens while the drawer is the active pane, adds `WolfCore::open_split_left`, the whole-tab split it takes when no pane suits it.
+A file from the `wolf` command, or one the picker, the sidebar or the Open dialog opens while the drawer is the active pane, adds the whole-tab split core's placement takes on a sync when no pane suits it.
 
 [The preview render's budget](../crates-wolf-gnome-src-preview-decisions.md#the-preview-renders-budget) describes that coalescing.
 
 Paste adds none: `gdk::Clipboard::read_text_async` resolves on a later main-loop turn, and the insert is fire-and-forget on the ordered input channel. A terminal pane's session calls add none either, Copy's `terminal_selection_text` included, since none of them waits on Neovim. `WolfCore::open_terminal` does block, and stays outside the inventory because only the test-only `WOLF_SMOKE_TERMINAL` hook issues it, once per window at launch ([Terminal panes](terminal-panes.md)). The sidebar's re-root adds none either: `WolfCore::live_cwd` is a `parking_lot` read of a tracked cell, taken once per wake and shared with the window title. Each tab's own title refresh reads it again, still with no RPC.
 
-The calls a running window issues are gated in the same shape, each on the liveness of the core it calls into. `buffer_picker::open_decision` refuses to open unless the selected tab's core reads `Alive`; `nav_ui::nav_press` refuses a move on the same `Alive`-only arm; `clipboard_ui::copy_decision` refuses the yank on it too; `preview_ui`'s `preview_press`, `edit_press`, `may_render` and `preview_file_press` refuse the preview calls on it, with `search_panel::activation_route`'s `Alive` arm gating a search result's repoint; `state_seam::may_capture_cursor` refuses the capture's read on it; and `open_request::may_place` holds a queued file, whichever placement it takes, until the tab's core reads `Alive`.
+The calls a running window issues are gated in the same shape, each on the liveness of the core it calls into. `buffer_picker::open_decision` refuses to open unless the selected tab's core reads `Alive`; `nav_ui::nav_press` refuses a move on the same `Alive`-only arm; `clipboard_ui::copy_decision` refuses the yank on it too; `preview_ui`'s `preview_press`, `edit_press`, `may_render` and `preview_file_press` refuse the preview calls on it, with `search_panel::activation_route`'s `Alive` arm gating a search result's repoint; `state_seam::may_capture_cursor` refuses the capture's read on it; and core's pane model holds a placed file, whichever placement it takes, until Neovim is `Alive`.
 
 None can prevent a first stall, and none may be strengthened until it can — what they prevent is re-probing a Neovim already known to be wedged.
 

@@ -1,6 +1,6 @@
 # wolf-gnome/src decisions
 
-Last verified at commit `24af6404466d9cc099af52ccec8d7c89155bc6f5`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/src/README.md`](../crates/wolf-gnome/src/README.md). The crate root's are in [wolf-gnome's decisions](crates-wolf-gnome-decisions.md), and [`pane_view/`'s](crates-wolf-gnome-src-pane_view-decisions.md), [`preview/`'s](crates-wolf-gnome-src-preview-decisions.md) and [`sidebar/`'s](crates-wolf-gnome-src-sidebar-decisions.md) are files of their own.
 
@@ -22,7 +22,7 @@ Each tab's `WolfCore` runs its Neovim on its own tokio runtime and fires its own
 
 The single slot is deliberate. It coalesces a burst of flushes into one queued redraw, and a dropped send on a full channel is correct because a redraw is already pending. Sends ignore errors, so a late wake arriving after the channel closes is harmless.
 
-A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). A `TabHandle::wake`, a pending layout intent or a file open waiting on the pane view still forces the full pass, since none moves the generation: the opens wait for Neovim's return to `Alive`, whose wake moves none.
+A terminal session's publish fires the same wake. It advances no `Snapshot.generation`, so the tab's [`wake_pass`](../crates/wolf-gnome/src/wake_pass.rs) skips the editor pass and redraws only the terminal panes whose frame moved, and the terminal pane repaints only the rows its frame damaged ([Terminal panes](wolf-gnome/terminal-panes.md)). A `TabHandle::wake` or a layout change `sync_panes` reports forces the full pass, since neither moves the generation.
 
 Coalescing is safe even for a signal that fires exactly once, such as a death. `async-channel` reports the channel full only while an item is queued, and the receiver frees the slot before its future resolves, so a dropped send always implies a later full handler run — and liveness is a level-triggered atomic read rather than a message, so that later run observes the death.
 
@@ -87,19 +87,9 @@ The widget tree, the pane area while a tab is zoomed, the overlay stacking order
 
 Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane, as Show Terminal's and New Terminal's binds do with no `focus_win` first. The terminal pickers are two lists behind one handle. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
 
-## A requested pane is active at once
-
-A click makes its pane active at once on both front-ends, as wolf-macos's [editor area](../crates/wolf-macos/Sources/WolfMacOS/README.md#the-editor-area) states too, and here a file placed in a pane does too, rather than on the wake Neovim reports the move: the move is a `focus_win` queued on core's ordered input channel, and keys typed before Neovim applies it must reach the requested pane. A terminal pane's keys go to its session and never to Neovim ([Input](../specs/terminal-panes.md#input)), so a pane left active meanwhile sends them to the wrong program.
-
-Until Neovim reports the move, a render wake reads its earlier window as `active_win`. Following it would take the active pane back, and the wake after the report would move it again. Each move away from an edit pane captures its cursor through a blocking call, and each move away from a terminal pane reports its focus loss, which rescans the file tree ([The file-tree rescan](../specs/terminal-panes.md#the-file-tree-rescan)). A busy terminal's publishes wake the view too ([Threading and the wake](#threading-and-the-wake)), so such a wake needs no editor activity.
-
-`PendingFocus` drops the request on any window other than the one Neovim was on at the request, rather than holding it until Neovim reaches the requested window, so a move Neovim makes after the request, such as `<C-w>w` typed at once, is followed. A Neovim that leaves its window and returns to it between two wakes therefore looks unmoved, and the requested pane stays active until Neovim's window next moves.
-
-A `focus_win` Neovim refuses, as from the command-line window (`:h E11`), leaves Neovim on its window too, so the requested pane stays active, its status bar included, while keys typed for an editor pane reach the window Neovim stayed in, until Neovim's window next moves.
-
 ## Pane weights and dividers
 
-A weight is a proportion of width everywhere it appears, and a divider drag rescales the remainder of a right-leaning chain of `gtk::Paned` rather than the adjacent pair. [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md) gives the reasons and the two floors under a divider.
+A weight is a proportion of width everywhere it appears, and a divider drag moves the adjacent pair on a right-leaning chain of `gtk::Paned`. [Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md) gives the reasons and the two floors under a divider.
 
 ## The accelerator namespace
 
@@ -159,7 +149,7 @@ A dead Neovim is restarted automatically, within core's [restart limit](wolf-cor
 
 **While a tab is zoomed, only the zoomed pane counts.** A hidden pane is never allocated, so it never requests a grid, and counting it would leave a launch that restores a zoom never ready.
 
-**Every launch window's selected tab must finish its restore.** A pending saved layout is consumed on a later wake with a blocking RPC that would interleave with typed keys. A background tab's rebuild runs on its own Neovim, so it can delay a typed key but never lands between two of them in the Neovim they reach.
+**Every launch window's selected tab must finish its restore.** Core rebuilds a pending saved tab on a later sync with a blocking RPC that would interleave with typed keys. A background tab's rebuild runs on its own Neovim, so it can delay a typed key but never lands between two of them in the Neovim they reach.
 
 The selected tab also waits for a drawer its restore reopened to bind, and for every shown pane's restored view to be queued once its grid settles, so neither lands after a typed key ([Application state](wolf-gnome/application-state.md#restoring-the-extras)). Every window must also have a selected tab with a live core and a bound pane, and a painted frame.
 

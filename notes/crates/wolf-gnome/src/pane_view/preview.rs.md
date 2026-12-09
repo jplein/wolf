@@ -1,6 +1,6 @@
 # `crates/wolf-gnome/src/pane_view/preview.rs`
 
-Last verified at commit `c4d76e113e348d7e5df0ef75b90c1a2c9ad8068e`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 ## Every due pane has a view
 
@@ -10,6 +10,6 @@ It is also recorded on `load_preview_document`'s no-view early return, which is 
 
 - `current_load` is written only by `refresh_pane_state`, and a pane is due only when it is `Some`.
 - Every wake that runs `refresh_pane_state` runs `refresh_previews`, and so `sync_preview_view` over every pane, later in that same wake.
-- `consume_pending_layout` ends its wake before the wake's own `refresh_pane_state`, so it runs `refresh_pane_state` and then `refresh_previews` itself, and a pane its rebuild builds has a view before it can be due.
+- A pane's widgets are made when `read_layout` reads a layout binding it: on a wake, before that wake's `refresh_pane_state` and `refresh_previews`, or on an operation sent outside a wake, which leaves `current_load` `None` until the next wake's pass. So a pane has a view before it can be due.
 
 Moving any of the three records a document that was loaded into nothing, leaving the pane blank until the source's tick moves again. The due set is re-derived in the pass rather than captured at arm time, so a pane that closed mid-burst is simply no longer in it.

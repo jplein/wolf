@@ -1,6 +1,6 @@
 # wolf-core/src decisions: the pane model
 
-Last verified at commit `482b668f84e1d8186a725e327d4f9f702905af48`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md), for [The pane model](../../crates/wolf-core/src/README.md#the-pane-model). [Pane model](../../specs/pane-model.md) is the contract.
 
@@ -8,7 +8,7 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 The session plan puts the pane tree beside Neovim, in the server that applies split intents and closes to it, so that a client attaching later receives the tree ([the plan](../session-implementation-plan.md#why-the-editor-goes-through-the-server)). That server is core, so the model is a module of `wolf-core`, not the separate GUI-free crate [D1](../recommendations-2026-11-27/structure.md#d1-two-thirds-of-the-macos-seam-logic-has-a-rust-twin) proposes.
 
-The model is pure, taking one owned view of core per step and returning effects, because the glue a front-end binds its own tree with, as GNOME's does, lives in methods that hold widgets and has no headless test ([A5](../recommendations-2026-11-27/structure.md#a5-the-pane-model-is-written-on-both-platforms-and-tested-in-none-of-its-glue)). Its seams are tested headlessly and its rules against a real Neovim.
+The model is pure, taking one owned view of core per step and returning effects, because a front-end's glue lives in methods that hold widgets and has no headless test ([A5](../recommendations-2026-11-27/structure.md#a5-the-pane-model-is-written-on-both-platforms-and-tested-in-none-of-its-glue)). Its seams are tested headlessly and its rules against a real Neovim.
 
 ## The model advances on the caller's thread
 
@@ -16,7 +16,7 @@ The model is pure, taking one owned view of core per step and returning effects,
 
 A blocking effect's answer goes back into the model, so no model borrow is held while an effect runs. A `sync_panes` entered while one runs returns at once rather than borrow the model while it is borrowed.
 
-The model drains the queue `drain_intents` drains, so a caller uses one or the other. That leaves GNOME's front-end, which keeps its own tree, untouched until it switches to the published layout.
+The model drains the queue `drain_intents` drains, so a caller uses one or the other. Both front-ends sync, and no front-end keeps a tree of its own.
 
 ## A pane closes on a report that lacks its window
 
@@ -38,13 +38,13 @@ Core issues the ticket under the ledger's lock, held across the send, so the pum
 
 ## Proportions, pairs and the smallest pane
 
-A close keeps the survivors' proportions, so a resized layout survives a close; GNOME's own tree re-equalizes, which is C11's divider row. A resize moves one adjacent pair, so a drag changes the two panes beside the divider and no other. GNOME's paned chain sets a suffix fraction instead, so its switch to the model turns a paned position into a pair fraction.
+A close keeps the survivors' proportions, so a resized layout survives a close (C11's divider row). A resize moves one adjacent pair, so a drag changes the two panes beside the divider and no other, and GNOME's paned chain turns a paned position into a pair fraction ([Pane weights and dividers](../wolf-gnome/pane-weights-and-dividers.md)).
 
-The smallest pane is `MIN_PANE_COLS` by `MIN_PANE_ROWS`, the floor macOS's drags hold, on each side of the dragged pair, where GNOME stops at one cell and persists it (C11's smallest-pane row). It is counted in cells of the area the front-end reports, since only the front-end knows its size. The pair's span is its split's extent times the pair's share of the split, because the whole area would let a nested pair shrink below the minimum. A pair too small for both sides takes the midpoint, favouring neither.
+The smallest pane is `MIN_PANE_COLS` by `MIN_PANE_ROWS`, on each side of the dragged pair, so a drag stops there and never persists a one-cell pane (C11's smallest-pane row). It is counted in cells of the area the front-end reports, since only the front-end knows its size. The pair's span is its split's extent times the pair's share of the split, because the whole area would let a nested pair shrink below the minimum. A pair too small for both sides takes the midpoint, favouring neither.
 
 ## The restore's phases
 
-A front-end that keeps its own tree, as GNOME's does, drives its restore through pending fields advanced from many functions, with no failure exit (A5). The model makes each wait a `RestorePhase` and each failure `Failed`, so a restore cannot wait forever.
+The model makes each wait of a restore a `RestorePhase` and each failure `Failed`, so a restore cannot wait forever (A5).
 
 A restore runs only with exactly one pane bound: the rebuild realizes the saved layout in the tab's starting window and replaces that window's pane. With more bound there is no one pane to replace, so the restore fails and keeps them. A leaf whose load raises keeps its window and its pane, and a leaf Neovim could not make, behind a split it refused, leaves the tree as a close does, so one bad leaf costs at most its own pane, not the whole restore ([C7](../recommendations-2026-11-27/security-and-correctness.md#c7-the-captive-neovims-command-interception-is-leaky)).
 

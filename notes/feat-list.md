@@ -52,7 +52,7 @@ A packaged smoke launches the store binary under `cage` with every devShell expo
 | Editor padding / insets                                                                               | `feat/ui-tweaks-2` (`eadf266`, not the branch tip)                            | [x]   | [x]   |
 | macOS Option key composes accents (option-as-option)                                                  | `feat/macos-alt-key-handling` / `linux-feat/input-method`                     | [x]   | [x]   |
 
-Divider drag on GTK is the stock `gtk::Paned` handle drag, and the position it lands on is written back into the pure tree's weights, which is what makes it survive a re-layout and reach the saved window state. One divergence from macOS is real and deliberate: GTK renders an n-ary split as a right-leaning paned chain, so a divider governs its head child against the whole remainder, which is rescaled proportionally, where core's pane model, which macOS renders, reweights only the adjacent pair.
+Divider drag on GTK is the stock `gtk::Paned` handle drag, sent to core's pane model as a resize of the adjacent pair, as a macOS drag is, which is what makes it survive a re-layout and reach the saved window state. GTK renders an n-ary split as a right-leaning paned chain, so a drag converts its paned's position into core's pair fraction ([Pane weights and dividers](wolf-gnome/pane-weights-and-dividers.md)).
 
 The per-pane status bar diverges from macOS in one visible way: a path too long for its pane is clipped rather than ellipsized, since ellipsizing needs a second Pango layout builder in the widget layer, which is what the one-glyph-path rule exists to prevent.
 

@@ -31,7 +31,7 @@ The rationale for this directory's decisions is in [wolf-gnome's decisions](../.
 
 The binary, `src/main.rs`, forwards the exit code of `app::run`. On its first activate the app listens on the open channel of [`specs/cli-and-file-open.md`](../../specs/cli-and-file-open.md#2-the-channel) and restores the saved session — one window per saved window, or one empty-state window when there is nothing to restore; [`src/app.rs`](src/app.rs)'s module doc says what each activate builds.
 
-The binary takes no command-line arguments: the `wolf` command, and GNOME Files through the desktop entry, send a path over the open channel instead. The app places such a file by core's pane choice, through `InputEvent::Open`, or `WolfCore::open_split_left` for a whole-tab split, and hands a `wolf --wait` to its tab's core through `WolfCore::wait_on`.
+The binary takes no command-line arguments: the `wolf` command, and GNOME Files through the desktop entry, send a path over the open channel instead. The app hands such a file, and any `wolf --wait` on it, to its tab's core through `WolfCore::place_file`, which places it by core's pane choice.
 
 The picker, the sidebar, the primary menu's native `gtk::FileDialog`s and Neovim itself all open files the same way, through `InputEvent::Open`, which core performs as `:e`. A result in the sidebar's search panel opens a location rather than a file, through `InputEvent::OpenAt`, which core performs as `:edit` followed by `nvim_win_set_cursor` in one input-pump step; over a preview pane it repoints the preview through `preview_file` instead, falling back to `OpenAt` when core declines.
 

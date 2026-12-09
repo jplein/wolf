@@ -1,6 +1,6 @@
 # The coordinator and its windows
 
-Last verified at commit `745eed6c2c4aaf9461c0e622afe54d4bcd6f3885`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 A part of [the decisions of wolf-gnome's `src/`](../crates-wolf-gnome-src-decisions.md).
 
@@ -68,11 +68,11 @@ The `wolf` command's requests ([§2](../../specs/cli-and-file-open.md#2-the-chan
 
 **Every raise from a request or from Open Folder goes through `WindowHandle::raise`, which presents a window only once it has painted.** A request handled during the restore's present chain could otherwise map a window ahead of the ones behind it, out of the saved order.
 
-A file is queued on its tab's pane view and placed by `wolf_core::choose_pane` on a later wake, once a pane is bound, every restore step of the tab has run and `open_request::may_place` admits its Neovim. A refused gather or a crash restart keeps it queued, so a file sent to a tab Open Folder has just opened waits for that tab's restore, and one sent to a dead Neovim lands after the restart.
+A file goes to its tab's core through `WolfCore::place_file`, which places it by `choose_pane` on this or a later sync, once a pane is bound, no saved tab waits to be rebuilt and Neovim is `Alive` ([Opening a file and the other pane](../../specs/pane-model.md#opening-a-file-and-the-other-pane)). A crash restart keeps it waiting, so a file sent to a tab Open Folder has just opened waits for that tab's restore, and one sent to a dead Neovim lands after the restart.
 
-A `wolf --wait` rides with its file. The drain is `drain_taken`, never `drain_requests`, which would drop every wait and end each command with `1`, and the pane view hands the wait to its tab's core once the file is placed. Any route that loses the file, such as a tab closed first, drops the wait, which answers `1`.
+A `wolf --wait` rides with its file. The drain is `drain_taken`, never `drain_requests`, which would drop every wait and end each command with `1`, and the pane view hands the wait to its tab's core with the file, which takes it on once the file is placed. Any route that loses the file, such as a tab closed first, drops the wait, which answers `1`.
 
-The pane a file lands in is made active at once, as a clicked pane is ([why](../crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)). The whole-tab split binds the window `WolfCore::open_split_left` answers to a new pane from `PaneTree::split_root_left`, since no `Split` intent names it.
+Core makes the pane a file lands in active at once, as it does a clicked pane, the whole-tab split's new pane included ([Focus](../../specs/pane-model.md#focus)).
 
 ## Moving a tab between windows
 

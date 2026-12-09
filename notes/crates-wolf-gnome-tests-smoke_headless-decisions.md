@@ -1,6 +1,6 @@
 # wolf-gnome/tests/smoke_headless decisions
 
-Last verified at commit `5a48bf0fb1d8dc0929ef7c83bba8d739ce51009a`.
+Last verified at commit `b163dafd735756e06139260d1d0e58c03e2dac02`.
 
 The rationale behind the decisions of [`crates/wolf-gnome/tests/smoke_headless/README.md`](../crates/wolf-gnome/tests/smoke_headless/README.md), under the heading of each of its groups. Why the app writes the readiness file the smokes wait on is in [the decisions of wolf-gnome's `src/`](crates-wolf-gnome-src-decisions.md#the-readiness-file).
 
@@ -60,7 +60,7 @@ An edit aimed at one leg can go red at an earlier one, since a scenario exits at
 
 A process that vanishes because the main loop panicked looks exactly like one that shut down cleanly, so "exited non-zero" gets its own code rather than joining "still alive". Likewise "the app died with its Neovim", "not exactly one live child" and "the killed child never left the process table" are each distinct: folding two causes into one code destroys evidence.
 
-A tab's close asks its Neovim, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent the shell applies on a later wake, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
+A tab's close asks its Neovim, which refuses while any of its buffers is modified, so a smoke clears the flag before it closes one. A focus chord is an intent core's pane model applies on a later wake's sync, while a click's `focus_win` rides the ordered input channel ahead of the keys that follow it, so only a click puts those keys in the pane.
 
 ## Pixels and the pointer
 
