@@ -57,12 +57,12 @@
 //! the move left it** (a concurrent `observe` that already reconciled the pane
 //! wins).
 //!
+//! A move's emit folded after the next move had stepped would push a spurious entry, which
+//! is why the input pump follows a move that lands with `wolf_sync_windows` before taking
+//! the next one.
+//!
 //! ## Known limits (documented, deliberately NOT fixed)
 //!
-//! * A move's `wolf_windows` emit folded after the next move has stepped would be
-//!   non-matching (`expected` already names the next target) and push a spurious entry. The
-//!   input pump closes that race: it follows a move that lands with `wolf_sync_windows`, whose
-//!   barrier returns only once the settled emit is folded, before it takes the next move.
 //! * A `restart_nvim` clones the SAME redraw handler but empties the history cell
 //!   first: a fresh nvim numbers its windows from 1000 again, so a kept stack would
 //!   become the history of the fresh window that reuses its handle.
