@@ -69,7 +69,7 @@ This is the single largest cleanup available and it is almost entirely deletion.
 
 | Item | Status |
 | --- | --- |
-| `_G.wolf_tab_cwd(handle)` in `runtime/nvim/init.lua` | **Verified orphaned.** No Rust or Swift caller. `cwd_for_tabpage` reads the `wolf_tab_cwds` snapshot map instead, and its doc in `api.rs` describes the singular RPC as superseded. Deletion candidate. |
+| `_G.wolf_tab_cwd(handle)` in `runtime/nvim/init.lua` | Deleted by session-b task 1. |
 | `ShortcutSeam` | **Verified unwired.** No production call site; the only references in `Sources/` are two comments. Its tests are its sole exercise. New Window is a menu key equivalent, and menu equivalents pre-empt `keyDown`. Either wire it or delete it — but see the defect below before wiring. |
 | `PaletteSeam.isPaletteTrigger` | Reported dormant — no caller outside its own test. |
 | `PickerView.init` | Reported to store `paneContainer` and never read it. |

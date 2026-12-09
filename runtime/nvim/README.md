@@ -46,7 +46,7 @@ A user file that never returns fails the tab's start once core's time limit elap
 
 **Typed quit, close and split commands are routed by what Neovim parses them as, whatever their spelling.** A `CmdlineLeave` autocmd parses each finished `:` line with `nvim_parse_cmd`, after abbreviation, and hands it to `:WolfEx` from its first quit, close or split on ([why](../../notes/runtime-nvim-decisions.md#command-line-routing)).
 
-A routed split drops `:tab`, since Wolf owns tabpages, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
+A routed split drops `:tab`, since a tab's Neovim holds one tabpage, and a routed quit or close drops its modifiers, so `:confirm q` refuses as `:q` does rather than asking.
 
 **The `:q` and `:qa` families close the tab as [§5](../../specs/command-lifecycle.md#5-invocation--drain) gives.** A failing write variant aborts the quit and echoes the write's error, as native `:wq` does. Normal-mode `ZZ` and `ZQ` map onto it too ([why](../../notes/runtime-nvim-decisions.md#quit)).
 
@@ -58,7 +58,7 @@ A routed split drops `:tab`, since Wolf owns tabpages, and a routed quit or clos
 
 A target counts as deleted only with `!` or when unmodified, so a refused `:bd` of a modified buffer switches nothing. An error from Neovim's command echoes as its `E…` message, as E37 and E162 do.
 
-**Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because Wolf owns all tabpage lifecycle.** `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
+**Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because a tab's Neovim holds one tabpage ([Input: events](../../specs/architecture.md#input-events-front-end--core)).** `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
 
 **`wolf_buffers` emits are coalesced through `vim.schedule`, and only `wolf_sync_buffers` emits synchronously** ([why](../../notes/runtime-nvim-decisions.md#buffer-emits)).
 
@@ -79,7 +79,6 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 - The command history holds a routed line as `:WolfEx <line>`, which runs the same when recalled.
 - `:q!` on a pane that is not the tab's last hides its buffer with the changes, where Neovim's own unloads it, so a later `:q!` on the last pane refuses on that buffer with E162.
 - The tabpage lockout is best-effort: obscure typed variants, user abbreviations of the `:tab*` commands and scripted `nvim_*` tabpage calls are not caught.
-- A restart of a Neovim with several tabpages reopens every file in every tabpage, each with the correct focused file, since [the open-file mirror](../../specs/init-lua-contract.md#wolf_setup_open_fileschan) reports one global file set.
 - Crash recovery of unsaved edits is best-effort. A SIGKILL or OOM skips Neovim's `preserve_exit`, so only edits synced to the swap before the kill are recoverable.
 - A file whose full or resolved path is longer than `SWAP_NAME_MAX` has no swap, so its unsaved edits are not crash-recoverable and a startup `Untitled.md` there is not claimed against a sibling Neovim. A stale swap under a shared cut name is kept, so a forcing Save As onto a sibling with that cut name fails with E768 until the swap is removed by hand.
 - Nothing reaps a stale swap file ([why](../../notes/runtime-nvim-decisions.md#stale-swaps)). Repeated crashes in one project therefore accumulate stale swaps, so a later launch may name its startup buffer `Untitled 3.md`, until the recovered buffers are opened and consume their swaps.

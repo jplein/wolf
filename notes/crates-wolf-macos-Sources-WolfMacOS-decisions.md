@@ -26,8 +26,6 @@ Wakes coalesce per core: `WakeBridge` hands each to a [`WakeCoalescer`](../crate
 
 Wakes route through the core's `wakeToken`, looked up in `WindowRegistry`, because one process-global callback per channel serves every core. That indirection is why two tabs never clobber each other's redraws. `TabCore` reaches its tab through the `TabCoreView` protocol, so a live test can stand a recording view in for `WolfWindowController`, which cannot be built offscreen.
 
-`Chdir` keeps `:tcd`, which moves a one-tabpage Neovim's tab alone ([Input: events](../specs/architecture.md#input-events-front-end--core)). Core keeps it because it also serves a front-end whose tabs are tabpages of one Neovim, where `:cd` would move every tab.
-
 ## One flat pane view, not nested split views
 
 `PaneContainerView` paints every pane itself, computing each pane's rectangle from the pure `PaneTree` port. It is deliberately not a tree of nested `NSSplitView`s. Divider drag is done by hit-testing the pure `dividers()` list inside the flat view, and the terminal drawer's top edge beside it.

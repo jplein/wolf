@@ -107,7 +107,7 @@ The per-window state arrives as three notifications with three delivery discipli
 
 ### A8. A multi-tabpage model nothing uses
 
-Open; folded into the session plan's b1.
+Done: session-b task 1.
 
 **Low. Verified by search.**
 
