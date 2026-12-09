@@ -1,12 +1,13 @@
 //! The channel the `wolf` command reaches a running Wolf through, as
 //! `specs/cli-and-file-open.md#2-the-channel` specifies: a Unix-domain socket in
-//! [`crate::state_dir`] carrying one JSON request line and its JSON reply lines.
+//! [`crate::state_dir`] carrying one JSON request line, which names its command, and its JSON
+//! reply lines.
 //!
 //! [`OpenClient`] is the command's side. [`OpenListener`] is the app's: one per process, on
 //! std threads rather than a core's runtime, since every core belongs to a tab that can close.
-//! It queues each request it takes and calls its [`WakeFn`], and the front-end drains the queue
-//! on the wake, as it drains [`crate::WolfCore::drain_commands`]. A wait drains holding its
-//! connection as an [`OpenWait`], which answers the command when the wait ends.
+//! It queues each `open-file` request it takes and calls its [`WakeFn`], and the front-end drains
+//! the queue on the wake, as it drains [`crate::WolfCore::drain_commands`]. A wait drains holding
+//! its connection as an [`OpenWait`], which answers the command when the wait ends.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, Permissions};
@@ -38,6 +39,9 @@ pub const OPEN_REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The longest request line the listener reads, newline included.
 pub const OPEN_REQUEST_MAX: u64 = 64 * 1024;
+
+/// The `command` of the request [`OpenClient::send`] writes and the listener carries out.
+const OPEN_FILE_COMMAND: &str = "open-file";
 
 /// How often [`OpenClient::connect_or_launch`] retries while a launched app starts.
 const LAUNCH_RETRY_INTERVAL: Duration = Duration::from_millis(50);
@@ -91,8 +95,8 @@ pub fn open_socket_path(state_dir: &Path) -> Result<PathBuf, OpenChannelError> {
     Ok(path)
 }
 
-/// The one request a connection carries. Each field defaults when absent, and unknown keys
-/// are ignored, so either side can gain a field.
+/// The fields of an `open-file` request, which the request line carries beside its `command`.
+/// Each field defaults when absent, and unknown keys are ignored, so either side can gain a field.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OpenRequest {
@@ -112,6 +116,24 @@ impl OpenRequest {
     }
 }
 
+/// The code of a failure: the `code` of the channel's error reply, and the `code` of the `wolf`
+/// command's JSON `error`. `specs/wolf-command.md#5-exit-statuses-and-error-codes` gives the exit
+/// status each ends the command with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ErrorCode {
+    /// The command line breaks the grammar, or gives `--host`. The command's own.
+    Usage,
+    /// The command, or the request's `command`, is not carried out.
+    NotImplemented,
+    /// Wolf cannot be reached, or does not answer as the channel specifies. The command's own.
+    Unreachable,
+    /// The request breaks the channel's rules. The listener's.
+    BadRequest,
+    /// A wait ended any way but its buffer closing. The command's own.
+    WaitFailed,
+}
+
 /// A reply line, tagged by `"reply"`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reply", rename_all = "snake_case")]
@@ -123,9 +145,11 @@ pub enum OpenReply {
         /// `0` for a closed buffer, anything else for another end.
         status: i32,
     },
-    /// The request is refused, and the command exits `2` with `message`.
-    Refused {
-        /// Why, for the command's stderr.
+    /// The request failed, and the command exits with the status `code` gives.
+    Error {
+        /// What failed.
+        code: ErrorCode,
+        /// Why, for the command's stderr or its JSON `error`.
         message: String,
     },
 }
@@ -184,9 +208,13 @@ impl OpenClient {
         }
     }
 
-    /// Sends `request` as one line.
+    /// Sends `request` as one `open-file` request line.
     pub fn send(&mut self, request: &OpenRequest) -> Result<(), OpenChannelError> {
-        let mut line = serde_json::to_vec(request).map_err(io::Error::other)?;
+        let line = OpenFileLine {
+            command: OPEN_FILE_COMMAND,
+            request,
+        };
+        let mut line = serde_json::to_vec(&line).map_err(io::Error::other)?;
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
         Ok(())
@@ -208,6 +236,14 @@ impl OpenClient {
         self.reader.get_ref().set_read_timeout(timeout)?;
         Ok(())
     }
+}
+
+/// The line [`OpenClient::send`] writes: the request's fields beside its `command`.
+#[derive(Serialize)]
+struct OpenFileLine<'a> {
+    command: &'static str,
+    #[serde(flatten)]
+    request: &'a OpenRequest,
 }
 
 /// The app's end of a `wolf --wait` connection, which answers the command once with how the
@@ -359,8 +395,9 @@ struct Shared {
 /// Each connection is served on a thread of its own, so a client that stalls holds up no
 /// other. A plain request is queued before its `Taken` reply. A wait is answered `Taken` first
 /// and queued after, so its final reply can never precede `Taken`; a drain right after a wait's
-/// `Taken` may miss it until the next wake. Dropping the listener stops it and removes its socket file, unless another listener
-/// has replaced that file since.
+/// `Taken` may miss it until the next wake. A request it does not carry out is answered
+/// [`OpenReply::Error`] and never queued. Dropping the listener stops it and removes its socket
+/// file, unless another listener has replaced that file since.
 pub struct OpenListener {
     shared: Arc<Shared>,
     socket: PathBuf,
@@ -553,7 +590,7 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
             push(shared, request, None);
             write_reply(&mut stream, &OpenReply::Taken);
         }
-        Err(message) => write_reply(&mut stream, &OpenReply::Refused { message }),
+        Err((code, message)) => write_reply(&mut stream, &OpenReply::Error { code, message }),
     }
 }
 
@@ -574,30 +611,47 @@ fn write_reply(stream: &mut UnixStream, reply: &OpenReply) {
     }
 }
 
-/// The request `stream` sends, or why it is refused.
-fn read_request(stream: &UnixStream) -> Result<OpenRequest, String> {
+/// The request `stream` sends, or the error it is answered with.
+fn read_request(stream: &UnixStream) -> Result<OpenRequest, (ErrorCode, String)> {
+    let bad = |message: String| (ErrorCode::BadRequest, message);
     let mut line = Vec::new();
     BufReader::new(stream.take(OPEN_REQUEST_MAX))
         .read_until(b'\n', &mut line)
-        .map_err(|e| format!("no request arrived within {OPEN_REQUEST_TIMEOUT:?}: {e}"))?;
+        .map_err(|e| {
+            bad(format!(
+                "no request arrived within {OPEN_REQUEST_TIMEOUT:?}: {e}"
+            ))
+        })?;
     if line.last() != Some(&b'\n') {
-        return Err(if line.len() as u64 >= OPEN_REQUEST_MAX {
+        return Err(bad(if line.len() as u64 >= OPEN_REQUEST_MAX {
             format!("the request is over {OPEN_REQUEST_MAX} bytes")
         } else {
             "the request ended without a newline".to_owned()
-        });
+        }));
     }
-    let request: OpenRequest =
-        serde_json::from_slice(&line).map_err(|e| format!("malformed request: {e}"))?;
+    let object: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_slice(&line).map_err(|e| bad(format!("malformed request: {e}")))?;
+    match object.get("command").and_then(serde_json::Value::as_str) {
+        Some(OPEN_FILE_COMMAND) => {}
+        Some(command) => {
+            return Err((
+                ErrorCode::NotImplemented,
+                format!("Wolf does not carry out {command}"),
+            ))
+        }
+        None => return Err(bad("the request names no command".to_owned())),
+    }
+    let request: OpenRequest = serde_json::from_value(serde_json::Value::Object(object))
+        .map_err(|e| bad(format!("malformed request: {e}")))?;
     if request
         .path
         .as_deref()
         .is_some_and(|path| !path.is_absolute())
     {
-        return Err("the request's path is not absolute".to_owned());
+        return Err(bad("the request's path is not absolute".to_owned()));
     }
     if request.wait && !matches!(request.target(), OpenTarget::File(_)) {
-        return Err("--wait needs a file".to_owned());
+        return Err(bad("--wait needs a file".to_owned()));
     }
     Ok(request)
 }

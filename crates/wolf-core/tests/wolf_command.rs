@@ -1,22 +1,33 @@
-//! Tests of the real `wolf` binary against the invocation table and exit statuses of
-//! `specs/cli-and-file-open.md` §1, over the channel of §2. The app is either a real
-//! `OpenListener` or a raw `UnixListener` that records what it is sent and answers with scripted
-//! `OpenReply` lines, for replies a real listener never sends, such as a status other than 0 or 1.
+//! Tests of the real `wolf` binary against `specs/wolf-command.md`, its grammar, help, reserved
+//! words, outputs, exit statuses and error codes, and against the invocation table and the channel
+//! of `specs/cli-and-file-open.md` §1 and §2. The app is either a real `OpenListener` or a raw
+//! `UnixListener` that records what it is sent and answers with scripted `OpenReply` lines, for
+//! replies a real listener never sends, such as a status other than 0 or 1.
 //!
 //! The binary is Cargo's `CARGO_BIN_EXE_wolf`, or under Bazel the `:wolf` runfile named by
 //! `WOLF_TEST_WOLF_BIN`. Each test works in its own case directory under one kept, canonical
 //! base the binary changes into once ([`env`]): socket paths are named relative to it, because
 //! no absolute one under Bazel's `TMPDIR` fits 103 bytes. Each `wolf` runs in its case's `work`
-//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_TAB_ID` unless a test
-//! sets one.
+//! directory with `WOLF_STATE_DIR=../s`, relative too, and with no `WOLF_TAB_ID` or
+//! `WOLF_SESSION_ID` unless a test sets one.
 //!
 //! Every test runs a copy of the binary at `bin/wolf` in the base, never the build's own: on
 //! Linux the command starts the `wolf-gnome` beside it when nothing listens, and Cargo builds
 //! the real app beside `CARGO_BIN_EXE_wolf`. The launcher's test puts a fake one beside a copy
 //! of its own.
 //!
-//! A refusal must exit 2 before connecting. Exit 2 alone cannot show that, since a `wolf` that
-//! connects and gets no answer also exits 2, so the raw listener checks that nobody connected.
+//! A usage error, and a command `wolf` does not carry out, must exit 2 before connecting. Exit 2
+//! alone cannot show that, since a `wolf` that connects and gets no answer also exits 2, so the
+//! raw listener checks that nobody connected ([`run_unconnected`]).
+//!
+//! The spec's verbs, nouns, commands and flag letters are copied here ([`VERBS`], [`NOUNS`],
+//! [`COMMANDS`]) rather than read from the binary, so a grammar that drifts from the spec fails.
+//!
+//! ## Premises about the components
+//!
+//! - `serde_json::from_str` refuses a second value after the first, so a stdout that parses as
+//!   one `Value` holds one object and nothing more;
+//!   [`json_output_is_one_object_indented_by_two_spaces_with_every_key`] asserts it.
 
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::unix::net::UnixListener;
@@ -27,7 +38,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use wolf_core::{OpenListener, OpenReply, OpenRequest, OpenTarget, TabId, TakenRequest, WakeFn};
+use serde_json::{Map, Value};
+use wolf_core::{
+    ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, TabId, TakenRequest, WakeFn,
+};
 use wolf_test_support::{resolve_test_runfile, write_executable};
 
 /// The variable Bazel names the `wolf` runfile in.
@@ -41,6 +55,9 @@ const SERVE_WAIT: Duration = Duration::from_secs(30);
 
 /// The state dir every `wolf` is given, relative to its case's `work` directory.
 const STATE_FROM_WORK: &str = "../s";
+
+/// The variable `get-session` and `delete-session` take an absent `--session` from.
+const SESSION_ENV: &str = "WOLF_SESSION_ID";
 
 /// The bytes a 103-byte socket path leaves for its state dir.
 const DIR_AT_LIMIT: usize = 103 - 1 - wolf_core::OPEN_SOCKET_NAME.len();
@@ -124,26 +141,30 @@ impl Case {
             .expect("failed to bind the raw listener")
     }
 
-    /// Starts `wolf args` in `work` with the case's state dir and no `WOLF_TAB_ID`.
-    fn spawn(&self, args: &[&str]) -> Child {
+    /// `wolf args` in `work` with the case's state dir, and no `WOLF_TAB_ID` or
+    /// `WOLF_SESSION_ID`.
+    fn command(&self, args: &[&str]) -> Command {
         let mut cmd = Command::new(&env().bin);
         cmd.args(args)
             .current_dir(&self.work)
             .env("WOLF_STATE_DIR", STATE_FROM_WORK)
-            .env_remove("WOLF_TAB_ID");
-        spawn_piped(cmd, &format!("wolf {args:?}"))
+            .env_remove("WOLF_TAB_ID")
+            .env_remove(SESSION_ENV);
+        cmd
     }
 
-    /// Runs `wolf args` in `work` with the case's state dir.
+    /// Starts `wolf args` as [`Case::command`] makes it.
+    fn spawn(&self, args: &[&str]) -> Child {
+        spawn_piped(self.command(args), &format!("wolf {args:?}"))
+    }
+
+    /// Runs `wolf args` as [`Case::command`] makes it, with `WOLF_TAB_ID` set to `tab_id` if
+    /// given.
     fn run(&self, args: &[&str], tab_id: Option<&str>) -> Output {
-        let mut cmd = Command::new(&env().bin);
-        cmd.args(args)
-            .current_dir(&self.work)
-            .env("WOLF_STATE_DIR", STATE_FROM_WORK);
-        match tab_id {
-            Some(value) => cmd.env("WOLF_TAB_ID", value),
-            None => cmd.env_remove("WOLF_TAB_ID"),
-        };
+        let mut cmd = self.command(args);
+        if let Some(value) = tab_id {
+            cmd.env("WOLF_TAB_ID", value);
+        }
         run_to_end(cmd, &format!("wolf {args:?}"))
     }
 }
@@ -254,7 +275,15 @@ fn serve_once(listener: UnixListener, replies: Vec<OpenReply>) -> JoinHandle<Opt
         BufReader::new(&stream)
             .read_line(&mut line)
             .expect("reading the request line failed");
-        let request: OpenRequest = serde_json::from_str(&line)
+        let value: Value = serde_json::from_str(&line)
+            .unwrap_or_else(|e| panic!("wolf sent {line:?}, which is not JSON: {e}"));
+        assert_eq!(
+            value.get("command").and_then(Value::as_str),
+            Some("open-file"),
+            "wolf must send an open-file request naming its command; it sent {line:?}, which a \
+             listener answers bad-request."
+        );
+        let request: OpenRequest = serde_json::from_value(value)
             .unwrap_or_else(|e| panic!("wolf sent {line:?}, which is not an OpenRequest: {e}"));
         for reply in replies {
             let text = serde_json::to_string(&reply).expect("an OpenReply serializes");
@@ -266,10 +295,18 @@ fn serve_once(listener: UnixListener, replies: Vec<OpenReply>) -> JoinHandle<Opt
 }
 
 fn served(handle: JoinHandle<Option<OpenRequest>>, what: &str) -> OpenRequest {
-    handle
-        .join()
-        .expect("the raw listener's thread panicked")
-        .unwrap_or_else(|| panic!("{what} never connected to the app."))
+    match handle.join() {
+        Ok(Some(request)) => request,
+        Ok(None) => panic!("{what} never connected to the app."),
+        Err(payload) => {
+            let why = payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("a panic with no message");
+            panic!("the raw listener serving {what} panicked: {why}")
+        }
+    }
 }
 
 fn plain(path: Option<PathBuf>, tab_id: Option<TabId>) -> OpenRequest {
@@ -614,8 +651,9 @@ fn wait_outcomes_set_the_exit_status() {
         ),
         ("Taken, then EOF", vec![OpenReply::Taken], 1),
         (
-            "Refused",
-            vec![OpenReply::Refused {
+            "Error",
+            vec![OpenReply::Error {
+                code: ErrorCode::BadRequest,
                 message: "no waiting here".to_owned(),
             }],
             2,
@@ -659,8 +697,9 @@ fn no_taken_reply_exits_2() {
     let rows: [(&str, Vec<OpenReply>); 2] = [
         ("a close before any reply", vec![]),
         (
-            "Refused",
-            vec![OpenReply::Refused {
+            "Error",
+            vec![OpenReply::Error {
+                code: ErrorCode::BadRequest,
                 message: marker.to_owned(),
             }],
         ),
@@ -703,8 +742,8 @@ fn drain_wait(listener: &OpenListener, child: &mut Child, what: &str) -> TakenRe
                 let _ = std::io::Read::read_to_string(&mut pipe, &mut err);
             }
             panic!(
-                "{what} exited {status} before its request was queued; 2 means the listener \
-                 refused the wait. stderr:\n{err}"
+                "{what} exited {status} before its request was queued; 2 means it was refused, \
+                 by the command or the listener. stderr:\n{err}"
             );
         }
         if Instant::now() >= deadline {
@@ -715,18 +754,17 @@ fn drain_wait(listener: &OpenListener, child: &mut Child, what: &str) -> TakenRe
     }
 }
 
-#[test]
-fn a_wait_against_the_listener_exits_with_its_end() {
-    let case = new_case();
-    let listener = case.listen();
+/// Runs `wolf args`, a wait for `f.md`, against `listener` twice: once ended with `end(0)`, which
+/// must exit 0, and once dropped, which must exit 1. Each must drain holding its `OpenWait`.
+fn assert_waits_end(case: &Case, listener: &OpenListener, args: &[&str]) {
     let rows: [(&str, Option<i32>, i32); 2] = [
         ("a wait the app ends with end(0)", Some(0), 0),
         ("a wait the app drops", None, 1),
     ];
     for (what, end, code) in rows {
-        let what = format!("wolf --wait f.md, {what},");
-        let mut child = case.spawn(&["--wait", "f.md"]);
-        let taken = drain_wait(&listener, &mut child, &what);
+        let what = format!("wolf {args:?}, {what},");
+        let mut child = case.spawn(args);
+        let taken = drain_wait(listener, &mut child, &what);
         assert_eq!(
             taken.request,
             OpenRequest {
@@ -756,5 +794,685 @@ fn a_wait_against_the_listener_exits_with_its_end() {
                  answers 1 or closes the connection)"
             ),
         );
+    }
+}
+
+#[test]
+fn a_wait_against_the_listener_exits_with_its_end() {
+    let case = new_case();
+    let listener = case.listen();
+    assert_waits_end(&case, &listener, &["--wait", "f.md"]);
+}
+
+/// The verbs of `specs/wolf-command.md` §1.
+const VERBS: &[&str] = &["get", "list", "new", "delete", "open", "close", "focus"];
+
+/// The nouns of `specs/wolf-command.md` §1.
+const NOUNS: &[&str] = &["session", "window", "tab", "file"];
+
+/// The global flags of `specs/wolf-command.md` §2, as help writes them.
+const GLOBAL_FLAGS: &[&str] = &["-h, --help", "-o, --output", "-H, --host"];
+
+/// The commands of `specs/wolf-command.md` §3, each with its own flags as help writes them,
+/// their letters from the flag table of §1.
+const COMMANDS: &[(&str, &[&str])] = &[
+    ("list-sessions", &[]),
+    ("new-session", &["-d, --dir"]),
+    ("get-session", &["-s, --session"]),
+    ("delete-session", &["-s, --session", "-F, --force"]),
+    ("list-windows", &[]),
+    ("get-window", &["-W, --window"]),
+    ("new-window", &["-s, --session", "-d, --dir"]),
+    ("close-window", &["-W, --window"]),
+    ("focus-window", &["-W, --window"]),
+    ("list-tabs", &["-W, --window"]),
+    ("get-tab", &["-t, --tab"]),
+    ("new-tab", &["-W, --window", "-s, --session", "-d, --dir"]),
+    ("close-tab", &["-t, --tab"]),
+    ("focus-tab", &["-t, --tab", "-n, --no-focus-window"]),
+    ("open-file", &["-f, --file", "-w, --wait"]),
+];
+
+fn stdout(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stdout).into_owned()
+}
+
+/// Runs `wolf args` in a fresh case with a `proj` directory in `work` and a raw listener, with
+/// `WOLF_SESSION_ID` set to `session` if given, and asserts it never connected.
+fn run_unconnected(args: &[&str], session: Option<&str>, what: &str) -> Output {
+    let case = new_case();
+    std::fs::create_dir(case.work.join("proj")).expect("failed to create proj");
+    let raw = case.raw();
+    let mut cmd = case.command(args);
+    if let Some(value) = session {
+        cmd.env(SESSION_ENV, value);
+    }
+    let out = run_to_end(cmd, what);
+    assert_no_connection(&raw, what);
+    out
+}
+
+/// Whether `word` stands in `text` as a whole word, a run of letters, digits and `-`.
+fn has_word(text: &str, word: &str) -> bool {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
+        .any(|token| token == word)
+}
+
+/// Whether `help` starts with the usage line of `command`, and not of a longer name.
+fn is_command_usage(help: &str, command: &str) -> bool {
+    help.strip_prefix(&format!("usage: wolf {command}"))
+        .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-'))
+}
+
+/// Asserts `out` is text help: exit 0, nothing on stderr, and returns its non-empty stdout.
+fn assert_help(out: &Output, what: &str) -> String {
+    assert_exit(out, 0, &format!("{what}, which asks for help,"));
+    assert!(
+        out.stderr.is_empty(),
+        "{what} must print help alone, with nothing on stderr; stderr reads:\n{}",
+        stderr(out)
+    );
+    let help = stdout(out);
+    assert!(
+        !help.trim().is_empty(),
+        "{what} must print help on stdout; stdout is empty."
+    );
+    help
+}
+
+/// The exit status `specs/wolf-command.md` §5 gives a failure's `code`.
+fn status_of(code: &str) -> i32 {
+    match code {
+        "wait-failed" => 1,
+        "usage" | "not-implemented" | "unreachable" | "bad-request" => 2,
+        other => panic!("{other} is not an error code of specs/wolf-command.md §5"),
+    }
+}
+
+/// Stdout of `out`, parsed whole as one JSON object.
+fn json_object(out: &Output, what: &str) -> Map<String, Value> {
+    let text = stdout(out);
+    match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(object)) => object,
+        Ok(other) => panic!("{what} must print one JSON object on stdout; it printed {other}."),
+        Err(e) => panic!(
+            "{what} must print one JSON object on stdout; it printed {text:?}, which does not \
+             parse as one ({e}). Empty means the object went elsewhere, and trailing characters \
+             that more than one value was printed. stderr:\n{}",
+            stderr(out)
+        ),
+    }
+}
+
+/// Asserts `object` holds exactly `keys`.
+fn assert_keys(object: &Map<String, Value>, keys: &[&str], what: &str) {
+    let mut got: Vec<&str> = object.keys().map(String::as_str).collect();
+    got.sort_unstable();
+    let mut want = keys.to_vec();
+    want.sort_unstable();
+    assert_eq!(
+        got, want,
+        "{what} must hold exactly the keys {want:?}; it holds {got:?}. A missing key breaks the \
+         rule that every key is always present."
+    );
+}
+
+/// Asserts `out` printed no stderr, as JSON output never does.
+fn assert_no_stderr(out: &Output, what: &str) {
+    assert!(
+        out.stderr.is_empty(),
+        "{what} is in JSON output, which writes nothing on stderr; stderr reads:\n{}",
+        stderr(out)
+    );
+}
+
+/// Asserts `out` is a JSON success of `open-file` or the first form: exit 0, stdout one object
+/// whose `session`, `window` and `tab` are each `null`, and stderr empty.
+fn assert_json_opened(out: &Output, what: &str) {
+    assert_exit(out, 0, what);
+    let object = json_object(out, what);
+    assert_keys(
+        &object,
+        &["session", "window", "tab"],
+        &format!("{what}'s object"),
+    );
+    for key in ["session", "window", "tab"] {
+        assert_eq!(
+            object[key],
+            Value::Null,
+            "{what}'s {key} must be null, since Wolf answers before it places the path; the \
+             object is {object:?}."
+        );
+    }
+    assert_no_stderr(out, what);
+}
+
+/// Asserts `out` is a JSON failure with `code`: the exit status the code gives, stdout one object
+/// holding only `error`, whose keys are `code` and a non-empty `message`, and stderr empty.
+/// Returns the message.
+fn assert_json_failure(out: &Output, code: &str, what: &str) -> String {
+    assert_exit(out, status_of(code), &format!("{what}, a {code} failure,"));
+    let object = json_object(out, what);
+    assert_keys(&object, &["error"], &format!("{what}'s object"));
+    let error = object["error"].as_object().unwrap_or_else(|| {
+        panic!(
+            "{what}'s error must be an object; it is {}.",
+            object["error"]
+        )
+    });
+    assert_keys(error, &["code", "message"], &format!("{what}'s error"));
+    assert_eq!(
+        error["code"],
+        Value::from(code),
+        "{what} must fail with the code {code}; its error is {error:?}."
+    );
+    let message = error["message"].as_str().unwrap_or_default();
+    assert!(
+        !message.is_empty(),
+        "{what}'s error must carry a non-empty message string; its error is {error:?}."
+    );
+    assert_no_stderr(out, what);
+    message.to_owned()
+}
+
+/// Asserts stdout of `out` is laid out as two-space indented JSON: a newline at the end, `{` as
+/// the first line and `}` as the last, and each line between indented two spaces per level of
+/// nesting, then `"` or `}`.
+fn assert_two_space_layout(out: &Output, what: &str) {
+    let text = stdout(out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert!(
+        text.ends_with('\n')
+            && lines.len() >= 2
+            && lines[0] == "{"
+            && lines[lines.len() - 1] == "}",
+        "{what} must print its object across lines, from a line `{{` to a line `}}`, ending in a \
+         newline; it printed {text:?}. One line means it is not indented."
+    );
+    let mut depth: usize = 1;
+    for line in &lines[1..lines.len() - 1] {
+        let body = line.trim_start_matches(' ');
+        let closes = body.starts_with('}');
+        if closes {
+            depth = depth.saturating_sub(1);
+        }
+        let indent = line.len() - body.len();
+        assert!(
+            indent == 2 * depth && (body.starts_with('"') || closes),
+            "{what}'s line {line:?} is at nesting level {depth}, so it must start with {} spaces \
+             then `\"` or `}}`; it has {indent}. The whole output:\n{text}",
+            2 * depth
+        );
+        if body.ends_with('{') {
+            depth += 1;
+        }
+    }
+}
+
+/// `specs/wolf-command.md` §1: a verb joined to a noun, singular or plural, that is not a command
+/// is a usage error, never a path, wherever it stands as a bare argument.
+#[test]
+fn reserved_words_are_never_paths() {
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    for verb in VERBS {
+        for noun in NOUNS {
+            for plural in ["", "s"] {
+                let word = format!("{verb}-{noun}{plural}");
+                if !COMMANDS.iter().any(|(command, _)| *command == word) {
+                    rows.push(vec![word]);
+                }
+            }
+        }
+    }
+    rows.push(vec!["--wait".to_owned(), "get-tabs".to_owned()]);
+    for row in rows {
+        let args: Vec<&str> = row.iter().map(String::as_str).collect();
+        let word = args[args.len() - 1];
+        let what = format!("wolf {args:?}");
+        let out = run_unconnected(&args, None, &what);
+        assert_exit(&out, 2, &format!("{what}, a reserved word,"));
+        assert!(
+            stderr(&out).contains(word),
+            "{what} must be refused naming the reserved word {word}; stderr reads:\n{}",
+            stderr(&out)
+        );
+    }
+}
+
+/// A reserved word or `help` opens as a path when written as one: after `./`, after `--`, or as
+/// the value of `--file`.
+#[test]
+fn a_reserved_word_or_help_written_as_a_path_opens() {
+    let case = new_case();
+    let listener = case.listen();
+    let rows: [(&[&str], &str); 6] = [
+        (&["./list-tabs"], "list-tabs"),
+        (&["--", "list-tabs"], "list-tabs"),
+        (&["./help"], "help"),
+        (&["--", "help"], "help"),
+        (&["open-file", "--file", "list-tabs"], "list-tabs"),
+        (&["open-file", "--file", "help"], "help"),
+    ];
+    for (args, name) in rows {
+        let what = format!("wolf {args:?}");
+        let out = case.run(args, None);
+        assert_taken_exit(&out, &what);
+        assert_eq!(
+            listener.drain_requests(),
+            vec![plain(Some(case.work.join(name)), None)],
+            "{what} must open {name} in its working directory; an empty queue means it printed \
+             help or was refused instead."
+        );
+    }
+}
+
+#[test]
+fn help_lists_every_command_and_the_global_flags() {
+    for args in [&["help"][..], &["-h"], &["--help"]] {
+        let what = format!("wolf {args:?}");
+        let out = run_unconnected(args, None, &what);
+        let help = assert_help(&out, &what);
+        for (command, _) in COMMANDS {
+            assert!(
+                has_word(&help, command),
+                "{what} must list every command, carried out or not; {command} is missing \
+                 from:\n{help}"
+            );
+        }
+        for flag in GLOBAL_FLAGS.iter().chain(&["-w, --wait"]) {
+            assert!(
+                help.contains(flag),
+                "{what} must list the global flags and --wait, each as `-x, --long`; {flag:?} is \
+                 missing from:\n{help}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_command_help_names_its_flags() {
+    for (command, flags) in COMMANDS {
+        for ask in ["help", "--help"] {
+            let args = [*command, ask];
+            let what = format!("wolf {args:?}");
+            let out = run_unconnected(&args, None, &what);
+            let help = assert_help(&out, &what);
+            assert!(
+                is_command_usage(&help, command),
+                "{what} must print {command}'s help, starting `usage: wolf {command}`; the \
+                 general help, or another command's, means the command was not read. It \
+                 printed:\n{help}"
+            );
+            for flag in flags.iter().chain(GLOBAL_FLAGS) {
+                assert!(
+                    help.contains(flag),
+                    "{what} must list {command}'s flags and the global ones, each as \
+                     `-x, --long`; {flag:?} is missing from:\n{help}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn help_wins_over_a_usage_error() {
+    let u = TabId::random().to_string();
+    let u = u.as_str();
+    let rows: [(&[&str], Option<&str>); 5] = [
+        (&["get-tab", "--tab", u, "extra", "help"], Some("get-tab")),
+        (&["get-tab", "--tab", "nope", "-h"], Some("get-tab")),
+        (&["list-tab", "help"], None),
+        (&["a.md", "b.md", "help"], None),
+        (&["-o", "yaml", "help"], None),
+    ];
+    for (args, command) in rows {
+        let what = format!("wolf {args:?}");
+        let out = run_unconnected(args, None, &what);
+        let help = assert_help(
+            &out,
+            &format!("{what}, where help wins over a usage error,"),
+        );
+        if let Some(command) = command {
+            assert!(
+                is_command_usage(&help, command),
+                "{what} must print {command}'s help, since its first argument names it; it \
+                 printed:\n{help}"
+            );
+        }
+    }
+}
+
+#[test]
+fn usage_errors_answer_usage_before_connecting() {
+    let u = TabId::random().to_string();
+    let u = u.as_str();
+    let rows: [&[&str]; 17] = [
+        &["get-tab", "-o", "json", "--tab", u, "extra"],
+        &["get-tab", "-o", "json"],
+        &["get-tab", "-o", "json", "--tab", "0123abcd"],
+        &["get-tab", "-o", "json", "--tab", u, "--tab", u],
+        &["list-tabs", "-o", "json", "--file", "x.md"],
+        &["open-file", "-o", "json"],
+        &["open-file", "-o", "json", "--file"],
+        &["new-tab", "-o", "json", "--session", u, "--dir", "proj"],
+        &["-o", "json", "-H", "host", "f.md"],
+        &["list-windows", "-o", "json", "-H", "host"],
+        &["open-file", "-o", "json", "-H", "host", "--file", "f.md"],
+        &["-o", "json", "--wait=yes", "f.md"],
+        &["open-file", "-o", "json", "-ff.md"],
+        &["get-session", "-o", "json"],
+        &["open-file", "-o", "json", "--file", "proj", "--wait"],
+        &["open-file", "-o", "json", "--", "f.md"],
+        &["-o", "json", "--bogus"],
+    ];
+    for args in rows {
+        let what = format!("wolf {args:?}");
+        let out = run_unconnected(args, None, &what);
+        assert_json_failure(&out, "usage", &what);
+    }
+
+    let what = "wolf -o yaml f.md";
+    let out = run_unconnected(&["-o", "yaml", "f.md"], None, what);
+    assert_refusal(
+        &out,
+        &format!("{what}, whose usage error is reported as text,"),
+    );
+}
+
+#[test]
+fn commands_not_carried_out_answer_not_implemented_before_connecting() {
+    let u = TabId::random().to_string();
+    let u = u.as_str();
+    let rows: [(&[&str], Option<&str>); 18] = [
+        (&["list-sessions"], None),
+        (&["new-session", "--dir", "proj"], None),
+        (&["get-session", "--session", u], None),
+        (&["delete-session", "-s", u, "-F"], None),
+        (&["list-windows"], None),
+        (&["get-window", "-W", u], None),
+        (&["new-window"], None),
+        (&["new-window", "--session", u], None),
+        (&["close-window", "--window", u], None),
+        (&["focus-window", "-W", u], None),
+        (&["list-tabs"], None),
+        (&["list-tabs", "-W", u], None),
+        (&["get-tab", "-t", u], None),
+        (&["new-tab", "--window", u, "--dir", "proj"], None),
+        (&["close-tab", "--tab", u], None),
+        (&["focus-tab", "-t", u, "-n"], None),
+        (&["get-session"], Some(u)),
+        (&["delete-session"], Some(u)),
+    ];
+    for (args, session) in rows {
+        let command = args[0];
+        let with = session
+            .map(|id| format!(" with {SESSION_ENV}={id}"))
+            .unwrap_or_default();
+
+        let what = format!("wolf {args:?}{with}");
+        let out = run_unconnected(args, session, &what);
+        assert_exit(
+            &out,
+            2,
+            &format!("{what}, a command not carried out (1 is a refusal's status),"),
+        );
+        assert!(
+            out.stdout.is_empty(),
+            "{what} must print nothing on stdout in text output; it printed {:?}.",
+            stdout(&out)
+        );
+        let text = stderr(&out);
+        assert!(
+            text.contains(command) && text.contains("not implemented"),
+            "{what} must say on stderr that {command} is not implemented; stderr reads:\n{text}"
+        );
+
+        let mut json = vec![command, "-o", "json"];
+        json.extend_from_slice(&args[1..]);
+        let what = format!("wolf {json:?}{with}");
+        let out = run_unconnected(&json, session, &what);
+        assert_json_failure(&out, "not-implemented", &what);
+    }
+}
+
+#[test]
+fn json_output_is_one_object_indented_by_two_spaces_with_every_key() {
+    assert!(
+        serde_json::from_str::<Value>("{}\n{}\n").is_err(),
+        "premise: serde_json must refuse a second value after the first; it parsed two, so one \
+         parse cannot show stdout holds one object."
+    );
+    let case = new_case();
+    let listener = case.listen();
+    let file = Some(case.work.join("f.md"));
+    let rows: [(&[&str], Option<PathBuf>); 5] = [
+        (&["-o", "json", "f.md"], file.clone()),
+        (&["--output", "json", "f.md"], file.clone()),
+        (&["--output=json", "f.md"], file.clone()),
+        (&["open-file", "-o", "json", "--file", "f.md"], file),
+        (&["-o", "json"], None),
+    ];
+    for (args, path) in rows {
+        let what = format!("wolf {args:?}");
+        let out = case.run(args, None);
+        assert_json_opened(&out, &what);
+        assert_two_space_layout(&out, &what);
+        assert_eq!(
+            listener.drain_requests(),
+            vec![plain(path, None)],
+            "{what} must send its request as the text output does."
+        );
+    }
+
+    let what = "wolf -o json list-tab";
+    let out = case.run(&["-o", "json", "list-tab"], None);
+    assert_json_failure(&out, "usage", what);
+    assert_two_space_layout(&out, what);
+
+    let what = "wolf -o json help";
+    let out = case.run(&["-o", "json", "help"], None);
+    assert_exit(&out, 0, what);
+    let object = json_object(&out, what);
+    assert_keys(&object, &["help"], &format!("{what}'s object"));
+    assert!(
+        object["help"].as_str().is_some_and(|help| !help.is_empty()),
+        "{what}'s help must be the help's text, a non-empty string; it is {}.",
+        object["help"]
+    );
+    assert_no_stderr(&out, what);
+    assert_two_space_layout(&out, what);
+
+    assert_eq!(
+        listener.drain_requests(),
+        Vec::new(),
+        "neither a usage error nor help may send a request."
+    );
+}
+
+#[test]
+fn text_output_is_silent_on_success_and_says_why_on_failure() {
+    let case = new_case();
+    let listener = case.listen();
+    let what = "wolf -o text f.md";
+    let out = case.run(&["-o", "text", "f.md"], None);
+    assert_taken_exit(&out, what);
+    assert!(
+        out.stderr.is_empty(),
+        "{what} must print nothing on success; stderr reads:\n{}",
+        stderr(&out)
+    );
+    assert_eq!(
+        listener.drain_requests(),
+        vec![plain(Some(case.work.join("f.md")), None)],
+        "{what} must send its request."
+    );
+
+    let rows: [(&[&str], &str); 3] = [
+        (&["-o", "text", "list-tab"], "usage: wolf [--wait] [PATH]"),
+        (&["--bogus"], "usage: wolf [--wait] [PATH]"),
+        (&["open-file"], "usage: wolf open-file"),
+    ];
+    for (args, usage) in rows {
+        let what = format!("wolf {args:?}");
+        let out = case.run(args, None);
+        assert_exit(&out, 2, &format!("{what}, a usage error,"));
+        assert!(
+            out.stdout.is_empty(),
+            "{what} must print nothing on stdout when it fails; it printed {:?}.",
+            stdout(&out)
+        );
+        let text = stderr(&out);
+        assert!(
+            text.starts_with("wolf: ") && text.contains(usage),
+            "{what} must print `wolf: ` and its message on stderr, then the usage line \
+             {usage:?}; stderr reads:\n{text}"
+        );
+    }
+    assert_eq!(
+        listener.drain_requests(),
+        Vec::new(),
+        "a usage error must send no request."
+    );
+}
+
+#[test]
+fn failures_carry_the_code_their_exit_status_follows() {
+    let marker = "bad-request marker";
+    let wait = ["-o", "json", "--wait", "f.md"];
+    let open = ["-o", "json", "f.md"];
+    /// What the app answers, the arguments, the replies, and the failure code, if any.
+    type Row<'a> = (&'a str, &'a [&'a str], Vec<OpenReply>, Option<&'a str>);
+    let rows: [Row; 6] = [
+        (
+            "Taken, WaitEnded 0",
+            &wait,
+            vec![OpenReply::Taken, OpenReply::WaitEnded { status: 0 }],
+            None,
+        ),
+        (
+            "Taken, WaitEnded 1",
+            &wait,
+            vec![OpenReply::Taken, OpenReply::WaitEnded { status: 1 }],
+            Some("wait-failed"),
+        ),
+        (
+            "Taken, then a close",
+            &wait,
+            vec![OpenReply::Taken],
+            Some("wait-failed"),
+        ),
+        (
+            "Error BadRequest",
+            &open,
+            vec![OpenReply::Error {
+                code: ErrorCode::BadRequest,
+                message: marker.to_owned(),
+            }],
+            Some("bad-request"),
+        ),
+        (
+            "Error NotImplemented",
+            &open,
+            vec![OpenReply::Error {
+                code: ErrorCode::NotImplemented,
+                message: "this Wolf does not open files".to_owned(),
+            }],
+            Some("not-implemented"),
+        ),
+        (
+            "a close before any reply",
+            &open,
+            vec![],
+            Some("unreachable"),
+        ),
+    ];
+    for (answer, args, replies, code) in rows {
+        let case = new_case();
+        let server = serve_once(case.raw(), replies);
+        let out = case.run(args, None);
+        let what = format!("wolf {args:?} answered {answer}");
+        let request = served(server, &what);
+        assert_eq!(
+            request,
+            OpenRequest {
+                path: Some(case.work.join("f.md")),
+                wait: args.contains(&"--wait"),
+                tab_id: None,
+            },
+            "{what} must send its absolute path, with wait set only for --wait."
+        );
+        match code {
+            None => assert_json_opened(&out, &what),
+            Some(code) => {
+                let message = assert_json_failure(&out, code, &what);
+                if code == "bad-request" {
+                    assert!(
+                        message.contains(marker),
+                        "{what} must carry the listener's message; its message is {message:?}."
+                    );
+                }
+            }
+        }
+    }
+
+    let case = new_case();
+    std::fs::create_dir_all(&case.state).expect("failed to create the state dir");
+    let what = "wolf -o json f.md with nothing listening";
+    let out = case.run(&open, None);
+    assert_json_failure(&out, "unreachable", what);
+}
+
+#[test]
+fn open_file_sends_what_wolf_path_sends() {
+    let case = new_case();
+    let listener = case.listen();
+    std::fs::create_dir(case.work.join("proj")).expect("failed to create proj");
+    let id = TabId::random();
+    let tab = id.to_string();
+
+    for (path, rows) in [
+        (
+            "f.md",
+            [
+                &["open-file", "--file", "f.md"][..],
+                &["open-file", "-f", "f.md"],
+                &["open-file", "--file=f.md"],
+            ]
+            .as_slice(),
+        ),
+        ("proj", [&["open-file", "--file", "proj"][..]].as_slice()),
+    ] {
+        let out = case.run(&[path], Some(tab.as_str()));
+        assert_taken_exit(&out, &format!("wolf {path}"));
+        let expected = listener.drain_requests();
+        assert_eq!(
+            expected,
+            vec![plain(Some(case.work.join(path)), Some(id))],
+            "the control: wolf {path} must send its absolute path with no wait and its tab ID."
+        );
+        for args in rows {
+            let what = format!("wolf {args:?} with WOLF_TAB_ID set");
+            let out = case.run(args, Some(tab.as_str()));
+            assert_taken_exit(&out, &what);
+            assert_eq!(
+                listener.drain_requests(),
+                expected,
+                "{what} must send what wolf {path} sends: the absolute path, no wait and the tab \
+                 ID."
+            );
+        }
+    }
+}
+
+#[test]
+fn open_file_waits_as_wolf_wait_does() {
+    let case = new_case();
+    let listener = case.listen();
+    for args in [
+        &["open-file", "--file", "f.md", "--wait"][..],
+        &["open-file", "-w", "-f", "f.md"],
+        &["-w", "f.md"],
+    ] {
+        assert_waits_end(&case, &listener, args);
     }
 }

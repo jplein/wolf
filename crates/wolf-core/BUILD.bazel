@@ -58,7 +58,11 @@ rust_binary(
     crate_root = "src/bin/wolf.rs",
     edition = "2021",
     visibility = ["//visibility:public"],
-    deps = [":wolf_core"],
+    deps = [
+        ":wolf_core",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
 )
 
 # The grid_dump probe, staged like the real-nvim tests. `bazel run` starts it in its runfiles

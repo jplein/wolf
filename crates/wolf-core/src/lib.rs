@@ -67,8 +67,8 @@
 //! - [`api`]: the FFI-shaped front-end surface ([`WolfCore`]).
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
-//! - [`ids`]: the random IDs of a window and a tab ([`WindowId`], [`TabId`]), which the window
-//!   state saves and a tab's terminal sessions carry.
+//! - [`ids`]: the random IDs of a session, a window and a tab ([`SessionId`], [`WindowId`],
+//!   [`TabId`]), which the window state saves and a tab's terminal sessions carry.
 //! - [`file_open`]: the rules that place a path opened from outside Wolf: directory versus
 //!   file, the project directory, and the pane.
 //! - [`open_channel`]: the socket the `wolf` command reaches a running Wolf through, its
@@ -129,7 +129,7 @@ pub use config::{
 };
 pub use file_open::{choose_pane, project_directory, OpenTarget, PaneChoice, PanePlacement};
 pub use files::{FileEntry, FileSearch, FileSearchReadGuard};
-pub use ids::{TabId, WindowId, WOLF_TAB_ID_ENV};
+pub use ids::{SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV, WOLF_TAB_ID_ENV};
 pub use input::{
     key_to_notation, InputEvent, Key, KeyEvent, MouseAction, MouseButton, MouseEvent,
     ScrollDirection, ScrollEvent,
@@ -153,8 +153,8 @@ pub use nav_history::{
     MAX_MENU_ROWS,
 };
 pub use open_channel::{
-    open_socket_path, OpenChannelError, OpenClient, OpenListener, OpenReply, OpenRequest, OpenWait,
-    TakenRequest, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
+    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenListener, OpenReply,
+    OpenRequest, OpenWait, TakenRequest, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
 };
 pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_model::{

@@ -1,7 +1,8 @@
 //! Headless tests of the open channel of `specs/cli-and-file-open.md` §2 over real Unix-domain
-//! sockets: `open_socket_path` and its 103-byte limit, `OpenListener` taking, refusing and
-//! queueing requests and waking the front-end, a wait's `OpenWait` and the replies it ends with,
-//! its socket's lifecycle, and `OpenClient`'s connect and connect-or-launch.
+//! sockets: `open_socket_path` and its 103-byte limit, `OpenListener` answering a request by its
+//! command, taking, refusing and queueing requests and waking the front-end, a wait's `OpenWait`
+//! and the replies it ends with, its socket's lifecycle, the line `OpenClient` sends, and its
+//! connect and connect-or-launch.
 //!
 //! A wait is answered `Taken` before it is queued, so a test drains one by polling.
 //!
@@ -33,8 +34,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use wolf_core::{
-    open_socket_path, OpenChannelError, OpenClient, OpenListener, OpenReply, OpenRequest, TabId,
-    TakenRequest, WakeFn, OPEN_SOCKET_NAME,
+    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenListener, OpenReply,
+    OpenRequest, TabId, TakenRequest, WakeFn, OPEN_SOCKET_NAME,
 };
 
 /// How long a test waits for a reply before failing rather than hanging.
@@ -165,8 +166,12 @@ fn assert_taken(reply: &OpenReply, what: &str) {
 
 fn assert_refused(reply: &OpenReply, what: &str) {
     assert!(
-        matches!(reply, OpenReply::Refused { message } if !message.is_empty()),
-        "{what} must be answered Refused with a message; got {reply:?}."
+        matches!(
+            reply,
+            OpenReply::Error { code: ErrorCode::BadRequest, message } if !message.is_empty()
+        ),
+        "{what} must be answered Error with code BadRequest and a message; got {reply:?}. \
+         Another code means the listener misnames why it refused."
     );
 }
 
@@ -429,10 +434,14 @@ fn a_wait_without_a_file_is_refused_and_not_queued() {
     for (what, req) in rows {
         let reply = round_trip(&state, &req);
         assert!(
-            matches!(&reply, OpenReply::Refused { message } if message.contains("--wait")),
-            "{what} must be refused with a message naming --wait, since only a file has a \
-             buffer to wait on; got {reply:?}. Taken means the listener checks only that the \
-             wait is well-formed."
+            matches!(
+                &reply,
+                OpenReply::Error { code: ErrorCode::BadRequest, message }
+                    if message.contains("--wait")
+            ),
+            "{what} must be answered BadRequest with a message naming --wait, since only a file \
+             has a buffer to wait on; got {reply:?}. Taken means the listener checks only that \
+             the wait is well-formed."
         );
         thread::sleep(Duration::from_millis(300));
         let queued = listener.drain_taken();
@@ -480,7 +489,7 @@ fn a_malformed_request_is_refused() {
     assert_taken(
         &raw_round_trip(
             &socket,
-            "{\"path\":\"/abs/raw.md\",\"from_the_future\":1}\n",
+            "{\"command\":\"open-file\",\"path\":\"/abs/raw.md\",\"from_the_future\":1}\n",
         ),
         "a raw line with an unknown key",
     );
@@ -496,7 +505,10 @@ fn a_malformed_request_is_refused() {
 
     let rows = [
         ("a line that is not JSON", "not json\n"),
-        ("a relative path", "{\"path\":\"relative.md\"}\n"),
+        (
+            "a relative path",
+            "{\"command\":\"open-file\",\"path\":\"relative.md\"}\n",
+        ),
     ];
     for (what, line) in rows {
         assert_refused(&raw_round_trip(&socket, line), what);
@@ -509,6 +521,106 @@ fn a_malformed_request_is_refused() {
     assert_taken(
         &round_trip(&state, &request("/abs/after.md")),
         "a request after the refused ones",
+    );
+}
+
+/// The listener reads a request's `command` before its fields: an `open-file` request is taken,
+/// one naming another command is answered `NotImplemented`, and one naming none, or naming it
+/// with something other than a string, is answered `BadRequest`. None of the last three is
+/// queued. `OpenClient::send` names `open-file` on the line it writes.
+#[test]
+fn a_request_names_its_command() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    let socket = listener.socket_path().to_owned();
+
+    let line = "{\"command\":\"open-file\",\"path\":\"/abs/a.md\"}\n";
+    assert_taken(&raw_round_trip(&socket, line), "a raw open-file request");
+    assert_eq!(
+        listener.drain_requests(),
+        vec![OpenRequest {
+            path: Some(PathBuf::from("/abs/a.md")),
+            wait: false,
+            tab_id: None,
+        }],
+        "an open-file request with only a path must queue that path with no wait and no tab ID; \
+         empty means the listener took it without queueing it."
+    );
+
+    let rows = [
+        (
+            "a request with no command",
+            "{\"path\":\"/abs/b.md\"}\n",
+            ErrorCode::BadRequest,
+            None,
+        ),
+        (
+            "a request for list-windows",
+            "{\"command\":\"list-windows\"}\n",
+            ErrorCode::NotImplemented,
+            Some("list-windows"),
+        ),
+        (
+            "a request whose command is a number",
+            "{\"command\":7,\"path\":\"/abs/d.md\"}\n",
+            ErrorCode::BadRequest,
+            None,
+        ),
+    ];
+    for (what, line, code, named) in rows {
+        let reply = raw_round_trip(&socket, line);
+        let OpenReply::Error { code: got, message } = &reply else {
+            panic!(
+                "{what} must be answered Error with code {code:?}; got {reply:?}. Taken means \
+                 the listener read it as an open-file request."
+            );
+        };
+        assert_eq!(
+            *got, code,
+            "{what} must be answered with code {code:?}; it got {got:?} with message {message:?}."
+        );
+        assert!(
+            !message.is_empty() && named.is_none_or(|name| message.contains(name)),
+            "{what} must be answered with a message naming {named:?}; the message is {message:?}."
+        );
+        assert_eq!(
+            listener.drain_requests(),
+            Vec::new(),
+            "{what} was answered Error, so it must not be queued; a queued request means the \
+             listener took it as an open anyway."
+        );
+    }
+
+    let captured = fresh_state();
+    std::fs::create_dir_all(&captured).expect("failed to create the state dir");
+    let raw = UnixListener::bind(captured.join(OPEN_SOCKET_NAME))
+        .expect("failed to bind the raw listener");
+    let req = request("/abs/e.md");
+    let mut client = OpenClient::connect(&captured)
+        .unwrap_or_else(|e| panic!("OpenClient::connect to the raw listener failed: {e:?}"));
+    client.send(&req).expect("send failed");
+    let (stream, _) = raw.accept().expect("accept on the raw listener failed");
+    stream
+        .set_read_timeout(Some(REPLY_WAIT))
+        .expect("set_read_timeout failed");
+    let mut sent = String::new();
+    BufReader::new(stream)
+        .read_line(&mut sent)
+        .expect("reading the line OpenClient::send wrote failed");
+    let value: serde_json::Value = serde_json::from_str(&sent)
+        .unwrap_or_else(|e| panic!("OpenClient::send wrote {sent:?}, which is not JSON: {e}"));
+    assert_eq!(
+        value.get("command").and_then(serde_json::Value::as_str),
+        Some("open-file"),
+        "OpenClient::send must name the open-file command on its line; it wrote {sent:?}. No \
+         command means the listener answers it BadRequest."
+    );
+    let fields: OpenRequest = serde_json::from_value(value)
+        .unwrap_or_else(|e| panic!("the line {sent:?} does not read as an OpenRequest: {e}"));
+    assert_eq!(
+        fields, req,
+        "OpenClient::send must carry the request's fields beside its command; the line was \
+         {sent:?}."
     );
 }
 
@@ -584,7 +696,7 @@ fn a_silent_client_is_let_go() {
         Ok(_) => {
             let reply: Result<OpenReply, _> = serde_json::from_str(&line);
             assert!(
-                matches!(reply, Ok(OpenReply::Refused { .. })),
+                matches!(reply, Ok(OpenReply::Error { .. })),
                 "a client that sends nothing may only be refused or closed; got {line:?}."
             );
         }

@@ -1,6 +1,7 @@
-//! The IDs of a window and a tab, [`WindowId`] (`specs/application-state.md#2-the-state-model`)
-//! and [`TabId`] (`specs/cli-and-file-open.md#3-tab-ids`): each a random version-4 UUID, which
-//! the window state saves. A tab's terminal sessions carry its ID in [`WOLF_TAB_ID_ENV`].
+//! The IDs of a session, a window and a tab, [`SessionId`] (`specs/wolf-command.md`), [`WindowId`]
+//! (`specs/application-state.md#2-the-state-model`) and [`TabId`]
+//! (`specs/cli-and-file-open.md#3-tab-ids`): each a random version-4 UUID. The window state saves
+//! the last two, and a tab's terminal sessions carry its ID in [`WOLF_TAB_ID_ENV`].
 
 use std::fmt;
 
@@ -9,6 +10,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// The variable a terminal session finds its tab's ID in, and the `wolf` command reads.
 pub const WOLF_TAB_ID_ENV: &str = "WOLF_TAB_ID";
+
+/// The variable the `wolf` command takes an absent `--session` from, on a command that requires
+/// one.
+pub const WOLF_SESSION_ID_ENV: &str = "WOLF_SESSION_ID";
 
 /// The positions of the hyphens in the `8-4-4-4-12` form.
 const HYPHENS: [usize; 4] = [8, 13, 18, 23];
@@ -125,6 +130,11 @@ macro_rules! uuid_id {
             }
         }
     };
+}
+
+uuid_id! {
+    /// A session's ID: a UUID, written as lowercase `8-4-4-4-12` hex and serialized as that string.
+    SessionId
 }
 
 uuid_id! {

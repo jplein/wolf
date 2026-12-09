@@ -1,22 +1,26 @@
 # The `wolf` command and opening files
 
-How a path reaches a running Wolf from outside it: the `wolf` command, a file or folder opened from Finder or GNOME Files, and `wolf --wait` as an editor for other programs. This spec owns the command's interface, the channel it uses, the rules that choose a project, a tab and a pane for a path, and the wait. Opening a folder, choosing a directory's tab, and restoring a session are [application-state.md](application-state.md)'s, which this spec cites rather than restates.
+How a path reaches a running Wolf from outside it: the `wolf` command, a file or folder opened from Finder or GNOME Files, and `wolf --wait` as an editor for other programs. This spec owns what `wolf [--wait] [PATH]` and its `open-file` command do, the channel the command uses, the rules that choose a project, a tab and a pane for a path, and the wait.
+
+The command line's grammar, its other commands, its output and its exit statuses are [wolf-command.md](wolf-command.md)'s. Opening a folder, choosing a directory's tab, and restoring a session are [application-state.md](application-state.md)'s, which this spec cites rather than restates.
 
 ## 1. The command
 
 ```text
 wolf [--wait] [PATH]
+wolf open-file --file PATH [--wait]
 ```
 
-| Invocation         | What it does                                                                     | Exit status                   |
-| ------------------ | -------------------------------------------------------------------------------- | ----------------------------- |
-| `wolf`             | Launches Wolf, or activates it when it is running                                | `0` once Wolf has the request |
-| `wolf DIR`         | Opens the directory (§4)                                                         | `0` once Wolf has the request |
-| `wolf FILE`        | Opens the file (§5)                                                              | `0` once Wolf has the request |
-| `wolf --wait FILE` | Opens the file, then waits (§6)                                                  | `0`, or `1` (§6)              |
-| anything else      | Refused: `--wait` without a file, `--wait DIR`, several paths, an unknown option | `2`, with a message on stderr |
+| Invocation         | What it does                                                                                                                                                      | Exit status                   |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| `wolf`             | Launches Wolf, or activates it when it is running                                                                                                                 | `0` once Wolf has the request |
+| `wolf DIR`         | Opens the directory (§4)                                                                                                                                          | `0` once Wolf has the request |
+| `wolf FILE`        | Opens the file (§5)                                                                                                                                               | `0` once Wolf has the request |
+| `wolf --wait FILE` | Opens the file, then waits (§6)                                                                                                                                   | `0`, or `1` (§6)              |
+| `wolf help`        | Prints help ([wolf-command.md §2](wolf-command.md#2-global-flags))                                                                                                | `0`                           |
+| anything else      | A usage error ([wolf-command.md §1](wolf-command.md#1-grammar)), such as `--wait` without a file, `--wait DIR`, several paths, an unknown flag or a reserved word | `2`                           |
 
-A relative `PATH` resolves against the command's working directory. A path that exists as a directory is a directory; any other path is a file, including one that does not exist yet. A command that cannot reach Wolf exits `2`.
+`wolf open-file --file PATH` does what `wolf PATH` does, with `--wait` as well, and a command line that starts with another command is [wolf-command.md](wolf-command.md#3-commands)'s. A relative `PATH` resolves against the command's working directory. A path that exists as a directory is a directory; any other path is a file, including one that does not exist yet. A command that cannot reach Wolf exits `2`.
 
 One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `WOLF_TAB_ID` (§3) and nothing else for it: setting `EDITOR` or `GIT_EDITOR` to `wolf --wait` is left to the user's shell configuration, which would override anything Wolf set.
 
@@ -29,7 +33,13 @@ One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `W
 
 The running app listens on a Unix-domain socket in `wolf_core::state_dir()`. The command connects, sends one request, and reads the replies; the app answers on both platforms through the same `wolf-core` code. One channel on both platforms, rather than GApplication's command-line forwarding on Linux and Apple Events on macOS, keeps `WOLF_TAB_ID`, the working directory, `--wait` and the exit status identical everywhere, and testable without a display. Apple Events carry neither the environment nor a wait.
 
-A request carries the absolute path or none, whether to wait, and `WOLF_TAB_ID` when set. The app replies once it has taken the request, and, for a wait, once more when the wait ends, with its outcome. A connection that closes before that final reply ends the wait as an abnormal close (§6).
+A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `tab_id`, the command's `WOLF_TAB_ID` when that holds a tab ID.
+
+Each reply is one JSON object on one line, tagged by `reply`:
+
+- `taken`: the app has the `open-file` request.
+- `wait_ended`, with a `status` that is `0` when the buffer closed: the wait ended (§6). A wait is answered `taken` first, and a connection that closes before `wait_ended` ends the wait as an abnormal close.
+- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path or waits for anything but a file, and `not-implemented` to one whose command it does not carry out.
 
 A socket path is limited to 104 bytes on macOS, the terminating null byte included, so on both platforms a socket path over 103 bytes is an error the command and the app both report, rather than a silent fallback elsewhere.
 

@@ -472,7 +472,8 @@ fn desktop_value<'a>(keys: &'a [(String, String)], wanted: &str) -> Option<&'a s
 /// command's Linux launcher starts the app beside.
 const WOLF_RELATIVE: &str = "bin/wolf";
 
-/// The command's usage line, which it prints on stderr with every refused invocation.
+/// The first form's usage line, which the command prints on stderr when it refuses a first-form
+/// command line in text output. A refused command prints its own, and JSON output prints none.
 const WOLF_USAGE: &str = "usage: wolf [--wait] [PATH]";
 
 /// The `MimeType=` value: Markdown files and folders, `specs/cli-and-file-open.md` §7.

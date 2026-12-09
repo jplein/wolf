@@ -1,28 +1,29 @@
-//! The `wolf` command, `wolf [--wait] [PATH]`, of `specs/cli-and-file-open.md#1-the-command`.
-//! It sends one [`OpenRequest`] to a running Wolf over the channel of
-//! `specs/cli-and-file-open.md#2-the-channel` and exits with the status the replies give.
-//! With nothing listening it starts Wolf through the platform's [`launcher`], when there is
-//! one, and retries. Stdout stays empty; every message goes to stderr.
+//! The `wolf` command, whose command line `specs/wolf-command.md` specifies: `wolf [--wait]
+//! [PATH]`, the `VERB-NOUN` commands and `help`. `open-file` and the first form send one
+//! [`OpenRequest`] to a running Wolf over the channel of
+//! `specs/cli-and-file-open.md#2-the-channel` and exit with the status the replies give; with
+//! nothing listening they start Wolf through the platform's [`launcher`], when there is one, and
+//! retry. A command not carried out checks its command line and answers before it connects.
+//!
+//! JSON output is one object on stdout and nothing on stderr. Text output prints help on stdout
+//! and every message on stderr.
+//!
+//! The parser, the help and the reserved words all read one table of flags ([`FLAGS`]) and one
+//! of commands ([`COMMANDS`]), so a command or a flag is added there alone.
 
+use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::io;
+use std::fmt::Write as _;
+use std::io::{self, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
+use serde::Serialize;
 use wolf_core::{
-    state_dir, OpenChannelError, OpenClient, OpenReply, OpenRequest, OpenTarget, TabId,
-    WOLF_TAB_ID_ENV,
+    state_dir, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest, OpenTarget,
+    SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV, WOLF_TAB_ID_ENV,
 };
-
-/// Wolf has the request, or a wait ended with the buffer closed.
-const EXIT_OK: u8 = 0;
-
-/// A wait ended any other way, the connection closing included.
-const EXIT_WAIT_FAILED: u8 = 1;
-
-/// The invocation was refused, or Wolf could not be reached or refused the request.
-const EXIT_REFUSED: u8 = 2;
 
 /// How long the command waits for Wolf to take the request.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -30,6 +31,7 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a launched Wolf has to start listening.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// The first form's usage line, which packaging tests match on a refused first-form command line.
 const USAGE: &str = "usage: wolf [--wait] [PATH]";
 
 /// The variable that moves the state directory, and with it the socket.
@@ -130,39 +132,612 @@ fn launch_app() -> io::Result<()> {
     }
 }
 
-/// The parsed command line.
+/// What a flag's value is.
+#[derive(Clone, Copy)]
+enum Value {
+    /// None: the flag is a switch.
+    Switch,
+    /// A non-empty path, written in help as the placeholder given.
+    Path(&'static str),
+    /// A full ID, which the function given accepts.
+    Id(fn(&str) -> bool),
+    /// `json` or `text`.
+    Output,
+    /// A non-empty machine name.
+    Machine,
+}
+
+impl Value {
+    /// How help writes the value, empty for a switch.
+    fn placeholder(self) -> &'static str {
+        match self {
+            Value::Switch => "",
+            Value::Path(name) => name,
+            Value::Id(_) => "ID",
+            Value::Output => "json|text",
+            Value::Machine => "MACHINE",
+        }
+    }
+}
+
+/// A flag of `specs/wolf-command.md#1-grammar`.
+struct Flag {
+    long: &'static str,
+    letter: char,
+    value: Value,
+    /// Whether every command and the first form take it.
+    global: bool,
+    help: &'static str,
+}
+
+const HELP: Flag = Flag {
+    long: "help",
+    letter: 'h',
+    value: Value::Switch,
+    global: true,
+    help: "Print help: a command's after the command, else this",
+};
+
+const OUTPUT: Flag = Flag {
+    long: "output",
+    letter: 'o',
+    value: Value::Output,
+    global: true,
+    help: "Print text, or one JSON object (text when absent)",
+};
+
+const HOST: Flag = Flag {
+    long: "host",
+    letter: 'H',
+    value: Value::Machine,
+    global: true,
+    help: "The machine a session is on (not implemented: always refused)",
+};
+
+const WAIT: Flag = Flag {
+    long: "wait",
+    letter: 'w',
+    value: Value::Switch,
+    global: false,
+    help: "Wait until the file's buffer closes",
+};
+
+const FILE: Flag = Flag {
+    long: "file",
+    letter: 'f',
+    value: Value::Path("PATH"),
+    global: false,
+    help: "The file or directory to open",
+};
+
+const DIR: Flag = Flag {
+    long: "dir",
+    letter: 'd',
+    value: Value::Path("DIR"),
+    global: false,
+    help: "The directory whose session to attach to",
+};
+
+const SESSION: Flag = Flag {
+    long: "session",
+    letter: 's',
+    value: Value::Id(|text| SessionId::parse(text).is_some()),
+    global: false,
+    help: "The session's ID",
+};
+
+const WINDOW: Flag = Flag {
+    long: "window",
+    letter: 'W',
+    value: Value::Id(|text| WindowId::parse(text).is_some()),
+    global: false,
+    help: "The window's ID",
+};
+
+const TAB: Flag = Flag {
+    long: "tab",
+    letter: 't',
+    value: Value::Id(|text| TabId::parse(text).is_some()),
+    global: false,
+    help: "The tab's ID",
+};
+
+const FORCE: Flag = Flag {
+    long: "force",
+    letter: 'F',
+    value: Value::Switch,
+    global: false,
+    help: "Delete despite unsaved files, running programs and attached tabs",
+};
+
+const NO_FOCUS_WINDOW: Flag = Flag {
+    long: "no-focus-window",
+    letter: 'n',
+    value: Value::Switch,
+    global: false,
+    help: "Select the tab without focusing its window",
+};
+
+/// Every flag, in the order help lists the global ones.
+const FLAGS: &[&Flag] = &[
+    &HELP,
+    &OUTPUT,
+    &HOST,
+    &WAIT,
+    &FILE,
+    &DIR,
+    &SESSION,
+    &WINDOW,
+    &TAB,
+    &FORCE,
+    &NO_FOCUS_WINDOW,
+];
+
+/// Whether a command needs a flag.
+#[derive(Clone, Copy)]
+enum Need {
+    Optional,
+    Required,
+    /// Required, but taken from the variable given when that holds a valid value.
+    OrEnv(&'static str),
+}
+
+/// A flag a command or the first form takes, beside the global ones.
+struct Use {
+    flag: &'static Flag,
+    need: Need,
+}
+
+const fn optional(flag: &'static Flag) -> Use {
+    Use {
+        flag,
+        need: Need::Optional,
+    }
+}
+
+const fn required(flag: &'static Flag) -> Use {
+    Use {
+        flag,
+        need: Need::Required,
+    }
+}
+
+/// What a command does once its command line is checked.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    /// Answers `not-implemented`.
+    NotImplemented,
+    /// Opens `--file` as the first form opens its path.
+    Open,
+}
+
+/// A command of `specs/wolf-command.md#3-commands`.
+struct Command {
+    name: &'static str,
+    summary: &'static str,
+    uses: &'static [Use],
+    /// Flags of which at most one may be given.
+    exclusive: &'static [&'static Flag],
+    action: Action,
+}
+
+/// The flags the first form takes beside the global ones.
+const FIRST_FORM: &[Use] = &[optional(&WAIT)];
+
+/// The `--session` a command requires, defaulting to `WOLF_SESSION_ID`.
+const SESSION_OR_ENV: Use = Use {
+    flag: &SESSION,
+    need: Need::OrEnv(WOLF_SESSION_ID_ENV),
+};
+
+/// Every command, in the order help lists them.
+const COMMANDS: &[Command] = &[
+    Command {
+        name: "list-sessions",
+        summary: "List the machine's sessions, running or saved",
+        uses: &[],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "new-session",
+        summary: "Start a session with no window or tab",
+        uses: &[required(&DIR)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "get-session",
+        summary: "Describe a session",
+        uses: &[SESSION_OR_ENV],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "delete-session",
+        summary: "End a session",
+        uses: &[SESSION_OR_ENV, optional(&FORCE)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "list-windows",
+        summary: "List every window, frontmost first",
+        uses: &[],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "get-window",
+        summary: "Describe a window and its tabs",
+        uses: &[required(&WINDOW)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "new-window",
+        summary: "Open a window with one tab, empty or attached",
+        uses: &[optional(&SESSION), optional(&DIR)],
+        exclusive: &[&SESSION, &DIR],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "close-window",
+        summary: "Close a window",
+        uses: &[required(&WINDOW)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "focus-window",
+        summary: "Raise a window and make it active",
+        uses: &[required(&WINDOW)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "list-tabs",
+        summary: "List every tab, or one window's",
+        uses: &[optional(&WINDOW)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "get-tab",
+        summary: "Describe a tab",
+        uses: &[required(&TAB)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "new-tab",
+        summary: "Open a tab in a window, empty or attached",
+        uses: &[optional(&WINDOW), optional(&SESSION), optional(&DIR)],
+        exclusive: &[&SESSION, &DIR],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "close-tab",
+        summary: "Close a tab",
+        uses: &[required(&TAB)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "focus-tab",
+        summary: "Select a tab and focus its window",
+        uses: &[required(&TAB), optional(&NO_FOCUS_WINDOW)],
+        exclusive: &[],
+        action: Action::NotImplemented,
+    },
+    Command {
+        name: "open-file",
+        summary: "Open a file or directory, as wolf PATH does",
+        uses: &[required(&FILE), optional(&WAIT)],
+        exclusive: &[],
+        action: Action::Open,
+    },
+];
+
+/// The verbs of the reserved words.
+const VERBS: &[&str] = &["get", "list", "new", "delete", "open", "close", "focus"];
+
+/// The nouns of the reserved words, each also reserved with an `s`.
+const NOUNS: &[&str] = &["session", "window", "tab", "file"];
+
+/// Whether `word` is a verb joined to a noun, singular or plural.
+fn is_reserved(word: &str) -> bool {
+    let Some((verb, noun)) = word.split_once('-') else {
+        return false;
+    };
+    VERBS.contains(&verb)
+        && (NOUNS.contains(&noun) || noun.strip_suffix('s').is_some_and(|n| NOUNS.contains(&n)))
+}
+
+/// The command line as scanned: what it asks for, and the first rule it breaks.
+#[derive(Default)]
+struct Parsed {
+    command: Option<&'static Command>,
+    help: bool,
+    json: bool,
+    /// Each flag given, by its long name; a switch's value is empty.
+    values: BTreeMap<&'static str, OsString>,
+    /// The first form's path.
+    path: Option<OsString>,
+    error: Option<String>,
+}
+
+impl Parsed {
+    /// Records `message` unless an earlier error is recorded.
+    fn fail(&mut self, message: String) {
+        self.error.get_or_insert(message);
+    }
+
+    /// The flags this command line's form takes beside the global ones.
+    fn uses(&self) -> &'static [Use] {
+        self.command.map_or(FIRST_FORM, |command| command.uses)
+    }
+
+    fn has(&self, flag: &Flag) -> bool {
+        self.values.contains_key(flag.long)
+    }
+}
+
+/// Scans every argument, recording the first error and going on, so that `help` and `--output`
+/// count wherever they stand.
+fn parse(args: &[OsString]) -> Parsed {
+    let mut parsed = Parsed {
+        command: args
+            .first()
+            .and_then(|arg| arg.to_str())
+            .and_then(|name| COMMANDS.iter().find(|command| command.name == name)),
+        ..Parsed::default()
+    };
+    let mut rest = args[usize::from(parsed.command.is_some())..].iter();
+    let mut paths_only = false;
+    while let Some(arg) = rest.next() {
+        if paths_only {
+            take_path(&mut parsed, arg);
+        } else if arg == "--" {
+            match parsed.command {
+                Some(command) => parsed.fail(format!("{} takes no --", command.name)),
+                None => paths_only = true,
+            }
+        } else if arg == "help" {
+            parsed.help = true;
+        } else if arg == "-" {
+            parsed.fail("a lone - is neither a flag nor a path; write ./- for a file".to_owned());
+        } else if arg.as_encoded_bytes().starts_with(b"-") {
+            take_flag(&mut parsed, arg, &mut rest);
+        } else if let Some(command) = parsed.command {
+            parsed.fail(format!(
+                "{} takes no bare argument such as {}; every parameter is a flag",
+                command.name,
+                arg.to_string_lossy()
+            ));
+        } else if arg.to_str().is_some_and(is_reserved) {
+            parsed.fail(format!(
+                "{} is a reserved word, not a command or a path; write ./{0} to open a file \
+                 of that name",
+                arg.to_string_lossy()
+            ));
+        } else {
+            take_path(&mut parsed, arg);
+        }
+    }
+    parsed
+}
+
+/// Takes `arg` as the first form's path.
+fn take_path(parsed: &mut Parsed, arg: &OsString) {
+    if arg.is_empty() {
+        parsed.fail("the path is empty".to_owned());
+    } else if parsed.path.is_some() {
+        parsed.fail("only one path can be opened".to_owned());
+    } else {
+        parsed.path = Some(arg.clone());
+    }
+}
+
+/// Takes the flag `arg`, and its value from `=VALUE` or from `rest`.
+fn take_flag<'a>(
+    parsed: &mut Parsed,
+    arg: &OsString,
+    rest: &mut impl Iterator<Item = &'a OsString>,
+) {
+    let text = arg.to_string_lossy();
+    let (flag, inline) = if let Some(long) = text.strip_prefix("--") {
+        let (name, inline) = match long.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (long, None),
+        };
+        (FLAGS.iter().find(|flag| flag.long == name), inline)
+    } else {
+        let mut letters = text[1..].chars();
+        let (Some(letter), None) = (letters.next(), letters.next()) else {
+            parsed.fail(format!(
+                "{text}: a short flag is one letter, and its value is the next argument"
+            ));
+            return;
+        };
+        (FLAGS.iter().find(|flag| flag.letter == letter), None)
+    };
+    let Some(flag) = flag.copied() else {
+        parsed.fail(format!("unknown flag {text}"));
+        return;
+    };
+    let value = match (flag.value, inline) {
+        (Value::Switch, Some(_)) => {
+            parsed.fail(format!("--{} takes no value", flag.long));
+            return;
+        }
+        (Value::Switch, None) => OsString::new(),
+        (_, Some(value)) => OsString::from(value),
+        (_, None) => match rest.next() {
+            Some(value) => value.clone(),
+            None => {
+                parsed.fail(format!("--{} needs a value", flag.long));
+                return;
+            }
+        },
+    };
+    if !flag.global && !parsed.uses().iter().any(|u| u.flag.long == flag.long) {
+        let form = parsed
+            .command
+            .map_or("wolf without a command", |command| command.name);
+        parsed.fail(format!("{form} takes no --{}", flag.long));
+        return;
+    }
+    if flag.long == HELP.long {
+        parsed.help = true;
+        return;
+    }
+    if parsed.has(flag) {
+        parsed.fail(format!("--{} is given twice", flag.long));
+        return;
+    }
+    if let Err(message) = check_value(parsed, flag, &value) {
+        parsed.fail(message);
+        return;
+    }
+    parsed.values.insert(flag.long, value);
+}
+
+/// Checks `value` against `flag`'s kind, and sets the output from `--output`.
+fn check_value(parsed: &mut Parsed, flag: &Flag, value: &OsString) -> Result<(), String> {
+    match flag.value {
+        Value::Switch => Ok(()),
+        Value::Path(_) | Value::Machine if value.is_empty() => {
+            Err(format!("--{} needs a non-empty value", flag.long))
+        }
+        Value::Path(_) | Value::Machine => Ok(()),
+        Value::Id(valid) => match value.to_str() {
+            Some(text) if valid(text) => Ok(()),
+            _ => Err(format!(
+                "--{} takes a full ID in the 8-4-4-4-12 form, not {}",
+                flag.long,
+                value.to_string_lossy()
+            )),
+        },
+        Value::Output if value == "json" => {
+            parsed.json = true;
+            Ok(())
+        }
+        Value::Output if value == "text" => Ok(()),
+        Value::Output => Err(format!(
+            "--output takes json or text, not {}",
+            value.to_string_lossy()
+        )),
+    }
+}
+
+/// What a run that succeeds prints.
+enum Answer {
+    Help(String),
+    Opened,
+}
+
+/// The JSON object of a success of `open-file` or the first form.
+#[derive(Serialize)]
+struct Opened {
+    session: Option<SessionId>,
+    window: Option<WindowId>,
+    tab: Option<TabId>,
+}
+
+/// Answers `parsed`: help, a usage error, a command not carried out, or the request's outcome.
+fn answer(parsed: &Parsed) -> Result<Answer, (ErrorCode, String)> {
+    if parsed.help {
+        return Ok(Answer::Help(match parsed.command {
+            Some(command) => command_help(command),
+            None => general_help(),
+        }));
+    }
+    let usage = |message: String| (ErrorCode::Usage, message);
+    if let Some(message) = &parsed.error {
+        return Err(usage(message.clone()));
+    }
+    let request = check(parsed).map_err(usage)?;
+    if parsed.has(&HOST) {
+        return Err(usage(
+            "--host is not implemented: commands reach this machine's Wolf only".to_owned(),
+        ));
+    }
+    let Some(request) = request else {
+        let name = parsed.command.map_or("wolf", |command| command.name);
+        return Err((
+            ErrorCode::NotImplemented,
+            format!("{name} is not implemented"),
+        ));
+    };
+    let Some(state) = state_dir() else {
+        return Err((
+            ErrorCode::Unreachable,
+            "cannot find Wolf's state directory".to_owned(),
+        ));
+    };
+    let mut client = connect(&state).map_err(|e| (ErrorCode::Unreachable, e.to_string()))?;
+    converse(&mut client, &request)?;
+    Ok(Answer::Opened)
+}
+
+/// Checks the rules of a command or the first form beyond the grammar, and returns the request
+/// one that opens sends.
+fn check(parsed: &Parsed) -> Result<Option<OpenRequest>, String> {
+    let wait = parsed.has(&WAIT);
+    let Some(command) = parsed.command else {
+        if wait && parsed.path.is_none() {
+            return Err("--wait needs a file".to_owned());
+        }
+        let path = parsed.path.clone();
+        return build_request(Invocation { wait, path }).map(Some);
+    };
+    for used in command.uses {
+        let given = parsed.has(used.flag);
+        let long = used.flag.long;
+        match used.need {
+            Need::Optional => {}
+            Need::Required if !given => return Err(format!("{} needs --{long}", command.name)),
+            Need::Required => {}
+            Need::OrEnv(env) => {
+                let valid = match used.flag.value {
+                    Value::Id(valid) => std::env::var(env).is_ok_and(|text| valid(&text)),
+                    _ => std::env::var_os(env).is_some_and(|value| !value.is_empty()),
+                };
+                if !given && !valid {
+                    return Err(format!(
+                        "{} needs --{long}, or {env} set to a valid one",
+                        command.name
+                    ));
+                }
+            }
+        }
+    }
+    let exclusive: Vec<String> = command
+        .exclusive
+        .iter()
+        .map(|flag| format!("--{}", flag.long))
+        .collect();
+    if command.exclusive.iter().filter(|f| parsed.has(f)).count() > 1 {
+        return Err(format!(
+            "{} takes at most one of {}",
+            command.name,
+            exclusive.join(" and ")
+        ));
+    }
+    match command.action {
+        Action::NotImplemented => Ok(None),
+        Action::Open => {
+            let path = parsed.values.get(FILE.long).cloned();
+            build_request(Invocation { wait, path }).map(Some)
+        }
+    }
+}
+
+/// What a command line that opens asks for.
 struct Invocation {
     wait: bool,
     path: Option<OsString>,
-}
-
-/// Scans `args` left to right; `--` ends the options.
-fn parse_args(args: impl Iterator<Item = OsString>) -> Result<Invocation, String> {
-    let mut wait = false;
-    let mut path = None;
-    let mut options = true;
-    for arg in args {
-        if options && arg == "--" {
-            options = false;
-        } else if options && arg == "--wait" {
-            if wait {
-                return Err("--wait is given twice".to_owned());
-            }
-            wait = true;
-        } else if options && arg.as_encoded_bytes().starts_with(b"-") {
-            return Err(format!("unknown option {}", arg.to_string_lossy()));
-        } else if arg.is_empty() {
-            return Err("the path is empty".to_owned());
-        } else if path.is_some() {
-            return Err("only one path can be opened".to_owned());
-        } else {
-            path = Some(arg);
-        }
-    }
-    if wait && path.is_none() {
-        return Err("--wait needs a file".to_owned());
-    }
-    Ok(Invocation { wait, path })
 }
 
 /// The request `invocation` makes, its path made absolute against the working directory.
@@ -204,71 +779,214 @@ fn connect(state: &Path) -> Result<OpenClient, OpenChannelError> {
     }
 }
 
-/// Sends `request` and maps the replies to the exit status.
-fn converse(client: &mut OpenClient, request: &OpenRequest) -> u8 {
+/// Sends `request` and reads the replies, to their end for a wait.
+fn converse(client: &mut OpenClient, request: &OpenRequest) -> Result<(), (ErrorCode, String)> {
+    let unreachable = |message: String| (ErrorCode::Unreachable, message);
     let taken = client
         .set_read_timeout(Some(REPLY_TIMEOUT))
         .and_then(|()| client.send(request))
         .and_then(|()| client.read_reply());
     match taken {
         Ok(Some(OpenReply::Taken)) => {}
-        Ok(Some(OpenReply::Refused { message })) => return fail(EXIT_REFUSED, &message),
+        Ok(Some(OpenReply::Error { code, message })) => return Err((code, message)),
         Ok(Some(reply)) => {
-            return fail(
-                EXIT_REFUSED,
-                &format!("Wolf replied {reply:?} before taking it"),
-            )
+            return Err(unreachable(format!(
+                "Wolf replied {reply:?} before taking it"
+            )))
         }
         Ok(None) => {
-            return fail(
-                EXIT_REFUSED,
-                "Wolf closed the connection without taking the request",
-            )
+            return Err(unreachable(
+                "Wolf closed the connection without taking the request".to_owned(),
+            ))
         }
-        Err(e) => return fail(EXIT_REFUSED, &format!("no answer from Wolf: {e}")),
+        Err(e) => return Err(unreachable(format!("no answer from Wolf: {e}"))),
     }
     if !request.wait {
-        return EXIT_OK;
+        return Ok(());
     }
+    let wait_failed = |message: String| (ErrorCode::WaitFailed, message);
     // macOS fails this with EINVAL once Wolf has closed, and the buffered replies still read.
     let _ = client.set_read_timeout(None);
     match client.read_reply() {
-        Ok(Some(OpenReply::WaitEnded { status: 0 })) => EXIT_OK,
-        Ok(Some(OpenReply::WaitEnded { .. })) => EXIT_WAIT_FAILED,
-        Ok(Some(OpenReply::Refused { message })) => fail(EXIT_REFUSED, &message),
-        Ok(Some(OpenReply::Taken)) => fail(EXIT_WAIT_FAILED, "Wolf took the request twice"),
-        Ok(None) => fail(
-            EXIT_WAIT_FAILED,
-            "Wolf closed the connection during the wait",
-        ),
-        Err(e) => fail(EXIT_WAIT_FAILED, &format!("the wait failed: {e}")),
+        Ok(Some(OpenReply::WaitEnded { status: 0 })) => Ok(()),
+        Ok(Some(OpenReply::WaitEnded { status })) => Err(wait_failed(format!(
+            "the wait ended without the buffer closing, with status {status}"
+        ))),
+        Ok(Some(OpenReply::Error { code, message })) => Err((code, message)),
+        Ok(Some(OpenReply::Taken)) => Err(wait_failed("Wolf took the request twice".to_owned())),
+        Ok(None) => Err(wait_failed(
+            "Wolf closed the connection during the wait".to_owned(),
+        )),
+        Err(e) => Err(wait_failed(format!("the wait failed: {e}"))),
     }
 }
 
-/// Prints `message` to stderr and returns `status`.
-fn fail(status: u8, message: &str) -> u8 {
-    eprintln!("wolf: {message}");
-    status
+/// The exit status of a failure with `code`, as
+/// `specs/wolf-command.md#5-exit-statuses-and-error-codes` gives it.
+fn exit_status(code: ErrorCode) -> u8 {
+    match code {
+        ErrorCode::WaitFailed => 1,
+        ErrorCode::Usage
+        | ErrorCode::NotImplemented
+        | ErrorCode::Unreachable
+        | ErrorCode::BadRequest => 2,
+    }
 }
 
-fn run() -> u8 {
-    let request = match parse_args(std::env::args_os().skip(1)).and_then(build_request) {
-        Ok(request) => request,
-        Err(message) => {
-            eprintln!("wolf: {message}\n{USAGE}");
-            return EXIT_REFUSED;
+/// `-x, --long VALUE`, as help writes a flag.
+fn flag_name(flag: &Flag) -> String {
+    let value = flag.value.placeholder();
+    let space = if value.is_empty() { "" } else { " " };
+    format!("-{}, --{}{space}{value}", flag.letter, flag.long)
+}
+
+/// One help line per flag, its name padded to one column.
+fn flag_lines(help: &mut String, flags: &[(&Flag, String)]) {
+    let width = flags
+        .iter()
+        .map(|(flag, _)| flag_name(flag).len())
+        .max()
+        .unwrap_or(0);
+    for (flag, note) in flags {
+        let _ = writeln!(help, "  {:width$}  {}{note}", flag_name(flag), flag.help);
+    }
+}
+
+/// The global flags, each with no note.
+fn global_flags() -> impl Iterator<Item = (&'static Flag, String)> {
+    FLAGS
+        .iter()
+        .copied()
+        .filter(|flag| flag.global)
+        .map(|flag| (flag, String::new()))
+}
+
+/// The general help: the forms, every command and the first form's flags.
+fn general_help() -> String {
+    let mut help = format!(
+        "{USAGE}\n       wolf COMMAND [FLAGS]\n       wolf [COMMAND] help\n\n\
+         Opens PATH in Wolf, or launches or activates Wolf with no PATH.\n\nCommands:\n"
+    );
+    let width = COMMANDS.iter().map(|c| c.name.len()).max().unwrap_or(0);
+    for command in COMMANDS {
+        let note = match command.action {
+            Action::NotImplemented => " (not implemented)",
+            Action::Open => "",
+        };
+        let _ = writeln!(help, "  {:width$}  {}{note}", command.name, command.summary);
+    }
+    help.push_str("\nFlags:\n");
+    let flags: Vec<_> = global_flags()
+        .chain(FIRST_FORM.iter().map(|u| (u.flag, String::new())))
+        .collect();
+    flag_lines(&mut help, &flags);
+    help.push_str("\nRun `wolf COMMAND help` for a command's flags.\n");
+    help
+}
+
+/// The usage line of `command`.
+fn command_usage(command: &Command) -> String {
+    let mut line = format!("usage: wolf {}", command.name);
+    for used in command.uses {
+        let name = format!("--{} {}", used.flag.long, used.flag.value.placeholder());
+        let name = name.trim_end();
+        match used.need {
+            Need::Required => line.push_str(&format!(" {name}")),
+            Need::Optional | Need::OrEnv(_) => line.push_str(&format!(" [{name}]")),
         }
+    }
+    line.push_str(" [FLAGS]");
+    line
+}
+
+/// A command's help: its usage line, what it does, and its flags and the global ones.
+fn command_help(command: &Command) -> String {
+    let status = match command.action {
+        Action::NotImplemented => " Not implemented.",
+        Action::Open => "",
     };
-    let Some(state) = state_dir() else {
-        return fail(EXIT_REFUSED, "cannot find Wolf's state directory");
-    };
-    let mut client = match connect(&state) {
-        Ok(client) => client,
-        Err(e) => return fail(EXIT_REFUSED, &e.to_string()),
-    };
-    converse(&mut client, &request)
+    let mut help = format!(
+        "{}\n\n{}.{status}\n\nFlags:\n",
+        command_usage(command),
+        command.summary
+    );
+    let flags: Vec<_> = command
+        .uses
+        .iter()
+        .map(|used| {
+            let note = match used.need {
+                Need::Optional => String::new(),
+                Need::Required => " (required)".to_owned(),
+                Need::OrEnv(env) => format!(" (required; defaults to {env})"),
+            };
+            (used.flag, note)
+        })
+        .chain(global_flags())
+        .collect();
+    flag_lines(&mut help, &flags);
+    if let [first, rest @ ..] = command.exclusive {
+        let rest: Vec<String> = rest.iter().map(|f| format!("--{}", f.long)).collect();
+        let _ = writeln!(
+            help,
+            "\nAt most one of --{} and {} may be given.",
+            first.long,
+            rest.join(" and ")
+        );
+    }
+    help
+}
+
+/// Prints `value` as two-space indented JSON on stdout.
+fn print_json(value: &impl Serialize) {
+    if let Ok(text) = serde_json::to_string_pretty(value) {
+        let _ = writeln!(io::stdout(), "{text}");
+    }
+}
+
+/// Prints `outcome` in the output `parsed` asks for, and returns the exit status.
+fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
+    match outcome {
+        Ok(Answer::Help(help)) => {
+            if parsed.json {
+                print_json(&serde_json::json!({ "help": help }));
+            } else {
+                let _ = write!(io::stdout(), "{help}");
+            }
+            0
+        }
+        Ok(Answer::Opened) => {
+            if parsed.json {
+                print_json(&Opened {
+                    session: None,
+                    window: None,
+                    tab: None,
+                });
+            }
+            0
+        }
+        Err((code, message)) => {
+            if parsed.json {
+                print_json(&serde_json::json!({ "error": { "code": code, "message": message } }));
+            } else if code == ErrorCode::Usage {
+                let (usage, help) = match parsed.command {
+                    Some(command) => (
+                        command_usage(command),
+                        format!("wolf {} help", command.name),
+                    ),
+                    None => (USAGE.to_owned(), "wolf help".to_owned()),
+                };
+                eprintln!("wolf: {message}\n{usage}\nRun `{help}` for help.");
+            } else {
+                eprintln!("wolf: {message}");
+            }
+            exit_status(code)
+        }
+    }
 }
 
 fn main() -> ExitCode {
-    ExitCode::from(run())
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    let parsed = parse(&args);
+    let outcome = answer(&parsed);
+    ExitCode::from(print(&parsed, outcome))
 }

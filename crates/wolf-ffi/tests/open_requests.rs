@@ -280,7 +280,10 @@ fn a_tab_id_drains_lowercase() {
     send(&state, &request(Some(file.clone()), Some(sent)));
     send_raw(
         &state,
-        &format!("{{\"path\":\"{}\",\"tab_id\":\"{upper}\"}}", file.display()),
+        &format!(
+            "{{\"command\":\"open-file\",\"path\":\"{}\",\"tab_id\":\"{upper}\"}}",
+            file.display()
+        ),
     );
     send(&state, &request(Some(file.clone()), None));
     let items = drain(3);
