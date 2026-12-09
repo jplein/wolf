@@ -69,8 +69,9 @@ final class TabCore {
   let launchCwd: String
 
   /// The tab's ID (`specs/cli-and-file-open.md` §3), which every terminal session the core
-  /// starts sees as `WOLF_TAB_ID`. Assigned once at `start`, before any view can start a
-  /// session, and kept by a crash restart, since the tab is the same tab.
+  /// starts sees as `WOLF_TAB_ID`: a restored tab's saved ID, else a fresh one. Assigned once
+  /// at `start`, before any view can start a session, and kept by a crash restart, since the
+  /// tab is the same tab.
   let wolfTabId: String
 
   /// The tab this core serves. Weak: the tab's controller holds the core strongly.
@@ -93,9 +94,10 @@ final class TabCore {
 
   /// Starts a FRESH captive Neovim at `launchCwd` and registers it in
   /// `WindowRegistry` under its wake token. The ONLY caller of `wolf_ffi_start`.
-  /// Returns `nil` when the core fails to start (the caller then decides whether
-  /// to present a fatal alert).
-  static func start(launchCwd: String, coordinator: AppDelegate?) -> TabCore? {
+  /// `tabId` is a restored tab's saved ID, which the core keeps when it parses; `""` gives
+  /// a fresh one. Returns `nil` when the core fails to start (the caller then decides
+  /// whether to present a fatal alert).
+  static func start(launchCwd: String, tabId: String = "", coordinator: AppDelegate?) -> TabCore? {
     // Point wolf-core at the bundled Neovim unless a developer has already
     // exported `WOLF_NVIM_BIN`, so the dev override wins.
     if let bin = Self.nvimBinPath() {
@@ -120,7 +122,7 @@ final class TabCore {
     let token = handle.wake_token()
     let tabCore = TabCore(
       handle: handle, wakeToken: token, launchCwd: launchCwd,
-      wolfTabId: handle.assign_tab_id().toString(), coordinator: coordinator)
+      wolfTabId: handle.assign_tab_id(tabId).toString(), coordinator: coordinator)
     WindowRegistry.shared.register(tabCore, token: token)
     return tabCore
   }

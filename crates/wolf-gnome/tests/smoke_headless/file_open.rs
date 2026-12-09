@@ -387,6 +387,7 @@ fn fo_tab(
     zoomed: Option<usize>,
 ) -> Tab {
     Tab {
+        id: wolf_core::TabId::random(),
         directory: directory.to_owned(),
         content: TabContent {
             root,
@@ -400,6 +401,7 @@ fn fo_tab(
 /// A planted window of `tabs`, `active_tab` selected, at [`FO_WINDOW_SIZE`].
 fn fo_window(tabs: Vec<Tab>, active_tab: usize) -> Window {
     Window {
+        id: wolf_core::WindowId::random(),
         frame: Frame {
             x: None,
             y: None,

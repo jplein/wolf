@@ -15,7 +15,7 @@
 //! build is neither read nor written by this store for the rest of the process,
 //! and the other table still is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -28,7 +28,7 @@ use crate::app_state::{
     self, Layout, Node, Pane, ProjectState, Tab, TabEntry, Window, WindowEntry, WindowState,
 };
 use crate::db::{Table, TablePolicy, TableSpec};
-use crate::tab_id::TabId;
+use crate::ids::{TabId, WindowId};
 
 /// The most rows `project_state` keeps; each write deletes the least recently
 /// used beyond it.
@@ -166,6 +166,10 @@ impl AppStateStore {
     /// The saved window state, for launch. `None` when nothing is saved, when the
     /// row is not a window state, or when `window_state` was written by a newer
     /// build. A window that does not parse is skipped, and the others are read.
+    ///
+    /// A window or tab with no ID, a malformed one, or one an earlier window or tab holds,
+    /// reads with a fresh ID. A row written without IDs reads fresh ones at each read until a
+    /// write saves them.
     #[must_use]
     pub fn window_state(&self) -> Option<WindowState> {
         let table = &self.inner.table;
@@ -189,7 +193,9 @@ impl AppStateStore {
             .iter()
             .filter_map(parse_window)
             .collect();
-        Some(WindowState { windows })
+        let mut state = WindowState { windows };
+        distinct_ids(&mut state);
+        Some(state)
     }
 
     /// `directory`'s project state, for Open Folder, which also marks it the most
@@ -315,6 +321,24 @@ fn parse_window(value: &serde_json::Value) -> Option<Window> {
     Window::deserialize(value)
         .map_err(|e| tracing::debug!(error = %e, "a saved window does not parse; skipping it"))
         .ok()
+}
+
+/// Gives every window of `state` whose ID an earlier window holds a fresh ID, and every tab
+/// whose ID an earlier tab holds, in any window, a fresh one, walking in stored order. A row
+/// written without IDs reads fresh ones at each read until a write saves them.
+fn distinct_ids(state: &mut WindowState) {
+    let mut windows = HashSet::new();
+    let mut tabs = HashSet::new();
+    for window in &mut state.windows {
+        while !windows.insert(window.id) {
+            window.id = WindowId::random();
+        }
+        for tab in &mut window.tabs {
+            while !tabs.insert(tab.id) {
+                tab.id = TabId::random();
+            }
+        }
+    }
 }
 
 /// Replaces every number of `state` that is not finite, which JSON cannot hold:

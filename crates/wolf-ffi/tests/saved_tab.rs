@@ -9,6 +9,9 @@
 //! pane as its root, which only the core's capture supplies: the builder hands it no directory
 //! and no pane. The handle then reports a saved tab.
 //!
+//! The tab is given a saved ID in uppercase, as a restore hands it, and `assign_tab_id` returns
+//! it lowercase. The written window carries the ID it was added with, and its tab that ID.
+//!
 //! The window is committed once, before the core has synced its panes, so the tab is written
 //! when the core posts it, with no second commit.
 //!
@@ -31,6 +34,12 @@ const EDIT: u8 = 0;
 
 /// The saved geometry of the one window the commit submits.
 const WIN_FRAME: (f64, f64, f64, f64) = (100.0, 200.0, 800.0, 600.0);
+
+/// The saved ID the core's tab is restored with, uppercase, as a parse accepts it.
+const SAVED_TAB_ID: &str = "5E8D7C6B-4A39-4281-9F0E-1D2C3B4A5968";
+
+/// The ID the one window is added with.
+const WINDOW_ID: &str = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d";
 
 /// The first written window's first tab as `(directory, root is a pane, root's pane kind)`, or
 /// `None` when no window or no tab was written.
@@ -62,14 +71,25 @@ fn a_core_tab_commits_through_the_bridge() {
         .to_string_lossy()
         .into_owned();
     let handle = start_attached(cwd.path());
-    let id = handle.assign_tab_id();
-    assert!(
-        !id.is_empty(),
-        "premise: assign_tab_id on a live handle must give the tab an ID"
+    let id = handle.assign_tab_id(SAVED_TAB_ID.to_owned());
+    assert_eq!(
+        id,
+        SAVED_TAB_ID.to_lowercase(),
+        "assign_tab_id on a live handle must give the tab the saved ID it was handed, lowercase. \
+         A fresh ID means the saved one is ignored, so a restored tab's WOLF_TAB_ID would not \
+         name it; \"\" means the handle took itself for shut down"
     );
 
     wolf_ffi_app_state_begin();
-    wolf_ffi_app_state_add_window(true, WIN_FRAME.0, WIN_FRAME.1, WIN_FRAME.2, WIN_FRAME.3, 0);
+    wolf_ffi_app_state_add_window(
+        WINDOW_ID.to_owned(),
+        true,
+        WIN_FRAME.0,
+        WIN_FRAME.1,
+        WIN_FRAME.2,
+        WIN_FRAME.3,
+        0,
+    );
     wolf_ffi_app_state_add_core_tab(id.clone());
     wolf_ffi_app_state_push_recency(0);
     wolf_ffi_app_state_commit();
@@ -98,6 +118,18 @@ fn a_core_tab_commits_through_the_bridge() {
     assert!(
         handle.has_saved_tab(),
         "once its tab is written, the handle must report a saved tab"
+    );
+    let windows = wolf_ffi_app_state_window_state().windows();
+    let written: Vec<(String, Vec<String>)> = windows
+        .iter()
+        .map(|w| (w.id(), w.tabs().iter().map(|t| t.id()).collect()))
+        .collect();
+    assert_eq!(
+        written,
+        vec![(WINDOW_ID.to_owned(), vec![id.clone()])],
+        "the written window must carry the ID it was added with, and its tab the ID \
+         assign_tab_id gave the core, as (window, [tabs]). Another window ID means the builder \
+         drops the window's ID; another tab ID that the core's tab is not written under its ID"
     );
 
     handle.shutdown();

@@ -123,6 +123,15 @@ public enum SessionSeam {
     }
   }
 
+  /// The ID an orphan window, the saved tabs of one saved window that no live view took, is
+  /// written with: the saved window's ID `saved` when none of its tabs opened, else a fresh one
+  /// from `mint`, since the tab group of the tabs that opened holds the saved ID.
+  public static func orphanWindowId(saved: String, anyMaterialized: Bool, mint: () -> String)
+    -> String
+  {
+    anyMaterialized ? mint() : saved
+  }
+
   /// Every saved slot without a live view, grouped by saved window, with groups and
   /// positions in ascending saved order. A window with no orphan yields no group.
   public static func orphanedSlots(savedTabCounts: [Int], materialized: Set<TabSlot>)
@@ -148,13 +157,16 @@ public enum SessionSeam {
     }
   }
 
-  /// One live window: its normal frame, its tabs in tab-bar order, and the selected tab's id.
+  /// One live window: its ID, its normal frame, its tabs in tab-bar order, and the selected
+  /// tab's id.
   public struct LiveWindow: Equatable {
+    public let id: String
     public let frame: CGRect
     public let tabs: [LiveTab]
     public let selected: Int?
 
-    public init(frame: CGRect, tabs: [LiveTab], selected: Int?) {
+    public init(id: String, frame: CGRect, tabs: [LiveTab], selected: Int?) {
+      self.id = id
       self.frame = frame
       self.tabs = tabs
       self.selected = selected
@@ -163,10 +175,10 @@ public enum SessionSeam {
 
   /// The windows a commit writes, frontmost first, with minimized windows behind the rest.
   ///
-  /// Each live window names every tab by its core's tab ID, and is dropped when it has none; the
-  /// store leaves out a tab whose core has posted nothing (`app_state::join_windows`). Its
-  /// `activeTab` is the selected tab's index, or the most recently focused tab's when none is
-  /// selected. `orphans`, the saved windows no live view took, merge in after the live windows
+  /// Each window carries its live window's ID. Each live window names every tab by its core's
+  /// tab ID, and is dropped when it has none; the store leaves out a tab whose core has posted
+  /// nothing (`app_state::join_windows`). Its `activeTab` is the selected tab's index, or the
+  /// most recently focused tab's when none is selected. `orphans`, the saved windows no live view took, merge in after the live windows
   /// of their class, minimized or not, keeping their own order.
   public static func windowState(
     live: [LiveWindow], stacking: StackingOrder, orphans: [WindowStateCodec.Window]
@@ -179,8 +191,9 @@ public enum SessionSeam {
       let recency = stacking.recency(ids)
       let active = window.selected.flatMap { ids.firstIndex(of: $0) } ?? recency[0]
       return WindowStateCodec.Window(
-        frame: window.frame, activeTab: active, minimized: stacking.isMinimized(ids),
-        tabs: window.tabs.map { .core(id: $0.wolfTabId) }, recency: recency)
+        id: window.id, frame: window.frame, activeTab: active,
+        minimized: stacking.isMinimized(ids), tabs: window.tabs.map { .core(id: $0.wolfTabId) },
+        recency: recency)
     }
     return windows.filter { !$0.minimized } + orphans.filter { !$0.minimized }
       + windows.filter(\.minimized) + orphans.filter(\.minimized)

@@ -3117,6 +3117,7 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
         .to_owned();
 
     let planted_window = |file: &str| Window {
+        id: wolf_core::WindowId::random(),
         frame: Frame {
             x: None,
             y: None,
@@ -3126,6 +3127,7 @@ fn three_windows_restore_in_their_stacking_order_under_cage() {
         active_tab: 0,
         minimized: false,
         tabs: vec![Tab {
+            id: wolf_core::TabId::random(),
             directory: project_str.clone(),
             content: TabContent {
                 root: Some(Node::Pane(Pane::Edit {

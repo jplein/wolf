@@ -114,6 +114,7 @@ pub(crate) fn tab_bar_band() -> SampleRect {
 /// A saved tab on `directory` with its sidebar hidden, so no root row draws its name.
 fn hidden_sidebar_tab(directory: &str) -> Tab {
     Tab {
+        id: wolf_core::TabId::random(),
         directory: directory.to_owned(),
         content: TabContent {
             sidebar: Sidebar {

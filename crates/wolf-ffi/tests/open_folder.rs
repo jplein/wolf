@@ -28,9 +28,17 @@ const UNSEEN: &str = "/ffi/open/unseen";
 
 /// Pushes a window whose `active_tab` is `active`, holding `tabs` in order, with `recency`.
 fn push_window(active: u32, tabs: &[&str], recency: &[u32]) {
-    wolf_ffi_app_state_add_window(true, 0.0, 0.0, 800.0, 600.0, active);
+    wolf_ffi_app_state_add_window(String::new(), true, 0.0, 0.0, 800.0, 600.0, active);
     for directory in tabs {
-        wolf_ffi_app_state_add_tab((*directory).to_owned(), true, REF_NONE, 0, REF_NONE, 0);
+        wolf_ffi_app_state_add_tab(
+            String::new(),
+            (*directory).to_owned(),
+            true,
+            REF_NONE,
+            0,
+            REF_NONE,
+            0,
+        );
     }
     for &tab in recency {
         wolf_ffi_app_state_push_recency(tab);

@@ -67,7 +67,8 @@
 //! - [`api`]: the FFI-shaped front-end surface ([`WolfCore`]).
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
 //! - [`state`]: the platform state directory and the directories Wolf keeps under it.
-//! - [`tab_id`]: the random ID of a tab ([`TabId`]), which its terminal sessions carry.
+//! - [`ids`]: the random IDs of a window and a tab ([`WindowId`], [`TabId`]), which the window
+//!   state saves and a tab's terminal sessions carry.
 //! - [`file_open`]: the rules that place a path opened from outside Wolf: directory versus
 //!   file, the project directory, and the pane.
 //! - [`open_channel`]: the socket the `wolf` command reaches a running Wolf through, its
@@ -84,6 +85,7 @@ mod db;
 pub mod file_open;
 pub mod files;
 mod highlight_cache;
+pub mod ids;
 pub mod input;
 pub mod layout;
 pub mod licenses;
@@ -111,7 +113,6 @@ pub mod search;
 pub mod search_tree;
 pub mod shared;
 pub mod state;
-pub mod tab_id;
 pub mod terminal;
 pub mod tree;
 
@@ -128,6 +129,7 @@ pub use config::{
 };
 pub use file_open::{choose_pane, project_directory, OpenTarget, PaneChoice, PanePlacement};
 pub use files::{FileEntry, FileSearch, FileSearchReadGuard};
+pub use ids::{TabId, WindowId, WOLF_TAB_ID_ENV};
 pub use input::{
     key_to_notation, InputEvent, Key, KeyEvent, MouseAction, MouseButton, MouseEvent,
     ScrollDirection, ScrollEvent,
@@ -188,7 +190,6 @@ pub use state::{
     backup_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir, spell_dir, state_dir,
     INIT_USER_FILE_NAME,
 };
-pub use tab_id::{TabId, WOLF_TAB_ID_ENV};
 pub use terminal::{
     terminfo_dir_from_env, TerminalCell, TerminalCellWidth, TerminalCommand, TerminalCursor,
     TerminalCursorStyle, TerminalFrame, TerminalId, TerminalInfo, TerminalMouseEvent,

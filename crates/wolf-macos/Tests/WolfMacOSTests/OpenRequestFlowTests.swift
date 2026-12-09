@@ -185,7 +185,7 @@ private struct RoutedTab {
 
   init(fixture: TerminalViewFixture, directory: String, decoyDirectory: String) {
     self.fixture = fixture
-    tabId = fixture.handle.assign_tab_id().toString()
+    tabId = fixture.handle.assign_tab_id("").toString()
     self.directory = directory
     self.decoyDirectory = decoyDirectory
     tabIds = [tabId: Self.id, UUID().uuidString.lowercased(): Self.decoyId]
@@ -604,7 +604,7 @@ final class OpenRequestFlowTests: XCTestCase {
       focused: .pane(1))
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
+        id: "", frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
         minimized: false, tabs: [.saved(saved)], recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window state must flush")

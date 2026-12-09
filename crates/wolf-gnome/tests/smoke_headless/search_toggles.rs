@@ -1310,6 +1310,7 @@ fn a_restored_search_sidebar_runs_its_query_under_cage() {
         windows: vec![planted_window(
             0,
             vec![Tab {
+                id: wolf_core::TabId::random(),
                 directory: project,
                 content: TabContent {
                     root: Some(Node::Pane(Pane::Edit {

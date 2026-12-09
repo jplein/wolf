@@ -23,8 +23,8 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::file_open::OpenTarget;
+use crate::ids::TabId;
 use crate::shared::WakeFn;
-use crate::tab_id::TabId;
 
 /// The socket's file name inside the state directory.
 pub const OPEN_SOCKET_NAME: &str = "wolf.sock";

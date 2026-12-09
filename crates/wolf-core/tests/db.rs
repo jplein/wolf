@@ -46,7 +46,7 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use wolf_core::app_state::{Frame, Tab, TabContent, Window, WindowEntry, WindowState};
-use wolf_core::{AppStateStore, CommandMru, MruStore, RecentDirs};
+use wolf_core::{AppStateStore, CommandMru, MruStore, RecentDirs, TabId, WindowId};
 
 /// The shared database's file name, from `specs/application-state.md` §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -539,6 +539,7 @@ fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
 
     let tree = WindowState {
         windows: vec![Window {
+            id: WindowId::random(),
             frame: Frame {
                 x: Some(10.0),
                 y: Some(20.0),
@@ -548,6 +549,7 @@ fn a_store_left_on_an_unlinked_file_writes_to_the_replacement() {
             active_tab: 0,
             minimized: false,
             tabs: vec![Tab {
+                id: TabId::random(),
                 directory: String::new(),
                 content: TabContent::default(),
             }],

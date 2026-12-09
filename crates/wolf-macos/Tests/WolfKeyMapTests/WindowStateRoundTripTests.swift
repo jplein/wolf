@@ -35,19 +35,21 @@ private enum StateDirFence {
 ///
 /// The store and its project-state rows outlive a test, so every test names its directories
 /// with a UUID, and every live window list is passed out of stacking order, so only the
-/// stacking can put it right.
+/// stacking can put it right. Every window and saved tab carries a UUID of its own as its ID,
+/// since a loaded window and tab carry theirs.
 final class WindowStateRoundTripTests: XCTestCase {
 
   /// One loaded window without its rebuilds, so that two loads compare.
   private struct Loaded: Equatable, CustomStringConvertible {
+    let id: String
     let frame: CGRect?
     let activeTab: Int
     let minimized: Bool
     let tabs: [RestoreSeam.SavedTab]
 
     var description: String {
-      "frame \(String(describing: frame)), active \(activeTab), minimized \(minimized), "
-        + "tabs \(tabs.map(\.cwd))"
+      "id \(id), frame \(String(describing: frame)), active \(activeTab), "
+        + "minimized \(minimized), tabs \(tabs.map(\.cwd)), tab ids \(tabs.map(\.id))"
     }
   }
 
@@ -68,18 +70,24 @@ final class WindowStateRoundTripTests: XCTestCase {
     "/wolf-window-state-test/\(UUID().uuidString)/\(name)"
   }
 
+  /// A fresh window or tab ID, lowercase as the store writes it.
+  private func newId() -> String {
+    UUID().uuidString.lowercased()
+  }
+
   /// The saved window state as the launch reads it.
   private func load() -> [Loaded] {
     WindowStateCodec.load(wolf_ffi_app_state_window_state()).map {
       Loaded(
-        frame: $0.frame, activeTab: $0.activeTab, minimized: $0.minimized,
+        id: $0.id, frame: $0.frame, activeTab: $0.activeTab, minimized: $0.minimized,
         tabs: $0.tabs.map(\.saved))
     }
   }
 
-  /// One live window of a quit: its frame, its tabs by stacking id with the tab each one's core
-  /// posts, and the selected tab's id.
+  /// One live window of a quit: its ID, its frame, its tabs by stacking id with the tab each one's
+  /// core posts, and the selected tab's id.
   private struct QuitWindow {
+    let id: String
     let frame: CGRect
     let tabs: [(id: Int, tab: RestoreSeam.SavedTab)]
     let selected: Int?
@@ -94,6 +102,7 @@ final class WindowStateRoundTripTests: XCTestCase {
     var posted: [String: RestoreSeam.SavedTab] = [:]
     let windows = live.map { window in
       SessionSeam.LiveWindow(
+        id: window.id,
         frame: window.frame,
         tabs: window.tabs.map { tab in
           let wolfTabId = "core-\(tab.id)"
@@ -105,7 +114,8 @@ final class WindowStateRoundTripTests: XCTestCase {
     let committed = SessionSeam.windowState(live: windows, stacking: stacking, orphans: []).map {
       window in
       WindowStateCodec.Window(
-        frame: window.frame, activeTab: window.activeTab, minimized: window.minimized,
+        id: window.id, frame: window.frame, activeTab: window.activeTab,
+        minimized: window.minimized,
         tabs: window.tabs.map { tab -> WindowStateCodec.Tab in
           if case .core(let id) = tab, let saved = posted[id] { return .saved(saved) }
           return tab
@@ -122,7 +132,8 @@ final class WindowStateRoundTripTests: XCTestCase {
   }
 
   /// Runs the launch's pure steps over the saved window state, with every directory in
-  /// `directories` present, then quits again with the restored windows passed in reverse.
+  /// `directories` present, then quits again with the restored windows passed in reverse, each
+  /// under its loaded ID.
   private func relaunch(directories: Set<String>) {
     let loaded = WindowStateCodec.load(wolf_ffi_app_state_window_state())
     let plan = RestoreSeam.plan(
@@ -145,6 +156,7 @@ final class WindowStateRoundTripTests: XCTestCase {
           tabs: ids, activeTab: selected ?? 0, minimized: window.minimized))
       live.append(
         QuitWindow(
+          id: window.id,
           frame: window.frame ?? .zero,
           tabs: zip(ids, positions).map {
             (id: $0.0, tab: window.tabs[$0.1].saved)
@@ -161,7 +173,8 @@ final class WindowStateRoundTripTests: XCTestCase {
     let d2 = uniqueDirectory("two")
     let d3 = uniqueDirectory("three")
     let t0 = RestoreSeam.SavedTab(
-      cwd: d1, sidebarVisible: true, layout: .leaf(path: "\(d1)/alpha.md", preview: false))
+      cwd: d1, sidebarVisible: true, layout: .leaf(path: "\(d1)/alpha.md", preview: false),
+      id: newId())
     let zoomed = RestoreSeam.SavedTab(
       cwd: d2, sidebarVisible: false,
       layout: .split(
@@ -169,9 +182,11 @@ final class WindowStateRoundTripTests: XCTestCase {
         children: [
           .leaf(path: "\(d2)/beta.md", preview: false),
           .leaf(path: "\(d2)/beta.md", preview: true, zoomed: true),
-        ]))
+        ]),
+      id: newId())
     let empty = RestoreSeam.SavedTab(
-      cwd: "", sidebarVisible: true, layout: .leaf(path: "\(d1)/stale.md", preview: false))
+      cwd: "", sidebarVisible: true, layout: .leaf(path: "\(d1)/stale.md", preview: false),
+      id: newId())
     let t3 = RestoreSeam.SavedTab(
       cwd: d3, sidebarVisible: true,
       layout: .split(
@@ -179,9 +194,11 @@ final class WindowStateRoundTripTests: XCTestCase {
         children: [
           .leaf(path: "\(d3)/gamma.md", preview: false),
           .leaf(path: d3, preview: false, terminal: true),
-        ]))
+        ]),
+      id: newId())
 
     let w1 = QuitWindow(
+      id: newId(),
       frame: frame1,
       tabs: [
         (id: 1, tab: t0), (id: 2, tab: zoomed),
@@ -189,16 +206,19 @@ final class WindowStateRoundTripTests: XCTestCase {
       ],
       selected: 2)
     let w2 = QuitWindow(
-      frame: frame2, tabs: [(id: 4, tab: t3)], selected: 4)
+      id: newId(), frame: frame2, tabs: [(id: 4, tab: t3)], selected: 4)
     var stacking = StackingOrder()
     for tab in [1, 3, 2, 4] { stacking.focus(tab) }
     quit([w1, w2], stacking)
 
     let expected = [
-      Loaded(frame: frame2, activeTab: 0, minimized: false, tabs: [t3]),
+      Loaded(id: w2.id, frame: frame2, activeTab: 0, minimized: false, tabs: [t3]),
       Loaded(
-        frame: frame1, activeTab: 1, minimized: false,
-        tabs: [t0, zoomed, RestoreSeam.SavedTab(cwd: "", sidebarVisible: true, layout: nil)]),
+        id: w1.id, frame: frame1, activeTab: 1, minimized: false,
+        tabs: [
+          t0, zoomed,
+          RestoreSeam.SavedTab(cwd: "", sidebarVisible: true, layout: nil, id: empty.id),
+        ]),
     ]
     let first = load()
     XCTAssertEqual(
@@ -241,9 +261,9 @@ final class WindowStateRoundTripTests: XCTestCase {
     let t1 = RestoreSeam.SavedTab(
       cwd: d2, sidebarVisible: true, layout: .leaf(path: "\(d2)/beta.md", preview: false))
     let w1 = QuitWindow(
-      frame: frame1, tabs: [(id: 1, tab: t0)], selected: 1)
+      id: newId(), frame: frame1, tabs: [(id: 1, tab: t0)], selected: 1)
     let w2 = QuitWindow(
-      frame: frame2, tabs: [(id: 2, tab: t1)], selected: 2)
+      id: newId(), frame: frame2, tabs: [(id: 2, tab: t1)], selected: 2)
     var stacking = StackingOrder()
     for tab in [1, 2, 1] { stacking.focus(tab) }
     stacking.minimize([1])
@@ -279,6 +299,7 @@ final class WindowStateRoundTripTests: XCTestCase {
         cwd: dir, sidebarVisible: true, layout: .leaf(path: "\(dir)/\(name).md", preview: false))
     }
     let front = QuitWindow(
+      id: newId(),
       frame: frame1,
       tabs: [
         (id: 1, tab: tab(d, "f1")),
@@ -287,6 +308,7 @@ final class WindowStateRoundTripTests: XCTestCase {
       ],
       selected: 1)
     let back = QuitWindow(
+      id: newId(),
       frame: frame2,
       tabs: [
         (id: 4, tab: tab(d, "b1")),
@@ -340,21 +362,22 @@ final class WindowStateRoundTripTests: XCTestCase {
           .leaf(path: d1, preview: false, terminal: true),
         ]),
       focused: .pane(1), sidebar: searching,
-      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.4))
+      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.4), id: newId())
     let second = RestoreSeam.SavedTab(
       cwd: d2, sidebarVisible: false, layout: .leaf(path: "\(d2)/beta.md", preview: false),
       focused: .drawer, sidebar: browsing,
-      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.5, zoomed: true))
+      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.5, zoomed: true), id: newId())
     let empty = RestoreSeam.SavedTab(
       cwd: "", sidebarVisible: true, layout: .leaf(path: "\(d1)/stale.md", preview: false),
       focused: .pane(0), sidebar: searching,
-      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.3, zoomed: true))
+      drawer: RestoreSeam.SavedDrawer(open: true, share: 0.3, zoomed: true), id: newId())
 
     var stacking = StackingOrder()
     for tab in [3, 2, 1] { stacking.focus(tab) }
     quit(
       [
         QuitWindow(
+          id: newId(),
           frame: frame1,
           tabs: [
             (id: 1, tab: first), (id: 2, tab: second),
@@ -398,7 +421,9 @@ final class WindowStateRoundTripTests: XCTestCase {
       "a zoomed drawer must load zoomed; zoomed: false means submit writes the drawer's zoom as"
         + " no zoom, or load reads the DRAWER zoom kind as none")
     XCTAssertEqual(
-      tabs[2], RestoreSeam.SavedTab(cwd: "", sidebarVisible: true, layout: nil, sidebar: searching),
+      tabs[2],
+      RestoreSeam.SavedTab(
+        cwd: "", sidebarVisible: true, layout: nil, sidebar: searching, id: empty.id),
       "an empty tab must load with its sidebar and no layout, focus or drawer, whatever its"
         + " cache held; a focus or drawer here would restore into a tab with no panes")
     XCTAssertEqual(
@@ -411,6 +436,44 @@ final class WindowStateRoundTripTests: XCTestCase {
       load(), loaded,
       "a relaunch that changes nothing must write back every extra it read; a difference means"
         + " the launch's restore steps drop an extra that the first load carried")
+  }
+
+  // MARK: - R1: window and tab IDs
+
+  /// R1: each window and each tab keeps its ID across a quit and a relaunch.
+  func testWindowAndTabIdsSurviveAQuitAndRelaunch() {
+    let d1 = uniqueDirectory("ids-one")
+    let d2 = uniqueDirectory("ids-two")
+    let tab: (String, String) -> RestoreSeam.SavedTab = { dir, name in
+      RestoreSeam.SavedTab(
+        cwd: dir, sidebarVisible: true, layout: .leaf(path: "\(dir)/\(name).md", preview: false),
+        id: self.newId())
+    }
+    let (a, b, c) = (tab(d1, "a"), tab(d1, "b"), tab(d2, "c"))
+    let front = QuitWindow(
+      id: newId(), frame: frame1, tabs: [(id: 1, tab: a), (id: 2, tab: b)], selected: 1)
+    let back = QuitWindow(id: newId(), frame: frame2, tabs: [(id: 3, tab: c)], selected: 3)
+    var stacking = StackingOrder()
+    for id in [3, 2, 1] { stacking.focus(id) }
+    quit([back, front], stacking)
+
+    let first = load()
+    XCTAssertEqual(
+      first.map(\.id), [front.id, back.id],
+      "each window must load the ID it was quit with, frontmost first, front \(front.id) and "
+        + "back \(back.id); other IDs mean a window's ID is not written or not read, so a "
+        + "relaunch gives the window a new one: \(first)")
+    XCTAssertEqual(
+      first.map { $0.tabs.map(\.id) }, [[a.id, b.id], [c.id]],
+      "each tab must load the ID it was quit with, in tab order; other IDs mean a tab's ID is "
+        + "not written or not read: \(first)")
+
+    relaunch(directories: [d1, d2])
+    let second = load()
+    XCTAssertEqual(
+      second, first,
+      "a relaunch that changes nothing must write back every window's and tab's ID it read; "
+        + "first load \(first), second \(second)")
   }
 }
 

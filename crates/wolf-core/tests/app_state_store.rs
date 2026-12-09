@@ -26,15 +26,21 @@
 //!   post: a post writes on its own; a core tab with nothing posted is left out, the active tab
 //!   moving onto the entries left, and so is a window left with no tab; a saved tab is written
 //!   as given; and a forgotten tab is written while the submitted windows still name it.
+//! - Window and tab IDs survive a write and a reopened store. A row written without IDs reads
+//!   fresh ones, which the next write saves, and an ID an earlier window or tab holds reads as a
+//!   fresh one.
 //!
 //! The tests of everything but the join submit each window with every tab a saved one, through
-//! `WindowEntry::from`, so their trees are written as they were built.
+//! `WindowEntry::from`, so their trees are written as they were built. Their fixtures' IDs are
+//! fixed by [`fixed_id`], so a tree built twice is equal.
 //!
 //! The database is read, seeded and tampered with through raw `rusqlite::Connection`s. The file
 //! and table names are the spec's literals, and the column names (`id`, `state`, `directory`,
 //! `last_used`) are the plan's. The versions a test tampers with are read from `schema` after a
 //! normal open, never hard-coded.
 
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::Duration;
 
@@ -43,7 +49,7 @@ use wolf_core::app_state::{
     Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
     SidebarMode, Tab, TabContent, TabEntry, Window, WindowEntry, WindowState,
 };
-use wolf_core::{AppStateStore, TabId, PROJECT_STATE_LIMIT};
+use wolf_core::{AppStateStore, TabId, WindowId, PROJECT_STATE_LIMIT};
 
 /// The shared database's file name, from §1.
 const DB_NAME: &str = "wolf.sqlite";
@@ -85,24 +91,56 @@ fn content(directory: &str, marker: &str) -> TabContent {
     }
 }
 
+/// A well-formed UUID fixed by `key`, so a fixture built twice from one key has one ID.
+fn fixed_id(key: &str) -> String {
+    let half = |salt: u8| {
+        let mut hasher = DefaultHasher::new();
+        (salt, key).hash(&mut hasher);
+        hasher.finish()
+    };
+    let hex = format!("{:016x}{:016x}", half(0), half(1));
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+}
+
+fn tab_id(key: &str) -> TabId {
+    TabId::parse(&fixed_id(key)).expect("a fixed ID is a well-formed UUID")
+}
+
+fn window_id(key: &str) -> WindowId {
+    WindowId::parse(&fixed_id(key)).expect("a fixed ID is a well-formed UUID")
+}
+
+/// A tab whose ID is fixed by `directory` and `marker`.
 fn tab(directory: &str, marker: &str) -> Tab {
     Tab {
+        id: tab_id(&format!("{directory} {marker}")),
         directory: directory.to_owned(),
         content: content(directory, marker),
     }
 }
 
+/// An empty tab, with a fixed ID, so a state holds at most one.
 fn empty_tab() -> Tab {
     Tab {
+        id: tab_id("empty"),
         directory: String::new(),
         content: TabContent::default(),
     }
 }
 
-/// A one-window state at `frame(0, width)` holding `tabs`, the first one active.
+/// A one-window state at `frame(0, width)` holding `tabs`, the first one active, its window's ID
+/// fixed by `width`.
 fn one_window(width: f64, tabs: Vec<Tab>) -> WindowState {
     WindowState {
         windows: vec![Window {
+            id: window_id(&format!("one window {width}")),
             frame: frame(0.0, width),
             active_tab: 0,
             minimized: false,
@@ -173,18 +211,21 @@ fn full_state() -> WindowState {
     WindowState {
         windows: vec![
             Window {
+                id: window_id("full front"),
                 frame: frame(120.0, 1400.0),
                 active_tab: 1,
                 minimized: false,
                 tabs: vec![
                     tab("/full/two", "first"),
                     Tab {
+                        id: tab_id("full front"),
                         directory: "/full/one".to_owned(),
                         content: front,
                     },
                 ],
             },
             Window {
+                id: window_id("full back"),
                 frame: Frame {
                     x: None,
                     y: None,
@@ -196,6 +237,7 @@ fn full_state() -> WindowState {
                 tabs: vec![
                     empty_tab(),
                     Tab {
+                        id: tab_id("full back"),
                         directory: "/full/two".to_owned(),
                         content: back,
                     },
@@ -571,12 +613,14 @@ fn the_chosen_tab_and_its_window_frame_become_the_project_state() {
     let state = WindowState {
         windows: vec![
             Window {
+                id: window_id("chosen front"),
                 frame: frame(10.0, 800.0),
                 active_tab: 0,
                 minimized: false,
                 tabs: vec![tab("/x", "x"), tab(d, "a"), tab(d, "b")],
             },
             Window {
+                id: window_id("chosen back"),
                 frame: frame(500.0, 1200.0),
                 active_tab: 0,
                 minimized: false,
@@ -742,6 +786,7 @@ fn a_failed_write_is_retried_by_the_next_identical_submit() {
 /// finite.
 fn non_finite_window() -> Window {
     Window {
+        id: window_id("non-finite zero"),
         frame: Frame {
             x: Some(f64::NAN),
             y: Some(f64::INFINITY),
@@ -751,6 +796,7 @@ fn non_finite_window() -> Window {
         active_tab: 0,
         minimized: false,
         tabs: vec![Tab {
+            id: tab_id(NON_FINITE_DIR),
             directory: NON_FINITE_DIR.to_owned(),
             content: non_finite_content(f64::NAN, 0.25, Some(f64::NEG_INFINITY), f64::NAN),
         }],
@@ -790,6 +836,7 @@ fn non_finite_state() -> WindowState {
         windows: vec![
             non_finite_window(),
             Window {
+                id: window_id("non-finite one"),
                 frame: frame(40.0, 1000.0),
                 active_tab: 0,
                 minimized: false,
@@ -880,13 +927,7 @@ fn a_window_that_does_not_parse_is_skipped() {
         serde_json::from_value::<WindowState>(value.clone()).is_err(),
         "premise: a null weight must not parse as a window state, or the fixture breaks nothing"
     );
-    raw(dir.path())
-        .execute(
-            "INSERT INTO window_state (id, state) VALUES (1, ?1) \
-             ON CONFLICT(id) DO UPDATE SET state = excluded.state",
-            [value.to_string()],
-        )
-        .expect("failed to write the raw window state");
+    plant_window_row(dir.path(), &value);
 
     assert_eq!(
         store.window_state(),
@@ -898,9 +939,26 @@ fn a_window_that_does_not_parse_is_skipped() {
     );
 }
 
+/// Writes `value` as the stored window state, outside the store.
+fn plant_window_row(dir: &Path, value: &serde_json::Value) {
+    raw(dir)
+        .execute(
+            "INSERT INTO window_state (id, state) VALUES (1, ?1) \
+             ON CONFLICT(id) DO UPDATE SET state = excluded.state",
+            [value.to_string()],
+        )
+        .expect("failed to write the raw window state");
+}
+
+/// The ID of the window [`entry`] makes at `width`.
+fn entry_id(width: f64) -> WindowId {
+    window_id(&format!("entry {width}"))
+}
+
 /// A window at `frame(0, width)` holding `tabs`, with `active_tab` selected.
 fn entry(width: f64, active_tab: usize, tabs: Vec<TabEntry>) -> WindowEntry {
     WindowEntry {
+        id: entry_id(width),
         frame: frame(0.0, width),
         active_tab,
         minimized: false,
@@ -951,6 +1009,7 @@ fn a_window_writes_the_tabs_its_cores_post() {
         store.window_state(),
         Some(WindowState {
             windows: vec![Window {
+                id: entry_id(800.0),
                 frame: frame(0.0, 800.0),
                 active_tab: 1,
                 minimized: false,
@@ -1110,5 +1169,208 @@ fn a_forgotten_tab_is_written_while_a_window_names_it() {
         vec![vec![tab("/forget/b", "b")]],
         "a forgotten tab must be left out once a submit has not named it, even when a later one \
          names it again; tab a written means forget_tab kept its post"
+    );
+}
+
+/// The window IDs of `state`, and each window's tab IDs, in stored order.
+fn ids_of(state: &WindowState) -> (Vec<WindowId>, Vec<Vec<TabId>>) {
+    (
+        state.windows.iter().map(|w| w.id).collect(),
+        state
+            .windows
+            .iter()
+            .map(|w| w.tabs.iter().map(|t| t.id).collect())
+            .collect(),
+    )
+}
+
+/// S1: the IDs of a posted tab, a saved tab and their windows are read back by a reopened store.
+#[test]
+fn ids_survive_a_write_and_a_reopened_store() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let (w1, w2) = (WindowId::random(), WindowId::random());
+    let (x, y, z) = (TabId::random(), TabId::random(), TabId::random());
+    let with_id = |id: TabId, directory: &str| Tab {
+        id,
+        ..tab(directory, "ids")
+    };
+    {
+        let store = AppStateStore::open(dir.path());
+        store.set_tab(x, with_id(x, "/ids/x"));
+        submit_entries(
+            &store,
+            vec![
+                WindowEntry {
+                    id: w1,
+                    ..entry(
+                        800.0,
+                        0,
+                        vec![TabEntry::Core(x), TabEntry::Saved(with_id(y, "/ids/y"))],
+                    )
+                },
+                WindowEntry {
+                    id: w2,
+                    ..entry(900.0, 0, vec![TabEntry::Saved(with_id(z, "/ids/z"))])
+                },
+            ],
+            vec![vec![0, 1], vec![0]],
+        );
+    }
+
+    let read = AppStateStore::open(dir.path())
+        .window_state()
+        .expect("a reopened store must read the written window state");
+    assert_eq!(
+        ids_of(&read),
+        (vec![w1, w2], vec![vec![x, y], vec![z]]),
+        "a reopened store must read each window's and tab's ID as submitted: windows {:?}, tabs \
+         {:?}. Other IDs mean an ID is not written or not read, so a relaunch would not keep it",
+        [w1, w2],
+        [vec![x, y], vec![z]]
+    );
+}
+
+/// S2: a row written without IDs reads with an ID on every window and tab, and a write of what
+/// was read saves those IDs.
+#[test]
+fn a_window_state_written_without_ids_takes_them_in_place() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let old = WindowState {
+        windows: vec![
+            Window {
+                id: window_id("migrate front"),
+                frame: frame(0.0, 800.0),
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![tab("/migrate/a", "a"), tab("/migrate/b", "b")],
+            },
+            Window {
+                id: window_id("migrate back"),
+                frame: frame(40.0, 900.0),
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![tab("/migrate/c", "c")],
+            },
+        ],
+    };
+    let mut value = serde_json::to_value(&old).expect("failed to serialize the window state");
+    for window in value["windows"]
+        .as_array_mut()
+        .expect("premise: windows is an array")
+    {
+        let window = window
+            .as_object_mut()
+            .expect("premise: a window is an object");
+        window.remove("id");
+        for tab in window["tabs"]
+            .as_array_mut()
+            .expect("premise: tabs is an array")
+        {
+            tab.as_object_mut()
+                .expect("premise: a tab is an object")
+                .remove("id");
+        }
+    }
+    assert!(
+        !value.to_string().contains("\"id\""),
+        "premise: the planted row must hold no \"id\" key; it is {value}"
+    );
+    plant_window_row(dir.path(), &value);
+
+    let read = store.window_state().unwrap_or_else(|| {
+        panic!("a window state written without IDs must be read; None means it no longer parses")
+    });
+    assert_eq!(
+        read.windows
+            .iter()
+            .map(|w| w.tabs.len())
+            .collect::<Vec<_>>(),
+        [2, 1],
+        "both windows and all three tabs written without IDs must be read; fewer means a window \
+         without an \"id\" is skipped as unparsable. Read: {read:?}"
+    );
+
+    store.submit(
+        read.windows
+            .iter()
+            .cloned()
+            .map(WindowEntry::from)
+            .collect(),
+        vec![vec![0, 1], vec![0]],
+    );
+    flush_posts(&store);
+    let written = stored_window_state(&raw(dir.path()))
+        .expect("the submit of the read state must write the row");
+    assert_eq!(
+        ids_of(&written),
+        ids_of(&read),
+        "the write of the state read must save the IDs that read gave, so the row takes them in \
+         place; other IDs mean the IDs read are not the ones written"
+    );
+}
+
+/// S3: an ID an earlier window or tab holds reads as a fresh one on the later window or tab.
+#[test]
+fn a_repeated_id_reads_as_a_fresh_one() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (w, t) = (WindowId::random(), TabId::random());
+    let with_id = |directory: &str| Tab {
+        id: t,
+        ..tab(directory, "repeat")
+    };
+    let planted = WindowState {
+        windows: vec![
+            Window {
+                id: w,
+                frame: frame(0.0, 800.0),
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![with_id("/repeat/a0"), with_id("/repeat/a1")],
+            },
+            Window {
+                id: w,
+                frame: frame(40.0, 900.0),
+                active_tab: 0,
+                minimized: false,
+                tabs: vec![with_id("/repeat/b0")],
+            },
+        ],
+    };
+    plant_window_row(
+        dir.path(),
+        &serde_json::to_value(&planted).expect("failed to serialize the window state"),
+    );
+
+    let read = store
+        .window_state()
+        .expect("a window state with repeated IDs must be read");
+    let (windows, tabs) = ids_of(&read);
+    assert_eq!(
+        read.windows
+            .iter()
+            .flat_map(|w| w.tabs.iter().map(|t| t.directory.as_str()))
+            .collect::<Vec<_>>(),
+        ["/repeat/a0", "/repeat/a1", "/repeat/b0"],
+        "premise: both windows and their tabs must be read in stored order"
+    );
+    assert_eq!(
+        (windows[0], tabs[0][0]),
+        (w, t),
+        "the first window and its first tab must keep the IDs they were stored with, W {w} and T \
+         {t}"
+    );
+    let all: HashSet<String> = windows
+        .iter()
+        .map(ToString::to_string)
+        .chain(tabs.iter().flatten().map(ToString::to_string))
+        .collect();
+    assert_eq!(
+        all.len(),
+        5,
+        "the second window and the two later tabs must read fresh IDs, so the five IDs differ; \
+         {} distinct of windows {windows:?} and tabs {tabs:?} means a repeated ID was kept",
+        all.len()
     );
 }

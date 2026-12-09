@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{
     Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
-    SidebarMode, Tab, TabContent,
+    SidebarMode, TabContent,
 };
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::drawer::DrawerShare;
@@ -214,13 +214,13 @@ fn a_project_state_plans_its_saved_tab_at_the_directory() {
          empty means the plan consulted the filesystem or launch_decision"
     );
     assert_eq!(
-        tab.saved,
-        Some(Tab {
-            directory: D.to_owned(),
-            content: project.tab.clone(),
-        }),
-        "the tab's seed and rebuild are the project's saved tab at D. None means plan ignored \
-         the project; another directory means the tab was keyed elsewhere"
+        tab.saved
+            .as_ref()
+            .map(|saved| (saved.directory.as_str(), &saved.content)),
+        Some((D, &project.tab)),
+        "the tab's seed and rebuild are the project's saved tab at D, under the new tab's own \
+         ID. None means plan ignored the project; another directory means the tab was keyed \
+         elsewhere"
     );
     assert!(
         !tab.sidebar_visible,

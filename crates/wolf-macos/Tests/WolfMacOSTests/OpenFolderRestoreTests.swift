@@ -45,12 +45,14 @@ final class OpenFolderRestoreTests: XCTestCase {
         children: [.leaf(path: first, preview: false), .leaf(path: second, preview: false)]))
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: savedFrame, activeTab: 0, minimized: false, tabs: [.saved(tab)], recency: [0])
+        id: "", frame: savedFrame, activeTab: 0, minimized: false, tabs: [.saved(tab)],
+        recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window holding D must flush")
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: CGRect(x: 10, y: 20, width: 800, height: 600), activeTab: 0, minimized: false,
+        id: "", frame: CGRect(x: 10, y: 20, width: 800, height: 600), activeTab: 0,
+        minimized: false,
         tabs: [.saved(RestoreSeam.SavedTab(cwd: elsewhere, sidebarVisible: true, layout: nil))],
         recency: [0])
     ])

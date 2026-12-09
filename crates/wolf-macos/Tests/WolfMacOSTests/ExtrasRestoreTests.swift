@@ -417,7 +417,7 @@ final class ExtrasRestoreTests: XCTestCase {
   ) -> Bool {
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
+        id: "", frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
         minimized: false, tabs: [.saved(tab)], recency: [0])
     ])
     let flushed = wolf_ffi_app_state_flush()

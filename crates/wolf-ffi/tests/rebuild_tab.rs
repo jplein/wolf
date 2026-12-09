@@ -99,8 +99,24 @@ fn poll_win_basename(handle: &WolfCoreHandle, win: i64, leaf: usize, expected: &
 /// `(kind, path)`, flushes it, and returns the tab read back and passed through `restored()`.
 fn commit_and_restore(directory: &str, panes: [(u8, String); 2]) -> FfiAppTab {
     wolf_ffi_app_state_begin();
-    wolf_ffi_app_state_add_window(true, WIN_FRAME.0, WIN_FRAME.1, WIN_FRAME.2, WIN_FRAME.3, 0);
-    wolf_ffi_app_state_add_tab(directory.to_owned(), false, REF_NONE, 0, REF_NONE, 0);
+    wolf_ffi_app_state_add_window(
+        String::new(),
+        true,
+        WIN_FRAME.0,
+        WIN_FRAME.1,
+        WIN_FRAME.2,
+        WIN_FRAME.3,
+        0,
+    );
+    wolf_ffi_app_state_add_tab(
+        String::new(),
+        directory.to_owned(),
+        false,
+        REF_NONE,
+        0,
+        REF_NONE,
+        0,
+    );
     for (kind, path) in panes {
         wolf_ffi_app_state_push_pane(kind, path, HALF_WEIGHT);
     }

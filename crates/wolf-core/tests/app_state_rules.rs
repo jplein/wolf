@@ -25,6 +25,7 @@ use wolf_core::app_state::{
     Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar, Tab, TabContent, Window,
     WindowState,
 };
+use wolf_core::{TabId, WindowId};
 
 /// The directory each selection case asks about.
 const D: &str = "/work/asked";
@@ -49,6 +50,7 @@ const FRAME_1: Frame = Frame {
 /// A tab in `directory` whose lone edit pane names `marker`, so two tabs in one directory differ.
 fn tab(directory: &str, marker: &str) -> Tab {
     Tab {
+        id: TabId::random(),
         directory: directory.to_owned(),
         content: content(Some(edit(&format!("{directory}/{marker}.md")))),
     }
@@ -57,6 +59,7 @@ fn tab(directory: &str, marker: &str) -> Tab {
 /// An empty tab: no directory, no root.
 fn empty_tab() -> Tab {
     Tab {
+        id: TabId::random(),
         directory: String::new(),
         content: TabContent::default(),
     }
@@ -73,6 +76,7 @@ fn content(root: Option<Node>) -> TabContent {
 /// A window with `frame`, `tabs` and the active tab `active`.
 fn window(frame: Frame, active: usize, tabs: Vec<Tab>) -> Window {
     Window {
+        id: WindowId::random(),
         frame,
         active_tab: active,
         minimized: false,

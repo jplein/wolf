@@ -106,7 +106,7 @@ public enum FileOpenSeam {
       if let live { return .openFile(file: file, tab: live) }
       let open = windows.map { window in
         WindowStateCodec.Window(
-          frame: .zero, activeTab: 0, minimized: false,
+          id: "", frame: .zero, activeTab: 0, minimized: false,
           tabs: window.tabs.map {
             .saved(RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil))
           },

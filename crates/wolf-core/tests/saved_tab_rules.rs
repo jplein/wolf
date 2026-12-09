@@ -17,7 +17,9 @@ use std::collections::HashMap;
 
 use wolf_core::app_state::{Cursor, Layout, Node, Pane, PaneOrientation, Sidebar, Tab, TabContent};
 use wolf_core::saved_tab::{captured_tab, may_capture, restored_views, LeafContent, PaneView};
-use wolf_core::{LayoutNode, PaneBinding, PaneId, PaneLayout, RestorePhase, SplitOrientation};
+use wolf_core::{
+    LayoutNode, PaneBinding, PaneId, PaneLayout, RestorePhase, SplitOrientation, TabId,
+};
 
 /// The tab directory each capture is given.
 const DIRECTORY: &str = "/work/tab";
@@ -64,6 +66,7 @@ fn an_unreported_leaf_refuses_the_whole_capture() {
 
     let one_reported = HashMap::from([(LEFT, LeafContent::Edit("/work/tab/a.md".to_owned()))]);
     let refused = captured_tab(
+        TabId::random(),
         DIRECTORY.to_owned(),
         Sidebar::default(),
         &layout,
@@ -82,6 +85,7 @@ fn an_unreported_leaf_refuses_the_whole_capture() {
         (RIGHT, LeafContent::Edit(String::new())),
     ]);
     let captured = captured_tab(
+        TabId::random(),
         DIRECTORY.to_owned(),
         Sidebar::default(),
         &layout,
@@ -150,6 +154,7 @@ fn restored_views_need_a_tree_of_the_saved_size() {
 /// A saved tab in `directory`.
 fn seed(directory: &str) -> Tab {
     Tab {
+        id: TabId::random(),
         directory: directory.to_owned(),
         content: TabContent::default(),
     }

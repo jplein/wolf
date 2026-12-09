@@ -99,6 +99,8 @@ pub struct RestorePlan {
     pub window_size: Option<(i32, i32)>,
     /// Whether the window restores minimized.
     pub minimized: bool,
+    /// The saved window's ID, which the window keeps, `None` for a window with none saved.
+    pub saved_id: Option<wolf_core::WindowId>,
 }
 
 /// Builds ONE launch plan per saved window, in saved order, which is stacking
@@ -219,6 +221,7 @@ fn plan_for_window(
         active_tab,
         window_size: restored_window_size(window.frame.width, window.frame.height),
         minimized: window.minimized,
+        saved_id: Some(window.id),
     }
 }
 
@@ -234,6 +237,7 @@ fn fresh_plan(decision: LaunchDecision) -> RestorePlan {
         active_tab: 0,
         window_size: None,
         minimized: false,
+        saved_id: None,
     }
 }
 
@@ -430,8 +434,8 @@ pub fn ordered_tab_states<T>(positioned: Vec<(i32, T)>) -> Vec<T> {
     positioned.into_iter().map(|(_, tab)| tab).collect()
 }
 
-/// Assembles ONE window's entry from its size and its tabs, in page order, each with
-/// its id and its core's tab ID, plus its recency as indices into those tabs — or
+/// Assembles ONE window's entry from its size, its ID `window_id` and its tabs, in page
+/// order, each with its id and its core's tab ID, plus its recency as indices into those tabs — or
 /// `None` when it has no tab.
 ///
 /// Every tab is a [`TabEntry::Core`], the tab its core posts; the store leaves out
@@ -447,6 +451,7 @@ pub fn ordered_tab_states<T>(positioned: Vec<(i32, T)>) -> Vec<T> {
 pub fn window_entry(
     width: i32,
     height: i32,
+    window_id: wolf_core::WindowId,
     tabs: Vec<(TabId, wolf_core::TabId)>,
     selected: Option<TabId>,
     recency: &TabRecency,
@@ -461,6 +466,7 @@ pub fn window_entry(
         .or_else(|| recent.first().copied())
         .unwrap_or(0);
     let window = WindowEntry {
+        id: window_id,
         frame: Frame {
             x: None,
             y: None,
@@ -635,7 +641,8 @@ mod tests {
     /// the boundary the whole rule turns on), exactly one, and several.
     const OTHER_LIVE_WINDOW_COUNTS: [usize; 3] = [0, 1, 2];
 
-    /// The tab ONE live window contributes, identified by its lone pane's path alone.
+    /// The tab ONE live window contributes, identified by its lone pane's path, under an ID
+    /// fixed by `index`, so two calls build equal tabs.
     fn positioned_tab(index: usize) -> Tab {
         let root = Node::Pane(Pane::Edit {
             path: SAVED_TAB_FILES[index].to_owned(),
@@ -643,6 +650,8 @@ mod tests {
             top_line: None,
         });
         Tab {
+            id: wolf_core::TabId::parse(&format!("00000000-0000-4000-8000-{index:012}"))
+                .expect("a well-formed UUID"),
             directory: SAVED.to_string(),
             content: wolf_core::app_state::TabContent {
                 root: Some(root),

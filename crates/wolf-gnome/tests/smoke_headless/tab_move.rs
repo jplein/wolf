@@ -1,7 +1,8 @@
 //! The tab-move smoke (`specs/application-state.md` §7, "Moving a tab between windows"): a tab
 //! moved into a new window, back onto its first window's bar and onto a third window's bar
 //! keeps its Neovim, its unsaved buffer, its drawer's shell, its preview's paint and its
-//! `WOLF_TAB_ID`, and an emptied window closes without asking.
+//! `WOLF_TAB_ID`, and an emptied window closes without asking. The saved windows and tabs keep
+//! their planted IDs, the moved tab included.
 //!
 //! No move is a pointer drag. Under `cage` a refused Wayland drop is reported as an error, so
 //! libadwaita returns the tab to its own bar rather than emitting `create-window`, and cage
@@ -469,7 +470,8 @@ fn tm_window_dirs(state: &WindowState) -> Vec<Vec<String>> {
 ///
 /// | ID | assertion |
 /// | --- | --- |
-/// | — | premise: two windows at launch; R0 and R1 come from F0's edit pane, R1 modified with [`TM_WORD`]; the baseline band holds [`TM_BASELINE_INK_MIN`] ink; ID0 is a tab ID |
+/// | — | premise: two windows at launch; R0 and R1 come from F0's edit pane, R1 modified with [`TM_WORD`]; the baseline band holds [`TM_BASELINE_INK_MIN`] ink |
+/// | I1 | ID0 parses to the planted F0's ID: a restored tab keeps its ID, and its terminals carry it |
 /// | M1 | three windows; in N: pid P0, the document, modified, line 1 [`TM_WORD`]; three Neovims |
 /// | M2 | a capture in N holds [`TM_PREVIEW_INK_FRACTION`] of the baseline's band ink |
 /// | M3 | in N the drawer's shell is S0 with ID0 |
@@ -479,6 +481,8 @@ fn tm_window_dirs(state: &WindowState) -> Vec<Vec<String>> {
 /// | S1 | the save holds F as [`TM_F1_DIR`] alone, then K as [`TM_K0_DIR`], [`TM_F0_DIR`] |
 /// | S2 | K's active tab is F0, index 1 |
 /// | S3 | F0 saves a leaf on [`TM_LANDING_FILE`] beside its preview leaf; K0 holds no such leaf |
+/// | I2 | the save holds F and K under their planted window IDs |
+/// | I3 | the save holds F1, K0 and F0, F0 after its moves, under their planted tab IDs |
 #[test]
 fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
     let runtime_dir = require_smoke_env();
@@ -514,6 +518,7 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
     );
 
     let tab = |directory: &str, root: Node| Tab {
+        id: wolf_core::TabId::random(),
         directory: directory.to_owned(),
         content: TabContent {
             root: Some(root),
@@ -660,10 +665,13 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
          the preview; an unmodified buffer means the typed line went to the drawer's shell"
     );
     let (id0, s0) = tm_shell_read(&shell_0);
-    assert!(
-        wolf_core::TabId::parse(&id0).is_some(),
-        "{SMOKE}: premise: F0's drawer shell read WOLF_TAB_ID as {id0:?}; want a tab ID. `unset` \
-         means the tab's terminals carry none, so M3 and M7 could not compare one"
+    let planted_f0 = planted.windows[0].tabs[0].id;
+    assert_eq!(
+        wolf_core::TabId::parse(&id0),
+        Some(planted_f0),
+        "{SMOKE}: I1: F0's drawer shell read WOLF_TAB_ID as {id0:?}; want the planted F0's ID \
+         {planted_f0}. Another tab ID means the restored tab took a fresh ID; None, as for \
+         `unset`, means the tab's terminals carry none, so M3 and M7 could not compare one"
     );
     let band = tm_preview_band();
     let baseline = tm_ink(&base_png, band, "the baseline");
@@ -804,6 +812,33 @@ fn a_tab_moves_between_windows_with_its_neovim_under_cage() {
             .any(|pane| matches!(pane, Pane::Edit { path, .. } if *path == landing)),
         "{SMOKE}: S3: K0 must hold no leaf on {landing}; it saves {k0_panes:?}. One means the \
          request went to the file's project, not to the tab its ID names"
+    );
+
+    // --- I2 and I3: the saved IDs ---------------------------------------------------------
+    let saved_window_ids: Vec<wolf_core::WindowId> = saved.windows.iter().map(|w| w.id).collect();
+    let (planted_f, planted_k) = (planted.windows[0].id, planted.windows[1].id);
+    assert_eq!(
+        saved_window_ids,
+        vec![planted_f, planted_k],
+        "{SMOKE}: I2: the save must hold F under its planted ID {planted_f} and K under \
+         {planted_k}; it holds {saved_window_ids:?}. Fresh IDs mean a restored window does not \
+         keep the ID it was saved with"
+    );
+    let saved_tab_ids: Vec<Vec<wolf_core::TabId>> = saved
+        .windows
+        .iter()
+        .map(|w| w.tabs.iter().map(|t| t.id).collect())
+        .collect();
+    let planted_tab = |w: usize, t: usize| planted.windows[w].tabs[t].id;
+    let want = vec![
+        vec![planted_tab(0, 1)],
+        vec![planted_tab(1, 0), planted_tab(0, 0)],
+    ];
+    assert_eq!(
+        saved_tab_ids, want,
+        "{SMOKE}: I3: the save must hold F1 in F, then K0 and F0 in K, each under its planted \
+         tab ID, as [[F1], [K0, F0]]. A fresh ID on F0 alone means a moved tab is saved under \
+         an ID other than its own"
     );
     assert!(
         status.success(),

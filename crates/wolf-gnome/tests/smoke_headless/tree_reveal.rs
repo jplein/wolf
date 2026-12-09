@@ -401,6 +401,7 @@ exit 0
 /// and a preview pane (right), both on `current`.
 fn reveal_tab(project: &str, current: &str) -> Tab {
     Tab {
+        id: wolf_core::TabId::random(),
         directory: project.to_owned(),
         content: TabContent {
             root: Some(Node::Layout(Layout {

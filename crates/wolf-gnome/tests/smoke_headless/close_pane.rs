@@ -132,6 +132,7 @@ fn close_pane_closes_the_tab_on_its_last_pane_under_cage() {
             .unwrap_or_else(|e| panic!("{SMOKE}: failed to write {}: {e}", path.display()));
     }
     let file_tab = |name: &str| Tab {
+        id: wolf_core::TabId::random(),
         directory: project.clone(),
         content: TabContent {
             root: Some(Node::Pane(Pane::Edit {

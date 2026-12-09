@@ -15,7 +15,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::ptr;
 
 use super::TerminalCommand;
-use crate::tab_id::{TabId, WOLF_TAB_ID_ENV};
+use crate::ids::{TabId, WOLF_TAB_ID_ENV};
 
 /// The terminal type of Wolf's own terminfo entry, compiled from the pinned libghostty-vt.
 const GHOSTTY_TERM: &str = "xterm-ghostty";

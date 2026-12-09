@@ -11,26 +11,39 @@
 //! - `frame.x` and `frame.y`, a tab's `root` and its `zoomed` are always written, `null` when
 //!   unset, as the spec writes them.
 //! - A window's `minimized` is written only when `true`, and reads `false` when absent.
+//! - Every window and tab writes its `id`, and one read with an `id` absent or malformed takes a
+//!   fresh one, so the row still parses.
 //! - A pane reference is a depth-first pane index or the string `"drawer"`.
 //! - A project state is `{"frame": …, "tab": …}`, and its tab carries no `directory`.
 //!
 //! Numbers are compared by value through [`same_json`], because the spec writes `120` where the
 //! model holds an `f64`, and `serde_json` keeps `120` and `120.0` as different `Number`s.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 use wolf_core::app_state::{
     Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
     SidebarMode, Tab, TabContent, Window, WindowState,
 };
+use wolf_core::{TabId, WindowId};
+
+/// The window ID of the spec's example.
+const EXAMPLE_WINDOW_ID: &str = "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30";
+
+/// The tab ID of the spec's example.
+const EXAMPLE_TAB_ID: &str = "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69";
 
 /// The JSON example of `specs/application-state.md` §2, copied verbatim.
 const EXAMPLE: &str = r#"{
   "windows": [
     {
+      "id": "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30",
       "frame": { "x": 120, "y": 80, "width": 1400, "height": 900 },
       "active_tab": 0,
       "tabs": [
         {
+          "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
           "directory": "/home/user/dev/project",
           "root": {
             "type": "layout",
@@ -71,14 +84,16 @@ const EXAMPLE: &str = r#"{
 
 /// A window state whose tab omits every field that is optional when read: an edit pane with no
 /// `cursor` or `top_line`, a preview pane with no `scroll`, no `focused`, a sidebar holding only
-/// `visible`, and no `drawer`.
+/// `visible`, and no `drawer`. Its IDs are always written, so it holds them.
 const SPARSE: &str = r#"{
   "windows": [
     {
+      "id": "0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d",
       "frame": { "x": 10, "y": 20, "width": 800, "height": 600 },
       "active_tab": 0,
       "tabs": [
         {
+          "id": "1a2b3c4d-5e6f-4a7b-9c8d-9e0f1a2b3c4d",
           "directory": "/srv/sparse",
           "root": {
             "type": "layout",
@@ -180,6 +195,7 @@ fn the_spec_example_parses_to_its_meaning() {
     let readme = "/home/user/dev/project/README.md".to_owned();
     let expected = WindowState {
         windows: vec![Window {
+            id: WindowId::parse(EXAMPLE_WINDOW_ID).expect("the example's window ID is a UUID"),
             frame: Frame {
                 x: Some(120.0),
                 y: Some(80.0),
@@ -189,6 +205,7 @@ fn the_spec_example_parses_to_its_meaning() {
             active_tab: 0,
             minimized: false,
             tabs: vec![Tab {
+                id: TabId::parse(EXAMPLE_TAB_ID).expect("the example's tab ID is a UUID"),
                 directory: "/home/user/dev/project".to_owned(),
                 content: TabContent {
                     root: Some(Node::Layout(Layout {
@@ -323,6 +340,7 @@ fn a_frame_without_a_position_writes_null_x_and_y() {
 #[test]
 fn a_window_writes_minimized_only_when_true() {
     let window = |minimized: bool| Window {
+        id: WindowId::random(),
         frame: Frame {
             x: Some(10.0),
             y: Some(20.0),
@@ -375,6 +393,7 @@ fn a_window_writes_minimized_only_when_true() {
 #[test]
 fn an_empty_tab_has_an_empty_directory_and_a_null_root() {
     let tab = Tab {
+        id: TabId::random(),
         directory: String::new(),
         content: TabContent::default(),
     };
@@ -505,5 +524,157 @@ fn a_project_state_is_a_frame_and_a_tab_without_a_directory() {
     assert_eq!(
         back, state,
         "a project state must parse back equal to itself"
+    );
+}
+
+/// Whether `text` is a lowercase version-4 UUID in the `8-4-4-4-12` form.
+fn is_v4(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, &b)| {
+            if [8, 13, 18, 23].contains(&i) {
+                b == b'-'
+            } else {
+                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
+            }
+        })
+        && bytes[14] == b'4'
+}
+
+/// M1: every window and every tab writes its ID as its `id` key, and parses back with it.
+#[test]
+fn ids_are_written_on_every_window_and_tab() {
+    let tab = |directory: &str| Tab {
+        id: TabId::random(),
+        directory: directory.to_owned(),
+        content: TabContent::default(),
+    };
+    let window = |tabs: Vec<Tab>| Window {
+        id: WindowId::random(),
+        frame: Frame {
+            x: None,
+            y: None,
+            width: 800.0,
+            height: 600.0,
+        },
+        active_tab: 0,
+        minimized: false,
+        tabs,
+    };
+    let state = WindowState {
+        windows: vec![
+            window(vec![tab("/ids/a"), tab("/ids/b")]),
+            window(vec![tab("/ids/c")]),
+        ],
+    };
+
+    let written = to_value(&state, "a two-window state");
+    for (w, window) in state.windows.iter().enumerate() {
+        assert_eq!(
+            written["windows"][w]["id"],
+            Value::String(window.id.to_string()),
+            "window {w} must write \"id\" as its ID's string {}; null means the window's ID is \
+             not written, so no relaunch can keep it. Written: {written}",
+            window.id
+        );
+        for (t, tab) in window.tabs.iter().enumerate() {
+            assert_eq!(
+                written["windows"][w]["tabs"][t]["id"],
+                Value::String(tab.id.to_string()),
+                "tab {t} of window {w} must write \"id\" as its ID's string {}; null means the \
+                 tab's ID is not written. Written: {written}",
+                tab.id
+            );
+        }
+    }
+
+    let back: WindowState = serde_json::from_value(written.clone())
+        .unwrap_or_else(|err| panic!("the written state must parse back: {err}\n{written}"));
+    assert_eq!(
+        back, state,
+        "the written state must parse back equal, IDs included; other IDs mean the written \"id\" \
+         is not read"
+    );
+}
+
+/// M2: a window or tab whose `id` is absent or malformed still parses, with a fresh ID, and a
+/// well-formed `id` is kept.
+#[test]
+fn an_id_absent_or_malformed_reads_as_a_fresh_one() {
+    let (window_kept, tab_kept) = (
+        "7c4e2f10-9a3b-4d5e-8f60-1a2b3c4d5e6f",
+        "3e9d1c2b-6a5f-4e8d-b7c6-5d4e3f2a1b0c",
+    );
+    let json = format!(
+        r#"{{
+  "windows": [
+    {{
+      "frame": {{ "x": null, "y": null, "width": 800, "height": 600 }},
+      "active_tab": 0,
+      "tabs": [
+        {{ "directory": "", "root": null, "zoomed": null, "sidebar": {{ "visible": false }} }},
+        {{ "id": null, "directory": "", "root": null, "zoomed": null,
+           "sidebar": {{ "visible": false }} }},
+        {{ "id": "nope", "directory": "", "root": null, "zoomed": null,
+           "sidebar": {{ "visible": false }} }},
+        {{ "id": 7, "directory": "", "root": null, "zoomed": null,
+           "sidebar": {{ "visible": false }} }}
+      ]
+    }},
+    {{
+      "id": "{window_kept}",
+      "frame": {{ "x": null, "y": null, "width": 800, "height": 600 }},
+      "active_tab": 0,
+      "tabs": [
+        {{ "id": "{tab_kept}", "directory": "", "root": null, "zoomed": null,
+           "sidebar": {{ "visible": false }} }}
+      ]
+    }}
+  ]
+}}"#
+    );
+    let state: WindowState = serde_json::from_str(&json).unwrap_or_else(|err| {
+        panic!(
+            "a window state whose IDs are absent, null, \"nope\" or 7 must parse, since a bad ID \
+             costs the ID and not the window: {err}"
+        )
+    });
+    assert_eq!(
+        state.windows.len(),
+        2,
+        "both windows must be read; read {:?}",
+        state.windows
+    );
+    assert_eq!(
+        (
+            state.windows[1].id.to_string(),
+            state.windows[1].tabs[0].id.to_string()
+        ),
+        (window_kept.to_owned(), tab_kept.to_owned()),
+        "a well-formed window ID and tab ID must be kept as written"
+    );
+
+    let fresh: Vec<String> = std::iter::once(state.windows[0].id.to_string())
+        .chain(state.windows[0].tabs.iter().map(|tab| tab.id.to_string()))
+        .collect();
+    for id in &fresh {
+        assert!(
+            is_v4(id),
+            "an ID read for an absent or malformed \"id\" must be a fresh random version-4 UUID; \
+             {id:?} is not, so a fixed placeholder stands in for it. Read: {fresh:?}"
+        );
+    }
+    let all: HashSet<&str> = fresh
+        .iter()
+        .map(String::as_str)
+        .chain([window_kept, tab_kept])
+        .collect();
+    assert_eq!(
+        all.len(),
+        fresh.len() + 2,
+        "the fresh IDs {fresh:?} must differ from one another and from the kept {window_kept} \
+         and {tab_kept}; {} distinct of {} means one ID was shared",
+        all.len(),
+        fresh.len() + 2
     );
 }

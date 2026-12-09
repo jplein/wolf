@@ -1475,20 +1475,20 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Mints a fresh [`TabId`], gives it to the core through [`WolfCore::set_tab_id`], so the
-    /// terminal sessions it starts from now on carry it in `WOLF_TAB_ID`, and returns it
-    /// lowercase. `""` once shut down.
+    /// Gives the core the [`TabId`] `saved` names when that parses, else a fresh one, for its
+    /// sessions' `WOLF_TAB_ID` and its saved tab, and returns it lowercase. `""` once shut down.
     ///
-    /// The core also posts its tab under that ID to the shared app-state store, when a state
-    /// dir resolved, through [`WolfCore::save_tab_to`].
+    /// The ID goes to the core through [`WolfCore::set_tab_id`], so the terminal sessions it
+    /// starts from now on carry it, and the core posts its tab under that ID to the shared
+    /// app-state store, when a state dir resolved, through [`WolfCore::save_tab_to`].
     #[must_use]
-    pub fn assign_tab_id(&self) -> String {
+    pub fn assign_tab_id(&self, saved: String) -> String {
         guarded(Some(self), String::new(), || {
             let core = self.core.borrow();
             let Some(core) = core.as_ref() else {
                 return String::new();
             };
-            let id = TabId::random();
+            let id = TabId::parse(&saved).unwrap_or_else(TabId::random);
             core.set_tab_id(id);
             if let Some(store) = crate::shared_app_state() {
                 core.save_tab_to(store, id);

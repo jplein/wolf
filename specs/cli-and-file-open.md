@@ -39,9 +39,9 @@ The command launches it, on macOS through Launch Services by bundle identifier a
 
 ## 3. Tab IDs
 
-Every tab has an ID, a random version-4 `uuid`, fresh for each tab created or restored and never persisted, so no ID outlives its tab or is reused by a later launch. Every terminal session started in a tab, its terminal panes and its drawer alike, carries the tab's ID in `WOLF_TAB_ID`. A crash restart of the tab's Neovim keeps the ID, because the tab is the same tab.
+Every tab has an ID, a random version-4 `uuid`, which the window state saves with the tab ([application-state.md §2](application-state.md#2-the-state-model)). A tab restored at launch keeps its ID, and so does a tab moved to another window; any other tab takes a fresh one when it opens. Every terminal session started in a tab, its terminal panes and its drawer alike, carries the tab's ID in `WOLF_TAB_ID`. A crash restart of the tab's Neovim keeps the ID, because the tab is the same tab.
 
-A request whose `WOLF_TAB_ID` names no live tab is handled as if the variable were unset. That covers a closed tab, a relaunched Wolf, and a process that inherited the variable and outlived its terminal, such as a tmux server.
+A request whose `WOLF_TAB_ID` names no live tab is handled as if the variable were unset. That covers a closed tab, and a process that inherited the variable and outlived its terminal, such as a tmux server, while its tab is not open. The ID is saved because a restored tab is the tab its shells were started in: a process that outlived a quit, such as one in a tmux server, names its tab again once a launch restores it, and its requests go there.
 
 ## 4. Opening a directory
 

@@ -229,15 +229,21 @@ final class SessionSeamTests: XCTestCase {
     SessionSeam.LiveTab(id: id, wolfTabId: wolfTabId(id))
   }
 
+  /// The ID of window `n`, distinct per window.
+  private func windowId(_ n: Int) -> String {
+    "00000000-0000-4000-8000-0000000000a\(n)"
+  }
+
   /// `W1`: tabs 1, 2 and 3, `selected` selected.
   private func w1(selected: Int?) -> SessionSeam.LiveWindow {
     SessionSeam.LiveWindow(
-      frame: frame1, tabs: [liveTab(1), liveTab(2), liveTab(3)], selected: selected)
+      id: windowId(1), frame: frame1, tabs: [liveTab(1), liveTab(2), liveTab(3)],
+      selected: selected)
   }
 
   /// `W2`: tab 4 alone, selected.
   private var w2: SessionSeam.LiveWindow {
-    SessionSeam.LiveWindow(frame: frame2, tabs: [liveTab(4)], selected: 4)
+    SessionSeam.LiveWindow(id: windowId(2), frame: frame2, tabs: [liveTab(4)], selected: 4)
   }
 
   /// Tab 3 focused last, tab 2 before it, and tab 4 first.
@@ -284,7 +290,7 @@ final class SessionSeamTests: XCTestCase {
   }
 
   func testAWindowWithNoTabIsDropped() {
-    let empty = SessionSeam.LiveWindow(frame: frameO, tabs: [], selected: nil)
+    let empty = SessionSeam.LiveWindow(id: windowId(0), frame: frameO, tabs: [], selected: nil)
     let windows = SessionSeam.windowState(
       live: [empty, w2], stacking: focusOrder, orphans: [])
     XCTAssertEqual(
@@ -299,8 +305,8 @@ final class SessionSeamTests: XCTestCase {
     stacking.focus(2)
     stacking.minimize([1, 2, 3])
     let orphan = WindowStateCodec.Window(
-      frame: frameO, activeTab: 0, minimized: false, tabs: [.saved(savedTab(fileC))],
-      recency: [])
+      id: windowId(9), frame: frameO, activeTab: 0, minimized: false,
+      tabs: [.saved(savedTab(fileC))], recency: [])
     let windows = SessionSeam.windowState(
       live: [w1(selected: 2), w2], stacking: stacking, orphans: [orphan])
     XCTAssertEqual(
@@ -315,5 +321,40 @@ final class SessionSeamTests: XCTestCase {
     XCTAssertEqual(
       windows.dropFirst().first?.tabs, [.saved(savedTab(fileC))],
       "the orphan must keep its saved tab as given")
+  }
+
+  // MARK: - Window IDs (Q1 to Q3)
+
+  /// Q1: each written window carries its own live window's ID, and an orphan its saved one.
+  func testEachWindowIsWrittenWithItsId() {
+    let orphan = WindowStateCodec.Window(
+      id: windowId(9), frame: frameO, activeTab: 0, minimized: false,
+      tabs: [.saved(savedTab(fileC))], recency: [])
+    let windows = SessionSeam.windowState(
+      live: [w2, w1(selected: 3)], stacking: focusOrder, orphans: [orphan])
+    XCTAssertEqual(
+      windows.map(\.frame), [frame1, frame2, frameO],
+      "premise: W1 holds the tab focused last, so the order is W1, W2, then the orphan")
+    XCTAssertEqual(
+      windows.map(\.id), [windowId(1), windowId(2), windowId(9)],
+      "each written window must carry its own window's ID, W1 \(windowId(1)), W2 \(windowId(2)) "
+        + "and the orphan \(windowId(9)); one ID on two windows means a window is written under "
+        + "another window's ID")
+  }
+
+  /// Q2: a saved window none of whose tabs started keeps its saved ID.
+  func testAWhollyOrphanedWindowKeepsItsSavedId() {
+    XCTAssertEqual(
+      SessionSeam.orphanWindowId(saved: "s", anyMaterialized: false, mint: { "fresh" }), "s",
+      "a window none of whose tabs started has no live group holding its ID, so it must keep "
+        + "its saved ID \"s\"; \"fresh\" means the next launch restores it under a new ID")
+  }
+
+  /// Q3: the orphans of a saved window that partly started take a fresh ID.
+  func testAPartlyOrphanedWindowTakesAFreshId() {
+    XCTAssertEqual(
+      SessionSeam.orphanWindowId(saved: "s", anyMaterialized: true, mint: { "fresh" }), "fresh",
+      "a window some of whose tabs started has a live group holding its saved ID, so its "
+        + "orphans must take the minted \"fresh\"; \"s\" means two written windows share one ID")
   }
 }

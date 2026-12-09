@@ -7,6 +7,7 @@ use crate::{
     FfiProjectTab,
 };
 use wolf_core::app_state as app;
+use wolf_core::TabId;
 
 /// The `pane_ref` discriminant and index of `r`.
 fn pane_ref_to_ffi(r: Option<app::PaneRef>) -> (u8, u32) {
@@ -61,6 +62,12 @@ impl FfiAppState {
 }
 
 impl FfiAppWindow {
+    /// The window's ID, lowercase.
+    #[must_use]
+    pub fn id(&self) -> String {
+        guarded(None, String::new(), || self.window.id.to_string())
+    }
+
     /// Whether the frame carries a position.
     #[must_use]
     pub fn has_position(&self) -> bool {
@@ -115,6 +122,7 @@ impl FfiAppWindow {
                 .tabs
                 .iter()
                 .map(|tab| FfiAppTab {
+                    id: Some(tab.id),
                     directory: tab.directory.clone(),
                     content: tab.content.clone(),
                 })
@@ -124,12 +132,21 @@ impl FfiAppWindow {
 }
 
 impl FfiAppTab {
-    /// A tab with no directory and nothing to restore.
+    /// A tab with no ID, no directory and nothing to restore.
     pub(crate) fn empty() -> Self {
         Self {
+            id: None,
             directory: String::new(),
             content: app::TabContent::default(),
         }
+    }
+
+    /// The tab's ID, lowercase; `""` for a project state's tab, which has none.
+    #[must_use]
+    pub fn id(&self) -> String {
+        guarded(None, String::new(), || {
+            self.id.map(|id| id.to_string()).unwrap_or_default()
+        })
     }
 
     /// The tab's directory, `""` for an empty tab.
@@ -258,11 +275,12 @@ impl FfiAppTab {
         guarded(None, 0.0, || self.content.drawer.map_or(0.0, |d| d.share))
     }
 
-    /// The tab as [`app::restored_tab`] restores it, with the same directory: a
+    /// The tab as [`app::restored_tab`] restores it, with the same ID and directory: a
     /// missing file becomes an empty pane in place, and a zoom on it is dropped.
     #[must_use]
     pub fn restored(&self) -> FfiAppTab {
         guarded(None, FfiAppTab::empty(), || FfiAppTab {
+            id: self.id,
             directory: self.directory.clone(),
             content: app::restored_tab(&self.content),
         })
@@ -275,17 +293,19 @@ impl FfiAppTab {
         guarded(None, FfiAppTab::empty(), || self.clone())
     }
 
-    /// A tab of `tab`'s directory and content.
+    /// A tab of `tab`'s ID, directory and content.
     pub(crate) fn from_tab(tab: app::Tab) -> Self {
         Self {
+            id: Some(tab.id),
             directory: tab.directory,
             content: tab.content,
         }
     }
 
-    /// The tab this is, as [`app::Tab`].
+    /// The tab this is, as [`app::Tab`], with a fresh ID when it has none.
     pub(crate) fn to_tab(&self) -> app::Tab {
         app::Tab {
+            id: self.id.unwrap_or_else(TabId::random),
             directory: self.directory.clone(),
             content: self.content.clone(),
         }
@@ -498,6 +518,7 @@ impl FfiProjectState {
     #[must_use]
     pub fn tab(&self) -> FfiAppTab {
         guarded(None, FfiAppTab::empty(), || FfiAppTab {
+            id: None,
             directory: self.directory.clone(),
             content: self
                 .state

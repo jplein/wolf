@@ -4,7 +4,8 @@
 //! `wolf_ffi_app_state_project_state` for Open Folder.
 //!
 //! It drives the builder over the process-wide app-state store, which opens `wolf.sqlite` in
-//! `WOLF_STATE_DIR`, and reads every value back through the accessors. The project state read
+//! `WOLF_STATE_DIR`, and reads every value back through the accessors, each window's and whole
+//! tab's ID included. The project state read
 //! picks its tab by `specs/application-state.md` §4's rule, so the recency the builder submits
 //! decides which of two tabs in one directory is read back.
 //!
@@ -49,6 +50,16 @@ const W0: (f64, f64, f64, f64) = (100.0, 200.0, 1400.0, 900.0);
 /// Window 1's frame; its position is passed but marked unknown, so it must read back as 0.
 const W1: (f64, f64, f64, f64) = (55.0, 66.0, 1024.0, 768.0);
 
+/// The IDs the first commit adds its windows and tabs with, each distinct.
+const W0_ID: &str = "0f1e2d3c-4b5a-4987-8a6b-5c4d3e2f1a00";
+const W1_ID: &str = "1f2e3d4c-5b6a-4798-9a8b-7c6d5e4f3a11";
+const TAB_IDS: [&str; 4] = [
+    "a0b1c2d3-e4f5-4061-8728-394a5b6c7d80",
+    "b1c2d3e4-f5a6-4172-9839-4a5b6c7d8e91",
+    "c2d3e4f5-a6b7-4283-a94a-5b6c7d8e9fa2",
+    "d3e4f5a6-b7c8-4394-ba5b-6c7d8e9fa0b3",
+];
+
 const D1: &str = "/ffi/first";
 const D3: &str = "/ffi/third";
 const D1_FILE: &str = "/ffi/first/README.md";
@@ -65,10 +76,18 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     );
 
     wolf_ffi_app_state_begin();
-    wolf_ffi_app_state_add_window(true, W0.0, W0.1, W0.2, W0.3, 0);
+    wolf_ffi_app_state_add_window(W0_ID.to_owned(), true, W0.0, W0.1, W0.2, W0.3, 0);
 
     // Tab 0, D1: a vertical layout of an edit pane and a preview pane, sidebar and drawer set.
-    wolf_ffi_app_state_add_tab(D1.to_owned(), true, REF_PANE, 1, REF_NONE, 0);
+    wolf_ffi_app_state_add_tab(
+        TAB_IDS[0].to_owned(),
+        D1.to_owned(),
+        true,
+        REF_PANE,
+        1,
+        REF_NONE,
+        0,
+    );
     wolf_ffi_app_state_tab_sidebar(MODE_SEARCH, "TODO".to_owned(), true, false, true);
     wolf_ffi_app_state_tab_drawer(true, 0.375);
     wolf_ffi_app_state_push_pane(EDIT, D1_FILE.to_owned(), 0.625);
@@ -79,12 +98,28 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     wolf_ffi_app_state_commit_root();
 
     // Tab 1, D3: a lone terminal pane, focused on the drawer and zoomed on its pane.
-    wolf_ffi_app_state_add_tab(D3.to_owned(), false, REF_DRAWER, 0, REF_PANE, 0);
+    wolf_ffi_app_state_add_tab(
+        TAB_IDS[1].to_owned(),
+        D3.to_owned(),
+        false,
+        REF_DRAWER,
+        0,
+        REF_PANE,
+        0,
+    );
     wolf_ffi_app_state_push_pane(TERMINAL, D3.to_owned(), 1.0);
     wolf_ffi_app_state_commit_root();
 
     // Tab 2, D3 again: a lone edit pane, which the recency below makes D3's project state.
-    wolf_ffi_app_state_add_tab(D3.to_owned(), true, REF_NONE, 0, REF_NONE, 0);
+    wolf_ffi_app_state_add_tab(
+        TAB_IDS[2].to_owned(),
+        D3.to_owned(),
+        true,
+        REF_NONE,
+        0,
+        REF_NONE,
+        0,
+    );
     wolf_ffi_app_state_push_pane(EDIT, D3_RECENT_FILE.to_owned(), 1.0);
     wolf_ffi_app_state_commit_root();
 
@@ -93,8 +128,16 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     }
 
     // Window 1: no position, one empty tab with no root.
-    wolf_ffi_app_state_add_window(false, W1.0, W1.1, W1.2, W1.3, 0);
-    wolf_ffi_app_state_add_tab(String::new(), true, REF_NONE, 0, REF_NONE, 0);
+    wolf_ffi_app_state_add_window(W1_ID.to_owned(), false, W1.0, W1.1, W1.2, W1.3, 0);
+    wolf_ffi_app_state_add_tab(
+        TAB_IDS[3].to_owned(),
+        String::new(),
+        true,
+        REF_NONE,
+        0,
+        REF_NONE,
+        0,
+    );
 
     wolf_ffi_app_state_commit();
     assert!(
@@ -108,6 +151,25 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
         2,
         "the committed state must read back as two windows; 0 means commit submitted nothing or \
          the read does not reach the shared store"
+    );
+
+    // --- IDs ---
+    let read: Vec<(String, Vec<String>)> = windows
+        .iter()
+        .map(|w| (w.id(), w.tabs().iter().map(|t| t.id()).collect()))
+        .collect();
+    let added: Vec<(String, Vec<String>)> = vec![
+        (
+            W0_ID.to_owned(),
+            TAB_IDS[..3].iter().map(|&id| id.to_owned()).collect(),
+        ),
+        (W1_ID.to_owned(), vec![TAB_IDS[3].to_owned()]),
+    ];
+    assert_eq!(
+        read, added,
+        "each window and tab must read back the ID it was added with, as (window, [tabs]). \
+         Other IDs mean the builder or an accessor does not carry the ID, so a relaunch on \
+         macOS would not keep it; \"\" means the accessor reads no ID"
     );
 
     // --- Window 0 ---
@@ -297,16 +359,32 @@ fn the_app_state_builder_round_trips_through_the_shared_store() {
     let gone = files.path().join("gone.md").to_string_lossy().into_owned();
 
     wolf_ffi_app_state_begin();
-    wolf_ffi_app_state_add_window(true, W0.0, W0.1, W0.2, W0.3, 0);
-    wolf_ffi_app_state_add_tab(directory.clone(), true, REF_NONE, 0, REF_PANE, 1);
+    wolf_ffi_app_state_add_window(String::new(), true, W0.0, W0.1, W0.2, W0.3, 0);
+    wolf_ffi_app_state_add_tab(
+        String::new(),
+        directory.clone(),
+        true,
+        REF_NONE,
+        0,
+        REF_PANE,
+        1,
+    );
     wolf_ffi_app_state_push_pane(EDIT, kept.clone(), 0.5);
     wolf_ffi_app_state_push_pane(EDIT, gone.clone(), 0.5);
     wolf_ffi_app_state_push_layout(VERTICAL, 2, 1.0);
     wolf_ffi_app_state_commit_root();
     wolf_ffi_app_state_push_recency(0);
-    wolf_ffi_app_state_add_window(true, W1.0, W1.1, W1.2, W1.3, 0);
+    wolf_ffi_app_state_add_window(String::new(), true, W1.0, W1.1, W1.2, W1.3, 0);
     wolf_ffi_app_state_window_minimized(true);
-    wolf_ffi_app_state_add_tab(String::new(), false, REF_NONE, 0, REF_NONE, 0);
+    wolf_ffi_app_state_add_tab(
+        String::new(),
+        String::new(),
+        false,
+        REF_NONE,
+        0,
+        REF_NONE,
+        0,
+    );
     wolf_ffi_app_state_commit();
     assert!(
         wolf_ffi_app_state_flush(),

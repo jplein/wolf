@@ -1,4 +1,4 @@
-// Each tab's WOLF_TAB_ID: minted by TabCore.start, seen by its sessions, kept across a restart.
+// Each tab's WOLF_TAB_ID: given by TabCore.start, seen by its sessions, kept across a restart.
 
 import AppKit
 import WolfKeyMap
@@ -23,9 +23,9 @@ private final class RestartCountingView: TabCoreView {
 }
 
 /// The tab IDs of `specs/cli-and-file-open.md` §3 over real cores from `TabCore.start`, as
-/// `TabCoreTests` starts them: each tab's `wolfTabId` is a fresh version-4 UUID, a terminal
-/// session the tab starts prints it from `WOLF_TAB_ID`, and a crash restart of the tab's
-/// Neovim keeps it.
+/// `TabCoreTests` starts them: a tab started with no saved ID has a fresh version-4 UUID as its
+/// `wolfTabId`, a restored tab keeps its saved one, a terminal session the tab starts prints it
+/// from `WOLF_TAB_ID`, and a crash restart of the tab's Neovim keeps it.
 ///
 /// A session is a `/bin/sh -c` that prints `WOLFTAB<…>` around the variable and then sleeps,
 /// so its frame holds the value until the core shuts down, and an unset variable prints
@@ -135,6 +135,26 @@ final class TabIdTests: XCTestCase {
         + " after name different tabs")
   }
 
+  // MARK: - T3: a restored tab keeps its saved ID
+
+  func testARestoredTabKeepsItsSavedIdWhichItsSessionsSee() {
+    guard let dir = LiveCore.scratchDirectory() else { return }
+    var cores: [TabCore] = []
+    defer { shutDown(cores) }
+    let saved = "6d5c4b3a-2918-4f7e-a6d5-c4b3a2918f7e"
+    guard let core = start(at: dir, tabId: saved, into: &cores) else { return }
+
+    XCTAssertEqual(
+      core.wolfTabId, saved,
+      "a tab started with its saved ID \(saved) must keep it as its wolfTabId; another UUID means"
+        + " TabCore.start ignored the saved ID, so a restored tab's terminals name a new tab")
+    guard let printed = printedTabId(core) else { return }
+    XCTAssertEqual(
+      printed, saved,
+      "a session in the restored tab must see its saved ID \(saved) in WOLF_TAB_ID; it sees"
+        + " \"\(printed)\"")
+  }
+
   // MARK: - Helpers
 
   /// Whether `id` is a lowercase version-4 UUID in the 8-4-4-4-12 form: hex digits, hyphens
@@ -152,13 +172,20 @@ final class TabIdTests: XCTestCase {
     return chars[14] == "4" && "89ab".contains(chars[19])
   }
 
-  /// Starts a core at `dir` through `TabCore.start`, appends it to `cores` and waits for it
-  /// to attach; `nil`, with the test failed, when it does not start or attach.
+  /// Starts a core at `dir` through `TabCore.start`, with the saved ID `tabId` when one is
+  /// given, appends it to `cores` and waits for it to attach; `nil`, with the test failed, when
+  /// it does not start or attach.
   private func start(
-    at dir: String, into cores: inout [TabCore], file: StaticString = #filePath,
-    line: UInt = #line
+    at dir: String, tabId: String? = nil, into cores: inout [TabCore],
+    file: StaticString = #filePath, line: UInt = #line
   ) -> TabCore? {
-    guard let core = TabCore.start(launchCwd: dir, coordinator: nil) else {
+    let started: TabCore?
+    if let tabId {
+      started = TabCore.start(launchCwd: dir, tabId: tabId, coordinator: nil)
+    } else {
+      started = TabCore.start(launchCwd: dir, coordinator: nil)
+    }
+    guard let core = started else {
       XCTFail("TabCore.start returned nil at \(dir)", file: file, line: line)
       return nil
     }

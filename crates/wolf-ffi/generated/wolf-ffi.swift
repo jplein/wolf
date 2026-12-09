@@ -17,8 +17,8 @@ public func wolf_ffi_library_license_notices() -> RustString {
 public func wolf_ffi_app_state_begin() {
     __swift_bridge__$wolf_ffi_app_state_begin()
 }
-public func wolf_ffi_app_state_add_window(_ has_position: Bool, _ x: Double, _ y: Double, _ width: Double, _ height: Double, _ active_tab: UInt32) {
-    __swift_bridge__$wolf_ffi_app_state_add_window(has_position, x, y, width, height, active_tab)
+public func wolf_ffi_app_state_add_window<GenericIntoRustString: IntoRustString>(_ id: GenericIntoRustString, _ has_position: Bool, _ x: Double, _ y: Double, _ width: Double, _ height: Double, _ active_tab: UInt32) {
+    __swift_bridge__$wolf_ffi_app_state_add_window({ let rustString = id.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), has_position, x, y, width, height, active_tab)
 }
 public func wolf_ffi_app_state_window_minimized(_ minimized: Bool) {
     __swift_bridge__$wolf_ffi_app_state_window_minimized(minimized)
@@ -26,8 +26,8 @@ public func wolf_ffi_app_state_window_minimized(_ minimized: Bool) {
 public func wolf_ffi_app_state_add_core_tab<GenericIntoRustString: IntoRustString>(_ tab_id: GenericIntoRustString) {
     __swift_bridge__$wolf_ffi_app_state_add_core_tab({ let rustString = tab_id.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
 }
-public func wolf_ffi_app_state_add_tab<GenericIntoRustString: IntoRustString>(_ directory: GenericIntoRustString, _ sidebar_visible: Bool, _ focused_kind: UInt8, _ focused_index: UInt32, _ zoomed_kind: UInt8, _ zoomed_index: UInt32) {
-    __swift_bridge__$wolf_ffi_app_state_add_tab({ let rustString = directory.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), sidebar_visible, focused_kind, focused_index, zoomed_kind, zoomed_index)
+public func wolf_ffi_app_state_add_tab<GenericIntoRustString: IntoRustString>(_ id: GenericIntoRustString, _ directory: GenericIntoRustString, _ sidebar_visible: Bool, _ focused_kind: UInt8, _ focused_index: UInt32, _ zoomed_kind: UInt8, _ zoomed_index: UInt32) {
+    __swift_bridge__$wolf_ffi_app_state_add_tab({ let rustString = id.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = directory.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), sidebar_visible, focused_kind, focused_index, zoomed_kind, zoomed_index)
 }
 public func wolf_ffi_app_state_tab_sidebar<GenericIntoRustString: IntoRustString>(_ mode: UInt8, _ query: GenericIntoRustString, _ case_sensitive: Bool, _ use_regex: Bool, _ all_files: Bool) {
     __swift_bridge__$wolf_ffi_app_state_tab_sidebar(mode, { let rustString = query.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), case_sensitive, use_regex, all_files)
@@ -844,8 +844,8 @@ extension WolfCoreHandleRef {
         __swift_bridge__$WolfCoreHandle$edit_in_other(ptr, target_win)
     }
 
-    public func assign_tab_id() -> RustString {
-        RustString(ptr: __swift_bridge__$WolfCoreHandle$assign_tab_id(ptr))
+    public func assign_tab_id<GenericIntoRustString: IntoRustString>(_ saved: GenericIntoRustString) -> RustString {
+        RustString(ptr: __swift_bridge__$WolfCoreHandle$assign_tab_id(ptr, { let rustString = saved.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
     }
 
     public func previews() -> RustVec<FfiPreview> {
@@ -2464,6 +2464,10 @@ public class FfiAppWindowRef {
     }
 }
 extension FfiAppWindowRef {
+    public func id() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiAppWindow$id(ptr))
+    }
+
     public func has_position() -> Bool {
         __swift_bridge__$FfiAppWindow$has_position(ptr)
     }
@@ -2572,6 +2576,10 @@ public class FfiAppTabRef {
     }
 }
 extension FfiAppTabRef {
+    public func id() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiAppTab$id(ptr))
+    }
+
     public func directory() -> RustString {
         RustString(ptr: __swift_bridge__$FfiAppTab$directory(ptr))
     }

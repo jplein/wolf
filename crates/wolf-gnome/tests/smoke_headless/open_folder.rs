@@ -295,6 +295,7 @@ fn sized_window(
     (width, height): (f64, f64),
 ) -> Window {
     Window {
+        id: wolf_core::WindowId::random(),
         frame: Frame {
             x: None,
             y: None,
@@ -306,6 +307,7 @@ fn sized_window(
         tabs: tabs
             .into_iter()
             .map(|(directory, root)| Tab {
+                id: wolf_core::TabId::random(),
                 directory,
                 content: TabContent {
                     root,

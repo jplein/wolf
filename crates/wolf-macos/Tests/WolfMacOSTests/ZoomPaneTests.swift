@@ -881,7 +881,7 @@ final class ZoomPaneTests: XCTestCase {
     let tabId = attachSavedTab(handle)
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
+        id: "", frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
         minimized: false, tabs: [.core(id: tabId)], recency: [0])
     ])
     var zoomedLeaf: Int?

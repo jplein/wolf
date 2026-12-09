@@ -44,7 +44,7 @@ private let verticalOrientation: UInt8 = 1
 /// the process's app-state store and `saved_tab()` answers. Returns the ID.
 @discardableResult
 func attachSavedTab(_ handle: WolfCoreHandle) -> String {
-  handle.assign_tab_id().toString()
+  handle.assign_tab_id("").toString()
 }
 
 /// The leaves of the tab `handle`'s core last saved, depth-first; empty when it saved none, or a

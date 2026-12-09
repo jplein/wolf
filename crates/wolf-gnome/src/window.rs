@@ -188,6 +188,8 @@ type PaintedCallback = Box<dyn FnOnce()>;
 struct WindowInner {
     /// This window's identity.
     id: WindowId,
+    /// The window's ID (`specs/application-state.md` §2), kept for its life.
+    wolf_window_id: wolf_core::WindowId,
     /// The toplevel.
     window: adw::ApplicationWindow,
     /// This window's tabs. Each tab's core saves the tab; what this window submits names
@@ -359,8 +361,8 @@ impl WindowHandle {
         self.inner.window.default_size()
     }
 
-    /// This window's entry in the submitted windows: every tab, by its core's tab ID, in
-    /// PAGE order, under this window's size, with its tab recency as indices into those
+    /// This window's entry in the submitted windows: its ID, and every tab, by its core's tab
+    /// ID, in PAGE order, under this window's size, with its tab recency as indices into those
     /// tabs — or `None` with no tab ([`crate::state_seam::window_entry`]).
     ///
     /// **PAGE order, not the order the tabs were opened in.**
@@ -383,6 +385,7 @@ impl WindowHandle {
         state_seam::window_entry(
             width,
             height,
+            self.inner.wolf_window_id,
             state_seam::ordered_tab_states(positioned),
             selected,
             &self.inner.tabs.recency(),
@@ -610,6 +613,10 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         shared: &coordinator.shared_tabs(),
         store: coordinator.store(),
     });
+    let wolf_window_id = match &content {
+        WindowContent::Planned(plan) => plan.saved_id.unwrap_or_else(wolf_core::WindowId::random),
+        WindowContent::Receiving { .. } => wolf_core::WindowId::random(),
+    };
     let (empty, launch_cwd, window_size, minimized) = match content {
         WindowContent::Planned(plan) => {
             let opened: Vec<Option<TabHandle>> = plan
@@ -882,6 +889,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
     let handle = WindowHandle {
         inner: Rc::new(WindowInner {
             id,
+            wolf_window_id,
             window: window.clone(),
             tabs: tabs.clone(),
             shell,

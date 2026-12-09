@@ -53,7 +53,7 @@ public enum OpenFolderSeam {
       let recency = stacking.recency(tabIds)
       let active = window.selected.flatMap { tabIds.firstIndex(of: $0) } ?? recency.first ?? 0
       return WindowStateCodec.Window(
-        frame: .zero, activeTab: active, minimized: false,
+        id: "", frame: .zero, activeTab: active, minimized: false,
         tabs: window.tabs.map {
           .saved(RestoreSeam.SavedTab(cwd: $0.directory, sidebarVisible: true, layout: nil))
         },

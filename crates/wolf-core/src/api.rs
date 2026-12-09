@@ -27,6 +27,7 @@ use crate::command_mru::CommandMru;
 use crate::db::Table;
 use crate::files::{self, FileSearch, FileSearchState};
 use crate::highlight_cache::HighlightCache;
+use crate::ids::TabId;
 use crate::input::{InputEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
@@ -54,7 +55,6 @@ use crate::state::{
     backup_dir, migrate_legacy_swap_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir,
     spell_dir, state_dir, swap_dir_for,
 };
-use crate::tab_id::TabId;
 use crate::terminal::{
     self, RegistryParts, TerminalCommand, TerminalFrame, TerminalId, TerminalInfo,
     TerminalMouseEvent, TerminalRegistry, TerminalScrollEvent, TerminalTarget,

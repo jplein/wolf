@@ -642,9 +642,9 @@ wolf_nvim_test(name = "path_commands")
 wolf_nvim_test(name = "spawn")
 
 rust_test(
-    name = "tab_id",
-    srcs = ["tests/tab_id.rs"],
-    crate_root = "tests/tab_id.rs",
+    name = "ids",
+    srcs = ["tests/ids.rs"],
+    crate_root = "tests/ids.rs",
     size = "small",
     edition = "2021",
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),

@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// order's tab id.
   private var nextTabId = 0
 
+  /// Each window's ID (`specs/application-state.md` §2), kept by its native tab group.
+  private let tabGroupIds = TabGroupIds()
+
   /// The window stacking order and tab recency (`specs/application-state.md` §3), fed by
   /// main-window changes and minimize events and seeded once the launch restore has
   /// assembled its windows.
@@ -201,7 +204,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     for tab in plan {
       guard
         let loadedTab = windows[safe: tab.groupIndex]?.tabs[safe: tab.positionInGroup],
-        let tabCore = startTabCore(launchCwd: tab.launchCwd)
+        let tabCore = startTabCore(launchCwd: tab.launchCwd, tabId: loadedTab.saved.id)
       else { continue }
       let restoredTab = RestoredTabState(
         saved: loadedTab.saved, tab: loadedTab.tab, rebuild: tab.hasFolder ? loadedTab.rebuild : nil
@@ -234,6 +237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return orphans.map { orphan in
       let window = windows[orphan.groupIndex]
       return WindowStateCodec.Window(
+        id: SessionSeam.orphanWindowId(
+          saved: window.id, anyMaterialized: byGroup[orphan.groupIndex] != nil,
+          mint: TabGroupIds.mint),
         frame: window.frame ?? .zero,
         activeTab: orphan.positions.firstIndex(of: window.activeTab) ?? 0,
         minimized: window.minimized, tabs: orphan.positions.map { .saved(window.tabs[$0].saved) },
@@ -279,6 +285,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
           anchorWindow.addTabbedWindow(newWindow, ordered: .above)
         }
       }
+      tabGroupIds.seed(saved.id, for: anchorWindow)
       let positions = members.map(\.pos)
       let selected = RestoreSeam.selectedPosition(active: saved.activeTab, materialized: positions)
         .flatMap { positions.firstIndex(of: $0) }
@@ -309,9 +316,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
   /// Starts a tab's captive Neovim at `launchCwd` and pushes the resolved appearance
   /// to it, so its first paint uses the right background (the config value is
-  /// restart-only). `nil` when the core fails to start.
-  private func startTabCore(launchCwd: String) -> TabCore? {
-    guard let tabCore = TabCore.start(launchCwd: launchCwd, coordinator: self) else {
+  /// restart-only). `tabId` is a restored tab's saved ID, `""` for a new tab. `nil` when
+  /// the core fails to start.
+  private func startTabCore(launchCwd: String, tabId: String = "") -> TabCore? {
+    guard let tabCore = TabCore.start(launchCwd: launchCwd, tabId: tabId, coordinator: self) else {
       return nil
     }
     tabCore.setBackground(dark: resolvedDark)
@@ -985,13 +993,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// window is its own group); tab order comes from `tabGroup.windows`. Each group's
   /// frame is its selected tab's normal frame, else any member's, else the selected
   /// window's frame. Every tab hands its core its folder flag and sidebar
-  /// (`pushTabState()`) and is named by its core's tab ID, since each core posts its own tab,
-  /// and `SessionSeam.windowState` orders the windows by the stacking order and merges
-  /// `orphanWindows` in. `SessionSeam.committedWindows` decides whether anything is
+  /// (`pushTabState()`) and is named by its core's tab ID, since each core posts its own tab.
+  /// Each window carries its tab group's ID (`TabGroupIds`), and `SessionSeam.windowState`
+  /// orders the windows by the stacking order and merges `orphanWindows` in. `SessionSeam.committedWindows` decides whether anything is
   /// committed at all: `nil` commits nothing.
   private func gatherTree() -> [WindowStateCodec.Window]? {
     let gathered = liveGroups().map { group in
       SessionSeam.LiveWindow(
+        id: tabGroupIds.id(of: group.selectedWindow),
         frame: group.normalFrame ?? group.selectedWindow.frame,
         tabs: group.members.map { member in
           member.pushTabState()

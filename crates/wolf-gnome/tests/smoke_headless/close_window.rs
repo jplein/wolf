@@ -178,6 +178,7 @@ fn plant_two_file_tabs(smoke: &str, cwd: &Path, project: &str, files: [(&str, &s
             .unwrap_or_else(|e| panic!("{smoke}: failed to write {}: {e}", path.display()));
     }
     let file_tab = |name: &str| Tab {
+        id: wolf_core::TabId::random(),
         directory: project.to_owned(),
         content: TabContent {
             root: Some(Node::Pane(Pane::Edit {

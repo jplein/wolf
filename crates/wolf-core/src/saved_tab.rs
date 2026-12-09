@@ -25,6 +25,7 @@ use std::collections::HashMap;
 use crate::app_state::{
     Cursor, Drawer, Layout, Node, Pane, PaneOrientation, PaneRef, Sidebar, Tab, TabContent,
 };
+use crate::ids::TabId;
 use crate::layout::SplitOrientation;
 use crate::pane_model::{LayoutNode, PaneId, PaneLayout, RestorePhase};
 
@@ -85,7 +86,7 @@ pub fn may_capture(
     alive && restore_permits && seed_permits
 }
 
-/// The tab `layout` captures in `directory` with `sidebar`, each leaf's pane read from
+/// The tab `id` that `layout` captures in `directory` with `sidebar`, each leaf's pane read from
 /// `contents` and its view from `views`; `None` with no tree, or with any tree leaf missing
 /// from `contents`.
 ///
@@ -101,6 +102,7 @@ pub fn may_capture(
 /// launch.
 #[must_use]
 pub fn captured_tab(
+    id: TabId,
     directory: String,
     sidebar: Sidebar,
     layout: &PaneLayout,
@@ -129,7 +131,11 @@ pub fn captured_tab(
             }),
         }
     };
-    Some(Tab { directory, content })
+    Some(Tab {
+        id,
+        directory,
+        content,
+    })
 }
 
 /// The saved node of `node`, or `None` when a leaf under it is missing from `contents`.

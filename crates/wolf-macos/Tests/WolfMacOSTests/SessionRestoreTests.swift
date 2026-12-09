@@ -42,10 +42,11 @@ final class SessionRestoreTests: XCTestCase {
         orientation: .vertical, weights: [0.5, 0.5],
         children: [
           .leaf(path: kept, preview: false), .leaf(path: gone, preview: false, zoomed: true),
-        ]))
+        ]),
+      id: UUID().uuidString.lowercased())
     WindowStateCodec.submit([
       WindowStateCodec.Window(
-        frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
+        id: "", frame: CGRect(origin: .zero, size: TerminalViewFixture.windowSize), activeTab: 0,
         minimized: false, tabs: [.saved(tab)], recency: [0])
     ])
     XCTAssertTrue(wolf_ffi_app_state_flush(), "premise: the window state must flush")
@@ -67,8 +68,8 @@ final class SessionRestoreTests: XCTestCase {
     }
     XCTAssertEqual(
       saved.saved, tab,
-      "premise: the loaded tab must be the one this test saved, its zoom and the deleted path "
-        + "included, since the store checks no file")
+      "premise: the loaded tab must be the one this test saved, its ID, its zoom and the "
+        + "deleted path included, since the store checks no file")
     guard let rebuild = saved.rebuild else {
       XCTFail("a saved tab with a root must load with a rebuild; nil restores no layout")
       return

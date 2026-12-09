@@ -68,6 +68,7 @@ pub fn step(
             .or_else(|| recent.first().copied())
             .unwrap_or(0);
         state.windows.push(Window {
+            id: wolf_core::WindowId::random(),
             frame: Frame {
                 x: None,
                 y: None,
@@ -79,6 +80,7 @@ pub fn step(
                 .tabs
                 .iter()
                 .map(|(_, directory)| Tab {
+                    id: wolf_core::TabId::random(),
                     directory: directory.clone(),
                     content: TabContent::default(),
                 })
@@ -120,6 +122,7 @@ pub fn plan(
     let (tab, window_size) = match project {
         Some(project) => {
             let saved = Tab {
+                id: wolf_core::TabId::random(),
                 directory: directory.to_string_lossy().into_owned(),
                 content: project.tab.clone(),
             };
@@ -141,6 +144,7 @@ pub fn plan(
         active_tab: 0,
         window_size,
         minimized: false,
+        saved_id: None,
     }
 }
 

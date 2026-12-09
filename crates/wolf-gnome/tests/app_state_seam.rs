@@ -1,7 +1,7 @@
 //! Table-driven tests for the application-state seam of `wolf_gnome::state_seam`: the launch
 //! plans `restore_plans` makes of a saved `wolf_core::app_state::WindowState`
 //! (`specs/application-state.md` §5), and the entries the save side builds of the live windows
-//! (§2 and §4), each tab named by its core's ID, the schedule `present_after` gives a restore's
+//! (§2 and §4), each window carrying its ID and each tab named by its core's ID, the schedule `present_after` gives a restore's
 //! presents, and the size a new window takes (§7). The per-tab extras are here too: the sidebar
 //! and drawer share each tab plans and hands its core, and when a restored search runs.
 //!
@@ -17,7 +17,7 @@ use wolf_core::app_state::{
     Drawer, Frame, Node, Pane, Sidebar, SidebarMode, Tab, TabContent, TabEntry, Window,
     WindowEntry, WindowState,
 };
-use wolf_core::TabId as CoreTabId;
+use wolf_core::{TabId as CoreTabId, WindowId as CoreWindowId};
 use wolf_gnome::coordinator::WindowId;
 use wolf_gnome::drawer::DrawerShare;
 use wolf_gnome::search_panel::{SearchFields, SearchToggles};
@@ -67,6 +67,7 @@ fn edit(path: &str) -> Node {
 /// preference `sidebar`.
 fn saved_tab(directory: &str, marker: &str, sidebar: bool) -> Tab {
     Tab {
+        id: CoreTabId::random(),
         directory: directory.to_owned(),
         content: TabContent {
             root: Some(edit(&format!("{directory}/{marker}.md"))),
@@ -92,6 +93,7 @@ fn frame(width: f64, height: f64) -> Frame {
 /// A saved window of `tabs` at `width` by 700, with `active_tab` and `minimized`.
 fn saved_window(width: f64, active_tab: usize, minimized: bool, tabs: Vec<Tab>) -> Window {
     Window {
+        id: CoreWindowId::random(),
         frame: frame(width, 700.0),
         active_tab,
         tabs,
@@ -371,8 +373,15 @@ fn recency_from(first: usize) -> TabRecency {
 #[test]
 fn the_active_tab_is_the_selected_tab() {
     let tabs = vec![live_tab(T10), live_tab(T12)];
-    let (window, _) = window_entry(1000, 700, tabs, Some(T12), &recency_from(0))
-        .expect("a window with tabs must contribute");
+    let (window, _) = window_entry(
+        1000,
+        700,
+        CoreWindowId::random(),
+        tabs,
+        Some(T12),
+        &recency_from(0),
+    )
+    .expect("a window with tabs must contribute");
     assert_eq!(
         window.active_tab, 1,
         "tab 12 is selected and is the window's second tab, so active_tab must be 1. 0 means \
@@ -392,7 +401,7 @@ fn a_selected_tab_not_in_the_window_falls_back_to_the_most_recent() {
         "premise: the recency must read 11, 12, 10"
     );
     let tabs = vec![live_tab(T10), live_tab(T12)];
-    let (window, _) = window_entry(1000, 700, tabs, Some(T11), &recency)
+    let (window, _) = window_entry(1000, 700, CoreWindowId::random(), tabs, Some(T11), &recency)
         .expect("a window with tabs must contribute");
     assert_eq!(
         window.active_tab, 1,
@@ -405,8 +414,15 @@ fn a_selected_tab_not_in_the_window_falls_back_to_the_most_recent() {
 #[test]
 fn recency_is_written_as_indices_into_the_window_s_tabs() {
     let tabs = vec![live_tab(T10), live_tab(T12)];
-    let (_, recency) = window_entry(1000, 700, tabs, Some(T12), &recency_from(2))
-        .expect("a window with tabs must contribute");
+    let (_, recency) = window_entry(
+        1000,
+        700,
+        CoreWindowId::random(),
+        tabs,
+        Some(T12),
+        &recency_from(2),
+    )
+    .expect("a window with tabs must contribute");
     assert_eq!(
         recency,
         vec![1, 0],
@@ -420,8 +436,15 @@ fn recency_is_written_as_indices_into_the_window_s_tabs() {
 #[test]
 fn a_window_names_its_tabs_and_its_frame_has_no_position() {
     let tabs = vec![live_tab(T10), live_tab(T12)];
-    let (window, _) = window_entry(1234, 567, tabs, Some(T10), &recency_from(0))
-        .expect("a window with tabs must contribute");
+    let (window, _) = window_entry(
+        1234,
+        567,
+        CoreWindowId::random(),
+        tabs,
+        Some(T10),
+        &recency_from(0),
+    )
+    .expect("a window with tabs must contribute");
     assert_eq!(
         window.frame,
         frame(1234.0, 567.0),
@@ -440,12 +463,76 @@ fn a_window_names_its_tabs_and_its_frame_has_no_position() {
     );
 }
 
+/// N1.
+#[test]
+fn a_window_entry_carries_its_window_id() {
+    let id = CoreWindowId::random();
+    let tabs = vec![live_tab(T10), live_tab(T12)];
+    let (window, _) = window_entry(1000, 700, id, tabs, Some(T10), &recency_from(0))
+        .expect("a window with tabs must contribute");
+    assert_eq!(
+        window.id, id,
+        "the entry must carry the window ID it was given, {id}; another ID means each commit \
+         names the window anew, so a relaunch cannot keep it"
+    );
+}
+
+/// N2.
+#[test]
+fn a_saved_window_plans_its_saved_id() {
+    let front = saved_window(1100.0, 0, false, vec![saved_tab(DIR_A, "one", true)]);
+    let back = saved_window(
+        900.0,
+        0,
+        false,
+        vec![
+            saved_tab(DIR_B, "two", true),
+            saved_tab(DIR_A, "three", true),
+        ],
+    );
+    let plans = plans_of(vec![front.clone(), back.clone()]);
+    let saved_ids: Vec<Option<CoreWindowId>> = plans.iter().map(|plan| plan.saved_id).collect();
+    assert_eq!(
+        saved_ids,
+        [Some(front.id), Some(back.id)],
+        "each saved window's plan must carry its saved ID, in saved order; None means the \
+         restored window takes a fresh ID, so a relaunch does not keep it"
+    );
+    let tab_ids: Vec<Vec<Option<CoreTabId>>> = plans
+        .iter()
+        .map(|plan| {
+            plan.tabs
+                .iter()
+                .map(|tab| tab.saved.as_ref().map(|saved| saved.id))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        tab_ids,
+        [
+            vec![Some(front.tabs[0].id)],
+            vec![Some(back.tabs[0].id), Some(back.tabs[1].id)]
+        ],
+        "each tab plan's saved tab must carry its saved tab's ID, which the restored tab keeps"
+    );
+
+    let fresh = restore_plans(None, None, Some(Path::new(HOME)), is_dir);
+    let fresh_ids: Vec<Option<CoreWindowId>> = fresh.iter().map(|plan| plan.saved_id).collect();
+    assert_eq!(
+        fresh_ids,
+        [None],
+        "with no saved state the one window planned has no saved ID; Some means a fresh window \
+         is planned under an ID that was never saved"
+    );
+}
+
 /// One window for the stacking cases, whose frame width and tab count encode `id`, so the
 /// written order shows which window is where. Its recency lists its tabs last first, so each
 /// window's list differs from every other's.
 fn stacked(id: WindowId) -> (WindowId, WindowEntry, Vec<usize>) {
     let count = usize::from(id);
     let window = WindowEntry {
+        id: CoreWindowId::random(),
         frame: frame(1000.0 + f64::from(id), 700.0),
         active_tab: 0,
         tabs: (0..count)
@@ -519,7 +606,14 @@ fn no_window_commits_nothing() {
 #[test]
 fn a_window_with_no_tab_contributes_nothing() {
     assert_eq!(
-        window_entry(1000, 700, Vec::new(), Some(T10), &recency_from(0)),
+        window_entry(
+            1000,
+            700,
+            CoreWindowId::random(),
+            Vec::new(),
+            Some(T10),
+            &recency_from(0)
+        ),
         None,
         "a window with no tab must contribute nothing; Some with no tabs is a window §2 does \
          not allow"

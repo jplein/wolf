@@ -10,13 +10,15 @@ use std::collections::{HashMap, HashSet};
 use crate::api::WolfCore;
 use crate::app_state::{Node, Sidebar, Tab};
 use crate::app_state_store::AppStateStore;
+use crate::ids::TabId;
 use crate::liveness::Liveness;
 use crate::pane_model::{PaneId, PaneLayout, RestorePhase};
 use crate::saved_tab::{captured_tab, may_capture, restored_views, LeafContent, PaneView};
-use crate::tab_id::TabId;
 
 /// What a core holds of its saved tab.
 pub(crate) struct SavedTabState {
+    /// The ID its tab carries.
+    id: TabId,
     /// The store the tab is posted to, and the ID it is posted under.
     store: Option<(AppStateStore, TabId)>,
     /// The tab as saved, which the core writes until it captures its own.
@@ -44,6 +46,7 @@ pub(crate) struct SavedTabState {
 impl Default for SavedTabState {
     fn default() -> Self {
         Self {
+            id: TabId::random(),
             store: None,
             seed: None,
             has_folder: true,
@@ -61,6 +64,7 @@ impl Default for SavedTabState {
 
 impl WolfCore {
     /// Posts this core's tab to `store` under `id` from now on, and posts what it holds at once.
+    /// The tab carries `id` from then on, the seed's included.
     ///
     /// The tab posted is the last capture, else the tab handed to [`seed_tab`](Self::seed_tab),
     /// each with the sidebar of [`set_sidebar`](Self::set_sidebar); with neither, nothing is
@@ -70,9 +74,8 @@ impl WolfCore {
     pub fn save_tab_to(&self, store: AppStateStore, id: TabId) {
         {
             let mut saved = self.saved.borrow_mut();
-            if let Some(tab) = saved.posted.clone() {
-                store.set_tab(id, tab);
-            }
+            saved.id = id;
+            saved.posted = None;
             saved.store = Some((store, id));
         }
         self.save_tab();
@@ -80,7 +83,8 @@ impl WolfCore {
 
     /// Takes `tab` as the tab this core was restored from, which it writes until it captures
     /// its own. It is the saved tab as read, never as `app_state::restored_tab` rewrites it, so
-    /// a launch that finds a file missing does not write the loss back.
+    /// a launch that finds a file missing does not write the loss back. The seed's ID is replaced
+    /// by the core's.
     pub fn seed_tab(&self, tab: Tab) {
         {
             let mut saved = self.saved.borrow_mut();
@@ -156,7 +160,8 @@ impl WolfCore {
         }
     }
 
-    /// The tab this core last posted, or would have posted with no store attached.
+    /// The tab this core last posted, or would have posted with no store attached. It carries the
+    /// core's ID, a random one until [`save_tab_to`](Self::save_tab_to).
     #[must_use]
     pub fn saved_tab(&self) -> Option<Tab> {
         self.saved.borrow().posted.clone()
@@ -268,7 +273,10 @@ impl WolfCore {
             };
             let mut saved = self.saved.borrow_mut();
             let sidebar = saved.sidebar.clone();
-            if let Some(tab) = captured_tab(directory, sidebar, &layout, &contents, &saved.views) {
+            let id = saved.id;
+            if let Some(tab) =
+                captured_tab(id, directory, sidebar, &layout, &contents, &saved.views)
+            {
                 saved.captured = Some(tab);
             }
         }
@@ -282,6 +290,7 @@ impl WolfCore {
         let Some(mut tab) = saved.captured.clone().or_else(|| saved.seed.clone()) else {
             return;
         };
+        tab.id = saved.id;
         tab.content.sidebar = saved.sidebar.clone();
         if saved.posted.as_ref() == Some(&tab) {
             return;

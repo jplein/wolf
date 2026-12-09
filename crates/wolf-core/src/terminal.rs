@@ -17,13 +17,13 @@ use std::time::Duration;
 use parking_lot::{Mutex, RwLock};
 
 use crate::files::SearchRegistry;
+use crate::ids::TabId;
 use crate::input::{Key, KeyEvent, MouseButton, Nvim, ScrollDirection};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::nvim::NvimError;
 use crate::pump::PumpTarget;
 use crate::render::{Rgb, SharedSnapshot};
 use crate::shared::{IntentQueue, TrackedCwd, WakeFn};
-use crate::tab_id::TabId;
 
 use router::Route;
 use session::Session;

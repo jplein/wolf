@@ -175,7 +175,8 @@ pub struct TabParts {
     /// Two consumers, and both are needed. The pane view realizes its root on this
     /// tab's first wake with a window grid, unless the tab is empty. And
     /// [`crate::persistence`] hands it to core as the SEED the tab writes until its core
-    /// captures its own — which for a tab whose realization bound no pane is never.
+    /// captures its own — which for a tab whose realization bound no pane is never. The tab
+    /// keeps that tab's ID.
     pub saved: Option<Tab>,
     /// The sidebar page the tab shows when selected.
     pub sidebar_page: SidebarPage,
@@ -208,7 +209,8 @@ struct TabInner {
     /// This tab's identity, unique in the process.
     id: TabId,
     /// This tab's `WOLF_TAB_ID` (`specs/cli-and-file-open.md` §3), which its core gives every
-    /// terminal session it starts. Minted with the core and kept across a crash restart.
+    /// terminal session it starts: the saved tab's ID, else a fresh one. Kept across a crash
+    /// restart.
     wolf_tab_id: wolf_core::TabId,
     /// The view that holds this page or last held it, so a tab can answer whether it is
     /// the selected one without the registry above it. An arrival replaces it.
@@ -795,7 +797,10 @@ impl TabsInner {
             }
         };
         // Before anything else touches the core, so no terminal session starts without it.
-        let wolf_tab_id = wolf_core::TabId::random();
+        let wolf_tab_id = parts
+            .saved
+            .as_ref()
+            .map_or_else(wolf_core::TabId::random, |saved| saved.id);
         core.set_tab_id(wolf_tab_id);
         if let Some(store) = &self.store {
             core.save_tab_to(store.clone(), wolf_tab_id);

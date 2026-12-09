@@ -3,11 +3,13 @@
 //! `specs/application-state.md` §4, and what a tab whose live state cannot be read writes.
 //!
 //! Each test opens an `AppStateStore` over a tempdir of its own, attaches it with `save_tab_to`
-//! under a fresh `TabId`, and submits one window naming that tab. It reads what the store wrote
-//! through `window_state`, after a `sync_panes`, as a front-end's wake makes, and a `flush`. The
-//! expected tabs are written out by hand in the shapes the front-ends' gathers wrote: an empty
-//! tab writes its sidebar and no root, focus, zoom or drawer, and a folder tab writes its root,
-//! its focus and zoom by depth-first index or as the drawer, and its drawer, open or closed.
+//! under a fresh `TabId`, or a restored tab's saved one as a front-end's restore does, and
+//! submits one window naming that tab. It reads what the store wrote through `window_state`,
+//! after a `sync_panes`, as a front-end's wake makes, and a `flush`. The expected tabs are written
+//! out by hand in the shapes the front-ends' gathers wrote, each carrying the ID its core is
+//! attached under: an empty tab writes its sidebar and no root, focus, zoom or drawer, and a
+//! folder tab writes its root, its focus and zoom by depth-first index or as the drawer, and its
+//! drawer, open or closed.
 //!
 //! A tab whose live state cannot be read writes its seed until it has a capture, so a test that
 //! asserts a seed waits for the pane it could have captured, then gives a capture a settle to
@@ -42,7 +44,7 @@ use wolf_core::app_state::{
 };
 use wolf_core::{
     AppStateStore, Liveness, PaneId, PaneLayout, PaneOp, RestorePhase, SplitOrientation, TabId,
-    TerminalTarget, WindowCursor, WolfCore, DRAWER_SHARE,
+    TerminalTarget, WindowCursor, WindowId, WolfCore, DRAWER_SHARE,
 };
 
 /// How long a test waits for the store's writer.
@@ -129,6 +131,7 @@ fn closed_drawer() -> Option<Drawer> {
 /// One window naming the tab `id` posts.
 fn window_naming(id: TabId) -> WindowEntry {
     WindowEntry {
+        id: WindowId::random(),
         frame: FRAME,
         active_tab: 0,
         minimized: false,
@@ -136,15 +139,21 @@ fn window_naming(id: TabId) -> WindowEntry {
     }
 }
 
-/// Opens a store over a tempdir of its own, attaches it to `core` under a fresh `TabId`, and
-/// submits one window naming that tab. Returns the store and the tempdir that keeps it.
-fn attach_store(core: &WolfCore) -> (AppStateStore, tempfile::TempDir) {
+/// Opens a store over a tempdir of its own, attaches it to `core` under `id`, and submits one
+/// window naming that tab. Returns the store and the tempdir that keeps it.
+fn attach_store_as(core: &WolfCore, id: TabId) -> (AppStateStore, tempfile::TempDir) {
     let state = tempfile::tempdir().expect("failed to create the state tempdir");
     let store = AppStateStore::open(state.path());
-    let id = TabId::random();
     core.save_tab_to(store.clone(), id);
     store.submit(vec![window_naming(id)], vec![vec![0]]);
     (store, state)
+}
+
+/// [`attach_store_as`] under a fresh `TabId`, which it returns with the store and its tempdir.
+fn attach_store(core: &WolfCore) -> (AppStateStore, tempfile::TempDir, TabId) {
+    let id = TabId::random();
+    let (store, state) = attach_store_as(core, id);
+    (store, state, id)
 }
 
 /// The tab the store wrote for its one window, after a sync and a flush; `None` when no window
@@ -187,13 +196,15 @@ struct Saving {
     layout: std::sync::Arc<PaneLayout>,
     store: AppStateStore,
     _state: tempfile::TempDir,
+    /// The ID the store is attached under.
+    id: TabId,
 }
 
 /// Starts a core in a fresh canonical cwd, waits for its first pane, and attaches a store.
 fn start_saving() -> Saving {
     common::pin_default_shell();
     let (core, waiter, cwd, layout) = start_panes();
-    let (store, state) = attach_store(&core);
+    let (store, state, id) = attach_store(&core);
     Saving {
         core,
         waiter,
@@ -201,6 +212,7 @@ fn start_saving() -> Saving {
         layout,
         store,
         _state: state,
+        id,
     }
 }
 
@@ -283,6 +295,7 @@ fn a_lone_pane_writes_its_file_and_extras() {
 
     let cwd = s.cwd.to_str().expect("a UTF-8 cwd").to_owned();
     let expected = Tab {
+        id: s.id,
         directory: cwd,
         content: TabContent {
             root: Some(edit(&a)),
@@ -658,6 +671,7 @@ fn an_empty_tab_writes_its_sidebar_and_no_layout() {
     s.core.set_sidebar(live_sidebar());
     s.core.set_has_folder(false);
     let expected = Tab {
+        id: s.id,
         directory: String::new(),
         content: TabContent {
             root: None,
@@ -677,8 +691,8 @@ fn an_empty_tab_writes_its_sidebar_and_no_layout() {
     s.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// SV8: a tab restored from what a core wrote writes that tab again, views included, once its
-/// restore is done.
+/// SV8 and K1: a tab restored from what a core wrote writes that tab again, its ID and views
+/// included, once its restore is done.
 #[test]
 fn a_restore_writes_what_was_saved() {
     let s = start_saving();
@@ -718,15 +732,16 @@ fn a_restore_writes_what_was_saved() {
     s.core.shutdown().expect("shutdown should be Ok");
 
     let (core, waiter) = start_core_at(cwd);
-    let (store, _state) = attach_store(&core);
+    let (store, _state) = attach_store_as(&core, saved.id);
     core.seed_tab(saved.clone());
     core.restore_panes(&saved.content);
     let (phase, _) = poll_until(
         &waiter,
         &format!(
             "the restore to end Restored with the written tab {saved:?}. Leaf cursors of None \
-             mean the restored panes' views were not seeded from the saved tab, and swapped \
-             cursors that they were seeded onto the wrong leaves"
+             mean the restored panes' views were not seeded from the saved tab, swapped cursors \
+             that they were seeded onto the wrong leaves, and another id that core B's tab does \
+             not carry the saved ID it is attached under"
         ),
         || {
             let tab = written(&core, &store);
@@ -750,6 +765,7 @@ fn a_restore_writes_what_was_saved() {
 fn seed_in(directory: &Path) -> Tab {
     let file = write_md(directory, "s.md");
     Tab {
+        id: TabId::random(),
         directory: directory.to_str().expect("a UTF-8 directory").to_owned(),
         content: TabContent {
             root: Some(edit(&file)),
@@ -786,7 +802,7 @@ fn a_tab_restored_without_its_folder_writes_its_saved_tab() {
     core.seed_tab(seed.clone());
     core.set_sidebar(live_sidebar());
     core.set_has_folder(false);
-    let (store, _state) = attach_store(&core);
+    let (store, _state) = attach_store_as(&core, seed.id);
 
     let mut expected = seed.clone();
     expected.content.sidebar = live_sidebar();
@@ -833,6 +849,7 @@ fn a_failed_restore_writes_its_saved_tab() {
     let (core, waiter, cwd) = start_unsynced();
     let (a, b) = (write_md(&cwd, "a.md"), write_md(&cwd, "b.md"));
     let seed = Tab {
+        id: TabId::random(),
         directory: cwd.to_str().expect("a UTF-8 cwd").to_owned(),
         content: TabContent {
             // One weight for two children: a tree the restore refuses.
@@ -849,7 +866,7 @@ fn a_failed_restore_writes_its_saved_tab() {
     };
     core.seed_tab(seed.clone());
     core.set_sidebar(live_sidebar());
-    let (store, _state) = attach_store(&core);
+    let (store, _state) = attach_store_as(&core, seed.id);
     core.restore_panes(&seed.content);
 
     let mut expected = seed;
@@ -902,4 +919,57 @@ fn a_dead_neovim_keeps_the_last_written_tab() {
          a dead Neovim's panes were captured with the folder flag cleared after the death"
     );
     s.core.kill();
+}
+
+/// K2: a tab moved to another window is written there under the ID it was written with.
+#[test]
+fn a_tab_moved_to_another_window_keeps_its_id() {
+    let s = start_saving();
+    s.poll_written("premise: the tab to be written once", |_| true);
+
+    let (w1, w2) = (WindowId::random(), WindowId::random());
+    let other = Tab {
+        id: TabId::random(),
+        directory: String::new(),
+        content: TabContent::default(),
+    };
+    s.store.submit(
+        vec![
+            WindowEntry {
+                id: w1,
+                tabs: vec![TabEntry::Saved(other.clone())],
+                ..window_naming(s.id)
+            },
+            WindowEntry {
+                id: w2,
+                ..window_naming(s.id)
+            },
+        ],
+        vec![vec![0], vec![0]],
+    );
+    s.core.sync_panes();
+    assert!(
+        s.store.flush(STORE_FLUSH),
+        "flush must return true within {STORE_FLUSH:?}: the writer never attempted the write"
+    );
+    let ids: Vec<(WindowId, Vec<TabId>)> = s
+        .store
+        .window_state()
+        .map(|state| {
+            state
+                .windows
+                .into_iter()
+                .map(|w| (w.id, w.tabs.into_iter().map(|t| t.id).collect()))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert_eq!(
+        ids,
+        vec![(w1, vec![other.id]), (w2, vec![s.id])],
+        "the core's tab, moved into window W2 {w2}, must be written there with the ID its core \
+         is attached under, {}. Another ID on W2's tab means the tab a core posts does not carry \
+         its core's ID",
+        s.id
+    );
+    s.core.shutdown().expect("shutdown should be Ok");
 }

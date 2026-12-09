@@ -66,10 +66,13 @@ public enum RestoreSeam {
     public let sidebar: SavedSidebar
     /// The terminal drawer, `nil` when none is saved.
     public let drawer: SavedDrawer?
+    /// The saved tab's ID, `""` for one with none, as a project state's, which the store gives
+    /// a fresh ID when written.
+    public let id: String
 
     public init(
       cwd: String, sidebarVisible: Bool, layout: SavedPaneNode?, focused: SavedPaneRef? = nil,
-      sidebar: SavedSidebar = SavedSidebar(), drawer: SavedDrawer? = nil
+      sidebar: SavedSidebar = SavedSidebar(), drawer: SavedDrawer? = nil, id: String = ""
     ) {
       self.cwd = cwd
       self.sidebarVisible = sidebarVisible
@@ -77,6 +80,7 @@ public enum RestoreSeam {
       self.focused = focused
       self.sidebar = sidebar
       self.drawer = drawer
+      self.id = id
     }
   }
 

@@ -59,6 +59,7 @@ pub(crate) fn canonical_project(smoke: &str, cwd: &Path) -> (PathBuf, String) {
 /// One window of `tabs` at 800 by 600 with no position, selecting `active_tab`.
 pub(crate) fn planted_window(active_tab: usize, tabs: Vec<Tab>) -> Window {
     Window {
+        id: wolf_core::WindowId::random(),
         frame: Frame {
             x: None,
             y: None,
@@ -924,6 +925,7 @@ exit 0
 /// `query`.
 fn search_tab(project: &str, query: &str) -> Tab {
     Tab {
+        id: wolf_core::TabId::random(),
         directory: project.to_owned(),
         content: TabContent {
             root: Some(Node::Pane(Pane::Edit {
@@ -1215,6 +1217,7 @@ fn a_zoomed_focused_drawer_restores_under_cage() {
         windows: vec![planted_window(
             0,
             vec![Tab {
+                id: wolf_core::TabId::random(),
                 directory: project_str.clone(),
                 content: TabContent {
                     root: Some(Node::Pane(Pane::Edit {
@@ -1483,6 +1486,7 @@ fn a_restored_top_line_survives_its_grid_resize_under_cage() {
         windows: vec![planted_window(
             0,
             vec![Tab {
+                id: wolf_core::TabId::random(),
                 directory: project_str,
                 content: TabContent {
                     root: Some(Node::Layout(Layout {

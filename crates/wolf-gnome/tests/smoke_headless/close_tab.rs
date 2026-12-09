@@ -315,6 +315,7 @@ exit 0
 /// One edit-pane tab on `name`, rooted at `project`.
 fn file_tab(project: &str, name: &str) -> Tab {
     Tab {
+        id: wolf_core::TabId::random(),
         directory: project.to_string(),
         content: TabContent {
             root: Some(Node::Pane(Pane::Edit {

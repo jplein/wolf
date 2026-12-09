@@ -6,9 +6,10 @@ import Foundation
 /// Converts between the front-end's persistence types and the `wolf_ffi_app_state_*` surface,
 /// in the shape `specs/application-state.md` §2 defines.
 ///
-/// A commit's window names each live tab by its core's tab ID, since the core captures and posts
-/// its own tab, and carries a saved tab no core holds, such as an orphan whose core failed to
-/// start, whole. Only such a saved tab is encoded here, never live state.
+/// A window carries its ID, and a saved tab its own. A commit's window names each live tab by its
+/// core's tab ID, since the core captures and posts its own tab, and carries a saved tab no core
+/// holds, such as an orphan whose core failed to start, whole. Only such a saved tab is encoded
+/// here, never live state.
 ///
 /// A pane zoom travels as the tab's `zoomed` pane index, the depth-first index of the first leaf
 /// `SavedPaneNode` marks zoomed, and is read back onto that leaf; a drawer zoom travels as the
@@ -26,6 +27,8 @@ public enum WindowStateCodec {
 
   /// One window a commit writes, frontmost first.
   public struct Window: Equatable {
+    /// The window's ID; `""` only in a query that commits nothing, which reads as a fresh one.
+    public let id: String
     /// The window's normal frame.
     public let frame: CGRect
     /// The index into `tabs` of the selected tab.
@@ -37,8 +40,9 @@ public enum WindowStateCodec {
     public let recency: [Int]
 
     public init(
-      frame: CGRect, activeTab: Int, minimized: Bool, tabs: [Tab], recency: [Int]
+      id: String, frame: CGRect, activeTab: Int, minimized: Bool, tabs: [Tab], recency: [Int]
     ) {
+      self.id = id
       self.frame = frame
       self.activeTab = activeTab
       self.minimized = minimized
@@ -67,6 +71,8 @@ public enum WindowStateCodec {
 
   /// One saved window.
   public struct LoadedWindow {
+    /// The saved window's ID.
+    public let id: String
     /// The saved frame, `nil` when it has no position.
     public let frame: CGRect?
     public let activeTab: Int
@@ -151,7 +157,7 @@ public enum WindowStateCodec {
     wolf_ffi_app_state_begin()
     for window in windows {
       wolf_ffi_app_state_add_window(
-        true, window.frame.origin.x, window.frame.origin.y, window.frame.size.width,
+        window.id, true, window.frame.origin.x, window.frame.origin.y, window.frame.size.width,
         window.frame.size.height, UInt32(clamping: window.activeTab))
       if window.minimized { wolf_ffi_app_state_window_minimized(true) }
       for tab in window.tabs {
@@ -215,7 +221,8 @@ public enum WindowStateCodec {
         : nil
       result.append(
         LoadedWindow(
-          frame: frame, activeTab: Int(window.active_tab()), minimized: window.minimized(),
+          id: window.id().toString(), frame: frame, activeTab: Int(window.active_tab()),
+          minimized: window.minimized(),
           tabs: loaded))
     }
     return result
@@ -234,7 +241,8 @@ public enum WindowStateCodec {
       zoomed = (.none, 0)
     }
     wolf_ffi_app_state_add_tab(
-      tab.cwd, tab.sidebarVisible, focused.0.rawValue, focused.1, zoomed.0.rawValue, zoomed.1)
+      tab.id, tab.cwd, tab.sidebarVisible, focused.0.rawValue, focused.1, zoomed.0.rawValue,
+      zoomed.1)
     let sidebar = tab.sidebar
     if sidebar != RestoreSeam.SavedSidebar() {
       wolf_ffi_app_state_tab_sidebar(
@@ -307,7 +315,8 @@ public enum WindowStateCodec {
     }
     let saved = RestoreSeam.SavedTab(
       cwd: tab.directory().toString(), sidebarVisible: tab.sidebar_visible(), layout: layout,
-      focused: focusedRef(tab), sidebar: sidebar(tab), drawer: drawer(tab))
+      focused: focusedRef(tab), sidebar: sidebar(tab), drawer: drawer(tab),
+      id: tab.id().toString())
     let restored = tab.restored()
     let rebuild =
       restored.has_root()

@@ -73,7 +73,7 @@ use wolf_core::app_state as app;
 use wolf_core::{
     project_directory, AppStateStore, BufInfo, Command, CommandMru, CoreConfig, FileSearch,
     GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget, OpenWait, PaletteWindow,
-    ResolvedStyle, Rgb, SearchSession, TabId, TerminalFrame, WakeFn, WolfCore,
+    ResolvedStyle, Rgb, SearchSession, TabId, TerminalFrame, WakeFn, WindowId, WolfCore,
 };
 
 use discriminants::{
@@ -457,9 +457,9 @@ mod ffi {
         // Edits the active preview's source in `target_win` if usable, else splits (source lands
         // left), and focuses that pane. Blocks briefly; returns the bound bufnr, 0 on failure.
         fn edit_in_other(&self, target_win: i64) -> i64;
-        // Mints a fresh tab ID, gives it to the core for the terminal sessions it starts, and
-        // returns it lowercase; "" once the core is gone.
-        fn assign_tab_id(&self) -> String;
+        // Gives the core the tab ID `saved` names, else a fresh one, for its sessions and saved tab;
+        // returns it lowercase, "" once the core is gone.
+        fn assign_tab_id(&self, saved: String) -> String;
         // One `FfiPreview` per window showing a preview scratch, joined to its source's live
         // changedtick and pushed body. Empty when the core is gone.
         fn previews(&self) -> Vec<FfiPreview>;
@@ -810,6 +810,8 @@ mod ffi {
     extern "Rust" {
         type FfiAppWindow;
 
+        // The window's ID, lowercase.
+        fn id(&self) -> String;
         // Whether the frame carries a position; false means x and y read 0.
         fn has_position(&self) -> bool;
         fn x(&self) -> f64;
@@ -824,6 +826,8 @@ mod ffi {
     extern "Rust" {
         type FfiAppTab;
 
+        // The tab's ID, lowercase; "" for a project state's tab, which has none.
+        fn id(&self) -> String;
         // The tab's directory: "" for an empty tab, and the asked one for a project state's tab.
         fn directory(&self) -> String;
         fn has_root(&self) -> bool;
@@ -904,8 +908,10 @@ mod ffi {
         // Clears the app-state scratch: the window state, its recency and the node stack. A
         // window's tabs are core tabs, named by ID, and whole tabs, saved tabs no core holds.
         fn wolf_ffi_app_state_begin();
-        // Pushes a window; x and y are dropped when `has_position` is false.
+        // Pushes window `id`, a fresh ID when it does not parse; x and y are dropped when
+        // `has_position` is false.
         fn wolf_ffi_app_state_add_window(
+            id: String,
             has_position: bool,
             x: f64,
             y: f64,
@@ -918,9 +924,10 @@ mod ffi {
         // Pushes the tab of the core with ID `tab_id` onto the last window; an ID that does not
         // parse names no tab.
         fn wolf_ffi_app_state_add_core_tab(tab_id: String);
-        // Pushes a whole tab, a saved tab no core holds, onto the last window; each reference is
-        // a `pane_ref` kind and an index.
+        // Pushes whole tab `id`, a saved tab no core holds, onto the last window, a fresh ID when
+        // `id` does not parse; each reference is a `pane_ref` kind and an index.
         fn wolf_ffi_app_state_add_tab(
+            id: String,
             directory: String,
             sidebar_visible: bool,
             focused_kind: u8,
@@ -1786,6 +1793,7 @@ impl AppScratch {
             }
             let new_index = |old: usize| index.get(old).copied().flatten();
             windows.push(app::WindowEntry {
+                id: window.id,
                 frame: window.frame,
                 // Past the last entry when the selected tab was left out, so the join falls back
                 // to the recency.
@@ -1839,7 +1847,7 @@ fn pane_ref_from_ffi(kind: u8, index: u32) -> Option<app::PaneRef> {
 
 /// Clears the app-state scratch, starting a fresh window state.
 ///
-/// The front-end then calls [`wolf_ffi_app_state_add_window`] per window,
+/// The front-end then calls [`wolf_ffi_app_state_add_window`] per window, with its ID,
 /// frontmost first, each followed by its tabs and the window's recency, then
 /// [`wolf_ffi_app_state_commit`]. A tab a core holds goes by its ID through
 /// [`wolf_ffi_app_state_add_core_tab`], since the core posts its own content; a whole tab,
@@ -1849,9 +1857,11 @@ pub fn wolf_ffi_app_state_begin() {
     guarded(None, (), || *app_scratch() = AppScratch::default());
 }
 
-/// Pushes a window with an empty tab list and an empty recency list. `x` and `y`
+/// Pushes window `id` with an empty tab list and an empty recency list. An `id` that does not
+/// parse, such as the `""` of a query that commits nothing, takes a fresh ID. `x` and `y`
 /// are stored as `None` when `has_position` is false, which is written as `null`.
 pub fn wolf_ffi_app_state_add_window(
+    id: String,
     has_position: bool,
     x: f64,
     y: f64,
@@ -1862,6 +1872,7 @@ pub fn wolf_ffi_app_state_add_window(
     guarded(None, (), || {
         let mut scratch = app_scratch();
         scratch.state.windows.push(app::Window {
+            id: WindowId::parse(&id).unwrap_or_else(WindowId::random),
             frame: app::Frame {
                 x: has_position.then_some(x),
                 y: has_position.then_some(y),
@@ -1895,6 +1906,7 @@ pub fn wolf_ffi_app_state_add_core_tab(tab_id: String) {
         let AppScratch { state, cores, .. } = &mut *scratch;
         if let (Some(window), Some(cores)) = (state.windows.last_mut(), cores.last_mut()) {
             window.tabs.push(app::Tab {
+                id: TabId::random(),
                 directory: String::new(),
                 content: app::TabContent::default(),
             });
@@ -1903,10 +1915,12 @@ pub fn wolf_ffi_app_state_add_core_tab(tab_id: String) {
     })
 }
 
-/// Pushes a whole tab with no root onto the last window, its `focused` and `zoomed`
-/// each a `pane_ref` kind plus an index: a saved tab no core holds. Sidebar mode, query,
-/// toggles and drawer start as nothing to restore. A no-op with no window.
+/// Pushes whole tab `id` with no root onto the last window, its `focused` and `zoomed`
+/// each a `pane_ref` kind plus an index: a saved tab no core holds. An `id` that does not
+/// parse, such as the `""` of a query that commits nothing, takes a fresh ID. Sidebar mode,
+/// query, toggles and drawer start as nothing to restore. A no-op with no window.
 pub fn wolf_ffi_app_state_add_tab(
+    id: String,
     directory: String,
     sidebar_visible: bool,
     focused_kind: u8,
@@ -1920,6 +1934,7 @@ pub fn wolf_ffi_app_state_add_tab(
         if let (Some(window), Some(cores)) = (state.windows.last_mut(), cores.last_mut()) {
             cores.push(None);
             window.tabs.push(app::Tab {
+                id: TabId::parse(&id).unwrap_or_else(TabId::random),
                 directory,
                 content: app::TabContent {
                     root: None,
@@ -2209,6 +2224,7 @@ pub struct FfiAppWindow {
 /// `UNSET`, `NONE`, `false`, 0 or `""`.
 #[derive(Clone)]
 pub struct FfiAppTab {
+    id: Option<TabId>,
     directory: String,
     content: app::TabContent,
 }

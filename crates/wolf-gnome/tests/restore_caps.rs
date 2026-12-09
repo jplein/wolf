@@ -8,6 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use wolf_core::app_state::{Frame, Node, Pane, Sidebar, Tab, TabContent, Window, WindowState};
+use wolf_core::{TabId, WindowId};
 use wolf_gnome::state_seam::{restore_plans, RestorePlan, MAX_RESTORE_NEOVIMS, MAX_RESTORE_TABS};
 
 /// What every expected count below was worked out against.
@@ -43,6 +44,7 @@ fn saved_tree(tab_counts: &[usize]) -> WindowState {
             .iter()
             .enumerate()
             .map(|(window, &count)| Window {
+                id: WindowId::random(),
                 frame: Frame {
                     x: None,
                     y: None,
@@ -52,6 +54,7 @@ fn saved_tree(tab_counts: &[usize]) -> WindowState {
                 active_tab: 0,
                 tabs: (0..count)
                     .map(|tab| Tab {
+                        id: TabId::random(),
                         directory: window_dir(window),
                         content: TabContent {
                             root: tab_root(window, tab),

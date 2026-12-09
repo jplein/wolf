@@ -649,6 +649,7 @@ fn a_stored_sidebar_wins_over_the_origins_under_cage() {
     let pane = edit(&Path::new(&target).join(NT_D_FILE).to_string_lossy());
 
     let window = |directory: &str, content: TabContent| Window {
+        id: wolf_core::WindowId::random(),
         frame: Frame {
             x: None,
             y: None,
@@ -658,6 +659,7 @@ fn a_stored_sidebar_wins_over_the_origins_under_cage() {
         active_tab: 0,
         minimized: false,
         tabs: vec![Tab {
+            id: wolf_core::TabId::random(),
             directory: directory.to_owned(),
             content,
         }],

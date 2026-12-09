@@ -1,13 +1,15 @@
-//! Headless tests of `wolf_core::TabId`, the tab ID of `specs/cli-and-file-open.md` §3: a random
-//! version-4 UUID, written as lowercase `8-4-4-4-12` hex, parsed from either case and from that
-//! form only, and carried through serde as the same string.
+//! Headless tests of `wolf_core::TabId` and `wolf_core::WindowId`, the IDs of a tab
+//! (`specs/cli-and-file-open.md` §3) and of a window (`specs/application-state.md` §2): each a
+//! random version-4 UUID, written as lowercase `8-4-4-4-12` hex, parsed from either case and from
+//! that form only, and carried through serde as the same string.
 //!
-//! Every malformed form below is one a lenient parser would plausibly accept: hyphens stripped,
+//! The cases below pin that form on `TabId`, and [`random_window_ids_are_version_4_and_round_trip`]
+//! on `WindowId`. Every malformed form below is one a lenient parser would plausibly accept: hyphens stripped,
 //! a sign `u128::from_str_radix` takes, surrounding whitespace, braces.
 
 use std::collections::HashSet;
 
-use wolf_core::TabId;
+use wolf_core::{TabId, WindowId};
 
 /// How many random IDs the format and uniqueness checks draw.
 const DRAWS: usize = 1000;
@@ -18,13 +20,13 @@ const WELL_FORMED: &str = "0123abcd-4567-49ab-8def-0123456789ab";
 /// The positions of the four hyphens in the `8-4-4-4-12` form.
 const HYPHENS: [usize; 4] = [8, 13, 18, 23];
 
-/// Asserts `text` is a lowercase version-4 UUID with the RFC 4122 variant.
+/// Asserts `text`, an ID's display, is a lowercase version-4 UUID with the RFC 4122 variant.
 fn assert_v4_form(text: &str) {
     let chars: Vec<char> = text.chars().collect();
     assert_eq!(
         chars.len(),
         36,
-        "a TabId must display as 36 characters, 32 hex digits and 4 hyphens; {text:?} is not."
+        "an ID must display as 36 characters, 32 hex digits and 4 hyphens; {text:?} is not."
     );
     for (i, c) in chars.iter().enumerate() {
         if HYPHENS.contains(&i) {
@@ -170,4 +172,42 @@ fn serde_uses_the_display_string() {
             "deserializing {bad} must fail: a TabId is read only from a well-formed UUID string."
         );
     }
+}
+
+/// I1: a window ID has the tab ID's form, and parse and serde each give it back.
+#[test]
+fn random_window_ids_are_version_4_and_round_trip() {
+    let ids: Vec<WindowId> = (0..DRAWS).map(|_| WindowId::random()).collect();
+    let texts: HashSet<String> = ids.iter().map(ToString::to_string).collect();
+    for text in &texts {
+        assert_v4_form(text);
+    }
+    assert_eq!(
+        texts.len(),
+        DRAWS,
+        "{DRAWS} random WindowIds must all differ; {} distinct means the random bits are not \
+         random, such as zeroed or constant bytes.",
+        texts.len()
+    );
+
+    let id = ids[0];
+    let text = id.to_string();
+    assert_eq!(
+        WindowId::parse(&text),
+        Some(id),
+        "parse of a WindowId's own display {text:?} must give that id back."
+    );
+    assert_eq!(
+        WindowId::parse(&WELL_FORMED.to_uppercase()).map(|id| id.to_string()),
+        Some(WELL_FORMED.to_owned()),
+        "parse must accept uppercase hex and display it lowercase, as a TabId does."
+    );
+    let json = serde_json::to_string(&id).expect("a WindowId must serialize");
+    assert_eq!(
+        json,
+        format!("\"{id}\""),
+        "a WindowId must serialize as its display string, as the saved window's \"id\" is."
+    );
+    let back: WindowId = serde_json::from_str(&json).expect("a WindowId's JSON must deserialize");
+    assert_eq!(back, id, "a WindowId must round-trip through JSON.");
 }

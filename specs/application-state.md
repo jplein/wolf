@@ -49,10 +49,12 @@ A project state is never pruned because its directory has vanished. A directory 
 {
   "windows": [
     {
+      "id": "6f1e2a7c-3b9d-4c0e-8a51-2d7f9b4e1c30",
       "frame": { "x": 120, "y": 80, "width": 1400, "height": 900 },
       "active_tab": 0,
       "tabs": [
         {
+          "id": "b52c9e14-7a3f-4d86-9e02-5c1a8f3d7b69",
           "directory": "/home/user/dev/project",
           "root": {
             "type": "layout",
@@ -108,6 +110,7 @@ A layout splits its area along `orientation`, which uses `PaneOrientation`'s nam
 
 A tab holds one root node, a layout or a lone pane, plus:
 
+- `id` — the tab's ID ([cli-and-file-open.md §3](cli-and-file-open.md#3-tab-ids)). A tab inside a project state has none: a tab Open Folder opens from it is a new tab, with an ID of its own.
 - `directory` — the absolute canonical path of its Neovim's working directory. A tab with `directory` `""` is an empty tab, the front-end's "no folder" state, and its `root` is `null`. A tab inside a project state has no `directory`, because the project supplies it.
 - `focused` and `zoomed` — pane references. A reference is a pane's index among the root's panes in depth-first order, or `"drawer"`. A reference names a position rather than a path because the same file can be open in two panes. `zoomed` is `null` when nothing is zoomed.
 - `sidebar` — whether the sidebar is visible, which mode it shows (`tree` or `search`), and the search panel's query and its three toggles, which mirror `SearchOptions`. Expanded tree folders are not stored.
@@ -117,9 +120,13 @@ A tab holds one root node, a layout or a lone pane, plus:
 
 A window holds one or more tabs in tab-bar order, even when the tab bar is hidden, `active_tab`, the index of the selected one, and `minimized`, which is `true` for a minimized window and omitted otherwise. `frame` is the window's normal frame: its un-maximized, non-fullscreen geometry, in the writing front-end's coordinates (AppKit's bottom-left global coordinates on macOS). A platform that cannot report a window's position writes `x` and `y` as `null`, and restore ignores them; on GNOME this is always the case, since a Wayland client is never told its position.
 
+`id` is the window's ID, a random version-4 `uuid` in lowercase `8-4-4-4-12` hex, as a tab's is. A window keeps its ID for as long as it is open, whatever tabs join or leave it, and a restored window keeps the one it was saved with. A window New Window or Open Folder opens takes a fresh ID, and so does the window a tab dropped outside every tab bar moves into (§7).
+
 ### Window state
 
 The window state holds every open window in stacking order, frontmost first, with minimized windows behind all others. The active window is the first one, and nothing else records it. Several windows and tabs can share a directory.
+
+No two windows in it share an ID, and no two tabs. A window read with no `id`, with one that is not a `uuid`, or with one an earlier window holds is given a fresh ID, and so is such a tab. The next write saves the fresh IDs, so a window state written without IDs takes them in place.
 
 ### Project state
 
@@ -133,7 +140,9 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the sidebar and whether the tab has a folder, which its front-end hands it. The front-end submits only its windows: each one's frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. The window state is the two joined, written whenever it changes through a writer that throttles and coalesces, and an unchanged tree writes nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
+Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it. The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency.
+
+The window state is the two joined, written whenever it changes through a writer that throttles and coalesces, and an unchanged tree writes nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
 
 A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
@@ -164,6 +173,7 @@ A tab's directory is its Neovim's working directory, so `:cd` moves a tab to ano
 
 Launch reads the window state and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
 
+- Each window and each tab keeps the ID it was saved with.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
 - A tab whose directory is missing restores as an empty tab.
 - An `edit` pane whose file is missing, or a `preview` pane whose source is missing, restores as an empty pane in the same position.

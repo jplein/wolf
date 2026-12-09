@@ -10,7 +10,8 @@
 //! "nothing to restore", and are not written when `None`: a pane's `cursor`,
 //! `top_line` and `scroll`, a tab's `focused` and `drawer`, and the sidebar's
 //! `mode`, `query` and three toggles. [`Window::minimized`] is written only when
-//! `true`, and an absent one reads `false`.
+//! `true`, and an absent one reads `false`. A window's and a tab's `id` are always
+//! written, and one absent or malformed when read reads as a fresh random ID.
 //!
 //! A [`PaneRef`] names a pane by its index among the root's panes in depth-first
 //! order, or the drawer. That is safe across a restore because [`restored_tab`]
@@ -33,7 +34,7 @@ use std::path::Path;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::tab_id::TabId;
+use crate::ids::{TabId, WindowId};
 
 /// The axis along which a [`Layout`] divides its area.
 ///
@@ -59,9 +60,12 @@ pub struct WindowState {
     pub windows: Vec<Window>,
 }
 
-/// One window: its normal frame, its tabs in tab-bar order, and the selected one.
+/// One window: its ID, its normal frame, its tabs in tab-bar order, and the selected one.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
+    /// The window's ID, kept for as long as the window is open and across a restore.
+    #[serde(default = "WindowId::random", deserialize_with = "window_id_or_fresh")]
+    pub id: WindowId,
     /// The window's un-maximized, non-fullscreen geometry, in the writing
     /// front-end's coordinates.
     pub frame: Frame,
@@ -87,6 +91,8 @@ pub enum TabEntry {
 /// [`join_windows`] resolves.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WindowEntry {
+    /// The window's ID, as [`Window::id`].
+    pub id: WindowId,
     /// The window's normal frame, as [`Window::frame`].
     pub frame: Frame,
     /// The index into `tabs` of the selected tab.
@@ -101,6 +107,7 @@ impl From<Window> for WindowEntry {
     /// The window with every tab a [`TabEntry::Saved`].
     fn from(window: Window) -> Self {
         WindowEntry {
+            id: window.id,
             frame: window.frame,
             active_tab: window.active_tab,
             minimized: window.minimized,
@@ -153,6 +160,7 @@ pub fn join_windows(
             .or_else(|| recent.first().copied())
             .unwrap_or(0);
         state.windows.push(Window {
+            id: window.id,
             frame: window.frame,
             active_tab,
             tabs: kept,
@@ -161,6 +169,24 @@ pub fn join_windows(
         joined_recency.push(recent);
     }
     (!state.windows.is_empty()).then_some((state, joined_recency))
+}
+
+/// The window ID `deserializer` holds as a string that parses, else a fresh one.
+fn window_id_or_fresh<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WindowId, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(WindowId::parse)
+        .unwrap_or_else(WindowId::random))
+}
+
+/// The tab ID `deserializer` holds as a string that parses, else a fresh one.
+fn tab_id_or_fresh<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TabId, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value
+        .as_str()
+        .and_then(TabId::parse)
+        .unwrap_or_else(TabId::random))
 }
 
 /// A window's normal frame. `x` and `y` are `None` on a platform that cannot
@@ -177,10 +203,13 @@ pub struct Frame {
     pub height: f64,
 }
 
-/// One tab of a window: its directory plus its [`TabContent`], flattened into one
+/// One tab of a window: its ID and directory plus its [`TabContent`], flattened into one
 /// JSON object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tab {
+    /// The tab's ID, which its terminal sessions carry and a restore keeps.
+    #[serde(default = "TabId::random", deserialize_with = "tab_id_or_fresh")]
+    pub id: TabId,
     /// The absolute canonical path of the tab's Neovim's working directory, or
     /// `""` for an empty tab, whose `root` is `None`.
     pub directory: String,
