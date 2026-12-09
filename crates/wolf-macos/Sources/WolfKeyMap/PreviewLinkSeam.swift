@@ -1,32 +1,32 @@
-// Pure classification of a link clicked in the Markdown preview.
+// Decoding core's classification of a link clicked in the Markdown preview.
 
 import Foundation
 
-/// Pure Markdown-preview link classification + scroll-JS synthesis.
+/// Decodes core's classification of a clicked preview link into an action, decides the fate of
+/// a file core declines to preview, and builds the fragment scroll's JS.
 public enum PreviewLinkSeam {
-  /// The schemes handed to the system's handler, the browser or the mail client,
-  /// lowercase. Every other scheme but `file` is refused with `schemeRefusal`: its
-  /// handler can be any installed application (`specs/preview-trust.md` §4).
-  public static let launchSchemes: Set<String> = ["http", "https", "mailto"]
-
   /// How many leading bytes `declinedFile(exists:isRegularFile:prefix:)` reads to tell
   /// text from binary: the length git reads to tell a binary file.
   public static let textSniffLength = 8000
 
-  /// The refusal for a scheme outside `launchSchemes`.
-  public static let schemeRefusal =
-    "the link's scheme is not http, https or mailto, the only "
-    + "schemes handed to another application"
+  /// The refusal for a classification the seam cannot decode: a kind no case of `LinkKind`
+  /// holds, or a launch whose URI `URL(string:)` cannot parse.
+  public static let unknownLinkRefusal =
+    "the link's classification could not be read, so nothing is done with it"
 
-  /// The refusal for a `file:` URL whose host is neither empty nor `localhost`.
-  public static let hostRefusal =
-    "the link names a file on another host, and this front end previews only files the "
-    + "captive Neovim can read from the local filesystem"
+  /// The mirror of wolf-ffi's `preview_link_kind`: what core's classification of a link is.
+  public enum LinkKind: UInt8, BridgeDiscriminant {
+    /// Hand the URI to the system's handler.
+    case openExternally = 0
+    /// Scroll the loaded page to the fragment.
+    case scrollToFragment = 1
+    /// Repoint the pane at the path.
+    case previewFile = 2
+    /// Follow nothing; the reason says why.
+    case refuse = 3
 
-  /// The refusal for a link with neither scheme nor path.
-  public static let emptyRefusal =
-    "the link resolved to no scheme and no path at all, so there is no file to "
-    + "preview and nothing an external handler could be given"
+    public static let bridgeTable = "preview_link_kind"
+  }
 
   /// What to do with a clicked preview link.
   public enum Action: Equatable {
@@ -35,7 +35,7 @@ public enum PreviewLinkSeam {
     case openInBrowser(URL)
     /// A same-file `#anchor`: scroll the current preview to `fragment`.
     case scrollToFragment(String)
-    /// A `file://` link to preview (`path` is ABSOLUTE): repoint the pane at
+    /// A local link to preview (`path` is ABSOLUTE): repoint the pane at
     /// `path`; when `fragment` is non-nil, scroll to it after the load.
     case previewFile(path: String, fragment: String?)
     /// Do nothing but say why: the payload is a mid-sentence reason, shown in the
@@ -69,53 +69,35 @@ public enum PreviewLinkSeam {
   }
 
   /// Classifies `url` (WebKit's resolved link target) against the previewed
-  /// `sourcePath` (the abs path of the file currently shown in the pane).
-  ///
-  /// Rules, in order; the scheme and the host are compared lowercased:
-  ///  - a nil or empty scheme (defensive): treat a path-bearing URL as a file to
-  ///    preview, else `.refuse(emptyRefusal)`.
-  ///  - a scheme in `launchSchemes` → `.openInBrowser(url)`.
-  ///  - any other scheme but `file` → `.refuse(schemeRefusal)`.
-  ///  - `file` with a host other than empty or `localhost` → `.refuse(hostRefusal)`.
-  ///  - `file` scheme: `frag` is `url.fragment` (Foundation returns it
-  ///    percent-decoded; an empty fragment is treated as none). The link's path is
-  ///    compared to `sourcePath` via `standardizedFileURL.path` (so `/a/./x.md`
-  ///    normalizes to `/a/x.md`):
-  ///     - same file + fragment → `.scrollToFragment(frag)`,
-  ///     - same file + no fragment → `.previewFile(path: url.path, fragment: nil)`,
-  ///     - different file → `.previewFile(path: url.path, fragment: frag)`.
+  /// `sourcePath` (the abs path of the file currently shown in the pane), through core's
+  /// classification (`wolf_ffi_classify_preview_link`), decoded by `action`. The rules are
+  /// `specs/preview-trust.md` §4.
   public static func classify(url: URL, sourcePath: String) -> Action {
-    guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else {
-      // Defensive: no scheme. Preview if it names a path, else refuse.
-      if !url.path.isEmpty {
-        return .previewFile(path: url.path, fragment: normalizedFragment(url.fragment))
-      }
-      return .refuse(emptyRefusal)
-    }
+    let link = wolf_ffi_classify_preview_link(url.absoluteString, sourcePath)
+    return action(
+      kind: link.kind(), uri: link.uri().toString(),
+      fragment: link.has_fragment() ? link.fragment().toString() : nil,
+      path: link.path().toString(), reason: link.reason().toString())
+  }
 
-    if launchSchemes.contains(scheme) {
+  /// The action a classification of `kind` names, with its fields. Fails closed: an unknown
+  /// `kind`, or an `openExternally` whose `uri` does not parse, is `.refuse(unknownLinkRefusal)`.
+  public static func action(
+    kind: UInt8, uri: String, fragment: String?, path: String, reason: String
+  ) -> Action {
+    switch LinkKind.decoding(kind) {
+    case .openExternally:
+      guard let url = URL(string: uri) else { return .refuse(unknownLinkRefusal) }
       return .openInBrowser(url)
+    case .scrollToFragment:
+      return .scrollToFragment(fragment ?? "")
+    case .previewFile:
+      return .previewFile(path: path, fragment: fragment)
+    case .refuse:
+      return .refuse(reason)
+    case nil:
+      return .refuse(unknownLinkRefusal)
     }
-    guard scheme == "file" else { return .refuse(schemeRefusal) }
-
-    // Foundation keeps the host's case, so `LOCALHOST` is lowered before the compare.
-    let host = url.host(percentEncoded: false)?.lowercased() ?? ""
-    if !host.isEmpty && host != "localhost" {
-      return .refuse(hostRefusal)
-    }
-
-    let frag = normalizedFragment(url.fragment)
-    let sourceStandardized = URL(fileURLWithPath: sourcePath).standardizedFileURL.path
-    let linkStandardized = url.standardizedFileURL.path
-    let sameFile = sourceStandardized == linkStandardized
-
-    if sameFile {
-      if let frag {
-        return .scrollToFragment(frag)
-      }
-      return .previewFile(path: url.path, fragment: nil)
-    }
-    return .previewFile(path: url.path, fragment: frag)
   }
 
   /// A self-invoking JS snippet that finds `#<fragmentId>` and scrolls it into
@@ -127,13 +109,6 @@ public enum PreviewLinkSeam {
     let escaped = jsonEscape(fragmentId)
     return
       "(function(){var e=document.getElementById(\(escaped));if(e){e.scrollIntoView(true);}})();"
-  }
-
-  /// A percent-decoded, empty-collapsed fragment: `nil` when `raw` is nil or the
-  /// empty string, else the fragment itself.
-  private static func normalizedFragment(_ raw: String?) -> String? {
-    guard let raw, !raw.isEmpty else { return nil }
-    return raw
   }
 
   /// JSON-escapes `s` into a double-quoted JS/JSON string literal, covering `\`,

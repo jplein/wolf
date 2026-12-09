@@ -51,7 +51,7 @@ use std::collections::{HashMap, HashSet};
 
 use wolf_core::{
     code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
-    HighlightSpan, HighlightStyle, PreviewTheme, WidthMode,
+    HighlightSpan, HighlightStyle, PreviewTheme,
 };
 
 /// The per-line/per-100-column marker id substring for hard line `line` (1-based)
@@ -83,7 +83,7 @@ const MULTIBYTE_CHAR_COUNT: usize = 120;
 
 #[test]
 fn render_html_wraps_body_in_a_themed_document() {
-    let html = render_html("# Title\n\nHello", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("# Title\n\nHello", PreviewTheme::Default);
 
     // The doctype + <style> + body-class document wrapper.
     assert!(
@@ -146,8 +146,7 @@ fn render_html_with_highlights_emits_inline_styled_spans_via_public_api() {
             },
         }],
     };
-    let html =
-        render_html_with_highlights(src, PreviewTheme::Default, WidthMode::Full, &[Some(block)]);
+    let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
     assert!(
         html.contains(r#"<span style="color:#ff8800;font-weight:bold;">package</span>"#),
         "the `package` token must render as an inline-styled span (color + bold): {html}"
@@ -167,8 +166,8 @@ fn render_html_empty_highlights_matches_render_html_via_public_api() {
     // The zero-churn delegation contract at the public-API level: an empty highlight
     // slice reproduces the plain `render_html` byte-for-byte.
     let src = "# H\n\n```go\npackage main\nfunc f() {}\n```\n";
-    let empty = render_html_with_highlights(src, PreviewTheme::Default, WidthMode::Full, &[]);
-    let plain = render_html(src, PreviewTheme::Default, WidthMode::Full);
+    let empty = render_html_with_highlights(src, PreviewTheme::Default, &[]);
+    let plain = render_html(src, PreviewTheme::Default);
     assert_eq!(
         empty, plain,
         "render_html_with_highlights(src, .., &[]) must byte-equal render_html(src, ..)"
@@ -183,7 +182,7 @@ fn every_hard_line_yields_a_column_zero_marker() {
     let line_count = source.split('\n').count() as u32;
     assert_eq!(line_count, 3, "sanity: this fixture has three hard lines");
 
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
     for line in 1..=line_count {
         assert!(
             html.contains(&marker_id(line, 0)),
@@ -199,7 +198,7 @@ fn markers_appear_in_source_order() {
     let source = "# A\n\n## B\n\nC\n";
     let line_count = source.split('\n').count() as u32;
 
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     let mut last = None;
     for line in 1..=line_count {
@@ -222,7 +221,7 @@ fn heading_marker_sits_immediately_before_its_tag() {
     // The heading on hard line 3 gets its `wl-3-0` anchor immediately before `<h1>`, so scroll-sync
     // can map line 3 to the heading's top.
     let source = "para\n\n# Heading\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     let marker = marker_id(3, 0);
     let marker_idx = html
@@ -261,7 +260,7 @@ fn long_line_earns_a_per_hundred_column_marker() {
     let long_line = "a".repeat(LONG_LINE_LEN);
     let source = format!("short\n\n{long_line}");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     assert!(
         html.contains(&marker_id(3, COLUMN_STRIDE)),
@@ -283,7 +282,7 @@ fn no_marker_span_inside_a_fenced_code_block() {
     // Lines 3..=6 are a fenced block: their anchors collapse to before `<pre>`, never inside
     // `<pre><code>`, where they would corrupt the code.
     let source = "# Heading\n\n```\nfn main() {}\ncode two\n```\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     let pre_start = html
         .find("<pre")
@@ -313,7 +312,7 @@ fn multi_line_paragraph_collapses_its_markers_before_the_single_p() {
     // Three consecutive non-blank lines form ONE paragraph. Each line still gets a
     // unique `wl-{L}-0` anchor, and all of them collapse to BEFORE the single <p>.
     let source = "foo\nbar\nbaz";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     assert_eq!(
         html.matches("<p>").count(),
@@ -352,7 +351,7 @@ fn per_hundred_column_marker_counts_characters_not_bytes() {
     // `long_line_earns_a_per_hundred_column_marker` relies on.
     let source = format!("# Title\n\n{multibyte_line}");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     assert!(
         html.contains(&marker_id(3, COLUMN_STRIDE)),
@@ -371,7 +370,7 @@ fn container_collapses_interior_line_markers_before_its_opening_tag() {
     // A container (here a list) collapses every interior `wl-{L}-0` anchor to before its `<ul>`,
     // not per item: all anchors exist but resolve to its top. The items sit on lines 3, 4 and 5.
     let source = "intro\n\n- item one\n- item two\n- item three\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     let list_idx = html
         .find("<ul>")
@@ -397,7 +396,7 @@ fn latex_math_renders_mathml_with_inlined_fonts() {
     // Inline `$…$` and display `$$…$$` render MathML (block mode for display), with Inter and Latin
     // Modern Math inlined as data URIs. Assert on stable contracts, never exact MathML bytes.
     let source = "Inline $e=mc^2$ here.\n\n$$\\int_0^1 x\\,dx$$\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     assert!(
         html.contains("<math"),
@@ -441,7 +440,7 @@ fn theme_css_default_is_non_empty() {
 fn default_theme_carries_dark_and_light_palettes() {
     // Default keeps dark as the unconditional default plus a light `@media` block; the document
     // must embed both palettes and `color-scheme: light dark`, which makes the web view honor them.
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
 
     assert!(
         html.contains("#1b1b1b"),
@@ -810,14 +809,14 @@ fn shorthand_block_edges(value: &str) -> Option<(String, String)> {
 /// tests reading as end-to-end render tests rather than file reads.
 fn rendered_stylesheet() -> String {
     let source = "# H1\n\ntext\n\n## H2\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n---\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
     style_block(&html).to_string()
 }
 
 #[test]
 fn baseline_unit_is_declared() {
     // The grid's single declared token; literal px elsewhere keep the sweep able to check numbers.
-    let html = render_html("# Title\n\ntext", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("# Title\n\ntext", PreviewTheme::Default);
 
     assert!(
         html.contains("--wolf-baseline: 24px"),
@@ -1058,11 +1057,7 @@ fn heading_bottom_rule_is_gone_from_base_and_theme() {
 
     // Substring checks over the whole document, since `rule_decls` cannot reach the `@media` block.
     // base.css's comments ship too: if CSS prose trips this, reword the prose, not the check.
-    let html = render_html(
-        "# Title\n\n## Section\n",
-        PreviewTheme::Default,
-        WidthMode::Full,
-    );
+    let html = render_html("# Title\n\n## Section\n", PreviewTheme::Default);
     assert!(
         !html.contains("border-bottom-color"),
         "no `border-bottom-color` may survive anywhere in the emitted \
@@ -1108,7 +1103,7 @@ fn blockquote_keeps_its_indent_without_a_border() {
 
     // Theme half, same argument as `heading_bottom_rule_is_gone_from_base_and_theme`:
     // substring over the whole document so the one check covers both palettes.
-    let html = render_html("> quoted\n", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("> quoted\n", PreviewTheme::Default);
     assert!(
         !html.contains("border-left-color"),
         "no `border-left-color` may survive anywhere in the emitted stylesheets \
@@ -1159,7 +1154,7 @@ fn hr_occupies_whole_baselines_and_is_painted_by_its_border() {
 
     // Theme guard: emitted after base.css, a leftover `hr { background-color }` wins and paints the
     // 24px box as a solid bar. Substring checks, since `rule_decls` cannot reach `@media`.
-    let html = render_html("---\n", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("---\n", PreviewTheme::Default);
     assert!(
         html.contains("border-top-color: #3a3a3a"),
         "the DARK theme must color the hr via `border-top-color: #3a3a3a`, not \
@@ -1404,7 +1399,7 @@ fn stylesheets_are_emitted_in_base_then_math_then_theme_order() {
     // Emission order base, math, theme is load-bearing: one <style> block, equal specificity.
     // See notes/crates/wolf-core/tests/markdown_render.rs.md#stylesheet-emission-order
     let source = "# Title\n\nInline $e=mc^2$ and a rule.\n\n---\n";
-    let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(source, PreviewTheme::Default);
 
     let base = html.find("--wolf-baseline").unwrap_or_else(|| {
         panic!("expected base.css's `--wolf-baseline` token in the rendered document")
@@ -2063,11 +2058,7 @@ fn anchor_note(children: &[BodyChild], idx: usize, leading: bool) -> String {
 #[test]
 fn first_child_margin_reset_reaches_the_opening_heading() {
     // A document that opens with a heading: the case the opening-block rule exists for.
-    let html = render_html(
-        "# Title\n\nBody text.\n",
-        PreviewTheme::Default,
-        WidthMode::Full,
-    );
+    let html = render_html("# Title\n\nBody text.\n", PreviewTheme::Default);
     let children = body_children(&html);
     assert!(
         !children.is_empty(),
@@ -2144,11 +2135,7 @@ const MIN_LEADING_ANCHORS: usize = 2;
 fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
     // A leading anchor run longer than one: leading blank lines flush a marker per skipped line
     // before the <h1> (long-heading anchors go inside it), and opening blank lines are ordinary.
-    let html = render_html(
-        "\n\n# Title\n\nBody.\n",
-        PreviewTheme::Default,
-        WidthMode::Full,
-    );
+    let html = render_html("\n\n# Title\n\nBody.\n", PreviewTheme::Default);
     let children = body_children(&html);
 
     let idx = children
@@ -2209,11 +2196,7 @@ fn first_child_margin_reset_survives_a_multi_anchor_leading_run() {
 fn last_child_margin_reset_reaches_the_closing_block() {
     // A trailing newline, the common case, puts a `wolf-src` anchor after the final block via
     // `flush_before(usize::MAX)`.
-    let html = render_html(
-        "# Title\n\nLast paragraph.\n",
-        PreviewTheme::Default,
-        WidthMode::Full,
-    );
+    let html = render_html("# Title\n\nLast paragraph.\n", PreviewTheme::Default);
     let children = body_children(&html);
     assert!(
         !children.is_empty(),
@@ -2282,7 +2265,7 @@ fn last_child_margin_reset_reaches_a_closing_heading() {
         ("h5", "Body.\n\n##### Closing\n"),
         ("h6", "Body.\n\n###### Closing\n"),
     ] {
-        let html = render_html(source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(source, PreviewTheme::Default);
         let children = body_children(&html);
 
         let idx = children
@@ -2491,7 +2474,7 @@ fn long_single_line_paragraph_anchors_inside_the_paragraph() {
     );
     let source = format!("# Title\n\n{paragraph}");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let p_open = html
         .find("<p>")
@@ -2537,7 +2520,7 @@ fn inline_marker_never_lands_inside_a_fenced_code_block() {
     let code_line = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("# H\n\n```\n{code_line}\ncode two\n```\n");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let pre_start = html
         .find("<pre")
@@ -2582,12 +2565,7 @@ fn inline_marker_never_lands_inside_a_highlighted_code_block() {
         }],
     };
 
-    let html = render_html_with_highlights(
-        &source,
-        PreviewTheme::Default,
-        WidthMode::Full,
-        &[Some(block)],
-    );
+    let html = render_html_with_highlights(&source, PreviewTheme::Default, &[Some(block)]);
 
     let pre_start = html
         .find("<pre")
@@ -2619,7 +2597,7 @@ fn image_alt_attribute_never_receives_a_marker() {
     // Column 100 falls inside the alt text, which pulldown-cmark builds by escaping text and
     // dropping raw HTML, so a leaked marker would corrupt `alt="…"` or vanish.
     let source = format!("![{}](i.png)", "alt word ".repeat(20));
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let img_start = html
         .find("<img")
@@ -2655,7 +2633,7 @@ fn escapes_and_entities_survive_inline_anchoring() {
         "fixture sanity: exactly one interior anchor (`wl-1-100`) is expected"
     );
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     assert!(
         html.contains("*escaped*"),
@@ -2689,7 +2667,7 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
     let long_first_line = "a".repeat(250);
     let source = format!("{long_first_line}\nsecond line\nthird line\n");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     assert_eq!(
         html.matches("<p>").count(),
@@ -2728,7 +2706,7 @@ fn column_zero_markers_still_collapse_to_the_block_top() {
 fn every_marker_id_appears_exactly_once() {
     // None emitted twice, none dropped, over a fixture that drives every placement path.
     let source = mixed_marker_fixture();
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let found = marker_ids_in_document_order(&html);
     let unique: HashSet<&String> = found.iter().collect();
@@ -2760,7 +2738,7 @@ fn column_zero_markers_appear_in_ascending_document_order() {
     // The tier-4 sweep walks `.wolf-src[data-col="0"]` backwards, so col-0 `data-line` must not
     // decrease; interior anchors break global order, so never widen the sweep to all `.wolf-src`.
     let source = mixed_marker_fixture();
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let lines = column_zero_marker_lines(&html);
     assert!(
@@ -2797,7 +2775,7 @@ fn inline_marker_lands_inside_its_own_list_item() {
         second_line.chars().count()
     );
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let ul_open = html
         .find("<ul>")
@@ -2893,7 +2871,7 @@ fn nested_code_block_in_a_blockquote_takes_no_inline_marker() {
     let long = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("> ```\n> {long}\n> ```\n");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let inside = region_between(&html, "<pre", "</pre>");
     assert!(
@@ -2924,7 +2902,7 @@ fn nested_code_block_in_a_list_item_takes_no_inline_marker() {
     let long = "x".repeat(2 * COLUMN_STRIDE as usize);
     let source = format!("- ```\n  {long}\n  ```\n");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let li_open = html
         .find("<li>")
@@ -2967,7 +2945,7 @@ fn nested_table_in_a_list_item_takes_no_inline_marker() {
     let long_cell = "w".repeat(130);
     let source = format!("- | a | b |\n  | --- | --- |\n  | {long_cell} | y |\n");
 
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
 
     let li_open = html.find("<li>").unwrap_or_else(|| {
         panic!(
@@ -3048,7 +3026,7 @@ const LICENCE_PHRASES: [(&str, &str); 5] = [
 fn every_bundled_font_licence_ships_in_the_rendered_document() {
     // A licence-compliance obligation: two fonts embed as base64 `@font-face` payloads and the
     // others ship as editor or icon faces in the same distribution.
-    let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
 
     for (font, phrase) in LICENCE_PHRASES {
         assert!(
@@ -3067,7 +3045,7 @@ fn every_bundled_font_licence_ships_in_the_rendered_document() {
 fn the_licence_notices_sit_in_the_document_head() {
     // Head placement is load-bearing: a new body child would take `:last-child` from the real last
     // block, and the compile-time notices keep the head byte-identical on every render.
-    let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Full);
+    let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
 
     let body_at = html.find("<body").unwrap_or_else(|| {
         panic!("the rendered document has no `<body` tag at all: {html}");
@@ -3158,7 +3136,7 @@ fn policy_directives(head: &str) -> Vec<(String, Vec<String>)> {
 
 #[test]
 fn hostile_document_renders_with_the_policy_in_its_head() {
-    let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(HOSTILE_SOURCE, PreviewTheme::Default);
     let head = document_head(&html);
 
     assert!(
@@ -3229,8 +3207,8 @@ fn hostile_document_renders_with_the_policy_in_its_head() {
 
 #[test]
 fn rendered_head_is_identical_across_documents() {
-    let hostile = render_html(HOSTILE_SOURCE, PreviewTheme::Default, WidthMode::Full);
-    let plain = render_html("# Title\n\nhello\n", PreviewTheme::Default, WidthMode::Full);
+    let hostile = render_html(HOSTILE_SOURCE, PreviewTheme::Default);
+    let plain = render_html("# Title\n\nhello\n", PreviewTheme::Default);
     let (hostile_head, plain_head) = (document_head(&hostile), document_head(&plain));
 
     if let Some(at) = hostile_head

@@ -32,7 +32,6 @@ pub use effects::publish;
 pub(crate) use effects::{catch_up, Effects};
 pub use fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 
-use crate::highlight_cache::HighlightCache;
 use crate::open_channel::WaitRegistry;
 use decode::{wait_ids, Decoder};
 
@@ -65,11 +64,6 @@ impl RedrawHandler {
     /// The core's wait registry, shared with this handler.
     pub(crate) fn waits(&self) -> WaitRegistry {
         self.effects.waits.clone()
-    }
-
-    /// The core's cache of the preview's code-block highlights, which this handler drops.
-    pub(crate) fn highlight_cache(&self) -> HighlightCache {
-        self.effects.highlight_cache.clone()
     }
 }
 

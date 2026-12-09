@@ -368,7 +368,11 @@ wolf_nvim_test(name = "command_palette")
 
 wolf_nvim_test(name = "buffer_picker")
 
-wolf_nvim_test(name = "preview")
+# Real nvim. wolf-core is a direct dep so the test can name core's link policy and marker stride.
+wolf_nvim_test(
+    name = "preview",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
 
 wolf_nvim_test(name = "history")
 

@@ -349,6 +349,25 @@ pub fn wait_for_previews(
     previews
 }
 
+/// Blocks until the `previews()` row of `source_bufnr` announces a pushed body, then until
+/// `preview_body(source_bufnr)` holds `text`, and returns that body. Panics naming `text` on
+/// timeout.
+pub fn wait_for_pushed_body(handle: &WolfCoreHandle, source_bufnr: i64, text: &str) -> String {
+    wait_for_previews(
+        handle,
+        &format!("a body_version above 0 on source buffer {source_bufnr}'s row"),
+        |p| {
+            p.iter()
+                .any(|row| row.source_bufnr() == source_bufnr && row.body_version() > 0)
+        },
+    );
+    poll_until(
+        &format!("source buffer {source_bufnr}'s pushed body to hold {text:?}"),
+        || handle.preview_body(source_bufnr),
+        |body| body.contains(text),
+    )
+}
+
 /// Blocks until `predicate(&rows)` holds on a fresh [`ranked_snapshot`], returning that
 /// snapshot. Panics with `desc` on timeout.
 pub fn wait_for_ranked(

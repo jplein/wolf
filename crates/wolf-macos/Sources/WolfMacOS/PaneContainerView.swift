@@ -116,15 +116,15 @@ final class PaneContainerView: NSView {
   // See notes/crates/wolf-macos/Sources/WolfMacOS/PaneContainerView.swift.md#preview-scratch-grid
   /// The hosted `WKWebView`s, one per preview window.
   var previewWebViews: [Int64: WKWebView] = [:]
-  /// The `(sourceBufnr, sourceTick)` each preview window's web view was last loaded
-  /// at, so a reload (`render_preview` + `loadHTMLString`) fires when the window's
-  /// bound source BUFFER changed (a reused preview pane switching sources, even at
-  /// an equal tick) OR its tick advanced (or on first bind) — the
-  /// live-on-change gate, plus the reused-preview-pane fix.
+  /// The `(sourceBufnr, bodyVersion)` each preview window's web view was last loaded
+  /// at, so a reload (a pushed body swapped in, or core's page loaded) fires when the
+  /// window's bound source BUFFER changed (a reused preview pane switching sources) OR
+  /// core pushed a new body (or on first bind) — the live-on-change gate.
   var lastPreviewLoads: [Int64: PreviewSeam.PreviewLoad] = [:]
   /// The `WKNavigationDelegate` for each preview web view — retained here because a
   /// web view holds its `navigationDelegate` WEAKLY. Each routes a clicked link
-  /// (`.linkActivated`) through `PreviewLinkSeam.classify` back into this container
+  /// (`.linkActivated`) through `PreviewLinkSeam.classify`, which decodes core's
+  /// classification, back into this container
   /// (held weakly by the delegate — no retain cycle).
   var previewNavDelegates: [Int64: PreviewNavigationDelegate] = [:]
   /// The click-to-focus script-message handler for each preview web view —
@@ -151,7 +151,7 @@ final class PaneContainerView: NSView {
   /// The last cursor a `PreviewScrollSeam.followJS` was evaluated for, per preview
   /// window — the `winsNeedingScroll` gate's `applied` side. Deliberately SEPARATE
   /// from `lastPreviewLoads`: a cursor move must arm only the cheap scroll pass,
-  /// never the blocking HTML reload.
+  /// never the page reload.
   var lastPreviewCursors: [Int64: PreviewScrollSeam.CursorPos] = [:]
   /// The live scroll state of each preview page, PUSHED out by the injected
   /// document-start script (via `PreviewScrollStateHandler`) on every cursor follow,
@@ -207,18 +207,17 @@ final class PaneContainerView: NSView {
   /// by `loadPreviewDocument` and consumed by `admitPreviewNavigation`.
   var previewAppLoads: [Int64: PreviewSeam.AppLoads] = [:]
   /// What the MOST RECENTLY issued `loadHTMLString` for each preview window will
-  /// commit. Absent when the HTML could not be split — an unsplittable document must
-  /// never become a live one.
+  /// commit.
   ///
   /// Consumed ONLY by `previewLoadSettled(win:succeeded:)`, and only on the callback
   /// of the LAST outstanding navigation: a superseded load's callback must not take
   /// this descriptor, because it belongs to the load that is still navigating.
   var pendingPreviewDocuments: [Int64: PreviewScrollSeam.LiveDocument] = [:]
   /// What is COMMITTED in each preview web view right now: the sole input to
-  /// `PreviewScrollSeam.updateStrategy`'s rules 3, 4 and 6.
+  /// `PreviewScrollSeam.updateStrategy`'s rules 3 and 4.
   ///
   /// Deliberately distinct from `lastPreviewLoads` (what was last DISPATCHED, keyed
-  /// `(sourceBufnr, sourceTick)`): the strategy gate has to know what the page
+  /// `(sourceBufnr, bodyVersion)`): the strategy gate has to know what the page
   /// actually shows, because that is what a body-only swap mutates. Written ONLY by
   /// `previewLoadSettled(win:succeeded:)`'s `.commit` case, and cleared by
   /// `previewInPlaceUpdateFailed` (to force rule 3) and by the capture `.drop` branch
@@ -227,7 +226,7 @@ final class PaneContainerView: NSView {
   /// descriptor is still accurate.
   var previewLiveDocuments: [Int64: PreviewScrollSeam.LiveDocument] = [:]
   /// Preview windows whose next coalesced pass must reload even though their
-  /// `(sourceBufnr, sourceTick)` is unchanged, unioned into `winsNeedingReload`'s
+  /// `(sourceBufnr, bodyVersion)` is unchanged, unioned into `winsNeedingReload`'s
   /// result by `reloadDirtyPreviews` and removed as each is consumed.
   ///
   /// Set only by `previewInPlaceUpdateFailed`. Re-arming through a dedicated set
@@ -239,10 +238,13 @@ final class PaneContainerView: NSView {
   /// reload, and in the persistent-failure mode permanently.
   var previewForcedReloads: Set<Int64> = []
   /// The absolute source path currently previewed in each preview window, captured
-  /// from `FfiPreview.source_path()` in `reloadDirtyPreviews`. Used as the
-  /// `loadHTMLString` `baseURL` (so relative links resolve) and as the same-file
-  /// comparison basis in `PreviewLinkSeam.classify`.
+  /// from `FfiPreview.source_path()` in `reloadDirtyPreviews`: the same-file comparison
+  /// basis of `PreviewLinkSeam.classify`.
   var previewSourcePaths: [Int64: String] = [:]
+  /// The base URI each preview window's page loads against, `FfiPreview.base_uri()`, a
+  /// `wolf-preview:` URI naming the source, captured beside `previewSourcePaths`: relative
+  /// links resolve against it, and relative images reach `PreviewAssetHandler`.
+  var previewBaseURIs: [Int64: String] = [:]
   /// A fragment id awaiting the next `didFinish` load for each preview window: set
   /// when `previewFile` repoints a pane at a cross-file `other.md#anchor` link, then
   /// scrolled-to (and cleared) once that file's HTML has loaded.
@@ -281,14 +283,12 @@ final class PaneContainerView: NSView {
   /// load writes it into the document's `<html>` tag, and `previewDidFinishLoad` sends it
   /// again, so a change made while that load was in flight still lands.
   var previewRootStyles: [Int64: String] = [:]
-  /// Debounces the BLOCKING preview reload (`render_preview` + `loadHTMLString`)
-  /// so a fast-typing burst — which fires many render wakes, each advancing the
-  /// source `changedtick` — yields ONE trailing main-thread `render_preview`
-  /// round-trip per ~30fps window rather than one per wake. The
+  /// Debounces the preview reload (a pushed body read across the bridge and swapped in,
+  /// or core's page loaded) to one trailing pass per ~30fps window rather than one per
+  /// wake. There is no RPC: core renders on its own cadence and pushes the body. The
   /// per-window load gate (`lastPreviewLoads`, keyed by win → last-loaded
-  /// `(sourceBufnr, sourceTick)`) stays the redundant-reload guard (same source
-  /// buffer AND tick → still no reload); the coalescer bounds the RATE of the
-  /// actual RPC + reload.
+  /// `(sourceBufnr, bodyVersion)`) stays the redundant-reload guard; the coalescer
+  /// bounds the RATE of the reload.
   private(set) lazy var previewReloadCoalescer = PickerRefreshCoalescer(
     schedule: { work in
       DispatchQueue.main.asyncAfter(
@@ -301,8 +301,8 @@ final class PaneContainerView: NSView {
   /// `wolf_markdown_cursor` per keystroke) yields ONE trailing follow per window per
   /// debounce window rather than one per wake. Deliberately a SECOND, independent
   /// coalescer:
-  /// the follow is cheap JS with no RPC, so it must not be serialized behind — nor
-  /// able to trigger — the blocking `render_preview` reload.
+  /// the follow is cheap JS, so it must not be serialized behind — nor able to
+  /// trigger — the page reload.
   private(set) lazy var previewScrollCoalescer = PickerRefreshCoalescer(
     schedule: { work in
       DispatchQueue.main.asyncAfter(

@@ -4,7 +4,7 @@ This spec owns the vertical arithmetic of the preview stylesheet, [`base.css`](.
 
 ## No markup
 
-Never write an element name in angle brackets anywhere in an embedded stylesheet, comments included. Every byte ships verbatim into the rendered document's style block, ahead of the real body tag, and consumers scan that HTML for the first match of a fixed needle: the macOS preview's head and body split and the integration tests. A comment that mentions a tag corrupts each silently, so name elements in prose ("the code element", "p", "li").
+Never write an element name in angle brackets anywhere in an embedded stylesheet, comments included. Every byte ships verbatim into the rendered document's style block, ahead of the real body tag, and consumers scan that HTML for the first match of a fixed needle: the integration tests. A comment that mentions a tag corrupts each silently, so name elements in prose ("the code element", "p", "li").
 
 `embedded_stylesheets_carry_no_markup_like_text` in `markdown.rs` enforces this over every embedded sheet and explains the failure modes.
 

@@ -436,9 +436,15 @@ mod ffi {
         // Replaces the active pane's Markdown buffer with its preview in place and returns the
         // scratch bufnr. Blocks briefly; 0 off Markdown, on error, or when the core is gone.
         fn open_preview(&self) -> i64;
-        // Renders Markdown buffer `source_bufnr` to the themed HTML document the web view loads.
-        // Blocks briefly; empty on error or when the core is gone.
-        fn render_preview(&self, source_bufnr: i64) -> String;
+        // The body core last pushed for Markdown buffer `source_bufnr`, swapped into a loaded page.
+        // A snapshot read; empty before a push or when the core is gone.
+        fn preview_body(&self, source_bufnr: i64) -> String;
+        // The whole page around that body with `root_style` on its `<html>` tag, for a full load.
+        // A snapshot read; empty before a push or when the core is gone.
+        fn preview_page(&self, source_bufnr: i64, root_style: String) -> String;
+        // The image `uri` (a `wolf-preview:` URI) preview window `win` asked for, under core's
+        // guard. Reads the file; not found on a refusal or when the core is gone.
+        fn preview_asset(&self, win: i64, uri: String) -> FfiPreviewAsset;
         // Repoints preview window `win` at the Markdown file at absolute `path` (a clicked link) and
         // returns its source bufnr. Blocks briefly; 0 on failure, and the front-end falls back.
         fn preview_file(&self, win: i64, path: String) -> i64;
@@ -455,7 +461,7 @@ mod ffi {
         // returns it lowercase; "" once the core is gone.
         fn assign_tab_id(&self) -> String;
         // One `FfiPreview` per window showing a preview scratch, joined to its source's live
-        // changedtick. Empty when the core is gone.
+        // changedtick and pushed body. Empty when the core is gone.
         fn previews(&self) -> Vec<FfiPreview>;
         // Whether pane `win` can go Back in its navigation history; a snapshot read with no RPC.
         // False for an unknown window, a never-navigated pane, the terminal drawer, or a gone core.
@@ -608,7 +614,7 @@ mod ffi {
 
         // The preview WINDOW handle (the pane showing the web view).
         fn win(&self) -> i64;
-        // The SOURCE Markdown buffer's number (passed to `render_preview`).
+        // The SOURCE Markdown buffer's number (passed to `preview_body` and `preview_page`).
         fn source_bufnr(&self) -> i64;
         // The source file's BASENAME (e.g. "alpha.md"), for the pane statusbar.
         fn source_name(&self) -> String;
@@ -617,9 +623,13 @@ mod ffi {
         // The source\'s cwd/home-relative display path (e.g. "crates/wolf-macos/README.md"), for
         // the preview pane's secondary statusbar line.
         fn source_display_path(&self) -> String;
-        // The source buffer's current `changedtick`; the front-end reloads the web
-        // view when this advances (0 until the first `wolf_markdown_dirty`).
+        // The source buffer's current `changedtick` (0 until the first `wolf_markdown_dirty`).
         fn source_tick(&self) -> u64;
+        // The version of the body core last pushed for the source, which the front-end reloads
+        // on; 0 until a body is pushed.
+        fn body_version(&self) -> u64;
+        // The base URI the page loads against, `wolf-preview://` and the source path; "" for none.
+        fn base_uri(&self) -> String;
         // Whether the source buffer has `b:wolf_full_width`; the web view then fills the inset pane
         // instead of the centered rect capped at `PaneContainerView.maxGridCols`.
         fn source_full_width(&self) -> bool;
@@ -629,6 +639,34 @@ mod ffi {
         // The SOURCE buffer's cursor COLUMN — a 0-based CHARACTER column, NOT a byte
         // column. `0` until the first `wolf_markdown_cursor`.
         fn source_cursor_col(&self) -> u32;
+    }
+
+    extern "Rust" {
+        type FfiPreviewAsset;
+
+        // Whether core served the image.
+        fn found(&self) -> bool;
+        // Its MIME type; "" when not found.
+        fn mime(&self) -> String;
+        // Its bytes; empty when not found.
+        fn bytes(&self) -> Vec<u8>;
+    }
+
+    extern "Rust" {
+        type FfiPreviewLink;
+
+        // A `preview_link_kind` discriminant.
+        fn kind(&self) -> u8;
+        // The URI to launch, for `OPEN_EXTERNALLY`; "" otherwise.
+        fn uri(&self) -> String;
+        // The decoded fragment; "" when `has_fragment` is false.
+        fn fragment(&self) -> String;
+        // Whether the link carried a fragment.
+        fn has_fragment(&self) -> bool;
+        // The decoded path to preview, for `PREVIEW_FILE`; "" otherwise.
+        fn path(&self) -> String;
+        // Why the link is not followed, a mid-sentence clause, for `REFUSE`; "" otherwise.
+        fn reason(&self) -> String;
     }
 
     extern "Rust" {
@@ -1092,6 +1130,14 @@ mod ffi {
         // A free fn needing no live core: the fewest rows a resize leaves either side of a
         // divider, the drawer's included, `wolf_core::MIN_PANE_ROWS`.
         fn wolf_ffi_min_pane_rows() -> u16;
+        // A free fn needing no live core: the column stride of the preview's position markers,
+        // `wolf_core::MARKER_COLUMN_STRIDE`.
+        fn wolf_ffi_marker_column_stride() -> u32;
+        // A free fn needing no live core: the URL scheme a preview's base and images use.
+        fn wolf_ffi_preview_scheme() -> String;
+        // A free fn needing no live core: core's classification of a link clicked in a preview,
+        // `uri` as the web view resolved it, `source_path` the file the pane previews.
+        fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink;
     }
 
     extern "Rust" {
@@ -2351,6 +2397,40 @@ pub fn wolf_ffi_min_pane_rows() -> u16 {
     guarded(None, 0, || wolf_core::MIN_PANE_ROWS)
 }
 
+/// Returns [`wolf_core::MARKER_COLUMN_STRIDE`], the column stride of the preview's position
+/// markers, so the front-end rounds a cursor column to a marker core emits.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_marker_column_stride() -> u32 {
+    guarded(None, 0, || {
+        u32::try_from(wolf_core::MARKER_COLUMN_STRIDE).unwrap_or(u32::MAX)
+    })
+}
+
+/// Returns [`wolf_core::preview::PREVIEW_SCHEME`], the URL scheme the front-end registers its
+/// preview asset handler for.
+///
+/// A free FFI fn (no live core required).
+#[must_use]
+pub fn wolf_ffi_preview_scheme() -> String {
+    guarded(None, String::new(), || {
+        wolf_core::preview::PREVIEW_SCHEME.to_owned()
+    })
+}
+
+/// Classifies `uri`, a link clicked in a preview of `source_path`, through
+/// [`wolf_core::preview::link::classify`]. macOS reports no user gesture, so no
+/// [`wolf_core::preview::link::require_gesture`] applies.
+///
+/// A free FFI fn (no live core required). A panic answers a refusal.
+#[must_use]
+pub fn wolf_ffi_classify_preview_link(uri: String, source_path: String) -> FfiPreviewLink {
+    guarded(None, FfiPreviewLink::refused(), || {
+        FfiPreviewLink::from_link(wolf_core::preview::link::classify(&uri, &source_path))
+    })
+}
+
 // --- FfiLayoutIntent: a drained layout intent (opaque to Swift) ---
 
 /// One drained layout intent (opaque to Swift, so a `Vec<FfiLayoutIntent>` is
@@ -2550,15 +2630,15 @@ pub struct FfiWinInfo {
     hidden: bool,
 }
 
-// --- FfiPreview: one open preview pane's window + source + tick (opaque to Swift) ---
+// --- FfiPreview: one open preview pane's window + source + body (opaque to Swift) ---
 
 /// One open preview pane (opaque to Swift, so a `Vec<FfiPreview>` is supported —
 /// swift-bridge emits Vec support only for opaque types).
 ///
 /// A projection of one [`wolf_core::render::Snapshot::previews`] entry joined to
-/// its source buffer's live `changedtick`: the preview WINDOW handle, the SOURCE
-/// Markdown buffer's number + absolute path (+ basename for the pane statusbar),
-/// and the tick the front-end reloads the web view on.
+/// its source buffer's live `changedtick` and pushed body: the preview WINDOW handle, the
+/// SOURCE Markdown buffer's number + absolute path (+ basename for the pane statusbar),
+/// the base URI its page loads against, and the body version the front-end reloads on.
 #[derive(Debug)]
 pub struct FfiPreview {
     win: i64,
@@ -2567,9 +2647,35 @@ pub struct FfiPreview {
     source_name: String,
     source_display_path: String,
     source_tick: u64,
+    body_version: u64,
+    base_uri: String,
     source_full_width: bool,
     source_cursor_line: u32,
     source_cursor_col: u32,
+}
+
+// --- FfiPreviewAsset: one image served to a preview (opaque to Swift) ---
+
+/// An image core served to a preview's scheme handler, as
+/// [`WolfCoreHandle::preview_asset`] answers it, with `found` for its `None`.
+#[derive(Default)]
+pub struct FfiPreviewAsset {
+    found: bool,
+    mime: String,
+    bytes: Vec<u8>,
+}
+
+// --- FfiPreviewLink: core's classification of a clicked link (opaque to Swift) ---
+
+/// A projection of [`wolf_core::preview::link::PreviewLink`], as
+/// [`wolf_ffi_classify_preview_link`] answers it: a `preview_link_kind` discriminant and the
+/// fields of its variant, `""` where the variant has none.
+pub struct FfiPreviewLink {
+    kind: u8,
+    uri: String,
+    fragment: Option<String>,
+    path: String,
+    reason: String,
 }
 
 // --- FfiHistoryEntry: one History-menu row (opaque to Swift) ---

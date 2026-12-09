@@ -288,6 +288,35 @@ rust_test(
     deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
 )
 
+rust_test(
+    name = "preview_page",
+    srcs = ["tests/preview_page.rs"],
+    crate_root = "tests/preview_page.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "preview_link",
+    srcs = ["tests/preview_link.rs"],
+    crate_root = "tests/preview_link.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+rust_test(
+    name = "preview_asset",
+    srcs = ["tests/preview_asset.rs"],
+    crate_root = "tests/preview_asset.rs",
+    size = "small",
+    edition = "2021",
+    deps = [":wolf_core"] + all_crate_deps(normal = True, normal_dev = True),
+)
+
+wolf_nvim_test(name = "preview_push")
+
 wolf_nvim_test(name = "markdown_cursor")
 
 wolf_nvim_test(name = "markdown_highlight_cache")

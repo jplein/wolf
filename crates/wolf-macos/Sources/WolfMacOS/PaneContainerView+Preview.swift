@@ -85,9 +85,9 @@ extension PaneContainerView {
   ///
   /// For every pane bound to a preview WINDOW (a window showing a
   /// `b:wolf_preview_source` scratch buffer), ensure a `WKWebView` spanning the pane
-  /// below its statusbar strip, and reload it from `render_preview(source_bufnr)` whenever
-  /// the source's `changedtick` advanced (the live-on-change gate; a keystroke
-  /// burst is already coalesced into one tick-advancing wake). The pane's grid is
+  /// below its statusbar strip, and reload it with the body core pushed for its source
+  /// whenever `body_version()` moves (the live-on-change gate; core renders a keystroke
+  /// burst on its own cadence). The pane's grid is
   /// recorded in `previewNamesByGrid` so `paintStatusbar` shows `Preview: <name>`
   /// and `drawScrollbars` suppresses the synthetic scrollbar. Web views for
   /// windows that are no longer previews (or closed) are removed.
@@ -145,10 +145,12 @@ extension PaneContainerView {
       let sourceFullWidth = preview.source_full_width()
       previewFullWidthByGrid[grid] = sourceFullWidth
 
-      // `PreviewLoad` is exactly `(sourceBufnr, sourceTick)`: keeping the cursor out of it means a
-      // cursor-only change cannot arm the blocking reload. Do not merge the two maps into one.
-      current[win] = PreviewSeam.PreviewLoad(
-        sourceBufnr: preview.source_bufnr(), sourceTick: preview.source_tick())
+      // `PreviewLoad` is exactly `(sourceBufnr, bodyVersion)`: keeping the cursor out of it means a
+      // cursor-only change cannot arm the reload. Version 0 is no body yet, so nothing to load.
+      if preview.body_version() > 0 {
+        current[win] = PreviewSeam.PreviewLoad(
+          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version())
+      }
       // The PARALLEL cursor map, feeding the independent (cheap, JS-only) scroll
       // gate below.
       currentCursors[win] = PreviewScrollSeam.CursorPos(
@@ -178,7 +180,7 @@ extension PaneContainerView {
       }
     }
 
-    // Only cheap layout runs per wake; the blocking reload is debounced. `lastPreviewLoads` updates
+    // Only cheap layout runs per wake; the reload is debounced. `lastPreviewLoads` updates
     // in the coalesced `perform`, not here, so the gate survives the debounce.
     if !PreviewSeam.winsNeedingReload(current: current, loaded: lastPreviewLoads).isEmpty {
       previewReloadCoalescer.request()
@@ -197,45 +199,14 @@ extension PaneContainerView {
     }
   }
 
-  /// Forces every bound preview to re-render when the effective appearance flips
-  /// (dark↔light in `auto` mode). A code block's syntax colors come from nvim's
-  /// colorscheme, which re-sources on the appearance change, but the per-window
-  /// reload gate (`lastPreviewLoads`, keyed by `(sourceBufnr, sourceTick)`) does
-  /// NOT change on an appearance flip — so without invalidating it the stale
-  /// colors would linger. Clearing `lastPreviewLoads` makes
-  /// `PreviewSeam.winsNeedingReload(current:, loaded:[:])` return every bound
-  /// preview window (first-bind semantics). The coalescer's debounce is what gives the
-  /// queued `set_background` (from the AppDelegate appearance KVO) time to reach nvim
-  /// first: `render_preview` reaches nvim ahead of queued input, so nothing else orders
-  /// the coalesced render after the re-sourced colors.
-  /// A forced dark/light appearance does not change the effective appearance on an
-  /// OS toggle, so this correctly no-ops there.
-  ///
-  /// This clears `lastPreviewLoads` but deliberately NOT `previewLiveDocuments`, so a
-  /// flip takes the genuine in-place path (`PreviewScrollSeam.updateStrategy` rule 7)
-  /// and never navigates at all — no capture, no restore, no document commit, and so
-  /// no flash. That is CORRECT because the in-app preview's `<head>` is byte-identical
-  /// across a flip: `render_preview` pins `PreviewTheme::Default` + `WidthMode::Full`,
-  /// and dark/light is a `prefers-color-scheme` media query INSIDE that constant CSS.
-  /// The only thing a flip actually changes is the BODY's inline
-  /// `style="color:#…"` highlight spans, which nvim's re-sourced colorscheme
-  /// produces — exactly what the body swap replaces. Should the head ever stop being
-  /// constant (a themes or width feature), strategy rule 6 catches it by length and
-  /// this path falls back to a full load on its own.
-  override func viewDidChangeEffectiveAppearance() {
-    super.viewDidChangeEffectiveAppearance()
-    lastPreviewLoads.removeAll()
-    previewReloadCoalescer.request()
-  }
-
   /// The coalesced preview-reload pass (the `previewReloadCoalescer`'s `perform`,
   /// run once per debounce window on the main thread). Re-reads the core's
   /// `previews()` into a win → `PreviewLoad` map, then for each window whose bound
-  /// source BUFFER changed or whose `sourceTick` advanced past `lastPreviewLoads`
-  /// (via `winsNeedingReload`) and whose hosted web view still exists, does the one
-  /// blocking `render_preview` round-trip and reloads the web view. The per-window
-  /// bufnr-or-tick gate here is the redundant-reload guard; the coalescer bounds
-  /// the rate.
+  /// source BUFFER changed or whose `bodyVersion` moved past `lastPreviewLoads`
+  /// (via `winsNeedingReload`) and whose hosted web view still exists, reads the pushed
+  /// body (`preview_body`) and swaps it in, or loads core's page around it
+  /// (`preview_page`). The per-window bufnr-or-version gate here is the redundant-reload
+  /// guard; the coalescer bounds the rate.
   func reloadDirtyPreviews() {
     let reloadStart = FrameMetrics.begin()
     defer { FrameMetrics.end(.previewReload, reloadStart) }
@@ -245,14 +216,17 @@ extension PaneContainerView {
     for preview in handle.previews() {
       let win = preview.win()
       // CRITICAL INVARIANT (see `syncPreviewWebViews`): `PreviewLoad` stays exactly
-      // `(sourceBufnr, sourceTick)` so a cursor-only change can never arm a reload.
-      current[win] = PreviewSeam.PreviewLoad(
-        sourceBufnr: preview.source_bufnr(), sourceTick: preview.source_tick())
+      // `(sourceBufnr, bodyVersion)` so a cursor-only change can never arm a reload.
+      if preview.body_version() > 0 {
+        current[win] = PreviewSeam.PreviewLoad(
+          sourceBufnr: preview.source_bufnr(), bodyVersion: preview.body_version())
+      }
       currentCursors[win] = PreviewScrollSeam.CursorPos(
         line: preview.source_cursor_line(), col: preview.source_cursor_col())
-      // Track the abs source path so a clicked link resolves relative targets
-      // (baseURL) and classifies same-vs-cross file (PreviewLinkSeam).
+      // The source path classifies a clicked link same-vs-cross file (PreviewLinkSeam); the base
+      // resolves relative links and images.
       previewSourcePaths[win] = preview.source_path().toString()
+      previewBaseURIs[win] = preview.base_uri().toString()
     }
     var needing = PreviewSeam.winsNeedingReload(current: current, loaded: lastPreviewLoads)
     // Windows re-armed by a failed in-place update (see `previewForcedReloads`): their load is
@@ -268,19 +242,18 @@ extension PaneContainerView {
       let previousLoad = lastPreviewLoads[win]
       lastPreviewLoads[win] = load
       // One sample per preview (explicit start/stop, not `defer`). Deliberately
-      // includes the `.toString()` bridge copy — part of the FFI round-trip cost.
+      // includes the `.toString()` bridge copy — part of the read's cost.
       let renderStart = FrameMetrics.begin()
-      let html = handle.render_preview(load.sourceBufnr).toString()
+      let body = handle.preview_body(load.sourceBufnr).toString()
       FrameMetrics.end(.previewRender, renderStart)
-      // A `file://` baseURL lets relative links and #fragments resolve against the real file;
-      // with no path it is nil, and no local-subresource loading is added.
-      let path = previewSourcePaths[win] ?? ""
-      let base = path.isEmpty ? nil : URL(fileURLWithPath: path)
+      // The `wolf-preview:` base lets relative links and #fragments resolve against the file and
+      // relative images reach `PreviewAssetHandler`; with no source path it is nil.
+      let base = URL(string: previewBaseURIs[win] ?? "")
       // `updateStrategy` picks how the render reaches the page; both paths clear the cached selection.
       // See notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#how-a-preview-reaches-its-web-view
       previewSelections[win] = nil
       switch PreviewScrollSeam.updateStrategy(
-        html: html,
+        body: body,
         currentLoad: load,
         liveDocument: previewLiveDocuments[win],
         // A COUNT, not a set membership: two navigations can straddle one page load,
@@ -351,18 +324,13 @@ extension PaneContainerView {
         pendingPreviewRestores[win] = request
       }
       // One more navigation is outstanding; incremented, not set, since a reload can be issued
-      // while the previous one still navigates. An unsplittable document never becomes live.
+      // while the previous one still navigates.
       previewLoadsInFlight[win, default: 0] += 1
-      pendingPreviewDocuments[win] = PreviewScrollSeam.splitDocument(html).map {
-        PreviewScrollSeam.LiveDocument(
-          sourceBufnr: load.sourceBufnr, headLength: $0.headLength)
-      }
+      pendingPreviewDocuments[win] = PreviewScrollSeam.LiveDocument(sourceBufnr: load.sourceBufnr)
       let htmlStart = FrameMetrics.begin()
-      // The style rides the `<html>` tag, so the load never paints uncapped; the descriptors above
-      // read the raw `html`, so head lengths compare raw to raw.
-      loadPreviewDocument(
-        PreviewWidthSeam.styledDocument(html, rootStyle: previewRootStyles[win] ?? ""),
-        into: web, win: win, baseURL: base)
+      // Core's page carries the root style on its `<html>` tag, so the load never paints uncapped.
+      let page = handle.preview_page(load.sourceBufnr, previewRootStyles[win] ?? "").toString()
+      loadPreviewDocument(page, into: web, win: win, baseURL: base)
       FrameMetrics.end(.previewLoadHTML, htmlStart)
     }
   }
@@ -412,13 +380,19 @@ extension PaneContainerView {
         injectionTime: .atDocumentStart,
         forMainFrameOnly: true, in: Self.previewWorld))
 
+    // Relative images reach core's guarded asset server through the page's `wolf-preview:` base.
+    config.setURLSchemeHandler(
+      PreviewAssetHandler(win: win, container: self),
+      forURLScheme: wolf_ffi_preview_scheme().toString())
+
     let web = WKWebView(frame: .zero, configuration: config)
     previewWebViews[win] = web
     // The web view holds `navigationDelegate` weakly, so retain it here; it holds `self` weakly.
     let delegate = PreviewNavigationDelegate(win: win, container: self)
     web.navigationDelegate = delegate
     previewNavDelegates[win] = delegate
-    addSubview(web)
+    // Below the toast, as terminal views are, so the command line and every overlay stay above it.
+    addSubview(web, positioned: .below, relativeTo: toastView)
     return web
   }
 
@@ -516,6 +490,7 @@ extension PaneContainerView {
     pendingPreviewRestores[win] = nil
     pendingSavedScrolls[win] = nil
     previewSourcePaths[win] = nil
+    previewBaseURIs[win] = nil
     pendingPreviewFragments[win] = nil
     // Leftover in-place bookkeeping would pin a recreated window on the full path, judge it against
     // a document it never committed, or arm a reload for a window that no longer exists.
@@ -695,9 +670,9 @@ extension PaneContainerView {
   ///     known. This is what makes the very first paint of a freshly opened preview
   ///     land where the user is instead of at the top.
   ///
-  /// Since the in-place update path landed this is reached ONLY on the five
-  /// navigating paths (first bind, a source switch, a pending cross-file fragment, a
-  /// load already in flight, and unsplittable HTML) plus recovery after a failed
+  /// This is reached ONLY on the four
+  /// navigating paths (first bind, a source switch, a pending cross-file fragment and a
+  /// load already in flight) plus recovery after a failed
   /// in-place update — an ordinary keystroke never gets here. `pendingPreviewRestores`
   /// and `PreviewScrollSeam.restoreJS` therefore remain load-bearing for exactly
   /// those, and the three-branch precedence below is unchanged.
@@ -828,7 +803,7 @@ extension PaneContainerView {
   /// a `DOMParser` result with no body).
   ///
   /// TERMINATION ARGUMENT: inserting into `previewForcedReloads` is what re-arms this
-  /// window for the next coalesced pass (its `(sourceBufnr, sourceTick)` did not
+  /// window for the next coalesced pass (its `(sourceBufnr, bodyVersion)` did not
   /// change, so `PreviewSeam.winsNeedingReload` alone would never revisit it);
   /// clearing `previewLiveDocuments[win]` is what forces that re-armed pass onto the
   /// FULL path (`updateStrategy` rule 3). The full path never calls this function, so

@@ -90,58 +90,28 @@ public enum PreviewScrollSeam {
     case capture(RestoreRequest)
   }
 
-  /// A rendered preview document carved into "the part that must not be touched"
-  /// and "the part that is swapped in place".
-  ///
-  /// Produced by ``splitDocument(_:)`` from `render_html`'s FIXED wrapper. The head
-  /// is deliberately NOT copied — only its length is kept, because the only question
-  /// ever asked of it is "did it change?" (``updateStrategy(html:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
-  /// rule 6). Copying it would mean carrying the ~965 KiB of inlined base64
-  /// `@font-face` CSS around on every keystroke, which is the exact cost the in-place
-  /// path exists to remove.
-  public struct DocumentSplit: Equatable {
-    /// The UTF-8 BYTE count of everything up to and INCLUDING the `<body …>` open
-    /// tag. A byte count, not a `Character` count, matching the Rust side's notion of
-    /// length (the wrapper is `format!`ed from a Rust `String`).
-    public let headLength: Int
-    /// The body element's INNER html — what `__wolfUpdate` `DOMParser`-parses and
-    /// `replaceChildren`s into the live document. The open/close `<body>` tags are
-    /// delimiters, not content: including the open tag would nest a second body
-    /// inside the live one.
-    public let body: String
-
-    public init(headLength: Int, body: String) {
-      self.headLength = headLength
-      self.body = body
-    }
-  }
-
   /// What is currently COMMITTED in a preview web view.
   ///
   /// Deliberately separate from `PreviewSeam.PreviewLoad`, which is what was last
-  /// DISPATCHED and must stay exactly `(sourceBufnr, sourceTick)` so a cursor-only
-  /// change can never arm a reload. This type carries no tick on purpose: what
-  /// is committed is a DOCUMENT, and how many edits behind it is says nothing about
-  /// whether its body can be swapped. What it carries instead is `headLength`, the
-  /// only thing a body-only swap can get WRONG.
+  /// DISPATCHED and must stay exactly `(sourceBufnr, bodyVersion)` so a cursor-only
+  /// change can never arm a reload. This type carries no version on purpose: what
+  /// is committed is a page of one source, and how many bodies behind it is says nothing
+  /// about whether a body can be swapped into it.
   public struct LiveDocument: Equatable {
-    /// The SOURCE buffer whose render is committed in the web view.
+    /// The SOURCE buffer whose page is committed in the web view.
     public let sourceBufnr: Int64
-    /// The ``DocumentSplit/headLength`` of the committed document.
-    public let headLength: Int
 
-    public init(sourceBufnr: Int64, headLength: Int) {
+    public init(sourceBufnr: Int64) {
       self.sourceBufnr = sourceBufnr
-      self.headLength = headLength
     }
   }
 
   /// How a preview window's next render must reach the page.
   public enum UpdateStrategy: Equatable {
-    /// `loadHTMLString`, with `didFinish` driving the existing capture/restore
-    /// machinery. The path for first bind, a source switch, a pending cross-file
-    /// fragment, a load already in flight, HTML that cannot be split, and recovery
-    /// after an in-place failure.
+    /// `loadHTMLString` of core's page, with `didFinish` driving the existing
+    /// capture/restore machinery. The path for first bind, a source switch, a pending
+    /// cross-file fragment, a load already in flight, and recovery after an in-place
+    /// failure.
     case fullLoad
     /// `callAsyncJavaScript(__wolfUpdate)` with this body — NO navigation, so no
     /// document commit, no ~1 MB CSS re-parse, and no frame at scrollY 0.
@@ -165,9 +135,9 @@ public enum PreviewScrollSeam {
     case stillOutstanding
     /// This was the last outstanding navigation and it SUCCEEDED: the pending
     /// descriptor becomes the live one and the pending slot is cleared. The payload
-    /// is optional because an unsplittable document stages no descriptor, and
-    /// `.commit(nil)` must positively CLEAR the live slot — an unsplittable document
-    /// may never be treated as live.
+    /// is optional because a load that staged no descriptor must positively CLEAR the
+    /// live slot with `.commit(nil)`: a page nothing describes may never be treated as
+    /// live.
     case commit(LiveDocument?)
     /// This was the last outstanding navigation and it FAILED: leave the live
     /// descriptor UNCHANGED and clear only the pending one.
@@ -186,10 +156,9 @@ public enum PreviewScrollSeam {
 
   // MARK: - Tuning constants (the SINGLE source of truth; interpolated into the JS)
 
-  /// The column spacing of the emitted position markers. Mirrors
-  /// `wolf_core::markdown::MARKER_COLUMN_STRIDE`; a cross-language coupling, so a
-  /// change on the Rust side must be mirrored here (and is pinned by a test).
-  public static let markerColumnStride: UInt32 = 100
+  /// The column spacing of the emitted position markers: core's
+  /// `wolf_core::markdown::MARKER_COLUMN_STRIDE`, read across the bridge.
+  public static let markerColumnStride: UInt32 = UInt32(wolf_ffi_marker_column_stride())
 
   /// The floor on the viewport-edge comfort band, in CSS pixels. Two rows of
   /// `base.css`'s 24px baseline grid — and the same 48px `scroll-margin-top`
@@ -291,8 +260,8 @@ public enum PreviewScrollSeam {
   ///
   /// The exact structural mirror of `PreviewSeam.winsNeedingReload`, and
   /// deliberately INDEPENDENT of it: `PreviewSeam.PreviewLoad` carries only
-  /// `(sourceBufnr, sourceTick)`, so a cursor-only change can arm THIS gate while
-  /// being structurally incapable of arming the expensive HTML-reload gate. Windows
+  /// `(sourceBufnr, bodyVersion)`, so a cursor-only change can arm THIS gate while
+  /// being structurally incapable of arming the page-reload gate. Windows
   /// in `applied` but absent from `current` (closed previews) are never returned.
   /// Order is unspecified.
   public static func winsNeedingScroll(
@@ -340,7 +309,7 @@ public enum PreviewScrollSeam {
   /// - Parameters:
   ///   - previousLoad: `lastPreviewLoads[win]` read BEFORE it is reassigned to
   ///     `currentLoad` — an ordering hazard, and the whole of rule 1.
-  ///   - currentLoad: The `(sourceBufnr, sourceTick)` about to be loaded.
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` about to be loaded.
   ///   - cursor: The source buffer's live cursor, carried VERBATIM into the request
   ///     (the JS does its own rounding to a marker stride).
   ///   - cachedState: `previewScrollStates[win]`, the page's last pushed state.
@@ -369,43 +338,7 @@ public enum PreviewScrollSeam {
 
   // MARK: - The in-place update decision
 
-  /// Carves a whole rendered preview document into its head LENGTH and its body's
-  /// INNER html, or `nil` when it does not have the expected shape.
-  ///
-  /// The shape is `render_html`'s fixed wrapper (`crates/wolf-core/src/markdown.rs`):
-  /// `<!doctype html><html><head>…</head><body class="wolf-markdown">{body}</body></html>`.
-  ///
-  /// The scan is FIRST-open / LAST-close, and that asymmetry is deliberate. Raw HTML
-  /// passes straight through pulldown-cmark (there is no disable flag in
-  /// `markdown_options()`), so a source file can put a LITERAL `</body>` into the
-  /// rendered body — but the wrapper's own closing tag is always the LAST one.
-  /// Symmetrically, any `<body` appearing in content is always AFTER the wrapper's
-  /// open tag, so the FIRST one is the wrapper's.
-  ///
-  /// Returns `nil` when there is no `<body`, no `>` closing that tag, no `</body>`,
-  /// or when the closing tag PRECEDES the open one (an inverted range). An empty
-  /// `html` — what `WolfCore::render_preview` returns on an RPC failure — hits the
-  /// first of those. Every `nil` degrades that tick to ``UpdateStrategy/fullLoad``,
-  /// i.e. exactly today's behavior; a wrapper change can therefore cost performance
-  /// but never correctness.
-  ///
-  /// This is a SCAN, not a parse: the body is returned byte-for-byte, never
-  /// sanitized, re-encoded or normalized. The `.wolf-src` markers are what the page's
-  /// `resolve` looks up by id, and the inline `style="color:#…"` highlight spans are
-  /// the only thing a dark/light flip actually changes.
-  public static func splitDocument(_ html: String) -> DocumentSplit? {
-    guard let open = html.range(of: "<body") else { return nil }
-    guard let openEnd = html.range(of: ">", range: open.upperBound..<html.endIndex) else {
-      return nil
-    }
-    guard let close = html.range(of: "</body>", options: .backwards) else { return nil }
-    guard close.lowerBound >= openEnd.upperBound else { return nil }
-    return DocumentSplit(
-      headLength: html[html.startIndex..<openEnd.upperBound].utf8.count,
-      body: String(html[openEnd.upperBound..<close.lowerBound]))
-  }
-
-  /// How one preview window's freshly rendered `html` must reach its page.
+  /// How the body core pushed for one preview window must reach its page.
   ///
   /// The rules are ORDERED and each is load-bearing:
   ///
@@ -434,23 +367,12 @@ public enum PreviewScrollSeam {
   ///     failed in-place update, which clears `previewLiveDocuments[win]` precisely to
   ///     force this rule.
   ///  4. **`.fullLoad` when the SOURCE BUFFER changed.** That is a NAVIGATION, and
-  ///     the new file must open at its top — the source-switch reset, mirrored here at
-  ///     the strategy layer. The tick is irrelevant: two freshly opened files can share a
-  ///     `changedtick`, so only the bufnr may decide.
-  ///  5. **`.fullLoad` when ``splitDocument(_:)`` returns `nil`.**
-  ///  6. **`.fullLoad` when the head LENGTH changed.** A body-only swap leaves the
-  ///     committed `<head>` in place, so a changed head would mean stale CSS. Today
-  ///     unreachable — the in-app preview pins `PreviewTheme::Default` +
-  ///     `WidthMode::Full`, so the head is byte-identical on every render, INCLUDING
-  ///     across a dark/light flip (that flip is a `prefers-color-scheme` media query
-  ///     inside the constant CSS; only the body's inline highlight colors change) —
-  ///     but encoding it as a RULE makes the premise self-enforcing rather than
-  ///     comment-only. TRADE-OFF: this is a LENGTH comparison, not a content hash. A
-  ///     future theme whose head happened to be the same length would slip through;
-  ///     hashing ~1 MB per keystroke was judged the worse cost, and the failure mode
-  ///     (stale CSS until the next full load) is mild.
-  ///  7. **`.inPlace`** otherwise — the typing path, and the whole reason this
-  ///     function exists.
+  ///     the new file must open at its top, under its own base URL — the source-switch
+  ///     reset, mirrored here at the strategy layer. The version is irrelevant: only the
+  ///     bufnr may decide.
+  ///  5. **`.inPlace`** otherwise — the typing path, and the whole reason this
+  ///     function exists. Every page core composes carries the one head core builds once,
+  ///     so a body swapped in always lands under the head it was rendered for.
   ///
   /// **Relationship to ``captureDecision(previousLoad:currentLoad:cursor:cachedState:pendingRestore:)``.**
   /// That function is UNCHANGED by the in-place path and is still called exactly
@@ -464,14 +386,14 @@ public enum PreviewScrollSeam {
   /// removed on the strength of the other.
   ///
   /// - Parameters:
-  ///   - html: The whole document `render_preview` just returned.
-  ///   - currentLoad: The `(sourceBufnr, sourceTick)` this tick is rendering.
+  ///   - body: The body core pushed (`preview_body`).
+  ///   - currentLoad: The `(sourceBufnr, bodyVersion)` this tick is loading.
   ///   - liveDocument: `previewLiveDocuments[win]` — what is committed NOW.
   ///   - loadInFlight: `(previewLoadsInFlight[win] ?? 0) > 0` — the per-window count
   ///     of outstanding navigations, NOT a set membership (see rule 2).
   ///   - hasPendingFragment: `pendingPreviewFragments[win] != nil`.
   public static func updateStrategy(
-    html: String,
+    body: String,
     currentLoad: PreviewSeam.PreviewLoad,
     liveDocument: LiveDocument?,
     loadInFlight: Bool,
@@ -481,9 +403,7 @@ public enum PreviewScrollSeam {
     if loadInFlight { return .fullLoad }
     guard let liveDocument else { return .fullLoad }
     if liveDocument.sourceBufnr != currentLoad.sourceBufnr { return .fullLoad }
-    guard let split = splitDocument(html) else { return .fullLoad }
-    if liveDocument.headLength != split.headLength { return .fullLoad }
-    return .inPlace(body: split.body)
+    return .inPlace(body: body)
   }
 
   /// What a preview navigation's terminal callback may commit, given how many
@@ -506,10 +426,10 @@ public enum PreviewScrollSeam {
   ///    replaced — a visible flicker, i.e. the exact symptom the in-place path exists
   ///    to remove.)
   ///  * `remaining == 0 && succeeded` → ``LoadCommitOutcome/commit(_:)`` carrying
-  ///    `pending` VERBATIM, including `nil`: a successful load of an unsplittable
-  ///    document must positively clear the live slot, or
-  ///    ``updateStrategy(html:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
-  ///    rule 6 would compare against a `headLength` describing nothing on screen.
+  ///    `pending` VERBATIM, including `nil`: a successful load that staged no descriptor
+  ///    must positively clear the live slot, or
+  ///    ``updateStrategy(body:currentLoad:liveDocument:loadInFlight:hasPendingFragment:)``
+  ///    would swap a body into a page nothing describes.
   ///  * `remaining == 0 && !succeeded` → ``LoadCommitOutcome/discard``, which is
   ///    deliberately NOT `.commit(nil)`. A failed navigation never commits, so WebKit
   ///    keeps displaying the PREVIOUS document and the previous live descriptor stays
@@ -888,7 +808,7 @@ public enum PreviewScrollSeam {
   /// `callAsyncJavaScript` — not `evaluateJavaScript` — because it takes REAL
   /// arguments: the ~200 KB body string is handed over as a VALUE and is never
   /// escaped into, or re-lexed as, JS source. Hence this string contains no `<` at
-  /// all, and hard-codes no part of `render_html`'s wrapper. It also yields a proper
+  /// all, and hard-codes no part of core's page. It also yields a proper
   /// `Result<Any, Error>`, which is what drives the caller's fallback.
   ///
   /// The body short-circuits on `window.__wolfUpdate` being absent — a page that is

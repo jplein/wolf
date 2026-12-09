@@ -402,51 +402,6 @@ impl NvimProcess {
         }
     }
 
-    /// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML preview
-    /// document.
-    ///
-    /// Blocks on `nvim_buf_get_lines(source_bufnr, 0, -1, false)` to read the whole
-    /// buffer, joins the lines with `\n`, and renders via
-    /// [`crate::markdown::render_html_with_highlights`] with the fixed
-    /// [`crate::markdown::PreviewTheme::Default`]. Fenced/indented code blocks
-    /// are highlighted through `highlights`, the core's cache, which asks the captive
-    /// Neovim only for the blocks it does not hold (see [`render_source_html`] and
-    /// [`HighlightCache::highlights`]); any block that cannot
-    /// be highlighted falls back to plain `<pre><code>`. An RPC error (e.g. an
-    /// unloaded/closed buffer) is propagated as [`NvimError::Rpc`]; the caller
-    /// ([`crate::api::WolfCore::render_preview`]) maps that to an empty string.
-    ///
-    /// Returns a `Send + 'static` future (owns a cloned RPC handle) so the
-    /// timeout chokepoint ([`crate::api::WolfCore::block_on_rpc`]) can spawn it and
-    /// detach on timeout without holding a borrow of `self`.
-    ///
-    /// HEAD-IS-INVARIANT (relied on by the macOS front-end). Because the theme is
-    /// fixed at [`crate::markdown::PreviewTheme::Default`] and the width mode at
-    /// [`crate::markdown::WidthMode::Full`], and everything else
-    /// [`crate::markdown::render_html`] assembles into `<head>` is a compile-time
-    /// constant, the `<style>` block this returns is BYTE-IDENTICAL on every call —
-    /// including across a dark/light appearance flip, which is a
-    /// `prefers-color-scheme` media query inside that constant CSS rather than a
-    /// different render. Only the BODY changes between calls (the inline
-    /// `style="color:#…"` highlight spans and the `.wolf-src` markers). The macOS
-    /// preview exploits this to swap ONLY the body into the live web view while the
-    /// user types, instead of re-loading a document whose head inlines ~965 KiB of
-    /// base64 `@font-face` data. It guards the premise by comparing head lengths and
-    /// degrading to a full load when they differ, so adding a theme/width parameter
-    /// here is safe — but it costs that optimization, so revisit the front-end too.
-    pub(crate) fn render_preview(
-        &self,
-        source_bufnr: i64,
-        highlights: HighlightCache,
-    ) -> impl std::future::Future<Output = Result<String, NvimError>> + Send + 'static {
-        // The in-app render is full width; `crate::markdown::WidthMode`'s doc says who caps it.
-        let nvim = self.nvim.clone();
-        async move {
-            let full = crate::markdown::WidthMode::Full;
-            render_source_html(&nvim, source_bufnr, full, &highlights).await
-        }
-    }
-
     /// Returns window `win`'s cursor as `(line, col, top_line)`, or `None` when
     /// Neovim knows no such window.
     ///
@@ -1625,18 +1580,14 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
     Ok(())
 }
 
-/// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML preview
-/// document over the RPC handle `nvim`.
+/// Renders the Markdown SOURCE buffer `source_bufnr` to a preview body
+/// ([`crate::markdown::render_body`]) over the RPC handle `nvim`.
 ///
-/// Blocks on `nvim_buf_get_lines(source_bufnr, 0, -1, false)` to read the whole
-/// buffer, joins the lines with `\n`, enumerates its code blocks
-/// ([`crate::markdown::code_blocks`]), takes their highlights from `highlights`
-/// ([`HighlightCache::highlights`]), which asks the captive Neovim only for the
-/// blocks it does not hold, and renders via
-/// [`crate::markdown::render_html_with_highlights`] with the fixed
-/// [`crate::markdown::PreviewTheme::Default`] and the given `width_mode`
-/// (in-app callers pass [`crate::markdown::WidthMode::Full`] and let the front-end
-/// cap the content inside the page).
+/// Reads the whole buffer with `nvim_buf_get_lines(source_bufnr, 0, -1, false)`, joins
+/// the lines with `\n`, enumerates its code blocks ([`crate::markdown::code_blocks`]),
+/// takes their highlights from `highlights` ([`HighlightCache::highlights`]), which asks
+/// the captive Neovim only for the blocks it does not hold, and renders the body on the
+/// runtime's blocking pool, so a long document holds no async worker.
 /// The highlight pass degrades gracefully and PER FENCE: any block Neovim cannot
 /// highlight (no language on the fence, or no parser AND `highlights` query for it
 /// on the runtimepath) renders as plain `<pre><code>`. This is NOT a per-platform
@@ -1651,11 +1602,11 @@ pub(crate) async fn terminal_close(nvim: Nvim, win: i64) -> Result<(), NvimError
 /// the pinned Neovim ships with `highlights` queries (`c`, `lua`, `markdown`,
 /// `markdown_inline`, `query`, `vim`, `vimdoc`) are the FALLBACK set — what a host
 /// that satisfies neither route is left with. An RPC error (e.g. an unloaded/closed
-/// buffer) reading the buffer is propagated as [`NvimError::Rpc`].
-pub(crate) async fn render_source_html(
+/// buffer) reading the buffer is propagated as [`NvimError::Rpc`], and a render that
+/// panicked as [`NvimError::Rpc`] too.
+pub(crate) async fn render_source_body(
     nvim: &Neovim<Compat<ChildStdin>>,
     source_bufnr: i64,
-    width_mode: crate::markdown::WidthMode,
     highlights: &HighlightCache,
 ) -> Result<String, NvimError> {
     let value = nvim
@@ -1688,12 +1639,9 @@ pub(crate) async fn render_source_html(
     let blocks = crate::markdown::code_blocks(&source);
     let highlights = highlights.highlights(nvim, &blocks).await;
 
-    Ok(crate::markdown::render_html_with_highlights(
-        &source,
-        crate::markdown::PreviewTheme::Default,
-        width_mode,
-        &highlights,
-    ))
+    tokio::task::spawn_blocking(move || crate::markdown::render_body(&source, &highlights))
+        .await
+        .map_err(|e| NvimError::Rpc(format!("the preview render did not finish: {e}")))
 }
 
 /// Asks the captive Neovim to treesitter-highlight a BATCH of code blocks in one

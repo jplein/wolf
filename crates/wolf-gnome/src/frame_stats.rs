@@ -34,9 +34,8 @@
 //! | `draw.pane` | `draw.read`, `draw.grid`, `draw.status` |
 //! | `draw.cmdline` | none; a sibling of `draw.pane` |
 //!
-//! A `pane.prev` region is opened either by a pane wake or by the preview
-//! coalescer's one-shot trailing fire ([`crate::preview_coalescer`]), which is what
-//! keeps `prev.render` from ever having no parent.
+//! A `pane.prev` region is opened by a pane wake, which is what keeps `prev.render` from
+//! ever having no parent.
 //!
 //! # The double-count trap
 //!
@@ -155,10 +154,10 @@ pub enum Bucket {
     PaneWake,
     /// The per-pane status refresh inside a pane wake.
     PaneState,
-    /// The whole preview render pass, whether it runs inside a pane wake or from the
-    /// preview coalescer's trailing fire.
+    /// The whole preview pass inside a pane wake: the views, their frames and the pushed
+    /// bodies.
     PanePrev,
-    /// One `render_preview` blocking RPC, alone.
+    /// One pushed body read from the snapshot, alone.
     PrevRender,
     /// One synchronous web-view document load, alone.
     PrevLoad,

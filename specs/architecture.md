@@ -144,6 +144,7 @@ The remaining facets arrive out-of-band from [`wolf_*` notifications](init-lua-c
 - `active_win: Option<i64>` — the focused window.
 - `buffers: HashMap<i64, PathBuf>`, `win_buffers: HashMap<i64, WinBuffer>`, `full_width: HashMap<i64, bool>`, `previews: HashMap<i64, PreviewInfo>` — per-window state keyed by window handle, all four from one notification, so they always describe the same windows. `buffers` omits unnamed windows; the parallel `win_buffers` keeps them and adds `bufnr`, plus the drawer flag and the session the window shows. A preview window is in `previews` and in neither buffer map, and every window is in `full_width`.
 - `markdown_ticks: HashMap<i64, u64>` — a `changedtick` per source buffer number.
+- `preview_bodies: HashMap<i64, PreviewBody>` — the body core last rendered per previewed source buffer number. Core's own renderer writes it, not a notification, and each publish advances `generation` and fires the wake like a facet.
 - `tab_cwd: Option<PathBuf>`, `open_files: Option<TabFiles>` — the tab's working directory and its open files, each `None` until Neovim first reports it.
 - `theme: ThemeColors` — the optional `WolfCursor` / `WolfTitlebar` colors (see "Theming"); every channel is `Option`.
 
@@ -189,9 +190,13 @@ Invoking a command's `:Wolf*` Ex-command or its Lua function `rpcnotify`s [`wolf
 
 ### Output: preview (core → front-end)
 
-A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`, and each source buffer's `changedtick` in `Snapshot.markdown_ticks`. The front-end joins the two by `source_bufnr`: when a tick advances it re-pulls through the blocking `render_preview(source_bufnr)`, which returns a complete HTML document with CSS and fonts inlined. Because the in-app render pins one theme and full width, that document's `<head>` is byte-identical on every render, including across a dark/light flip, so a front-end may replace only the body.
+A preview pane is a real Neovim scratch buffer carrying [`b:wolf_preview_source`](init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path), so the shell invents no document type of its own. Core reports one `PreviewInfo { source_bufnr, source_path, source_full_width }` per preview window in `Snapshot.previews`.
 
-What a previewed document may do — the content security policy in that head, page script off in both web views, and the cancelling of every navigation a front-end did not issue — is specified in [Preview trust](preview-trust.md).
+Core renders each previewed source's body itself, on its own runtime, whenever the source's `changedtick` or the code highlights' colours change, and publishes it in `Snapshot.preview_bodies`, keyed by `source_bufnr`, with a `version` that rises with every publish.
+
+A front-end joins `previews` to `preview_bodies` by `source_bufnr` and reloads when the version moves: it swaps the pushed body into the page it loaded, and for a full load asks core for the page with `preview_page(source_bufnr, root_style)`. Core builds the page's head once per theme, with CSS and fonts inlined, so every page shares it and a front-end may replace only the body.
+
+What a previewed document may do — the content security policy in that head, page script off in both web views, the cancelling of every navigation a front-end did not issue, core's classification of a clicked link, and the `wolf-preview:` URL scheme through which core serves a page's images under its guard — is specified in [Preview trust](preview-trust.md).
 
 A pane's mode is derived, never stored: a pane is in preview mode iff its window appears in `Snapshot.previews`, and in edit mode otherwise. The Preview and Edit commands act in place on the active pane — `open_preview()` replaces its buffer with the preview scratch, and its inverse `edit_source()` replaces the preview with the source. Both return the resulting buffer number, or `0`, and the front-end learns the new bind on the next wake rather than from the return value.
 
@@ -205,11 +210,11 @@ Two gotchas fall out of the scratch-buffer design. The path-based trackers skip 
 
 The contract is the fields `full_width`, keyed by window handle, `PreviewInfo.source_full_width` for a preview pane and `current_is_full_width` for the menu checkmark, and the event `InputEvent::ToggleFullWidth`. Applying the flag is the front-end's job, and it caps the content, never the pane: an editor pane centres its capped grid, and an inline style on a preview page's root element caps and centres its content, so the page's scrollbar sits at the pane's edge ([macOS](../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#a-previews-content-width), [GTK](../notes/crates-wolf-gnome-src-preview-decisions.md#the-previews-content-width)).
 
-That style travels outside the `<head>`, which stays byte-identical as described above. Terminal panes, the drawer's included, default to full width because `init.lua` seeds the flag on their placeholders.
+For a full load core puts that style on the `<html>` tag of the page it composes, outside the head every page shares. Terminal panes, the drawer's included, default to full width because `init.lua` seeds the flag on their placeholders.
 
 **Cursor position.** A third out-of-band notification closes the loop from the editor cursor to the preview's scroll position. `wolf_markdown_cursor` carries three flat scalars `(source_bufnr, line, col)`, which core upserts into `Snapshot.markdown_cursors` keyed by the source buffer number — the same key space as `markdown_ticks` and `PreviewInfo.source_bufnr`, so a front-end joins all three on one key. An absent entry, or a `line` of `0`, is the cursor-unknown sentinel, and a front-end must not scroll for it.
 
-The column semantics are the contract: `line` is a 1-based hard buffer line and `col` a 0-based character column, not a byte offset, so nothing on the path converts. They pair with the `wl-{L}-{C}` position markers `render_html` emits into the preview HTML. Whether a front-end scrolls at all is its own decision, per decision 2.
+The column semantics are the contract: `line` is a 1-based hard buffer line and `col` a 0-based character column, not a byte offset, so nothing on the path converts. They pair with the `wl-{L}-{C}` position markers in the body core renders. Whether a front-end scrolls at all is its own decision, per decision 2.
 
 ### Output: terminal sessions (core → front-end)
 

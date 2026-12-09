@@ -1,6 +1,6 @@
 //! The pure, GTK-free rulebook for the MARKDOWN PREVIEW pane: whether a Preview or
-//! Edit press may be issued at all, whether a frame may be rendered, when a bound
-//! web view must be reloaded, and what a preview pane's statusbar reads.
+//! Edit press may be issued at all, when a bound web view must be reloaded, and what a
+//! preview pane's statusbar reads.
 //!
 //! Preview and Edit share one module because they are inverses decided against the same
 //! pane mode, and a reader who has only one of them in front of them is exactly the reader
@@ -9,7 +9,7 @@
 //! headlessly, the way [`crate::nav_ui`] and [`crate::clipboard_ui`] are. The widget work
 //! of carrying the answers out lives in [`crate::pane_view`].
 //!
-//! Its pure seams are `preview_press`, `edit_press`, `may_render`, `preview_file_press`,
+//! Its pure seams are `preview_press`, `edit_press`, `preview_file_press`,
 //! `document_update`, `needs_reload`, `preview_status`, `reported_scroll`,
 //! `scroll_to_fraction_js`, `PreviewLoad` and `AppLoads`.
 //!
@@ -37,16 +37,16 @@
 //!
 //! ## The blocking calls
 //!
-//! `open_preview`, `edit_source`, `preview_file` and the coalesced `render_preview`
-//! are all synchronous RPCs on the GTK main thread, so [`preview_press`],
-//! [`edit_press`], [`preview_file_press`] and [`may_render`] are liveness-gated exactly the way
+//! `open_preview`, `edit_source` and `preview_file` are all synchronous RPCs on the GTK
+//! main thread, so [`preview_press`], [`edit_press`] and [`preview_file_press`] are
+//! liveness-gated exactly the way
 //! [`crate::nav_ui::nav_press`] and [`crate::clipboard_ui::copy_decision`] are. The
 //! inventory of this crate's blocking calls and the reasoning behind the gate live
 //! in `notes/wolf-gnome/crash-and-stall-recovery.md`, and are
 //! deliberately not restated here.
 //!
 //! Beyond liveness, [`preview_press`] and [`edit_press`] carry a second gate, and
-//! [`preview_file_press`] and [`may_render`] deliberately do not.
+//! [`preview_file_press`] deliberately does not.
 //! [`preview_file_press`] has NONE, and that is a decision rather than an
 //! omission: whether the file a clicked link names is Markdown is core's own
 //! `preview_file` gate, and this front end cannot answer it without touching the
@@ -61,28 +61,26 @@
 //!
 //! ## Totality is the contract
 //!
-//! [`preview_press`], [`edit_press`], [`preview_file_press`] and [`may_render`] each
+//! [`preview_press`], [`edit_press`] and [`preview_file_press`] each
 //! match `Option<Liveness>` with **no `_` arm**, so appending a
 //! variant to [`wolf_core::Liveness`] is an `E0004` compile error here until it is
 //! classified. `Option<Liveness>` (not `Liveness`) is the input type precisely so
 //! the ABSENT core, which the window's close handler leaves behind, is a classified
 //! arm rather than an early return no headless test could see.
 //!
-//! ## The reload key is a PAIR, and a tick alone is not enough
+//! ## The reload key is a PAIR
 //!
-//! [`PreviewLoad`] carries the source buffer's number as well as its `changedtick`
-//! because **two freshly opened files share a `changedtick`**. A gate keyed on the
-//! tick alone therefore suppresses the reload exactly when a reused preview pane
-//! switches which source it shows, leaving the previous document on screen under
-//! the new file's statusbar. `needs_reload_table`'s fourth row is the only place in
-//! this crate that can see it.
+//! [`PreviewLoad`] carries the source buffer's number as well as the version of the
+//! body core pushed for it. The version moves on every body core pushes, an edit's or a
+//! colour change's, and the bufnr is what [`document_update`]'s source-switch rule reads.
 //!
-//! Nothing on this path may be gated on `Snapshot::seq`: the `wolf_*` notifications
-//! that carry a preview's source and tick fire the wake without bumping it.
+//! Nothing on this path may be gated on `Snapshot::seq`: core's publish of a body, and
+//! the `wolf_*` notifications that carry a preview's source, fire the wake without
+//! bumping it.
 //!
 //! ## `document_update` is coupled to two things its signature cannot show
 //!
-//! [`document_update`] decides whether a freshly rendered document may be swapped
+//! [`document_update`] decides whether a freshly pushed body may be swapped
 //! into the live view IN PLACE — which is what preserves the reader's scroll offset
 //! across an edit — or has to go through a full `load_html`. Its first rule (nothing
 //! has ever been loaded) is obvious from the code; the other two are not.
@@ -93,12 +91,10 @@
 //! reader would land at the top of the linked file instead of at the anchor.
 //!
 //! A CHANGED SOURCE BUFFER forces a full load because the view's base URI belongs to
-//! the PREVIOUS file ([`crate::preview_link::file_uri_for`]) and a body swap does not
-//! replace it. Every relative link in the new document would resolve against the old
-//! document's directory — and, because the rendered `<head>` is byte-identical across
-//! files by design, [`crate::pane_view`]'s head-offset guard cannot see the switch on
-//! its own. The key is the source BUFNR and never the tick, for the reason stated
-//! just above.
+//! the PREVIOUS file (`wolf_core::preview::link::base_uri_for`) and a body swap does not
+//! replace it. Every relative link and image in the new document would resolve against
+//! the old document's directory, and every page shares one head, so nothing else tells
+//! the switch apart. The key is the source BUFNR and never the version.
 //!
 //! ## The saved scroll is pushed by the page, never read
 //!
@@ -186,16 +182,15 @@ pub fn scroll_to_fraction_js(fraction: f64) -> String {
 }
 
 /// What a preview pane's web view was last loaded from: the source buffer's
-/// number AND its `changedtick`.
+/// number AND the version of the body core pushed for it.
 ///
-/// Both halves are load-bearing; see the module docs for why the tick alone is not
-/// a key.
+/// Both halves are load-bearing; see the module docs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PreviewLoad {
     /// The bound source buffer's number.
     pub source_bufnr: i64,
-    /// That buffer's `changedtick` at the moment the view was loaded.
-    pub source_tick: u64,
+    /// The [`wolf_core::PreviewBody::version`] of the body loaded.
+    pub body_version: u64,
 }
 
 /// What pressing Preview does.
@@ -325,23 +320,6 @@ pub fn preview_file_press(liveness: Option<Liveness>) -> PreviewFilePress {
     }
 }
 
-/// Whether the coalesced `render_preview` may be issued at all.
-///
-/// TOTAL by construction, and `true` for [`Liveness::Alive`] alone. A render is a
-/// blocking RPC like the two presses, so it carries the same gate rather than a
-/// weaker one.
-#[must_use]
-pub fn may_render(liveness: Option<Liveness>) -> bool {
-    // Refusing arms are separate, never an or-pattern or wildcard, so a new `Liveness` variant is
-    // E0004 here rather than a blocking render defaulting to "issue it".
-    match liveness {
-        Some(Liveness::Alive) => true,
-        Some(Liveness::NotResponding) => false,
-        Some(Liveness::Dead) => false,
-        None => false,
-    }
-}
-
 /// Whether a preview pane's web view has to be reloaded.
 ///
 /// `current` is what the pane is bound to now, `loaded` what its view was last
@@ -353,28 +331,26 @@ pub fn needs_reload(current: Option<PreviewLoad>, loaded: Option<PreviewLoad>) -
     match (current, loaded) {
         (None, _) => false,
         (Some(_), None) => true,
-        // The whole key: the tick alone misses a reused pane switching sources (fresh files share a
-        // `changedtick`), and the bufnr alone misses every edit of the previewed file.
+        // The whole key: the bufnr alone misses every body pushed for the previewed file.
         (Some(current), Some(loaded)) => current != loaded,
     }
 }
 
-/// How a rendered preview document must reach the live web view.
+/// How a pushed preview body must reach the live web view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DocumentUpdate {
     /// Replace the whole document through `load_html`, re-establishing the base URI
     /// and producing the `LoadEvent::Finished` edge a pending fragment scroll needs.
     FullLoad,
-    /// The document MAY be swapped in place, preserving the reader's scroll offset —
-    /// subject to [`crate::pane_view`]'s own head-offset guard, which is a separate
-    /// condition and not implied by this one.
+    /// The body MAY be swapped into the loaded page in place, preserving the reader's
+    /// scroll offset.
     InPlaceEligible,
 }
 
-/// Whether a rendered document may be swapped into the view in place.
+/// Whether a pushed body may be swapped into the view in place.
 ///
 /// Total, and the four rules are ORDERED. `loaded` of `None` is a first load and has
-/// no committed `<head>` to swap under; a pending fragment needs a real load edge; a
+/// no loaded page to swap into; a pending fragment needs a real load edge; a
 /// changed source buffer needs a new base URI; everything else is eligible.
 ///
 /// What the final arm preserves, and what changing it to [`DocumentUpdate::FullLoad`]
@@ -383,10 +359,9 @@ pub enum DocumentUpdate {
 /// `load_html`. A reader thrown back to the top of the document on every keystroke
 /// is exactly what a live preview is not.
 ///
-/// The source-switch rule keys on `source_bufnr` and never on `source_tick`: two
-/// freshly opened files share a `changedtick`, the same defect [`needs_reload`]'s
-/// pairing records. See the module docs for the base-URI and load-edge couplings
-/// this signature cannot show.
+/// The source-switch rule keys on `source_bufnr` and never on `body_version`, which
+/// moves on every push of every source. See the module docs for the base-URI and
+/// load-edge couplings this signature cannot show.
 #[must_use]
 pub fn document_update(
     current: PreviewLoad,
@@ -499,7 +474,7 @@ mod tests {
     ///
     /// The `match` here is deliberately `_`-FREE, and that is its whole purpose
     /// beyond the prose: [`preview_press_table`], [`edit_press_table`] and
-    /// [`may_render_is_alive_only`] all name their inputs through it, so appending
+    /// [`preview_file_press`]'s table all name their inputs through it, so appending
     /// a variant to [`wolf_core::Liveness`] is an `E0004` in this test module
     /// rather than a row that silently went missing from three tables at once.
     fn liveness_name(liveness: Option<Liveness>) -> &'static str {
@@ -776,7 +751,7 @@ mod tests {
     ///
     /// Property: [`preview_file_press`] answers [`PreviewFilePress::Follow`] for
     /// `Some(Liveness::Alive)` ALONE, over the whole `Option<Liveness>` domain. Stated
-    /// as an exact SET as well as per input — [`may_render_is_alive_only`]'s shape —
+    /// as an exact SET as well as per input —
     /// because "Alive follows" on its own is satisfied by a seam that follows for
     /// everything, the wedged core of the last paragraph below included.
     ///
@@ -1004,20 +979,20 @@ mod tests {
     /// The source buffer a preview pane is bound to first.
     const SOURCE_A: PreviewLoad = PreviewLoad {
         source_bufnr: 7,
-        source_tick: 5,
+        body_version: 5,
     };
 
-    /// A DIFFERENT source buffer at the SAME `changedtick` — the shape two freshly
-    /// opened files really take, and the one a tick-only gate cannot see.
-    const SOURCE_B_SAME_TICK: PreviewLoad = PreviewLoad {
+    /// A DIFFERENT source buffer at the SAME body version, which a version-only gate
+    /// cannot tell from [`SOURCE_A`].
+    const SOURCE_B_SAME_VERSION: PreviewLoad = PreviewLoad {
         source_bufnr: 12,
-        source_tick: 5,
+        body_version: 5,
     };
 
     /// The SAME source buffer one edit later.
     const SOURCE_A_EDITED: PreviewLoad = PreviewLoad {
         source_bufnr: 7,
-        source_tick: 6,
+        body_version: 6,
     };
 
     /// One [`needs_reload`] table row.
@@ -1034,19 +1009,18 @@ mod tests {
     /// Pins when a preview pane's web view is reloaded.
     ///
     /// Property: reload exactly when the pane IS a preview and its live
-    /// `(source_bufnr, source_tick)` differs from what was loaded.
+    /// `(source_bufnr, body_version)` differs from what was loaded.
     ///
-    /// **Row 4 is the row that matters, and it is the reason this seam keys on a
-    /// pair.** Two freshly opened files share a `changedtick`, so a reused preview
-    /// pane switching sources presents a NEW buffer at the SAME tick. The symptom is
-    /// quiet: the previous document stays on screen under the new file's statusbar, so the
-    /// preview looks alive and is simply wrong.
+    /// **Row 4 is the row that keeps the key a pair**: a reused preview pane switching
+    /// sources presents a NEW buffer, which must reload whatever the version. The symptom
+    /// of missing it is quiet: the previous document stays on screen under the new file's
+    /// statusbar, so the preview looks alive and is simply wrong.
     ///
     /// Row 6 is what keeps row 4 from being satisfied by the opposite mistake. Rows
     /// 1 to 5 are ALL satisfied by a gate that compares `source_bufnr` alone, which
     /// would stop reloading on every edit of the file being previewed — the single
     /// most common thing a live preview has to do.
-    /// Row 4 is the only row a gate comparing `source_tick` alone gets wrong.
+    /// Row 4 is the only row a gate comparing `body_version` alone gets wrong.
     #[test]
     fn needs_reload_table() {
         let cases = [
@@ -1063,14 +1037,14 @@ mod tests {
                 want: true,
             },
             ReloadCase {
-                desc: "identical pair: no redundant blocking render_preview",
+                desc: "identical pair: no redundant load",
                 current: Some(SOURCE_A),
                 loaded: Some(SOURCE_A),
                 want: false,
             },
             ReloadCase {
-                desc: "SAME TICK, DIFFERENT BUFFER: a reused preview pane switching sources",
-                current: Some(SOURCE_B_SAME_TICK),
+                desc: "SAME VERSION, DIFFERENT BUFFER: a reused preview pane switching sources",
+                current: Some(SOURCE_B_SAME_VERSION),
                 loaded: Some(SOURCE_A),
                 want: true,
             },
@@ -1081,7 +1055,7 @@ mod tests {
                 want: false,
             },
             ReloadCase {
-                desc: "SAME BUFFER, ADVANCED TICK: a live edit of the previewed file",
+                desc: "SAME BUFFER, ADVANCED VERSION: a body pushed for the previewed file",
                 current: Some(SOURCE_A_EDITED),
                 loaded: Some(SOURCE_A),
                 want: true,
@@ -1092,7 +1066,7 @@ mod tests {
             cases.len(),
             NAMED_RELOAD_ROWS,
             "the reload table must carry its {NAMED_RELOAD_ROWS} named rows, not {}. Rows 4 and 6 \
-             are the pair that measures the KEY: row 4 alone is satisfied by a tick-only gate's \
+             are the pair that measures the KEY: row 4 alone is satisfied by a version-only gate's \
              opposite, and rows 1 to 5 without row 6 are all satisfied by a bufnr-only gate. \
              Neither is redundant.",
             cases.len()
@@ -1104,9 +1078,9 @@ mod tests {
                 case.want,
                 "needs_reload(current = {:?}, loaded = {:?}) must be {} — {}. A missing reload \
                  leaves the PREVIOUS document on screen under the new file's statusbar, so the \
-                 preview looks alive and is simply wrong; a spurious one spends a BLOCKING \
-                 render_preview on every wake, and nothing on this path is debounced by \
-                 `Snapshot::seq` (the wolf_* notifications fire the wake without bumping it).",
+                 preview looks alive and is simply wrong; a spurious one reloads the page on \
+                 every wake, and nothing on this path is debounced by `Snapshot::seq` (a \
+                 pushed body fires the wake without bumping it).",
                 case.current,
                 case.loaded,
                 case.want,
@@ -1117,51 +1091,47 @@ mod tests {
         // The two halves of the key, stated on their own so a failure names which one
         // stopped being read rather than quoting a row index.
         assert!(
-            needs_reload(Some(SOURCE_B_SAME_TICK), Some(SOURCE_A)),
-            "a preview pane rebound from buffer {} to buffer {} at the SAME changedtick ({}) must \
-             reload. Two freshly opened files share a changedtick, so this is not a corner case: \
-             it is what a reused preview pane does every time the user previews a second file. A \
-             gate keyed on the tick alone answers false here and leaves the FIRST file's rendered \
-             HTML on screen.",
+            needs_reload(Some(SOURCE_B_SAME_VERSION), Some(SOURCE_A)),
+            "a preview pane rebound from buffer {} to buffer {} at the SAME body version ({}) must \
+             reload: it is what a reused preview pane does every time the user previews a second \
+             file. A gate keyed on the version alone answers false here and leaves the FIRST \
+             file's page on screen.",
             SOURCE_A.source_bufnr,
-            SOURCE_B_SAME_TICK.source_bufnr,
-            SOURCE_A.source_tick
+            SOURCE_B_SAME_VERSION.source_bufnr,
+            SOURCE_A.body_version
         );
         assert!(
             needs_reload(Some(SOURCE_A_EDITED), Some(SOURCE_A)),
-            "an edit to the previewed buffer ({} -> tick {}) must reload. A gate keyed on the \
+            "a body pushed for the previewed buffer ({} -> version {}) must reload. A gate keyed on the \
              buffer number alone answers false here, and the live preview stops being live: it \
              would update only when the user previewed a different file.",
             SOURCE_A.source_bufnr,
-            SOURCE_A_EDITED.source_tick
+            SOURCE_A_EDITED.body_version
         );
 
         // Non-vacuity for the two fixtures the rows above lean on.
         assert_ne!(
-            SOURCE_A.source_bufnr, SOURCE_B_SAME_TICK.source_bufnr,
+            SOURCE_A.source_bufnr, SOURCE_B_SAME_VERSION.source_bufnr,
             "precondition: the two fixtures must name DIFFERENT buffers, or row 4 is an identical \
              pair wearing a different name"
         );
         assert_eq!(
-            SOURCE_A.source_tick, SOURCE_B_SAME_TICK.source_tick,
-            "precondition: the two fixtures must share a changedtick, or row 4 is an ordinary \
-             tick-advance row and the defect it exists for goes unmeasured"
+            SOURCE_A.body_version, SOURCE_B_SAME_VERSION.body_version,
+            "precondition: the two fixtures must share a body version, or row 4 is an ordinary \
+             version-advance row and the defect it exists for goes unmeasured"
         );
     }
 
     // === document_update ===
 
-    /// A source buffer nvim has NEVER reported a `changedtick` for — the `0` sentinel
-    /// `refresh_pane_state` produces when `Snapshot::markdown_ticks` carries no entry
-    /// for the bound source yet (the `wolf_markdown_dirty` notification upserts it, and
-    /// the preview's opening sends it, so `0` is read only before that lands).
+    /// A source at body version `0`, which no pushed body carries: `refresh_pane_state`
+    /// sets no load before core pushes one.
     ///
-    /// It is a real reading rather than an invented one, and it is here because `0` is
-    /// the value most likely to be special-cased by an "optimization" that treats an
-    /// unknown tick as "nothing has changed".
-    const SOURCE_C_NEVER_TICKED: PreviewLoad = PreviewLoad {
+    /// It is here because `0` is the value most likely to be special-cased by an
+    /// "optimization" that treats an unknown version as "nothing has changed".
+    const SOURCE_C_VERSION_ZERO: PreviewLoad = PreviewLoad {
         source_bufnr: 9,
-        source_tick: 0,
+        body_version: 0,
     };
 
     /// A [`DocumentUpdate`] as the name a failure quotes.
@@ -1189,13 +1159,13 @@ mod tests {
     /// How many named rows the document-update table carries, as a literal.
     const NAMED_UPDATE_ROWS: usize = 8;
 
-    /// Pins how a freshly rendered document reaches the live web view.
+    /// Pins how a freshly pushed body reaches the live web view.
     ///
     /// Property 1: each named shape gets the strategy the rules give it. Property 2:
     /// the range over the sweep is EXACTLY both variants.
     ///
     /// Property 2 is BELT-AND-BRACES against `document_update` and a guard on this
-    /// TABLE, exactly as [`crate::preview_link`]'s classification table records for its
+    /// TABLE, exactly as core's link classification table records for its
     /// own range assertion. A `document_update` that answered
     /// [`DocumentUpdate::FullLoad`] for everything does not reach it: the range is
     /// accumulated inside the loop and row 3 fails first. What property 2 does catch,
@@ -1206,8 +1176,8 @@ mod tests {
     ///
     /// **Rows 3 and 5 are the pair that measures the KEY.** Row 3 is a live edit of the
     /// file on screen and MUST stay in place; row 5 is a reused preview pane switching
-    /// sources at the SAME `changedtick`, which two freshly opened files really do
-    /// share, and MUST reload. A rule keyed on the tick answers BOTH wrong — row 5 by
+    /// sources at the SAME body version, and MUST reload. A rule keyed on the version
+    /// answers BOTH wrong — row 5 by
     /// reading a source switch as an in-place edit, row 3 by reading an edit as a
     /// source switch — and the final arm turned into a full load answers row 3 wrong.
     /// Neither row alone can see both, which is why they are a pair and not a
@@ -1235,7 +1205,7 @@ mod tests {
     ///   row reported. (Row 8 fails under it too and is reached later; nothing else
     ///   moves, because every other row either answers through rule 1 or 2 or wants
     ///   `InPlaceEligible` anyway.)
-    /// * Compare `source_tick` instead of `source_bufnr` in rule 3 — rows 3 AND 5 both
+    /// * Compare `body_version` instead of `source_bufnr` in rule 3 — rows 3 AND 5 both
     ///   fail, and MEASURED the report names row 3. It falsifies the PAIR without
     ///   isolating either half, so it is not evidence about row 5; the deletion above
     ///   is.
@@ -1261,7 +1231,7 @@ mod tests {
                 want: DocumentUpdate::FullLoad,
             },
             UpdateCase {
-                desc: "SAME source, NEW tick: a live edit of the file on screen — the row that \
+                desc: "SAME source, NEW version: a live edit of the file on screen — the row that \
                        preserves the reader's scroll offset",
                 current: SOURCE_A_EDITED,
                 loaded: Some(SOURCE_A),
@@ -1277,9 +1247,9 @@ mod tests {
                 want: DocumentUpdate::FullLoad,
             },
             UpdateCase {
-                desc: "DIFFERENT source, SAME tick: a reused preview pane switching files, \
+                desc: "DIFFERENT source, SAME version: a reused preview pane switching files, \
                        which needs a new BASE URI",
-                current: SOURCE_B_SAME_TICK,
+                current: SOURCE_B_SAME_VERSION,
                 loaded: Some(SOURCE_A),
                 fragment_pending: false,
                 want: DocumentUpdate::FullLoad,
@@ -1292,17 +1262,17 @@ mod tests {
                 want: DocumentUpdate::InPlaceEligible,
             },
             UpdateCase {
-                desc: "the `0` tick SENTINEL on both sides: an unreported changedtick is not a \
-                       source switch",
-                current: SOURCE_C_NEVER_TICKED,
-                loaded: Some(SOURCE_C_NEVER_TICKED),
+                desc: "the `0` version on both sides: an unknown version is not a source \
+                       switch",
+                current: SOURCE_C_VERSION_ZERO,
+                loaded: Some(SOURCE_C_VERSION_ZERO),
                 fragment_pending: false,
                 want: DocumentUpdate::InPlaceEligible,
             },
             UpdateCase {
-                desc: "the `0` tick sentinel against a DIFFERENT buffer: still a source switch, \
-                       decided on the bufnr and not on the tick",
-                current: SOURCE_C_NEVER_TICKED,
+                desc: "the `0` version against a DIFFERENT buffer: still a source switch, \
+                       decided on the bufnr and not on the version",
+                current: SOURCE_C_VERSION_ZERO,
                 loaded: Some(SOURCE_A),
                 fragment_pending: false,
                 want: DocumentUpdate::FullLoad,
@@ -1316,7 +1286,7 @@ mod tests {
              Rows 3, 4 and 5 are the three that name one rule each, and no two of them can be \
              collapsed: 3 is the FIRST row the final arm decides (6 and 7 follow it), 4 the only \
              row the fragment clause decides, and 5 the FIRST row that separates the bufnr from \
-             the tick (8 follows it). The loop reports its first failure, so those two \
+             the version (8 follows it). The loop reports its first failure, so those two \
              \"first\"s are what the falsifier list in the doc comment predicts.",
             cases.len()
         );
@@ -1332,9 +1302,8 @@ mod tests {
                  24 through load_html). A wrong InPlaceEligible is quieter and worse: the view's \
                  BASE URI still belongs to the previous file, so every relative link in the new \
                  document resolves against the old document's directory and core is handed a path \
-                 that does not exist — and because the rendered <head> is byte-identical across \
-                 files by design, `pane_view`'s head-offset guard cannot see the switch on its \
-                 own.",
+                 that does not exist — and because every page shares one head, nothing else sees \
+                 the switch.",
                 case.current, case.loaded, case.fragment_pending, case.want, case.desc
             );
             seen.insert(update_name(got));
@@ -1358,14 +1327,14 @@ mod tests {
         // The fixtures rows 3 and 5 lean on, checked here as in `needs_reload_table`, because a fixture
         // edited for that table would silently disarm this one.
         assert_ne!(
-            SOURCE_A.source_bufnr, SOURCE_B_SAME_TICK.source_bufnr,
+            SOURCE_A.source_bufnr, SOURCE_B_SAME_VERSION.source_bufnr,
             "precondition: the two fixtures must name DIFFERENT buffers, or row 5 is an identical \
              pair wearing a different name and the bufnr rule goes unmeasured"
         );
         assert_eq!(
-            SOURCE_A.source_tick, SOURCE_B_SAME_TICK.source_tick,
-            "precondition: the two fixtures must share a changedtick, or row 5 is satisfied by a \
-             tick comparison too and stops separating the two keys"
+            SOURCE_A.body_version, SOURCE_B_SAME_VERSION.body_version,
+            "precondition: the two fixtures must share a body version, or row 5 is satisfied by a \
+             version comparison too and stops separating the two keys"
         );
         assert_eq!(
             SOURCE_A.source_bufnr, SOURCE_A_EDITED.source_bufnr,
@@ -1373,61 +1342,9 @@ mod tests {
              wearing an edit's name"
         );
         assert_ne!(
-            SOURCE_A.source_tick, SOURCE_A_EDITED.source_tick,
-            "precondition: row 3's two loads must differ in their tick, or it is an identical pair \
+            SOURCE_A.body_version, SOURCE_A_EDITED.body_version,
+            "precondition: row 3's two loads must differ in their version, or it is an identical pair \
              and says nothing about a live edit"
-        );
-    }
-
-    // === may_render ===
-
-    /// The coalesced `render_preview` runs for a live core and nothing else.
-    ///
-    /// Property: `may_render` is `true` for `Some(Liveness::Alive)` alone, over the
-    /// whole `Option<Liveness>` domain. The `_`-free match in [`liveness_name`] is
-    /// what makes a new `wolf_core::Liveness` variant an `E0004` here rather than a
-    /// silently missing row.
-    ///
-    /// `render_preview` is a blocking RPC issued from the render path, so a wedged
-    /// Neovim let through would freeze the main loop for another full timeout budget
-    /// on every wake — and the render path fires far more often than any chord does,
-    /// which is what makes this the worst place in the crate to leak that gate.
-    #[test]
-    fn may_render_is_alive_only() {
-        let accepting: Vec<Option<Liveness>> = ALL_LIVENESS_INPUTS
-            .into_iter()
-            .filter(|liveness| may_render(*liveness))
-            .collect();
-        let only_alive = [Some(Liveness::Alive)];
-
-        assert_eq!(
-            accepting.as_slice(),
-            only_alive.as_slice(),
-            "exactly ONE of the {NAMED_LIVENESS_INPUTS} liveness inputs may issue the blocking \
-             render — a core reading Alive. An EXTRA entry means the render is issued against a \
-             core already known to be wedged, dead or taken out, on EVERY wake rather than on a \
-             chord. An entry MISSING means the preview never renders at all, since Alive is what a \
-             healthy editor always reports."
-        );
-
-        for liveness in ALL_LIVENESS_INPUTS {
-            let expected = liveness == Some(Liveness::Alive);
-            assert_eq!(
-                may_render(liveness),
-                expected,
-                "may_render for {} must be {expected}. Stated per input as well as over the whole \
-                 domain so a failure names the reading rather than quoting a slice.",
-                liveness_name(liveness)
-            );
-        }
-
-        assert_eq!(
-            ALL_LIVENESS_INPUTS.len(),
-            NAMED_LIVENESS_INPUTS,
-            "ALL_LIVENESS_INPUTS carries {} entries but the gate is total over \
-             {NAMED_LIVENESS_INPUTS}; a shrunk array makes the sweep above cover less than the \
-             domain it claims to.",
-            ALL_LIVENESS_INPUTS.len()
         );
     }
 

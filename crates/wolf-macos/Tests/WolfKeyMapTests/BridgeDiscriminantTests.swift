@@ -59,6 +59,7 @@ final class BridgeDiscriminantTests: XCTestCase {
     mirror(TerminalCellStyle.Flag.self),
     mirror(FileOpenSeam.OpenKind.self),
     mirror(RestorePhase.self),
+    mirror(PreviewLinkSeam.LinkKind.self),
   ]
 
   // MARK: - every module has one mirror, name for name and value for value

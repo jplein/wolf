@@ -256,7 +256,7 @@ impl PaneInner {
     /// widget's background is theme-owned. See `notes/wolf-gnome/window-structure.md`.
     ///
     /// **`WolfCore::pane_status` must never be called from here**, and neither may
-    /// `display_path` or `render_preview`. The strings come out of the per-pane cache
+    /// `display_path` or `preview_body`. The strings come out of the per-pane cache
     /// [`Self::refresh_pane_state`] fills on the wake, which the sample holds: a value read here
     /// is one the wake's redraw decision never sees.
     ///

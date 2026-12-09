@@ -251,24 +251,12 @@ const PREVIEW_FRAME_STATS_FILE_NAME: &str = "wolf_gnome_preview_frame_stats.txt"
 
 /// The bucket label assertion 12 sums, re-typed as a LITERAL.
 ///
-/// It is `wolf_gnome::frame_stats::Bucket::PrevRender`'s label — one blocking
-/// `WolfCore::render_preview` call, alone, and the only row of the report that
-/// counts that RPC. Re-typed rather than imported for this binary's usual reason, and
+/// It is `wolf_gnome::frame_stats::Bucket::PrevRender`'s label — one body core pushed,
+/// read from the snapshot for a due pane, alone, and the only row of the report that
+/// counts the bodies GNOME applies. Re-typed rather than imported for this binary's usual reason, and
 /// deliberately not indexed out of `FRAME_STATS_ABSENT_LABELS`, where the same
 /// string carries the opposite requirement.
 const PREVIEW_RENDER_LABEL: &str = "prev.render";
-
-/// The two labels assertion 14 compares, re-typed as LITERALS for the reason
-/// [`PREVIEW_RENDER_LABEL`] is.
-///
-/// `pane.prev` is the whole preview refresh pass and `pane.wake` is one tab's
-/// pane-view wake. A pass is opened from TWO places — every pane wake that reaches it,
-/// and the preview coalescer's one-shot fire — which is what makes the first count
-/// able to exceed the second, and what assertion 14 reads.
-const PREVIEW_PANE_PREV_LABEL: &str = "pane.prev";
-
-/// The wake side of that comparison. See [`PREVIEW_PANE_PREV_LABEL`].
-const PREVIEW_PANE_WAKE_LABEL: &str = "pane.wake";
 
 /// The ceiling assertion 12 holds the summed `prev.render` count to.
 ///
@@ -276,15 +264,15 @@ const PREVIEW_PANE_WAKE_LABEL: &str = "pane.wake";
 /// nothing else does: the cold open, step 6's thirteen-key marker burst, and step 9's
 /// sixty-key [`PREVIEW_CAP_FILLER`] burst. Coalesced, the whole run reads SEVEN or
 /// EIGHT — 7, 7 and 8 over three runs, broken down per leg in
-/// [`PREVIEW_CAP_RENDER_FLOOR`]. With `request_preview_render` calling the render pass
-/// unconditionally — the uncoalesced per-wake render, and the 15.6 % of wall
-/// clock `notes/wolf-gnome/frame-time-instrumentation.md` records — the same scenario
-/// reads SIXTY-ONE.
+/// [`PREVIEW_CAP_RENDER_FLOOR`]. With the render pass called on every request,
+/// uncoalesced — the per-wake render, and the 15.6 % of wall clock
+/// `notes/wolf-gnome/frame-time-instrumentation.md` records — the same scenario reads
+/// SIXTY-ONE.
 ///
 /// Twenty sits between the two and excludes each end for its own reason. It is twelve
 /// above the coalesced reading, which no plausible pacing closes: `wtype` running
 /// slower than it asks for stretches step 9's burst and so ADDS cap renders, but at
-/// one per `preview_coalescer::PREVIEW_MAX_STALENESS` that burst would have to last
+/// one per `wolf_core::preview::coalescer::PREVIEW_MAX_STALENESS` that burst would have to last
 /// some six seconds longer than the ~2.4 it does. And it is forty-one below the
 /// uncoalesced reading, so no per-keystroke build can hide under it.
 ///
@@ -321,7 +309,7 @@ const PREVIEW_RENDER_BUDGET: u64 = 20;
 /// **The margin here is one render, the thinnest in this smoke: green runs read 7, 7
 /// and 8. If it ever flakes, lengthen [`PREVIEW_CAP_FILLER`] — never lower the
 /// floor.** A longer burst buys margin honestly, at one more cap render per
-/// `preview_coalescer::PREVIEW_MAX_STALENESS` of typing, and it moves the capped
+/// `wolf_core::preview::coalescer::PREVIEW_MAX_STALENESS` of typing, and it moves the capped
 /// reading alone. Lowering the floor moves it toward the five a cap-less run can
 /// reach, and at five it stops separating the two readings at all — which is the
 /// whole of the cap's end-to-end evidence, turned off by one character.
@@ -346,7 +334,7 @@ const PREVIEW_CAP_RENDER_FLOOR: u64 = 6;
 /// value here is roughly eight times the measured cold open. Steady-state reloads
 /// have no such gap — the body swap itself is 5.3-12.4 ms — but the same budget is
 /// spent after the live edit, because what has to land there is a keystroke, a
-/// notification, a wake, a blocking `render_preview` and a JavaScript evaluation.
+/// notification, core's render, a wake and a JavaScript evaluation.
 ///
 /// ## The live edit is PACED, and the pacing is load-bearing
 ///
@@ -400,7 +388,7 @@ FILE_TRIES=100
 # PREVIEW_SETTLE -- budgeted FROM THE CALL, not from the web view's Started event.
 # A cold open is ~255 ms call->Finished (about 110 ms of it spent spawning the
 # WebProcess before Started fires), and the live-edit swap has to carry a keystroke
-# through a notification, a wake, a blocking render_preview and a JS evaluation.
+# through a notification, core's render, a wake and a JS evaluation.
 # See the doc comment above before trimming it.
 PREVIEW_SETTLE=2.0
 #
@@ -409,7 +397,7 @@ PREVIEW_SETTLE=2.0
 # so the number lives in exactly one place and `set -eu` aborts the run if it fails
 # to arrive rather than quietly typing at wtype's default rate.
 #
-# It is COUPLED to wolf_gnome::preview_coalescer::PREVIEW_TRAILING_DELAY and must
+# It is COUPLED to wolf_core::preview::coalescer::PREVIEW_TRAILING_DELAY and must
 # stay BELOW it. Above it, every keystroke of the burst is its own leading edge,
 # the trailing edge stops being what puts the marker on screen, and assertion 11
 # goes back to passing over a coalescer that arms nothing. The guard
@@ -478,8 +466,8 @@ sleep "$SETTLE"
 wtype -k Return
 
 # The COLD open budget: the blocking open_preview RPC, the wake that carries the
-# wolf_windows notification, the lazily-created WebView's WebProcess spawn, the
-# blocking render_preview and the full load_html.
+# wolf_windows notification, the lazily-created WebView's WebProcess spawn, core's
+# render of the pushed body and the full load_html.
 sleep "$PREVIEW_SETTLE"
 
 # --- Step 4: capture A, with the preview pane live ---------------------------
@@ -762,7 +750,7 @@ const LINK_SEARCH_INSET_Y_PX: f64 = 40.0;
 ///
 /// * An href is never drawn — only the link TEXT is — and [`LINK_SOURCE_LINE`]'s text
 ///   is byte-identical to the measured one, so the rendered document is the same
-///   bytes. `render_preview` puts no filename in the page.
+///   bytes. Core's page holds no filename.
 /// * The source's PATH does grow, and it is drawn: the pane's statusbar strip renders
 ///   it on the secondary line. That strip cannot move the web view's origin, because
 ///   `statusbar_layout::statusbar_layout` derives its height from the two FONT SIZES
@@ -892,8 +880,8 @@ wtype -- ":WolfPreviewInOtherPane"
 wtype -k Return
 
 # The COLD open budget: the blocking open_preview RPC, the wake carrying the
-# wolf_windows notification, the lazily-created WebView's WebProcess spawn, the
-# blocking render_preview and the full load_html. PREVIEW_SCENARIO's doc comment
+# wolf_windows notification, the lazily-created WebView's WebProcess spawn, core's
+# render of the pushed body and the full load_html. PREVIEW_SCENARIO's doc comment
 # carries the measurement behind this value.
 sleep "$PREVIEW_SETTLE"
 
@@ -923,14 +911,14 @@ read_cur "$LINK_CUR_BEFORE"
 # The press makes the preview the active pane through the web view's capture-phase
 # click gesture, which claims nothing, so the event still reaches WebKit's DOM hit
 # test: the `decide-policy` handler answers the navigation with ignore() and hands the
-# resolved URI to preview_link::classify. GTK keyboard focus stays off the view, which
+# resolved URI to core's preview::link::classify. GTK keyboard focus stays off the view, which
 # is set_focusable(false)/set_can_focus(false).
 hsend motion "$LINK_CLICK_X" "$LINK_CLICK_Y"
 hsend press "$BTN_LEFT"
 hsend release "$BTN_LEFT"
 
-# The follow costs a blocking preview_file, a wake, a blocking render_preview and a
-# full load_html -- the same budget a cold open does.
+# The follow costs a blocking preview_file, core's render, a wake and a full
+# load_html -- the same budget a cold open does.
 sleep "$PREVIEW_SETTLE"
 
 # --- Step 6: the AFTER readback ----------------------------------------------
@@ -1198,9 +1186,8 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 /// | 9 | readback B is `{Preview: <source>, <source>}` | **discriminator** — Edit-in-another-pane bound the source into the OTHER pane, over the other file, WITHOUT replacing the preview or splitting |
 /// | 10 | capture B carries [`PREVIEW_OCR_BODY`] | precondition — the preview still shows its document after the Edit leg, so a red assertion 11 is about the body swap and not a blank or lost pane |
 /// | 11 | capture B carries [`PREVIEW_OCR_LIVE`] | **discriminator** — the LIVE EDIT reached the DOM through the JSON body swap |
-/// | 12 | the summed `prev.render` count in this run's own frame-stats report is at most [`PREVIEW_RENDER_BUDGET`] | **discriminator** — the bursts were COALESCED: the whole scenario paid a handful of blocking `render_preview` calls rather than one per keystroke |
+/// | 12 | the summed `prev.render` count in this run's own frame-stats report is at most [`PREVIEW_RENDER_BUDGET`] | **discriminator** — the bursts were COALESCED: the whole scenario applied a handful of pushed bodies rather than one per keystroke |
 /// | 13 | the same sum is at least [`PREVIEW_CAP_RENDER_FLOOR`] | **discriminator** — the STALENESS CAP fired: step 9's ~2.4-second burst rendered several times DURING the typing, not only at its ends. Also row 12's non-vacuity half, since a build that renders nothing reads zero and no ceiling refuses that |
-/// | 14 | the summed `pane.prev` count EXCEEDS the summed `pane.wake` count | **discriminator** — the coalescer's FIRE opens a preview-pass region of its own, so every `prev.render` sample has a parent and `frame_stats.rs`'s nesting table stays true |
 ///
 /// Assertion 11 is the highest-value assertion of the set and the reason the scenario
 /// has a second half at all: it is the ONLY one that reaches the body-swap branch, and
@@ -1214,10 +1201,6 @@ const DPI_PIN_STDERR_PREFIX: &str = "wolf-xft-dpi-pinned:";
 /// run sits at 7 or 8 between them, against 61 for the first regression and 4 for the
 /// second. Both bounds are measured at both ends, and each constant's doc carries its
 /// own readings and what they exclude.
-///
-/// Assertion 14 reads the report too, but a different pair of counts, and it is the
-/// only one that says anything about WHERE a render was timed rather than how many
-/// there were. Its own row carries why it cannot be folded into the other two.
 #[test]
 fn preview_pane_renders_and_edit_source_returns_under_cage() {
     const SMOKE: &str = "preview_pane_renders_and_edit_source_returns_under_cage";
@@ -1361,10 +1344,10 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
         ocr_before.contains(PREVIEW_OCR_BODY),
         "{SMOKE}: capture A did not contain {PREVIEW_OCR_BODY:?} — the rendered heading of \
          {PREVIEW_SOURCE_FILE}, which after an `active` placement only the WEB VIEW can draw. The \
-         likely causes, in order: (a) no `render_preview` / `load_preview_document` ran, so the \
-         view holds `about:blank`; (b) the view was never created, or was created and then \
-         unparented by a pane-tree rebuild; (c) the render returned the empty string, which is \
-         what `WolfCore::render_preview` answers on an RPC failure; (d) WebKit drew the document \
+         likely causes, in order: (a) no `load_preview_document` ran, so the view holds \
+         `about:blank`; (b) the view was never created, or was created and then unparented by a \
+         pane-tree rebuild; (c) core pushed no body for the source, so the pane had no page to \
+         load; (d) WebKit drew the document \
          but tesseract misread it at the stylesheet's 32 px h1 — check the retained PNG BEFORE \
          touching the assertion, and if the web view's glyphs are the problem, lowercase the \
          fixture heading rather than weakening this. Assertion 5 above answers the same question \
@@ -1506,16 +1489,15 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
          `preview_swap_payload` encoding once instead of twice, the JS literal's value is the HTML \
          itself, `JSON.parse` is handed `<` and throws `Unrecognized token '<'`, and the view \
          keeps showing the document it already had. Check the app's stderr for `preview body swap \
-         failed`. The other candidates, in order: `needs_reload` never fired (the \
-         `previews`×`markdown_ticks` join is keyed on the SOURCE bufnr, and nothing on that path \
-         may be gated on `Snapshot::seq`); `may_render` refused; or the `head_len` guard sent the \
-         reload down `load_html` instead, which would still show the marker — so a MISSING marker \
-         is never that. PNG kept at {}. OCR output was:\n{ocr_live}",
+         failed`. The other candidates, in order: core pushed no body for the edit; or no reload \
+         fired (the join of `previews` to the pushed bodies is keyed on the SOURCE bufnr, and \
+         nothing on that path may be gated on `Snapshot::seq`). A swap that fell back to a full \
+         `load_html` would still show the marker, so a MISSING marker is never that. PNG kept at {}. OCR output was:\n{ocr_live}",
         out_png.display()
     );
 
-    // Assertion 12: the blocking `render_preview` count's ceiling. 11 is green
-    // either way, so this and 13 are the only measures of what the preview cost.
+    // Assertion 12: the applied bodies' ceiling. 11 is green either way, so this
+    // and 13 are the only measures of what the preview cost.
     let stats_text = std::fs::read_to_string(&stats_path).unwrap_or_else(|e| {
         panic!(
             "{SMOKE}: could not read the frame-stats report {}: {e}. `frame_metrics::install()` \
@@ -1542,20 +1524,15 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
     );
 
     let renders = sum_frame_stats_counts(&stats_blocks, PREVIEW_RENDER_LABEL, &stats_path, SMOKE);
-    let pane_prev =
-        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_PREV_LABEL, &stats_path, SMOKE);
-    let pane_wake =
-        sum_frame_stats_counts(&stats_blocks, PREVIEW_PANE_WAKE_LABEL, &stats_path, SMOKE);
     eprintln!(
         "{SMOKE} readings: {} report block(s); {PREVIEW_RENDER_LABEL} {renders} (budget \
-         {PREVIEW_RENDER_BUDGET}, floor {PREVIEW_CAP_RENDER_FLOOR}); {PREVIEW_PANE_PREV_LABEL} \
-         {pane_prev}; {PREVIEW_PANE_WAKE_LABEL} {pane_wake}",
+         {PREVIEW_RENDER_BUDGET}, floor {PREVIEW_CAP_RENDER_FLOOR})",
         stats_blocks.len()
     );
 
     assert!(
         renders <= PREVIEW_RENDER_BUDGET,
-        "{SMOKE}: the report at {} counts {renders} blocking {PREVIEW_RENDER_LABEL:?} calls over \
+        "{SMOKE}: the report at {} counts {renders} {PREVIEW_RENDER_LABEL:?} samples over \
          all {} report block(s), above the budget of {PREVIEW_RENDER_BUDGET}. Three things move \
          the source's `changedtick` in this scenario: the cold open, step 6's paced burst of \
          {PREVIEW_LIVE_MARKER:?}, and step 9's sixty-key sustained burst. Coalesced, this scenario \
@@ -1585,40 +1562,15 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
          trailing delay alone, with the `min` against the cap's remainder dropped, which measured \
          reads exactly 4 — under which the burst pays only its ends, and a reader typing a long \
          paragraph watches a frozen preview until they pause. A count near ZERO is something far \
-         coarser: no `prev.render` row at all, which `summarize`'s zero-count skip makes mean the \
-         RPC was never timed. Check that the `Bucket::PrevRender` region still wraps \
-         `WolfCore::render_preview`, and that a coalesced fire opens a `pane.prev` scope of its own \
-         — a `prev.render` sample with no parent is a nesting-contract break rather than a missing \
-         render. Assertions 6 and 11 above passed, so documents DID reach the web view. The unit \
-         test `preview_coalescer::tests::the_delay_is_capped_by_the_staleness_deadline` covers the \
-         same rule from values; this is its only end-to-end evidence. File contents were:\n\
+         coarser: no `prev.render` row at all, which `summarize`'s zero-count skip makes mean no \
+         pushed body's read was timed. Check that the `Bucket::PrevRender` region still wraps the \
+         read of a pushed body. Assertions 6 and 11 above passed, so documents DID reach the web \
+         view. The unit test \
+         `wolf_core::preview::coalescer::tests::the_delay_is_capped_by_the_staleness_deadline` \
+         covers the same rule from values; this is its only end-to-end evidence. File contents were:\n\
          {stats_text}",
         stats_path.display(),
         stats_blocks.len()
-    );
-
-    // Assertion 14: the fire opened its own `pane.prev` region, compared strictly.
-    // See notes/crates/wolf-gnome/tests/smoke_headless/preview.rs.md#fire-scope-arithmetic
-    assert!(
-        pane_prev > pane_wake,
-        "{SMOKE}: the report at {} counts {pane_prev} {PREVIEW_PANE_PREV_LABEL:?} region(s) \
-         against {pane_wake} {PREVIEW_PANE_WAKE_LABEL:?}, so no preview pass ran outside a pane \
-         wake. Every performing coalescer fire opens a pass of its own OUTSIDE any wake, and this \
-         run performed several of them — assertion 13 above just proved it — so the count must \
-         EXCEED the wake count while the fire path still opens its region. What equality means: a \
-         `render_preview` performed outside any {PREVIEW_PANE_PREV_LABEL:?} region, which is the \
-         fire closure having lost its `frame_metrics::scope(Bucket::PanePrev)` guard (or binding \
-         it with `let _ =`, which drops it instantly). Every other assertion here stays green \
-         under that, and the cost is silent: `frame_stats.rs` states as FACT that a `prev.render` \
-         sample always has a parent, and a measurement run would read the preview RPC as \
-         unattributed time. Measured: +4 on three consecutive green runs against +0 with that \
-         guard deleted, every pane wake in this scenario reaching the pass. The margin IS the \
-         performing fires, so if this fires without the guard having moved, the finding is that \
-         the scenario stopped arming any fire at all — re-derive it, never relax the comparison \
-         back to `>=`, which the guard-deleted build satisfies. Do NOT weaken it to compare \
-         against {PREVIEW_RENDER_LABEL:?} either, which holds by construction. File contents \
-         were:\n{stats_text}",
-        stats_path.display()
     );
 }
 
@@ -1627,8 +1579,8 @@ fn preview_pane_renders_and_edit_source_returns_under_cage() {
 ///
 /// ## What it closes
 ///
-/// [`PREVIEW_TYPE_DELAY_MS`] and [`PREVIEW_TRAILING_DELAY`] live in different files —
-/// one is this smoke's typing pace, the other is the crate's tuning — and
+/// [`PREVIEW_TYPE_DELAY_MS`] and [`PREVIEW_TRAILING_DELAY`] live in different crates —
+/// one is this smoke's typing pace, the other is core's render tuning — and
 /// [`preview_pane_renders_and_edit_source_returns_under_cage`]'s assertion 11 only
 /// reaches the trailing edge while the first sits below the second. Raise the pace
 /// past the delay and every keystroke of the burst becomes its own LEADING edge: the
@@ -1662,7 +1614,8 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
     assert!(
         burst_delay < trailing,
         "{GUARD}: the preview smoke types its live-edit burst {burst_delay:?} per key, which is \
-         not below `preview_coalescer::PREVIEW_TRAILING_DELAY` ({trailing:?}). At that pace each \
+         not below `wolf_core::preview::coalescer::PREVIEW_TRAILING_DELAY` ({trailing:?}). At that \
+         pace each \
          keystroke arrives after the previous one's trailing fire has already run, so each is its \
          own LEADING edge and nothing coalesces. \
          `preview_pane_renders_and_edit_source_returns_under_cage` then stays green while its \
@@ -1680,8 +1633,8 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
 /// That a synthetic `wl_pointer` click reaches WebKit's DOM hit test at all, and that
 /// everything downstream of it runs: the `decide-policy` handler filtering on
 /// `NavigationAction` + `LinkClicked`, answering the decision with `ignore()` and
-/// acting out of band; `preview_link::classify` reading a `file:` URI WebKit resolved
-/// against the base [`wolf_gnome::preview_link::file_uri_for`] built; the liveness gate
+/// acting out of band; core's `preview::link::classify` reading a `wolf-preview:` URI WebKit
+/// resolved against the base [`wolf_core::preview::link::base_uri_for`] built; the liveness gate
 /// in `preview_ui::preview_file_press`; and the blocking `WolfCore::preview_file`
 /// rebinding the pane's PREVIEW WINDOW rather than opening a new pane. Every one of
 /// those is unreachable from a keyboard: the web view is
@@ -1723,7 +1676,7 @@ fn preview_burst_delay_stays_below_the_coalescer_trailing_delay() {
 /// second falsifier below was **no falsifier at all**. A red run restored
 /// `view.load_html(html, None)` and this smoke stayed green, because WebKitGTK then
 /// hands the handler the RAW relative href (measured: `uri="lnkinto.md"`),
-/// `preview_link::classify` answers its schemeless row, and `WolfCore::preview_file`
+/// core's `classify` answers its schemeless row, and `WolfCore::preview_file`
 /// passes that relative path to Lua's `filereadable`, which resolves it against the
 /// captive Neovim's WORKING DIRECTORY — which was the source's directory too. The
 /// follow succeeded by coincidence of the cwd and the assertion could not see the base
@@ -2224,7 +2177,7 @@ fn preview_of_an_unsaved_buffer_renders_under_cage() {
          sidebar row can spell it, and assertion 4 above just proved the editor pane is showing \
          {UNSAVED_COVER_FILE} rather than the untitled buffer — so the web view is the only thing \
          on this page that could have drawn it. The likely causes, in order: (a) the preview \
-         bound but never rendered, i.e. `render_preview` answered the empty string or \
+         bound but never rendered, i.e. core pushed no body for it or \
          `load_preview_document` was not called; (b) the web view was never created; (c) WebKit \
          drew the document but tesseract misread it at the stylesheet's 32 px h1 — check the \
          retained PNG BEFORE touching the assertion, and if the glyphs are the problem, lowercase \
@@ -3174,8 +3127,7 @@ fn assert_preview_theme_launch(smoke: &str, launch: &ThemeLaunch<'_>) {
          property for `prefers-color-scheme`. A GTK bump past 4.23.1 removes that propagation \
          SILENTLY, and this assertion is the only thing in the repository that would notice. (b) \
          NEITHER colour is dominant: the web view is showing something that is not the rendered \
-         document — `about:blank` (white), or the empty string `WolfCore::render_preview` answers \
-         on an RPC failure. (c) Both fractions are small but the band is not uniform: the fixture \
+         document — `about:blank` (white), or an empty page because core pushed no body. (c) Both fractions are small but the band is not uniform: the fixture \
          grew tall enough to reach the lower half of the pane, which is a fixture bug — shorten \
          `PREVIEW_THEME_SOURCE_BODY` rather than lowering the threshold. Captures are retained; \
          read the band's actual colours out of them before changing any number here.",

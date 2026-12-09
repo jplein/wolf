@@ -160,8 +160,9 @@ use wolf_core::app_state::{
     Cursor, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Window, WindowState,
 };
 use wolf_core::config::CONFIG_FILE_NAME;
+use wolf_core::preview::coalescer::PREVIEW_TRAILING_DELAY;
 use wolf_core::{preferences_dir, state_dir, AppStateStore, CommandMru, RecentDirs};
-use wolf_gnome::{preview_coalescer::PREVIEW_TRAILING_DELAY, CellMetrics, WINDOW_TITLE_FALLBACK};
+use wolf_gnome::{CellMetrics, WINDOW_TITLE_FALLBACK};
 
 mod close_pane;
 mod close_tab;

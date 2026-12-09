@@ -30,16 +30,21 @@ use crate::highlight_cache::HighlightCache;
 use crate::input::{InputEvent, MouseEvent, ScrollEvent};
 use crate::layout::{LayoutIntent, SplitOrientation};
 use crate::liveness::{self, Liveness};
+use crate::markdown::PreviewTheme;
 use crate::mru::{FileEntry, MruStore};
 use crate::nav_history::{MenuRow, NavHistory, NavMove, NavTarget, MAX_MENU_ROWS};
 use crate::nvim::{self, DurableDirs, NvimConfig, NvimError, NvimProcess};
 use crate::open_channel::{OpenWait, WaitRegistry};
 use crate::pane_model::{PaneLayout, PaneModel};
+use crate::preview::asset::{
+    asset_mime, asset_path_for, asset_root, resolve_asset, PreviewAsset, PREVIEW_ASSET_MAX_BYTES,
+};
+use crate::preview::PreviewRenderer;
 use crate::pump::{Pump, PumpTarget, Queued, QueuedInput, Turn};
 use crate::recency::RecencyWriter;
 use crate::recent_dirs::RecentDirs;
 use crate::redraw::{Effects, RedrawHandler};
-use crate::render::{OwnedSnapshotReadGuard, SharedSnapshot, Snapshot, TabFiles};
+use crate::render::{OwnedSnapshotReadGuard, PreviewBody, SharedSnapshot, Snapshot, TabFiles};
 use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::shared::{
@@ -501,6 +506,15 @@ impl WolfCore {
         });
 
         let waits = WaitRegistry::default();
+        // One cache, which the handler drops on a colour change and the renderer renders with.
+        let highlight_cache = HighlightCache::default();
+        let previews = PreviewRenderer::new(
+            snapshot.clone_handle(),
+            highlight_cache.clone(),
+            wake.clone(),
+            runtime.handle().clone(),
+            rpc_timeout,
+        );
         let handler = RedrawHandler::new(Effects {
             snapshot: snapshot.clone_handle(),
             intents: intents.clone(),
@@ -512,7 +526,8 @@ impl WolfCore {
             terminals: terminals.clone(),
             waits: waits.clone(),
             wake: wake.clone(),
-            highlight_cache: HighlightCache::default(),
+            highlight_cache,
+            previews: previews.clone(),
         });
 
         // Liveness transitions do not bump `seq`, so the front-end observes them through the raw
@@ -567,6 +582,7 @@ impl WolfCore {
             generation: 0,
         }));
         terminals.attach_rpc(shared_handle.clone());
+        previews.attach_rpc(shared_handle.clone());
         let focus_ledger = SharedFocusLedger::default();
         let pump = Pump {
             rx: input_rx,
@@ -833,31 +849,60 @@ impl WolfCore {
         }
     }
 
-    /// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML preview
-    /// document (empty string on error).
+    /// The body core last pushed for the Markdown SOURCE buffer `source_bufnr`, or `None`
+    /// before it pushed one or once no preview shows the source.
     ///
-    /// Blocks briefly on the captive nvim via
-    /// [`block_on_rpc`](Self::block_on_rpc) (bounded by
-    /// [`rpc_timeout`](Self::rpc_timeout) — [`RPC_TIMEOUT_DEFAULT`],
-    /// `WOLF_RPC_TIMEOUT_MS`) to read the buffer lines and render them through
-    /// [`crate::nvim::NvimProcess::render_preview`] with this core's code-block
-    /// highlight cache. An RPC error (e.g. a
-    /// closed/unloaded buffer, a [`NvimError::Timeout`] on a wedged nvim, or after
-    /// shutdown) is logged and yields an empty string, which the front-end web view
-    /// loads as a blank document rather than failing.
-    ///
-    /// The call reaches Neovim at once, ahead of queued input (notes/wolf-core/threading.md#threading-and-locking).
+    /// Reads the snapshot and reaches no Neovim. Core renders a previewed source's body on its
+    /// own runtime when the source changes, and fires the wake after each publish.
     #[must_use]
-    pub fn render_preview(&self, source_bufnr: i64) -> String {
-        let nvim = self.nvim.borrow();
-        let render = nvim.render_preview(source_bufnr, self.handler.highlight_cache());
-        match self.block_on_rpc("render_preview", render) {
-            Ok(html) => html,
-            Err(e) => {
-                tracing::warn!("render_preview({source_bufnr}) failed: {e}");
-                String::new()
+    pub fn preview_body(&self, source_bufnr: i64) -> Option<PreviewBody> {
+        self.snapshot
+            .read()
+            .preview_bodies
+            .get(&source_bufnr)
+            .cloned()
+    }
+
+    /// The whole preview page around the body core last pushed for `source_bufnr`
+    /// ([`crate::markdown::preview_page`] in [`PreviewTheme::Default`]), with `root_style` on its
+    /// `<html>` tag, or the empty string when no body is pushed.
+    ///
+    /// A front-end loads it for a full load and swaps later bodies into it. Reaches no Neovim.
+    #[must_use]
+    pub fn preview_page(&self, source_bufnr: i64, root_style: &str) -> String {
+        match self.preview_body(source_bufnr) {
+            Some(body) => {
+                crate::markdown::preview_page(PreviewTheme::Default, &body.body, root_style)
             }
+            None => String::new(),
         }
+    }
+
+    /// The image `uri`, a [`PREVIEW_SCHEME`](crate::preview::PREVIEW_SCHEME) URI a preview page
+    /// in window `win` asked for, or `None` when the guard refuses it.
+    ///
+    /// Served only for a window showing a preview, from the root [`asset_root`] names for its
+    /// source and the tab's working directory, under [`resolve_asset`]'s guard, an image type of
+    /// at most [`PREVIEW_ASSET_MAX_BYTES`] (`specs/preview-trust.md#5-the-image-url-scheme`). Reads the file on the caller's thread
+    /// and reaches no Neovim.
+    #[must_use]
+    pub fn preview_asset(&self, win: i64, uri: &str) -> Option<PreviewAsset> {
+        let (source, tab_cwd) = {
+            let snap = self.snapshot.read();
+            let info = snap.previews.get(&win)?;
+            (info.source_path.clone(), snap.tab_cwd.clone())
+        };
+        let root = asset_root(&source, tab_cwd.as_deref())?;
+        let path = asset_path_for(uri)?;
+        let request = path.strip_prefix(&root).ok()?;
+        let file = resolve_asset(&root, request)?;
+        let mime = asset_mime(&file)?;
+        let len = std::fs::metadata(&file).ok()?.len();
+        if len > PREVIEW_ASSET_MAX_BYTES {
+            return None;
+        }
+        let bytes = std::fs::read(&file).ok()?;
+        Some(PreviewAsset { mime, bytes })
     }
 
     /// Previews the active source buffer in place — the active pane becomes the

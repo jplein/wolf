@@ -1222,8 +1222,8 @@ const PACKAGED_PREVIEW_WINS_NAME: &str = "wolf_gnome_packaged_preview_wins.txt";
 ///
 /// MEASURED on the packaged launch: 1.0000 of that rectangle. What the floor rules out
 /// is a web view that is ALIVE and showing something which is not the rendered
-/// document — `about:blank`, and the empty string `WolfCore::render_preview` answers on
-/// an RPC failure, both paint WHITE, so either reads as approximately zero here rather
+/// document — `about:blank`, and the empty page a pane loads when core pushed no
+/// body, both paint WHITE, so either reads as approximately zero here rather
 /// than as a near miss. It does NOT rule out a pane painted with the editor's own
 /// background, because for this binary that background is the same colour; that is
 /// what [`PACKAGED_PREVIEW_MIN_DOC_INK_PX`] is for, and neither half stands alone.
@@ -1448,7 +1448,7 @@ exit 0
 /// helpers stop resolving, and a helper that cannot be spawned takes the process with
 /// it rather than degrading, so assertion 1 fires with exit 13. Delete the
 /// `OpenPreview` arm from `shell::perform`: assertion 3 fires. Make
-/// `WolfCore::render_preview` answer the empty string: the view paints white,
+/// `WolfCore::preview_page` answer the empty string: the view paints white,
 /// assertion 4 fires. Delete the `append_last` `<match>` from the `fonts.conf` heredoc
 /// in `flake.nix`'s `postInstall`: on a host with no `/etc/fonts`, such as regina's
 /// Linux worker, the web process then never paints the document, and assertion 4 fires.
@@ -1562,8 +1562,7 @@ fn the_packaged_binary_opens_a_preview_under_cage() {
          preview pane — is PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?}, below the \
          {PACKAGED_PREVIEW_MIN_DOC_BG_FRACTION} floor. A reading near ZERO means the web view is \
          alive and showing something that is not the rendered document: `about:blank`, or the \
-         empty string `WolfCore::render_preview` answers on an RPC failure, both of which paint \
-         WHITE. A reading near zero also comes from a package `fonts.conf` whose rules give no \
+         empty page a pane loads when core pushed no body, both of which paint WHITE. A reading near zero also comes from a package `fonts.conf` whose rules give no \
          generic family an installed face, as on a host with no `/etc/fonts`: the web process \
          then paints nothing, so when the checkout binary's preview smokes pass, check the \
          last-resort `<match>` in `flake.nix` first. A reading in between means the band is \

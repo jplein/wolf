@@ -42,6 +42,12 @@ impl HighlightCache {
         state.entries.clear();
     }
 
+    /// The epoch, which every invalidation advances: a preview body rendered at an older one
+    /// may carry stale colours.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.state.lock().epoch
+    }
+
     /// Records the editor's default colours, and drops every answer when they changed.
     pub(crate) fn set_default_colours(&self, defaults: DefaultColors) {
         let changed = {

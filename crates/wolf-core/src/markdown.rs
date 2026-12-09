@@ -1,7 +1,7 @@
 //! Pure, GUI-free, IO-free Markdown → themed-HTML rendering for the preview pane.
 //!
-//! `wolf-core` owns the render: the front-end web view just loads
-//! the HTML string this module produces. Like [`crate::rank`] this module touches
+//! `wolf-core` owns the render: the front-end web view loads the page
+//! [`preview_page`] composes and swaps in each later [`render_body`]. Like [`crate::rank`] this module touches
 //! NO GUI toolkit and NO filesystem — it is a pure `&str` → `String` transform,
 //! headlessly unit-testable. The Markdown engine is [`pulldown_cmark`], chosen for
 //! its [`pulldown_cmark::Parser::into_offset_iter`], which yields each event paired
@@ -197,27 +197,19 @@
 //!    viewport-edge threshold. On the paths that still navigate (first bind, a
 //!    source switch, a pending cross-file `#fragment`, a load already in flight) it
 //!    captures the anchor's viewport offset before the reload and restores it
-//!    afterward. On the TYPING path it does not navigate at all: it splits this
-//!    module's rendered document at the `<body …>` tag and swaps the body's inner
-//!    HTML into the live page (`__wolfUpdate` — `DOMParser` + `replaceChildren`),
-//!    re-anchoring in the SAME JavaScript task, so typing neither jumps the preview
-//!    to the top nor flickers.
+//!    afterward. On the TYPING path it does not navigate at all: it swaps the body
+//!    core pushed ([`render_body`]) into the live page (`__wolfUpdate` —
+//!    `DOMParser` + `replaceChildren`), re-anchoring in the SAME JavaScript task, so
+//!    typing neither jumps the preview to the top nor flickers.
 //!
-//!    That body-only swap is sound ONLY because the in-app preview's `<head>` is
-//!    INVARIANT: [`crate::nvim::NvimProcess::render_preview`] pins
-//!    [`PreviewTheme::Default`] + [`WidthMode::Full`], and everything
-//!    [`render_html`] puts in the head is a compile-time constant — the
-//!    [`PREVIEW_CSP`] policy, the CSS, the two inlined faces, and the HTML comment
-//!    carrying [`crate::licenses::FONT_LICENSE_NOTICES`] — so the head is
-//!    byte-identical on every render, INCLUDING across a dark/light flip (that flip
-//!    is a `prefers-color-scheme` media query inside the constant CSS; only the
-//!    body's inline `style="color:#…"` highlight spans change). It also matters
-//!    because that head inlines two woff2 faces as ~965 KiB of base64, which a
-//!    navigation would re-ship and re-parse on every keystroke. A future themes or
-//!    width feature MUST revisit this: the front-end self-enforces the premise by
-//!    comparing head LENGTHS and falling back to a full load when they differ, so a
-//!    change here degrades performance rather than correctness — but do not assume
-//!    the swap stays free.
+//!    That body-only swap is sound because every page of a theme carries the one
+//!    head [`preview_head`] builds once: the [`PREVIEW_CSP`] policy, the CSS, the two
+//!    inlined faces, and the HTML comment carrying
+//!    [`crate::licenses::FONT_LICENSE_NOTICES`]. A dark/light flip is a
+//!    `prefers-color-scheme` media query inside that constant CSS; only the body's
+//!    inline `style="color:#…"` highlight spans change. The swap matters because the
+//!    head inlines two woff2 faces as ~965 KiB of base64, which a navigation would
+//!    re-ship and re-parse on every keystroke.
 //!
 //! This module's own guarantee is unchanged and is the whole contract it owes that
 //! chain: the markers are present in the emitted HTML, their ids are stable, and `C`
@@ -226,7 +218,7 @@
 //! ## Code-block syntax highlighting
 //!
 //! Fenced/indented code blocks render plain (`<pre><code>`) by default. When a
-//! caller supplies per-block highlight data (via [`render_html_with_highlights`]),
+//! caller supplies per-block highlight data (via [`render_body`]),
 //! this module rewrites each highlighted block's interior text into inline-styled
 //! `<span style="color:#RRGGBB;font-weight:bold;…">` runs, leaving the plain
 //! `<pre><code class="language-xxx">` wrapper untouched.
@@ -251,6 +243,7 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use pulldown_cmark::{html, CodeBlockKind, CowStr, Event, Options, Parser, Tag, TagEnd};
 use pulldown_latex::{
@@ -328,8 +321,8 @@ const MATH_FONT_FACE: &str = concat!(
 /// AFTER [`BASE_CSS`] in the rendered document. See `markdown/math.css`.
 const MATH_CSS: &str = include_str!("markdown/math.css");
 
-/// The content security policy every document [`render_html`] emits carries, first in its head
-/// after the charset: no page script, frame, plugin, form action or `<base>`, inline style and
+/// The content security policy every preview page carries, first in [`preview_head`] after the
+/// charset: no page script, frame, plugin, form action or `<base>`, inline style and
 /// `data:` fonts only. See `specs/preview-trust.md`.
 pub const PREVIEW_CSP: &str = concat!(
     "script-src 'none'; ",
@@ -364,48 +357,13 @@ pub fn theme_css(theme: PreviewTheme) -> &'static str {
     }
 }
 
-/// How the rendered Markdown body's content area is sized horizontally.
-///
-/// A per-render choice threaded into [`render_html`]. The in-app preview renders
-/// [`WidthMode::Full`], and its front-end caps the content inside the page. The
-/// "Content width" contract is in
-/// `specs/architecture.md#output-preview-core--front-end`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum WidthMode {
-    /// Cap the content to [`CAPPED_WIDTH_CSS`] (`max-width: 45rem`, ≈ 90 proportional
-    /// Inter characters) and center it horizontally, in the document itself.
-    Capped,
-    /// Full-bleed: no content `max-width` cap and no centering. The default.
-    #[default]
-    Full,
-}
-
-/// The HORIZONTAL-ONLY content cap appended AFTER the theme CSS for
-/// [`WidthMode::Capped`]. Caps the body to `max-width: 45rem` and centers it with
-/// `margin-left:auto` / `margin-right:auto`, plus symmetric horizontal padding.
-///
-/// `45rem` ≈ 90 proportional Inter characters: at the default 16px root font the
-/// average Inter glyph advance is roughly half the em (~8px), so `45rem = 720px`
-/// holds on the order of 90 characters — honoring the user's explicit "~90
-/// characters" request for a proportional font, the same target as the editor's
-/// column cap for its monospaced grid, `PaneContainerView.maxGridCols` on macOS and
-/// `editor_inset::MAX_GRID_COLS` on GTK.
-///
-/// ONLY horizontal properties are set (`max-width`, the two side margins, the two
-/// side paddings). The vertical margin/padding is deliberately left untouched: the
-/// preview's 24px baseline grid (in `markdown/base.css`) depends on the body's
-/// vertical box, so overriding it here would break the baseline rhythm.
-const CAPPED_WIDTH_CSS: &str =
-    "body.wolf-markdown{max-width:45rem;margin-left:auto;margin-right:auto;\
-     padding-left:24px;padding-right:24px}";
-
 /// One fenced or indented code block enumerated from a Markdown source, in
 /// document order, by [`code_blocks`].
 ///
 /// The caller (see [`crate::nvim`]) takes each block's highlights by `lang` and
 /// `text` from `crate::highlight_cache::HighlightCache`, which asks Neovim's
 /// treesitter highlighter only for the blocks it does not hold, and threads the
-/// per-block results back into [`render_html_with_highlights`], aligning them by
+/// per-block results back into [`render_body`], aligning them by
 /// document-order index.
 #[derive(Clone, Debug)]
 pub struct CodeBlockInfo {
@@ -440,7 +398,7 @@ pub struct HighlightStyle {
 /// `text.split('\n')`), plus the [`HighlightStyle`] to apply.
 ///
 /// Spans are single-line, non-overlapping, and sorted by `(row, start_col)` (the
-/// Neovim-side helper guarantees this; [`render_html_with_highlights`] is
+/// Neovim-side helper guarantees this; [`render_body`] is
 /// nonetheless defensive against malformed/overlapping input).
 #[derive(Clone, Copy, Debug)]
 pub struct HighlightSpan {
@@ -463,7 +421,7 @@ pub struct BlockHighlight {
 
 /// The [`Options`] set used by every parse in this module (the Markdown feature
 /// flags): tables, footnotes, strikethrough, task lists, explicit heading
-/// attributes, and `$…$` math. Factored so [`render_html_with_highlights`], the
+/// attributes, and `$…$` math. Factored so [`render_body`], the
 /// [`heading_slugs`] pre-pass, and [`code_blocks`] all parse with identical flags.
 fn markdown_options() -> Options {
     let mut options = Options::empty();
@@ -489,7 +447,7 @@ fn markdown_options() -> Options {
 /// the render pipeline concatenates, INCLUDING pulldown-cmark's trailing newline.
 ///
 /// The i-th returned block ALIGNS with the i-th `Start(CodeBlock)` the internal
-/// `CodeHighlighter` counts in [`render_html_with_highlights`], so a caller can key
+/// `CodeHighlighter` counts in [`render_body`], so a caller can key
 /// per-block highlight data by index.
 #[must_use]
 pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
@@ -529,35 +487,34 @@ pub fn code_blocks(source: &str) -> Vec<CodeBlockInfo> {
     blocks
 }
 
-/// Renders `source` Markdown to a complete, themed HTML document with the
-/// forward-compatible per-line / per-100-column position markers embedded.
-///
-/// The rendered Markdown body is wrapped as
-/// `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}{width_css}</style></head><body class="wolf-markdown">{body}</body></html>`
-/// so the front-end web view can load the string directly. The comment carries
-/// [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the bundled fonts'
-/// attribution reaches a reader of the preview. See the module docs for the marker
-/// scheme and its DOM placement.
-///
-/// `width_mode` selects the content-area sizing: [`WidthMode::Full`] appends no
-/// width CSS, while [`WidthMode::Capped`] appends [`CAPPED_WIDTH_CSS`] after the
-/// theme CSS so it wins the cascade.
+/// Renders `source` Markdown to a complete, themed HTML page with the per-line /
+/// per-100-column position markers embedded: [`preview_page`] of [`render_body`] with
+/// no root style.
 #[must_use]
-pub fn render_html(source: &str, theme: PreviewTheme, width_mode: WidthMode) -> String {
-    // An empty highlight slice makes every code block plain — the current
-    // behavior — so existing call sites see zero change.
-    render_html_with_highlights(source, theme, width_mode, &[])
+pub fn render_html(source: &str, theme: PreviewTheme) -> String {
+    render_html_with_highlights(source, theme, &[])
 }
 
-/// Renders `source` Markdown like [`render_html`], but with per-code-block
-/// treesitter highlight data applied.
+/// Renders `source` Markdown like [`render_html`], but with per-code-block treesitter
+/// highlight data applied, as [`render_body`] applies it.
+#[must_use]
+pub fn render_html_with_highlights(
+    source: &str,
+    theme: PreviewTheme,
+    code_highlights: &[Option<BlockHighlight>],
+) -> String {
+    preview_page(theme, &render_body(source, code_highlights), "")
+}
+
+/// Renders `source` Markdown to the inner HTML of a preview page's `<body>`, with the
+/// position markers embedded and none of the page around it: no doctype, head or body
+/// tag. See the module docs for the marker scheme and its DOM placement.
 ///
 /// `code_highlights[i]` (indexed by DOCUMENT ORDER, aligned with [`code_blocks`])
 /// carries the spans for the i-th code block: `Some(block)` rewrites that block's
-/// interior text into inline-styled `<span>`s (see [`build_highlighted_html`]),
-/// while `None` — or an index past the end of the slice — leaves it PLAIN
-/// (`<pre><code>`). Passing `&[]` makes every block plain, exactly reproducing
-/// [`render_html`].
+/// interior text into inline-styled `<span>`s (see [`build_highlighted_html`]), while
+/// `None` — or an index past the end of the slice — leaves it PLAIN (`<pre><code>`).
+/// Passing `&[]` makes every block plain.
 ///
 /// The render pipeline is
 /// `offset_iter → HeadingIdAssigner → MathRenderer → CodeHighlighter → MarkerInjector → html::push_html`:
@@ -568,12 +525,7 @@ pub fn render_html(source: &str, theme: PreviewTheme, width_mode: WidthMode) -> 
 /// class="language-xxx">` wrapper is unaffected and no marker ever lands inside
 /// `<pre>`.
 #[must_use]
-pub fn render_html_with_highlights(
-    source: &str,
-    theme: PreviewTheme,
-    width_mode: WidthMode,
-    code_highlights: &[Option<BlockHighlight>],
-) -> String {
+pub fn render_body(source: &str, code_highlights: &[Option<BlockHighlight>]) -> String {
     let markers = desired_markers(source);
 
     let options = markdown_options();
@@ -591,24 +543,58 @@ pub fn render_html_with_highlights(
 
     let mut body = String::new();
     html::push_html(&mut body, injector);
+    body
+}
 
-    // `WidthMode::Capped` appends the horizontal-only content cap AFTER the theme
-    // CSS (so it wins the cascade); `WidthMode::Full` appends nothing (full-bleed).
-    let width_css = match width_mode {
-        WidthMode::Capped => CAPPED_WIDTH_CSS,
-        WidthMode::Full => "",
-    };
+/// The `<head>…</head>` element of every preview page of `theme`, built once per
+/// process.
+///
+/// It is
+/// `<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{PREVIEW_CSP}"><!--\n{FONT_LICENSE_NOTICES}\n--><style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme_css}</style></head>`.
+/// The comment carries [`crate::licenses::FONT_LICENSE_NOTICES`], which is how the
+/// bundled fonts' attribution reaches a reader of the preview. Every page of a theme
+/// shares this one string, so a front-end may swap a pushed body into a page it
+/// loaded earlier.
+#[must_use]
+pub fn preview_head(theme: PreviewTheme) -> &'static str {
+    static DEFAULT_HEAD: OnceLock<String> = OnceLock::new();
+    match theme {
+        PreviewTheme::Default => DEFAULT_HEAD.get_or_init(|| build_head(theme)).as_str(),
+    }
+}
 
+/// Builds [`preview_head`]'s string for `theme`.
+fn build_head(theme: PreviewTheme) -> String {
     // Notices go in the head, never the body: see notes/wolf-core/preview.md#notices-in-the-head
     // The leading `\n` stops a notice starting with `>` or `->` from closing the `<!--` at once.
     format!(
-        "<!doctype html><html><head><meta charset=\"utf-8\">\
+        "<head><meta charset=\"utf-8\">\
          <meta http-equiv=\"Content-Security-Policy\" content=\"{PREVIEW_CSP}\">\
          <!--\n{licenses}\n-->\
-         <style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}{width_css}</style>\
-         </head><body class=\"wolf-markdown\">{body}</body></html>",
+         <style>{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}</style>\
+         </head>",
         licenses = crate::licenses::FONT_LICENSE_NOTICES,
         theme = theme_css(theme),
+    )
+}
+
+/// The preview page of `theme` around `body`, a [`render_body`] output:
+/// `<!doctype html><html style="{root_style}">{preview_head}<body class="wolf-markdown">{body}</body></html>`.
+///
+/// `root_style` is the front-end's content-width style, put on the `<html>` tag alone
+/// with `&` and `"` escaped; an empty one adds no attribute. Everything from the head
+/// on is the same for every style.
+#[must_use]
+pub fn preview_page(theme: PreviewTheme, body: &str, root_style: &str) -> String {
+    let root = if root_style.is_empty() {
+        String::new()
+    } else {
+        let escaped = root_style.replace('&', "&amp;").replace('"', "&quot;");
+        format!(" style=\"{escaped}\"")
+    };
+    format!(
+        "<!doctype html><html{root}>{head}<body class=\"wolf-markdown\">{body}</body></html>",
+        head = preview_head(theme),
     )
 }
 
@@ -915,7 +901,7 @@ where
 /// never double-escaped.
 struct CodeHighlighter<'a, I> {
     inner: I,
-    /// Per-block highlight data (document order); see [`render_html_with_highlights`].
+    /// Per-block highlight data (document order); see [`render_body`].
     highlights: &'a [Option<BlockHighlight>],
     /// Index of the next code-block `Start` to be seen.
     next_index: usize,
@@ -1643,51 +1629,11 @@ mod tests {
     /// `render_html` wraps the body and renders the Markdown.
     #[test]
     fn render_html_smoke() {
-        let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("# Hi\n\ntext", PreviewTheme::Default);
         assert!(html.to_ascii_lowercase().contains("<!doctype html"));
         assert!(html.contains(r#"class="wolf-markdown""#));
         assert!(html.contains("<h1"));
         assert!(html.contains(r#"id="wl-1-0""#));
-    }
-
-    /// `WidthMode::Full` appends no content `max-width` cap and no centering, so the
-    /// body stays flush.
-    #[test]
-    fn render_html_full_is_flush() {
-        let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Full);
-        assert!(
-            !html.contains("max-width:45rem"),
-            "full-width render must NOT cap the content width (no `max-width:45rem` \
-             content-centering cap; note `base.css`'s `img {{ max-width: 100% }}` means \
-             the bare substring `max-width` is always present): {html}"
-        );
-        assert!(
-            !html.contains("margin-left:auto"),
-            "full-width render must NOT center the content (no `margin-left:auto`): {html}"
-        );
-    }
-
-    /// `WidthMode::Capped` appends a `body.wolf-markdown` rule that caps the content
-    /// to `max-width:45rem` (≈ 90 proportional Inter chars) and centers it with
-    /// `margin-left:auto` / `margin-right:auto`. Only HORIZONTAL props are set, so the
-    /// vertical baseline grid is preserved (checked here by the presence of the
-    /// horizontal-only cap rule; a substring match for `max-width:45rem` + the auto side
-    /// margins is sufficient).
-    #[test]
-    fn render_html_capped_centers() {
-        let html = render_html("# Hi\n\ntext", PreviewTheme::Default, WidthMode::Capped);
-        assert!(
-            html.contains("max-width:45rem"),
-            "capped render must cap the content to `max-width:45rem`: {html}"
-        );
-        assert!(
-            html.contains("margin-left:auto"),
-            "capped render must center via `margin-left:auto`: {html}"
-        );
-        assert!(
-            html.contains("margin-right:auto"),
-            "capped render must center via `margin-right:auto`: {html}"
-        );
     }
 
     /// A fresh, empty dedup map, so each `slugify` case starts from a clean
@@ -1762,7 +1708,7 @@ mod tests {
     /// `ENABLE_HEADING_ATTRIBUTES` on and the auto-slug pipeline wired in).
     #[test]
     fn render_html_heading_has_id() {
-        let html = render_html("# Alpha Heading\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("# Alpha Heading\n", PreviewTheme::Default);
         assert!(
             html.contains(r#"id="alpha-heading""#),
             "a heading must carry its computed slug id: {html}"
@@ -1774,21 +1720,13 @@ mod tests {
     /// (`"# Custom"` → `id="custom-1"`).
     #[test]
     fn render_html_explicit_heading_id() {
-        let html = render_html(
-            "# Title {#custom}\n",
-            PreviewTheme::Default,
-            WidthMode::Full,
-        );
+        let html = render_html("# Title {#custom}\n", PreviewTheme::Default);
         assert!(
             html.contains(r#"id="custom""#),
             "an explicit {{#custom}} id must be honored verbatim: {html}"
         );
 
-        let html = render_html(
-            "# Title {#custom}\n\n# Custom\n",
-            PreviewTheme::Default,
-            WidthMode::Full,
-        );
+        let html = render_html("# Title {#custom}\n\n# Custom\n", PreviewTheme::Default);
         assert!(
             html.contains(r#"id="custom""#),
             "the explicit id stays verbatim: {html}"
@@ -1803,7 +1741,7 @@ mod tests {
     /// adding heading ids must not displace the marker injector's spans.
     #[test]
     fn render_html_marker_still_present() {
-        let html = render_html("# Alpha Heading\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("# Alpha Heading\n", PreviewTheme::Default);
         assert!(
             html.contains(r#"id="alpha-heading""#),
             "the heading slug id must be present: {html}"
@@ -1820,7 +1758,7 @@ mod tests {
     /// exact markup pulldown-latex emits.
     #[test]
     fn inline_math_renders_mathml() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
         assert!(
             html.contains("<math"),
             "inline math must render a <math> element: {html}"
@@ -1838,11 +1776,7 @@ mod tests {
     /// Display `$$...$$` math renders a BLOCK-mode `<math display="block">` element.
     #[test]
     fn display_math_is_block() {
-        let html = render_html(
-            "$$\\int_0^1 x\\,dx$$\n",
-            PreviewTheme::Default,
-            WidthMode::Full,
-        );
+        let html = render_html("$$\\int_0^1 x\\,dx$$\n", PreviewTheme::Default);
         assert!(
             html.contains("display=\"block\""),
             "display math must render `display=\"block\"` on its <math> element: {html}"
@@ -1854,7 +1788,7 @@ mod tests {
     /// double-escaped by the HTML writer.
     #[test]
     fn math_not_double_escaped() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
         assert!(
             html.contains("<math"),
             "the MathML must appear as raw HTML (`<math`), not escaped: {html}"
@@ -1870,7 +1804,7 @@ mod tests {
     /// host-installed font.
     #[test]
     fn inter_font_face_present() {
-        let html = render_html("# Title\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("# Title\n", PreviewTheme::Default);
         assert!(
             html.contains("@font-face"),
             "the document must inline an @font-face rule: {html}"
@@ -1893,7 +1827,7 @@ mod tests {
     /// MathML rendering is pinned to a bundled math font (no host-installed font).
     #[test]
     fn math_font_present() {
-        let html = render_html("$e=mc^2$\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("$e=mc^2$\n", PreviewTheme::Default);
         assert!(
             html.contains("Latin Modern Math"),
             "the document must pin MathML to the bundled `Latin Modern Math` font: {html}"
@@ -1910,7 +1844,7 @@ mod tests {
     /// document containing a `<math` element.
     #[test]
     fn malformed_latex_degrades_without_panic() {
-        let html = render_html("$\\frac{1}$\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("$\\frac{1}$\n", PreviewTheme::Default);
         assert!(
             html.to_ascii_lowercase().contains("<!doctype html"),
             "malformed math must still yield a valid full document: {html}"
@@ -1930,7 +1864,7 @@ mod tests {
     /// between the first `<math` and the following `</math>` for any `wolf-src` span.
     #[test]
     fn marker_not_inside_math() {
-        let html = render_html("$x=1$ and text\n", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("$x=1$ and text\n", PreviewTheme::Default);
         let math_start = html
             .find("<math")
             .unwrap_or_else(|| panic!("missing <math> element in: {html}"));
@@ -2011,12 +1945,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(
-            src,
-            PreviewTheme::Default,
-            WidthMode::Full,
-            &[Some(block)],
-        );
+        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
         assert!(
             html.contains(r#"<span style="color:#ff8800;font-weight:bold;">package</span>"#),
             "the `package` token must render as an inline-styled span (color + bold): {html}"
@@ -2052,12 +1981,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(
-            src,
-            PreviewTheme::Default,
-            WidthMode::Full,
-            &[Some(block)],
-        );
+        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
         assert!(
             html.contains("&lt;"),
             "`<` must be escaped to `&lt;`: {html}"
@@ -2085,9 +2009,8 @@ mod tests {
     #[test]
     fn render_html_with_highlights_none_is_plain() {
         let src = "```go\npackage foo\n```\n";
-        let plain = render_html(src, PreviewTheme::Default, WidthMode::Full);
-        let with =
-            render_html_with_highlights(src, PreviewTheme::Default, WidthMode::Full, &[None]);
+        let plain = render_html(src, PreviewTheme::Default);
+        let with = render_html_with_highlights(src, PreviewTheme::Default, &[None]);
         assert_eq!(
             with, plain,
             "a `None` highlight slot must reproduce the plain render exactly"
@@ -2104,8 +2027,8 @@ mod tests {
     #[test]
     fn render_html_empty_highlights_matches_render_html() {
         let src = "# H\n\n```go\npackage main\nfunc f() {}\n```\n";
-        let empty = render_html_with_highlights(src, PreviewTheme::Default, WidthMode::Full, &[]);
-        let plain = render_html(src, PreviewTheme::Default, WidthMode::Full);
+        let empty = render_html_with_highlights(src, PreviewTheme::Default, &[]);
+        let plain = render_html(src, PreviewTheme::Default);
         assert_eq!(
             empty, plain,
             "render_html_with_highlights(src, .., &[]) must byte-equal render_html(src, ..)"
@@ -2131,12 +2054,7 @@ mod tests {
                 },
             }],
         };
-        let html = render_html_with_highlights(
-            src,
-            PreviewTheme::Default,
-            WidthMode::Full,
-            &[Some(block)],
-        );
+        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
         let pre_start = html
             .find("<pre")
             .unwrap_or_else(|| panic!("missing <pre> for the highlighted block in: {html}"));
@@ -2200,12 +2118,7 @@ mod tests {
             ],
         };
         // Must not panic.
-        let html = render_html_with_highlights(
-            src,
-            PreviewTheme::Default,
-            WidthMode::Full,
-            &[Some(block)],
-        );
+        let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
         let pre_start = html
             .find("<pre")
             .unwrap_or_else(|| panic!("missing <pre> in: {html}"));
@@ -2295,7 +2208,7 @@ mod tests {
     fn column_marker_lands_inside_the_paragraph() {
         // `"lorem ipsum "` is 12 characters, so this is one 240-character hard line.
         let source = "lorem ipsum ".repeat(20);
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let p_open = body
@@ -2358,7 +2271,7 @@ mod tests {
     #[test]
     fn split_snaps_to_the_nearest_word_boundary() {
         let source = "lorem ipsum ".repeat(20);
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let snapped_forward = format!("lorem{} ipsum", marker_span(1, 100));
@@ -2399,7 +2312,7 @@ mod tests {
         let chunk = "a".repeat(MARKER_COLUMN_STRIDE);
         let source = chunk.repeat(RUNS);
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let expected = format!(
@@ -2427,7 +2340,7 @@ mod tests {
         const TAIL: usize = 50;
         let source = "a".repeat(RUNS * MARKER_COLUMN_STRIDE + TAIL);
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let p_open = body
@@ -2463,7 +2376,7 @@ mod tests {
     /// on exactly this.
     #[test]
     fn column_zero_markers_keep_block_placement() {
-        let html = render_html("foo\nbar\nbaz", PreviewTheme::Default, WidthMode::Full);
+        let html = render_html("foo\nbar\nbaz", PreviewTheme::Default);
         let body = body_of(&html);
 
         let p_open = body
@@ -2494,7 +2407,7 @@ mod tests {
         // 4 = "```", 5 = "" (the trailing newline).
         let source = format!("```\n{code_line}\ncode two\n```\n");
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let pre_start = body
@@ -2542,12 +2455,7 @@ mod tests {
             }],
         };
 
-        let html = render_html_with_highlights(
-            &source,
-            PreviewTheme::Default,
-            WidthMode::Full,
-            &[Some(block)],
-        );
+        let html = render_html_with_highlights(&source, PreviewTheme::Default, &[Some(block)]);
         let body = body_of(&html);
 
         let pre_start = body
@@ -2587,7 +2495,7 @@ mod tests {
         // `"alt word "` is 9 characters, so the alt text spans source bytes
         // 2..182 and character column 100 falls well inside it.
         let source = format!("![{}](i.png)", "alt word ".repeat(20));
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let img_start = body
@@ -2624,7 +2532,7 @@ mod tests {
         let long_cell = "w".repeat(130);
         let source = format!("| a | b |\n| --- | --- |\n| {long_cell} | y |\n| c | d |\n");
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let table_start = body
@@ -2661,7 +2569,7 @@ mod tests {
         let run = "h".repeat(RUN_LEN);
         let source = format!("<div>\n{run}\n</div>\n");
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let div_start = body
@@ -2690,7 +2598,7 @@ mod tests {
         // `[text](https://example.com/` is 27 bytes, so the 150-`p` path occupies
         // bytes 27..177 and character column 100 sits inside the URL.
         let source = format!("[text](https://example.com/{})", "p".repeat(150));
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let marker = body
@@ -2733,7 +2641,7 @@ mod tests {
         // 98 filler characters put `&amp;` at bytes 98..103, so character column
         // 100 (the `m`) is STRICTLY inside the entity's source span.
         let source = format!("{}&amp;{}", "a".repeat(98), "a".repeat(60));
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         assert!(
@@ -2766,7 +2674,7 @@ mod tests {
         // 99 filler characters, then `\*stars\*` at bytes 99..108: the backslash is
         // byte 99 and character column 100 is the escaped `*` that opens the run.
         let source = format!("{}\\*stars\\*{}", "a".repeat(99), "a".repeat(60));
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         assert!(
@@ -2828,7 +2736,7 @@ mod tests {
     #[test]
     fn stripping_marker_spans_reproduces_a_vanilla_render() {
         let source = marker_stress_fixture();
-        let rendered = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let rendered = render_html(&source, PreviewTheme::Default);
 
         let mut vanilla = String::new();
         html::push_html(&mut vanilla, Parser::new_ext(&source, markdown_options()));
@@ -2893,7 +2801,7 @@ mod tests {
             "a".repeat(97),
             "a".repeat(60)
         );
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         assert!(
@@ -3064,7 +2972,7 @@ mod tests {
         let inner = format!("{}end", "lorem ipsum ".repeat(20));
         let source = format!("*{inner}*");
 
-        let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+        let html = render_html(&source, PreviewTheme::Default);
         let body = body_of(&html);
 
         let em_open = body
@@ -3138,19 +3046,10 @@ mod tests {
              `include_str!`'d VERBATIM into the `<style>` block of each rendered \
              document, so an element name in angle brackets — even inside a CSS \
              COMMENT — becomes literal text in the emitted HTML, ahead of the real \
-             `<body>`. These consumers scan that HTML for the FIRST match of a \
-             fixed needle and are silently corrupted by it:\n\n\
-             1. `PreviewScrollSeam.splitDocument` (`PreviewScrollSeam.swift`) does \
-             `html.range(of: \"<body\")`. A `<body`-like string in the stylesheet \
-             precedes the real body tag, so the head/body split moves. The update \
-             strategy guards itself by comparing head LENGTHS across renders — but a \
-             wrong split is CONSISTENTLY wrong, so the lengths still match and the \
-             guard never trips. Instead of degrading to a safe full page load, the \
-             preview swaps a wrong body into the live page on every keystroke.\n\n\
-             2. The integration tests in `tests/markdown_render.rs` scan for `<p>`, \
-             `<pre`, `<table`, `<ul>`, `<li>`, `<em>` … over the whole document; a \
-             match inside the stylesheet makes them assert against CSS instead of \
-             rendered content.\n\n\
+             `<body>`. The integration tests in `tests/markdown_render.rs` scan \
+             for `<p>`, `<pre`, `<table`, `<ul>`, `<li>`, `<em>` … over the whole \
+             document; a match inside the stylesheet makes them assert against CSS \
+             instead of rendered content.\n\n\
              Fix: write the element name as prose (`the code element`) or without \
              the angle brackets (`code`). Do not \"fix\" the scanners."
         )
@@ -3176,9 +3075,9 @@ mod tests {
     /// [`markup_in_stylesheet_failure`] for the full argument and the consumers it
     /// protects.
     ///
-    /// Scope: EVERY constant `render_html_with_highlights` concatenates into the
+    /// Scope: EVERY constant `preview_head` concatenates into the
     /// `<style>` block, not just `base.css` — `MATH_CSS`, the theme CSS, both
-    /// inlined `@font-face` rules and `CAPPED_WIDTH_CSS` all ship through the same
+    /// inlined `@font-face` rules all ship through the same
     /// path and would cause the same corruption. The named-constant pass names the
     /// exact file to fix; the rendered-document pass then re-scans the real emitted
     /// `<style>` block so anything ADDED to that concatenation later is covered
@@ -3200,7 +3099,6 @@ mod tests {
             ),
             ("the INTER_FONT_FACE rule", INTER_FONT_FACE),
             ("the MATH_FONT_FACE rule", MATH_FONT_FACE),
-            ("CAPPED_WIDTH_CSS", CAPPED_WIDTH_CSS),
         ];
 
         for (name, css) in &sheets {
@@ -3209,14 +3107,11 @@ mod tests {
             }
         }
 
-        // The same scan over the REAL emitted `<style>` block, for both width modes
-        // (only `WidthMode::Capped` appends `CAPPED_WIDTH_CSS`).
-        for width_mode in [WidthMode::Full, WidthMode::Capped] {
-            let html = render_html("# H\n\ntext\n", PreviewTheme::Default, width_mode);
-            if let Some((line, excerpt)) = first_markup_like_sequence(style_block_of(&html)) {
-                let what = format!("the rendered <style> block ({width_mode:?} width)");
-                panic!("{}", markup_in_stylesheet_failure(&what, line, &excerpt));
-            }
+        // The same scan over the REAL emitted `<style>` block.
+        let html = render_html("# H\n\ntext\n", PreviewTheme::Default);
+        if let Some((line, excerpt)) = first_markup_like_sequence(style_block_of(&html)) {
+            let what = "the rendered <style> block";
+            panic!("{}", markup_in_stylesheet_failure(what, line, &excerpt));
         }
     }
 }

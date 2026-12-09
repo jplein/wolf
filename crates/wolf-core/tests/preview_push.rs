@@ -1,0 +1,354 @@
+//! Real-Neovim tests that core renders a previewed source's body itself and pushes it, again on
+//! each edit and each colour change; that it serves a preview's images from the preview's root
+//! alone; and that a Save As of the source repoints its preview at the new name.
+//!
+//! Each case starts a core in a project directory holding `doc.md`, `img.png` and `link.png`, a
+//! symlink to `secret.png` in a directory beside the project, opens `doc.md` and previews it in
+//! another pane, which leaves the source's window focused. A pushed body is read with
+//! `poll_until`, since core renders it on its own runtime after the notification that made it due.
+//!
+//! ## Premises
+//!
+//! - `preview_in_other(0)` splits a pane for the preview and keeps the source's window active, so
+//!   a typed edit or `:saveas` acts on the source.
+//! - `:doautocmd ColorScheme` makes core drop its cached code highlights, which
+//!   `markdown_highlight_cache.rs` asserts through the colours a render carries, and changes no
+//!   buffer's `changedtick`.
+//! - `:saveas` keeps the source's buffer number and gives the buffer the new name, so its preview
+//!   keeps showing it.
+//!
+//! | ID | Test |
+//! | --- | --- |
+//! | P1 | [`a_previewed_source_gets_a_pushed_body`] |
+//! | P2 | [`an_edit_pushes_a_new_body_with_a_higher_version`] |
+//! | P3 | [`a_colour_change_re_pushes_at_the_same_tick`] |
+//! | A1 | [`a_previews_image_is_served_and_a_symlink_out_is_not`] |
+//! | A2 | [`no_asset_is_served_for_a_window_with_no_preview`] |
+//! | N1 | [`save_as_repoints_the_preview_at_the_new_name`] |
+
+mod common;
+
+use std::fs;
+use std::path::PathBuf;
+
+use common::{ex_command, poll_until, start_core_at, FlushWaiter, FLUSH_TIMEOUT};
+use wolf_core::markdown::{preview_page, PreviewTheme};
+use wolf_core::preview::link::base_uri_for;
+use wolf_core::{InputEvent, WolfCore};
+
+/// The previewed document.
+const DOC: &str = "# Push Heading\n\nFirst words.\n";
+
+/// The bytes of `img.png`, inside the project.
+const IMG_BYTES: &[u8] = b"\x89PNG\r\n\x1a\ninside the project";
+
+/// The bytes of `secret.png`, outside it.
+const SECRET_BYTES: &[u8] = b"\x89PNG\r\n\x1a\noutside the project";
+
+/// A core previewing `doc.md` of a project in another pane.
+struct Pushed {
+    core: WolfCore,
+    waiter: FlushWaiter,
+    /// Holds the project and the directory beside it.
+    _dir: tempfile::TempDir,
+    /// The project directory, the tab's working directory.
+    proj: PathBuf,
+    /// The source's buffer number.
+    src: i64,
+    /// The preview's window.
+    preview_win: i64,
+    /// The source's window, the active one.
+    source_win: i64,
+    /// The source's path as the snapshot's `PreviewInfo` reports it.
+    source_path: String,
+}
+
+/// Builds the project, starts a core in it, opens `doc.md` and previews it in another pane.
+fn pushed() -> Pushed {
+    let dir = tempfile::tempdir().expect("failed to create the temp dir");
+    let proj = dir.path().join("proj");
+    let outside = dir.path().join("outside");
+    fs::create_dir_all(&proj).expect("failed to create proj");
+    fs::create_dir_all(&outside).expect("failed to create outside");
+    fs::write(proj.join("doc.md"), DOC).expect("failed to write doc.md");
+    fs::write(proj.join("img.png"), IMG_BYTES).expect("failed to write img.png");
+    fs::write(outside.join("secret.png"), SECRET_BYTES).expect("failed to write secret.png");
+    std::os::unix::fs::symlink(outside.join("secret.png"), proj.join("link.png"))
+        .expect("failed to link link.png");
+
+    let (core, waiter) = start_core_at(proj.clone());
+    assert!(
+        !core.list_buffers().is_empty(),
+        "the startup barrier request (getbufinfo) failed: list_buffers() answered with an empty \
+         list, so the seq baseline would not fence off late startup frames"
+    );
+    let baseline = core.read_snapshot().seq;
+    let doc = proj.join("doc.md");
+    core.send_input(InputEvent::Open { path: doc.clone() });
+    waiter.wait_for_open(&core, &doc, baseline, true, FLUSH_TIMEOUT);
+
+    let src = core.preview_in_other(0);
+    assert!(
+        src > 0,
+        "premise: preview_in_other(0) on doc.md returns its source bufnr, but it returned {src}"
+    );
+    let (preview_win, source_path) = poll_until(
+        &waiter,
+        &format!("a preview window showing source buffer {src}"),
+        || {
+            core.read_snapshot()
+                .previews
+                .iter()
+                .find(|(_, p)| p.source_bufnr == src)
+                .map(|(win, p)| (*win, p.source_path.to_string_lossy().into_owned()))
+        },
+        Option::is_some,
+    )
+    .expect("poll_until returned only once a preview showed the source");
+    let source_win = poll_until(
+        &waiter,
+        "premise: the source's window to stay active beside the preview",
+        || core.read_snapshot().active_win,
+        |win| win.is_some_and(|w| w != preview_win),
+    )
+    .expect("poll_until returned only once an active window was set");
+    Pushed {
+        core,
+        waiter,
+        _dir: dir,
+        proj,
+        src,
+        preview_win,
+        source_win,
+        source_path,
+    }
+}
+
+/// The source's pushed body as `(version, tick, body)`, or `None` before core pushes one.
+fn pushed_body(core: &WolfCore, src: i64) -> Option<(u64, u64, String)> {
+    core.preview_body(src)
+        .map(|b| (b.version, b.tick, b.body.to_string()))
+}
+
+/// Polls for a pushed body that `done` accepts, and returns it.
+fn wait_for_body(
+    p: &Pushed,
+    desc: &str,
+    done: impl Fn(&(u64, u64, String)) -> bool,
+) -> (u64, u64, String) {
+    poll_until(
+        &p.waiter,
+        desc,
+        || pushed_body(&p.core, p.src),
+        |b| b.as_ref().is_some_and(&done),
+    )
+    .expect("poll_until returned only once a body was pushed")
+}
+
+/// Polls until the pushed body renders the source's current `changedtick`, and returns it.
+fn wait_for_current_body(p: &Pushed) -> (u64, u64, String) {
+    poll_until(
+        &p.waiter,
+        "a pushed body rendered at the source's current changedtick",
+        || {
+            let tick = p.core.read_snapshot().markdown_ticks.get(&p.src).copied();
+            (tick, pushed_body(&p.core, p.src))
+        },
+        |(tick, body)| {
+            matches!((tick, body), (Some(t), Some(b)) if b.2.contains("Push Heading") && b.1 == *t)
+        },
+    )
+    .1
+    .expect("poll_until returned only once a body was pushed")
+}
+
+/// The URI the preview's page asks for `name`, a file beside the source, resolved against the
+/// page's base as a web view resolves a relative `src`.
+fn sibling_uri(p: &Pushed, name: &str) -> String {
+    let base = base_uri_for(&p.source_path)
+        .unwrap_or_else(|| panic!("premise: the source path {:?} is absolute", p.source_path));
+    let (dir, _) = base
+        .rsplit_once('/')
+        .unwrap_or_else(|| panic!("premise: the base {base:?} holds a `/`"));
+    format!("{dir}/{name}")
+}
+
+/// P1.
+#[test]
+fn a_previewed_source_gets_a_pushed_body() {
+    let p = pushed();
+    let (version, _, body) = wait_for_body(
+        &p,
+        "a pushed body holding the source's heading; never means core pushed no body",
+        |b| b.2.contains("Push Heading"),
+    );
+    assert!(
+        version > 0,
+        "a pushed body's version must be above 0, got {version}"
+    );
+    assert!(
+        !body.contains("<head") && !body.contains("<body"),
+        "the pushed body must carry none of the page around it; it starts {:?}",
+        body.chars().take(160).collect::<String>()
+    );
+    let page = p.core.preview_page(p.src, "");
+    let expected = preview_page(PreviewTheme::Default, &body, "");
+    assert!(
+        page == expected,
+        "core's page for the source must be markdown::preview_page of its pushed body; core's is \
+         {} bytes and the composed one {}",
+        page.len(),
+        expected.len()
+    );
+    let none = p.core.preview_page(p.src + 1000, "");
+    assert!(
+        none.is_empty(),
+        "a source with no pushed body must have the empty page, got {} bytes",
+        none.len()
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P2.
+#[test]
+fn an_edit_pushes_a_new_body_with_a_higher_version() {
+    let p = pushed();
+    let (version, tick, _) = wait_for_body(&p, "the first pushed body", |b| {
+        b.2.contains("Push Heading")
+    });
+    ex_command(&p.core, "call setline(3, 'Edited words.')");
+    let (after, after_tick, _) = wait_for_body(
+        &p,
+        &format!(
+            "a pushed body holding the edit at a version above {version}; never means the edit \
+             made the source due for no render"
+        ),
+        |b| b.2.contains("Edited words.") && b.0 > version,
+    );
+    assert!(
+        after_tick > tick,
+        "the body holding the edit must render a later changedtick than the first, {tick}, but \
+         it rendered {after_tick} at version {after}"
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// P3.
+#[test]
+fn a_colour_change_re_pushes_at_the_same_tick() {
+    let p = pushed();
+    let (version, tick, _) = wait_for_current_body(&p);
+    ex_command(&p.core, "doautocmd ColorScheme");
+    let (after, after_tick, _) = wait_for_body(
+        &p,
+        &format!(
+            "a pushed body at a version above {version} after ColorScheme; never means a colour \
+             change made the source due for no render"
+        ),
+        |b| b.0 > version,
+    );
+    assert_eq!(
+        after_tick, tick,
+        "the body pushed for the colour change at version {after} must render the same \
+         changedtick as before it, {tick}; another means an edit, not the colours, made it due"
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A1.
+#[test]
+fn a_previews_image_is_served_and_a_symlink_out_is_not() {
+    let p = pushed();
+    let img = sibling_uri(&p, "img.png");
+    let asset = p
+        .core
+        .preview_asset(p.preview_win, &img)
+        .unwrap_or_else(|| {
+            panic!(
+            "{img}, an image beside the previewed source inside the project {}, must be served \
+             for the preview's window {}, but preview_asset answered None",
+            p.proj.display(),
+            p.preview_win
+        )
+        });
+    assert!(
+        asset.bytes == IMG_BYTES && asset.mime == "image/png",
+        "{img} must be served as img.png's {} bytes with image/png; got {} bytes, {}, with {}",
+        IMG_BYTES.len(),
+        asset.bytes.len(),
+        if asset.bytes == IMG_BYTES {
+            "img.png's"
+        } else {
+            "not img.png's"
+        },
+        asset.mime
+    );
+    let link = sibling_uri(&p, "link.png");
+    let served = p.core.preview_asset(p.preview_win, &link);
+    assert!(
+        served.is_none(),
+        "{link}, a symlink in the project to a file outside it, must not be served, but \
+         preview_asset answered {} bytes{}",
+        served.as_ref().map_or(0, |a| a.bytes.len()),
+        if served.as_ref().is_some_and(|a| a.bytes == SECRET_BYTES) {
+            ", the outside file's"
+        } else {
+            ""
+        }
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// A2.
+#[test]
+fn no_asset_is_served_for_a_window_with_no_preview() {
+    let p = pushed();
+    let img = sibling_uri(&p, "img.png");
+    assert!(
+        p.core.preview_asset(p.preview_win, &img).is_some(),
+        "premise: {img} is served for the preview's window {}",
+        p.preview_win
+    );
+    let served = p.core.preview_asset(p.source_win, &img);
+    assert!(
+        served.is_none(),
+        "{img} must not be served for the source's window {}, which shows no preview, but \
+         preview_asset answered {} bytes",
+        p.source_win,
+        served.as_ref().map_or(0, |a| a.bytes.len())
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}
+
+/// N1.
+#[test]
+fn save_as_repoints_the_preview_at_the_new_name() {
+    let p = pushed();
+    assert!(
+        p.source_path.ends_with("doc.md"),
+        "premise: the preview reports doc.md before the Save As, got {:?}",
+        p.source_path
+    );
+    let new_path = p.proj.join("new.md");
+    ex_command(&p.core, &format!("saveas {}", new_path.display()));
+    poll_until(
+        &p.waiter,
+        &format!(
+            "the preview window {}'s source path to end in new.md after :saveas; one ending in \
+             doc.md means the preview still names the old file",
+            p.preview_win
+        ),
+        || {
+            p.core
+                .read_snapshot()
+                .previews
+                .get(&p.preview_win)
+                .map(|info| (info.source_bufnr, info.source_path.clone()))
+        },
+        |info| {
+            info.as_ref()
+                .is_some_and(|(bufnr, path)| *bufnr == p.src && path.ends_with("new.md"))
+        },
+    );
+    p.core.shutdown().expect("shutdown should be Ok");
+}

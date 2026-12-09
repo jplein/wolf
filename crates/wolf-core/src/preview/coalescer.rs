@@ -1,82 +1,57 @@
-//! The pure, GTK-free state machine behind the Markdown preview's COALESCED render.
+//! The pure state machine behind the coalesced render of a Markdown preview's body.
 //!
-//! Typing beside a live preview issues one BLOCKING `render_preview` RPC per
-//! keystroke — the only blocking call this front-end repeats while the user simply
-//! types, and `notes/wolf-gnome/frame-time-instrumentation.md` holds
-//! what it measured. This collapses a burst into three kinds of render and no
-//! others: one on the FIRST edit after a quiet gap, one whenever the burst has run
+//! Each edit beside a live preview makes its source due for a render, which reads the buffer and
+//! asks Neovim for its code blocks' highlights. This collapses a burst into three kinds of render
+//! and no others: one on the FIRST edit after a quiet gap, one whenever the burst has run
 //! [`PREVIEW_MAX_STALENESS`] without a render, and one after the burst ends.
 //!
-//! It reads no clock of its own — every entry point takes `now: Instant` from the
-//! caller — and it owns no widget, no `WolfCore` and no GLib source. Deciding is
-//! all it does; the caller arms the timer, performs the render and reports it back
-//! through [`PreviewCoalescer::rendered`].
-//!
-//! ## Its relationship to [`crate::refresh_coalescer`]
-//!
-//! The same generation-token mechanism, a DIFFERENT rule, and the two must not be
-//! merged. `RefreshCoalescer` is clock-free by construction — "is a fire already
-//! armed?" is the whole of its question — and widening it would mean rewriting
-//! its tests around a clock. The
-//! sidebar wants neither a leading edge nor a staleness cap, and this rule is
-//! nothing but those two.
+//! It reads no clock of its own — every entry point takes `now: Instant` from the caller — and it
+//! owns no timer and no Neovim handle. Deciding is all it does; core's preview renderer arms a
+//! tokio sleep, performs the render and reports it back through [`PreviewCoalescer::rendered`].
 //!
 //! ## The leading edge needs BOTH of its conjuncts
 //!
-//! A request renders inline only when nothing is pending AND the last render is at
-//! least [`PREVIEW_LEADING_IDLE`] old. Neither half survives alone:
+//! A request renders at once only when nothing is pending AND the last render is at least
+//! [`PREVIEW_LEADING_IDLE`] old. Neither half survives alone:
 //!
-//! - Without "nothing is pending", every keystroke of a long burst whose last
-//!   render has aged past the idle threshold renders inline, which is the
-//!   per-keystroke RPC this seam exists to remove.
-//! - Without the idle threshold, a trailing fire clears the pending burst and the
-//!   very next keystroke finds nothing pending and renders inline — back to back
-//!   with the fire that just ran. In a steady stream of typing every keystroke
-//!   becomes its own leading edge and the coalescing is gone.
+//! - Without "nothing is pending", every keystroke of a long burst whose last render has aged
+//!   past the idle threshold renders at once, which is the per-keystroke render this exists to
+//!   remove.
+//! - Without the idle threshold, a trailing fire clears the pending burst and the very next
+//!   keystroke finds nothing pending and renders at once — back to back with the fire that just
+//!   ran. In a steady stream of typing every keystroke becomes its own leading edge and the
+//!   coalescing is gone.
 //!
 //! ## The deadline is the MINIMUM of two terms
 //!
-//! One term is [`PREVIEW_TRAILING_DELAY`], measured from this request, so the fire
-//! tracks the LAST keystroke of a burst rather than the first. The other is what
-//! remains of [`PREVIEW_MAX_STALENESS`] since the burst began, so a user who never
-//! pauses still sees the document refresh instead of never, on the period that
-//! constant's own docs derive. Whichever deadline is nearer wins; once the staleness
-//! budget is spent the answer is `Duration::ZERO`, which arms a fire for the next
-//! main-loop turn rather than skipping one.
+//! One term is [`PREVIEW_TRAILING_DELAY`], measured from this request, so the fire tracks the
+//! LAST keystroke of a burst rather than the first. The other is what remains of
+//! [`PREVIEW_MAX_STALENESS`] since the burst began, so a user who never pauses still sees the
+//! document refresh instead of never, on the period that constant's own docs derive. Whichever
+//! deadline is nearer wins; once the staleness budget is spent the answer is `Duration::ZERO`,
+//! which arms a fire for the runtime's next turn rather than skipping one.
 //!
-//! ## One fresh one-shot per request
+//! ## One fresh sleep per request
 //!
-//! Every `Arm` answer carries a NEW generation, so the sources armed by a burst's
-//! earlier keystrokes still run their closures and perform nothing. Two shapes were
-//! rejected. A `glib::timeout_add_local` returning `ControlFlow::Continue` is a
-//! genuinely repeating source — exactly the periodic timer `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` forbids.
-//! One live source that re-arms itself for the remaining time makes `fire`
-//! three-way and moves arming into the fire closure, to save a `GSource` attach
-//! that costs microseconds against a multi-millisecond RPC. What the chosen shape
-//! buys is the property `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake` states: live sources are bounded by
-//! `ceil(PREVIEW_TRAILING_DELAY / inter-key interval)` during a fast burst — a
-//! reader who finds five queued at once has found the design, not a leak — and
-//! there are ZERO of them while the user is idle.
+//! Every `Arm` answer carries a NEW generation, so the sleeps armed by a burst's earlier
+//! keystrokes still wake and perform nothing. A sleep is never cancelled, so live sleeps are
+//! bounded by `ceil(PREVIEW_TRAILING_DELAY / inter-key interval)` during a fast burst, and there
+//! are none while the user is idle.
 //!
 //! ## There is no `cancel`
 //!
-//! [`crate::refresh_coalescer::RefreshCoalescer::cancel`] exists because a re-root
-//! makes the armed fire's CONTENT wrong. Here the fire re-derives the pane set, the
-//! liveness reading and the document from live state at fire time, so there is no
-//! wrong content to cancel: a pane that closed mid-burst is simply no longer due.
-//! Every teardown path is already covered twice over, by the closure's
-//! `Weak<PaneInner>` upgrade and by `preview_ui::may_render` answering false once
-//! the core has been taken out.
+//! The pass a fire starts re-derives the due sources from the snapshot at fire time, so there is
+//! no wrong content to cancel: a preview that closed mid-burst is simply no longer due.
 //!
-//! The three constants are tuned to a 150 ms trailing delay, a 500 ms staleness cap
-//! and a 150 ms leading idle. No test compares any of them against its own literal:
-//! what the tests pin is the rule.
+//! The three constants are tuned to a 150 ms trailing delay, a 500 ms staleness cap and a 150 ms
+//! leading idle. No test compares any of them against its own literal: what the tests pin is the
+//! rule.
 
 use std::time::{Duration, Instant};
 
 /// How long after the newest edit a trailing render waits.
 ///
-/// **The one site in this crate where this number lives.** Above a fast typist's
+/// **The one site where this number lives.** Above a fast typist's
 /// inter-key interval, so a burst really does collapse, and below the ~200 ms at
 /// which a delayed update starts to read as lag.
 pub const PREVIEW_TRAILING_DELAY: Duration = Duration::from_millis(150);
@@ -105,11 +80,11 @@ pub const PREVIEW_LEADING_IDLE: Duration = Duration::from_millis(150);
 /// What a caller must do about one request to render the preview.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderDecision {
-    /// Render inline, on this wake. The caller's render pass must end by calling
+    /// Render at once. The caller's render pass must end by calling
     /// [`PreviewCoalescer::rendered`]; answering `Render` does not itself record
     /// one.
     Render,
-    /// Arm a one-shot `glib` timeout for `delay`, whose closure calls
+    /// Arm a sleep of `delay`, after which the caller calls
     /// [`PreviewCoalescer::fire`] with `generation` and renders only if it answers
     /// true.
     Arm {
@@ -146,10 +121,10 @@ impl PreviewCoalescer {
     }
 
     /// Records that at least one preview is due at `now`, answering whether the
-    /// caller renders inline or arms a trailing fire.
+    /// caller renders at once or arms a trailing fire.
     ///
-    /// Called ONLY when a pane is genuinely due: a request on every wake would keep
-    /// a timer armed continuously while the user types with no preview open.
+    /// Called ONLY when a source is genuinely due: a request on every notification would
+    /// keep a timer armed continuously while the user types with no preview open.
     #[must_use]
     pub fn request(&mut self, now: Instant) -> RenderDecision {
         let nothing_was_pending = self.pending_since.is_none();
@@ -181,8 +156,7 @@ impl PreviewCoalescer {
     /// Whether the fire carrying `generation` should perform its render pass.
     ///
     /// Disarms FIRST when it does, so an edit arriving during the pass arms a new
-    /// fire instead of coalescing into one that has already performed — the
-    /// [`crate::refresh_coalescer::RefreshCoalescer::fire`] rule. A superseded
+    /// fire instead of coalescing into one that has already performed. A superseded
     /// generation leaves the live one alone.
     pub fn fire(&mut self, generation: u64) -> bool {
         let performs = self.armed && generation == self.generation;
@@ -195,8 +169,8 @@ impl PreviewCoalescer {
     /// Records that a render pass performed at `now`: the burst is no longer
     /// pending, the leading edge starts ageing again, and nothing is armed.
     ///
-    /// Called from exactly ONE funnel — the last statement of the single method
-    /// that performs a render pass — so no caller can forget it.
+    /// Called from exactly ONE funnel — the end of the renderer's pass — so no caller
+    /// can forget it.
     pub fn rendered(&mut self, now: Instant) {
         self.pending_since = None;
         self.last_render = Some(now);
@@ -215,7 +189,7 @@ mod tests {
     use super::*;
 
     // The timer is driven by hand and every `Instant` is one `now()` plus a `Duration`; nothing sleeps.
-    // See notes/crates/wolf-gnome/src/preview/preview_coalescer.rs.md#test-clock-and-constants.
+    // See notes/crates/wolf-core/src/preview/coalescer.rs.md#test-clock-and-constants.
 
     /// The `Arm` payload, or a panic naming the request that rendered instead.
     fn armed(decision: RenderDecision, what: &str) -> (u64, Duration) {
@@ -223,8 +197,8 @@ mod tests {
             RenderDecision::Arm { generation, delay } => (generation, delay),
             RenderDecision::Render => panic!(
                 "{what} must ARM a trailing fire, but the coalescer answered Render — it took the \
-                 leading edge in the middle of a burst. That is one blocking render_preview per \
-                 keystroke, which is exactly the cost this seam exists to remove."
+                 leading edge in the middle of a burst. That is one render per keystroke, \
+                 which is exactly the cost this seam exists to remove."
             ),
         }
     }
@@ -248,7 +222,7 @@ mod tests {
         assert_eq!(
             cold,
             RenderDecision::Render,
-            "the FIRST request against a fresh coalescer must render inline, but it answered \
+            "the FIRST request against a fresh coalescer must render at once, but it answered \
              {cold:?}. A fresh coalescer is the state a preview pane is opened in, so an `Arm` \
              here means the pane sits empty for a trailing delay before its document ever appears."
         );
@@ -272,11 +246,11 @@ mod tests {
     ///
     /// The three requests stand for three keystrokes inside one trailing window.
     /// Each supersedes the fire before it, which is what makes the trailing edge
-    /// track the burst's LAST keystroke; the superseded GLib closures still run —
-    /// removing an armed source is a GLib warning — and must perform nothing.
+    /// track the burst's LAST keystroke; the superseded sleeps still wake — none is
+    /// cancelled — and must perform nothing.
     ///
     /// Revert that must redden it: stop bumping `generation` in `request`. All three
-    /// sources then satisfy their fire, so one burst issues three blocking renders,
+    /// sleeps then satisfy their fire, so one burst issues three renders,
     /// and the trailing edge lands a full delay after the burst's FIRST keystroke
     /// rather than its last.
     #[test]
@@ -304,8 +278,8 @@ mod tests {
         assert_ne!(
             first, second,
             "keystrokes 1 and 2 armed fires carrying the SAME generation ({first}), so the second \
-             does not supersede the first. Both would perform, and the burst pays two blocking \
-             renders where it should pay one."
+             does not supersede the first. Both would perform, and the burst pays two renders \
+             where it should pay one."
         );
         assert_ne!(
             second, third,
@@ -321,10 +295,9 @@ mod tests {
 
         assert!(
             !coalescer.fire(first),
-            "the source armed by keystroke 1 still runs its closure — an armed GLib one-shot \
-             cannot be withdrawn without a warning — so it must perform NOTHING. Performing means \
-             a blocking render of a document that is already two keystrokes out of date, on the \
-             main thread, while the user is still typing."
+            "the sleep armed by keystroke 1 still wakes — no armed sleep is cancelled — so it \
+             must perform NOTHING. Performing means a render of a document that is already two \
+             keystrokes out of date, while the user is still typing."
         );
         assert!(
             !coalescer.fire(second),
@@ -353,7 +326,7 @@ mod tests {
     /// Revert that must redden it: drop the `min` against the cap's remainder, so
     /// the delay is always the trailing delay. A continuously typing user then sees
     /// nothing until they pause, and a burst that has already run past the cap waits
-    /// another full trailing delay instead of re-arming for the next main-loop turn.
+    /// another full trailing delay instead of re-arming for the runtime's next turn.
     #[test]
     fn the_delay_is_capped_by_the_staleness_deadline() {
         // Milliseconds from `t0`. The burst begins at `BURST_START_MS`, which is `pending_since` for the
@@ -417,10 +390,10 @@ mod tests {
             at_deadline,
             Duration::ZERO,
             "at the staleness deadline itself the budget is spent, so the fire must be armed for \
-             the next main-loop turn (a zero delay), but it was armed {at_deadline:?} out. This is \
-             also the mechanism a fire the liveness gate refused recovers through: the burst stays \
-             pending and the next due wake re-arms immediately, which a non-zero delay here turns \
-             into another full wait."
+             the runtime's next turn (a zero delay), but it was armed {at_deadline:?} out. This is \
+             also the mechanism a failed render recovers through: the burst stays pending and the \
+             next request re-arms immediately, which a non-zero delay here turns into another \
+             full wait."
         );
 
         let past_at = deadline_at + Duration::from_millis(100);
@@ -440,8 +413,8 @@ mod tests {
     /// An edit arriving just after a render does NOT take a second leading edge.
     ///
     /// The keystroke that follows a trailing fire finds nothing pending, so the
-    /// idle threshold is the only thing between it and an inline render. Without it
-    /// two blocking renders land back to back, and in a steady stream of typing
+    /// idle threshold is the only thing between it and an immediate render. Without it
+    /// two renders land back to back, and in a steady stream of typing
     /// every keystroke becomes its own leading edge — the seam then costs exactly
     /// what it cost before it existed.
     ///
@@ -469,14 +442,14 @@ mod tests {
             "premise unmet: PREVIEW_LEADING_IDLE is {leading:?}, shorter than \
              PREVIEW_TRAILING_DELAY {trailing:?}. At that tuning a keystroke arriving just after a \
              trailing fire re-takes the leading edge and renders back to back with it — two \
-             blocking RPCs a trailing delay apart, which is the pattern the budget forbids. Retune \
+             renders a trailing delay apart, which is the pattern the budget forbids. Retune \
              both together or not at all."
         );
 
         let t0 = Instant::now();
         let mut coalescer = PreviewCoalescer::new();
 
-        // The leading edge, spent: the burst's first keystroke rendered inline.
+        // The leading edge, spent: the burst's first keystroke rendered at once.
         coalescer.rendered(t0);
 
         let (generation, _) = armed(
@@ -496,9 +469,9 @@ mod tests {
         assert!(
             matches!(next, RenderDecision::Arm { .. }),
             "the keystroke 10 ms after a trailing render answered {next:?}, so it took a SECOND \
-             leading edge: two blocking render_preview calls back to back on the main thread. The \
+             leading edge: two renders back to back. The \
              idle conjunct is what refuses this, and with it gone every keystroke of a steady \
-             stream renders inline — each one clears the pending burst, so the next one finds \
+             stream renders at once — each one clears the pending burst, so the next one finds \
              nothing pending and renders too. The seam then costs exactly what it cost before it \
              existed. Expect three companions in the failure list: tests 2, 3 and 5 each assume a \
              burst's second request ARMS, so under this revert they die inside the `armed()` \
@@ -510,10 +483,10 @@ mod tests {
 
     /// A second fire at the same generation performs nothing.
     ///
-    /// A `glib::timeout_add_local_once` source cannot fire twice, but nothing about
+    /// One armed sleep wakes once, but nothing about
     /// the type system stops a caller reaching `fire` twice for one arm, and the
     /// `armed` flag — cleared by the first fire — is what makes the second a no-op
-    /// rather than a duplicate blocking render.
+    /// rather than a duplicate render.
     ///
     /// Revert that must redden it: drop the `armed` term from `fire`'s condition,
     /// leaving only the generation comparison.
@@ -535,7 +508,7 @@ mod tests {
         assert!(
             !coalescer.fire(generation),
             "a SECOND fire at the same generation must perform nothing: the burst it was armed \
-             for has already been rendered, so performing again is a duplicate blocking RPC for a \
+             for has already been rendered, so performing again is a duplicate render of a \
              document that has not changed since"
         );
     }

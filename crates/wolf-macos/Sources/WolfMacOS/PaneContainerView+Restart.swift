@@ -55,6 +55,7 @@ extension PaneContainerView {
     previewLiveDocuments.removeAll()
     previewForcedReloads.removeAll()
     previewSourcePaths.removeAll()
+    previewBaseURIs.removeAll()
     pendingPreviewFragments.removeAll()
     previewLoadedWins.removeAll()
     // Sessions outlive Neovim, but their panes went with its windows.

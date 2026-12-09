@@ -517,8 +517,8 @@ pub struct ThemeColors {
 /// `Preview: <basename>` carrying `b:wolf_preview_source`. The
 /// `wolf_windows` autocmds scan windows for that buffer variable and report, per
 /// preview window (keyed in [`Snapshot::previews`] by the preview WINDOW handle),
-/// the SOURCE buffer's number and absolute path so the front-end can pull rendered
-/// HTML via [`crate::api::WolfCore::render_preview`].
+/// the SOURCE buffer's number and absolute path. Core renders each source's body
+/// itself and pushes it into [`Snapshot::preview_bodies`].
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreviewInfo {
     /// The Neovim buffer number of the SOURCE Markdown buffer (NOT the scratch
@@ -532,6 +532,26 @@ pub struct PreviewInfo {
     /// preview pane's web view to the capped+centered rect when `false`, or the
     /// full inset pane when `true`. Defaults to `false`.
     pub source_full_width: bool,
+}
+
+/// A previewed source's body as core last rendered it: the inner HTML of the preview page's
+/// `<body>`, which [`crate::markdown::preview_page`] composes into a whole page.
+///
+/// Core's preview renderer writes it into [`Snapshot::preview_bodies`]. A front-end keys a
+/// reload on `(source bufnr, version)` and never on `tick`, because a colour change renders
+/// again at the same tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviewBody {
+    /// Rises with every body this core publishes, for any source; `0` is never published.
+    pub version: u64,
+    /// The source buffer's `changedtick` the body renders, as [`Snapshot::markdown_ticks`]
+    /// reported it when the render began, or `0` when none was reported.
+    pub tick: u64,
+    /// The body's HTML.
+    pub body: Arc<str>,
+    /// The code-highlight cache's epoch the body was rendered at, which a colour change
+    /// advances.
+    pub(crate) epoch: u64,
 }
 
 /// The cursor position in a SOURCE Markdown buffer, as reported by the
@@ -880,8 +900,8 @@ pub struct Snapshot {
     /// Per-source-buffer `changedtick`, keyed by the SOURCE Markdown buffer number
     /// (an `i64`). Updated out-of-band from the redraw stream via the
     /// `wolf_markdown_dirty` notification (see [`crate::redraw`]): each emit upserts
-    /// one `[bufnr, tick]` entry. The front-end joins a preview's `source_bufnr` to
-    /// its tick to decide when to re-pull rendered HTML. `init.lua` sends the
+    /// one `[bufnr, tick]` entry. Core's preview renderer compares a preview's source
+    /// tick with its [`PreviewBody::tick`] to decide when to render it again. `init.lua` sends the
     /// notification only for a previewed buffer, so a buffer no preview shows keeps a
     /// stale entry or none. Because it is not a redraw frame, updating it does NOT bump
     /// `seq`. Defaults to empty.
@@ -897,6 +917,12 @@ pub struct Snapshot {
     /// Because it is not a redraw frame, updating it does NOT bump `seq`. Defaults to
     /// empty.
     pub markdown_cursors: HashMap<i64, MarkdownCursor>,
+    /// Per-source-buffer rendered preview body, keyed by the SOURCE Markdown buffer number
+    /// (the key space of [`Snapshot::markdown_ticks`]). Written by core's preview renderer, not
+    /// by a notification: each publish advances `generation` and fires the wake, and drops the
+    /// bodies of sources no preview shows. Not a redraw frame, so it does NOT bump `seq`.
+    /// Defaults to empty.
+    pub preview_bodies: HashMap<i64, PreviewBody>,
     /// The tab's working directory, absolute and canonicalized (`getcwd(-1, 0)`: the
     /// tab-local directory, else the global one), or `None` until nvim reports it.
     /// Updated out-of-band from the redraw stream via the `wolf_tab_cwd`

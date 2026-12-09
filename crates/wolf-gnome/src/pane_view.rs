@@ -116,7 +116,6 @@ use crate::frame_stats::Bucket;
 use crate::grid_canvas::GridCanvas;
 use crate::layout::{self, PaneId};
 use crate::mouse::{PaneScroll, ScrollAccumulator};
-use crate::preview_coalescer::PreviewCoalescer;
 use crate::preview_ui::{self, AppLoads, PreviewLoad};
 use crate::ready_seam;
 use crate::refusal;
@@ -234,28 +233,17 @@ struct PaneWidgets {
     /// Lazily rather than eagerly: a `WebView` spawns its own WebProcess, and N of
     /// them at launch would move every existing cage smoke's timing budget.
     web: RefCell<Option<webkit6::WebView>>,
-    /// The `(source_bufnr, source_tick)` pair this pane's view was last loaded from,
+    /// The `(source_bufnr, body_version)` pair this pane's view was last loaded from,
     /// for [`preview_ui::needs_reload`]. `None` for a view that has never been
     /// loaded, and cleared with the view itself.
     loaded: Cell<Option<PreviewLoad>>,
-    /// The join of `Snapshot::previews` and `Snapshot::markdown_ticks` for THIS
+    /// The join of `Snapshot::previews` and `Snapshot::preview_bodies` for THIS
     /// wake, filled beside `preview` by [`PaneInner::refresh_pane_state`] and
-    /// compared against `loaded` by [`PaneInner::any_preview_due`] and
-    /// [`PaneInner::run_preview_render_pass`].
-    ///
-    /// Cached rather than re-read where it is used, so the one function that issues
-    /// the BLOCKING `render_preview` holds no snapshot guard at all — the strongest
-    /// form of the rule the rest of this file follows by keeping its guards short.
+    /// compared against `loaded` by [`PaneInner::apply_pushed_bodies`]. `None` while
+    /// core has pushed no body for the pane's source.
     current_load: Cell<Option<PreviewLoad>>,
-    /// The byte offset of `</head>` in the document last loaded into this pane's
-    /// view, or `0` when no document has been loaded into it.
-    ///
-    /// `0` is an unambiguous sentinel: a rendered preview always opens with a
-    /// `<!doctype html><html><head>` prologue, so a real `</head>` can never sit at
-    /// offset 0. See [`PaneInner::load_preview_document`] for what it guards.
-    head_len: Cell<usize>,
     /// The root style ([`crate::preview_width::root_style`]) the view's page carries or was last
-    /// sent, or empty for none. It belongs to the view and is cleared beside `head_len`.
+    /// sent, or empty for none. It belongs to the view and is cleared beside `loaded`.
     root_style: RefCell<String>,
     /// The loads [`PaneInner::load_preview_document`] handed the view that WebKit has not yet
     /// asked about, which its `decide-policy` handler admits. It belongs to the view and is
@@ -264,8 +252,8 @@ struct PaneWidgets {
     /// The fragment a CROSS-FILE link click asked to scroll to, waiting for the
     /// linked document's `LoadEvent::Finished` edge.
     ///
-    /// It belongs to the VIEW, not to the pane — cleared beside `loaded` and
-    /// `head_len` when the view goes — because a fragment held for a document that no
+    /// It belongs to the VIEW, not to the pane — cleared beside `loaded` when the
+    /// view goes — because a fragment held for a document that no
     /// longer exists would be applied to whatever loads next.
     ///
     /// A successful `preview_file` writes this slot UNCONDITIONALLY, to `Some` or to
@@ -334,7 +322,6 @@ impl PaneWidgets {
             web: RefCell::new(None),
             loaded: Cell::new(None),
             current_load: Cell::new(None),
-            head_len: Cell::new(0),
             root_style: RefCell::new(String::new()),
             app_loads: RefCell::new(AppLoads::default()),
             pending_fragment: RefCell::new(None),
@@ -362,8 +349,8 @@ struct PaneJoin {
     win: i64,
     /// Its `Snapshot::previews` entry, or `None` for an editor pane.
     preview: Option<PreviewInfo>,
-    /// `previews` joined to `markdown_ticks` on `source_bufnr`, `None` for an editor
-    /// pane.
+    /// `previews` joined to `preview_bodies` on `source_bufnr`, `None` for an editor
+    /// pane and before core pushed a body.
     load: Option<PreviewLoad>,
     /// The session `Snapshot::win_buffers` binds to `win`, `None` for an editor pane.
     terminal: Option<TerminalId>,
@@ -386,8 +373,8 @@ struct PaneState {
     full_width: bool,
     /// Its bound preview source, or `None` for an editor pane.
     preview: Option<PreviewInfo>,
-    /// The `(source_bufnr, source_tick)` join for this wake, `None` for an editor
-    /// pane.
+    /// The `(source_bufnr, body_version)` join for this wake, `None` for an editor
+    /// pane and before core pushed a body.
     load: Option<PreviewLoad>,
     /// Its terminal session, or `None` for an editor or preview pane.
     terminal: Option<TerminalId>,
@@ -469,16 +456,6 @@ struct PaneInner {
     /// until the restore leaves `Waiting` and its views are seeded
     /// ([`Self::seed_restored_views`]).
     restored_views: RefCell<Option<Node>>,
-    /// The trailing-render state machine behind the Markdown preview
-    /// ([`PaneInner::request_preview_render`]).
-    ///
-    /// One per TAB, never per pane. `panes` loses each pane core's layout drops and is
-    /// cleared by [`PaneInner::reset_after_restart`], so a coalescer living on a
-    /// `PaneWidgets` would lose a burst's pending edge exactly when a layout change landed
-    /// mid-burst —
-    /// and the rule is about the user's typing, which is not per pane. `RefCell`
-    /// mirrors `tree_view::TreeInner::coalescer`.
-    preview_coalescer: RefCell<PreviewCoalescer>,
     /// Per terminal session, the pane that sized it last, for
     /// [`crate::terminal::geometry::sizer`].
     terminal_sizers: RefCell<BTreeMap<TerminalId, PaneId>>,
@@ -727,7 +704,7 @@ impl PaneInner {
     ///
     /// Two-phase: the `panes` borrow that collects
     /// the targets is dropped before the core borrow is taken, the ONE snapshot
-    /// guard that joins `Snapshot::previews` to `Snapshot::markdown_ticks` is bound
+    /// guard that joins `Snapshot::previews` to `Snapshot::preview_bodies` is bound
     /// to a local and dropped before any core call, and the core borrow is dropped
     /// before the results are written back.
     ///
@@ -760,15 +737,12 @@ impl PaneInner {
                     .into_iter()
                     .map(|(id, grid, win)| {
                         let preview = snap.previews.get(&win).cloned();
-                        let load = preview.as_ref().map(|info| PreviewLoad {
-                            source_bufnr: info.source_bufnr,
-                            // A source nvim has not reported a tick for yet reads 0, a real
-                            // key, so the pair still changes when the first tick arrives.
-                            source_tick: snap
-                                .markdown_ticks
-                                .get(&info.source_bufnr)
-                                .copied()
-                                .unwrap_or(0),
+                        let load = preview.as_ref().and_then(|info| {
+                            let body = snap.preview_bodies.get(&info.source_bufnr)?;
+                            Some(PreviewLoad {
+                                source_bufnr: info.source_bufnr,
+                                body_version: body.version,
+                            })
                         });
                         PaneJoin {
                             id,
@@ -1631,7 +1605,6 @@ pub fn build(core: &Rc<RefCell<Option<WolfCore>>>, metrics: &Rc<CellMetrics>) ->
         published: RefCell::new(Arc::new(PaneLayout::default())),
         drawer_divider: RefCell::new(None),
         restored_views: RefCell::new(None),
-        preview_coalescer: RefCell::new(PreviewCoalescer::new()),
         terminal_sizers: RefCell::new(BTreeMap::new()),
         sent_terminal_sizes: RefCell::new(BTreeMap::new()),
         reported_focus: Cell::new(None),
@@ -1702,7 +1675,7 @@ fn cell_floor(cell_px: f64) -> i32 {
 /// [`crate::refusal::refuse`].
 ///
 /// [`PaneInner::on_preview_link`] hands it an `http`, `https` or `mailto` link a user
-/// clicked inside a preview ([`crate::preview_link::PreviewLink::OpenExternally`]).
+/// clicked inside a preview (`wolf_core::preview::link::PreviewLink::OpenExternally`).
 ///
 /// `what` names the action in the reported line. The launch is ASYNCHRONOUS: `launch` returns as soon as
 /// the request is made, and the callback carries the portal's answer, so nothing on

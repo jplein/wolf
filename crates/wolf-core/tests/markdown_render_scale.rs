@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use wolf_core::{
     render_html, render_html_with_highlights, BlockHighlight, HighlightSpan, HighlightStyle,
-    PreviewTheme, WidthMode,
+    PreviewTheme,
 };
 
 /// The per-stride marker column, re-declared as a literal so that a change of the source's
@@ -185,11 +185,7 @@ fn row_color(row: usize) -> u32 {
 #[test]
 fn an_inline_image_line_renders_its_markers_after_the_image() {
     let payload = payload(SMALL_IMAGE_PAYLOAD);
-    let html = render_html(
-        &image_source(&payload),
-        PreviewTheme::Default,
-        WidthMode::Full,
-    );
+    let html = render_html(&image_source(&payload), PreviewTheme::Default);
     assert_same_text(
         body_of(&html),
         &expected_image_body(&payload),
@@ -206,7 +202,7 @@ fn a_large_inline_image_line_renders_within_the_bound() {
     let source = image_source(&payload);
 
     let started = Instant::now();
-    let html = render_html(&source, PreviewTheme::Default, WidthMode::Full);
+    let html = render_html(&source, PreviewTheme::Default);
     let elapsed = started.elapsed();
     // Straight to stderr, which libtest does not capture, so a passing run prints it too.
     let _ = writeln!(
@@ -248,8 +244,7 @@ fn highlighted_rows_render_exactly() {
             span(1, 2, 2, 0x0099_9999),
         ],
     };
-    let html =
-        render_html_with_highlights(src, PreviewTheme::Default, WidthMode::Full, &[Some(block)]);
+    let html = render_html_with_highlights(src, PreviewTheme::Default, &[Some(block)]);
     let expected = "<pre><code class=\"language-text\">\
         <span style=\"color:#111111;\">alpha</span> <span style=\"color:#222222;\">beta</span>\n\
         <span style=\"color:#555555;\">gamma</span>\n\
@@ -292,8 +287,7 @@ fn a_long_highlighted_block_renders_within_the_bound() {
     expected.push_str("\n</code></pre>");
 
     let started = Instant::now();
-    let html =
-        render_html_with_highlights(&src, PreviewTheme::Default, WidthMode::Full, &[Some(block)]);
+    let html = render_html_with_highlights(&src, PreviewTheme::Default, &[Some(block)]);
     let elapsed = started.elapsed();
     // Straight to stderr, which libtest does not capture, so a passing run prints it too.
     let _ = writeln!(

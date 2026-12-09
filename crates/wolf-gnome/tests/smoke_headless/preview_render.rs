@@ -810,7 +810,7 @@ fn preview_highlights_a_fenced_code_block_under_cage() {
                 "{SMOKE}: no row between {} and {} is entirely PREVIEW_DARK_BG = {PREVIEW_DARK_BG:?} \
                  across columns {preview_x0}..{preview_x1}, so the web view's top edge could not be \
                  located and nothing below has an origin. Two causes: the document is not rendering \
-                 at all (an empty `render_preview`, or `about:blank`), or its FIRST block is not the \
+                 at all (an empty page, or `about:blank`), or its FIRST block is not the \
                  leading paragraph `CODEHL_PARAGRAPH` puts there — a document that starts with a \
                  `pre` has no run of pure background above it, which is exactly why that paragraph \
                  is mandatory. Capture kept at {}.",
@@ -1415,7 +1415,7 @@ fn assert_code_bg_launch(smoke: &str, launch: &CodeBgLaunch<'_>) {
             panic!(
                 "{smoke}: {label}: no row between {} and {} is entirely {} = {:?} across columns \
                  {preview_x0}..{preview_x1}, so the web view's top edge could not be located. \
-                 Three causes: the document is not rendering (an empty `render_preview`, or \
+                 Three causes: the document is not rendering (an empty page, or \
                  `about:blank`); the other appearance applied, so the body is the other palette's \
                  background; or the document's first block is not the leading paragraph, which \
                  `codebg_source_body` puts there because a `pre` first leaves no pure background \
@@ -2857,8 +2857,8 @@ sleep "$SETTLE"
 wtype -k Return
 
 # The COLD open budget: the blocking open_preview RPC, the wake that carries the
-# wolf_windows notification, the lazily-created WebView's WebProcess spawn, the
-# blocking render_preview and the full load_html.
+# wolf_windows notification, the lazily-created WebView's WebProcess spawn, core's
+# render of the pushed body and the full load_html.
 sleep "$PREVIEW_SETTLE"
 
 # --- Step 4: NEOVIM's own answer, BEFORE either capture ----------------------
@@ -3278,7 +3278,7 @@ fn file_picker_covers_the_live_preview_under_cage() {
                 "{SMOKE}: in {CONTROL_LABEL}, no row between {} and {} is entirely PREVIEW_DARK_BG \
                  = {PREVIEW_DARK_BG:?} across columns {}..{}, so the web view's own top edge could \
                  not be located and R has no top. Two causes: the document is not rendering at all \
-                 (an empty `render_preview`, or `about:blank`), or its FIRST block is not a \
+                 (an empty page, or `about:blank`), or its FIRST block is not a \
                  paragraph — a document opening with a full-width `hr` or table has no run of pure \
                  background at its top. Assertion 3 already passed, so a preview pane DOES exist. \
                  Capture kept at {}.",
@@ -3499,8 +3499,8 @@ fn file_picker_covers_the_live_preview_under_cage() {
          {PICKOVER_CONTROL_MIN_INK_PX} floor; the measurement is 1,976. The dark-background floor \
          above just passed, so the rectangle IS the web view — which leaves a view that is showing \
          a BLANK document. A count of ZERO is the named reading and means exactly that: \
-         `WolfCore::render_preview` answered the empty string it returns on an RPC failure, or the \
-         document rendered without its heading. That is the state this control exists to rule out, \
+         core pushed no body, so the pane loaded an empty page, or the document rendered without \
+         its heading. That is the state this control exists to rule out, \
          because a picker box drawn over a blank view satisfies every sample-side reading below. A \
          SMALL non-zero count instead means the heading rendered but is narrower or shorter than \
          measured — a fixture change, and the answer is to restore an eleven-letter `h1`, never to \

@@ -2309,6 +2309,16 @@ vim.api.nvim_create_autocmd("VimEnter", {
 -- so wolf_open_preview reuses one preview buffer per source across invocations.
 _G.wolf_preview_bufs = _G.wolf_preview_bufs or {}
 
+-- Names preview_buf "Preview: <cwd-relative source_path>".
+local function name_preview_buf(preview_buf, source_buf, source_path)
+	local wanted = "Preview: " .. vim.fn.fnamemodify(source_path, ":.")
+	-- E95 here means a different source with the same cwd-relative name (the map catches the same
+	-- source); fall back to a bufnr-suffixed name so the second preview still opens.
+	if not pcall(vim.api.nvim_buf_set_name, preview_buf, wanted) then
+		pcall(vim.api.nvim_buf_set_name, preview_buf, wanted .. " (" .. source_buf .. ")")
+	end
+end
+
 -- See specs/init-lua-contract.md#wolf_ensure_preview_bufsource_buf-source_path.
 function _G.wolf_ensure_preview_buf(source_buf, source_path)
 	local preview_buf = _G.wolf_preview_bufs[source_buf]
@@ -2316,13 +2326,7 @@ function _G.wolf_ensure_preview_buf(source_buf, source_path)
 		-- listed = false (the picker lists the SOURCE buffer instead), scratch =
 		-- true (nofile / bufhidden=hide / noswapfile defaults).
 		preview_buf = vim.api.nvim_create_buf(false, true)
-		local rel = vim.fn.fnamemodify(source_path, ":.")
-		-- E95 here means a different source with the same cwd-relative name (the map catches the same
-		-- source); fall back to a bufnr-suffixed name so the second preview still opens.
-		local wanted = "Preview: " .. rel
-		if not pcall(vim.api.nvim_buf_set_name, preview_buf, wanted) then
-			pcall(vim.api.nvim_buf_set_name, preview_buf, wanted .. " (" .. source_buf .. ")")
-		end
+		name_preview_buf(preview_buf, source_buf, source_path)
 		vim.b[preview_buf].wolf_preview_source = source_path
 		vim.b[preview_buf].wolf_preview_source_bufnr = source_buf
 		vim.bo[preview_buf].modifiable = false
@@ -2609,6 +2613,20 @@ function _G.wolf_setup_preview(chan)
 			if previewed(ev.buf) then
 				emit_dirty(chan, ev.buf)
 			end
+		end,
+	})
+
+	-- A rename of a source, as :saveas, repoints its preview. The windows emitter's BufFilePost only
+	-- schedules its emit, which then reads the path set here.
+	vim.api.nvim_create_autocmd("BufFilePost", {
+		group = group,
+		callback = function(ev)
+			local preview_buf = _G.wolf_preview_bufs[ev.buf]
+			if not preview_buf or not vim.api.nvim_buf_is_valid(preview_buf) then
+				return
+			end
+			vim.b[preview_buf].wolf_preview_source = vim.api.nvim_buf_get_name(ev.buf)
+			name_preview_buf(preview_buf, ev.buf, vim.api.nvim_buf_get_name(ev.buf))
 		end,
 	})
 

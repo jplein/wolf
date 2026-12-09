@@ -1,6 +1,6 @@
 //! Tests for `wolf_gnome::preview_width`: the inline style on a preview page's root element
-//! that caps and centres its content, the document that carries it in its `<html>` tag, and the
-//! script that sets it live.
+//! that caps and centres its content, and the script that sets it live. Core composes the page
+//! that carries the style in its `<html>` tag, which wolf-core's `preview_page.rs` tests.
 //!
 //! Pure: no display, no Neovim and no compositor. The content box is laid out from the style by
 //! [`content_box`], a model of CSS block layout for the root element of a `border-box` page in a
@@ -14,15 +14,12 @@
 //! | --- | --- | --- |
 //! | G1 | [`capped_content_box_is_the_editors_capped_grid_rect`] | layout |
 //! | G2 | [`full_width_style_pads_and_caps_nothing`] | layout |
-//! | G3 | [`styled_document_puts_the_style_on_the_root_tag_alone`] | document |
-//! | G11 | [`styled_document_leaves_a_document_it_cannot_style`] | document |
 //! | G12 | [`apply_root_style_js_sets_the_roots_style_to_exactly_the_style`] | script |
 
 use std::collections::HashMap;
 
-use wolf_core::markdown::{render_html, PreviewTheme, WidthMode};
 use wolf_gnome::editor_inset::{column_cap, grid_rect, GridRect, EDITOR_PADDING_PX, MAX_GRID_COLS};
-use wolf_gnome::preview_width::{apply_root_style_js, root_style, styled_document};
+use wolf_gnome::preview_width::{apply_root_style_js, root_style};
 
 /// A cell width that is no whole number of pixels, and whose cap leaves an odd margin to centre,
 /// so the floor in `grid_rect` matters.
@@ -188,62 +185,6 @@ fn full_width_style_pads_and_caps_nothing() {
         );
         assert_on_grid(css, grid, &format!("{name}, full width, style {style:?}"));
     }
-}
-
-/// The in-app preview's real document.
-fn document() -> String {
-    render_html(
-        "# Probe\n\nOne paragraph.\n",
-        PreviewTheme::Default,
-        WidthMode::Full,
-    )
-}
-
-/// G3.
-#[test]
-fn styled_document_puts_the_style_on_the_root_tag_alone() {
-    let html = document();
-    let head = html
-        .find("<head>")
-        .expect("premise: render_html's document has a <head>");
-    assert!(
-        html[..head].contains("<html"),
-        "premise: render_html's <html tag precedes its <head>"
-    );
-    let style = root_style(column_cap(false, CELL_W), EDITOR_PADDING_PX);
-    let styled = styled_document(&html, &style);
-    let expected = html.replacen("<html", &format!("<html style=\"{style}\""), 1);
-    assert!(
-        styled == expected,
-        "the style must be inserted directly after <html and nowhere else. The raw document back \
-         means it was never inserted, and a style on <body> overrides base.css's body box. The \
-         styled document starts {:?}",
-        &styled[..styled.len().min(120)]
-    );
-    let styled_head = styled
-        .find("<head>")
-        .expect("the styled document keeps its <head>");
-    assert!(
-        styled[styled_head..] == html[head..],
-        "everything from <head> on must be byte-identical to the raw document, or the body swap \
-         and its head offset read a different document"
-    );
-}
-
-/// G11, the two cases that leave the document alone.
-#[test]
-fn styled_document_leaves_a_document_it_cannot_style() {
-    let html = document();
-    assert!(
-        styled_document(&html, "") == html,
-        "an empty style must leave the document as it is, not add an empty attribute"
-    );
-    let headless = "<head><style>x</style></head><html><body>b</body></html>";
-    assert_eq!(
-        styled_document(headless, "padding:1px"),
-        headless,
-        "with no <html before <head> the document must be left as it is"
-    );
 }
 
 /// The string literal `js` passes `setAttribute("style", …)` on the root element, decoded.

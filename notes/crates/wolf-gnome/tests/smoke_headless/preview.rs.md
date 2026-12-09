@@ -19,11 +19,3 @@ Its click target is a link WebKit drew, where the click-then-chords and page-cli
 The cwd is not the directory the link resolves in. With `load_html(html, None)`, WebKitGTK hands the handler the raw relative href (`uri="lnkinto.md"`), `preview_link::classify` takes its schemeless row, and `WolfCore::preview_file` passes the relative path to Lua's `filereadable`, which resolves it against the captive Neovim's working directory. With the fixtures at the project root that is the source's directory, so the follow succeeds by coincidence and the base URI is invisible. `LINK_FIXTURE_DIR` separates the two answers.
 
 No fixture path contains an `ASSERTED_OCR_TERMS` entry, `preview` included. The registered names carry the `LINK_FIXTURE_DIR` prefix, so the guard's substring loop covers the directory with no exemption block. The smoke's observables are raw pixels in the preview pane, a `tabpagebuflist()` readback and a current-window readback, which no sidebar row can move.
-
-## Fire scope arithmetic
-
-Assertions 12 and 13 read `prev.render`, whose rows exist whether or not the sample sat in a `pane.prev` region, so deleting the `frame_metrics::scope(Bucket::PanePrev)` guard from the fire closure leaves them unchanged and makes `frame_stats.rs`'s nesting table false.
-
-A pass is opened by every pane wake that reaches it plus every performing coalescer fire, so `count(pane.prev)` is `count(pane.wake)` minus the wakes that return before the pass, plus the fires. The subtracted term is zero here: with the fire's scope deleted the counts are equal (299 against 299). So the comparison is strict, since a `>=` passes the reverted build.
-
-The strict margin is the performing fires, +4 on three green runs (298/294, 303/299, 309/305) against +0 with the scope deleted. Comparing against `prev.render` proves nothing, because the pass runs on nearly every wake and 298 > 7 holds even with the coalescer removed.

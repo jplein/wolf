@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::files::SearchRegistry;
 use crate::highlight_cache::HighlightCache;
 use crate::open_channel::WaitRegistry;
+use crate::preview::PreviewRenderer;
 use crate::recency::{RecencyWrite, RecencyWriter};
 use crate::redraw::fold::{Effect, Facet, FoldOutcome, NavStep, RedrawFold};
 use crate::render::{
@@ -212,17 +213,30 @@ pub(crate) struct Effects {
     pub(crate) wake: WakeFn,
     /// The preview's code-block highlights, which a colour change drops.
     pub(crate) highlight_cache: HighlightCache,
+    /// The preview's body renderer, asked to render after a change that may make a source due.
+    pub(crate) previews: PreviewRenderer,
 }
 
 impl Effects {
-    /// Carries out `outcome`: the [`publish`], then each effect in order, then the wake.
+    /// Carries out `outcome`: the [`publish`], then each effect in order, then the wake, and
+    /// asks the preview renderer to render after a change to the previews, a source's tick or
+    /// the colours.
     pub(crate) async fn perform(&self, fold: &mut RedrawFold, outcome: FoldOutcome) {
         publish(&self.snapshot, fold, &outcome).await;
+        let previews_may_be_due =
+            matches!(outcome.facet, Some(Facet::Windows | Facet::MarkdownTicks))
+                || outcome
+                    .effects
+                    .iter()
+                    .any(|e| matches!(e, Effect::DropHighlights | Effect::DefaultColours(_)));
         for effect in outcome.effects {
             self.run(effect);
         }
         if outcome.wake {
             (self.wake)();
+        }
+        if previews_may_be_due {
+            self.previews.request();
         }
     }
 

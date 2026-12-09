@@ -13,8 +13,9 @@ use crate::{
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
     FfiCommandPalette, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize, FfiHistoryEntry,
     FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout, FfiPaneStatus,
-    FfiPreview, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame, FfiTerminalInfo, FfiToast,
-    FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor, WolfCoreHandle,
+    FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame,
+    FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor,
+    WolfCoreHandle,
 };
 use wolf_core::app_state as app;
 use wolf_core::{
@@ -1353,18 +1354,52 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Renders the Markdown SOURCE buffer `source_bufnr` to a themed HTML document
-    /// the front-end web view loads.
+    /// The body core last pushed for Markdown buffer `source_bufnr`, which the front-end swaps
+    /// into a loaded page ([`wolf_core::WolfCore::preview_body`]).
     ///
-    /// Blocks briefly on the captive nvim. Returns the empty string on error or
-    /// once the core has been shut down.
+    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, once no
+    /// preview shows the source, or once the core has been shut down.
     #[must_use]
-    pub fn render_preview(&self, source_bufnr: i64) -> String {
+    pub fn preview_body(&self, source_bufnr: i64) -> String {
         guarded(Some(self), String::new(), || {
             self.core
                 .borrow()
                 .as_ref()
-                .map_or_else(String::new, |c| c.render_preview(source_bufnr))
+                .and_then(|c| c.preview_body(source_bufnr))
+                .map(|b| b.body.to_string())
+                .unwrap_or_default()
+        })
+    }
+
+    /// The whole page around the body core last pushed for `source_bufnr`, with `root_style` on
+    /// its `<html>` tag, for a full load ([`wolf_core::WolfCore::preview_page`]).
+    ///
+    /// A snapshot read, with no RPC. Returns the empty string before core pushed a body, or once
+    /// the core has been shut down.
+    #[must_use]
+    pub fn preview_page(&self, source_bufnr: i64, root_style: String) -> String {
+        guarded(Some(self), String::new(), || {
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or_else(String::new, |c| c.preview_page(source_bufnr, &root_style))
+        })
+    }
+
+    /// The image `uri`, a `wolf-preview:` URI preview window `win` asked for, under core's guard
+    /// ([`wolf_core::WolfCore::preview_asset`]).
+    ///
+    /// Reads the file on the caller's thread, with no RPC. Not found on a refusal, or once the
+    /// core has been shut down.
+    #[must_use]
+    pub fn preview_asset(&self, win: i64, uri: String) -> FfiPreviewAsset {
+        guarded(Some(self), FfiPreviewAsset::default(), || {
+            FfiPreviewAsset::from_asset(
+                self.core
+                    .borrow()
+                    .as_ref()
+                    .and_then(|c| c.preview_asset(win, &uri)),
+            )
         })
     }
 
@@ -1467,7 +1502,8 @@ impl WolfCoreHandle {
     /// `changedtick` (from `Snapshot::markdown_ticks`, `0` until the first
     /// `wolf_markdown_dirty`) AND to its source buffer's editing CURSOR (from
     /// `Snapshot::markdown_cursors`, defaulting to the `line: 0` "unknown" sentinel
-    /// until the first `wolf_markdown_cursor`). Both joins key on the same
+    /// until the first `wolf_markdown_cursor`) AND to the version of its pushed body (from
+    /// `Snapshot::preview_bodies`, `0` until core pushes one). Every join keys on the same
     /// `PreviewInfo::source_bufnr`. Empty once the core has been shut down.
     #[must_use]
     pub fn previews(&self) -> Vec<FfiPreview> {
@@ -1490,9 +1526,20 @@ impl WolfCoreHandle {
                         .get(&info.source_bufnr)
                         .copied()
                         .unwrap_or_default();
+                    let body_version = snap
+                        .preview_bodies
+                        .get(&info.source_bufnr)
+                        .map_or(0, |b| b.version);
                     let source_display_path =
                         core.display_path(&info.source_path.to_string_lossy());
-                    FfiPreview::from_preview(win, info, source_tick, source_display_path, cursor)
+                    FfiPreview::from_preview(
+                        win,
+                        info,
+                        source_tick,
+                        body_version,
+                        source_display_path,
+                        cursor,
+                    )
                 })
                 .collect()
         })

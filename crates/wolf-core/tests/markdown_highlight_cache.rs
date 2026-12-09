@@ -4,7 +4,9 @@
 //! Drives a real, hermetic Neovim (via `WOLF_NVIM_BIN`, resolved by `common::require_nvim_bin`)
 //! with the plain repo `init.lua`, so Neovim's own default colorscheme is in force. Each batch
 //! core sends the highlight helper is logged by its block count, through a wrapper typed in
-//! Neovim; a log read through `probe_values` sees every render the test made before it.
+//! Neovim; a log read through `probe_values` sees every render the test made before it. Each case
+//! previews the logged buffer in another pane and reads each render from the body core pushes,
+//! waiting for a version above the last one it read.
 //!
 //! ## Premises
 //!
@@ -19,8 +21,7 @@
 //! - Under Neovim's default colorscheme a background flip recolours the `lua` spans and fires no
 //!   `ColorScheme`, and Neovim sends the attached UI its changed default colours.
 //!   [`a_background_flip_drops_the_cached_highlights`] asserts the last before relying on it.
-//! - `render_preview` reaches Neovim ahead of queued input, so each render follows a
-//!   `probe_values` read, which returns only once every typed line before it has run.
+//! - `preview_in_other(0)` keeps the source's window active, so a typed `setline` edits the source.
 
 mod common;
 
@@ -73,9 +74,8 @@ const LOG_BATCHES_LUA: &str = "lua if not _G.wolf_test_highlight then \
 /// The log of batch sizes, comma-joined: `""` before any batch.
 const BATCHES_EXPR: &str = "luaeval(\"table.concat(_G.wolf_test_batches, ',')\")";
 
-/// The `<pre>…</pre>` regions of `html`'s body, in document order.
-fn pre_regions(html: &str) -> Vec<String> {
-    let body = html.find("<body").map_or("", |start| &html[start..]);
+/// The `<pre>…</pre>` regions of a pushed body, in document order.
+fn pre_regions(body: &str) -> Vec<String> {
     let mut regions = Vec::new();
     let mut rest = body;
     while let Some(start) = rest.find("<pre") {
@@ -96,7 +96,8 @@ fn batches(core: &WolfCore, probe: &Path) -> String {
         .expect("probe_values returns one value per expression")
 }
 
-/// A core on a fixture document, with the batch log installed and empty.
+/// A core on a fixture document previewed in another pane, with the batch log installed before
+/// the preview opened.
 struct Logged {
     core: WolfCore,
     waiter: FlushWaiter,
@@ -108,7 +109,8 @@ struct Logged {
     probe_dir: tempfile::TempDir,
 }
 
-/// Starts a core on `doc` and installs the batch log, which it checks is empty.
+/// Starts a core on `doc`, installs the batch log, which it checks is empty, and previews the
+/// document in another pane.
 fn start_logged(doc: &str) -> Logged {
     let (core, waiter, file) = start_core_with_temp_md(doc);
     ex_command(&core, LOG_BATCHES_LUA);
@@ -125,6 +127,11 @@ fn start_logged(doc: &str) -> Logged {
         values[1], "",
         "the batch log must be empty before any render; got {values:?}"
     );
+    let source = core.preview_in_other(0);
+    assert_eq!(
+        source, bufnr,
+        "premise: preview_in_other(0) previews the fixture's buffer {bufnr} in another pane"
+    );
     Logged {
         core,
         waiter,
@@ -134,21 +141,53 @@ fn start_logged(doc: &str) -> Logged {
     }
 }
 
-/// The `<pre>` regions of a render of `bufnr`, which must be non-empty and hold `count` regions.
-fn render_regions(core: &WolfCore, bufnr: i64, count: usize) -> (String, Vec<String>) {
-    let html = core.render_preview(bufnr);
-    assert!(
-        !html.is_empty(),
-        "render_preview({bufnr}) returned an empty document, so the render failed"
-    );
-    let regions = pre_regions(&html);
+/// The text of `region` with its tags taken out.
+fn region_text(region: &str) -> String {
+    let mut text = String::new();
+    let mut in_tag = false;
+    for c in region.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text.push(c),
+            _ => {}
+        }
+    }
+    text
+}
+
+/// The first pushed body above version `after` that `done` accepts, as its version, body and
+/// `<pre>` regions, which must number `count`.
+fn next_render(
+    logged: &Logged,
+    after: u64,
+    count: usize,
+    desc: &str,
+    done: impl Fn(&str) -> bool,
+) -> (u64, String, Vec<String>) {
+    let (version, body) = poll_until(
+        &logged.waiter,
+        &format!("a pushed body above version {after} {desc}"),
+        || {
+            logged
+                .core
+                .preview_body(logged.bufnr)
+                .map(|b| (b.version, b.body.to_string()))
+        },
+        |b| {
+            b.as_ref()
+                .is_some_and(|(version, body)| *version > after && done(body))
+        },
+    )
+    .expect("poll_until returned only once a body was pushed");
+    let regions = pre_regions(&body);
     assert_eq!(
         regions.len(),
         count,
         "the render must hold {count} code blocks; got {} regions: {regions:?}",
         regions.len()
     );
-    (html, regions)
+    (version, body, regions)
 }
 
 /// Asserts the first render of [`CACHE_DOC`] highlights both `lua` blocks and neither other one.
@@ -165,55 +204,50 @@ fn assert_cache_doc_highlights(regions: &[String]) {
     }
 }
 
-/// Rendering an unchanged document again asks Neovim nothing, and renders the same HTML.
+/// An edit outside the code blocks asks Neovim nothing, and renders the blocks as before.
 #[test]
-fn an_unchanged_document_asks_neovim_once() {
-    let Logged {
-        core,
-        bufnr,
-        probe_dir,
-        ..
-    } = start_logged(CACHE_DOC);
-    let probe = probe_dir.path().join("batches.out");
+fn an_unchanged_block_is_not_asked_again() {
+    let logged = start_logged(CACHE_DOC);
+    let probe = logged.probe_dir.path().join("batches.out");
 
-    let (first, regions) = render_regions(&core, bufnr, 4);
+    let (first, _, regions) = next_render(&logged, 0, 4, "of the document", |b| {
+        pre_regions(b).len() == 4
+    });
     assert_cache_doc_highlights(&regions);
-    let after_first = batches(&core, &probe);
+    let after_first = batches(&logged.core, &probe);
     assert_eq!(
         after_first, "3",
         "the first render must ask Neovim once, about the three blocks with a language. \"4\" \
          means the block with no language was asked too; another log means another batching"
     );
 
-    let (second, _) = render_regions(&core, bufnr, 4);
-    let after_second = batches(&core, &probe);
+    ex_command(&logged.core, "call setline(1, '# Cache edited')");
+    let (_, _, second) = next_render(&logged, first, 4, "holding the edited heading", |b| {
+        b.contains("Cache edited")
+    });
+    let after_second = batches(&logged.core, &probe);
     assert_eq!(
         after_second, "3",
-        "a second render of the unchanged document must ask Neovim nothing. \"3,3\" means it \
+        "a render after an edit outside the code blocks must ask Neovim nothing. \"3,3\" means it \
          asked about the three blocks with a language again, \"3,1\" about one of them"
     );
     assert!(
-        second == first,
-        "the second render must equal the first; the first is {} bytes, the second {}",
-        first.len(),
-        second.len()
+        second == regions,
+        "the code blocks must render as before the edit; before: {regions:?}, after: {second:?}"
     );
 
-    core.shutdown().expect("shutdown should be Ok");
+    logged.core.shutdown().expect("shutdown should be Ok");
 }
 
 /// Changing one block's text asks Neovim about that block alone, and renders its new text.
 #[test]
 fn only_a_changed_block_is_asked_again() {
-    let Logged {
-        core,
-        bufnr,
-        probe_dir,
-        ..
-    } = start_logged(CACHE_DOC);
-    let probe = probe_dir.path().join("batches.out");
+    let logged = start_logged(CACHE_DOC);
+    let probe = logged.probe_dir.path().join("batches.out");
 
-    let (_, regions) = render_regions(&core, bufnr, 4);
+    let (first, _, regions) = next_render(&logged, 0, 4, "of the document", |b| {
+        pre_regions(b).len() == 4
+    });
     assert_cache_doc_highlights(&regions);
     assert!(
         regions[1].contains(">2</span>"),
@@ -221,23 +255,27 @@ fn only_a_changed_block_is_asked_again() {
         regions[1]
     );
     assert_eq!(
-        batches(&core, &probe),
+        batches(&logged.core, &probe),
         "3",
         "the first render must ask Neovim once, about the three blocks with a language"
     );
 
     ex_command(
-        &core,
+        &logged.core,
         &format!("call setline({SECOND_LUA_LINE}, 'local b = 3')"),
     );
-    assert_eq!(
-        batches(&core, &probe),
-        "3",
-        "the edit must ask Neovim for no highlights before the next render"
+    let (_, _, regions) = next_render(
+        &logged,
+        first,
+        4,
+        "whose second block holds the edited `local b = 3`",
+        |b| {
+            pre_regions(b)
+                .get(1)
+                .is_some_and(|r| region_text(r).contains("local b = 3"))
+        },
     );
-
-    let (_, regions) = render_regions(&core, bufnr, 4);
-    let log = batches(&core, &probe);
+    let log = batches(&logged.core, &probe);
     assert_eq!(
         log, "3,1",
         "the render after the edit must ask Neovim about the changed block alone. \"3\" means \
@@ -251,20 +289,17 @@ fn only_a_changed_block_is_asked_again() {
         regions[1]
     );
 
-    core.shutdown().expect("shutdown should be Ok");
+    logged.core.shutdown().expect("shutdown should be Ok");
 }
 
-/// Recolouring the highlight groups and firing `ColorScheme` reaches the next renders.
+/// Recolouring the highlight groups and firing `ColorScheme` reaches the next push.
 #[test]
 fn a_colorscheme_event_drops_the_cached_highlights() {
-    let Logged {
-        core,
-        waiter,
-        bufnr,
-        ..
-    } = start_logged(THEME_DOC);
+    let logged = start_logged(THEME_DOC);
 
-    let (_, regions) = render_regions(&core, bufnr, 1);
+    let (first, _, regions) = next_render(&logged, 0, 1, "of the document", |b| {
+        pre_regions(b).len() == 1
+    });
     assert!(
         regions[0].contains(STYLED_SPAN) && !regions[0].contains(SET_COLOR),
         "premise: the first render must highlight the `lua` block in colours other than \
@@ -273,77 +308,74 @@ fn a_colorscheme_event_drops_the_cached_highlights() {
     );
 
     ex_command(
-        &core,
+        &logged.core,
         &format!(
             "lua for _, name in ipairs(vim.fn.getcompletion('@', 'highlight')) do \
              vim.api.nvim_set_hl(0, name, {{ fg = 0x{} }}) end",
             &SET_COLOR["color:#".len()..]
         ),
     );
-    ex_command(&core, "doautocmd ColorScheme");
+    ex_command(&logged.core, "doautocmd ColorScheme");
 
-    poll_until(
-        &waiter,
+    next_render(
+        &logged,
+        first,
+        1,
         &format!(
-            "a render's `lua` block to carry {SET_COLOR} after every `@` group was recoloured and \
-             ColorScheme fired; never means the render kept the highlights from before"
+            "whose `lua` block carries {SET_COLOR} after every `@` group was recoloured and \
+             ColorScheme fired; never means no body was pushed with the new colours"
         ),
-        || {
-            pre_regions(&core.render_preview(bufnr))
-                .into_iter()
-                .next()
-                .unwrap_or_default()
+        |b| {
+            pre_regions(b)
+                .first()
+                .is_some_and(|r| r.contains(SET_COLOR))
         },
-        |region| region.contains(SET_COLOR),
     );
 
-    core.shutdown().expect("shutdown should be Ok");
+    logged.core.shutdown().expect("shutdown should be Ok");
 }
 
 /// A background flip, which fires no `ColorScheme` under Neovim's default colorscheme, reaches
-/// the next renders.
+/// the next push.
 #[test]
 fn a_background_flip_drops_the_cached_highlights() {
-    let Logged {
-        core,
-        waiter,
-        bufnr,
-        ..
-    } = start_logged(THEME_DOC);
+    let logged = start_logged(THEME_DOC);
 
-    let (_, regions) = render_regions(&core, bufnr, 1);
+    let (first, _, regions) = next_render(&logged, 0, 1, "of the document", |b| {
+        pre_regions(b).len() == 1
+    });
     let dark = regions[0].clone();
     assert!(
         dark.contains(STYLED_SPAN),
         "premise: the first render must highlight the `lua` block; its region: {dark}"
     );
-    let baseline = core.read_snapshot().highlights.defaults;
+    let baseline = logged.core.read_snapshot().highlights.defaults;
 
-    core.set_background(false);
+    logged.core.set_background(false);
     poll_until(
-        &waiter,
+        &logged.waiter,
         &format!(
             "premise: the snapshot's default colours to differ from {baseline:?} after the flip \
              to a light background; never means Neovim sent no changed default colours"
         ),
-        || core.read_snapshot().highlights.defaults,
+        || logged.core.read_snapshot().highlights.defaults,
         |defaults| *defaults != baseline,
     );
 
-    poll_until(
-        &waiter,
+    next_render(
+        &logged,
+        first,
+        1,
         &format!(
-            "a render's `lua` block to be highlighted and differ from the dark background's \
-             {dark:?} after the flip; never means the render kept the highlights from before"
+            "whose `lua` block is highlighted and differs from the dark background's {dark:?} \
+             after the flip; never means no body was pushed with the new colours"
         ),
-        || {
-            pre_regions(&core.render_preview(bufnr))
-                .into_iter()
-                .next()
-                .unwrap_or_default()
+        |b| {
+            pre_regions(b)
+                .first()
+                .is_some_and(|r| r.contains(STYLED_SPAN) && *r != dark)
         },
-        |region| region.contains(STYLED_SPAN) && *region != dark,
     );
 
-    core.shutdown().expect("shutdown should be Ok");
+    logged.core.shutdown().expect("shutdown should be Ok");
 }

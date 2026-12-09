@@ -2,8 +2,11 @@
 //! the active buffer markdown" gate, the IN-PLACE `open_preview()` mechanism (the
 //! pane-mode model: the active pane's buffer is replaced by the preview scratch —
 //! no new pane, no pane-hunting heuristic), the `previews()` snapshot of
-//! `FfiPreview` rows, the blocking `render_preview(source_bufnr)` HTML pull, the
-//! `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and the buffer
+//! `FfiPreview` rows, the body core pushes for a previewed source (announced by a row's
+//! `body_version()`, read through `preview_body` and composed into a page by `preview_page`),
+//! a row's `wolf-preview:` base URI, the image call and the link classification and marker stride
+//! that cross the bridge, the `preview_file(win, path)` / `preview_buffer(win, bufnr)` binds, and
+//! the buffer
 //! picker's per-file union listing (the preview scratch is UNLISTED, so no
 //! `Preview: <rel>` rows appear; a previewed source is made buflisted, so every
 //! source file gets exactly ONE picker row whether it is edited, previewed, or
@@ -48,9 +51,21 @@ use common::{
     bufnr_for_suffix, char_key, esc_key, focus_markdown_source, live_window_count, poll_last,
     ranked_snapshot, rows_ending_with, send_ex_command, start_attached, type_str,
     wait_for_current_file, wait_for_frame_text, wait_for_markdown_active, wait_for_preview_active,
-    wait_for_previews, wait_for_ranked, wait_for_window_count, POLL_INTERVAL,
+    wait_for_previews, wait_for_pushed_body, wait_for_ranked, wait_for_window_count, POLL_INTERVAL,
 };
-use wolf_ffi::{FfiBufferRow, FfiPreview};
+use wolf_ffi::{
+    wolf_ffi_classify_preview_link, wolf_ffi_marker_column_stride, FfiBufferRow, FfiPreview,
+    WolfCoreHandle,
+};
+
+/// `preview_link_kind::OPEN_EXTERNALLY`, kept in sync by hand.
+const OPEN_EXTERNALLY: u8 = 0;
+
+/// `preview_link_kind::SCROLL_TO_FRAGMENT`, kept in sync by hand.
+const SCROLL_TO_FRAGMENT: u8 = 1;
+
+/// `preview_link_kind::REFUSE`, kept in sync by hand.
+const REFUSE: u8 = 3;
 
 /// How long to keep re-reading `previews()` while asserting that a cursor did NOT
 /// appear for a source buffer that has never reported one. Generous, so a late
@@ -214,21 +229,21 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
         "the preview row must carry alpha.md's real source bufnr (> 0), got {alpha_bufnr}"
     );
 
-    // --- 5. render_preview() returns themed HTML with the heading + markers ---
-    let html = handle.render_preview(alpha_bufnr);
-    assert!(
-        html.contains("Alpha Heading"),
-        "render_preview must contain the source heading text: {html}"
-    );
+    // --- 5. The pushed body carries the heading and markers, and no head --------
+    let html = wait_for_pushed_body(&handle, alpha_bufnr, "Alpha Heading");
     assert!(
         html.contains(r#"id="wl-1-0""#),
-        "render_preview must carry the first hard line's `wl-1-0` anchor: {html}"
+        "the pushed body must carry the first hard line's `wl-1-0` anchor: {html}"
     );
-    // The heading slug survives the nvim -> render_preview round-trip, not just the `render_html`
+    // The heading slug survives the nvim -> pushed-body round-trip, not just the `render_html`
     // unit tests: `# Alpha Heading` slugs to `alpha-heading`.
     assert!(
         html.contains(r#"id="alpha-heading""#),
-        "render_preview must carry the heading slug id from the nvim path: {html}"
+        "the pushed body must carry the heading slug id from the nvim path: {html}"
+    );
+    assert!(
+        !html.contains("<head"),
+        "the pushed body must carry no head, which the page alone holds: {html}"
     );
 
     // --- 5b. The row's cwd-relative display path ends with the basename. `ends_with`, not equality:
@@ -307,8 +322,12 @@ fn preview_opens_in_place_and_round_trips_with_edit() {
         "after shutdown previews() must be the neutral empty vec"
     );
     assert!(
-        handle.render_preview(alpha_bufnr).is_empty(),
-        "after shutdown render_preview() must be the neutral empty string"
+        handle.preview_body(alpha_bufnr).is_empty(),
+        "after shutdown preview_body() must be the neutral empty string"
+    );
+    assert!(
+        handle.preview_page(alpha_bufnr, String::new()).is_empty(),
+        "after shutdown preview_page() must be the neutral empty string"
     );
     assert_eq!(
         handle.open_preview(),
@@ -489,7 +508,7 @@ fn two_panes_previewing_the_same_source_share_one_scratch_and_one_picker_row() {
 }
 
 #[test]
-fn render_preview_renders_latex_math_and_inlines_fonts() {
+fn the_pushed_body_carries_math_and_the_page_the_fonts() {
     if common::nvim_bin_or_skip().is_none() {
         return;
     }
@@ -533,28 +552,33 @@ fn render_preview_renders_latex_math_and_inlines_fonts() {
         "the preview row must carry math.md's real source bufnr (> 0), got {math_bufnr}"
     );
 
-    // --- 3. render_preview() carries MathML and the inlined fonts through real nvim. Assertions
-    // key off stable contracts, not exact MathML bytes.
-    let html = handle.render_preview(math_bufnr);
-    assert!(
-        html.contains("<math"),
-        "render_preview must render the LaTeX math as a <math> element: {html}"
-    );
+    // --- 3. The pushed body carries MathML and the page the inlined fonts, through real nvim.
+    // Assertions key off stable contracts, not exact MathML bytes.
+    let html = wait_for_pushed_body(&handle, math_bufnr, "<math");
     assert!(
         html.contains("display=\"block\""),
-        "render_preview must render the display `$$...$$` math as `display=\"block\"`: {html}"
+        "the pushed body must render the display `$$...$$` math as `display=\"block\"`: {html}"
+    );
+    let page = handle.preview_page(math_bufnr, String::new());
+    assert!(
+        page.contains(&html),
+        "preview_page must hold the pushed body verbatim; the page is {} bytes and the body {}",
+        page.len(),
+        html.len()
     );
     assert!(
-        html.contains("@font-face"),
-        "render_preview must inline an @font-face rule: {html}"
+        page.contains("@font-face"),
+        "preview_page must inline an @font-face rule; the page is {} bytes, the empty page \
+         meaning no body was composed",
+        page.len()
     );
     assert!(
-        html.contains("Inter"),
-        "render_preview must inline the `Inter` body font: {html}"
+        page.contains("Inter"),
+        "preview_page must inline the `Inter` body font"
     );
     assert!(
-        html.contains("Latin Modern Math"),
-        "render_preview must bundle + pin the `Latin Modern Math` font: {html}"
+        page.contains("Latin Modern Math"),
+        "preview_page must bundle + pin the `Latin Modern Math` font"
     );
 
     handle.shutdown();
@@ -649,15 +673,11 @@ fn preview_file_repoints_pane_and_keeps_the_source_buflisted() {
         displays(&rows)
     );
 
-    // --- 4. render_preview(beta) carries beta's heading text + slug id --------
-    let html = handle.render_preview(beta_bufnr);
-    assert!(
-        html.contains("Beta Heading"),
-        "render_preview(beta) must contain the linked file's heading text: {html}"
-    );
+    // --- 4. beta's pushed body carries its heading text + slug id ------------
+    let html = wait_for_pushed_body(&handle, beta_bufnr, "Beta Heading");
     assert!(
         html.contains(r#"id="beta-heading""#),
-        "render_preview(beta) must carry beta's heading slug id: {html}"
+        "beta's pushed body must carry its heading slug id: {html}"
     );
 
     // --- 5. Negative: a non-markdown link returns 0 and changes nothing -------
@@ -817,17 +837,8 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
         p.iter()
             .any(|row| row.win() == active_win && row.source_bufnr() == gamma_bufnr)
     });
-    // The render carries gamma.md's on-disk contents. The pull blocks but the bind's re-emit is
-    // async, so poll like the siblings.
-    let html = poll_last(
-        || handle.render_preview(gamma_bufnr),
-        |html| html.contains("Gamma Heading"),
-    );
-    assert!(
-        html.contains("Gamma Heading"),
-        "render_preview must contain the UNLOADED source's on-disk heading — an \
-         un-bufload-ed buffer renders empty: {html}"
-    );
+    // The pushed body carries gamma.md's on-disk contents; an un-bufload-ed buffer renders empty.
+    wait_for_pushed_body(&handle, gamma_bufnr, "Gamma Heading");
 
     // --- 6. The unsaved Untitled.md previews too (`win == 0` is the current window), pinning the
     // gate on filetype rather than file existence.
@@ -842,17 +853,8 @@ fn preview_buffer_binds_markdown_and_gates_non_markdown() {
         p.iter()
             .any(|row| row.win() == active_win && row.source_bufnr() == untitled_bufnr)
     });
-    // The render reflects the source buffer's current lines; poll the blocking pull
-    // until the typed heading shows up.
-    let html = poll_last(
-        || handle.render_preview(untitled_bufnr),
-        |html| html.contains(HEADING_TEXT),
-    );
-    assert!(
-        html.contains(HEADING_TEXT),
-        "render_preview must contain the heading typed into the unsaved Untitled.md \
-         buffer ({HEADING_TEXT:?}): {html}"
-    );
+    // The pushed body reflects the source buffer's current lines, the typed heading included.
+    wait_for_pushed_body(&handle, untitled_bufnr, HEADING_TEXT);
 
     // --- 7. Shutdown: preview_buffer returns the neutral 0 --------------------
     handle.shutdown();
@@ -924,17 +926,8 @@ fn preview_renders_untitled_buffer() {
         "the preview row must carry Untitled.md's real source bufnr (> 0), got {source_bufnr}"
     );
 
-    // --- 5. render_preview() can race the typed heading on the async key channel, so poll until
-    // the HTML contains it.
-    let html = poll_last(
-        || handle.render_preview(source_bufnr),
-        |html| html.contains(HEADING_TEXT),
-    );
-    assert!(
-        html.contains(HEADING_TEXT),
-        "render_preview must contain the heading typed into the Untitled.md buffer \
-         ({HEADING_TEXT:?}): {html}"
-    );
+    // --- 5. The pushed body carries the heading typed into the Untitled.md buffer -
+    wait_for_pushed_body(&handle, source_bufnr, HEADING_TEXT);
 
     handle.shutdown();
     drop(tmp);
@@ -1134,6 +1127,142 @@ fn preview_cursor_defaults_to_zero_when_unreported() {
         );
         sleep(POLL_INTERVAL);
     }
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+/// Opens `name`, typed as `escaped` on the command line, and previews it in place, returning its
+/// preview row once the row announces a pushed body.
+fn previewed_row(handle: &WolfCoreHandle, name: &str, escaped: &str) -> FfiPreview {
+    send_ex_command(handle, &format!(":e {escaped}"));
+    wait_for_current_file(handle, name);
+    let preview_bufnr = handle.open_preview();
+    assert!(
+        preview_bufnr > 0,
+        "premise: open_preview() on {name} returns a preview bufnr (> 0), got {preview_bufnr}"
+    );
+    let previews = wait_for_previews(handle, &format!("{name}'s row with a pushed body"), |p| {
+        p.iter()
+            .any(|row| row.source_name() == name && row.body_version() > 0)
+    });
+    previews
+        .into_iter()
+        .find(|row| row.source_name() == name)
+        .expect("wait_for_previews returned only once the row was present")
+}
+
+#[test]
+fn the_base_uri_names_the_source_under_the_preview_scheme() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(tmp.path().join("my doc.md"), "# Spaced\n").expect("failed to write my doc.md");
+    let handle = start_attached(tmp.path());
+    let row = previewed_row(&handle, "my doc.md", "my\\ doc.md");
+
+    let source_path = row.source_path();
+    let base = row.base_uri();
+    assert!(
+        base.starts_with("wolf-preview:///") && base.ends_with("/my%20doc.md"),
+        "the row's base must be the preview scheme, an empty authority and the source's path with \
+         its space encoded; got {base:?} for the source {source_path:?}"
+    );
+    assert_eq!(
+        Some(base.clone()),
+        wolf_core::preview::link::base_uri_for(&source_path),
+        "the row's base must be core's base for the row's own source path {source_path:?}"
+    );
+
+    handle.shutdown();
+    drop(tmp);
+}
+
+#[test]
+fn link_classification_crosses_the_bridge() {
+    let source = "/a/README.md".to_owned();
+
+    let ssh = wolf_ffi_classify_preview_link("ssh://example.invalid/x".to_owned(), source.clone());
+    assert!(
+        ssh.kind() == REFUSE && ssh.reason() == wolf_core::preview::link::SCHEME_REFUSAL,
+        "an ssh: link must cross as REFUSE ({REFUSE}) with core's scheme refusal; got kind {} with \
+         reason {:?}",
+        ssh.kind(),
+        ssh.reason()
+    );
+
+    let uri = "https://example.com/docs#install";
+    let https = wolf_ffi_classify_preview_link(uri.to_owned(), source.clone());
+    assert!(
+        https.kind() == OPEN_EXTERNALLY && https.uri() == uri,
+        "an https: link must cross as OPEN_EXTERNALLY ({OPEN_EXTERNALLY}) with the URI verbatim; \
+         got kind {} with uri {:?}",
+        https.kind(),
+        https.uri()
+    );
+
+    let anchor = wolf_ffi_classify_preview_link(
+        "wolf-preview:///a/README.md#intro".to_owned(),
+        source.clone(),
+    );
+    assert!(
+        anchor.kind() == SCROLL_TO_FRAGMENT && anchor.fragment() == "intro",
+        "an anchor into the source must cross as SCROLL_TO_FRAGMENT ({SCROLL_TO_FRAGMENT}) with \
+         the fragment `intro`; got kind {} with fragment {:?}",
+        anchor.kind(),
+        anchor.fragment()
+    );
+}
+
+#[test]
+fn the_marker_stride_crosses_the_bridge() {
+    let stride = wolf_ffi_marker_column_stride();
+    assert_eq!(
+        usize::try_from(stride).ok(),
+        Some(wolf_core::MARKER_COLUMN_STRIDE),
+        "the bridge's marker stride {stride} must be core's MARKER_COLUMN_STRIDE, or a front-end \
+         rounds a cursor column to a marker core never emits"
+    );
+}
+
+#[test]
+fn an_image_crosses_the_bridge() {
+    if common::nvim_bin_or_skip().is_none() {
+        return;
+    }
+    let bytes: &[u8] = b"\x89PNG\r\n\x1a\nbeside alpha";
+    let tmp = tempfile::tempdir().expect("failed to create temp cwd directory");
+    std::fs::write(tmp.path().join("alpha.md"), "# Alpha Heading\n").expect("failed to write");
+    std::fs::write(tmp.path().join("img.png"), bytes).expect("failed to write img.png");
+    let handle = start_attached(tmp.path());
+    let row = previewed_row(&handle, "alpha.md", "alpha.md");
+
+    let base = row.base_uri();
+    let (dir, _) = base
+        .rsplit_once('/')
+        .unwrap_or_else(|| panic!("premise: the row's base {base:?} holds a `/`"));
+    let uri = format!("{dir}/img.png");
+    let asset = handle.preview_asset(row.win(), uri.clone());
+    assert!(
+        asset.found() && asset.mime() == "image/png",
+        "{uri}, an image beside the previewed source, must be found as image/png for the preview's \
+         window {}; got found {} with {:?}",
+        row.win(),
+        asset.found(),
+        asset.mime()
+    );
+    assert!(
+        asset.bytes() == bytes,
+        "{uri} must cross as img.png's {} bytes; got {}",
+        bytes.len(),
+        asset.bytes().len()
+    );
+    let missing = format!("{dir}/nothere.png");
+    assert!(
+        !handle.preview_asset(row.win(), missing.clone()).found(),
+        "{missing}, which names no file, must not be found"
+    );
 
     handle.shutdown();
     drop(tmp);

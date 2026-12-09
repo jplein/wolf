@@ -94,7 +94,7 @@ Takes no channel id and emits nothing, so no scroll or cursor payload ever cross
 
 Registers the autocmds of the Markdown notifications in one augroup.
 
-Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, which core upserts into `Snapshot.markdown_ticks` and the front-end joins to a preview's source to decide when to re-pull rendered HTML. `init.lua` never renders Markdown; `wolf_core::markdown` does.
+Markdown-guarded `TextChanged`/`TextChangedI`/`BufWritePost` autocmds notify **`wolf_markdown_dirty`** with `{ source_bufnr, changedtick }` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer, which core upserts into `Snapshot.markdown_ticks` and joins to a preview's source to decide when to render it again. `init.lua` never renders Markdown; `wolf_core::markdown` does.
 
 `CursorMoved`/`CursorMovedI`/`BufEnter`/`BufWinEnter` autocmds notify **`wolf_markdown_cursor`** with three flat scalars `(source_bufnr, line, char_col)` for a [previewed](#when-wolf_markdown_dirty-and-wolf_markdown_cursor-are-sent) buffer: a 1-based `line('.')` and a 0-based `charcol('.') - 1`, a character index so it pairs with the `wl-{L}-{C}` markers with no conversion. Core upserts it into `Snapshot.markdown_cursors`. Only the valid markdown buffer of a normal window that is no preview scratch emits, its cursor read from that window ([why](../runtime/nvim/README.md#decisions)).
 
@@ -230,7 +230,7 @@ It exists because coalescing cannot fix a multi-step window build: a `botright s
 
 #### `wolf_ensure_preview_buf(source_buf, source_path)`
 
-Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads.
+Creates or reuses the preview scratch buffer for `source_buf` and returns its bufnr, memoized in `_G.wolf_preview_bufs` keyed by source buffer number. The buffer is an unlisted scratch, is named `Preview: <cwd-relative path>`, is `nomodifiable`, and carries `b:wolf_preview_source` (the source's absolute path) and `b:wolf_preview_source_bufnr`. Those two variables are what the path-based trackers skip on and what the preview window scan reads. A rename of the source, as `:saveas`, rewrites the scratch's `b:wolf_preview_source` and its name, through a `BufFilePost` autocmd [`wolf_setup_preview`](#wolf_setup_previewchan) installs.
 
 Unlisted is deliberate: the buffer picker lists one row per file, the source buffer, which [`wolf_preview_file`](#wolf_preview_filewin-path) lists on success, so the scratch contributes no `Preview: ` row and its name serves only the window title. Two sources sharing a cwd-relative path get a bufnr-disambiguated name, so the second preview still opens.
 
@@ -254,7 +254,7 @@ The gate honors an already-set filetype and otherwise asks `vim.filetype.match`,
 
 #### `wolf_preview_file(win, path)`
 
-The disk-path front half of `wolf_preview_buffer`: previews the Markdown file `path` in window `win`, where `path` is already absolute, resolved by the front-end from a clicked `file://` link or a picked file. Returns the source bufnr, or `0` when `path` is empty, unreadable, or not Markdown.
+The disk-path front half of `wolf_preview_buffer`: previews the Markdown file `path` in window `win`, where `path` is already absolute, resolved by core's link classification from a clicked link or by the front-end from a picked file. Returns the source bufnr, or `0` when `path` is empty, unreadable, or not Markdown.
 
 It `bufadd`s and `bufload`s the source, then delegates the gate, bind, and re-emits to `wolf_preview_buffer`. Only on success does it mark the source buflisted, which gives a preview-only file its buffer-picker row. It deliberately does not re-emit the cursor: the source is loaded in the background with no window, so it carries no meaningful position.
 

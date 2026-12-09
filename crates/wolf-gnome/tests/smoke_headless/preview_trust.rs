@@ -6,6 +6,8 @@
 //!   scroll report still runs on it.
 //! - [`refused_preview_link_says_why_in_the_toast_under_cage`]: a real click on a link of a
 //!   scheme the policy refuses is refused, and the message toast says why.
+//! - [`preview_images_load_through_the_scheme_under_cage`]: a relative image loads through the
+//!   `wolf-preview` scheme, while a `file:` image and a symlink out of the project do not.
 //!
 //! The observables are raw pixels, the frozen window state, the cage log and Neovim's
 //! `:messages`. Nothing is OCRed, so no fixture name can satisfy an assertion, and no fixture
@@ -15,7 +17,8 @@ use super::extras::{saved_preview_scroll, Evidence, EXTRAS_HELPERS};
 use super::pointer::SCROLL_AXIS_VALUE;
 use super::preview::{colour_extent, preview_theme_pane_area, PREVIEW_DARK_BG};
 use super::*;
-use wolf_gnome::preview_link::{refusal_message, SCHEME_REFUSAL};
+use wolf_core::preview::link::SCHEME_REFUSAL;
+use wolf_gnome::preview_link::refusal_message;
 
 /// The hostile Markdown source the smoke previews in place. Its name carries no asserted term.
 const PT_FILE: &str = "ptsrc.md";
@@ -514,6 +517,191 @@ fn refused_preview_link_says_why_in_the_toast_under_cage() {
         "{SMOKE}: {} of the two assertions failed. Readback at {}.\n{}",
         failures.len(),
         read.display(),
+        failures.join("\n")
+    );
+}
+
+/// The Markdown source the image smoke previews in place. Its name carries no asserted term.
+const IM_FILE: &str = "imsrc.md";
+
+/// The image beside [`IM_FILE`] that the page names relatively, so it loads through the
+/// `wolf-preview` scheme.
+const IM_RED_FILE: &str = "red.png";
+
+/// The image in the project that the page names by an absolute `file:` URI.
+const IM_BLUE_FILE: &str = "blue.png";
+
+/// The symlink in the project that the page names relatively, to [`IM_GREEN_FILE`] outside it.
+const IM_LINK_FILE: &str = "link.png";
+
+/// The image outside the project, in the directory that holds the project.
+const IM_GREEN_FILE: &str = "green.png";
+
+/// The colour of [`IM_RED_FILE`]'s one pixel.
+const IM_RED: Rgb8 = (0xff, 0x00, 0x00);
+
+/// The colour of [`IM_BLUE_FILE`]'s one pixel.
+const IM_BLUE: Rgb8 = (0x00, 0x00, 0xff);
+
+/// The colour of [`IM_GREEN_FILE`]'s one pixel.
+const IM_GREEN: Rgb8 = (0x00, 0xff, 0x00);
+
+/// The side, in CSS pixels, each image is drawn at.
+const IM_SIDE_PX: usize = 96;
+
+/// How many pixels of a colour a row or a column must carry for [`colour_extent`] to count it:
+/// half an image's side, so a drawn image counts and a stray pixel of a pure colour does not.
+const IM_EXTENT_MIN_RUN_PX: usize = IM_SIDE_PX / 2;
+
+/// The body of [`IM_FILE`]: the three images, one paragraph each, at [`IM_SIDE_PX`] square.
+fn im_body(blue: &Path) -> String {
+    let side = IM_SIDE_PX;
+    format!(
+        "<img src=\"{IM_RED_FILE}\" width=\"{side}\" height=\"{side}\">\n\n\
+         <img src=\"file://{}\" width=\"{side}\" height=\"{side}\">\n\n\
+         <img src=\"{IM_LINK_FILE}\" width=\"{side}\" height=\"{side}\">",
+        blue.display()
+    )
+}
+
+/// Writes a one-pixel PNG of `colour` at `path`.
+fn im_write_pixel(path: &Path, colour: Rgb8, smoke: &str) {
+    let surface = ImageSurface::create(Format::Rgb24, 1, 1)
+        .unwrap_or_else(|e| panic!("{smoke}: could not make a 1x1 surface: {e}"));
+    {
+        let cr = Context::new(&surface)
+            .unwrap_or_else(|e| panic!("{smoke}: could not draw on the 1x1 surface: {e}"));
+        let (r, g, b) = colour;
+        cr.set_source_rgb(
+            f64::from(r) / 255.0,
+            f64::from(g) / 255.0,
+            f64::from(b) / 255.0,
+        );
+        cr.paint()
+            .unwrap_or_else(|e| panic!("{smoke}: could not paint the 1x1 surface: {e}"));
+    }
+    let mut file = std::fs::File::create(path)
+        .unwrap_or_else(|e| panic!("{smoke}: could not create {}: {e}", path.display()));
+    surface
+        .write_to_png(&mut file)
+        .unwrap_or_else(|e| panic!("{smoke}: could not write {}: {e}", path.display()));
+}
+
+/// Body of [`preview_images_load_through_the_scheme_under_cage`], appended to
+/// [`POINTER_PREAMBLE`] and [`EXTRAS_HELPERS`]: preview [`IM_FILE`] in place, park the pointer
+/// and capture the screen. It adds no exit code to [`POINTER_PREAMBLE`]'s.
+const IM_BODY: &str = r#"
+PREVIEW_SETTLE=3.0
+
+nvim_ex "e $IM_SOURCE"
+nvim_ex "WolfPreview"
+sleep "$PREVIEW_SETTLE"
+hsend motion 1 1
+sleep "$SETTLE"
+grim "$OUT_PNG"
+
+hsend quit
+exit 0
+"#;
+
+/// **A preview's relative image loads through the `wolf-preview` scheme, while an image named by
+/// a `file:` URI and an image reached through a symlink out of the project do not.**
+///
+/// ## The scenario
+///
+/// One launch. The project holds [`IM_FILE`], [`IM_RED_FILE`], [`IM_BLUE_FILE`] and
+/// [`IM_LINK_FILE`], a symlink to [`IM_GREEN_FILE`] in the directory that holds the project.
+/// Each image is one pixel of its colour, which the page draws [`IM_SIDE_PX`] square.
+/// [`IM_BODY`] previews [`IM_FILE`] in place with `:WolfPreview` and takes one capture. Each
+/// extent is [`colour_extent`] over the pane below its strip.
+///
+/// ## Assertions
+///
+/// Preconditions panic first. The three assertions are each evaluated and collected, and the
+/// test fails at the end listing every failed one by its ID.
+///
+/// | ID | assertion | kind |
+/// | --- | --- | --- |
+/// | — | the scenario ran and the capture exists | precondition |
+/// | S1a | the capture holds an [`IM_RED`] extent | discriminator |
+/// | S1b | the capture holds no [`IM_BLUE`] extent | discriminator |
+/// | S1c | the capture holds no [`IM_GREEN`] extent | discriminator |
+///
+/// S1a is also the measure of the other two's premise, that the page rendered and drew its
+/// images: an absent blue or green means something only beside a red that is present.
+///
+/// ## Premises
+///
+/// - Measured with the page at a `file:` base, where all three images load: each draws as an
+///   [`IM_SIDE_PX`]-pixel square of its exact colour, which [`colour_extent`] finds.
+/// - To be measured by the first run under the scheme: WebKitGTK refuses a `file:` subresource
+///   to a page whose base is the `wolf-preview` scheme.
+#[test]
+fn preview_images_load_through_the_scheme_under_cage() {
+    const SMOKE: &str = "preview_images_load_through_the_scheme_under_cage";
+
+    let runtime_dir = require_smoke_env();
+    let cwd = make_temp_cwd();
+    let outside = cwd
+        .parent()
+        .unwrap_or_else(|| panic!("{SMOKE}: the cwd {} has no parent", cwd.display()))
+        .to_path_buf();
+    let blue = cwd.join(IM_BLUE_FILE);
+    let body = im_body(&blue);
+    write_relaunch_fixtures(SMOKE, &cwd, &[(IM_FILE, body.as_str())]);
+    im_write_pixel(&cwd.join(IM_RED_FILE), IM_RED, SMOKE);
+    im_write_pixel(&blue, IM_BLUE, SMOKE);
+    im_write_pixel(&outside.join(IM_GREEN_FILE), IM_GREEN, SMOKE);
+    std::os::unix::fs::symlink(outside.join(IM_GREEN_FILE), cwd.join(IM_LINK_FILE))
+        .unwrap_or_else(|e| panic!("{SMOKE}: could not link {IM_LINK_FILE}: {e}"));
+
+    let png = runtime_dir.join("wolf_gnome_im.png");
+    clear_evidence(&png, SMOKE);
+
+    let script = format!("{EXTRAS_HELPERS}\n{IM_BODY}");
+    let mut cmd = pointer_command(&script, &cwd, &runtime_dir, &png);
+    cmd.env("IM_SOURCE", IM_FILE);
+    let status = cmd
+        .status()
+        .expect("failed to spawn `cage` for the headless preview image scenario");
+    assert_pointer_scenario_succeeded(SMOKE, status, &cwd, &png);
+
+    let below = pt_below_strip(preview_theme_pane_area());
+    let capture = decode_capture(&png, SMOKE, "the capture");
+    let extent = |colour: Rgb8| colour_extent(&capture, below, colour, IM_EXTENT_MIN_RUN_PX);
+
+    let mut failures = Vec::new();
+    let red = extent(IM_RED);
+    pt_check(&mut failures, "S1a", red.is_some(), || {
+        format!(
+            "the capture holds no #ff0000 extent: {IM_RED_FILE}, beside the source in the \
+             project, did not load through the preview scheme, or the page did not render. The \
+             pane's dark extent is {}.",
+            pt_extent_text(extent(PREVIEW_DARK_BG))
+        )
+    });
+    let blue_drawn = extent(IM_BLUE);
+    pt_check(&mut failures, "S1b", blue_drawn.is_none(), || {
+        format!(
+            "the capture holds a #0000ff extent {}: {IM_BLUE_FILE}, named by a `file:` URI, \
+             loaded, so the page still reaches the file origin.",
+            pt_extent_text(blue_drawn)
+        )
+    });
+    let green = extent(IM_GREEN);
+    pt_check(&mut failures, "S1c", green.is_none(), || {
+        format!(
+            "the capture holds a #00ff00 extent {}: {IM_LINK_FILE}, a symlink in the project to \
+             {IM_GREEN_FILE} outside it, was served.",
+            pt_extent_text(green)
+        )
+    });
+
+    assert!(
+        failures.is_empty(),
+        "{SMOKE}: {} of the three assertions failed. Capture kept at {}.\n{}",
+        failures.len(),
+        png.display(),
         failures.join("\n")
     );
 }

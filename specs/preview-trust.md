@@ -4,7 +4,7 @@ A previewed document is untrusted input. Its Markdown may carry raw HTML, which 
 
 ## 1. The content security policy
 
-Every document [`render_html`](../crates/wolf-core/src/markdown.rs) emits carries `PREVIEW_CSP` as a `<meta http-equiv="Content-Security-Policy">`, first in its head after the charset. Its directives, each with its reason:
+Every page core composes for a preview carries `PREVIEW_CSP` as a `<meta http-equiv="Content-Security-Policy">`, first in the head [`preview_head`](../crates/wolf-core/src/markdown.rs) builds, after the charset. Its directives, each with its reason:
 
 | Directive                   | Why                                                                                                              |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -16,9 +16,9 @@ Every document [`render_html`](../crates/wolf-core/src/markdown.rs) emits carrie
 | `style-src 'unsafe-inline'` | The inlined stylesheet and the highlight spans' `style` attributes apply, and a linked stylesheet file does not. |
 | `font-src data:`            | The inlined `data:` faces load, and no other font does.                                                          |
 
-The policy sets no `default-src`, so images and media are unrestricted. A relative `![](img.png)` keeps resolving from disk. The cost is that a document can load a remote image and so learn that it was previewed.
+The policy sets no `default-src`, so images and media are unrestricted. A relative `![](img.png)` resolves through the image URL scheme of [section 5](#5-the-image-url-scheme). The cost is that a document can load a remote image and so learn that it was previewed.
 
-The policy is a constant, so the head stays byte-identical across renders, as [Output: preview](architecture.md#output-preview-core--front-end) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
+The policy is part of the head core builds once, which every page of a theme shares, as [Output: preview](architecture.md#output-preview-core--front-end) requires. A browser enforces every policy a page carries, so a policy a document adds in its body can only narrow this one, never loosen it.
 
 ## 2. Page script is off
 
@@ -31,17 +31,31 @@ The app's own scripts keep running: its document-start user scripts, its script 
 
 ## 3. Navigation
 
-A front-end lets a navigation of a preview view through only when it answers a load the front-end issued into that view. Such a navigation has type `Other` and the URL of that load's base, or `about:blank` for a load with none, and each issued load admits one navigation. Each front-end loads into a preview view only core's render, through its one recording path: `loadPreviewDocument` on macOS, `load_preview_document` on GNOME.
+A front-end lets a navigation of a preview view through only when it answers a load the front-end issued into that view. Such a navigation has type `Other` and the URL of that load's base, or `about:blank` for a load with none, and each issued load admits one navigation. A load's base is the preview's `wolf-preview:` URI of [section 5](#5-the-image-url-scheme). Each front-end loads into a preview view only the page core composes, through its one recording path: `loadPreviewDocument` on macOS, `load_preview_document` on GNOME.
 
 A clicked link is cancelled and followed out of band, by the front-end's link handling, under the rules of [section 4](#4-following-a-clicked-link). Everything else is cancelled: a meta refresh, a scripted location change, a form submission, a reload, a history step and a frame. A meta refresh to the document itself arrives as a reload, and one to another URL as `Other` with a URL no load was issued for, so neither matches.
 
 ## 4. Following a clicked link
 
-A link clicked in an in-app preview is classified by the front-end's link seam, `PreviewLinkSeam` on macOS and `preview_link` on GNOME. The click scrolls to an anchor, previews a local file through core's `preview_file`, hands the link to the system, or does nothing. A launch runs whatever claims the link, and the document holding it is one the user merely previewed, such as a README in a cloned repository, so the seams hand the system only these links:
+A link clicked in an in-app preview is classified by core's [`wolf_core::preview::link`](../crates/wolf-core/src/preview/link.rs), which GNOME calls and macOS reaches through the bridge and decodes in `PreviewLinkSeam`. The click scrolls to an anchor, previews a local file through core's `preview_file`, hands the link to the system, or does nothing. A launch runs whatever claims the link, and the document holding it is one the user merely previewed, such as a README in a cloned repository, so core hands the system only these links:
 
 - Only an `http`, `https` or `mailto` link reaches the system's handler, the browser or the mail client. A link of any other scheme, such as `ssh:`, `vscode:` or `smb:`, is refused, since its handler can be any installed application.
-- A `file:` link names a local file only when its host is empty or `localhost`. Any other host is refused, since core would read the link's path on this machine.
+- A `file:` or `wolf-preview:` link names a local file only when its host is empty or `localhost`. Any other host is refused, since core would read the link's path on this machine.
 - A local file core declines to preview never reaches the system's default application. Files `git clone` writes carry no quarantine attribute, so Gatekeeper would let a linked `.command` file, app bundle or executable run in one click. On macOS a regular file whose first `PreviewLinkSeam.textSniffLength` bytes hold no zero byte opens as text in the clicked pane, and any other file or directory is revealed in Finder. On GNOME it is refused.
-- On GNOME a link reaches the launcher only for a navigation WebKitGTK reports as a user gesture: a real click reports one, and a document's scripted click does not. On macOS `WKNavigationAction` reports no gesture publicly, and with page script off a document has no way to click a link. No script of the app's clicks one on either platform, since WebKitGTK counts a click the app's own script makes as a gesture.
+- On GNOME a link reaches the launcher only for a navigation WebKitGTK reports as a user gesture, which core's `require_gesture` checks: a real click reports one, and a document's scripted click does not. On macOS `WKNavigationAction` reports no gesture publicly, and with page script off a document has no way to click a link. No script of the app's clicks one on either platform, since WebKitGTK counts a click the app's own script makes as a gesture.
 
 A link refused for its scheme, its host or a missing gesture says why in the message toast, through core's `echo_error`.
+
+## 5. The image URL scheme
+
+A preview page's base is `wolf-preview://` followed by the percent-encoded absolute path of its source, with an empty authority, as `wolf-preview:///home/u/proj/alpha.md`. A relative link or image in the page resolves against it, so a previewed document reaches no `file://` URL through its base and has no `file:` origin. A source with no absolute path has no base.
+
+Each front-end registers a handler for the `wolf-preview` scheme on its preview web views, and the handler asks core for each request, as [`WolfCore::preview_asset`](../crates/wolf-core/src/api.rs) for the requesting preview window. Core serves a file only from the preview's root: the nearest ancestor of the source's directory that is the tab's working directory, else the source's directory. A source with no absolute path has no root and gets nothing. Core refuses:
+
+- a request that is not a `wolf-preview` URI with an empty authority, or whose path is outside the root;
+- an absolute request path, once made relative to the root, and any `..` component;
+- a target whose canonical path, once symlinks resolve, is outside the canonical root;
+- anything but a regular file of an image type: `png`, `jpg`, `jpeg`, `gif`, `svg`, `webp`, `bmp`, `ico` or `avif`;
+- a file over `PREVIEW_ASSET_MAX_BYTES`.
+
+A refused request is answered as not found.

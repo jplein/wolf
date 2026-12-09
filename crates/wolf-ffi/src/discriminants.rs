@@ -607,6 +607,22 @@ pub(crate) mod restore_phase {
     }
 }
 
+/// The [`FfiPreviewLink::kind`](crate::FfiPreviewLink::kind) discriminants, mirroring the variant
+/// order of [`wolf_core::preview::link::PreviewLink`].
+pub(crate) mod preview_link_kind {
+    discriminants! {
+        u8;
+        /// Hand the URI to the platform launcher.
+        OPEN_EXTERNALLY = 0,
+        /// Scroll the loaded page to the fragment.
+        SCROLL_TO_FRAGMENT = 1,
+        /// Repoint the pane at the path through `preview_file`.
+        PREVIEW_FILE = 2,
+        /// Follow nothing; the reason says why.
+        REFUSE = 3,
+    }
+}
+
 /// Every discriminant module by name, with its constants, in declaration order: what
 /// [`wolf_ffi_discriminant_tables`](crate::wolf_ffi_discriminant_tables),
 /// [`wolf_ffi_discriminant_names`](crate::wolf_ffi_discriminant_names) and
@@ -642,4 +658,5 @@ pub(crate) const DISCRIMINANT_TABLES: &[(&str, &[(&str, u32)])] = &[
     ("terminal_flag", terminal_flag::ALL),
     ("open_kind", open_kind::ALL),
     ("restore_phase", restore_phase::ALL),
+    ("preview_link_kind", preview_link_kind::ALL),
 ];

@@ -240,8 +240,12 @@ final class PreviewTrustTests: XCTestCase {
   func testARefusedSchemeIsCancelledAndSaysSoInTheToast() {
     guard let fixture = PreviewViewFixture() else { return }
     defer { fixture.shutdown() }
-    let expected = PreviewLinkSeam.refusalMessage(PreviewLinkSeam.schemeRefusal)
-    let answer = verdict(fixture, .linkActivated, URL(string: "ssh://example.invalid/x")!)
+    let link = URL(string: "ssh://example.invalid/x")!
+    let reason = wolf_ffi_classify_preview_link(link.absoluteString, fixture.probePath).reason()
+      .toString()
+    XCTAssertFalse(reason.isEmpty, "premise: core gives a refused `ssh:` link a reason")
+    let expected = PreviewLinkSeam.refusalMessage(reason)
+    let answer = verdict(fixture, .linkActivated, link)
     XCTAssertEqual(
       answer, .cancel,
       "a clicked `ssh:` link must be cancelled, but the delegate answered \(describe(answer))")
@@ -249,8 +253,9 @@ final class PreviewTrustTests: XCTestCase {
     XCTAssertTrue(
       said,
       "a clicked `ssh:` link must say why it was refused in the toast,"
-        + " \(expected.debugDescription), but core's toast reads \(toastText(fixture).debugDescription). Empty means the"
-        + " refusal never reached core's `echo_error`; another refusal means the seam refused it"
-        + " for something other than its scheme")
+        + " \(expected.debugDescription), core's reason for it, but core's toast reads"
+        + " \(toastText(fixture).debugDescription). Empty means the refusal never reached core's"
+        + " `echo_error`; the message with no reason after it means the reason was dropped on the"
+        + " way; another reason means the link was refused for something other than its scheme")
   }
 }

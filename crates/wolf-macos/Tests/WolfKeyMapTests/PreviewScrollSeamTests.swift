@@ -48,9 +48,9 @@ final class PreviewScrollSeamTests: XCTestCase {
     targetY: 777,
     fallbackScrollY: 888)
 
-  /// The `(sourceBufnr, sourceTick)` a preview window's web view was last loaded at.
-  private func load(bufnr: Int64, tick: UInt64) -> PreviewSeam.PreviewLoad {
-    PreviewSeam.PreviewLoad(sourceBufnr: bufnr, sourceTick: tick)
+  /// The `(sourceBufnr, bodyVersion)` a preview window's web view was last loaded at.
+  private func load(bufnr: Int64, version: UInt64) -> PreviewSeam.PreviewLoad {
+    PreviewSeam.PreviewLoad(sourceBufnr: bufnr, bodyVersion: version)
   }
 
   /// The `RestoreRequest` inside a `.capture`, or `nil` (with a failure) otherwise.
@@ -70,9 +70,6 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testTuningConstantsAreTheDocumentedValues() {
     XCTAssertEqual(
-      PreviewScrollSeam.markerColumnStride, 100,
-      "markerColumnStride must mirror wolf_core::markdown::MARKER_COLUMN_STRIDE (100)")
-    XCTAssertEqual(
       PreviewScrollSeam.minEdgeThreshold, 48, accuracy: 1e-9,
       "the 48px floor is two rows of base.css's 24px baseline grid")
     XCTAssertEqual(
@@ -87,6 +84,16 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertEqual(
       PreviewScrollSeam.maxAnchorScanLines, 200,
       "the nearest-preceding-line scan is bounded at 200 steps")
+  }
+
+  // MARK: - the marker stride is core's, read across the bridge
+
+  func testTheMarkerStrideIsCores() {
+    let cores = UInt32(wolf_ffi_marker_column_stride())
+    XCTAssertEqual(
+      PreviewScrollSeam.markerColumnStride, cores,
+      "markerColumnStride must be wolf_core::markdown::MARKER_COLUMN_STRIDE as the bridge reports "
+        + "it, \(cores); another value rounds a cursor column to a marker core never emits")
   }
 
   // MARK: - anchorColumn rounds DOWN to a multiple of the marker stride
@@ -351,11 +358,11 @@ final class PreviewScrollSeamTests: XCTestCase {
   // MARK: - THE design-question-6 regression guard: the two gates are independent
 
   func testCursorOnlyChangeDoesNotArmReload() {
-    // Same window and (sourceBufnr, sourceTick), moved cursor. `PreviewLoad` has no cursor fields,
+    // Same window and (sourceBufnr, bodyVersion), moved cursor. `PreviewLoad` has no cursor fields,
     // so a cursor-only change cannot arm the HTML-reload coalescer, only the scroll one.
     let win: Int64 = 10
     let loads: [Int64: PreviewSeam.PreviewLoad] = [
-      win: PreviewSeam.PreviewLoad(sourceBufnr: 1, sourceTick: 5)
+      win: PreviewSeam.PreviewLoad(sourceBufnr: 1, bodyVersion: 5)
     ]
     XCTAssertEqual(
       Set(PreviewSeam.winsNeedingReload(current: loads, loaded: loads)),
@@ -379,8 +386,8 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testCaptureDecisionDropsWhenTheSourceBufferSwitched() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: otherBufnr, tick: 5),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: otherBufnr, version: 5),
       cursor: PreviewScrollSeam.CursorPos(line: 0, col: 0),
       cachedState: liveState,
       pendingRestore: nil)
@@ -392,27 +399,25 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "appendix.md 3000px into its middle")
   }
 
-  /// The tick is IRRELEVANT to rule 1: two freshly opened files can legitimately
-  /// share a `changedtick`, so only the bufnr may decide a navigation.
-  func testCaptureDecisionDropsOnASourceSwitchAtAnEqualTick() {
+  /// The version is IRRELEVANT to rule 1: only the bufnr may decide a navigation.
+  func testCaptureDecisionDropsOnASourceSwitchAtAnEqualVersion() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 2),
-      currentLoad: load(bufnr: otherBufnr, tick: 2),
+      previousLoad: load(bufnr: sourceBufnr, version: 2),
+      currentLoad: load(bufnr: otherBufnr, version: 2),
       cursor: knownCursor,
       cachedState: liveState,
       pendingRestore: nil)
     XCTAssertEqual(
       decision, .drop,
-      "two fresh buffers share a changedtick, so a tick-equal source switch is still "
-        + "a navigation")
+      "a version-equal source switch is still a navigation")
   }
 
   // MARK: - rule 1 WINS over rule 2 (the ordering is load-bearing)
 
   func testCaptureDecisionSourceSwitchWinsOverAPendingRestore() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: otherBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: otherBufnr, version: 6),
       cursor: knownCursor,
       cachedState: seedState,
       pendingRestore: inFlightRestore)
@@ -429,7 +434,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testCaptureDecisionFirstBindIsNotANavigation() {
     let decision = PreviewScrollSeam.captureDecision(
       previousLoad: nil,
-      currentLoad: load(bufnr: sourceBufnr, tick: 1),
+      currentLoad: load(bufnr: sourceBufnr, version: 1),
       cursor: knownCursor,
       cachedState: liveState,
       pendingRestore: nil)
@@ -448,8 +453,8 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testCaptureDecisionKeepsAnInFlightRestoreAgainstTheDocumentStartSeed() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: seedState,
       pendingRestore: inFlightRestore)
@@ -466,8 +471,8 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   func testCaptureDecisionCapturesTheSeedWhenNoRestoreIsInFlight() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: seedState,
       pendingRestore: nil)
@@ -485,8 +490,8 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// would freeze on the first captured offset and ignore every subsequent scroll.
   func testCaptureDecisionARealScrollPositionOverwritesAnInFlightRestore() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: liveState,
       pendingRestore: inFlightRestore)
@@ -503,12 +508,12 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "freeze for another")
   }
 
-  // MARK: - the ordinary edit — same buffer, bumped tick
+  // MARK: - the ordinary edit — same buffer, a later body
 
   func testCaptureDecisionCapturesAnOrdinaryEdit() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: liveState,
       pendingRestore: nil)
@@ -526,8 +531,8 @@ final class PreviewScrollSeamTests: XCTestCase {
     // Reachable before the first post() and after a `.drop`. Pins only the `pendingRestore == nil`
     // half; the other is `testCaptureDecisionNilCacheWithAPendingRestoreKeepsIt`.
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: nil,
       pendingRestore: nil)
@@ -564,8 +569,8 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// `cachedState == nil` together with a non-nil `pendingRestore`.
   func testCaptureDecisionNilCacheWithAPendingRestoreKeepsIt() {
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: knownCursor,
       cachedState: nil,
       pendingRestore: inFlightRestore)
@@ -583,8 +588,8 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testCaptureDecisionCarriesTheCursorThrough() {
     let cursor = PreviewScrollSeam.CursorPos(line: 4321, col: 199)
     let decision = PreviewScrollSeam.captureDecision(
-      previousLoad: load(bufnr: sourceBufnr, tick: 5),
-      currentLoad: load(bufnr: sourceBufnr, tick: 6),
+      previousLoad: load(bufnr: sourceBufnr, version: 5),
+      currentLoad: load(bufnr: sourceBufnr, version: 6),
       cursor: cursor,
       cachedState: liveState,
       pendingRestore: nil)
@@ -604,8 +609,8 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertEqual(
       captured(
         PreviewScrollSeam.captureDecision(
-          previousLoad: load(bufnr: sourceBufnr, tick: 5),
-          currentLoad: load(bufnr: sourceBufnr, tick: 6),
+          previousLoad: load(bufnr: sourceBufnr, version: 5),
+          currentLoad: load(bufnr: sourceBufnr, version: 6),
           cursor: knownCursor,
           cachedState: unresolvedButScrolled,
           pendingRestore: inFlightRestore)),
@@ -618,8 +623,8 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertEqual(
       captured(
         PreviewScrollSeam.captureDecision(
-          previousLoad: load(bufnr: sourceBufnr, tick: 5),
-          currentLoad: load(bufnr: sourceBufnr, tick: 6),
+          previousLoad: load(bufnr: sourceBufnr, version: 5),
+          currentLoad: load(bufnr: sourceBufnr, version: 6),
           cursor: knownCursor,
           cachedState: resolvedAtTop,
           pendingRestore: inFlightRestore)),
@@ -1138,49 +1143,25 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   // MARK: - in-place-update fixtures
 
-  /// `render_html`'s FIXED wrapper up to AND INCLUDING the `<body …>` open tag — i.e.
-  /// exactly the prefix whose UTF-8 count a ``PreviewScrollSeam/DocumentSplit``'s
-  /// `headLength` reports. Transcribed from the `format!` in
-  /// `crates/wolf-core/src/markdown.rs` (`render_html`), with the giant
-  /// `{INTER_FONT_FACE}{MATH_FONT_FACE}{BASE_CSS}{MATH_CSS}{theme}{width_css}`
-  /// concatenation standing in as one short `head` string.
-  ///
-  /// Written out VERBATIM rather than derived from `splitDocument`, so a bug in the
-  /// scan cannot define its own expected value into existence.
-  private func headPrefix(head: String = "CSS") -> String {
-    "<!doctype html><html><head><meta charset=\"utf-8\"><style>\(head)</style></head>"
-      + "<body class=\"wolf-markdown\">"
-  }
-
-  /// A whole preview document in that wrapper's shape.
-  private func document(head: String = "CSS", body: String) -> String {
-    headPrefix(head: head) + body + "</body></html>"
-  }
-
-  /// The `headLength` a split of `document(head:body:)` must report.
-  private func headLength(head: String = "CSS") -> Int {
-    headPrefix(head: head).utf8.count
-  }
-
-  /// What is COMMITTED in a preview web view currently showing `document(head:)` for
-  /// `bufnr` — the `previewLiveDocuments[win]` input to `updateStrategy`.
-  private func live(bufnr: Int64, head: String = "CSS") -> PreviewScrollSeam.LiveDocument {
-    PreviewScrollSeam.LiveDocument(sourceBufnr: bufnr, headLength: headLength(head: head))
+  /// What is COMMITTED in a preview web view currently showing a page for `bufnr` — the
+  /// `previewLiveDocuments[win]` input to `updateStrategy`.
+  private func live(bufnr: Int64) -> PreviewScrollSeam.LiveDocument {
+    PreviewScrollSeam.LiveDocument(sourceBufnr: bufnr)
   }
 
   /// `updateStrategy` with the "ordinary same-buffer edit" defaults, so each test below
   /// varies exactly the ONE input it is about.
   private func strategy(
-    html: String,
+    body: String,
     bufnr: Int64,
-    tick: UInt64 = 6,
+    version: UInt64 = 6,
     liveDocument: PreviewScrollSeam.LiveDocument?,
     loadInFlight: Bool = false,
     hasPendingFragment: Bool = false
   ) -> PreviewScrollSeam.UpdateStrategy {
     PreviewScrollSeam.updateStrategy(
-      html: html,
-      currentLoad: load(bufnr: bufnr, tick: tick),
+      body: body,
+      currentLoad: load(bufnr: bufnr, version: version),
       liveDocument: liveDocument,
       loadInFlight: loadInFlight,
       hasPendingFragment: hasPendingFragment)
@@ -1199,184 +1180,12 @@ final class PreviewScrollSeamTests: XCTestCase {
     return body
   }
 
-  // MARK: - splitDocument: the real wrapper splits into (head length, body)
-
-  func testSplitDocumentExtractsTheBodyOfTheRealWrapper() {
-    let body = "<h1 id=\"title\">Title</h1><p>text</p>"
-    let split = PreviewScrollSeam.splitDocument(document(body: body))
-    XCTAssertEqual(
-      split,
-      PreviewScrollSeam.DocumentSplit(headLength: headLength(), body: body),
-      "splitDocument must carve render_html's fixed "
-        + "`<!doctype html><html><head>…</head><body class=\"wolf-markdown\">{body}"
-        + "</body></html>` wrapper into the body's INNER html plus the UTF-8 length of "
-        + "everything up to and INCLUDING the `<body …>` open tag")
-    XCTAssertFalse(
-      split?.body.hasPrefix("<body") ?? true,
-      "the `<body …>` open tag belongs to the HEAD side of the split — including it "
-        + "would make replaceChildren nest a second body inside the live one")
-    XCTAssertFalse(
-      split?.body.hasSuffix("</body>") ?? true,
-      "the wrapper's closing tag is a delimiter, not content")
-  }
-
-  // MARK: - splitDocument: an empty document is the RPC-failure sentinel
-
-  func testSplitDocumentReturnsNilForEmptyHTML() {
-    XCTAssertNil(
-      PreviewScrollSeam.splitDocument(""),
-      "`WolfCore::render_preview` returns \"\" when the Neovim RPC fails, and an empty "
-        + "document must NEVER be swapped into a live preview — returning nil is what "
-        + "sends that tick down updateStrategy rule 5 to the (unchanged) full path")
-  }
-
-  // MARK: - splitDocument: a document with no body element cannot be split
-
-  func testSplitDocumentReturnsNilWithoutABodyTag() {
-    XCTAssertNil(
-      PreviewScrollSeam.splitDocument("<!doctype html><html><head></head></html>"),
-      "with no `<body` there is nothing to swap; the wrapper must have changed shape, "
-        + "so degrade to a full load rather than guess")
-    XCTAssertNil(
-      PreviewScrollSeam.splitDocument("<p>a bare fragment with no wrapper at all</p>"),
-      "a fragment is not a document — splitDocument must not treat the whole string as "
-        + "a body")
-  }
-
-  // MARK: - splitDocument: an unterminated body cannot be split
-
-  func testSplitDocumentReturnsNilWithoutAClosingBodyTag() {
-    XCTAssertNil(
-      PreviewScrollSeam.splitDocument(
-        "<!doctype html><html><head></head><body class=\"wolf-markdown\">truncated"),
-      "a truncated document has no closing `</body>`, so there is no way to know where "
-        + "the body ends — full load")
-    XCTAssertNil(
-      PreviewScrollSeam.splitDocument("</body><body class=\"wolf-markdown\">inverted"),
-      "a `</body>` that PRECEDES the open tag does not close it; the closing tag must "
-        + "be found at or after the open tag or the substring range would be inverted")
-  }
-
-  // MARK: - splitDocument: the LAST `</body>` wins (raw HTML passthrough)
-
-  func testSplitDocumentUsesTheLastClosingBodyTag() {
-    // pulldown-cmark passes raw HTML through (`markdown_options()` has no disable flag), so a body
-    // can hold a literal `</body>`; the wrapper's own closing tag is always the last one.
-    let body = "<p>before</p></body><p>after</p>"
-    let split = PreviewScrollSeam.splitDocument(document(body: body))
-    XCTAssertEqual(
-      split?.body, body,
-      "the scan must take the LAST `</body>` — taking the first would truncate the "
-        + "document at a user-authored literal and silently drop everything after it")
-    XCTAssertTrue(
-      split?.body.contains("</body>") ?? false,
-      "the embedded literal must survive INSIDE the extracted body, untouched")
-  }
-
-  // MARK: - splitDocument: the FIRST `<body` wins (raw HTML passthrough)
-
-  /// The mirror image of ``testSplitDocumentUsesTheLastClosingBodyTag``, and the other
-  /// half of the scan's deliberate first-open / last-close asymmetry. Raw HTML passes
-  /// straight through pulldown-cmark, so a source file can put a literal `<body` into
-  /// the RENDERED BODY just as easily as a literal `</body>` — but any such tag is
-  /// always AFTER the wrapper's own open tag, which is why the FIRST one is the
-  /// wrapper's.
-  func testSplitDocumentUsesTheFirstOpeningBodyTag() {
-    let body = "<p>before</p><body class=\"from-the-source-file\"><p>after</p>"
-    let split = PreviewScrollSeam.splitDocument(document(body: body))
-    XCTAssertEqual(
-      split?.headLength, headLength(),
-      "headLength must be measured through the WRAPPER's open tag. Taking the LAST "
-        + "`<body` instead would report a head that runs into the middle of the "
-        + "content, so rule 6's `did the head change?` comparison would start tracking "
-        + "the body's text and every keystroke would look like a head change")
-    XCTAssertEqual(
-      split?.body, body,
-      "and the body extracted from the wrapper's open tag is the WHOLE body: taking a "
-        + "later `<body` would silently drop everything the user wrote before their "
-        + "literal tag")
-    XCTAssertTrue(
-      split?.body.contains("<body") ?? false,
-      "the embedded literal must survive INSIDE the extracted body, untouched — "
-        + "splitDocument is a scan, not a parser, and the page's DOMParser is what "
-        + "decides what a nested `<body` means")
-  }
-
-  // MARK: - splitDocument: a `<body>` carrying no attributes at all
-
-  /// The scan finds the first `>` AFTER the first `<body`, so it must not depend on
-  /// an attribute being present to terminate the open tag. `render_html` emits
-  /// `<body class="wolf-markdown">`, but a render change need not, and an
-  /// attribute-dependent scan would fail by
-  /// returning a WRONG split rather than `nil` — the one failure mode rule 5's
-  /// degrade-to-full-load safety net cannot catch.
-  func testSplitDocumentHandlesABodyTagWithNoAttributes() {
-    let prefix = "<!doctype html><html><head><style>CSS</style></head><body>"
-    let body = "<p>content</p>"
-    let split = PreviewScrollSeam.splitDocument(prefix + body + "</body></html>")
-    XCTAssertEqual(
-      split,
-      PreviewScrollSeam.DocumentSplit(headLength: prefix.utf8.count, body: body),
-      "a bare `<body>` must split exactly like `<body class=\"wolf-markdown\">`: the "
-        + "head runs up to and INCLUDING the tag's own `>`, and the body is everything "
-        + "after it")
-    XCTAssertFalse(
-      split?.body.hasPrefix(">") ?? true,
-      "the open tag's `>` belongs to the HEAD side of the split — leaving it on the "
-        + "body side would prepend a stray `>` text node to the live document on every "
-        + "in-place swap")
-  }
-
-  // MARK: - splitDocument: MathML and highlight spans survive byte-for-byte
-
-  func testSplitDocumentPreservesMathMLAndHighlightSpans() {
-    // What the in-place DOMParser path must reproduce: MathRenderer's inline `<math>`, the
-    // CodeHighlighter's inline-styled spans, and the `.wolf-src` position markers.
-    let body =
-      "<span class=\"wolf-src\" id=\"wl-1-0\" data-line=\"1\" data-col=\"0\"></span>"
-      + "<math><mi>x</mi><mo>&#8804;</mo><mn>2</mn></math>"
-      + "<pre><code><span style=\"color:#ff0000;font-weight:bold\">fn</span></code></pre>"
-    let split = PreviewScrollSeam.splitDocument(document(body: body))
-    XCTAssertEqual(
-      split?.body, body,
-      "splitDocument is a SCAN, not a parser: it must never sanitize, re-encode or "
-        + "normalize the body. The markers are what `resolve` looks up by id, the "
-        + "inline styles are the only thing an appearance flip actually changes, and "
-        + "the `<math>` markup is ordinary HTML-parser input")
-  }
-
-  // MARK: - splitDocument: headLength tracks the head, in UTF-8 BYTES
-
-  func testSplitDocumentHeadLengthChangesWithTheHeadContent() {
-    let body = "<p>same</p>"
-    let short = PreviewScrollSeam.splitDocument(document(head: "A", body: body))
-    let long = PreviewScrollSeam.splitDocument(document(head: "AAAA", body: body))
-    XCTAssertEqual(short?.body, body, "the body is unaffected by the head")
-    XCTAssertEqual(long?.body, body, "the body is unaffected by the head")
-    XCTAssertEqual(
-      (long?.headLength ?? 0) - (short?.headLength ?? 0), 3,
-      "headLength must track the head's content exactly — it is the ONLY detector "
-        + "updateStrategy rule 6 has for `the CSS changed, so a body-only swap would "
-        + "leave stale styles`")
-
-    // The wrapper is `format!`ed from a Rust `String`, so the UTF-8 length matters; a non-ASCII
-    // head makes the UTF-8 and UTF-16 counts disagree.
-    let prefix = headPrefix(head: "—")
-    let split = PreviewScrollSeam.splitDocument(document(head: "—", body: body))
-    XCTAssertEqual(
-      split?.headLength, prefix.utf8.count,
-      "headLength is a UTF-8 BYTE count, matching the Rust side's notion of length")
-    XCTAssertNotEqual(
-      prefix.utf8.count, prefix.count,
-      "this fixture only pins the UTF-8 rule if the two counts actually differ")
-  }
-
   // MARK: - updateStrategy rule 1: a pending fragment must navigate
 
   func testUpdateStrategyFullLoadWhenAFragmentIsPending() {
     XCTAssertEqual(
       strategy(
-        html: document(body: "<p>edited</p>"),
+        body: "<p>edited</p>",
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         hasPendingFragment: true),
@@ -1392,7 +1201,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testUpdateStrategyFullLoadWhenALoadIsInFlight() {
     XCTAssertEqual(
       strategy(
-        html: document(body: "<p>edited</p>"),
+        body: "<p>edited</p>",
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: true),
@@ -1410,7 +1219,7 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testUpdateStrategyFullLoadOnFirstBind() {
     XCTAssertEqual(
       strategy(
-        html: document(body: "<p>first</p>"),
+        body: "<p>first</p>",
         bufnr: sourceBufnr,
         liveDocument: nil),
       .fullLoad,
@@ -1425,101 +1234,55 @@ final class PreviewScrollSeamTests: XCTestCase {
   func testUpdateStrategyFullLoadWhenTheSourceBufferSwitched() {
     XCTAssertEqual(
       strategy(
-        html: document(body: "<p>the other file</p>"),
+        body: "<p>the other file</p>",
         bufnr: otherBufnr,
-        tick: 5,
         liveDocument: live(bufnr: sourceBufnr)),
       .fullLoad,
       "the committed document belongs to another SOURCE BUFFER, so this is a "
         + "navigation and the new file must open at its TOP — the source-switch reset, mirrored "
-        + "at the strategy layer. Note the ticks are EQUAL here: two freshly opened "
-        + "files can legitimately share a changedtick, so only the bufnr may decide")
+        + "at the strategy layer")
   }
 
-  // MARK: - updateStrategy rule 5: an unsplittable document
+  // MARK: - updateStrategy: the typing path carries the pushed body verbatim
 
-  func testUpdateStrategyFullLoadWhenTheHTMLCannotBeSplit() {
+  func testInPlaceCarriesTheBodyVerbatim() {
+    let body =
+      "<h1 id=\"t\">T</h1><p><math display=\"block\"><mi>x</mi></math></p>"
+      + "<pre><code class=\"language-go\"><span style=\"color:#ff7b72\">func</span></code></pre>"
+    let decision = strategy(body: body, bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr))
+    guard let carried = inPlaceBody(decision) else { return }
     XCTAssertEqual(
-      strategy(html: "", bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr)),
-      .fullLoad,
-      "`render_preview` returns \"\" on an RPC failure; there is no body to swap, so "
-        + "the tick degrades to exactly today's behavior")
-    XCTAssertEqual(
-      strategy(
-        html: "<!doctype html><html><head></head></html>",
-        bufnr: sourceBufnr,
-        liveDocument: live(bufnr: sourceBufnr)),
-      .fullLoad,
-      "a wrapper whose `<body>` cannot be located must degrade to a full load, never "
-        + "to breakage — that is what keeps splitDocument's coupling to render_html's "
-        + "wrapper safe")
+      carried, body,
+      "same source buffer, nothing in flight, no fragment pending: the keystroke path, and "
+        + "the whole reason this strategy exists. The carried payload must be the pushed body "
+        + "exactly, MathML and highlight spans included; an empty or altered payload swaps the "
+        + "wrong content into the page")
   }
 
-  // MARK: - updateStrategy rule 6: the head-is-invariant premise, self-enforcing
+  // MARK: - updateStrategy: the VERSION is not an input to this decision
 
-  func testUpdateStrategyFullLoadWhenTheHeadLengthChanged() {
-    let html = document(head: "CSS-AND-MORE", body: "<p>edited</p>")
-    XCTAssertEqual(
-      strategy(html: html, bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr)),
-      .fullLoad,
-      "a body-only swap leaves the committed document's `<head>` in place, so a "
-        + "changed head would mean stale CSS. Today this is unreachable — the in-app "
-        + "preview pins PreviewTheme::Default + WidthMode::Full, so the head is "
-        + "byte-identical on every render, INCLUDING across a dark/light flip — but "
-        + "encoding it as a RULE makes the premise self-enforcing rather than "
-        + "comment-only")
-    XCTAssertEqual(
-      strategy(
-        html: html,
-        bufnr: sourceBufnr,
-        liveDocument: live(bufnr: sourceBufnr, head: "CSS-AND-MORE")),
-      .inPlace(body: "<p>edited</p>"),
-      "and the head length is what flipped it: the same html against a live document "
-        + "whose head MATCHES is an ordinary in-place update")
-  }
-
-  // MARK: - updateStrategy rule 7: the typing path
-
-  func testUpdateStrategyInPlaceForAnOrdinaryEdit() {
-    let body = "<p>the user just typed a character</p>"
-    XCTAssertEqual(
-      strategy(
-        html: document(body: body),
-        bufnr: sourceBufnr,
-        liveDocument: live(bufnr: sourceBufnr)),
-      .inPlace(body: body),
-      "same source buffer, nothing in flight, no fragment pending, a splittable "
-        + "document with an unchanged head: the keystroke path, and the whole reason "
-        + "this strategy exists. The carried payload is the body's INNER html, which "
-        + "is what `__wolfUpdate` DOMParses and replaceChildren-s in")
-  }
-
-  // MARK: - updateStrategy: the TICK is not an input to this decision
-
-  func testUpdateStrategyInPlaceIgnoresTheTick() {
+  func testUpdateStrategyInPlaceIgnoresTheVersion() {
     let body = "<p>edited</p>"
-    for tick: UInt64 in [1, 2, 99] {
+    for version: UInt64 in [1, 2, 99] {
       XCTAssertEqual(
         strategy(
-          html: document(body: body),
+          body: body,
           bufnr: sourceBufnr,
-          tick: tick,
+          version: version,
           liveDocument: live(bufnr: sourceBufnr)),
         .inPlace(body: body),
-        "LiveDocument is deliberately (sourceBufnr, headLength) with NO tick: what is "
-          + "committed is a DOCUMENT, and how many edits it is behind is irrelevant to "
-          + "whether its body can be swapped. Two ticks apart, or ninety-eight, is "
-          + "still an in-place update (tick=\(tick))")
+        "LiveDocument deliberately carries NO version: what is committed is a DOCUMENT, and "
+          + "how many bodies it is behind is irrelevant to whether its body can be swapped "
+          + "(version=\(version))")
     }
   }
 
-  // MARK: - updateStrategy: the rules are ORDERED (rule 1 over rule 7)
+  // MARK: - updateStrategy: the rules are ORDERED (rule 1 over the typing path)
 
   func testUpdateStrategyRuleOrderFragmentBeatsAValidInPlace() {
-    let html = document(body: "<p>edited</p>")
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: "<p>edited</p>",
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         hasPendingFragment: true),
@@ -1528,7 +1291,7 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "fragment alone must still force a navigation")
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: "<p>edited</p>",
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         hasPendingFragment: false),
@@ -1537,21 +1300,19 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "provably what decided it, not some incidental mismatch")
   }
 
-  // MARK: - updateStrategy: the rules are ORDERED (rule 4 over rule 6/7)
+  // MARK: - updateStrategy: the rules are ORDERED (rule 4 over the typing path)
 
-  func testUpdateStrategyRuleOrderSourceSwitchBeatsAMatchingHeadLength() {
-    let html = document(body: "<p>the other file</p>")
+  func testUpdateStrategyRuleOrderSourceSwitchBeatsAnInPlaceCandidate() {
+    let body = "<p>the other file</p>"
     XCTAssertEqual(
-      strategy(html: html, bufnr: otherBufnr, liveDocument: live(bufnr: sourceBufnr)),
+      strategy(body: body, bufnr: otherBufnr, liveDocument: live(bufnr: sourceBufnr)),
       .fullLoad,
-      "the head lengths MATCH (every in-app preview shares the same constant head), so "
-        + "rule 6 is satisfied and only rule 4 stands between a cross-file link and an "
-        + "in-place swap that would open the new file at the old one's scroll offset — "
-        + "what the source-switch reset prevents, reached through the new path")
+      "only rule 4 stands between a cross-file link and an in-place swap that would open the "
+        + "new file at the old one's scroll offset — what the source-switch reset prevents")
     XCTAssertEqual(
-      strategy(html: html, bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr)),
-      .inPlace(body: "<p>the other file</p>"),
-      "and the bufnr is provably what decided it: the identical html against a live "
+      strategy(body: body, bufnr: sourceBufnr, liveDocument: live(bufnr: sourceBufnr)),
+      .inPlace(body: body),
+      "and the bufnr is provably what decided it: the identical body against a live "
         + "document for the SAME buffer goes in place")
   }
 
@@ -1559,28 +1320,28 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   /// Both flags are true at once in a real, reachable sequence: a cross-file
   /// `other.md#anchor` click stashes the fragment in `pendingPreviewFragments` AND
-  /// issues the `loadHTMLString` that sets `previewLoadsInFlight`, and a keystroke
+  /// issues the `loadHTMLString` that sets `previewLoadsInFlight`, and a pushed body
   /// arriving before that load's `didFinish` sees both. Each must force `.fullLoad` on
   /// its own, for its own reason — the fragment because it is delivered from
   /// `previewDidFinishLoad`, which an in-place update never fires; the in-flight load
   /// because the swap would be discarded by the navigation and would race its restore.
   /// If one silently masked the other, removing the masked rule would look harmless.
   func testUpdateStrategyFullLoadWhenALoadIsInFlightAndAFragmentIsPending() {
-    let html = document(body: "<p>edited</p>")
+    let body = "<p>edited</p>"
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: body,
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: true,
         hasPendingFragment: true),
       .fullLoad,
-      "a keystroke landing while a fragment-carrying load is still in flight must "
+      "a body landing while a fragment-carrying load is still in flight must "
         + "navigate — the anchor would otherwise be stranded AND the swap would race "
         + "the outstanding load's didFinish restore")
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: body,
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: true,
@@ -1589,7 +1350,7 @@ final class PreviewScrollSeamTests: XCTestCase {
       "the in-flight load ALONE is enough (rule 2), with no fragment to help it")
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: body,
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: false,
@@ -1599,42 +1360,15 @@ final class PreviewScrollSeamTests: XCTestCase {
         + "help it — so neither rule is merely riding on the other")
     XCTAssertEqual(
       strategy(
-        html: html,
+        body: body,
         bufnr: sourceBufnr,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: false,
         hasPendingFragment: false),
-      .inPlace(body: "<p>edited</p>"),
+      .inPlace(body: body),
       "the control: with BOTH flags cleared these otherwise identical inputs are a "
         + "textbook in-place update, so the three .fullLoad results above are provably "
         + "caused by the flags and not by some incidental mismatch")
-  }
-
-  // MARK: - the in-place payload sheds the ~965 KiB base64 head
-
-  func testUpdateStrategyInPlaceCarriesTheExactBodyNotTheWholeDocument() {
-    let head = "@font-face{font-family:Inter;src:url(data:font/woff2;base64,AAAABBBB)}"
-    let body = "<p>edited</p>"
-    let html = document(head: head, body: body)
-    let decision = strategy(
-      html: html,
-      bufnr: sourceBufnr,
-      liveDocument: live(bufnr: sourceBufnr, head: head))
-    guard let carried = inPlaceBody(decision) else { return }
-    XCTAssertEqual(carried, body, "the payload is the body's inner html, exactly")
-    XCTAssertTrue(
-      html.contains("@font-face") && html.contains("<style"),
-      "this fixture is only meaningful if the whole document really does carry the "
-        + "head payload")
-    for shed in ["<style", "@font-face", "base64", "<!doctype", "<head"] {
-      XCTAssertFalse(
-        carried.contains(shed),
-        "the in-place payload must NOT carry `\(shed)`. The real head inlines two "
-          + "woff2 faces as ~965 KiB of base64; re-shipping that across the WKWebView "
-          + "IPC boundary and re-parsing it as CSS at the reload coalescer's ~33ms "
-          + "cadence — ~30 MB/s while the user types — is the cost the in-place path "
-          + "exists to remove: \(carried)")
-    }
   }
 
   // MARK: - composition: the two gates must AGREE on a real source switch
@@ -1648,11 +1382,11 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// body into the old document, or restore the old file's offset into the new one.
   /// Both break the source-switch reset.
   func testASourceSwitchIsBothAFullLoadAndADrop() {
-    let previous = load(bufnr: sourceBufnr, tick: 5)
-    let current = load(bufnr: otherBufnr, tick: 5)
+    let previous = load(bufnr: sourceBufnr, version: 5)
+    let current = load(bufnr: otherBufnr, version: 6)
     XCTAssertEqual(
       PreviewScrollSeam.updateStrategy(
-        html: document(body: "<p>the other file</p>"),
+        body: "<p>the other file</p>",
         currentLoad: current,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: false,
@@ -1667,10 +1401,9 @@ final class PreviewScrollSeamTests: XCTestCase {
         cachedState: liveState,
         pendingRestore: nil),
       .drop,
-      "and the capture gate — which the full path then consults, exactly as it does "
-        + "today — must drop the previous file's offset. The source-switch reset is "
-        + "guaranteed DOUBLY, and that redundancy is deliberate: neither gate may be "
-        + "removed on the strength of the other")
+      "and the capture gate — which the full path then consults — must drop the previous "
+        + "file's offset. The source-switch reset is guaranteed DOUBLY, and that redundancy is "
+        + "deliberate: neither gate may be removed on the strength of the other")
   }
 
   // MARK: - composition: captureDecision is a FULL-LOAD-ONLY concern
@@ -1688,18 +1421,18 @@ final class PreviewScrollSeamTests: XCTestCase {
   /// assertion records what the full path WOULD have captured, so a reader can see the
   /// two paths are answering different questions rather than duplicating one.
   func testAnOrdinaryEditIsInPlaceAndNeverConsultsCaptureDecision() {
-    let previous = load(bufnr: sourceBufnr, tick: 5)
-    let current = load(bufnr: sourceBufnr, tick: 6)
+    let previous = load(bufnr: sourceBufnr, version: 5)
+    let current = load(bufnr: sourceBufnr, version: 6)
     let body = "<p>edited</p>"
     XCTAssertEqual(
       PreviewScrollSeam.updateStrategy(
-        html: document(body: body),
+        body: body,
         currentLoad: current,
         liveDocument: live(bufnr: sourceBufnr),
         loadInFlight: false,
         hasPendingFragment: false),
       .inPlace(body: body),
-      "a keystroke in the same buffer takes the in-place branch, which issues "
+      "a pushed body for the same buffer takes the in-place branch, which issues "
         + "callAsyncJavaScript(__wolfUpdate) and touches NONE of the capture/restore "
         + "machinery")
     XCTAssertEqual(
@@ -1713,8 +1446,8 @@ final class PreviewScrollSeamTests: XCTestCase {
       PreviewScrollSeam.RestoreRequest(
         cursor: knownCursor, targetY: liveState.anchorTop, fallbackScrollY: liveState.scrollY),
       "captureDecision still answers this correctly and is still exercised on every "
-        + "full load — first bind, source switch, pending fragment, in-flight load, "
-        + "unsplittable HTML and failure recovery. It is unchanged, not retired")
+        + "full load — first bind, source switch, pending fragment, in-flight load and "
+        + "failure recovery")
   }
 
   // MARK: - inPlaceUpdateJS analysis helpers
@@ -2146,24 +1879,24 @@ final class PreviewScrollSeamTests: XCTestCase {
 
   // MARK: - loadCommitOutcome fixtures
 
-  /// The head string identifying the descriptor full load N stages in
+  /// The source buffer of the descriptor full load N stages in
   /// `pendingPreviewDocuments[win]` while it navigates.
-  private let documentNHead = "CSS-N"
-  /// The head string identifying the descriptor the NEXT coalescer tick's full load
-  /// (N+1) overwrites that pending slot with, while N is STILL navigating.
-  private let documentNPlus1Head = "CSS-N-PLUS-1"
+  private let documentNBufnr: Int64 = 21
+  /// The source buffer of the descriptor the NEXT coalescer tick's full load (N+1)
+  /// overwrites that pending slot with, while N is STILL navigating.
+  private let documentNPlus1Bufnr: Int64 = 22
 
   /// Load N's pending descriptor. The straddling descriptors carry deliberately
-  /// DIFFERENT head lengths, purely as identity tags: in production the head is
-  /// invariant (`updateStrategy` rule 6), but a test that cannot tell D_N from D_N+1
-  /// cannot tell a correct commit from the straddling-load defect's commit of the wrong one.
+  /// DIFFERENT source buffers, purely as identity tags: a test that cannot tell D_N from
+  /// D_N+1 cannot tell a correct commit from the straddling-load defect's commit of the
+  /// wrong one.
   private var documentN: PreviewScrollSeam.LiveDocument {
-    live(bufnr: sourceBufnr, head: documentNHead)
+    live(bufnr: documentNBufnr)
   }
 
   /// Load N+1's pending descriptor.
   private var documentNPlus1: PreviewScrollSeam.LiveDocument {
-    live(bufnr: sourceBufnr, head: documentNPlus1Head)
+    live(bufnr: documentNPlus1Bufnr)
   }
 
   /// `loadCommitOutcome` with every argument labelled at the call site, mirroring the
@@ -2219,30 +1952,22 @@ final class PreviewScrollSeamTests: XCTestCase {
       return XCTFail("expected a .commit outcome, got \(outcome)")
     }
     XCTAssertEqual(
-      committed?.sourceBufnr, sourceBufnr,
+      committed?.sourceBufnr, documentNPlus1Bufnr,
       "the committed descriptor must be the EXACT pending value, passed through whole")
-    XCTAssertEqual(
-      committed?.headLength, documentNPlus1.headLength,
-      "including its headLength — rule 6 compares against it, so a wrong one would "
-        + "either wedge the preview into permanent full loads or authorize a body-only "
-        + "swap against stale CSS")
     XCTAssertNotEqual(
       outcome, .commit(documentN),
       "committing the SUPERSEDED load's descriptor is the mirror image of the straddling-load "
         + "defect: the live slot would describe a document the web view is not showing")
   }
 
-  // MARK: - the LAST load, succeeded, nothing splittable => .commit(nil)
+  // MARK: - the LAST load, succeeded, nothing staged => .commit(nil)
 
-  /// `splitDocument` returns nil for the `""` a failed `render_preview` yields, so the
-  /// caller stages NO pending descriptor even though the navigation itself succeeds.
-  /// The commit must then clear the live slot: an unsplittable document must never
-  /// become a live document, or rule 6 would compare against a headLength that
-  /// describes nothing on screen.
-  func testLoadCommitOutcomeCommitsNilForAnUnsplittableDocument() {
+  /// A load that staged NO pending descriptor commits nothing live: the commit must clear
+  /// the live slot, so that no descriptor describes a document the web view is not showing.
+  func testLoadCommitOutcomeCommitsNilWhenNothingWasStaged() {
     XCTAssertEqual(
       commitOutcome(remaining: 0, pending: nil, succeeded: true), .commit(nil),
-      "a successful load with no splittable document commits `nil`, which positively "
+      "a successful load with no staged descriptor commits `nil`, which positively "
         + "CLEARS the live slot and sends the next update back down the full-load path")
   }
 
@@ -2364,8 +2089,8 @@ final class PreviewScrollSeamTests: XCTestCase {
       // flight) alone stops the straddling-load defect's body swap into a doomed document.
       XCTAssertEqual(
         strategy(
-          html: document(body: "<p>a third keystroke</p>"),
-          bufnr: sourceBufnr,
+          body: "<p>a third keystroke</p>",
+          bufnr: alreadyShowing.sourceBufnr,
           liveDocument: liveSlot,
           loadInFlight: remaining > 0),
         .fullLoad,
@@ -2389,12 +2114,12 @@ final class PreviewScrollSeamTests: XCTestCase {
       let nextBody = "<p>after the straddle</p>"
       XCTAssertEqual(
         strategy(
-          html: document(head: documentNPlus1Head, body: nextBody),
-          bufnr: sourceBufnr,
+          body: nextBody,
+          bufnr: documentNPlus1Bufnr,
           liveDocument: liveSlot,
           loadInFlight: remaining > 0),
         .inPlace(body: nextBody),
-        "\(flavor): a correct live descriptor is what lets rule 3 and rule 6 pass; wiping it "
+        "\(flavor): a correct live descriptor is what lets rules 3 and 4 pass; wiping it "
           + "in step 6 is what made the straddling-load defect pay for one more full load")
     }
   }
@@ -2417,11 +2142,11 @@ final class PreviewScrollSeamTests: XCTestCase {
     XCTAssertNotEqual(
       discard, commitNothing,
       "the distinction the straddling-load defect missed: a FAILED last load leaves "
-        + "the live document alone, a SUCCESSFUL one with nothing splittable erases it")
+        + "the live document alone, a SUCCESSFUL one with nothing staged erases it")
     XCTAssertNotEqual(
       stillOutstanding, commitNothing,
-      "a superseded load's callback must never be mistaken for the commit of an "
-        + "unsplittable document")
+      "a superseded load's callback must never be mistaken for the commit of a load "
+        + "that staged nothing")
     XCTAssertNotEqual(
       commitNothing, .commit(documentN),
       "and the commit payload participates in equality, so committing a descriptor is "

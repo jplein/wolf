@@ -1,8 +1,7 @@
 //! A preview pane's web view: created on the pane's host when the pane becomes a preview and
-//! dropped when it stops, framed below the strip, and filled by the coalesced render pass.
+//! dropped when it stops, framed below the strip, and filled with the body core pushes.
 //!
-//! Its pure seams are `head_offset`, `body_inner`, `preview_swap_payload` and
-//! `preview_swap_script`.
+//! Its pure seams are `preview_swap_payload` and `preview_swap_script`.
 //!
 //! ## A press on the page
 //!
@@ -16,9 +15,18 @@
 //! WebKit owning the sequence no drag or release would follow a forwarded press. It
 //! NEVER claims the sequence, because a claim stops the press before WebKit sees it,
 //! and the link click and the drag selection go with it.
+//!
+//! ## The image URL scheme
+//!
+//! A page's base is a `wolf-preview:` URI, so its images reach [`serve_preview_asset`], which
+//! the default `webkit6::WebContext` runs for [`PREVIEW_SCHEME`] once the first preview view
+//! is made. The handler finds the requesting view's pane in a per-thread registry that
+//! [`PaneInner::sync_preview_view`] keeps, and asks core for the image through
+//! `WolfCore::preview_asset`, which serves it under its guard
+//! (`specs/preview-trust.md#5-the-image-url-scheme`).
 
-use std::rc::Rc;
-use std::time::Instant;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
 
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -26,164 +34,131 @@ use gtk::{gio, glib};
 // with `adw::prelude::*` and makes every `WidgetExt` method ambiguous.
 use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 
+use wolf_core::markdown::{preview_page, PreviewTheme};
+use wolf_core::preview::link::{self, PreviewLink};
+use wolf_core::preview::PREVIEW_SCHEME;
 use wolf_core::WolfCore;
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
 use crate::frame_stats::Bucket;
 use crate::layout::PaneId;
-use crate::preview_coalescer::RenderDecision;
-use crate::preview_link::{self, PreviewLink};
+use crate::preview_link;
 use crate::preview_ui::{self, AppLoads, DocumentUpdate, PreviewFilePress, PreviewLoad};
 use crate::preview_width;
 use crate::refusal;
 
 use super::{launch_uri, px, PaneInner};
 
-/// One pane whose preview document has to be re-rendered on this pass, with
-/// everything the render and the load need — all of it read in ONE `panes` borrow.
+/// One live preview view, the pane view it belongs to and its pane, as
+/// [`serve_preview_asset`] looks a request's view up.
+type PreviewViewEntry = (glib::WeakRef<webkit6::WebView>, Weak<PaneInner>, PaneId);
+
+thread_local! {
+    /// Every live preview view on this thread, which is GTK's main thread.
+    static PREVIEW_VIEWS: RefCell<Vec<PreviewViewEntry>> = const { RefCell::new(Vec::new()) };
+    /// Whether [`PREVIEW_SCHEME`]'s handler is registered on the default web context.
+    static SCHEME_REGISTERED: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Registers [`serve_preview_asset`] for [`PREVIEW_SCHEME`] on the default web context, once.
+fn register_preview_scheme() {
+    if SCHEME_REGISTERED.get() {
+        return;
+    }
+    let Some(context) = webkit6::WebContext::default() else {
+        stderr_line!("wolf-gnome: no default web context; preview images will not load");
+        return;
+    };
+    context.register_uri_scheme(PREVIEW_SCHEME, serve_preview_asset);
+    SCHEME_REGISTERED.set(true);
+}
+
+/// Answers a [`PREVIEW_SCHEME`] request with the image core serves for it, or a not-found
+/// error when core refuses it or the request's view is no preview's.
+fn serve_preview_asset(request: &webkit6::URISchemeRequest) {
+    let uri = request.uri().map(|u| u.to_string()).unwrap_or_default();
+    let target = request.web_view().and_then(|view| {
+        PREVIEW_VIEWS.with(|views| {
+            views.borrow().iter().find_map(|(weak, inner, id)| {
+                (weak.upgrade().as_ref() == Some(&view)).then(|| inner.upgrade().map(|i| (i, *id)))
+            })
+        })
+    });
+    let asset = target
+        .flatten()
+        .and_then(|(inner, id)| inner.preview_asset(id, &uri));
+    match asset {
+        Some(asset) => {
+            let len = i64::try_from(asset.bytes.len()).unwrap_or(-1);
+            let stream = gio::MemoryInputStream::from_bytes(&glib::Bytes::from_owned(asset.bytes));
+            request.finish(&stream, len, Some(asset.mime));
+        }
+        None => {
+            let mut error = glib::Error::new(
+                gio::IOErrorEnum::NotFound,
+                "core serves no such image to this preview",
+            );
+            request.finish_error(&mut error);
+        }
+    }
+}
+
+/// One pane whose web view has to take a pushed body on this wake, with everything the
+/// load needs — all of it read in ONE `panes` borrow.
 ///
 /// A named value rather than a `(PaneId, PreviewLoad)` tuple in
-/// [`PaneInner::run_preview_render_pass`], following the [`super::PaneJoin`] /
-/// [`super::PaneState`] precedent. The four fields are read at the SAME INSTANT, and that is the whole
-/// reason the load strategy is decided here rather than at the load: `update`
-/// depends on `loaded` and on whether a fragment is pending, and both can move
-/// between the borrow and the blocking `render_preview` that follows it.
+/// [`PaneInner::apply_pushed_bodies`], following the [`super::PaneJoin`] /
+/// [`super::PaneState`] precedent. The fields are read at the SAME INSTANT, and that is the
+/// whole reason the load strategy is decided here rather than at the load: `update` depends
+/// on `loaded` and on whether a fragment is pending.
 struct DueRender {
     /// The pane to load into.
     id: PaneId,
-    /// The `(source_bufnr, source_tick)` pair being rendered, recorded as `loaded`
-    /// once the document is on screen.
+    /// The `(source_bufnr, body_version)` pair the join saw.
     load: PreviewLoad,
-    /// The source file's absolute path, for [`preview_link::file_uri_for`]. Empty
+    /// The source file's absolute path, for [`link::base_uri_for`]. Empty
     /// for a nameless buffer, which is exactly the case that yields no base URI.
     source_path: String,
-    /// Whether this document may be swapped in place or must go through a full
+    /// Whether this body may be swapped in place or must go through a full
     /// `load_html` ([`preview_ui::document_update`]).
     update: DocumentUpdate,
 }
 
 impl PaneInner {
     /// Brings every pane's web view into line with its preview state: creates or
-    /// removes the view and frames it on this wake, then puts the RENDER half —
-    /// re-loading the panes whose bound source moved — through
-    /// [`Self::request_preview_render`], which may defer it.
+    /// removes the view and frames it on this wake, then loads the bodies core pushed
+    /// since each view's last load through [`Self::apply_pushed_bodies`].
     ///
     /// Called from [`Self::on_render_wake`] AFTER [`Self::refresh_pane_state`], which
     /// is what fills `preview` and `current_load`, and BEFORE [`Self::sync_pane_grids`].
     ///
-    /// **Nothing on this path may be gated on `Snapshot::seq`.** The `wolf_windows`
-    /// and `wolf_markdown_dirty` notifications that carry a preview's source and its
-    /// `changedtick` fire the wake WITHOUT bumping `seq`, so a `seq` gate would
-    /// suppress every reload this function exists to issue.
+    /// **Nothing on this path may be gated on `Snapshot::seq`.** Core's publish of a body
+    /// and the `wolf_windows` notification that carries a preview's source fire the wake
+    /// WITHOUT bumping `seq`, so a `seq` gate would suppress every reload this function
+    /// exists to issue.
     pub(super) fn refresh_previews(self: &Rc<Self>) {
         let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
         for id in &ids {
             self.sync_preview_view(*id);
             self.apply_preview_frame(*id);
         }
-        self.request_preview_render();
+        self.apply_pushed_bodies();
     }
 
-    /// Puts one render request through [`crate::preview_coalescer::PreviewCoalescer`]: renders inline on the
-    /// leading edge, and otherwise arms the one-shot that carries the burst's
-    /// trailing edge.
+    /// Loads each due pane's pushed body into that pane's web view.
     ///
-    /// Asking [`Self::any_preview_due`] BEFORE the coalescer is what keeps a timer
-    /// off the wake path entirely while the user types with no preview open: a
-    /// request on every wake would arm one continuously for nothing.
-    fn request_preview_render(self: &Rc<Self>) {
-        // `render_preview` blocks the main thread, so it takes the presses' liveness gate. A refusal
-        // touches no coalescer state. See notes/wolf-gnome/crash-and-stall-recovery.md
-        let liveness = {
-            let core_ref = self.core.borrow();
-            core_ref.as_ref().map(WolfCore::liveness)
-        };
-        if !preview_ui::may_render(liveness) {
-            return;
-        }
-        if !self.any_preview_due() {
-            return;
-        }
-
-        // Own statement: edition 2021 keeps a `match` scrutinee's temporary alive, so the `Render` arm's
-        // re-borrow would double-borrow panic (as in `tree_view::TreeInner::refresh_coalesced`).
-        let decision = self.preview_coalescer.borrow_mut().request(Instant::now());
-        match decision {
-            RenderDecision::Render => self.run_preview_render_pass(),
-            RenderDecision::Arm { generation, delay } => {
-                // A `Weak`, like the sidebar's armed refresh: a queued fire must not
-                // keep this tab's pane view alive past the page that owns it.
-                let weak = Rc::downgrade(self);
-                glib::timeout_add_local_once(delay, move || {
-                    let Some(inner) = weak.upgrade() else {
-                        return;
-                    };
-                    // Own statement, for the reason above: the pass re-borrows the
-                    // coalescer as its last act.
-                    let performs = inner.preview_coalescer.borrow_mut().fire(generation);
-                    if performs {
-                        // A one-shot fires outside every `pane.wake`, so it opens its own `pane.prev` (`frame_stats`'
-                        // nesting contract). The guard is named: `let _ =` would drop it at once.
-                        let _guard = frame_metrics::scope(Bucket::PanePrev);
-                        inner.run_preview_render_pass();
-                    }
-                });
-            }
-        }
-    }
-
-    /// Whether any pane's bound source has moved past what its web view holds.
-    ///
-    /// One `panes` borrow and a `Cell` comparison per pane: no `String` clone and
-    /// neither the `preview` nor the `pending_fragment` borrow the render pass
-    /// takes, because this runs on EVERY wake with a preview open.
-    fn any_preview_due(&self) -> bool {
-        let panes = self.panes.borrow();
-        panes.values().any(|p| {
-            let Some(current) = p.current_load.get() else {
-                return false;
-            };
-            preview_ui::needs_reload(Some(current), p.loaded.get())
-        })
-    }
-
-    /// Renders every due pane's document and loads it into that pane's web view.
-    ///
-    /// **The only function in this crate that calls `WolfCore::render_preview`, and
-    /// the only one that calls [`crate::preview_coalescer::PreviewCoalescer::rendered`]** — which is its last
-    /// statement, so no path through it can forget to record the render.
-    ///
-    /// The liveness gate is read again here, and that is not a duplicate of
-    /// [`Self::request_preview_render`]'s: this call can arrive from a one-shot armed
-    /// milliseconds ago, into a Neovim that wedged in between. A refusal returns
-    /// WITHOUT recording a render — as does the core being taken out mid-loop — so
-    /// the burst stays pending and the next due wake re-arms it, at a zero delay
-    /// once the staleness budget is spent.
-    ///
-    /// A pass that passes the gate records a render whether or not any pane turned
-    /// out to be due: the due set is re-derived here rather than captured at arm
-    /// time, and "nothing is due" is exactly "there is nothing pending".
-    fn run_preview_render_pass(&self) {
-        // Re-derived, never captured at arm time: a pane can close between the arm
-        // and the fire, and `read_layout` will have removed its entry by now.
-        let ids: Vec<PaneId> = self.panes.borrow().keys().copied().collect();
-
-        let liveness = {
-            let core_ref = self.core.borrow();
-            core_ref.as_ref().map(WolfCore::liveness)
-        };
-        if !preview_ui::may_render(liveness) {
-            return;
-        }
-
+    /// A pane is due when the body core pushed for its source is not the one its view
+    /// holds. Reading a body is a snapshot read and loading it hands WebKit a string, so
+    /// this runs on every wake with no gate: core rendered the body on its own runtime.
+    fn apply_pushed_bodies(&self) {
         // Every field is read in this one borrow, at one instant: `update` depends on `loaded` and a
-        // pending fragment, and the blocking `render_preview` sits between here and the load.
+        // pending fragment.
         let due: Vec<DueRender> = {
             let panes = self.panes.borrow();
-            ids.iter()
-                .filter_map(|id| {
-                    let p = panes.get(id)?;
+            panes
+                .iter()
+                .filter_map(|(id, p)| {
                     let current = p.current_load.get()?;
                     let loaded = p.loaded.get();
                     if !preview_ui::needs_reload(Some(current), loaded) {
@@ -214,28 +189,44 @@ impl PaneInner {
             update,
         } in due
         {
-            let html = {
+            let body = {
                 let core_ref = self.core.borrow();
                 let Some(core) = core_ref.as_ref() else {
                     return;
                 };
-                // The blocking RPC alone, with neither borrow nor load inside it.
-                let render_start = frame_metrics::begin();
-                let html = core.render_preview(load.source_bufnr);
-                frame_metrics::end(Bucket::PrevRender, render_start);
-                html
+                let read_start = frame_metrics::begin();
+                let body = core.preview_body(load.source_bufnr);
+                frame_metrics::end(Bucket::PrevRender, read_start);
+                body
+            };
+            // Gone since the join: core dropped it with the last preview of its source.
+            let Some(body) = body else {
+                continue;
             };
             let load_start = frame_metrics::begin();
-            self.load_preview_document(id, &html, &source_path, update);
+            self.load_preview_document(id, &body.body, &source_path, update);
             frame_metrics::end(Bucket::PrevLoad, load_start);
-            // Recorded whatever the HTML, empty included; sound only because every due pane has a view.
+            // Recorded even on the load's no-view return; sound only because every due pane has a view.
             // See notes/crates/wolf-gnome/src/pane_view/preview.rs.md#every-due-pane-has-a-view
             if let Some(p) = self.panes.borrow().get(&id) {
-                p.loaded.set(Some(load));
+                p.loaded.set(Some(PreviewLoad {
+                    source_bufnr: load.source_bufnr,
+                    body_version: body.version,
+                }));
             }
         }
-        // The one funnel, and the LAST statement of it.
-        self.preview_coalescer.borrow_mut().rendered(Instant::now());
+    }
+
+    /// The image `uri` core serves to pane `pane_id`'s preview, or `None` when it serves
+    /// none or the pane or core is gone.
+    fn preview_asset(
+        &self,
+        pane_id: PaneId,
+        uri: &str,
+    ) -> Option<wolf_core::preview::asset::PreviewAsset> {
+        let win = self.panes.borrow().get(&pane_id).map(|p| p.win)?;
+        let core_ref = self.core.borrow();
+        core_ref.as_ref()?.preview_asset(win, uri)
     }
 
     /// Creates pane `pane_id`'s web view when it becomes a preview, and removes and
@@ -278,6 +269,7 @@ impl PaneInner {
             return;
         }
         if wants {
+            register_preview_scheme();
             let content = webkit6::UserContentManager::new();
             content.add_script(&webkit6::UserScript::new(
                 preview_ui::SCROLL_REPORT_JS,
@@ -388,6 +380,11 @@ impl PaneInner {
             // Explicit, though `false` is GTK's default: a measured WebView would add its size request to the
             // overlay's and inflate the pane minimum (`editor_inset::min_pane_size`, every smoke's geometry).
             p.host.set_measure_overlay(&view, false);
+            PREVIEW_VIEWS.with(|views| {
+                let mut views = views.borrow_mut();
+                views.retain(|(weak, _, _)| weak.upgrade().is_some());
+                views.push((view.downgrade(), Rc::downgrade(self), pane_id));
+            });
             *p.web.borrow_mut() = Some(view);
         } else {
             // Taken out in its own statement, so no borrow of `web` is live across the
@@ -395,10 +392,14 @@ impl PaneInner {
             let existing = p.web.borrow_mut().take();
             if let Some(view) = existing {
                 p.host.remove_overlay(&view);
-                // These belong to the view: a fresh view has an empty document, so a stale `head_len` would
-                // body-swap into a missing `<head>` and a stale fragment or scroll apply to another page.
+                PREVIEW_VIEWS.with(|views| {
+                    views
+                        .borrow_mut()
+                        .retain(|(weak, _, _)| weak.upgrade().is_some_and(|v| v != view));
+                });
+                // These belong to the view: a fresh view has an empty document, so a stale `loaded` would
+                // body-swap into an empty page and a stale fragment or scroll apply to another page.
                 p.loaded.set(None);
-                p.head_len.set(0);
                 p.root_style.borrow_mut().clear();
                 *p.app_loads.borrow_mut() = AppLoads::default();
                 *p.pending_fragment.borrow_mut() = None;
@@ -422,8 +423,8 @@ impl PaneInner {
     /// having already answered WebKit's navigation decision.
     ///
     /// `uri` is what WebKit resolved against the document's base URI, so the
-    /// relative-to-absolute arithmetic is already done and
-    /// [`preview_link::classify`] only has to name the shape. The match carries no
+    /// relative-to-absolute arithmetic is already done and core's
+    /// [`link::classify`] only has to name the shape. The match carries no
     /// `_` arm, so a new [`PreviewLink`] variant is an `E0004` here.
     ///
     /// The pane's window handle and its bound source path are looked up PER EVENT
@@ -432,10 +433,10 @@ impl PaneInner {
     /// repoint a pane the user is no longer looking at.
     ///
     /// `user_gesture` is the navigation's `is_user_gesture()`, and a launch needs it
-    /// ([`preview_link::require_gesture`]). A link the seam refuses, and a `file:` link
-    /// core declines, both say why through [`crate::refusal::refuse`]. A declined link is
-    /// still never handed to the desktop's default handler; [`crate::preview_link`] states
-    /// why.
+    /// ([`link::require_gesture`]). A link core refuses, and a local link core's
+    /// `preview_file` declines, both say why through [`crate::refusal::refuse`]. A declined
+    /// link is still never handed to the desktop's default handler
+    /// (`specs/preview-trust.md#4-following-a-clicked-link`).
     fn on_preview_link(self: &Rc<Self>, pane_id: PaneId, uri: &str, user_gesture: bool) {
         let win = self.panes.borrow().get(&pane_id).map(|p| p.win);
         let Some(win) = win else {
@@ -454,8 +455,8 @@ impl PaneInner {
             })
             .unwrap_or_default();
 
-        let link = preview_link::classify(uri, &source_path);
-        match preview_link::require_gesture(link, user_gesture) {
+        let classified = link::classify(uri, &source_path);
+        match link::require_gesture(classified, user_gesture) {
             PreviewLink::OpenExternally { uri } => {
                 let parent = self.toplevel_window();
                 launch_uri(parent.as_ref(), &uri, "preview link", &self.core);
@@ -663,12 +664,10 @@ impl PaneInner {
         });
     }
 
-    /// Puts `html` on screen in pane `pane_id`'s web view: IN PLACE by swapping the
-    /// body where that is sound, and by a full `load_html` where it is not.
-    ///
-    /// A full load carries the pane's root style in its `<html>` tag
-    /// ([`preview_width::styled_document`]), so it never paints uncapped, while the head
-    /// offset and the body are read from the raw `html`, so offsets compare raw to raw.
+    /// Puts `body`, a body core pushed, on screen in pane `pane_id`'s web view: IN PLACE by
+    /// swapping it into the loaded page where `update` allows, and otherwise by a full
+    /// `load_html` of core's page around it ([`preview_page`]), which carries the pane's root
+    /// style in its `<html>` tag, so it never paints uncapped.
     ///
     /// ## The scroll measurement — do NOT simplify this back to `load_html`
     ///
@@ -680,42 +679,22 @@ impl PaneInner {
     /// The symptom of "simplifying" this is the reader thrown back to the top of the
     /// document on every keystroke, which is exactly what a live preview is not.
     ///
-    /// ## The guards, and why the head alone is not enough
+    /// ## The swap and the full load
     ///
-    /// `crates/wolf-core/src/nvim.rs` documents the rendered `<head>` as
-    /// BYTE-IDENTICAL on every call — theme and width mode are fixed, so only the body
-    /// changes. A body swap
-    /// leaves the committed `<head>` in place, so a head that MOVED would mean stale
-    /// CSS. A first load into a view, an absent `</head>`, an offset differing from
-    /// the recorded one, a body that cannot be carved out, or a JSON encoding that
-    /// fails all fall back to `load_html` and re-record the offset.
-    ///
-    /// That byte-identity is also precisely why the head offset cannot see a SOURCE
-    /// SWITCH: two different files render to the same head at the same offset. So the
-    /// caller's [`preview_ui::document_update`] is a SEPARATE conjunct ahead of it,
-    /// and it is what forces a full load when the pane's source buffer changed or a
-    /// cross-file fragment is waiting. Without it, following a link would swap the
-    /// linked file's body into a document whose base URI still names the previous
-    /// file's directory, and the waiting fragment would have no `LoadEvent::Finished`
-    /// edge to fire on.
+    /// Every page shares the one head core builds once, so a body swapped into a loaded
+    /// page always lands under the head it was rendered for. The caller's
+    /// [`preview_ui::document_update`] forces a full load for a first load, a source switch,
+    /// which needs the new file's base URI, and a waiting cross-file fragment, which needs a
+    /// `LoadEvent::Finished` edge. A JSON encoding that fails falls back to a full load too.
     ///
     /// ## The base URI
     ///
-    /// A full load hands `load_html` [`preview_link::file_uri_for`]`(source_path)`,
-    /// which names the SOURCE FILE rather than its directory — so a relative
-    /// `beta.md` in the document resolves by replacing the last segment. `None` for a
-    /// nameless buffer, which is passed straight through, and what a click in THAT
-    /// document delivers is half documented and half measured.
-    /// `webkit_web_view_load_html` says a `NULL` base "defaults to `about:blank`", so
-    /// a fragment-only href is EXPECTED to arrive as `about:blank#frag` — unmeasured
-    /// here, and the reason [`preview_link::classify`]'s first two rows exist. A
-    /// RELATIVE href was MEASURED to arrive RAW (`uri="lnkinto.md"`), which is that
-    /// table's row 9 rather than anything `about:`. Neither shape is reachable from
-    /// the running application, because [`preview_link::file_uri_for`] answers `Some`
-    /// for every real source path; its own docs carry the two inputs that answer
-    /// `None` and why neither occurs. One observable consequence of having a file
-    /// origin at all is that a relative `![](img.png)` can resolve from disk;
-    /// everything else the renderer emits is inlined.
+    /// A full load hands `load_html` [`link::base_uri_for`]`(source_path)`, a `wolf-preview:`
+    /// URI naming the SOURCE FILE rather than its directory — so a relative `beta.md` in the
+    /// document resolves by replacing the last segment, and a relative image reaches
+    /// [`serve_preview_asset`]. The page has no `file:` origin. `None` for a nameless buffer,
+    /// which is passed straight through; core's link classification carries what a click in
+    /// such a document delivers.
     ///
     /// ## The documented "an absolute path kills the web process" hazard, measured
     ///
@@ -738,6 +717,8 @@ impl PaneInner {
     /// falsifier is part of the method: `SIGKILL` to the WebProcess must read
     /// `reason=Crashed` on the same build, or the silence is an unwired signal and not
     /// evidence.
+    ///
+    /// The method ran under a `file:` base; under the `wolf-preview:` base it is unmeasured.
     ///
     /// **By that method the signal fired in none of the eleven.** Every run reached
     /// `LoadEvent::Finished` with the preview still bound and the app alive, and the
@@ -762,35 +743,21 @@ impl PaneInner {
     fn load_preview_document(
         &self,
         pane_id: PaneId,
-        html: &str,
+        body: &str,
         source_path: &str,
         update: DocumentUpdate,
     ) {
-        let Some((view, recorded, root_style)) = ({
+        let Some((view, root_style)) = ({
             let panes = self.panes.borrow();
             panes.get(&pane_id).and_then(|p| {
                 let view = p.web.borrow().clone()?;
-                Some((view, p.head_len.get(), p.root_style.borrow().clone()))
+                Some((view, p.root_style.borrow().clone()))
             })
         }) else {
             return;
         };
 
-        let head = head_offset(html);
-        // The whole in-place branch or nothing: strategy allows it, head present and unmoved, and a
-        // body carveable from the document.
-        let swap = match (head, body_inner(html)) {
-            (Some(offset), Some(body))
-                if update == DocumentUpdate::InPlaceEligible
-                    && recorded != 0
-                    && offset == recorded =>
-            {
-                Some(body)
-            }
-            _ => None,
-        };
-
-        if let Some(body) = swap {
+        if update == DocumentUpdate::InPlaceEligible {
             match preview_swap_payload(body) {
                 Ok(literal) => {
                     let script = preview_swap_script(&literal);
@@ -817,51 +784,16 @@ impl PaneInner {
             }
         }
 
-        let base = preview_link::file_uri_for(source_path);
+        let base = link::base_uri_for(source_path);
         // Recorded before the load, so the `decide-policy` it raises finds it pending.
         if let Some(p) = self.panes.borrow().get(&pane_id) {
             p.app_loads.borrow_mut().issue(base.as_deref());
         }
         view.load_html(
-            &preview_width::styled_document(html, &root_style),
+            &preview_page(PreviewTheme::Default, body, &root_style),
             base.as_deref(),
         );
-        if let Some(p) = self.panes.borrow().get(&pane_id) {
-            p.head_len.set(head.unwrap_or(0));
-        }
     }
-}
-
-/// The byte offset of `</head>` in a rendered preview document, or `None` when the
-/// document has no head at all (an empty string, which is what
-/// `WolfCore::render_preview` answers on an RPC failure, is the common case).
-///
-/// `0` is never a real answer — the render always opens with a
-/// `<!doctype html><html><head>` prologue — which is what lets
-/// [`super::PaneWidgets::head_len`] use it as its "nothing loaded" sentinel.
-fn head_offset(html: &str) -> Option<usize> {
-    html.find("</head>")
-}
-
-/// The INNER html of a rendered preview document's `<body>`, or `None` when the
-/// document does not have the renderer's fixed wrapper shape.
-///
-/// FIRST-open, LAST-close, and the asymmetry is deliberate: raw HTML passes straight
-/// through pulldown-cmark, so a Markdown source can put a literal `</body>` into the
-/// rendered body — but the wrapper's own closing tag is always the LAST one, and any
-/// `<body` in content is always AFTER the wrapper's opening tag.
-///
-/// A SCAN, not a parse. The body is returned byte for byte, never sanitized or
-/// re-encoded: the `.wolf-src` position markers are looked up by id and the inline
-/// `style="color:#…"` highlight spans are what a re-render actually changes.
-fn body_inner(html: &str) -> Option<&str> {
-    let open = html.find("<body")?;
-    let start = open + html[open..].find('>')? + 1;
-    let end = html.rfind("</body>")?;
-    if end < start {
-        return None;
-    }
-    Some(&html[start..end])
 }
 
 /// `body` as a JavaScript string literal whose VALUE is `body`'s JSON text, ready to
@@ -945,7 +877,7 @@ mod tests {
     /// `</script>`.
     const PAYLOAD_CASES: [PayloadCase; NAMED_PAYLOAD_ROWS] = [
         PayloadCase {
-            desc: "empty: the render answers this on an RPC failure",
+            desc: "empty: a source whose document renders nothing",
             body: "",
         },
         PayloadCase {
@@ -1078,7 +1010,7 @@ mod tests {
                 twice, body,
                 "double-decoding preview_swap_payload({body:?}) gave {twice:?} — {desc}. The two \
                  encodings and the script's one `JSON.parse` must compose to the identity, or the \
-                 document that reaches the DOM is not the document `render_preview` produced."
+                 document that reaches the DOM is not the body core pushed."
             );
         }
     }
@@ -1111,383 +1043,6 @@ mod tests {
              0 in 24 of 24 for a full `load_html`), and this assertion is what keeps this test from \
              passing against a script that merely parses the payload and drops it. Script \
              was:\n{script}"
-        );
-    }
-
-    // --- The head guard: the two functions below decide three of the four conditions of
-    // `PaneInner::load_preview_document`'s in-place branch, and nothing else executes them.
-
-    /// The Markdown fixture the real-renderer tests below render. Prose and a heading:
-    /// enough for a non-empty body, and carrying none of the head markers those tests
-    /// assert are ABSENT from a carved body.
-    const RENDER_SOURCE: &str = "# Alfa bravo\n\nCharlie delta echo.\n";
-
-    /// A second source, differing from [`RENDER_SOURCE`] in LENGTH as well as content,
-    /// so two documents cannot agree on a head offset by coincidence.
-    const RENDER_SOURCE_OTHER: &str = "## Foxtrot\n\nGolf hotel india juliett kilo.\n";
-
-    /// A document from the REAL renderer, in the exact configuration
-    /// `WolfCore::render_preview` calls it with: `PreviewTheme::Default` and
-    /// `WidthMode::Full`. Using the real one is the point — every claim these tests
-    /// make about "the head" is a claim about `wolf-core`'s output, so measuring it
-    /// against a hand-typed prologue would measure the fixture instead.
-    fn rendered(source: &str) -> String {
-        wolf_core::markdown::render_html(
-            source,
-            wolf_core::markdown::PreviewTheme::Default,
-            wolf_core::markdown::WidthMode::Full,
-        )
-    }
-
-    /// [`head_offset`] answers the POSITION of `</head>`, and `None` for a document
-    /// that has no head — so `0` is free to mean "nothing loaded" in
-    /// [`super::PaneWidgets::head_len`].
-    ///
-    /// Property, over the real renderer's output: `Some(n)` with `n != 0` and the
-    /// document reading `</head>` at `n`. Two of the guard's four fall-backs rest on
-    /// exactly this. A first load into a view is recognised by the recorded offset
-    /// being the `0` sentinel, which a real document must therefore never produce; and
-    /// a document with no `</head>` — the empty string is the common case, being what
-    /// `WolfCore::render_preview` answers on an RPC failure — is refused outright.
-    ///
-    /// The `starts_with` assertion is what stops this passing on a function that finds
-    /// something else. `find("<head>")` also answers a non-zero `Some`, and the guard
-    /// built on it would compare OPENING-tag positions, which are identical in every
-    /// possible document: the head could then change freely and the swap would still
-    /// fire, putting a new body under a stylesheet that moved.
-    ///
-    /// The `starts_with` row tells `</head>` from `<head>`, and the `None` rows keep
-    /// the `Option` from being simplified away into a sentinel.
-    #[test]
-    fn head_offset_answers_the_head_position_and_never_the_sentinel() {
-        let html = rendered(RENDER_SOURCE);
-        let offset = head_offset(&html).unwrap_or_else(|| {
-            panic!(
-                "head_offset found no `</head>` in a {} byte document from the real renderer. \
-                 Nothing crashes when that happens — the guard simply falls back forever, which is \
-                 a preview that re-loads its whole ~1 MB document on every keystroke and throws \
-                 the reader back to the top each time.",
-                html.len()
-            )
-        });
-
-        assert_ne!(
-            offset, 0,
-            "head_offset answered 0 for a document from the real renderer. `PaneWidgets::head_len` \
-             uses 0 as its NOTHING-LOADED sentinel, so a real document producing it would be read \
-             as a first load on every wake and the body swap would never fire at all."
-        );
-        assert!(
-            html[offset..].starts_with("</head>"),
-            "head_offset answered {offset}, where the document reads {:?} rather than `</head>`. \
-             The guard compares this number across renders to decide the head has not MOVED, so a \
-             number that points at anything constant — `<head>`'s own position is the likely edit \
-             — makes that comparison hold for every document and swaps a body under a stylesheet \
-             that changed.",
-            html.get(offset..offset + 16).unwrap_or("<end of document>")
-        );
-
-        let empty = head_offset("");
-        assert_eq!(
-            empty, None,
-            "head_offset(\"\") answered a position. The empty string is what \
-             `WolfCore::render_preview` answers on an RPC failure, so it arrives here on any \
-             timeout — and any number would let the guard's `offset == recorded` test succeed \
-             against a document that does not exist."
-        );
-
-        let headless = head_offset("<html><body><p>one</p></body></html>");
-        assert_eq!(
-            headless, None,
-            "head_offset answered a position for a document with a body and no head. A document \
-             with no `</head>` has no head to compare against, so the swap must not be permitted \
-             into it: the branch leaves the committed head in place, and here there is none."
-        );
-    }
-
-    /// The recorded head offset moves when the HEAD moves, and not when the body does
-    /// — measured against the real renderer rather than assumed of it.
-    ///
-    /// `crates/wolf-core/src/nvim.rs` documents the rendered `<head>` as BYTE-IDENTICAL
-    /// on every call, and that is the premise `load_preview_document`'s
-    /// `offset == recorded` test stands on. It is a claim about a DEPENDENCY, so it is
-    /// measured here against `wolf_core::markdown::render_html` in the configuration
-    /// `render_preview` uses: two different sources give one offset, while the same
-    /// source at `WidthMode::Capped` — the one parameter whose CSS lands in the head —
-    /// gives a different one. Without the second half the first is satisfied by a
-    /// function that answers a constant.
-    ///
-    /// What this does not establish, and what no test of this function can: the guard
-    /// compares an OFFSET, so a head that changed without changing LENGTH is invisible
-    /// to it. That is why the invariant is `wolf-core`'s to keep, and why adding a
-    /// theme or width parameter to `render_preview` costs the swap.
-    ///
-    /// An offset that moved on every render would never match on a live edit, and
-    /// the swap would silently degrade to the full `load_html` the measurement in
-    /// this module exists to avoid — a regression nothing else here catches, whose
-    /// only symptom is the reader losing their place on every keystroke.
-    #[test]
-    fn head_offset_moves_only_when_the_head_moves() {
-        let one = rendered(RENDER_SOURCE);
-        let two = rendered(RENDER_SOURCE_OTHER);
-
-        let (body_one, body_two) = (body_inner(&one), body_inner(&two));
-        assert_ne!(
-            body_one, body_two,
-            "the two fixture sources rendered to the same BODY, so the offsets below could agree \
-             for a reason that has nothing to do with the head. Change RENDER_SOURCE_OTHER."
-        );
-
-        let (head_one, head_two) = (head_offset(&one), head_offset(&two));
-        assert_eq!(
-            head_one, head_two,
-            "two documents from the real renderer, differing only in their source, report \
-             different `</head>` offsets. `crates/wolf-core/src/nvim.rs` documents that head as \
-             byte-identical on every call, and this is that premise made executable: if it does \
-             not hold, every live edit falls back to a full `load_html`. Suspect a new \
-             non-constant in `render_html`'s head — a timestamp, a source-derived title, a \
-             per-render theme — before suspecting this function."
-        );
-
-        let capped = wolf_core::markdown::render_html(
-            RENDER_SOURCE,
-            wolf_core::markdown::PreviewTheme::Default,
-            wolf_core::markdown::WidthMode::Capped,
-        );
-        let head_capped = head_offset(&capped);
-        assert_ne!(
-            head_one, head_capped,
-            "the same source rendered at `WidthMode::Full` and at `WidthMode::Capped` reports the \
-             SAME `</head>` offset, although the width mode's CSS is emitted INTO the head. The \
-             guard's whole job is to notice a head that moved, so with these equal it would swap a \
-             fresh body in under the previous stylesheet and the document would render at the \
-             wrong width until something forced a full load."
-        );
-    }
-
-    /// [`body_inner`] carves the rendered document's BODY, and none of the ~1 MB head
-    /// that precedes it.
-    ///
-    /// Property, over the real renderer's output: the returned slice is the document's
-    /// tail up to the wrapper's closing tags, it carries the rendered markdown, and it
-    /// carries no `@font-face`, no `<style`, no `<body` and no `</head>` — the four
-    /// head markers that would appear if the first-`<body` scan had landed anywhere but
-    /// the wrapper's own start tag.
-    ///
-    /// That the head contains no `<body` is a PREMISE about `wolf-core`, not a property
-    /// of this function, and this is where it is measured rather than assumed: the head
-    /// embeds the font licences inside an HTML comment, and `wolf-core`'s
-    /// `the_notices_cannot_terminate_an_html_comment` checks those texts for `<!--`,
-    /// `-->` and `--!>` and for nothing else. A licence bump that introduced the five
-    /// characters `<body` reddens this test — see
-    /// [`body_inner_starts_inside_a_head_that_carries_a_literal_body_tag`] for what the
-    /// function does in that case.
-    ///
-    /// Falsifiers, either alone: scan for `<style` instead of `<body`, and the slice
-    /// arrives carrying the inlined base64 faces; or drop the `find('>')? + 1` so the
-    /// slice opens on the start tag itself, which the `<body` row catches.
-    #[test]
-    fn body_inner_carves_the_real_documents_body_and_none_of_its_head() {
-        let html = rendered(RENDER_SOURCE);
-        let inner = body_inner(&html).unwrap_or_else(|| {
-            panic!(
-                "body_inner carved nothing out of a {} byte document from the real renderer, so \
-                 the guard falls back to a full `load_html` on every keystroke. Either the \
-                 renderer stopped emitting the fixed `<body …>` wrapper this scan depends on, or \
-                 the scan stopped matching it.",
-                html.len()
-            )
-        });
-
-        assert!(
-            html.ends_with(&format!("{inner}</body></html>")),
-            "the carved body is not the document's tail up to its closing tags, so the slice's END \
-             is wrong: `rfind(\"</body>\")` is what places it, and the wrapper's close is always \
-             the document's last one. Carved {} bytes out of {}.",
-            inner.len(),
-            html.len()
-        );
-        assert!(
-            inner.contains("delta"),
-            "the carved body does not contain a word of the rendered source, so it is not the body \
-             at all — this is the row that keeps the four absence checks below from holding \
-             vacuously against an empty slice. Carved: {inner:?}"
-        );
-
-        for (what, needle) in [
-            ("the inlined base64 faces", "@font-face"),
-            ("the stylesheet element", "<style"),
-            ("a body START TAG", "<body"),
-            ("the head's own closing tag", "</head>"),
-        ] {
-            assert!(
-                !inner.contains(needle),
-                "the carved body carries {needle:?} — {what} — so the scan started inside the \
-                 HEAD. What reaches the live document is then ~1 MB of stylesheet adopted as \
-                 content, on the second load into a view and never on the first, which is the \
-                 shape of defect this whole branch is most able to hide. Carved {} bytes out of \
-                 {}.",
-                inner.len(),
-                html.len()
-            );
-        }
-    }
-
-    /// One [`body_inner`] row: a document, the carve it must produce, and the reason
-    /// the row is here.
-    struct BodyCase {
-        desc: &'static str,
-        html: &'static str,
-        want: Option<&'static str>,
-    }
-
-    /// How many named rows the carve table carries — the ARRAY'S length, for exactly
-    /// the reason [`NAMED_PAYLOAD_ROWS`] is: dropping a row is a compile error rather
-    /// than a check that could itself be edited away.
-    const NAMED_BODY_ROWS: usize = 8;
-
-    /// The first-open / last-close asymmetry, and every shape the carve refuses.
-    ///
-    /// Rows 2 and 3 are the asymmetry itself, stated in the only inputs that can tell
-    /// the two scans apart: a document whose CONTENT carries a literal `</body>`, and
-    /// one whose content carries a literal `<body …>`. Both are reachable — raw HTML
-    /// passes straight through pulldown-cmark — and neither is exotic in a Markdown
-    /// file about HTML.
-    const BODY_CASES: [BodyCase; NAMED_BODY_ROWS] = [
-        BodyCase {
-            desc: "the wrapper shape, with nothing unusual inside it",
-            html: "<html><head></head><body class=\"wolf-markdown\"><p>one</p></body></html>",
-            want: Some("<p>one</p>"),
-        },
-        BodyCase {
-            desc: "LAST close: a literal </body> in the CONTENT stays inside the carve",
-            html: "<html><head></head><body class=\"wolf-markdown\"><p>a</p></body>\
-                   <p>b</p></body></html>",
-            want: Some("<p>a</p></body><p>b</p>"),
-        },
-        BodyCase {
-            desc: "FIRST open: a literal <body ...> in the CONTENT stays inside the carve",
-            html: "<html><head></head><body class=\"wolf-markdown\"><p>a</p>\
-                   <body id=\"x\"><p>b</p></body></html>",
-            want: Some("<p>a</p><body id=\"x\"><p>b</p>"),
-        },
-        BodyCase {
-            desc: "empty: the render answers this on an RPC failure",
-            html: "",
-            want: None,
-        },
-        BodyCase {
-            desc: "a head and no body at all",
-            html: "<html><head></head></html>",
-            want: None,
-        },
-        BodyCase {
-            desc: "a start tag no `>` ever closes",
-            html: "<html><head></head><body class=\"wolf-markdown\"",
-            want: None,
-        },
-        BodyCase {
-            desc: "a start tag with no matching close",
-            html: "<html><head></head><body><p>one</p></html>",
-            want: None,
-        },
-        BodyCase {
-            desc: "the close BEFORE the open, which is refused rather than reversed",
-            html: "</body><body><p>one</p>",
-            want: None,
-        },
-    ];
-
-    /// [`body_inner`] opens at the FIRST `<body` and closes at the LAST `</body>`, and
-    /// refuses every document that does not have the wrapper shape.
-    ///
-    /// The asymmetry is the decision this test exists for, and it is not symmetric by
-    /// accident: the wrapper's closing tag is always the document's last one, so
-    /// `rfind` is right there; and any `<body` in CONTENT is always after the wrapper's
-    /// opening tag, so `find` is right there. Reversing either one is a silent
-    /// truncation that only appears for documents carrying the other tag in their
-    /// prose, which is why both rows carry one.
-    ///
-    /// The last row is the `end < start` refusal. Without it that pair would index a
-    /// reversed range and panic inside a draw-driven refresh, which takes the window
-    /// down rather than the preview.
-    ///
-    /// Falsifiers, one per direction: `rfind("</body>")` → `find("</body>")` fails row
-    /// 2, and `find("<body")` → `rfind("<body")` fails row 3. Deleting the `end < start`
-    /// guard turns row 8 into a panic rather than a failed comparison.
-    #[test]
-    fn body_inner_opens_at_the_first_body_and_closes_at_the_last() {
-        // The row count is enforced by [`BODY_CASES`]' own type, so there is no arity
-        // assertion here: one would be a tautology against the same constant.
-        for case in &BODY_CASES {
-            let (desc, html, want) = (case.desc, case.html, case.want);
-            let got = body_inner(html);
-            assert_eq!(
-                got, want,
-                "body_inner({html:?}) — {desc}. A wrong `Some` is swapped into the live document \
-                 as content and a wrong `None` costs a full `load_html` (and the reader's scroll \
-                 position) on every keystroke, so neither direction is the safe one."
-            );
-        }
-    }
-
-    /// A document whose HEAD carries a literal `<body` is carved from INSIDE the head,
-    /// and the head guard cannot notice.
-    ///
-    /// This states what the function DOES rather than that it is safe, because it is
-    /// not: `wolf_core::markdown::render_html` embeds the font licences in an HTML
-    /// comment in the head, and `wolf-core`'s
-    /// `the_notices_cannot_terminate_an_html_comment` checks those texts for `<!--`,
-    /// `-->` and `--!>` and for nothing else. A licence bump introducing the five
-    /// characters `<body` moves the carve's start into the head — and the second
-    /// assertion is the reason that is worse than it sounds: the head offset is
-    /// unchanged, so a CONSISTENTLY wrong carve passes `offset == recorded` on every
-    /// render and the guard degrades to nothing. `wolf-core`'s
-    /// `markup_in_stylesheet_failure` names the same hazard for the stylesheets, which
-    /// it does guard; the licence texts are the half nothing covers.
-    ///
-    /// [`body_inner_carves_the_real_documents_body_and_none_of_its_head`] is what
-    /// measures that today's head does not trip it.
-    ///
-    /// It has no falsifier in production, which is deliberate: the edit that reddens it
-    /// is the FIX — starting the scan after `</head>` — at which point delete this test
-    /// and rewrite the paragraph of [`body_inner`]'s doc it belongs to.
-    #[test]
-    fn body_inner_starts_inside_a_head_that_carries_a_literal_body_tag() {
-        fn hazard(body: &str) -> String {
-            format!(
-                "<html><head><!-- font licence FAQ: put the font in <body> -->\
-                 <style>@font-face{{}}</style></head>\
-                 <body class=\"wolf-markdown\">{body}</body></html>"
-            )
-        }
-
-        // What the carve is: the comment's terminator, the stylesheet, `</head>` and the real body tag
-        // arriving as content, with the genuine body on the end.
-        const CARVED_FROM_THE_HEAD: &str =
-            " --><style>@font-face{}</style></head><body class=\"wolf-markdown\"><p>one</p>";
-
-        let one = hazard("<p>one</p>");
-        let carved = body_inner(&one);
-        assert_eq!(
-            carved,
-            Some(CARVED_FROM_THE_HEAD),
-            "body_inner did not carve from the FIRST `<body` in the whole document. If the scan \
-             was deliberately moved past `</head>`, this test has done its job: delete it, and \
-             rewrite the first-open paragraph of `body_inner`'s doc, which promises this \
-             behaviour. If it was not deliberate, the carve now depends on the head's contents in \
-             some new way, which is worse than either fixed rule. Document was:\n{one}"
-        );
-
-        let two = hazard("<p>two</p>");
-        let (head_one, head_two) = (head_offset(&one), head_offset(&two));
-        assert_eq!(
-            head_one, head_two,
-            "the two hazard documents report different head offsets, which would make this test's \
-             point moot rather than making the hazard safe. The point is that they agree: the head \
-             guard compares `</head>`'s position, that position is unmoved by a body edit, and a \
-             carve that is CONSISTENTLY wrong therefore passes the guard on every render — so the \
-             stylesheet is swapped in as content on the second load and forever after."
         );
     }
 }

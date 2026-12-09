@@ -28,6 +28,8 @@
 //!   ([`init_tracing`], installed once at startup, gated by `WOLF_LOG`).
 //! - [`markdown`]: pure, GUI-free Markdown -> themed-HTML rendering for the
 //!   preview pane (with forward-compatible per-line / per-100-column markers).
+//! - [`preview`]: the preview's body render, pushed into the snapshot, the classification of a
+//!   link clicked in it, and the guard on the images it loads.
 //! - [`files`]: the async streaming file-list traversal and `FileSearch` session.
 //! - [`licenses`]: the compiled-in licence texts of the bundled fonts and of the
 //!   linked libraries, plus the constant plain-text blocks the preview document's head
@@ -96,6 +98,7 @@ pub mod open_channel;
 pub mod palette;
 pub mod pane_model;
 pub mod pane_status;
+pub mod preview;
 mod pump;
 pub mod rank;
 mod recency;
@@ -138,9 +141,9 @@ pub use liveness::Liveness;
 pub use logging::init_tracing;
 pub use lua_helper::LuaHelper;
 pub use markdown::{
-    code_blocks, render_html, render_html_with_highlights, theme_css, BlockHighlight,
-    CodeBlockInfo, HighlightSpan, HighlightStyle, PreviewTheme, WidthMode, MARKDOWN_EXTENSIONS,
-    MARKER_COLUMN_STRIDE,
+    code_blocks, preview_head, preview_page, render_body, render_html, render_html_with_highlights,
+    theme_css, BlockHighlight, CodeBlockInfo, HighlightSpan, HighlightStyle, PreviewTheme,
+    MARKDOWN_EXTENSIONS, MARKER_COLUMN_STRIDE,
 };
 pub use mru::{MruStore, MRU_LIMIT};
 pub use nav_history::{
@@ -167,9 +170,9 @@ pub use recent_dirs::{RecentDirs, RECENT_DIRS_LIMIT};
 pub use redraw::{LuaNotification, LuaRequest};
 pub use render::{
     Cell, Cmdline, CmdlineChunk, Cursor, CursorShape, DefaultColors, Grid, GridFrame,
-    HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewInfo, Pum, PumItem,
-    ResolvedStyle, Rgb, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup, Toast,
-    ToastChunk, Viewport, WinBuffer, WinInfo,
+    HighlightTable, HlAttr, MarkdownCursor, Message, ModeInfo, PreviewBody, PreviewInfo, Pum,
+    PumItem, ResolvedStyle, Rgb, SharedSnapshot, Snapshot, TabFiles, ThemeColors, ThemeGroup,
+    Toast, ToastChunk, Viewport, WinBuffer, WinInfo,
 };
 pub use restart_budget::{RestartBudget, AUTO_RESTART_LIMIT, AUTO_RESTART_WINDOW};
 pub use search::{

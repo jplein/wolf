@@ -3,16 +3,16 @@
 //!
 //! This drives a REAL, hermetic Neovim — NO mocks, per the project testing policy —
 //! and proves the END-TO-END highlight path: opening a markdown doc with a fenced
-//! ```` ```go ```` block and pulling `render_preview` yields inline-styled `<span>`s
+//! ```` ```go ```` block and previewing it pushes a body with inline-styled `<span>`s
 //! with resolved colors for the code tokens, while an UNKNOWN-language fence falls
 //! back to plain `<pre><code>` (no styled spans).
 //!
 //! It combines the STAGING pattern of `tests/treesitter_highlight.rs` (copy the
 //! staged `init.lua` next to recursively-copied `nvim-treesitter/` + `parsers/`
 //! siblings in a temp dir T, with pre-launch `go.so` + `injections.scm` sanity
-//! asserts) with the `render_preview` DRIVING pattern of `tests/preview.rs`
+//! asserts) with the preview DRIVING pattern of `tests/preview.rs`
 //! (`open_preview` → wait for the preview window → `previews()` → `source_bufnr()` →
-//! `render_preview`).
+//! a row's `body_version()` above 0 → `preview_body`).
 //!
 //! ## Skipping without the vendored trees
 //!
@@ -33,7 +33,7 @@ mod common;
 
 use common::{
     focus_markdown_source, send_ex_command, start_core, wait_for_attach, wait_for_current_file,
-    wait_for_markdown_active, wait_for_previews, wait_for_window_count,
+    wait_for_markdown_active, wait_for_previews, wait_for_pushed_body, wait_for_window_count,
 };
 
 /// The two-pane window count reached after a typed `:vsplit`.
@@ -170,19 +170,15 @@ fn code_block_go_highlighted_and_unknown_lang_plain() {
         "the preview row must carry hl.md's real source bufnr (> 0), got {hl_bufnr}"
     );
 
-    let html = handle.render_preview(hl_bufnr);
+    let html = wait_for_pushed_body(&handle, hl_bufnr, "package");
     assert!(
         html.contains(STYLED_SPAN_SIGNATURE),
-        "render_preview(hl.md) must emit an inline color-styled span for the go tokens \
-         (`{STYLED_SPAN_SIGNATURE}`): {html}"
-    );
-    assert!(
-        html.contains("package"),
-        "render_preview(hl.md) must still carry the `package` code token text: {html}"
+        "hl.md's pushed body must carry an inline color-styled span for the go tokens \
+         (`{STYLED_SPAN_SIGNATURE}`); without one the go block rendered plain: {html}"
     );
     assert!(
         html.contains(r#"class="language-go""#),
-        "render_preview(hl.md) must keep the `class=\"language-go\"` code wrapper: {html}"
+        "hl.md's pushed body must keep the `class=\"language-go\"` code wrapper: {html}"
     );
 
     // --- 3. Negative: an unknown-language fence falls back to plain <pre><code>.
@@ -216,10 +212,10 @@ fn code_block_go_highlighted_and_unknown_lang_plain() {
         "the preview row must carry plain.md's real source bufnr (> 0), got {plain_bufnr}"
     );
 
-    let plain_html = handle.render_preview(plain_bufnr);
+    let plain_html = wait_for_pushed_body(&handle, plain_bufnr, "some text here");
     assert!(
         !plain_html.contains(STYLED_SPAN_SIGNATURE),
-        "render_preview(plain.md) must fall back to PLAIN <pre><code> for the \
+        "plain.md's pushed body must fall back to PLAIN <pre><code> for the \
          unknown-language fence — no inline color-styled span (`{STYLED_SPAN_SIGNATURE}`): \
          {plain_html}"
     );

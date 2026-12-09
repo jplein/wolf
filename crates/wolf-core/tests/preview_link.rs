@@ -1,29 +1,34 @@
-//! Tests for the link-launch policy of `wolf_gnome::preview_link`: which clicked links reach the
-//! system's launcher, and that a launch needs a user gesture (specs/preview-trust.md).
+//! Tests of core's classification of a link clicked in the Markdown preview: which links preview a
+//! file, scroll, reach the system's launcher or are refused, that a launch needs a user gesture,
+//! and the base URI a preview's page is loaded against (specs/preview-trust.md).
 //!
-//! Pure: no display, no Neovim and no compositor. Every link is one WebKit has already resolved
-//! against the source [`SOURCE`], as `classify` receives it. Whether a real click carries a
-//! gesture is WebKitGTK's to report; the plan measured that a real click reports one and a
-//! document's scripted click does not, and the refused-link smoke in
+//! Pure: no display and no Neovim. Every link is one the web view has already resolved against
+//! the source [`SOURCE`], as `classify` receives it. Whether a real click carries a gesture is
+//! WebKitGTK's to report, and the refused-link smoke in wolf-gnome's
 //! `smoke_headless/preview_trust.rs` drives a real click through the view.
 //!
 //! | ID | Test | Kind |
 //! | --- | --- | --- |
-//! | GL1 | [`executable_links_preview_and_never_launch`] | classify |
-//! | GL2 | [`a_file_uri_naming_another_host_is_refused`] | classify |
-//! | GL3 | [`launch_schemes_reach_the_launcher`] | classify |
-//! | GL4 | [`other_schemes_are_refused`] | classify |
-//! | GL5 | [`a_launch_without_a_gesture_is_refused`] | gesture |
-//! | GL6 | [`a_launch_with_a_gesture_stands`] | gesture |
-//! | GL7 | [`a_gesture_gates_only_the_launch`] | gesture |
+//! | L1 | [`executable_links_preview_and_never_launch`] | classify |
+//! | L2 | [`a_file_uri_naming_another_host_is_refused`] | classify |
+//! | L3 | [`launch_schemes_reach_the_launcher`] | classify |
+//! | L4 | [`other_schemes_are_refused`] | classify |
+//! | L5 | [`a_launch_without_a_gesture_is_refused`] | gesture |
+//! | L6 | [`a_launch_with_a_gesture_stands`] | gesture |
+//! | L7 | [`a_gesture_gates_only_the_launch`] | gesture |
+//! | L8 | [`a_preview_scheme_anchor_into_the_source_scrolls`] | classify |
+//! | L9 | [`a_preview_scheme_link_to_another_file_previews_it`] | classify |
+//! | L10 | [`a_preview_scheme_link_naming_a_host_is_refused`] | classify |
+//! | L11 | [`the_base_names_the_source_under_the_preview_scheme`] | base |
 
-use wolf_gnome::preview_link::{
-    classify, require_gesture, PreviewLink, NO_GESTURE_REFUSAL, SCHEME_REFUSAL,
+use wolf_core::preview::link::{
+    base_uri_for, classify, require_gesture, PreviewLink, NO_GESTURE_REFUSAL, SCHEME_REFUSAL,
 };
 
 /// The previewed source every link is classified against.
 const SOURCE: &str = "/a/README.md";
 
+/// L1.
 #[test]
 fn executable_links_preview_and_never_launch() {
     let cases = [
@@ -46,6 +51,7 @@ fn executable_links_preview_and_never_launch() {
     }
 }
 
+/// L2.
 #[test]
 fn a_file_uri_naming_another_host_is_refused() {
     let uri = "file://other-host/a/y.md";
@@ -58,6 +64,7 @@ fn a_file_uri_naming_another_host_is_refused() {
     );
 }
 
+/// L3.
 #[test]
 fn launch_schemes_reach_the_launcher() {
     let uris = [
@@ -81,6 +88,7 @@ fn launch_schemes_reach_the_launcher() {
     }
 }
 
+/// L4.
 #[test]
 fn other_schemes_are_refused() {
     let uris = [
@@ -108,6 +116,7 @@ fn https_launch() -> PreviewLink {
     }
 }
 
+/// L5.
 #[test]
 fn a_launch_without_a_gesture_is_refused() {
     let link = require_gesture(https_launch(), false);
@@ -120,6 +129,7 @@ fn a_launch_without_a_gesture_is_refused() {
     );
 }
 
+/// L6.
 #[test]
 fn a_launch_with_a_gesture_stands() {
     let link = require_gesture(https_launch(), true);
@@ -131,6 +141,7 @@ fn a_launch_with_a_gesture_stands() {
     );
 }
 
+/// L7.
 #[test]
 fn a_gesture_gates_only_the_launch() {
     let cases = [
@@ -150,6 +161,78 @@ fn a_gesture_gates_only_the_launch() {
             "without a gesture, a link that launches nothing must come back unchanged, but \
              require_gesture answered {link:?}. `Refuse(NO_GESTURE_REFUSAL)` means the gesture \
              gate also stops previews and anchors, which a launch alone needs"
+        );
+    }
+}
+
+/// L8.
+#[test]
+fn a_preview_scheme_anchor_into_the_source_scrolls() {
+    let base = base_uri_for(SOURCE).expect("premise: an absolute source has a base URI");
+    for uri in [
+        "wolf-preview:///a/README.md#intro".to_owned(),
+        format!("{base}#intro"),
+    ] {
+        let link = classify(&uri, SOURCE);
+        assert_eq!(
+            link,
+            PreviewLink::ScrollToFragment {
+                fragment: "intro".to_owned()
+            },
+            "{uri}, an anchor resolved against the page's own base, must scroll to `intro`, but \
+             classify answered {link:?}. `Refuse(SCHEME_REFUSAL)` means the preview scheme is \
+             refused as a foreign one, so no in-page anchor works"
+        );
+    }
+}
+
+/// L9.
+#[test]
+fn a_preview_scheme_link_to_another_file_previews_it() {
+    let uri = "wolf-preview:///a/docs/b%20c.md#x";
+    let link = classify(uri, SOURCE);
+    assert_eq!(
+        link,
+        PreviewLink::PreviewFile {
+            path: "/a/docs/b c.md".to_owned(),
+            fragment: Some("x".to_owned()),
+        },
+        "{uri}, a relative link resolved against the page's base, must preview /a/docs/b c.md at \
+         `x`, but classify answered {link:?}. A path holding %20 means it was not decoded; \
+         `Refuse` means the preview scheme is not read as a local file"
+    );
+}
+
+/// L10.
+#[test]
+fn a_preview_scheme_link_naming_a_host_is_refused() {
+    let uri = "wolf-preview://h/a/x.md";
+    let link = classify(uri, SOURCE);
+    assert!(
+        matches!(link, PreviewLink::Refuse(reason) if reason != SCHEME_REFUSAL),
+        "{uri} names a host and must be refused for it, but classify answered {link:?}. \
+         `PreviewFile` with /a/x.md reads that path on this machine while the link names another \
+         host; `Refuse(SCHEME_REFUSAL)` means the preview scheme is refused as a foreign one"
+    );
+}
+
+/// L11.
+#[test]
+fn the_base_names_the_source_under_the_preview_scheme() {
+    let base = base_uri_for("/a/b c#.md");
+    assert_eq!(
+        base.as_deref(),
+        Some("wolf-preview:///a/b%20c%23.md"),
+        "the base of /a/b c#.md must be the preview scheme, an empty authority and the path with \
+         its space and `#` percent-encoded; `file:///…` gives the page the file origin it must \
+         not have, and a raw `#` cuts the path at a fragment"
+    );
+    for source in ["", "rel.md"] {
+        assert_eq!(
+            base_uri_for(source),
+            None,
+            "a source {source:?} that is not absolute must have no base, or its first segment \
+             becomes the URI's authority"
         );
     }
 }

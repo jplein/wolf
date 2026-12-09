@@ -87,7 +87,7 @@ WolfCoreHandle::<method>            (crates/wolf-ffi/src/core_handle.rs)
         → nvim_command / nvim_exec_lua
 ```
 
-The input channel is ordered, so an editor-affecting command never races pending keystrokes. A blocking query that reads or changes editor state takes its place in the same channel: `WolfCore` queues a turn and sends the query only once the pump reaches it, so Copy yanks the selection the last key made and Preview acts on the window the last focus move chose. `render_preview`, `rebuild_layout`, `open_terminal` and `bind_terminal` are the exceptions, and reach Neovim ahead of queued input ([`api.rs`](../crates/wolf-core/src/api.rs)).
+The input channel is ordered, so an editor-affecting command never races pending keystrokes. A blocking query that reads or changes editor state takes its place in the same channel: `WolfCore` queues a turn and sends the query only once the pump reaches it, so Copy yanks the selection the last key made and Preview acts on the window the last focus move chose. `rebuild_layout`, `open_terminal` and `bind_terminal` are the exceptions, and reach Neovim ahead of queued input ([`api.rs`](../crates/wolf-core/src/api.rs)).
 
 `NewBuffer`'s and `ClosePane`'s handle methods call `WolfCore::send_input` themselves, with no wrapper of their own. A pane operation takes its wrapper through the pane model: `WolfCore::pane_op` hands the operation to core's pane model, and the `InputEvent`s it queues reach `send_input` ([`pane-model.md`](pane-model.md#layout-operations)).
 

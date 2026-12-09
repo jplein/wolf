@@ -1,7 +1,8 @@
-//! The inline style on a preview page's root element that caps and centres its content, the
-//! document that carries it in its `<html>` tag, and the script that sets it live.
+//! The inline style on a preview page's root element that caps and centres its content, and the
+//! script that sets it live. Core's `wolf_core::markdown::preview_page` puts it on a full load's
+//! `<html>` tag.
 //!
-//! Its pure seams are `root_style`, `styled_document` and `apply_root_style_js`.
+//! Its pure seams are `root_style` and `apply_root_style_js`.
 //!
 //! GTK-free, so the whole rulebook runs in the fast unit suite. The widget work lives in
 //! [`crate::pane_view`], whose web view spans its pane below the statusbar strip: the page's
@@ -42,36 +43,6 @@ pub fn root_style(cap: ColumnCap, padding: f64) -> String {
         }
     }
     style
-}
-
-/// `html` with ` style="<root_style>"` inserted directly after its first `<html`, which must
-/// precede `<head>`; `&` and `"` are escaped.
-///
-/// Everything from `<head>` on is untouched, so the head stays byte-identical across renders
-/// and its offset is the raw document's plus the attribute. `html` comes back unchanged when
-/// `root_style` is empty or no `<html` precedes `<head>`.
-#[must_use]
-pub fn styled_document(html: &str, root_style: &str) -> String {
-    let Some(head) = html.find("<head>") else {
-        return html.to_owned();
-    };
-    if root_style.is_empty() {
-        return html.to_owned();
-    }
-    let prologue = &html[..head];
-    let mut from = 0;
-    while let Some(found) = prologue[from..].find("<html") {
-        let end = from + found + "<html".len();
-        if matches!(
-            prologue.as_bytes().get(end),
-            Some(b'>' | b' ' | b'\t' | b'\n' | b'\r' | b'\x0c')
-        ) {
-            let value = root_style.replace('&', "&amp;").replace('"', "&quot;");
-            return format!("{} style=\"{value}\"{}", &html[..end], &html[end..]);
-        }
-        from = end;
-    }
-    html.to_owned()
 }
 
 /// A script that sets the page's root element's `style` attribute to exactly `root_style`, the

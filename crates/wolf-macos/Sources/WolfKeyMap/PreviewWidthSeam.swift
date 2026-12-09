@@ -73,28 +73,6 @@ public enum PreviewWidthSeam {
     return declarations.joined(separator: ";")
   }
 
-  /// `html` with ` style="<rootStyle>"` inserted directly after its first `<html`, which must
-  /// precede `<head>`; `&` and `"` are escaped.
-  ///
-  /// Everything from `<head>` on is untouched, so the head stays byte-identical across renders.
-  /// `html` comes back unchanged when `rootStyle` is empty or no `<html` precedes `<head>`.
-  public static func styledDocument(_ html: String, rootStyle: String) -> String {
-    guard !rootStyle.isEmpty, let head = html.range(of: "<head>") else { return html }
-    var search = html.startIndex..<head.lowerBound
-    while let open = html.range(of: "<html", range: search) {
-      let next = html[open.upperBound]
-      if next == ">" || next.isWhitespace {
-        let value = rootStyle.replacingOccurrences(of: "&", with: "&amp;")
-          .replacingOccurrences(of: "\"", with: "&quot;")
-        var out = html
-        out.insert(contentsOf: " style=\"\(value)\"", at: open.upperBound)
-        return out
-      }
-      search = open.upperBound..<head.lowerBound
-    }
-    return html
-  }
-
   /// A script that sets the page's root element's `style` attribute to exactly `rootStyle`.
   public static func applyRootStyleJS(_ rootStyle: String) -> String {
     "document.documentElement.setAttribute(\"style\",\(PreviewLinkSeam.jsonEscape(rootStyle)));"

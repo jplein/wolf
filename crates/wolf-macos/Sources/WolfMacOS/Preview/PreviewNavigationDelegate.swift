@@ -20,7 +20,7 @@ final class PreviewNavigationDelegate: NSObject, WKNavigationDelegate {
   }
 
   /// WebKit's navigation-policy gate. A USER-CLICKED link (`.linkActivated`) is
-  /// classified through `PreviewLinkSeam`, `.cancel`led, and either followed out of band
+  /// classified by core through `PreviewLinkSeam`, `.cancel`led, and either followed out of band
   /// or refused with its reason in the message toast, under
   /// specs/preview-trust.md#4-following-a-clicked-link. Every other navigation is
   /// `.cancel`led unless it answers a load the container issued through
