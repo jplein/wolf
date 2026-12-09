@@ -1,6 +1,6 @@
 # `crates/wolf-core/src/redraw/fold.rs`
 
-Last verified at commit `c36382e2b37c7c88b16bf575ca0c088031104ca5`.
+Last verified at commit `3fb021a297ae7f460cdb7d8247f805737617fb21`.
 
 ## Orphaned nav history
 

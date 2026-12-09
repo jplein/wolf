@@ -48,9 +48,11 @@ Neovim keeps a window showing the deleted buffer only when it is the tabpage's l
 
 Core's history fold pushes on every observed change, so an intermediate wrong emit persists even if a later emit is correct ([examples](runtime/nvim/init.lua.md#buffer-tracking-emits)).
 
+What every window shows, its full width and its preview source travel in one `wolf_windows` notification, which core applies whole, so its per-window maps never disagree about which windows exist. The emit is scheduled rather than sent from the autocmd, because a window closed while another is current is still listed while its close autocmds run ([measurement](runtime/nvim/init.lua.md#buffer-tracking-emits)).
+
 ## Background binds
 
-`wolf_emit_previews`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
+`wolf_emit_windows`'s `nvim_list_wins()` sweep reads no current window, so its re-emit after a background bind only makes the update independent of autocmd ordering.
 
 ## Current-file notifications
 

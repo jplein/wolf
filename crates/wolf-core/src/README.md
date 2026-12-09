@@ -14,14 +14,14 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - `WolfCore` (`api.rs`) is the FFI-shaped surface both front-ends share: plain structs, handles and one wake callback.
 - `WolfCore::start` ignores `SIGPIPE` and raises the soft `RLIMIT_NOFILE` for the whole process ([why](../../../notes/wolf-core/threading.md#liveness-and-restart), [why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
 - An enum that crosses the FFI by discriminant is append-only: `Command`, `PaletteRowKind` and `Liveness`. Reordering a variant breaks wolf-ffi's constants and their Swift ports, and so does removing one, but for a `Command`, whose `command_kind` value is then retired ([discriminants](../../wolf-ffi/src/README.md#discriminants)).
-- `RedrawFold`, `FoldOutcome`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
+- The `redraw` module's decode and fold types, `redraw::publish`, `LuaHelper`, `LuaNotification` and `LuaRequest` are public for the tests alone.
 - `config.rs` reads `wolf-config.yaml` and touches neither `WolfCore`, the snapshot nor Neovim.
 
 ## Threads and locks
 
 - Each core owns a tokio runtime of `RUNTIME_WORKER_THREADS` workers, and nothing holds one for long: blocking work runs on its blocking pool, and long-lived work on threads of its own ([why](../../../notes/wolf-core/threading.md#threading-and-locking)).
-- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. An out-of-band facet handler writes through `SharedSnapshot::publish_changed`, which wakes only on a change.
-- Lock order is the snapshot write lock, then the nav-history mutex, with no `.await` between; `WolfCore` takes the nav mutex alone.
+- The snapshot's one lock is never held across an `.await`, and the wake fires only after it drops. The redraw fold names an out-of-band facet for publishing only when a notification changes it, so an unchanged one takes no write lock, advances no `generation` and wakes nothing.
+- The nav-history mutex is never held with the snapshot lock: the redraw handler's effects take it after the snapshot write drops, and `WolfCore` takes it alone.
 - A front-end's read guard held across a queued query can cost the query its budget while a toast shows.
 
 ## Input and blocking queries
@@ -32,7 +32,7 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 - No pending nvim-rs call is dropped: `block_on_rpc` detaches one that outlives `WOLF_RPC_TIMEOUT_MS`, and the pump keeps its call pinned.
 - Every method reachable from that timeout path returns `impl Future<..> + Send + 'static` over a cloned handle and owned arguments, never `async fn(&self)`.
 - Ids, modes and paths reach `nvim_exec_lua` as varargs, never in the code, and a path reaches an Ex command only through `init.lua`'s `wolf_path_cmd` or `wolf_buf_path_cmd` ([why](../../../specs/init-lua-contract.md#wolf_path_cmdcmd-path-bang-mods)).
-- Core calls an `init.lua` helper only through the Lua code a `LuaHelper` variant gives, never a helper name typed into a string, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, whose variants `RedrawHandler` matches with no wildcard arm ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
+- Core calls an `init.lua` helper only through the Lua code a `LuaHelper` variant gives, never a helper name typed into a string, and decodes what `init.lua` sends only through `LuaNotification::from_name` and `LuaRequest::from_name`, whose variants the redraw handler's decoder and request handler match with no wildcard arm ([why](../../../notes/crates-wolf-core-src-decisions.md#the-initlua-name-lists)).
 
 ## Liveness and restart
 
@@ -45,6 +45,8 @@ Each module's `//!` doc says what it owns, and each public item's doc comment it
 ## The render state
 
 - `Snapshot` holds only flushed redraw state, each grid an immutable `GridFrame` behind an `Arc`, under the one `SharedSnapshot` lock. [The core↔front-end contract](../../../specs/architecture.md#the-corefront-end-contract) says which notifications wake and what advances `generation` and `seq`.
+- The redraw handler (`redraw.rs`) decodes each notification into an `Event` (`redraw/decode.rs`), applies it with the pure `RedrawFold` (`redraw/fold.rs`), and carries out the `FoldOutcome` it returns (`redraw/effects.rs`): the publish, then the other effects, then the wake. The fold's state is the whole snapshot, out-of-band facets included, and it makes no RPC, channel send, clock read or I/O ([why](../../../notes/crates-wolf-core-src-decisions.md#the-redraw-handlers-decode-fold-and-effects)).
+- The cells and queues the redraw handler shares with the rest of core, `WakeFn` among them, live in `shared.rs`.
 - `default_colors_set` marks every row of every grid changed, and `hl_attr_define` none ([why](../../../notes/crates-wolf-core-src-decisions.md#row-stamps-on-a-colour-change)).
 
 ## Launching Neovim

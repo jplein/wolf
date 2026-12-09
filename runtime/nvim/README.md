@@ -60,9 +60,9 @@ A target counts as deleted only with `!` or when unmodified, so a refused `:bd` 
 
 **Tabpage navigation and creation chords map to `<Nop>`, and the typed `:tab*` commands expand to an empty command line, because a tab's Neovim holds one tabpage ([Input: events](../../specs/architecture.md#input-events-front-end--core)).** `:tcd`, `:lcd` and `:cd` stay open on purpose: the whole-word abbreviations never catch them, and core's `Chdir` applies `:tcd`.
 
-**`wolf_buffers` emits are coalesced through `vim.schedule`, and only `wolf_sync_buffers` emits synchronously** ([why](../../notes/runtime-nvim-decisions.md#buffer-emits)).
+**`wolf_windows` emits are coalesced through `vim.schedule`, and only `wolf_sync_windows` emits synchronously** ([why](../../notes/runtime-nvim-decisions.md#buffer-emits)). A `BufDelete`'s `wolf_open_files` is scheduled past the delete too ([why](../../specs/init-lua-contract.md#wolf_setup_open_fileschan)).
 
-**A background `nvim_win_set_buf` does fire `BufEnter` and `BufWinEnter`**, with the target window temporarily current ([measurement](../../notes/runtime/nvim/init.lua.md#buffer-tracking-emits)), so the autocmd-driven current-file emit describes the background pane and `wolf_emit_current_file` is load-bearing after any background bind. `wolf_emit_previews` is hardening ([why](../../notes/runtime-nvim-decisions.md#background-binds)).
+**A background `nvim_win_set_buf` does fire `BufEnter` and `BufWinEnter`**, with the target window temporarily current ([measurement](../../notes/runtime/nvim/init.lua.md#buffer-tracking-emits)), so the autocmd-driven current-file emit describes the background pane and `wolf_emit_current_file` is load-bearing after any background bind. `wolf_emit_windows` is hardening ([why](../../notes/runtime-nvim-decisions.md#background-binds)).
 
 **`wolf_current_file` skips a notification identical to the last it sent** ([why](../../notes/runtime-nvim-decisions.md#current-file-notifications)).
 

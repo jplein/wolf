@@ -63,7 +63,7 @@ Functions are not the problem. Of about 2,900 functions only 22 exceed 100 lines
 | `crates/wolf-ffi/src/lib.rs` | 6,653 lines in one file | About 650 lines of logic among 5,000 of adapters. Each call is described three times: in the bridge module, on the method, and in the README. | Keep the single bridge module so generated output stays byte-identical; move the glue into submodules. `BUILD.bazel` names `src/lib.rs` and needs a glob. | Done: fixes task 2 moved the discriminant modules to `src/discriminants.rs` and made `BUILD.bazel` glob `src/`, and fixes task 3 moved the methods of each opaque type to a module per feature. `lib.rs` keeps `mod ffi` and the types and free functions it names. |
 | `AppDelegate.swift`, `WolfWindowController.swift` | 1,250 and 1,156 lines | Two classes that reference each other concretely across about 47 members. Only `TabCore` has a protocol boundary, so only it has a live test. | A session committer, a close coordinator, an open router, a menu controller, a launch restorer; a protocol for the controller's twelve callbacks. | Open; folded into the session plan's c4. |
 | `crates/wolf-core/src/api.rs` | 2,302 non-test lines, 82 public methods | Mostly delegation; the real logic is `start`, the restart and `block_on_rpc`. About 1,000 lines are comment, with one timeout paragraph repeated about 20 times. | An `NvimSession` owning the runtime, process, liveness and timeout, with one `query` helper for the 25 hand-written wrappers. | Open; folded into the session plan's c1. |
-| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. | Open; folded into the session plan's b2. |
+| `crates/wolf-core/src/redraw.rs` | `RedrawHandler::new` takes ten collaborators | The render fold also does persistence, terminal control and wait bookkeeping. It defines `WakeFn`, `TrackedCwd` and the queue types, so nine other modules import `redraw` for them. | Decode notifications into a typed event in one place and dispatch to owners. Move the shared primitives to their own module. | session-b task 2 |
 | `runtime/nvim/init.lua` | 2,352 lines, about 60 globals | Internal state is global; some globals exist only after their setup step ran. | A `lua/wolf/` tree along the existing seams, which the bundle already supports for the colorschemes. | Open; post-session cleanup. |
 
 ### A5. The pane model is written on both platforms and tested in none of its glue
@@ -95,7 +95,7 @@ Done: review-2 task 16 records the wake rule in [`wolf-ffi-decisions.md`](../cra
 
 ### A7. One contract in two languages, checked by neither
 
-Partly done: the name-list test by pre-session task 7. The one `wolf_windows` notification: Open; folded into the session plan's b2.
+Done: the name-list test by pre-session task 7, and the one `wolf_windows` notification by session-b task 2.
 
 **Low to medium. Reported; the arity check is the reviewer's.**
 
