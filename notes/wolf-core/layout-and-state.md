@@ -42,6 +42,8 @@ The join replaces each number that is not finite as [§4](../../specs/applicatio
 
 `window_state` parses each window on its own and skips one that does not parse, so a bad value costs that window, not the session.
 
+`window_state` gives a window or a tab read with no ID, a malformed one or one an earlier window or tab holds a fresh ID, which the next write saves ([§2](../../specs/application-state.md#window-state)). A malformed ID costs the ID, not the window. A repeated tab ID would key two cores' posts to one entry of the store, and a repeated window ID would give two windows one name. The IDs need no new version of `window_state`: a build that does not read them parses the row and drops them, where a new version would freeze the table for that build and launch it with nothing restored.
+
 A state table at a newer version is frozen per `db::Table` handle. Its flag is set when `ensure_table` finds it, outlives every reopen and heal of that handle, and is checked by the store before each read and write. That makes the spec's "for the rest of the process" hold because each front-end opens one store per process, macOS through wolf-ffi's process-wide `SHARED_APP_STATE`. A second store would find the table newer again and leave it alone, but its unchanged-tree baseline is its own, so it would rewrite a tree the first had written.
 
 ## Core captures the saved tab
@@ -55,6 +57,8 @@ What a capture may write is [§4](../../specs/application-state.md#4-saving)'s r
 - The seed is the saved tab as read, never as `app_state::restored_tab` rewrites it, so a launch that finds a file missing does not write the loss back. It carries the live sidebar.
 - The views a restore saved seed the restored leaves only when they number the saved root's leaves, and never for a failed restore: a leaf Neovim could not make leaves the tree, and the views would shift onto the wrong panes.
 - The sidebar is written as the front-end hands it: macOS hands an empty query and GNOME omits one, which keeps each platform's saved sidebar as it is.
+
+The tab a core posts carries the ID `save_tab_to` posts it under, whatever ID its seed holds, so the window state's tab and its terminals' `WOLF_TAB_ID` name one tab even when the seed came from a project state, which saves no tab ID.
 
 **The front-end hands core what only it holds**: the folder flag, the sidebar, each preview's scroll and, on GNOME, a hold on a restored view. An unchanged folder flag or sidebar saves nothing, so a front-end hands both at every commit. The folder flag is set before the tab's first wake, since a capture without it would write an empty tab's Neovim's home directory as a folder, with that directory's project state.
 

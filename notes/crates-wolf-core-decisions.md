@@ -29,7 +29,7 @@ Every dependency here was chosen partly because it is GUI-free:
 | Math preview | `pulldown-latex` | Adds only `bumpalo` |
 | Terminal emulation | `wolf-vt` | The workspace binding over libghostty-vt, linked statically; [Building libghostty-vt](../specs/terminal-panes.md#building-libghostty-vt) owns the pin |
 | Ptys and processes | `libc` | `posix_openpt`, `grantpt`, `unlockpt`, `TIOCGPTPEER`, `TIOCPTYGNAME`, `pipe2` (from `libc` on Linux, from core's own declaration on macOS), `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, `TIOCGWINSZ`, signals, `getpwuid_r` and `proc_pidinfo`, hand-rolled in place of a pty crate |
-| Random tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
+| Random window and tab IDs | `libc` | `getentropy`, in place of the `uuid` crate, which would add a dependency for 16 bytes and two masks |
 | The `wolf` command's channel | none | std Unix-domain sockets and `serde_json` |
 | Content search | none | Shells out to a pinned `rg` subprocess located via `WOLF_RG_BIN` |
 

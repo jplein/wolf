@@ -38,3 +38,10 @@ The tests that still fail intermittently, with what is known of each; an entry l
 - Signature: the terminal case's assertion "the shell's exit must close the zoomed terminal pane B alone" fails with the leaves `[1, 2]` where `[1]` is expected: `wait_unzoomed` polls `zoomed.is_none()` alone, and it returned while both panes were still bound.
 - Rate: it failed once under a parallel `bazel test //crates/wolf-ffi/... //crates/wolf-core/...` in session-b task 4, then passed 8 of 8 runs alone with `--runs_per_test=8`. That task changed the focus a Close or a Split queues first, which this case, a shell's exit, does not reach.
 - Cause: unknown. A guess, not measured: under load the zoom clears on the shell's exit a sync before the pane's window goes, and a poll for the leaves as well as the zoom would wait it out.
+
+## `TerminalPaneFlowTests`: `testFocusMovesInAndOutOfATerminalPaneAndASplitMakesANewSession`
+
+- Target: `//crates/wolf-macos:WolfMacOSTests`, macOS.
+- Signature: the assertion "`<C-w>l` in the editor must focus the terminal pane's window 0 and its session 1" fails with active window 1002 and active terminal 1, after 15.2 s, once the wait for focus runs out `TerminalViewFixture.timeout`.
+- Rate: it failed once under a parallel `bazel test //crates/wolf-core/... //crates/wolf-ffi/... //crates/wolf-macos:WolfKeyMapTests //crates/wolf-macos:WolfMacOSTests` in session-f task 1 on 2026-12-09, then passed 3 of 3 runs alone with `--test_filter=TerminalPaneFlowTests --runs_per_test=3`, and the gate's `bazel test //...` after it. That task changed window and tab IDs, which the test's `LiveCore` does not reach.
+- Cause: unknown. The window 0 in the message is `terminalWin`, which `fixture.window(showing:)` gives when no window of `handle.windows()` shows the session yet, and no active window is 0, so the wait could not succeed. A guess, not measured: under load, the split was shown and focused before the core's windows named its buffer, and a wait for `window(showing:)` to be non-zero would close it.

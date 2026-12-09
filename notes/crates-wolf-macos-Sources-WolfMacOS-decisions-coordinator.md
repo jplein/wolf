@@ -46,13 +46,21 @@ A tab's build hands its core the folder flag before any wake can let the core ca
 
 A tab whose Neovim is asked closes on its own drained `close_tab`, in a turn of its own, so it ends its burst alone and drops, and a later close of the last tab keeps only that tab. Any other close commits without the closing view, and a close during termination commits nothing over the terminate commit. A walk with no live view or no window commits nothing at all, because it would erase the session.
 
-Saved tabs that no view took at launch, because their core failed to start, are never retried in that session. They are carried into every commit whole, as saved tabs no core holds, under their window's saved frame, active tab and minimized flag, so the next launch tries them again.
+Saved tabs that no view took at launch, because their core failed to start, are never retried in that session. They are carried into every commit whole, as saved tabs no core holds, under their window's saved frame, active tab and minimized flag, so the next launch tries them again. Each keeps its saved tab ID, and their window keeps its saved ID unless a tab of that window opened, whose tab group then holds it; it then takes a fresh ID, minted once at launch, so a commit does not rewrite it.
 
 **At quit, the window state is on disk before any Neovim exits**, in the order [§4](../specs/application-state.md#cursor-and-scroll-capture) gives, through `SessionSeam.terminate` once [Quit's check](#closing-a-window-and-quitting-ask-every-tab) passes. `wolf_ffi_app_state_flush` blocks on the writer, because `WolfCoreHandle::shutdown` does not flush the store, so nothing else orders the two.
 
 The passive launch working directory is deliberately not written and not recorded in the recent-directories list, which is what keeps Open Recent clean. Each folder tab rebuilds `FfiAppTab.restored()`, in which a missing file is an empty pane and a zoom on it is dropped, while its core's seed keeps the tab as saved.
 
 The windows come back frontmost first: assembly orders them back to front, each with its selected tab in front of its group, then minimizes the minimized ones and makes the first other one key. Only then does the launch seed the stacking order from them, because each restored `build()` makes its window key in creation order, and those focus changes would reorder it.
+
+## A window's ID is its tab group's
+
+A window here is a native tab group, so its ID ([§2](../specs/application-state.md#window)) is the group's, and `TabGroupIds` keeps it by the `NSWindowTabGroup` object, which it holds weakly. So a tab dropped on another window's bar takes that window's ID, a torn-off tab's new window takes a fresh one, and the window it left keeps its own.
+
+That rests on AppKit keeping a group's object for the windows that stay when a tab joins or leaves it, as a probe on the macOS worker measured: `addTabbedWindow(_:ordered:)` moves the added window into the receiver's group, `moveTabToNewWindow(_:)` and `NSWindowTabGroup.removeWindow(_:)` give the moved window a new group, and `mergeAllWindows(_:)` keeps the group of the window it is sent to. A drag between windows is unmeasured, and is taken to move the dragged window as `addTabbedWindow(_:ordered:)` does.
+
+An ID kept on each tab's view could not tell the two sides of a move apart: two one-tab windows merged would hold an ID each, with nothing to say which window the merge kept. The launch restore seeds each group it assembles with its saved ID before any commit asks for one.
 
 ## The per-tab extras
 

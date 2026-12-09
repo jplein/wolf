@@ -289,7 +289,7 @@ wolf [VERB-NOUN] help
 
 Session, window and tab ids are version-4 UUIDs, always written in full: no command accepts a prefix. They must be unique across machines, because a session server lists the tabs attached to it and those come from several applications.
 
-Tab ids exist today but are random per launch, and a window has only the per-launch index the command palette raises it by. Tab and window ids are saved in the window state, so a restored window or tab keeps its id, as does a tab moved to another window. The spec's reason for never saving a tab id, a stale `WOLF_TAB_ID` in a shell that outlived its tab, goes away with `WOLF_SESSION_ID`. A client's hello carries its tab id and its machine's name, which is what `get-session` reports.
+Tab and window ids are saved in the window state, so a restored window or tab keeps its id, as does a tab moved to another window ([cli-and-file-open.md §3](../specs/cli-and-file-open.md#3-tab-ids)). A client's hello carries its tab id and its machine's name, which is what `get-session` reports.
 
 `--session` defaults to `WOLF_SESSION_ID` when the command runs in a Wolf terminal. `--window` and `--tab` never default on a command that acts on an existing window or tab, because outside a Wolf terminal nothing says which one is meant.
 
