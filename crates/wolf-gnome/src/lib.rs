@@ -31,6 +31,7 @@
 //! - [`mod@picker`]: the file picker's rows, through the bounded ranker.
 //! - [`mod@palette`]: the command palette's rows, its Open Recent candidates and their actions.
 //! - [`mod@buffer_picker`]: the buffer picker's open guard, preselection and switch target.
+//! - [`mod@terminal_picker`]: the terminal pickers' rows, placeholders and open refusal.
 //! - [`mod@search_panel`]: the search panel's guard, rows, Enter rule, open route and status line.
 //! - [`mod@sidebar`]: which of the sidebar's two pages may refresh.
 //! - [`mod@sidebar_toggles`]: the header bar's Files/Search toggle state and its click rule.
@@ -204,6 +205,8 @@ pub mod tab_bar_slot;
 pub mod tab_view;
 pub mod tabs_ui;
 pub mod terminal;
+#[path = "overlays/terminal_picker.rs"]
+pub mod terminal_picker;
 pub mod title;
 pub mod titlebar_background;
 #[path = "sidebar/tree.rs"]

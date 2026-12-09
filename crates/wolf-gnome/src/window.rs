@@ -102,6 +102,7 @@ use crate::tab_bar_slot::TabBarSlot;
 use crate::tab_view::{self, CoreCell, TabHandle, TabParts, TabsHandle, TabsParts};
 use crate::tabs_ui::TabId;
 use crate::terminal::input as terminal_input;
+use crate::terminal_picker::{self, TerminalPickersHandle};
 use crate::title::WINDOW_TITLE_FALLBACK;
 use crate::titlebar_background::TitlebarStyle;
 use crate::tree_view::{self, TreeHandle};
@@ -698,6 +699,8 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         palette_windows,
     );
     let buffers = buffer_picker::build(&overlay, focus_target.clone(), tabs.core_source());
+    let terminal_pickers =
+        terminal_picker::build(&overlay, focus_target.clone(), tabs.core_source());
 
     overlay.add_overlay(&crash.widget());
     overlay.add_overlay(&crash.banner_widget());
@@ -785,6 +788,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         picker: &picker,
         palette: &palette,
         buffers: &buffers,
+        terminal_pickers: &terminal_pickers,
         search: &search,
         tree: &tree,
         sidebar: &sidebar,
@@ -860,7 +864,15 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         });
     }
 
-    let im = wire_keys(&window, &tabs, &picker, &palette, &buffers, &search);
+    let im = wire_keys(
+        &window,
+        &tabs,
+        &picker,
+        &palette,
+        &buffers,
+        &terminal_pickers,
+        &search,
+    );
     wire_close(CloseParts {
         window: &window,
         tabs: &tabs,
@@ -868,6 +880,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         picker: &picker,
         palette: &palette,
         buffers: &buffers,
+        terminal_pickers: &terminal_pickers,
         search: &search,
         tree: &tree,
         titlebar: &titlebar,
@@ -1106,10 +1119,11 @@ fn wire_keys(
     picker: &PickerHandle,
     palette: &PaletteHandle,
     buffers: &BufferPickerHandle,
+    terminal_pickers: &TerminalPickersHandle,
     search: &SearchPanelHandle,
 ) -> gtk::IMMulticontext {
     // Constructed here rather than passed in: nothing above needs to supply it, and
-    // returning it keeps this function under clippy's seven-parameter ceiling.
+    // returning it keeps this function within clippy's seven-parameter ceiling.
     let im = gtk::IMMulticontext::new();
     // BEFORE `focus_in` below, so the context already has a surface to work against
     // at the moment it is told it is focused.
@@ -1120,11 +1134,13 @@ fn wire_keys(
         let picker = picker.clone();
         let palette = palette.clone();
         let buffers = buffers.clone();
+        let terminal_pickers = terminal_pickers.clone();
         let search = search.clone();
         im.connect_commit(move |_im, text| {
             let overlay_open = picker.is_open()
                 || palette.is_open()
                 || buffers.is_open()
+                || terminal_pickers.is_open()
                 || search.owns_keyboard();
             match im_ui::commit_decision(overlay_open, text) {
                 im_ui::CommitDecision::Refuse(reason) => {
@@ -1162,12 +1178,14 @@ fn wire_keys(
         let picker = picker.clone();
         let palette = palette.clone();
         let buffers = buffers.clone();
+        let terminal_pickers = terminal_pickers.clone();
         let search = search.clone();
         let im = im.clone();
         controller.connect_key_pressed(move |controller, keyval, _keycode, state| {
             let overlay_open = picker.is_open()
                 || palette.is_open()
                 || buffers.is_open()
+                || terminal_pickers.is_open()
                 || search.owns_keyboard();
             // Asked with `None` FIRST: the answer is what licenses the offer, and the
             // offer cannot be taken back once made.
@@ -1216,12 +1234,14 @@ fn wire_keys(
         let picker = picker.clone();
         let palette = palette.clone();
         let buffers = buffers.clone();
+        let terminal_pickers = terminal_pickers.clone();
         let search = search.clone();
         let im = im.clone();
         controller.connect_key_released(move |controller, _keyval, _keycode, _state| {
             let overlay_open = picker.is_open()
                 || palette.is_open()
                 || buffers.is_open()
+                || terminal_pickers.is_open()
                 || search.owns_keyboard();
             let route = match im_ui::key_route(im_ui::KeyPhase::Release, overlay_open, None) {
                 im_ui::KeyRoute::AskInputMethod => {
@@ -1275,7 +1295,7 @@ fn send_terminal_commit(core: &CoreCell, session: TerminalId, text: &str) {
     }
 }
 
-/// The handles [`wire_close`] needs, as one struct rather than nine positional
+/// The handles [`wire_close`] needs, as one struct rather than positional
 /// parameters (`clippy::too_many_arguments` bites at seven), following the
 /// [`ShellParts`] / [`crate::persistence::StateParts`] precedent.
 struct CloseParts<'a> {
@@ -1292,6 +1312,8 @@ struct CloseParts<'a> {
     palette: &'a PaletteHandle,
     /// The buffer picker, closed for teardown symmetry.
     buffers: &'a BufferPickerHandle,
+    /// The terminal pickers, closed for teardown symmetry.
+    terminal_pickers: &'a TerminalPickersHandle,
     /// The sidebar's search panel, whose close CANCELS an in-flight `rg`.
     search: &'a SearchPanelHandle,
     /// The file-tree sidebar, whose close drops its `FileSearch`.
@@ -1344,6 +1366,7 @@ fn wire_close(parts: CloseParts<'_>) {
     let picker = parts.picker.clone();
     let palette = parts.palette.clone();
     let buffers = parts.buffers.clone();
+    let terminal_pickers = parts.terminal_pickers.clone();
     let search = parts.search.clone();
     let tree = parts.tree.clone();
     let titlebar = parts.titlebar.clone();
@@ -1371,10 +1394,11 @@ fn wire_close(parts: CloseParts<'_>) {
             coordinator.on_window_closing(id);
         }
         // Close these first so background work drops before the core shuts down: `FileSearch`es cancel,
-        // `rg` dies. The palette and buffer picker closes are symmetry; all five are idempotent.
+        // `rg` dies. The other closes are symmetry, and every close is idempotent.
         picker.close();
         palette.close();
         buffers.close();
+        terminal_pickers.close();
         search.close();
         tree.close();
         // An id is minted again after its window closes, and a stale provider would restyle that window.

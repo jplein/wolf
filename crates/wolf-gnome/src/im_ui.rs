@@ -437,8 +437,8 @@ mod tests {
     /// Stated as a SWEEP rather than as table rows because the rule, not the row,
     /// is what a reader needs named when it breaks: moving the early return below
     /// the `match im_filtered` is a one-line "simplification" that reads as tidier
-    /// and offers every key to the context while the picker, palette or buffer picker
-    /// is up, or focus is in the sidebar's search panel. That offer cannot be taken back — a `dead_acute` the
+    /// and offers every key to the context while the picker, palette, buffer picker or a
+    /// terminal picker is up, or focus is in the sidebar's search panel. That offer cannot be taken back — a `dead_acute` the
     /// context accepts reappears inside whatever the window forwards next.
     #[test]
     fn an_open_overlay_wins_over_the_input_method() {
@@ -902,8 +902,8 @@ mod tests {
             assert!(
                 matches!(open, CommitDecision::Refuse(_)),
                 "commit_decision(true, {:?}) answered {open:?} rather than a refusal — {}. A \
-                 commit that arrives while the picker, palette, buffer picker or project search is \
-                 open belongs to that overlay's own entry, and forwarding it types the user's \
+                 commit that arrives while the picker, palette, buffer picker, a terminal picker \
+                 or project search is open belongs to that overlay's own entry, and forwarding it types the user's \
                  query into the buffer behind it. The refusal holds for EVERY text, the empty \
                  string included.",
                 case.text,

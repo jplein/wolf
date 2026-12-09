@@ -200,6 +200,7 @@ mod tab_bar;
 mod tab_move;
 mod terminal;
 mod terminal_colours;
+mod terminal_picker;
 mod terminal_terminfo;
 mod titlebar;
 mod titlebar_tabs;
@@ -2161,6 +2162,12 @@ exit_bands! {
     /// The exit code of `tab_move::TM_BODY`'s window count, below `quit_app`'s 241 and 242,
     /// since [`TM_EXITS`] fills the codes above them.
     TM_WINDOW_EXITS = 240..=240;
+    /// The exit codes of `terminal_picker::TPK_SCENARIO`, past its 11 and 40.
+    TPK_EXITS = 232..=239;
+    /// The exit code of `terminal_picker::TPK_SCENARIO`'s last liveness check, below
+    /// [`CT_EXITS`], since [`TPK_EXITS`] fills the codes between [`CTN_SWAP_EXITS`] and
+    /// [`TM_WINDOW_EXITS`].
+    TPK_KILL_EXITS = 176..=176;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.
@@ -4816,6 +4823,29 @@ fn read_ints(path: &Path, expected: usize, smoke: &str) -> Vec<i64> {
         .iter()
         .map(|t| parse_readback_int(t, path, &raw, smoke))
         .collect()
+}
+
+/// Checks each palette query, paired with its registry id, selects exactly its command's title
+/// as a case-insensitive subsequence, so which row Enter runs rests on no ranking.
+pub(crate) fn assert_palette_queries_are_unique(smoke: &str, queries: &[(&str, &str)]) {
+    let is_subsequence = |query: &str, title: &str| {
+        let mut chars = title.chars().map(|c| c.to_ascii_lowercase());
+        query.chars().all(|q| chars.any(|c| c == q))
+    };
+    for &(query, id) in queries {
+        let matched: Vec<(&str, &str)> = wolf_core::COMMAND_SPECS
+            .iter()
+            .filter(|spec| is_subsequence(query, spec.title))
+            .map(|spec| (spec.id, spec.title))
+            .collect();
+        assert!(
+            matched.len() == 1 && matched[0].0 == id,
+            "{smoke}: the palette query {query:?} must match exactly the {id:?} command's title \
+             as a case-insensitive subsequence; it matches {matched:?}. No match means the \
+             command is not registered; more than one means Enter runs whichever ranks first, \
+             so the smoke could run the wrong command."
+        );
+    }
 }
 
 /// Parses `extents=<W>x<H>` out of the helper's readiness line, which the scenario

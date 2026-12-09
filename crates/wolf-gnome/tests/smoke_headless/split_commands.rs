@@ -6,7 +6,7 @@ use super::terminal::pin_terminal_smoke_shell;
 use super::*;
 
 /// Typed into the palette to reach the Split Vertical row: a subsequence of its title and of no
-/// other, which [`assert_split_queries_are_unique`] checks before launch.
+/// other, which [`assert_palette_queries_are_unique`] checks before launch.
 const SPLIT_VERTICAL_QUERY: &str = "splitvert";
 
 /// Typed into the palette to reach the Split Horizontal row, as [`SPLIT_VERTICAL_QUERY`].
@@ -166,32 +166,6 @@ fn layout_shape(node: &Node) -> String {
     }
 }
 
-/// Checks each palette query selects exactly its command's title as a case-insensitive
-/// subsequence, so which row Enter runs rests on no ranking.
-fn assert_split_queries_are_unique(smoke: &str) {
-    let is_subsequence = |query: &str, title: &str| {
-        let mut chars = title.chars().map(|c| c.to_ascii_lowercase());
-        query.chars().all(|q| chars.any(|c| c == q))
-    };
-    for (query, id) in [
-        (SPLIT_VERTICAL_QUERY, SPLIT_VERTICAL_ID),
-        (SPLIT_HORIZONTAL_QUERY, SPLIT_HORIZONTAL_ID),
-    ] {
-        let matched: Vec<(&str, &str)> = wolf_core::COMMAND_SPECS
-            .iter()
-            .filter(|spec| is_subsequence(query, spec.title))
-            .map(|spec| (spec.id, spec.title))
-            .collect();
-        assert!(
-            matched.len() == 1 && matched[0].0 == id,
-            "{smoke}: the palette query {query:?} must match exactly the {id:?} command's title \
-             as a case-insensitive subsequence; it matches {matched:?}. No match means the \
-             command is not registered; more than one means Enter runs whichever ranks first, \
-             so the smoke could split with the wrong command."
-        );
-    }
-}
-
 /// Runs [`SPLIT_SCENARIO`] from `first` and returns the frozen layout's leaves after checking
 /// its shape.
 ///
@@ -205,7 +179,13 @@ fn assert_split_queries_are_unique(smoke: &str) {
 ///
 /// Each smoke then asserts its leaves' kind.
 fn run_split_smoke(smoke: &str, first: FirstPane) -> Vec<(String, bool, bool)> {
-    assert_split_queries_are_unique(smoke);
+    assert_palette_queries_are_unique(
+        smoke,
+        &[
+            (SPLIT_VERTICAL_QUERY, SPLIT_VERTICAL_ID),
+            (SPLIT_HORIZONTAL_QUERY, SPLIT_HORIZONTAL_ID),
+        ],
+    );
 
     let runtime_dir = require_smoke_env();
     let bin = env!("CARGO_BIN_EXE_wolf-gnome");

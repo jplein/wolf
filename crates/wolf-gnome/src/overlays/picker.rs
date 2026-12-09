@@ -170,6 +170,7 @@ pub fn build(
             label: |entry: &FileEntry| entry.display.clone(),
             activate,
             on_close: Some(on_close),
+            placeholder: None,
         },
     );
 

@@ -1587,14 +1587,14 @@ fn new_untitled_buffer_replaces_open_file_under_cage() {
 ///
 /// ## The premise, and where it is measured
 ///
-/// The query matches TWO actionable rows and the preselected one wins on a
+/// The query matches several actionable rows and the preselected one wins on a
 /// tie-break, not on uniqueness — see the `PALETTE_*` const block for the mechanism
 /// and for the one MRU state that inverts it. That premise is not asserted here (a
 /// screenshot can neither count palette rows nor read their order: the overlay is
 /// closed before `grim` fires). It is measured in the fast suite by
 /// `palette::tests::palette_rows_query_new_ranks_the_new_buffer_row_first`, which
 /// also pins that `PALETTE_MRU_KEY` still names that row. A registry change that
-/// reorders the two therefore turns that unit test red rather than making this smoke
+/// reorders them therefore turns that unit test red rather than making this smoke
 /// stochastic — and the inversion matters here beyond bookkeeping, because a second
 /// WINDOW hides the base file's heading exactly as a new buffer replaces it, so
 /// assertion 3 below cannot tell them apart.
@@ -3912,7 +3912,7 @@ const OV_BASE: &str = "oscar.md";
 /// `PALETTE_QUERY`'s premise.
 const OV_PAL_QUERY: &str = "new";
 
-/// Appended to [`OV_PAL_QUERY`]: the term `t` leaves New Tab the only command row.
+/// Appended to [`OV_PAL_QUERY`]: the term `t` ranks New Tab first, above New Terminal.
 const OV_PAL_SUFFIX: &str = " t";
 
 /// The command the palette leg's stale list runs, and the one its full query runs.

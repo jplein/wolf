@@ -117,6 +117,13 @@ pub enum UiAction {
     /// Show, focus or hide the terminal drawer, the full-width shell Neovim opens along
     /// the bottom of the pane area.
     ToggleTerminal,
+    /// Open a new terminal of the user's shell in the active pane, the drawer included, as
+    /// `:terminal` does there.
+    NewTerminal,
+    /// Open the Show Terminal picker over the selected tab's running terminals.
+    ShowTerminalPicker,
+    /// Open the Kill Terminal picker over the selected tab's running terminals.
+    KillTerminalPicker,
     /// Bind the Markdown preview for the focused buffer into its own pane, at the
     /// gate [`crate::preview_ui::preview_press`] gives.
     OpenPreview,
@@ -191,15 +198,9 @@ pub fn ui_action_for(command: Command) -> UiAction {
         Command::SplitVertical => UiAction::SplitVertical,
         Command::ZoomPane => UiAction::ZoomPane,
         Command::CloseTab => UiAction::CloseTab,
-        Command::NewTerminal => UiAction::Deferred(
-            "opening a terminal in the focused pane needs the GTK half of the terminal commands",
-        ),
-        Command::ShowTerminal => {
-            UiAction::Deferred("showing a hidden terminal needs a GTK terminal picker")
-        }
-        Command::KillTerminal => {
-            UiAction::Deferred("hanging a terminal up by name needs a GTK terminal picker")
-        }
+        Command::NewTerminal => UiAction::NewTerminal,
+        Command::ShowTerminal => UiAction::ShowTerminalPicker,
+        Command::KillTerminal => UiAction::KillTerminalPicker,
     }
 }
 
@@ -254,9 +255,11 @@ mod tests {
         "edit_in_other_pane",
         "full_width",
         "go_to_file",
+        "kill_terminal",
         "minimize_window",
         "new_buffer",
         "new_tab",
+        "new_terminal",
         "new_window",
         "open_file",
         "open_folder",
@@ -265,6 +268,7 @@ mod tests {
         "preview_in_other_pane",
         "quit_application",
         "search_in_project",
+        "show_terminal",
         "sidebar_show_project",
         "split_horizontal",
         "split_vertical",
@@ -463,19 +467,19 @@ mod tests {
             want: Want::Exact(UiAction::CloseTab),
         },
         Case {
-            desc: "31 NewTerminal: deferred until the GTK terminal commands",
+            desc: "31 NewTerminal: opens a new terminal in the active pane",
             command: Command::NewTerminal,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::NewTerminal),
         },
         Case {
-            desc: "32 ShowTerminal: deferred until a GTK terminal picker",
+            desc: "32 ShowTerminal: opens the Show Terminal picker",
             command: Command::ShowTerminal,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::ShowTerminalPicker),
         },
         Case {
-            desc: "33 KillTerminal: deferred until a GTK terminal picker",
+            desc: "33 KillTerminal: opens the Kill Terminal picker",
             command: Command::KillTerminal,
-            want: Want::Deferred,
+            want: Want::Exact(UiAction::KillTerminalPicker),
         },
     ];
 
@@ -598,8 +602,8 @@ mod tests {
              beside this test, since one reclassification falsifies both, and the pair moving \
              together is what says the classification changed rather than the registry. It also \
              reddens `palette::tests::palette_rows_query_new_ranks_the_new_buffer_row_first`, \
-             whose actionable-row count for the query \"new\" drops from three rows to two while \
-             its TOP row is unchanged — that third red is what tells this demotion apart from a \
+             whose actionable rows for the query \"new\" lose New Tab while its TOP row is \
+             unchanged — that third red is what tells this demotion apart from a \
              registry rename, which would move the top row instead. \
              `actions::bound_set_is_exactly_this_unit` stays GREEN through it, because the \
              accelerator row is a separate switch from this classification. A one-element diff \

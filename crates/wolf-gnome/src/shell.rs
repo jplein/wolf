@@ -224,6 +224,7 @@ use crate::sidebar::{SidebarHandle, SidebarPage};
 use crate::sidebar_toggles::{self, ToggleClick};
 use crate::state_seam;
 use crate::tab_view::{CoreCell, TabHandle, TabParts, TabsHandle};
+use crate::terminal_picker::{self, TerminalPickersHandle};
 use crate::title;
 use crate::titlebar_background::{titlebar_background, TitlebarStyle};
 use crate::tree_view::TreeHandle;
@@ -342,8 +343,8 @@ struct SaveShape {
     generation: u64,
 }
 
-/// The widgets and handles [`build`] needs, as one struct rather than eight
-/// positional parameters (`clippy::too_many_arguments` bites at seven).
+/// The widgets and handles [`build`] needs, as one struct rather than positional
+/// parameters (`clippy::too_many_arguments` bites at seven).
 pub struct ShellParts<'a> {
     /// The application window the `win.*` actions are installed on.
     pub window: &'a adw::ApplicationWindow,
@@ -353,6 +354,8 @@ pub struct ShellParts<'a> {
     pub palette: &'a PaletteHandle,
     /// The buffer picker, opened by `win.buffer-picker`.
     pub buffers: &'a BufferPickerHandle,
+    /// The Show Terminal and Kill Terminal pickers.
+    pub terminal_pickers: &'a TerminalPickersHandle,
     /// The sidebar's search panel, shown and focused by `win.search-in-project`.
     pub search: &'a SearchPanelHandle,
     /// The file-tree sidebar, re-rooted after a front-end directory change.
@@ -402,6 +405,8 @@ struct ShellInner {
     palette: PaletteHandle,
     /// The buffer picker opened by `win.buffer-picker`.
     buffers: BufferPickerHandle,
+    /// The Show Terminal and Kill Terminal pickers.
+    terminal_pickers: TerminalPickersHandle,
     /// The sidebar's search panel, shown and focused by `win.search-in-project`.
     search: SearchPanelHandle,
     /// The file-tree sidebar, re-rooted by [`AppShell::settle_reroot`].
@@ -543,6 +548,7 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         picker: parts.picker.clone(),
         palette: parts.palette.clone(),
         buffers: parts.buffers.clone(),
+        terminal_pickers: parts.terminal_pickers.clone(),
         search: parts.search.clone(),
         tree: parts.tree.clone(),
         sidebar: parts.sidebar.clone(),
@@ -581,8 +587,8 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         }
     });
 
-    // A tab switch closes all three overlays: one left over the next tab keeps `window::wire_keys`'
-    // guard suppressing every key, and its focus-return lands in the strip it opened from.
+    // A tab switch closes every overlay: one left over the next tab keeps `window::wire_keys`' guard
+    // suppressing every key, and its focus-return lands in the strip it opened from.
     let weak_tabs = Rc::downgrade(&shell.inner);
     shell.inner.tabs.connect_selected(move |previous| {
         if let Some(shell) = upgrade(&weak_tabs) {
@@ -1576,10 +1582,11 @@ impl AppShell {
     /// closing the picker (or yanking focus back to the cmdline strip) once per
     /// `Alive` frame would make the picker unusable.
     ///
-    /// - hidden -> visible: close ALL THREE transient overlays. A crashed core must
+    /// - hidden -> visible: close EVERY transient overlay. A crashed core must
     ///   not leave the picker's Open reachable underneath, nor a palette row whose
     ///   activation would send into a dead nvim (`New`, `Close`) or open another
-    ///   overlay over the crash one (`Go to File…`). The buffer picker is the one
+    ///   overlay over the crash one (`Go to File…`), nor a terminal picker's Show row,
+    ///   which would queue a bind for the dead Neovim. The buffer picker is the one
     ///   this cannot skip: a stall is discovered BY its candidate snapshot timing
     ///   out, so the transition to `Stalled` always finds it open with zero rows,
     ///   and an overlay left open keeps `window::wire_keys`' guard suppressing every
@@ -1607,6 +1614,7 @@ impl AppShell {
             self.inner.picker.close();
             self.inner.palette.close();
             self.inner.buffers.close();
+            self.inner.terminal_pickers.close();
         }
     }
 
@@ -1957,32 +1965,51 @@ impl AppShell {
     /// Performs one UI action. Exhaustive with no `_` arm, so a new [`UiAction`]
     /// variant is a compile error here.
     ///
-    /// **There are three transient overlays and at most one is open at a time; this
-    /// is where that is arbitrated**: opening any one of them closes the other two
-    /// first. Every `close()` is idempotent. This module holds all three handles, so
-    /// the rule costs the three overlay modules no knowledge of each other — and it
+    /// **At most one transient overlay is open at a time, and this is where that is
+    /// arbitrated**: opening any one of them closes the others first. Every `close()` is
+    /// idempotent. This module holds every overlay's handle, so the rule costs the overlay
+    /// modules no knowledge of each other — and it
     /// is what keeps `window::wire_keys`' open-overlay guard honest and makes "Escape
     /// closes the thing you can see" true.
     ///
     /// The sidebar's search panel is not an overlay and stays out of that rule.
-    /// Showing it closes the three, because they would cover the editor it opens
+    /// Showing it closes the overlays, because they would cover the editor it opens
     /// into, and nothing closes it.
     fn perform(&self, action: UiAction) {
         match action {
             UiAction::OpenFilePicker => {
                 self.inner.palette.close();
                 self.inner.buffers.close();
+                self.inner.terminal_pickers.close();
                 self.inner.picker.open();
             }
             UiAction::OpenCommandPalette => {
                 self.inner.picker.close();
                 self.inner.buffers.close();
+                self.inner.terminal_pickers.close();
                 self.inner.palette.open();
             }
             UiAction::OpenBufferPicker => {
                 self.inner.picker.close();
                 self.inner.palette.close();
+                self.inner.terminal_pickers.close();
                 self.inner.buffers.open();
+            }
+            UiAction::ShowTerminalPicker => {
+                self.inner.picker.close();
+                self.inner.palette.close();
+                self.inner.buffers.close();
+                self.inner
+                    .terminal_pickers
+                    .open(terminal_picker::Mode::Show);
+            }
+            UiAction::KillTerminalPicker => {
+                self.inner.picker.close();
+                self.inner.palette.close();
+                self.inner.buffers.close();
+                self.inner
+                    .terminal_pickers
+                    .open(terminal_picker::Mode::Kill);
             }
             UiAction::ShowSearchPanel => self.show_search_panel(),
             UiAction::ShowSidebarProject => self.show_sidebar_project(),
@@ -2011,6 +2038,7 @@ impl AppShell {
             // `send_input` onto it, and the neighbouring arms' shape wins.
             UiAction::ToggleFullWidth => self.send_input(InputEvent::ToggleFullWidth),
             UiAction::ToggleTerminal => self.toggle_terminal(),
+            UiAction::NewTerminal => self.send_input(InputEvent::NewTerminal),
             UiAction::CloseWindow => self.close_window(),
             UiAction::CloseTab => self.close_tab(),
             UiAction::MinimizeWindow => self.minimize_window(),
@@ -2045,6 +2073,7 @@ impl AppShell {
         self.inner.picker.close();
         self.inner.palette.close();
         self.inner.buffers.close();
+        self.inner.terminal_pickers.close();
         self.set_sidebar_preference(true);
         self.inner.sidebar.show_page(SidebarPage::Search);
         self.inner.search.focus_entry();
@@ -2077,9 +2106,9 @@ impl AppShell {
         }
     }
 
-    /// Closes the window through `close-request` so `window::wire_close` runs (picker,
-    /// palette and buffer picker closed, the search panel's `rg` and the tree's
-    /// traversal cancelled, then `WolfCore::shutdown`). That handler's unsaved check
+    /// Closes the window through `close-request` so `window::wire_close` runs (every
+    /// overlay closed, the search panel's `rg` and the tree's traversal cancelled, then
+    /// `WolfCore::shutdown`). That handler's unsaved check
     /// may keep the window open, showing the first tab with unsaved changes.
     ///
     /// NEVER `destroy()`: that skips `close-request` entirely and leaks the nvim
@@ -2142,7 +2171,7 @@ impl AppShell {
 
     /// Reacts to a tab switch. It first records the window's sidebar page and search
     /// fields into `previous`, the tab left, and captures its panes' cursors and scrolls
-    /// (`specs/application-state.md` §4). It then closes all three transient overlays,
+    /// (`specs/application-state.md` §4). It then closes every transient overlay,
     /// applies the newly selected tab's empty state, sidebar preference and page,
     /// re-applies the crash overlay for it, moves the UI focus to its Neovim, and wakes
     /// it, so the title, the bars, the navigation buttons, the drawer divider, the
@@ -2166,6 +2195,7 @@ impl AppShell {
         self.inner.picker.close();
         self.inner.palette.close();
         self.inner.buffers.close();
+        self.inner.terminal_pickers.close();
         self.apply_selected_tab();
         let Some(selected) = self.inner.tabs.selected() else {
             return;

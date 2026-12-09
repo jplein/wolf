@@ -468,6 +468,7 @@ pub fn build(
             label: |row: &PaletteRow| row.display.clone(),
             activate,
             on_close: None,
+            placeholder: None,
         },
     );
 
@@ -517,12 +518,6 @@ mod tests {
     /// A LITERAL list rather than a count, so a red names the title that moved and a
     /// reordering is caught as well as an addition.
     const SMOKE_QUERY_CANDIDATES: [&str; 4] = ["New", "New Tab", "New Window", "New Terminal"];
-
-    /// The actionable rows [`palette_rows`] keeps of [`SMOKE_QUERY_CANDIDATES`], in the
-    /// same order: every candidate but `New Terminal`, whose `Command::NewTerminal` is
-    /// `Deferred` here. `Command::NewTab` and `Command::NewWindow` are dispatched, so the
-    /// filter keeps them.
-    const SMOKE_QUERY_TITLES: [&str; 3] = ["New", "New Tab", "New Window"];
 
     /// The query the cage smoke
     /// `two_windows_two_neovims_and_two_saved_sessions_under_cage` types into the
@@ -1528,20 +1523,18 @@ mod tests {
     /// index 0, and each spans 2. They separate at `len` — 3, 7, 10 and 12 characters
     /// — so the shortest title wins. That is the whole of why Enter runs New.
     ///
-    /// ## Why THREE rows
+    /// ## Why every candidate is a row
     ///
-    /// `Command::NewTab` is dispatched, so [`palette_rows`]' filter keeps its row and
-    /// a THIRD `New…` row reaches the list in front of the same smoke. This test is
-    /// where that is checked rather than discovered: the smoke's own capture cannot
-    /// tell a new tab from a new buffer, because the freshly selected `adw::TabPage`
-    /// shows an empty pane exactly where the base file's heading was.
-    /// `New Terminal` matches the query too, but `Command::NewTerminal` is `Deferred`
-    /// here, so the filter drops its row and the actionable rows stay three.
+    /// `Command::NewTab`, `Command::NewWindow` and `Command::NewTerminal` are dispatched, so
+    /// [`palette_rows`]' filter keeps every candidate, and each reaches the list behind New in
+    /// front of the same smoke. This test is where that is checked rather than discovered: the
+    /// smoke's own capture cannot tell a new tab from a new buffer, because the freshly selected
+    /// `adw::TabPage` shows an empty pane exactly where the base file's heading was.
     /// The value of this test is its GREEN — it is the tripwire that keeps
     /// `command_palette_chord_runs_the_selected_command_under_cage` activating the
     /// command it names — and its red is only ever the news that the tie-break moved.
     ///
-    /// The third row does not touch the MRU premise below: `new_tab` in the command
+    /// The New Tab row does not touch the MRU premise below: `new_tab` in the command
     /// MRU would invert the list exactly as `new_window` does, by the same leading
     /// `mru_group` field, and the smoke is safe from both for the same reason.
     ///
@@ -1606,17 +1599,17 @@ mod tests {
             let actionable: Vec<&str> = rows.iter().map(|row| row.display.as_str()).collect();
             assert_eq!(
                 actionable.as_slice(),
-                SMOKE_QUERY_TITLES.as_slice(),
+                SMOKE_QUERY_CANDIDATES.as_slice(),
                 "`palette_rows`' ACTIONABLE rows for {SMOKE_QUERY:?} with command MRU {recent:?} \
-                 are not the candidates above less the deferred \"New Terminal\", which the \
-                 candidate assertion has just shown `rank_palette` still produces — so what \
-                 differs is this crate's classification filter, not the ranking. TWO rows with \"New Tab\" missing means \
+                 are not the candidates above, every one of them dispatched, which the candidate \
+                 assertion has just shown `rank_palette` still produces — so what differs is this \
+                 crate's classification filter, not the ranking. \"New Tab\" missing means \
                  `Command::NewTab` was classified back to `Deferred`: the palette then offers no \
                  way to open a tab at all, and `command_action::tests::ui_action_table`'s case 17 \
-                 and `dispatched_commands_are_the_expected_set` are red beside this. TWO rows with \
-                 \"New Window\" missing means New Window was demoted instead. ONE row means both \
-                 were, and the top-row assertion below would be about uniqueness rather than about \
-                 the `len` tie-break it names."
+                 and `dispatched_commands_are_the_expected_set` are red beside this. \"New \
+                 Window\" missing means New Window was demoted instead, and \"New Terminal\" \
+                 missing means New Terminal was. With several missing, the top-row assertion \
+                 below would be about uniqueness rather than about the `len` tie-break it names."
             );
 
             let row = rows.first().unwrap_or_else(|| {
@@ -1636,7 +1629,7 @@ mod tests {
                  toplevel on top, and which a new TAB satisfies too, since the freshly selected \
                  adw::TabPage draws an empty pane exactly where that heading was. Neither wrong \
                  command is distinguishable from the right one at a pixel, so this assertion is \
-                 the guard and the capture is not. THREE titles now tie down to `len` (3, 7 and 10 \
+                 the guard and the capture is not. The titles tie down to `len` (3, 7, 10 and 12 \
                  characters), so a title rename is all it takes to invert them. Rows were: {:?}",
                 row.command,
                 rows.iter().map(|r| &r.display).collect::<Vec<_>>()

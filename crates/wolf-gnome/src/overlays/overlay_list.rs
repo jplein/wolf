@@ -1,6 +1,6 @@
 //! The one list every transient overlay is built on: the file picker
-//! ([`crate::picker`]), the command palette ([`crate::palette`]) and the buffer picker
-//! ([`crate::buffer_picker`]).
+//! ([`crate::picker`]), the command palette ([`crate::palette`]), the buffer picker
+//! ([`crate::buffer_picker`]) and the terminal pickers ([`crate::terminal_picker`]).
 //!
 //! An [`OverlayList`] owns the floating box, its search entry, the `ListBox` and its
 //! scroller; the keys (`Esc` closes, Up/Down move the selection, `Enter` or a row click
@@ -48,8 +48,8 @@ const LIST_MAX_HEIGHT: i32 = 400;
 /// Where an overlay returns focus when it closes, resolved AT CLOSE TIME rather
 /// than captured at build time.
 ///
-/// The file picker, the command palette and the buffer picker — and the file-tree
-/// sidebar and its search panel — park focus back on the persistent cmdline strip when
+/// The file picker, the command palette, the buffer picker and the terminal pickers — and the
+/// file-tree sidebar and its search panel — park focus back on the persistent cmdline strip when
 /// they close, because a toplevel left with no focus widget loses window-level key
 /// dispatch entirely while Neovim stays alive and silent
 /// (`notes/wolf-gnome/window-structure.md`, the focus regime). That strip belongs to
@@ -123,7 +123,7 @@ pub(crate) fn query_changed(last_query: Option<&str>, query: &str) -> bool {
 /// that is `-1` for a row not in a list.
 ///
 /// The list resolves every overlay's activation through this one function: the file
-/// picker's, the command palette's and the buffer picker's.
+/// picker's, the command palette's, the buffer picker's and the terminal pickers'.
 #[must_use]
 pub(crate) fn activation_index(selected: Option<i32>, n_rows: usize) -> Option<usize> {
     if n_rows == 0 {
@@ -188,6 +188,8 @@ pub(crate) struct ListParts<R> {
     pub(crate) activate: Box<dyn Fn(R) -> Activation>,
     /// Run as the list closes, before its box is hidden.
     pub(crate) on_close: Option<Box<dyn Fn()>>,
+    /// The text the empty search entry shows, `None` for none.
+    pub(crate) placeholder: Option<&'static str>,
 }
 
 /// One overlay's list. All access happens on the single GTK main thread, so
@@ -248,6 +250,7 @@ impl<R: Clone + 'static> OverlayList<R> {
     pub(crate) fn build(overlay: &gtk::Overlay, parts: ListParts<R>) -> Self {
         let entry = gtk::SearchEntry::new();
         entry.set_hexpand(true);
+        entry.set_placeholder_text(parts.placeholder);
 
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
@@ -731,8 +734,8 @@ mod tests {
     /// list.
     ///
     /// The list resolves every overlay's activation through this one function — the
-    /// file picker's, the command palette's and the buffer picker's — so a row of this
-    /// table is a user-visible behaviour in each of them at once.
+    /// file picker's, the command palette's, the buffer picker's and the terminal pickers' —
+    /// so a row of this table is a user-visible behaviour in each of them at once.
     #[test]
     fn activation_index_table() {
         const LEN: usize = 5;

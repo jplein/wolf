@@ -1417,7 +1417,7 @@ impl TabsHandle {
         self.inner.entries.borrow().is_empty()
     }
 
-    /// Resolves the focus-return target for the three transient overlays and the
+    /// Resolves the focus-return target for the transient overlays and the
     /// sidebar's two pages: the SELECTED tab's cmdline strip, read at CLOSE time.
     ///
     /// See [`FocusTarget`] for why this is a closure. The `Weak` is upgraded per

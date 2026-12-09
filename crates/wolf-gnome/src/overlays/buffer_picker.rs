@@ -325,6 +325,7 @@ pub fn build(overlay: &gtk::Overlay, area: FocusTarget, core: CoreSource) -> Buf
             label: row_label,
             activate,
             on_close: None,
+            placeholder: None,
         },
     );
 
@@ -569,7 +570,7 @@ mod tests {
 
     /// Which row the FIRST refresh after `open` preselects.
     ///
-    /// This is the one selection rule the three overlays do NOT share, and the
+    /// This is the one selection rule the overlays do NOT share, and the
     /// reason is the whole point of a buffer picker: row 0 is the buffer the user
     /// is already in, so a bare `Enter` on the empty-query open must switch to the
     /// most-recently-used OTHER buffer, which is `min(1, n_rows - 1)`.

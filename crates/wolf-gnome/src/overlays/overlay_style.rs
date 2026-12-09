@@ -1,5 +1,5 @@
-//! The shared LOOK of the three transient overlays — the file picker, the command
-//! palette and the buffer picker — as one CSS class installed once per display.
+//! The shared LOOK of the transient overlays — the file picker, the command palette,
+//! the buffer picker and the terminal pickers — as one CSS class installed once per display.
 //!
 //! The target is a GNOME menu: the popover surface colour rather than the window
 //! one, a menu's corner radius and drop shadow, and menu-sized rows. Every value
@@ -62,9 +62,9 @@ const OVERLAY_CSS_DATA: &str = "
 thread_local! {
     /// Whether [`OVERLAY_CSS_DATA`] has already been added to the default display.
     ///
-    /// Three overlays times one window each would otherwise add three identical
-    /// providers, and a second window three more. Identical providers are inert —
-    /// [`crate::tree_view`] relies on exactly that — but there is no reason to
+    /// Each overlay of each window would otherwise add an identical provider of its
+    /// own. Identical providers are inert — [`crate::tree_view`] relies on exactly
+    /// that — but there is no reason to
     /// accumulate them, and everything in this crate runs on the one GTK main
     /// thread, so a thread-local flag is the whole guard.
     static CSS_INSTALLED: Cell<bool> = const { Cell::new(false) };

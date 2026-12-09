@@ -1,4 +1,4 @@
-// The terminal picker's row titles and how a typed query narrows its rows.
+// The terminal picker's row titles, how a typed query narrows its rows, and its placeholders.
 
 import XCTest
 
@@ -65,6 +65,22 @@ final class TerminalPickerSeamTests: XCTestCase {
           "row \(row.id) under query \"\(query)\" reads \"\(row.title)\": a row must show its"
             + " terminal's title, the text the query was matched against")
       }
+    }
+  }
+
+  /// Each mode's empty search field names what choosing a row does, so the destructive picker
+  /// never reads as Show Terminal's.
+  func testEachModeHasItsOwnPlaceholder() {
+    let cases: [(mode: TerminalPickerSeam.Mode, want: String)] = [
+      (.show, "Show terminal…"),
+      (.kill, "Kill terminal…"),
+    ]
+    for (mode, want) in cases {
+      XCTAssertEqual(
+        mode.placeholder, want,
+        "the \(mode) picker's placeholder is \"\(mode.placeholder)\", want \"\(want)\": the"
+          + " other mode's text means the two pickers read alike, so a user cannot tell the"
+          + " picker that hangs a terminal up from the one that shows it")
     }
   }
 }
