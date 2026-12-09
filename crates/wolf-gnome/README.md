@@ -15,17 +15,17 @@ The rationale for this directory's decisions is in [wolf-gnome's decisions](../.
 
 ## Layout
 
-| Directory                                                 | Contents                                            |
-| --------------------------------------------------------- | --------------------------------------------------- |
-| [`src/`](src/README.md)                                   | The application and its pure seams.                 |
-| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette and buffer picker. |
-| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                      |
-| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.       |
-| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.    |
-| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.          |
-| [`tests/`](tests/README.md)                               | Integration tests.                                  |
-| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                |
-| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).    |
+| Directory                                                 | Contents                                                              |
+| --------------------------------------------------------- | --------------------------------------------------------------------- |
+| [`src/`](src/README.md)                                   | The application and its pure seams.                                   |
+| [`src/overlays/`](src/overlays/README.md)                 | The file picker, command palette, buffer picker and terminal pickers. |
+| [`src/pane_view/`](src/pane_view/README.md)               | The pane view's child modules.                                        |
+| [`src/preview/`](src/preview/README.md)                   | The Markdown preview's widget-free rulebooks.                         |
+| [`src/sidebar/`](src/sidebar/README.md)                   | The sidebar, its file tree and its search panel.                      |
+| [`src/terminal/`](src/terminal/README.md)                 | The terminal pane's seams and its painter.                            |
+| [`tests/`](tests/README.md)                               | Integration tests.                                                    |
+| [`tests/smoke_headless/`](tests/smoke_headless/README.md) | The `cage` smokes and their harness.                                  |
+| `testdata/`                                               | `fonts.conf`; see [Pinned fonts](#pinned-fonts).                      |
 
 ## Entry point
 

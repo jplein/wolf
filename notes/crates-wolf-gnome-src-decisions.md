@@ -85,7 +85,7 @@ The widget tree, the pane area while a tab is zoomed, the overlay stacking order
 
 ## Terminal panes
 
-Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
+Each terminal pane paints through a backing surface of its own, and its input, sizing and session focus follow the selected tab's active pane, as Show Terminal's and New Terminal's binds do with no `focus_win` first. The terminal pickers are two lists behind one handle. [Terminal panes](wolf-gnome/terminal-panes.md) records the GTK glue's choices behind the spec.
 
 ## A requested pane is active at once
 

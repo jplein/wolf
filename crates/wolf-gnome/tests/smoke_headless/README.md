@@ -38,6 +38,7 @@ A smoke asserts on OCR of a capture or a crop of it, on raw pixels, or, for a cl
 - A smoke resizes the window only by resizing the output, through `main.rs`'s `RESIZE_OUTPUT_FRAGMENT`, and injects no pointer event after it.
 - A smoke that can reach a native `gtk::FileDialog`, on its red path or its green one, exports `GDK_DEBUG=no-portals`, which keeps GTK's in-process chooser.
 - No palette query separates `Preview` from `Preview in Another Pane`, so no smoke activates Preview in Another Pane before it types `prv`, and a smoke that needs the preview beside its source types `prvan`.
+- A palette query meant to select one command alone is checked before launch through `main.rs`'s `assert_palette_queries_are_unique`, so the row Enter runs rests on no ranking.
 - A scenario whose quit only ends its run, a one-window relaunch's first run included, calls `quit_app "<label>"`, whose doc in `main.rs` gives what it clears and its exit codes.
 
 ### Fixtures and OCR

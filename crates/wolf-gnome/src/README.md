@@ -6,7 +6,7 @@ The rationale for the decisions below is in [the decisions of wolf-gnome's `src/
 
 ## Layout
 
-- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker, the list they are built on and the look they share.
+- [`overlays/`](overlays/README.md): the file picker, the command palette, the buffer picker, the terminal pickers, the list they are built on and the look they share.
 - [`pane_view/`](pane_view/README.md): the child modules of `pane_view.rs`.
 - [`preview/`](preview/README.md): the Markdown preview's widget-free rulebooks.
 - [`sidebar/`](sidebar/README.md): the sidebar, its file tree and its search panel.
@@ -46,6 +46,7 @@ Many seams here port one in [`WolfKeyMap`](../../wolf-macos/Sources/WolfKeyMap/R
 - Every live terminal session's shown flag is set from `wake_pass::shown_sessions` after each full pass, after each `rebuild_pane_area`, which a zoom and a drawer bind run with no wake to follow, and when `set_tab_selected` changes. `tab_selected` starts true, so nothing hides before a tab's first refresh.
 - `pane_view.rs` applies a `Split` or a `DrawerOpen` only after the guards that drop a split of the drawer or a second drawer, so a dropped one keeps the zoom, and an `OpenFile` unzooms only when `wolf_core::choose_pane` answers `unzoom`. A restart unzooms; a relaunch re-zooms.
 - A click and a placed file make their pane active at once and record it in `pending_focus::PendingFocus`, so `update_active_pane` follows Neovim's current window again only once Neovim reports a window other than the one it was on at the request ([why](../../../notes/crates-wolf-gnome-src-decisions.md#a-requested-pane-is-active-at-once)).
+- Show Terminal's choice and New Terminal's terminal go to core with no `focus_win` first, as Close Pane and the split commands do, and land in the active pane, the drawer included ([why](../../../notes/wolf-gnome/terminal-panes.md)).
 - `other_pane_seam::target` takes the raw pane-area size, as `drawer::focus_target` does, so the preferred neighbour is the pane `<C-w>h/l` reaches.
 - `shell.rs`'s chord controller sits on the window ahead of any overlay's, with no open-overlay guard, since no overlay key is a bound chord.
 - `input.rs` maps the keypad keyvals onto the main cluster's named keys rather than Neovim's `<kHome>` family, so one `<Home>` mapping serves both. `KP_Begin` has no named key and is left unmapped.
