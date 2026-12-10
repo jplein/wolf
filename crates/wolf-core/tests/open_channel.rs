@@ -4,7 +4,13 @@
 //! and the replies it ends with, its socket's lifecycle, the line `OpenClient` sends, and its
 //! connect and connect-or-launch.
 //!
-//! A wait is answered `Taken` before it is queued, so a test drains one by polling.
+//! The window queries are answered from an attached `AppStateStore` to which the tests submit
+//! windows of core tabs and post no tab, so only the submitted windows can answer. The window
+//! commands are queued with the open requests, in arrival order, only once the listener takes
+//! them, and each is answered by the front-end's `done` or `fail`, or by its drop.
+//!
+//! A wait and a command are answered `Taken` before they are queued, so a test drains either by
+//! polling.
 //!
 //! ## Relative socket paths
 //!
@@ -33,9 +39,11 @@ use std::sync::{mpsc, Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use wolf_core::app_state::{Frame, OpenTab, OpenWindow, TabEntry, WindowEntry};
 use wolf_core::{
-    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenListener, OpenReply,
-    OpenRequest, TabId, TakenRequest, WakeFn, OPEN_SOCKET_NAME,
+    open_socket_path, AppStateStore, ErrorCode, OpenChannelError, OpenClient, OpenListener,
+    OpenReply, OpenRequest, Queued, TabId, TabRow, TakenRequest, WakeFn, WindowCommand, WindowId,
+    WindowQuery, WindowRow, OPEN_SOCKET_NAME,
 };
 
 /// How long a test waits for a reply before failing rather than hanging.
@@ -1058,4 +1066,500 @@ fn a_launch_failure_is_returned_at_once() {
         "a failing launch must be returned at once, not after polling toward the {LAUNCH_WAIT:?} \
          timeout; it took {elapsed:?}."
     );
+}
+
+/// How often a test polls a drain or a reply it waits for.
+const POLL: Duration = Duration::from_millis(10);
+
+/// How long a test waits before it asserts that nothing was queued.
+const ABSENCE_SETTLE: Duration = Duration::from_millis(200);
+
+/// The IDs of the windows and tabs [`window_listener`] submits.
+struct Submitted {
+    w1: WindowId,
+    w2: WindowId,
+    t1: TabId,
+    t2: TabId,
+    t3: TabId,
+}
+
+/// A listener on `state` answering from a store in its own temp dir, to which W1 `[T1, T2]`,
+/// `T2` selected, then W2 `[T3]` are submitted, every tab a core tab with nothing posted, and
+/// W2 set focused. Keep the temp dir alive while the listener answers.
+fn window_listener(state: &Path) -> (OpenListener, Submitted, tempfile::TempDir) {
+    let dir = tempfile::tempdir().expect("failed to create the store's temp dir");
+    let store = AppStateStore::open(dir.path());
+    let ids = Submitted {
+        w1: WindowId::random(),
+        w2: WindowId::random(),
+        t1: TabId::random(),
+        t2: TabId::random(),
+        t3: TabId::random(),
+    };
+    let window = |id: WindowId, active_tab: usize, tabs: Vec<TabId>| WindowEntry {
+        id,
+        frame: Frame {
+            x: None,
+            y: None,
+            width: 800.0,
+            height: 600.0,
+        },
+        active_tab,
+        minimized: false,
+        tabs: tabs.into_iter().map(TabEntry::Core).collect(),
+    };
+    store.submit(
+        vec![
+            window(ids.w1, 1, vec![ids.t1, ids.t2]),
+            window(ids.w2, 0, vec![ids.t3]),
+        ],
+        vec![vec![1, 0], vec![0]],
+    );
+    store.set_focused(Some(ids.w2));
+    let listener = bind(state);
+    listener.answer_windows_from(store);
+    (listener, ids, dir)
+}
+
+/// Writes `line` raw to `socket` and returns the one reply line, parsed, after asserting it
+/// round-trips: re-serialized, it is the object the listener wrote, so it lacks no key.
+fn raw_query(socket: &Path, line: &str) -> OpenReply {
+    let mut stream = UnixStream::connect(socket)
+        .unwrap_or_else(|e| panic!("failed to connect to {}: {e}", socket.display()));
+    stream
+        .set_read_timeout(Some(REPLY_WAIT))
+        .expect("set_read_timeout failed");
+    stream
+        .write_all(format!("{line}\n").as_bytes())
+        .expect("failed to write the raw request");
+    let mut text = String::new();
+    BufReader::new(stream)
+        .read_line(&mut text)
+        .expect("reading the reply failed, such as by timing out with no reply");
+    let reply: OpenReply = serde_json::from_str(&text)
+        .unwrap_or_else(|e| panic!("the reply {text:?} to {line} is not one OpenReply line: {e}"));
+    let written: serde_json::Value =
+        serde_json::from_str(&text).expect("a line that parses as an OpenReply is JSON");
+    assert_eq!(
+        serde_json::to_value(&reply).expect("an OpenReply serializes"),
+        written,
+        "the reply to {line} must carry every key of its variant; the listener wrote {text:?}, \
+         which reads back as {reply:?} only by defaulting what it left out"
+    );
+    reply
+}
+
+/// The one reply `query` is answered with, sent through [`OpenClient::send_query`].
+fn send_query(state: &Path, query: &WindowQuery) -> OpenReply {
+    let mut client = OpenClient::connect(state)
+        .unwrap_or_else(|e| panic!("OpenClient::connect({}) failed: {e:?}", state.display()));
+    client
+        .set_read_timeout(Some(REPLY_WAIT))
+        .expect("set_read_timeout failed");
+    client.send_query(query).expect("send_query failed");
+    next_reply(&mut client, &format!("the reply to {query:?}")).unwrap_or_else(|| {
+        panic!("the listener closed the connection without replying to {query:?}")
+    })
+}
+
+/// A client that sent `command` through [`OpenClient::send_command`] and read its first reply.
+fn send_command(state: &Path, command: &WindowCommand) -> (OpenClient, OpenReply) {
+    let mut client = OpenClient::connect(state)
+        .unwrap_or_else(|e| panic!("OpenClient::connect({}) failed: {e:?}", state.display()));
+    client
+        .set_read_timeout(Some(REPLY_WAIT))
+        .expect("set_read_timeout failed");
+    client.send_command(command).expect("send_command failed");
+    let reply =
+        next_reply(&mut client, &format!("the first reply to {command:?}")).unwrap_or_else(|| {
+            panic!("the listener closed the connection without replying to {command:?}")
+        });
+    (client, reply)
+}
+
+/// What `listener` queues until `count` items arrive, polled for up to [`REPLY_WAIT`], since a
+/// command is answered `Taken` before it is queued.
+fn drain_queued(listener: &OpenListener, count: usize, what: &str) -> Vec<Queued> {
+    let deadline = Instant::now() + REPLY_WAIT;
+    let mut queued = Vec::new();
+    loop {
+        queued.extend(listener.drain_queued());
+        if queued.len() >= count {
+            return queued;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{what} must queue {count} items within {REPLY_WAIT:?}; the drains held {queued:?}."
+        );
+        thread::sleep(POLL);
+    }
+}
+
+/// Asserts `reply` is `Error` with `code` and a message holding each of `named`.
+fn assert_error(reply: &OpenReply, code: ErrorCode, named: &[&str], what: &str) {
+    let OpenReply::Error { code: got, message } = reply else {
+        panic!("{what} must be answered Error with code {code:?}; got {reply:?}.");
+    };
+    assert_eq!(
+        *got, code,
+        "{what} must be answered with code {code:?}; it got {got:?} with message {message:?}."
+    );
+    assert!(
+        named.iter().all(|name| message.contains(name)),
+        "{what} must be answered with a message naming {named:?}; the message is {message:?}."
+    );
+}
+
+/// C1: `list-` and `get-` are answered from the windows last submitted to the attached store,
+/// with the focused window last set there, each reply carrying every key of its variant.
+#[test]
+fn list_and_get_answer_from_the_submitted_windows() {
+    let state = fresh_state();
+    let (listener, ids, _dir) = window_listener(&state);
+    let socket = listener.socket_path().to_owned();
+    let Submitted { w1, w2, t1, t2, t3 } = ids;
+    let line = |query: &WindowQuery| serde_json::to_string(query).expect("a query serializes");
+
+    assert_eq!(
+        raw_query(&socket, &line(&WindowQuery::ListWindows)),
+        OpenReply::Windows {
+            windows: vec![
+                WindowRow {
+                    id: w1,
+                    frontmost: true,
+                    focused: false,
+                },
+                WindowRow {
+                    id: w2,
+                    frontmost: false,
+                    focused: true,
+                },
+            ],
+        },
+        "list-windows must list W1 {w1} frontmost, then W2 {w2} focused, as submitted and set"
+    );
+    assert_eq!(
+        raw_query(
+            &socket,
+            &format!("{{\"command\":\"get-window\",\"window\":\"{w2}\"}}")
+        ),
+        OpenReply::Window(OpenWindow {
+            id: w2,
+            frontmost: false,
+            focused: true,
+            tabs: vec![OpenTab {
+                id: t3,
+                active: true,
+            }],
+        }),
+        "get-window W2 {w2} must answer W2 itself, not frontmost, focused, its one tab T3 {t3} \
+         active; W1's ID or tabs means the window was not found by its ID"
+    );
+    assert_eq!(
+        raw_query(&socket, "{\"command\":\"list-tabs\"}"),
+        OpenReply::Tabs {
+            tabs: vec![TabRow { id: t1 }, TabRow { id: t2 }, TabRow { id: t3 }],
+        },
+        "list-tabs with no window must list every tab, W1's T1 {t1} and T2 {t2} then W2's T3 {t3}"
+    );
+    assert_eq!(
+        raw_query(&socket, &line(&WindowQuery::ListTabs { window: Some(w1) })),
+        OpenReply::Tabs {
+            tabs: vec![TabRow { id: t1 }, TabRow { id: t2 }],
+        },
+        "list-tabs W1 {w1} must list W1's tabs alone, T1 {t1} and T2 {t2}; T3 {t3} too means the \
+         window was ignored"
+    );
+    assert_eq!(
+        raw_query(
+            &socket,
+            &format!("{{\"command\":\"get-tab\",\"tab\":\"{t1}\"}}")
+        ),
+        OpenReply::Tab {
+            id: t1,
+            session: None,
+            window: w1,
+            active: false,
+        },
+        "get-tab T1 {t1} must answer its window W1 {w1}, no session, and not active, since W1 \
+         selects T2"
+    );
+    assert_eq!(
+        raw_query(&socket, &line(&WindowQuery::GetTab { tab: t3 })),
+        OpenReply::Tab {
+            id: t3,
+            session: None,
+            window: w2,
+            active: true,
+        },
+        "get-tab T3 {t3} must answer its window W2 {w2}, no session, and active; W1 means the \
+         frontmost window was answered instead of the tab's"
+    );
+}
+
+/// C2: an ID that names no window or tab is answered `not-found`, naming the ID.
+#[test]
+fn an_id_naming_nothing_is_not_found() {
+    let state = fresh_state();
+    let (_listener, _ids, _dir) = window_listener(&state);
+    let (u, u_tab) = (WindowId::random(), TabId::random());
+    let rows = [
+        (
+            format!("get-window {u}"),
+            WindowQuery::GetWindow { window: u },
+            u.to_string(),
+        ),
+        (
+            format!("list-tabs {u}"),
+            WindowQuery::ListTabs { window: Some(u) },
+            u.to_string(),
+        ),
+        (
+            format!("get-tab {u_tab}"),
+            WindowQuery::GetTab { tab: u_tab },
+            u_tab.to_string(),
+        ),
+    ];
+    for (what, query, id) in rows {
+        assert_error(
+            &send_query(&state, &query),
+            ErrorCode::NotFound,
+            &[&id],
+            &format!("{what}, an ID no window or tab holds,"),
+        );
+    }
+}
+
+/// C3: with no store attached, `list-` and `get-` are answered `not-implemented`, naming the
+/// command, rather than as if no window were open.
+#[test]
+fn list_and_get_without_a_store_are_not_implemented() {
+    let state = fresh_state();
+    let _listener = bind(&state);
+    let tab = TabId::random();
+    for (query, name) in [
+        (WindowQuery::ListWindows, "list-windows"),
+        (WindowQuery::GetTab { tab }, "get-tab"),
+    ] {
+        assert_error(
+            &send_query(&state, &query),
+            ErrorCode::NotImplemented,
+            &[name],
+            &format!("{name} to a listener with no store"),
+        );
+    }
+}
+
+/// C4: a listener that does not take window commands answers each `not-implemented`, naming
+/// the command, and queues none.
+#[test]
+fn window_commands_are_not_implemented_unless_taken() {
+    let state = fresh_state();
+    let (listener, ids, _dir) = window_listener(&state);
+    for (command, name) in [
+        (WindowCommand::NewWindow, "new-window"),
+        (WindowCommand::CloseTab { tab: ids.t1 }, "close-tab"),
+    ] {
+        let (_client, reply) = send_command(&state, &command);
+        assert_error(
+            &reply,
+            ErrorCode::NotImplemented,
+            &[name],
+            &format!("{name} to a listener that takes no window command"),
+        );
+    }
+    thread::sleep(ABSENCE_SETTLE);
+    let queued = listener.drain_queued();
+    assert!(
+        queued.is_empty(),
+        "commands answered not-implemented must not be queued; the drain holds {queued:?}."
+    );
+}
+
+/// C5: a taken command is answered `Taken` and queued after the open request before it, and the
+/// front-end's `done` reaches its client as `Done`, the last reply.
+#[test]
+fn a_taken_command_joins_the_open_requests_in_order() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let (w1, t9) = (WindowId::random(), TabId::random());
+    let open = request("/abs/before-the-command.md");
+    assert_taken(&round_trip(&state, &open), "an open-file request");
+    let command = WindowCommand::NewTab { window: Some(w1) };
+    let (mut client, reply) = send_command(&state, &command);
+    assert_taken(
+        &reply,
+        "a new-tab command to a listener that takes commands",
+    );
+
+    let mut queued = drain_queued(&listener, 2, "an open-file request then a new-tab").into_iter();
+    let (first, second) = (queued.next(), queued.next());
+    let taken = match (first, second) {
+        (Some(Queued::Open(taken)), Some(Queued::Command(taken_command)))
+            if taken.request == open && taken_command.command == command =>
+        {
+            drop(taken);
+            taken_command
+        }
+        other => panic!(
+            "the queue must hold the open-file request {open:?} then the command {command:?}, \
+             in arrival order; it holds {other:?}."
+        ),
+    };
+    taken.done(Some(w1), Some(t9));
+    assert_eq!(
+        next_reply(&mut client, "the command's answer"),
+        Some(OpenReply::Done {
+            session: None,
+            window: Some(w1),
+            tab: Some(t9),
+        }),
+        "done(W1 {w1}, T9 {t9}) must reach the command's client as Done with no session, W1 \
+         and T9."
+    );
+    assert_eq!(
+        next_reply(&mut client, "what follows Done"),
+        None,
+        "after Done the listener must close the connection; another reply means the command \
+         answered twice, as a Drop that writes after done would."
+    );
+}
+
+/// C6: a taken command answered with a failure reaches its client as that `Error`, and one
+/// dropped unanswered as `Error` with `unreachable`.
+#[test]
+fn a_command_answers_its_failure_and_its_drop() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+
+    let close = WindowCommand::CloseTab {
+        tab: TabId::random(),
+    };
+    let (mut failed, reply) = send_command(&state, &close);
+    assert_taken(&reply, "a close-tab command");
+    let focus = WindowCommand::FocusWindow {
+        window: WindowId::random(),
+    };
+    let (mut dropped, reply) = send_command(&state, &focus);
+    assert_taken(&reply, "a focus-window command");
+
+    let mut answered = None;
+    let mut unanswered = None;
+    for queued in drain_queued(&listener, 2, "two commands") {
+        match queued {
+            Queued::Command(taken) if taken.command == close => answered = Some(taken),
+            Queued::Command(taken) if taken.command == focus => unanswered = Some(taken),
+            other => panic!("the queue must hold the two commands sent; it holds {other:?}."),
+        }
+    }
+    let (Some(answered), Some(unanswered)) = (answered, unanswered) else {
+        panic!("the queue must hold close-tab and focus-window once each.");
+    };
+
+    answered.fail(ErrorCode::NotFound, "m".to_owned());
+    assert_eq!(
+        next_reply(&mut failed, "the failed command's answer"),
+        Some(OpenReply::Error {
+            code: ErrorCode::NotFound,
+            message: "m".to_owned(),
+        }),
+        "fail(NotFound, \"m\") must reach the command's client as that Error."
+    );
+    drop(unanswered);
+    let reply = next_reply(&mut dropped, "the dropped command's answer");
+    assert!(
+        matches!(
+            &reply,
+            Some(OpenReply::Error { code: ErrorCode::Unreachable, message }) if !message.is_empty()
+        ),
+        "a command dropped unanswered must reach its client as Error with code Unreachable and a \
+         message; got {reply:?}. None means Drop closed the connection without a reply."
+    );
+}
+
+/// C7: `drain_taken` returns the open requests alone, and a command it drains is answered
+/// `unreachable` rather than left hanging.
+#[test]
+fn drain_taken_answers_a_command_it_drops() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let open = request("/abs/beside-the-command.md");
+    assert_taken(&round_trip(&state, &open), "an open-file request");
+    let (mut client, reply) = send_command(&state, &WindowCommand::NewWindow);
+    assert_taken(&reply, "a new-window command");
+    client
+        .set_read_timeout(Some(POLL))
+        .expect("set_read_timeout failed");
+
+    let deadline = Instant::now() + REPLY_WAIT;
+    let mut drained = Vec::new();
+    let answer = loop {
+        drained.extend(
+            listener
+                .drain_taken()
+                .into_iter()
+                .map(|taken| taken.request),
+        );
+        match client.read_reply() {
+            Ok(reply) => break reply,
+            Err(OpenChannelError::Io(e))
+                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+            Err(e) => panic!("reading the command's answer failed: {e:?}"),
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a command drain_taken drains must be answered; none came within {REPLY_WAIT:?}, \
+             so the command waits until its own timeout. drain_taken returned {drained:?}."
+        );
+    };
+    assert_eq!(
+        drained,
+        vec![open],
+        "drain_taken must return the open-file request alone; a second item means a command was \
+         returned as an open request."
+    );
+    assert!(
+        matches!(
+            &answer,
+            Some(OpenReply::Error {
+                code: ErrorCode::Unreachable,
+                ..
+            })
+        ),
+        "a command drain_taken drains must be answered Error with code Unreachable; got \
+         {answer:?}."
+    );
+}
+
+/// C8: `focus-tab` focuses its window unless its request carries `focus_window` false.
+#[test]
+fn focus_tab_focuses_its_window_unless_told_not_to() {
+    let state = fresh_state();
+    let listener = bind(&state);
+    listener.take_window_commands();
+    let socket = listener.socket_path().to_owned();
+    let tab = TabId::random();
+    let rows = [
+        (
+            format!("{{\"command\":\"focus-tab\",\"tab\":\"{tab}\"}}"),
+            true,
+        ),
+        (
+            format!("{{\"command\":\"focus-tab\",\"tab\":\"{tab}\",\"focus_window\":false}}"),
+            false,
+        ),
+    ];
+    for (line, focus_window) in rows {
+        assert_taken(&raw_round_trip(&socket, &format!("{line}\n")), &line);
+        let queued = drain_queued(&listener, 1, &line);
+        let expected = WindowCommand::FocusTab { tab, focus_window };
+        assert!(
+            matches!(queued.as_slice(), [Queued::Command(taken)] if taken.command == expected),
+            "{line} must queue {expected:?}: focus_window is true when absent and false when the \
+             request says so. The queue holds {queued:?}."
+        );
+    }
 }

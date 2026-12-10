@@ -71,6 +71,26 @@ public enum FileOpenSeam {
     }
   }
 
+  /// Mirrors wolf-ffi's `mod window_command`: what a drained item asks of the coordinator.
+  public enum WindowCommandKind: UInt8, BridgeDiscriminant {
+    case open = 0
+    case newWindow = 1
+    case newTab = 2
+    case closeWindow = 3
+    case closeTab = 4
+    case focusWindow = 5
+    case focusTab = 6
+
+    public static let bridgeTable = "window_command"
+
+    /// Decodes `FfiOpenItem.command()`; an unknown value is reported and is `nil`, and the
+    /// coordinator drops the item, which answers its command.
+    public init?(ffi: UInt8) {
+      guard let kind = Self.decoding(ffi) else { return nil }
+      self = kind
+    }
+  }
+
   /// What the coordinator does with a request. `current` is §4's current tab, `nil` with no
   /// live window.
   public enum Route {

@@ -71,6 +71,9 @@ public func wolf_ffi_app_state_project_tab<GenericIntoRustString: IntoRustString
 public func wolf_ffi_app_state_project_directory<GenericIntoRustString: IntoRustString>(_ file: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_app_state_project_directory({ let rustString = file.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
+public func wolf_ffi_app_state_set_focused<GenericIntoRustString: IntoRustString>(_ window: GenericIntoRustString) {
+    __swift_bridge__$wolf_ffi_app_state_set_focused({ let rustString = window.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+}
 public func wolf_ffi_open_listen<GenericIntoRustString: IntoRustString>(_ state_dir: GenericIntoRustString) -> RustString {
     RustString(ptr: __swift_bridge__$wolf_ffi_open_listen({ let rustString = state_dir.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
 }
@@ -82,6 +85,9 @@ public func wolf_ffi_open_drain() -> RustVec<FfiOpenItem> {
 }
 public func wolf_ffi_open_item<GenericIntoRustString: IntoRustString>(_ path: GenericIntoRustString) -> FfiOpenItem {
     FfiOpenItem(ptr: __swift_bridge__$wolf_ffi_open_item({ let rustString = path.intoRustString(); rustString.isOwned = false; return rustString.ptr }()))
+}
+public func wolf_ffi_open_answer_windows() {
+    __swift_bridge__$wolf_ffi_open_answer_windows()
 }
 public func wolf_ffi_min_pane_cols() -> UInt16 {
     __swift_bridge__$wolf_ffi_min_pane_cols()
@@ -3070,6 +3076,34 @@ extension FfiOpenItemRef {
 
     public func waits() -> Bool {
         __swift_bridge__$FfiOpenItem$waits(ptr)
+    }
+
+    public func command() -> UInt8 {
+        __swift_bridge__$FfiOpenItem$command(ptr)
+    }
+
+    public func command_window() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$command_window(ptr))
+    }
+
+    public func command_tab() -> RustString {
+        RustString(ptr: __swift_bridge__$FfiOpenItem$command_tab(ptr))
+    }
+
+    public func focus_window() -> Bool {
+        __swift_bridge__$FfiOpenItem$focus_window(ptr)
+    }
+
+    public func answer<GenericIntoRustString: IntoRustString>(_ window: GenericIntoRustString, _ tab: GenericIntoRustString) {
+        __swift_bridge__$FfiOpenItem$answer(ptr, { let rustString = window.intoRustString(); rustString.isOwned = false; return rustString.ptr }(), { let rustString = tab.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
+    public func answer_not_found<GenericIntoRustString: IntoRustString>(_ message: GenericIntoRustString) {
+        __swift_bridge__$FfiOpenItem$answer_not_found(ptr, { let rustString = message.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
+    }
+
+    public func answer_refused<GenericIntoRustString: IntoRustString>(_ message: GenericIntoRustString) {
+        __swift_bridge__$FfiOpenItem$answer_refused(ptr, { let rustString = message.intoRustString(); rustString.isOwned = false; return rustString.ptr }())
     }
 }
 extension FfiOpenItem: Vectorizable {

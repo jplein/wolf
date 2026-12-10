@@ -171,6 +171,61 @@ pub fn join_windows(
     (!state.windows.is_empty()).then_some((state, joined_recency))
 }
 
+/// One open window as the `wolf` command reports it (`specs/wolf-command.md#3-commands`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenWindow {
+    /// The window's ID.
+    pub id: WindowId,
+    /// Whether the window is first in the stacking order.
+    pub frontmost: bool,
+    /// Whether the window holds the keyboard focus.
+    pub focused: bool,
+    /// The window's open tabs, in tab-bar order.
+    pub tabs: Vec<OpenTab>,
+}
+
+/// One tab of an [`OpenWindow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpenTab {
+    /// The tab's ID.
+    pub id: TabId,
+    /// Whether the tab is its window's selected tab.
+    pub active: bool,
+}
+
+/// The open windows `windows` names, in its order. A window's [`TabEntry::Core`] entries are its
+/// open tabs, a [`TabEntry::Saved`] entry is no open tab, and a window with no open tab is left
+/// out. The first window left is frontmost, the one whose ID is `focused` is focused, and a tab
+/// is active when its entry is its window's `active_tab`.
+#[must_use]
+pub fn open_windows(windows: &[WindowEntry], focused: Option<WindowId>) -> Vec<OpenWindow> {
+    let mut open = Vec::new();
+    for window in windows {
+        let tabs: Vec<OpenTab> = window
+            .tabs
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| match entry {
+                TabEntry::Core(id) => Some(OpenTab {
+                    id: *id,
+                    active: index == window.active_tab,
+                }),
+                TabEntry::Saved(_) => None,
+            })
+            .collect();
+        if tabs.is_empty() {
+            continue;
+        }
+        open.push(OpenWindow {
+            id: window.id,
+            frontmost: open.is_empty(),
+            focused: focused == Some(window.id),
+            tabs,
+        });
+    }
+    open
+}
+
 /// The window ID `deserializer` holds as a string that parses, else a fresh one.
 fn window_id_or_fresh<'de, D: Deserializer<'de>>(deserializer: D) -> Result<WindowId, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;

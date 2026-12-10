@@ -617,7 +617,12 @@ impl Coordinator {
             let _ = wake_tx.try_send(());
         });
         match OpenListener::bind(&state, wake) {
-            Ok(listener) => *self.inner.listener.borrow_mut() = Some(listener),
+            Ok(listener) => {
+                if let Some(store) = &self.inner.store {
+                    listener.answer_windows_from(store.clone());
+                }
+                *self.inner.listener.borrow_mut() = Some(listener);
+            }
             Err(err) => {
                 stderr_line!("wolf-gnome: the wolf command cannot reach this app: {err}");
                 return;
@@ -919,6 +924,18 @@ impl Coordinator {
         self.inner.stacking.borrow_mut().focus(id);
         if !self.inner.shutting_down.get() {
             self.commit_tree();
+        }
+    }
+
+    /// Tells the store which window holds the keyboard: the one whose `GtkWindow` is active.
+    pub fn report_focus(&self) {
+        let focused = self
+            .handles()
+            .iter()
+            .find(|handle| handle.is_active())
+            .map(WindowHandle::wolf_window_id);
+        if let Some(store) = &self.inner.store {
+            store.set_focused(focused);
         }
     }
 
@@ -1225,6 +1242,7 @@ impl Coordinator {
             .borrow_mut()
             .retain(|handle| handle.id() != id);
         self.inner.stacking.borrow_mut().remove(id);
+        self.report_focus();
     }
 }
 

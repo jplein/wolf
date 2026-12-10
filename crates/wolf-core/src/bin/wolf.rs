@@ -1,9 +1,12 @@
 //! The `wolf` command, whose command line `specs/wolf-command.md` specifies: `wolf [--wait]
 //! [PATH]`, the `VERB-NOUN` commands and `help`. `open-file` and the first form send one
 //! [`OpenRequest`] to a running Wolf over the channel of
-//! `specs/cli-and-file-open.md#2-the-channel` and exit with the status the replies give; with
-//! nothing listening they start Wolf through the platform's [`launcher`], when there is one, and
-//! retry. A command not carried out checks its command line and answers before it connects.
+//! `specs/cli-and-file-open.md#2-the-channel` and exit with the status the replies give. The
+//! window and tab commands send a [`WindowQuery`] or a [`WindowCommand`] the same way. With
+//! nothing listening, an open, `new-window` and `new-tab` start Wolf through the platform's
+//! [`launcher`], when there is one, and retry; a `list-` or `get-` command never launches it, and
+//! answers as core's [`answer_query`] does over no window, and a `close-` or `focus-` command
+//! fails. A command not carried out checks its command line and answers before it connects.
 //!
 //! JSON output is one object on stdout and nothing on stderr. Text output prints help on stdout
 //! and every message on stderr.
@@ -21,12 +24,17 @@ use std::time::Duration;
 
 use serde::Serialize;
 use wolf_core::{
-    state_dir, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest, OpenTarget,
-    SessionId, TabId, WindowId, WOLF_SESSION_ID_ENV, WOLF_TAB_ID_ENV,
+    answer_query, state_dir, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest,
+    OpenTarget, SessionId, TabId, WindowCommand, WindowId, WindowQuery, WOLF_SESSION_ID_ENV,
+    WOLF_TAB_ID_ENV,
 };
 
 /// How long the command waits for Wolf to take the request.
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a window or tab command waits, once taken, for the front-end to carry it out; a cold
+/// launch's restore comes first.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// How long a launched Wolf has to start listening.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(30);
@@ -309,6 +317,12 @@ enum Action {
     NotImplemented,
     /// Opens `--file` as the first form opens its path.
     Open,
+    /// A `list-` or `get-` command: answered by Wolf's listener, never launching it.
+    Query,
+    /// `new-window` or `new-tab`: carried out by a front-end, launching Wolf.
+    Create,
+    /// A `close-` or `focus-` command: carried out by a front-end, never launching it.
+    Change,
 }
 
 /// A command of `specs/wolf-command.md#3-commands`.
@@ -365,70 +379,70 @@ const COMMANDS: &[Command] = &[
         summary: "List every window, frontmost first",
         uses: &[],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Query,
     },
     Command {
         name: "get-window",
         summary: "Describe a window and its tabs",
         uses: &[required(&WINDOW)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Query,
     },
     Command {
         name: "new-window",
         summary: "Open a window with one tab, empty or attached",
         uses: &[optional(&SESSION), optional(&DIR)],
         exclusive: &[&SESSION, &DIR],
-        action: Action::NotImplemented,
+        action: Action::Create,
     },
     Command {
         name: "close-window",
         summary: "Close a window",
         uses: &[required(&WINDOW)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Change,
     },
     Command {
         name: "focus-window",
         summary: "Raise a window and make it active",
         uses: &[required(&WINDOW)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Change,
     },
     Command {
         name: "list-tabs",
         summary: "List every tab, or one window's",
         uses: &[optional(&WINDOW)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Query,
     },
     Command {
         name: "get-tab",
         summary: "Describe a tab",
         uses: &[required(&TAB)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Query,
     },
     Command {
         name: "new-tab",
         summary: "Open a tab in a window, empty or attached",
         uses: &[optional(&WINDOW), optional(&SESSION), optional(&DIR)],
         exclusive: &[&SESSION, &DIR],
-        action: Action::NotImplemented,
+        action: Action::Create,
     },
     Command {
         name: "close-tab",
         summary: "Close a tab",
         uses: &[required(&TAB)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Change,
     },
     Command {
         name: "focus-tab",
         summary: "Select a tab and focus its window",
         uses: &[required(&TAB), optional(&NO_FOCUS_WINDOW)],
         exclusive: &[],
-        action: Action::NotImplemented,
+        action: Action::Change,
     },
     Command {
         name: "open-file",
@@ -635,6 +649,28 @@ fn check_value(parsed: &mut Parsed, flag: &Flag, value: &OsString) -> Result<(),
 enum Answer {
     Help(String),
     Opened,
+    /// A `list-` or `get-` command's reply.
+    Queried(OpenReply),
+    /// What the named `new-`, `close-` or `focus-` command acted on.
+    Done {
+        name: &'static str,
+        window: Option<WindowId>,
+        tab: Option<TabId>,
+    },
+}
+
+/// What a checked command line asks of Wolf.
+enum Request {
+    Open(OpenRequest),
+    Query(WindowQuery),
+    /// A command, with its action.
+    Command(Action, WindowCommand),
+}
+
+/// A command line that breaks no rule: one not carried out, with its message, or one to send.
+enum Checked {
+    NotImplemented(String),
+    Send(Request),
 }
 
 /// The JSON object of a success of `open-file` or the first form.
@@ -657,18 +693,15 @@ fn answer(parsed: &Parsed) -> Result<Answer, (ErrorCode, String)> {
     if let Some(message) = &parsed.error {
         return Err(usage(message.clone()));
     }
-    let request = check(parsed).map_err(usage)?;
+    let checked = check(parsed).map_err(usage)?;
     if parsed.has(&HOST) {
         return Err(usage(
             "--host is not implemented: commands reach this machine's Wolf only".to_owned(),
         ));
     }
-    let Some(request) = request else {
-        let name = parsed.command.map_or("wolf", |command| command.name);
-        return Err((
-            ErrorCode::NotImplemented,
-            format!("{name} is not implemented"),
-        ));
+    let request = match checked {
+        Checked::NotImplemented(message) => return Err((ErrorCode::NotImplemented, message)),
+        Checked::Send(request) => request,
     };
     let Some(state) = state_dir() else {
         return Err((
@@ -676,21 +709,35 @@ fn answer(parsed: &Parsed) -> Result<Answer, (ErrorCode, String)> {
             "cannot find Wolf's state directory".to_owned(),
         ));
     };
-    let mut client = connect(&state).map_err(|e| (ErrorCode::Unreachable, e.to_string()))?;
-    converse(&mut client, &request)?;
-    Ok(Answer::Opened)
+    match request {
+        Request::Open(request) => {
+            let mut client = connect(&state, Action::Open)
+                .map_err(|e| (ErrorCode::Unreachable, e.to_string()))?;
+            converse(&mut client, &request)?;
+            Ok(Answer::Opened)
+        }
+        Request::Query(query) => ask(&state, query).map(Answer::Queried),
+        Request::Command(action, command) => {
+            let (window, tab) = carry_out(&state, action, command)?;
+            Ok(Answer::Done {
+                name: command.name(),
+                window,
+                tab,
+            })
+        }
+    }
 }
 
-/// Checks the rules of a command or the first form beyond the grammar, and returns the request
-/// one that opens sends.
-fn check(parsed: &Parsed) -> Result<Option<OpenRequest>, String> {
+/// Checks the rules of a command or the first form beyond the grammar, and returns what it
+/// sends.
+fn check(parsed: &Parsed) -> Result<Checked, String> {
     let wait = parsed.has(&WAIT);
     let Some(command) = parsed.command else {
         if wait && parsed.path.is_none() {
             return Err("--wait needs a file".to_owned());
         }
         let path = parsed.path.clone();
-        return build_request(Invocation { wait, path }).map(Some);
+        return build_request(Invocation { wait, path }).map(|r| Checked::Send(Request::Open(r)));
     };
     for used in command.uses {
         let given = parsed.has(used.flag);
@@ -725,13 +772,76 @@ fn check(parsed: &Parsed) -> Result<Option<OpenRequest>, String> {
             exclusive.join(" and ")
         ));
     }
-    match command.action {
-        Action::NotImplemented => Ok(None),
+    if command.action == Action::Create && (parsed.has(&SESSION) || parsed.has(&DIR)) {
+        let flag = if parsed.has(&SESSION) { &SESSION } else { &DIR };
+        return Ok(Checked::NotImplemented(format!(
+            "{0} --{1} is not implemented: {0} opens an empty tab only",
+            command.name, flag.long
+        )));
+    }
+    let request = match command.action {
+        Action::NotImplemented => {
+            return Ok(Checked::NotImplemented(format!(
+                "{} is not implemented",
+                command.name
+            )))
+        }
         Action::Open => {
             let path = parsed.values.get(FILE.long).cloned();
-            build_request(Invocation { wait, path }).map(Some)
+            Request::Open(build_request(Invocation { wait, path })?)
         }
-    }
+        Action::Query | Action::Create | Action::Change => window_request(command, parsed)?,
+    };
+    Ok(Checked::Send(request))
+}
+
+/// The query or command a window or tab command sends, built from its flags.
+fn window_request(command: &Command, parsed: &Parsed) -> Result<Request, String> {
+    let id = |flag: &Flag| {
+        parsed
+            .values
+            .get(flag.long)
+            .and_then(|value| value.to_str())
+    };
+    let window = id(&WINDOW).and_then(WindowId::parse);
+    let tab = id(&TAB).and_then(TabId::parse);
+    let needs = |flag: &Flag| format!("{} needs --{}", command.name, flag.long);
+    let window_needed = || window.ok_or_else(|| needs(&WINDOW));
+    let tab_needed = || tab.ok_or_else(|| needs(&TAB));
+    Ok(match command.name {
+        "list-windows" => Request::Query(WindowQuery::ListWindows),
+        "get-window" => Request::Query(WindowQuery::GetWindow {
+            window: window_needed()?,
+        }),
+        "list-tabs" => Request::Query(WindowQuery::ListTabs { window }),
+        "get-tab" => Request::Query(WindowQuery::GetTab { tab: tab_needed()? }),
+        "new-window" => Request::Command(command.action, WindowCommand::NewWindow),
+        "new-tab" => Request::Command(command.action, WindowCommand::NewTab { window }),
+        "close-window" => Request::Command(
+            command.action,
+            WindowCommand::CloseWindow {
+                window: window_needed()?,
+            },
+        ),
+        "close-tab" => Request::Command(
+            command.action,
+            WindowCommand::CloseTab { tab: tab_needed()? },
+        ),
+        "focus-window" => Request::Command(
+            command.action,
+            WindowCommand::FocusWindow {
+                window: window_needed()?,
+            },
+        ),
+        "focus-tab" => Request::Command(
+            command.action,
+            WindowCommand::FocusTab {
+                tab: tab_needed()?,
+                focus_window: !parsed.has(&NO_FOCUS_WINDOW),
+            },
+        ),
+        other => return Err(format!("{other} sends nothing to Wolf")),
+    })
 }
 
 /// What a command line that opens asks for.
@@ -771,11 +881,102 @@ fn build_request(invocation: Invocation) -> Result<OpenRequest, String> {
     })
 }
 
-/// Connects to Wolf, launching it through [`launcher`] when there is one.
-fn connect(state: &Path) -> Result<OpenClient, OpenChannelError> {
-    match launcher() {
+/// Whether a command whose action is `action` launches Wolf when nothing listens.
+fn launches(action: Action) -> bool {
+    matches!(action, Action::Open | Action::Create)
+}
+
+/// Connects to Wolf, launching it through [`launcher`] only for a command that launches it.
+fn connect(state: &Path, action: Action) -> Result<OpenClient, OpenChannelError> {
+    match launcher().filter(|_| launches(action)) {
         Some(launch) => OpenClient::connect_or_launch(state, launch, LAUNCH_TIMEOUT),
         None => OpenClient::connect(state),
+    }
+}
+
+/// The reply Wolf gives `query`, or with nothing listening the one core gives over no window.
+fn query_reply(state: &Path, query: WindowQuery) -> Result<OpenReply, (ErrorCode, String)> {
+    let unreachable = |message: String| (ErrorCode::Unreachable, message);
+    let mut client = match connect(state, Action::Query) {
+        Ok(client) => client,
+        Err(OpenChannelError::NotListening(_)) => return Ok(answer_query(&[], query)),
+        Err(e) => return Err(unreachable(e.to_string())),
+    };
+    let reply = client
+        .set_read_timeout(Some(REPLY_TIMEOUT))
+        .and_then(|()| client.send_query(&query))
+        .and_then(|()| client.read_reply());
+    match reply {
+        Ok(Some(reply)) => Ok(reply),
+        Ok(None) => Err(unreachable(format!(
+            "Wolf closed the connection without answering {}",
+            query.name()
+        ))),
+        Err(e) => Err(unreachable(format!("no answer from Wolf: {e}"))),
+    }
+}
+
+/// Asks `query`, accepting only the reply that answers it or an error.
+fn ask(state: &Path, query: WindowQuery) -> Result<OpenReply, (ErrorCode, String)> {
+    let reply = query_reply(state, query)?;
+    let answers = matches!(
+        (query, &reply),
+        (WindowQuery::ListWindows, OpenReply::Windows { .. })
+            | (WindowQuery::GetWindow { .. }, OpenReply::Window(_))
+            | (WindowQuery::ListTabs { .. }, OpenReply::Tabs { .. })
+            | (WindowQuery::GetTab { .. }, OpenReply::Tab { .. })
+    );
+    match reply {
+        OpenReply::Error { code, message } => Err((code, message)),
+        reply if answers => Ok(reply),
+        reply => Err((
+            ErrorCode::Unreachable,
+            format!("Wolf replied {reply:?} to {}", query.name()),
+        )),
+    }
+}
+
+/// Sends `command`, whose action is `action`, and returns the window and tab Wolf's front-end
+/// reports it acted on.
+fn carry_out(
+    state: &Path,
+    action: Action,
+    command: WindowCommand,
+) -> Result<(Option<WindowId>, Option<TabId>), (ErrorCode, String)> {
+    let unreachable = |message: String| (ErrorCode::Unreachable, message);
+    let name = command.name();
+    let mut client = connect(state, action).map_err(|e| unreachable(e.to_string()))?;
+    let taken = client
+        .set_read_timeout(Some(REPLY_TIMEOUT))
+        .and_then(|()| client.send_command(&command))
+        .and_then(|()| client.read_reply());
+    match taken {
+        Ok(Some(OpenReply::Taken)) => {}
+        Ok(Some(OpenReply::Error { code, message })) => return Err((code, message)),
+        Ok(Some(reply)) => {
+            return Err(unreachable(format!(
+                "Wolf replied {reply:?} before taking {name}"
+            )))
+        }
+        Ok(None) => {
+            return Err(unreachable(format!(
+                "Wolf closed the connection without taking {name}"
+            )))
+        }
+        Err(e) => return Err(unreachable(format!("no answer from Wolf: {e}"))),
+    }
+    // macOS fails this with EINVAL once Wolf has closed, and the buffered replies still read.
+    let _ = client.set_read_timeout(Some(COMMAND_TIMEOUT));
+    match client.read_reply() {
+        Ok(Some(OpenReply::Done { window, tab, .. })) => Ok((window, tab)),
+        Ok(Some(OpenReply::Error { code, message })) => Err((code, message)),
+        Ok(Some(reply)) => Err(unreachable(format!("Wolf replied {reply:?} to {name}"))),
+        Ok(None) => Err(unreachable(format!(
+            "Wolf closed the connection before carrying out {name}"
+        ))),
+        Err(e) => Err(unreachable(format!(
+            "Wolf did not carry out {name} within {COMMAND_TIMEOUT:?}: {e}"
+        ))),
     }
 }
 
@@ -814,6 +1015,9 @@ fn converse(client: &mut OpenClient, request: &OpenRequest) -> Result<(), (Error
         ))),
         Ok(Some(OpenReply::Error { code, message })) => Err((code, message)),
         Ok(Some(OpenReply::Taken)) => Err(wait_failed("Wolf took the request twice".to_owned())),
+        Ok(Some(reply)) => Err(wait_failed(format!(
+            "Wolf replied {reply:?} during the wait"
+        ))),
         Ok(None) => Err(wait_failed(
             "Wolf closed the connection during the wait".to_owned(),
         )),
@@ -825,7 +1029,7 @@ fn converse(client: &mut OpenClient, request: &OpenRequest) -> Result<(), (Error
 /// `specs/wolf-command.md#5-exit-statuses-and-error-codes` gives it.
 fn exit_status(code: ErrorCode) -> u8 {
     match code {
-        ErrorCode::WaitFailed => 1,
+        ErrorCode::WaitFailed | ErrorCode::NotFound | ErrorCode::Refused => 1,
         ErrorCode::Usage
         | ErrorCode::NotImplemented
         | ErrorCode::Unreachable
@@ -871,7 +1075,7 @@ fn general_help() -> String {
     for command in COMMANDS {
         let note = match command.action {
             Action::NotImplemented => " (not implemented)",
-            Action::Open => "",
+            Action::Open | Action::Query | Action::Create | Action::Change => "",
         };
         let _ = writeln!(help, "  {:width$}  {}{note}", command.name, command.summary);
     }
@@ -903,7 +1107,7 @@ fn command_usage(command: &Command) -> String {
 fn command_help(command: &Command) -> String {
     let status = match command.action {
         Action::NotImplemented => " Not implemented.",
-        Action::Open => "",
+        Action::Open | Action::Query | Action::Create | Action::Change => "",
     };
     let mut help = format!(
         "{}\n\n{}.{status}\n\nFlags:\n",
@@ -943,6 +1147,84 @@ fn print_json(value: &impl Serialize) {
     }
 }
 
+/// The JSON object a `list-` or `get-` command prints: its reply's keys but `reply`.
+fn query_json(reply: &OpenReply) -> serde_json::Value {
+    let mut value = serde_json::to_value(reply).unwrap_or_default();
+    if let Some(object) = value.as_object_mut() {
+        object.remove("reply");
+    }
+    value
+}
+
+/// The JSON object a `new-`, `close-` or `focus-` command prints, with the keys
+/// `specs/wolf-command.md#4-output` gives its command.
+fn done_json(name: &str, window: Option<WindowId>, tab: Option<TabId>) -> serde_json::Value {
+    match name {
+        "close-window" | "focus-window" => serde_json::json!({ "window": window }),
+        "close-tab" | "focus-tab" => serde_json::json!({ "window": window, "tab": tab }),
+        _ => serde_json::json!({ "session": null, "window": window, "tab": tab }),
+    }
+}
+
+/// The text a `new-` command prints: the new window's ID or the new tab's.
+fn done_text(name: &str, window: Option<WindowId>, tab: Option<TabId>) -> Option<String> {
+    match name {
+        "new-window" => window.map(|id| id.to_string()),
+        "new-tab" => tab.map(|id| id.to_string()),
+        _ => None,
+    }
+}
+
+/// One text line of a row: its ID, then each of `marks` that holds.
+fn row_line(id: &dyn std::fmt::Display, marks: &[(&str, bool)]) -> String {
+    let mut line = id.to_string();
+    for (mark, _) in marks.iter().filter(|(_, holds)| *holds) {
+        line.push(' ');
+        line.push_str(mark);
+    }
+    line
+}
+
+/// The text lines of a `list-` or `get-` command's reply.
+fn query_lines(reply: &OpenReply) -> Vec<String> {
+    match reply {
+        OpenReply::Windows { windows } => windows
+            .iter()
+            .map(|row| {
+                row_line(
+                    &row.id,
+                    &[("frontmost", row.frontmost), ("focused", row.focused)],
+                )
+            })
+            .collect(),
+        OpenReply::Window(open) => {
+            let marks = [("frontmost", open.frontmost), ("focused", open.focused)];
+            std::iter::once(row_line(&open.id, &marks))
+                .chain(
+                    open.tabs
+                        .iter()
+                        .map(|tab| format!("  {}", row_line(&tab.id, &[("active", tab.active)]))),
+                )
+                .collect()
+        }
+        OpenReply::Tabs { tabs } => tabs.iter().map(|row| row_line(&row.id, &[])).collect(),
+        OpenReply::Tab {
+            id,
+            session,
+            window,
+            active,
+        } => {
+            let mut lines = vec![
+                row_line(id, &[("active", *active)]),
+                format!("window {window}"),
+            ];
+            lines.extend(session.map(|session| format!("session {session}")));
+            lines
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Prints `outcome` in the output `parsed` asks for, and returns the exit status.
 fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
     match outcome {
@@ -961,6 +1243,25 @@ fn print(parsed: &Parsed, outcome: Result<Answer, (ErrorCode, String)>) -> u8 {
                     window: None,
                     tab: None,
                 });
+            }
+            0
+        }
+        Ok(Answer::Queried(reply)) => {
+            if parsed.json {
+                print_json(&query_json(&reply));
+            } else {
+                let mut out = io::stdout().lock();
+                for line in query_lines(&reply) {
+                    let _ = writeln!(out, "{line}");
+                }
+            }
+            0
+        }
+        Ok(Answer::Done { name, window, tab }) => {
+            if parsed.json {
+                print_json(&done_json(name, window, tab));
+            } else if let Some(text) = done_text(name, window, tab) {
+                let _ = writeln!(io::stdout(), "{text}");
             }
             0
         }

@@ -62,7 +62,8 @@
 //!   directory's project state, and the restore-side helpers, reached as
 //!   `wolf_core::app_state::…`.
 //! - [`app_state_store`]: the application-state store ([`AppStateStore`]), the
-//!   `window_state` and `project_state` tables of `state_dir()/wolf.sqlite`.
+//!   `window_state` and `project_state` tables of `state_dir()/wolf.sqlite`, and the focused
+//!   window a front-end reports, which it keeps unsaved.
 //! - [`saved_tab`]: the pure rules by which each core captures its tab for the window state.
 //! - [`api`]: the FFI-shaped front-end surface ([`WolfCore`]).
 //! - [`config`]: the GUI-free user-preferences reader ([`WolfConfig`]).
@@ -72,7 +73,7 @@
 //! - [`file_open`]: the rules that place a path opened from outside Wolf: directory versus
 //!   file, the project directory, and the pane.
 //! - [`open_channel`]: the socket the `wolf` command reaches a running Wolf through, its
-//!   client and the app's listener.
+//!   client and the app's listener, which answers window and tab queries itself.
 
 pub mod api;
 pub mod app_state;
@@ -153,8 +154,9 @@ pub use nav_history::{
     MAX_MENU_ROWS,
 };
 pub use open_channel::{
-    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenListener, OpenReply,
-    OpenRequest, OpenWait, TakenRequest, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
+    answer_query, open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenListener,
+    OpenReply, OpenRequest, OpenWait, Queued, TabRow, TakenCommand, TakenRequest, WindowCommand,
+    WindowQuery, WindowRow, ACCEPT_BACKOFF, OPEN_SOCKET_NAME, OPEN_SOCKET_PATH_MAX,
 };
 pub use palette::{rank_palette, PaletteRow, PaletteRowKind, PaletteWindow};
 pub use pane_model::{

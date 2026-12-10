@@ -5,17 +5,21 @@
 //!
 //! [`OpenClient`] is the command's side. [`OpenListener`] is the app's: one per process, on
 //! std threads rather than a core's runtime, since every core belongs to a tab that can close.
-//! It queues each `open-file` request it takes and calls its [`WakeFn`], and the front-end drains
-//! the queue on the wake, as it drains [`crate::WolfCore::drain_commands`]. A wait drains holding
-//! its connection as an [`OpenWait`], which answers the command when the wait ends.
+//! It answers a `list-` or `get-` command itself, from the [`AppStateStore`] a front-end attaches
+//! ([`answer_query`]). It queues each `open-file` request it takes, and each `new-`, `close-` or
+//! `focus-` command for a front-end that takes them, and calls its [`WakeFn`], and the front-end
+//! drains the queue on the wake, as it drains [`crate::WolfCore::drain_commands`]. A wait drains
+//! holding its connection as an [`OpenWait`], which answers the command when the wait ends, and a
+//! command as a [`TakenCommand`], which answers it when the front-end has carried it out.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::{self, Permissions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read as _, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -23,8 +27,10 @@ use std::time::{Duration, Instant};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
+use crate::app_state::OpenWindow;
+use crate::app_state_store::AppStateStore;
 use crate::file_open::OpenTarget;
-use crate::ids::TabId;
+use crate::ids::{SessionId, TabId, WindowId};
 use crate::shared::WakeFn;
 
 /// The socket's file name inside the state directory.
@@ -132,6 +138,147 @@ pub enum ErrorCode {
     BadRequest,
     /// A wait ended any way but its buffer closing. The command's own.
     WaitFailed,
+    /// An `ID` names no window or tab.
+    NotFound,
+    /// A close was refused.
+    Refused,
+}
+
+/// A `list-` or `get-` command, which the listener answers itself. Serialized, it is the
+/// request line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "kebab-case")]
+pub enum WindowQuery {
+    /// `list-windows`.
+    ListWindows,
+    /// `get-window`.
+    GetWindow {
+        /// The window asked about.
+        window: WindowId,
+    },
+    /// `list-tabs`.
+    ListTabs {
+        /// The window whose tabs to list, or `None` for every window's.
+        #[serde(default)]
+        window: Option<WindowId>,
+    },
+    /// `get-tab`.
+    GetTab {
+        /// The tab asked about.
+        tab: TabId,
+    },
+}
+
+impl WindowQuery {
+    /// The command's name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            WindowQuery::ListWindows => "list-windows",
+            WindowQuery::GetWindow { .. } => "get-window",
+            WindowQuery::ListTabs { .. } => "list-tabs",
+            WindowQuery::GetTab { .. } => "get-tab",
+        }
+    }
+}
+
+/// A `new-`, `close-` or `focus-` command, which a front-end carries out. Serialized, it is the
+/// request line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "command", rename_all = "kebab-case")]
+pub enum WindowCommand {
+    /// `new-window`: a window with one empty tab.
+    NewWindow,
+    /// `new-tab`: an empty tab.
+    NewTab {
+        /// The window to open it in, or `None` for the most recently active one.
+        #[serde(default)]
+        window: Option<WindowId>,
+    },
+    /// `close-window`.
+    CloseWindow {
+        /// The window to close.
+        window: WindowId,
+    },
+    /// `close-tab`.
+    CloseTab {
+        /// The tab to close.
+        tab: TabId,
+    },
+    /// `focus-window`.
+    FocusWindow {
+        /// The window to raise.
+        window: WindowId,
+    },
+    /// `focus-tab`.
+    FocusTab {
+        /// The tab to select.
+        tab: TabId,
+        /// Whether to focus its window too; `false` under `--no-focus-window`.
+        #[serde(default = "focus_window_default")]
+        focus_window: bool,
+    },
+}
+
+/// `focus-tab` focuses its window unless its request says not to.
+fn focus_window_default() -> bool {
+    true
+}
+
+impl WindowCommand {
+    /// The command's name.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            WindowCommand::NewWindow => "new-window",
+            WindowCommand::NewTab { .. } => "new-tab",
+            WindowCommand::CloseWindow { .. } => "close-window",
+            WindowCommand::CloseTab { .. } => "close-tab",
+            WindowCommand::FocusWindow { .. } => "focus-window",
+            WindowCommand::FocusTab { .. } => "focus-tab",
+        }
+    }
+}
+
+/// The names of [`WindowQuery`]'s commands, by which the listener reads a request as one.
+const QUERY_NAMES: [&str; 4] = ["list-windows", "get-window", "list-tabs", "get-tab"];
+
+/// The names of [`WindowCommand`]'s commands, by which the listener reads a request as one.
+const COMMAND_NAMES: [&str; 6] = [
+    "new-window",
+    "new-tab",
+    "close-window",
+    "close-tab",
+    "focus-window",
+    "focus-tab",
+];
+
+/// One row of `list-windows`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WindowRow {
+    /// The window's ID.
+    pub id: WindowId,
+    /// Whether the window is first in the stacking order.
+    pub frontmost: bool,
+    /// Whether the window holds the keyboard focus.
+    pub focused: bool,
+}
+
+impl From<&OpenWindow> for WindowRow {
+    fn from(open: &OpenWindow) -> Self {
+        WindowRow {
+            id: open.id,
+            frontmost: open.frontmost,
+            focused: open.focused,
+        }
+    }
+}
+
+/// One row of `list-tabs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabRow {
+    /// The tab's ID.
+    pub id: TabId,
 }
 
 /// A reply line, tagged by `"reply"`.
@@ -152,6 +299,96 @@ pub enum OpenReply {
         /// Why, for the command's stderr or its JSON `error`.
         message: String,
     },
+    /// The answer to `list-windows`: every window, frontmost first.
+    Windows {
+        /// The windows, in stacking order.
+        windows: Vec<WindowRow>,
+    },
+    /// The answer to `get-window`.
+    Window(OpenWindow),
+    /// The answer to `list-tabs`: every tab, or one window's.
+    Tabs {
+        /// The tabs, window by window in stacking order, each window's in tab-bar order.
+        tabs: Vec<TabRow>,
+    },
+    /// The answer to `get-tab`.
+    Tab {
+        /// The tab's ID.
+        id: TabId,
+        /// The tab's session, `None` for an empty tab.
+        session: Option<SessionId>,
+        /// The tab's window.
+        window: WindowId,
+        /// Whether the tab is its window's selected tab.
+        active: bool,
+    },
+    /// A front-end carried out the command it took, with what the command acted on.
+    Done {
+        /// The session it attached, if any.
+        session: Option<SessionId>,
+        /// The window it opened, closed or focused, or the window of its tab.
+        window: Option<WindowId>,
+        /// The tab it opened, closed or focused.
+        tab: Option<TabId>,
+    },
+}
+
+/// The answer to `query` over `windows`, as [`AppStateStore::open_windows`] reads them: what the
+/// listener replies, and what `wolf` answers with no Wolf running, over no window.
+#[must_use]
+pub fn answer_query(windows: &[OpenWindow], query: WindowQuery) -> OpenReply {
+    let window_of = |id: WindowId| windows.iter().find(|open| open.id == id);
+    match query {
+        WindowQuery::ListWindows => OpenReply::Windows {
+            windows: windows.iter().map(WindowRow::from).collect(),
+        },
+        WindowQuery::GetWindow { window } => match window_of(window) {
+            Some(open) => OpenReply::Window(open.clone()),
+            None => not_found(format!("no window has ID {window}")),
+        },
+        WindowQuery::ListTabs { window: None } => OpenReply::Tabs {
+            tabs: windows.iter().flat_map(tab_rows).collect(),
+        },
+        WindowQuery::ListTabs { window: Some(id) } => match window_of(id) {
+            Some(open) => OpenReply::Tabs {
+                tabs: tab_rows(open).collect(),
+            },
+            None => not_found(format!("no window has ID {id}")),
+        },
+        WindowQuery::GetTab { tab } => windows
+            .iter()
+            .find_map(|open| {
+                let row = open.tabs.iter().find(|row| row.id == tab)?;
+                Some(OpenReply::Tab {
+                    id: tab,
+                    session: None,
+                    window: open.id,
+                    active: row.active,
+                })
+            })
+            .unwrap_or_else(|| not_found(format!("no tab has ID {tab}"))),
+    }
+}
+
+/// The rows `list-tabs` gives `open`'s tabs.
+fn tab_rows(open: &OpenWindow) -> impl Iterator<Item = TabRow> + '_ {
+    open.tabs.iter().map(|tab| TabRow { id: tab.id })
+}
+
+/// The [`OpenReply::Error`] of an ID that names nothing.
+fn not_found(message: String) -> OpenReply {
+    OpenReply::Error {
+        code: ErrorCode::NotFound,
+        message,
+    }
+}
+
+/// The [`OpenReply::Error`] of a command the listener does not carry out.
+fn not_implemented(command: &str) -> OpenReply {
+    OpenReply::Error {
+        code: ErrorCode::NotImplemented,
+        message: format!("Wolf does not carry out {command}"),
+    }
 }
 
 /// The command's end of one connection.
@@ -215,6 +452,23 @@ impl OpenClient {
             request,
         };
         let mut line = serde_json::to_vec(&line).map_err(io::Error::other)?;
+        line.push(b'\n');
+        self.reader.get_mut().write_all(&line)?;
+        Ok(())
+    }
+
+    /// Sends `query` as one request line.
+    pub fn send_query(&mut self, query: &WindowQuery) -> Result<(), OpenChannelError> {
+        self.send_line(query)
+    }
+
+    /// Sends `command` as one request line.
+    pub fn send_command(&mut self, command: &WindowCommand) -> Result<(), OpenChannelError> {
+        self.send_line(command)
+    }
+
+    fn send_line(&mut self, value: &impl Serialize) -> Result<(), OpenChannelError> {
+        let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
         line.push(b'\n');
         self.reader.get_mut().write_all(&line)?;
         Ok(())
@@ -325,6 +579,66 @@ pub struct TakenRequest {
     pub wait: Option<OpenWait>,
 }
 
+/// The app's end of a `new-`, `close-` or `focus-` command, which the front-end answers once
+/// with what it did.
+///
+/// Dropping an unanswered command answers it [`ErrorCode::Unreachable`], so a command lost with
+/// the app ends rather than waits out its timeout. Write errors are ignored, as [`OpenWait`]'s.
+pub struct TakenCommand {
+    /// The command as `wolf` sent it.
+    pub command: WindowCommand,
+    reply: Option<UnixStream>,
+}
+
+impl TakenCommand {
+    /// Answers the command with what it acted on, as [`OpenReply::Done`].
+    pub fn done(mut self, window: Option<WindowId>, tab: Option<TabId>) {
+        self.answer(&OpenReply::Done {
+            session: None,
+            window,
+            tab,
+        });
+    }
+
+    /// Answers the command with a failure.
+    pub fn fail(mut self, code: ErrorCode, message: String) {
+        self.answer(&OpenReply::Error { code, message });
+    }
+
+    fn answer(&mut self, reply: &OpenReply) {
+        if let Some(mut stream) = self.reply.take() {
+            write_reply(&mut stream, reply);
+        }
+    }
+}
+
+impl Drop for TakenCommand {
+    fn drop(&mut self) {
+        self.answer(&OpenReply::Error {
+            code: ErrorCode::Unreachable,
+            message: "Wolf ended before it carried out the command".to_owned(),
+        });
+    }
+}
+
+impl std::fmt::Debug for TakenCommand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TakenCommand")
+            .field("command", &self.command)
+            .field("answered", &self.reply.is_none())
+            .finish()
+    }
+}
+
+/// One item of the listener's queue, in arrival order.
+#[derive(Debug)]
+pub enum Queued {
+    /// An `open-file` request.
+    Open(TakenRequest),
+    /// A window or tab command, for a front-end that takes them.
+    Command(TakenCommand),
+}
+
 /// The waits a core holds, keyed by the id its Neovim reports them by.
 ///
 /// Each method removes under the lock and ends or drops after releasing it, so no reply is
@@ -386,16 +700,23 @@ impl WaitRegistry {
 
 /// What the listener's threads share with it.
 struct Shared {
-    queue: Mutex<VecDeque<TakenRequest>>,
+    queue: Mutex<VecDeque<Queued>>,
     wake: WakeFn,
+    /// The store `list-` and `get-` are answered from, once a front-end attaches one.
+    windows: Mutex<Option<AppStateStore>>,
+    /// Whether a front-end takes window commands.
+    commands: AtomicBool,
 }
 
 /// The app's end: a listening socket whose taken requests a front-end drains on a wake.
 ///
 /// Each connection is served on a thread of its own, so a client that stalls holds up no
-/// other. A plain request is queued before its `Taken` reply. A wait is answered `Taken` first
-/// and queued after, so its final reply can never precede `Taken`; a drain right after a wait's
-/// `Taken` may miss it until the next wake. A request it does not carry out is answered
+/// other. A plain request is queued before its `Taken` reply. A wait or a command is answered
+/// `Taken` first and queued after, so its final reply can never precede `Taken`; a drain right
+/// after its `Taken` may miss it until the next wake. A `list-` or `get-` command is answered on
+/// its connection's thread, from the store [`answer_windows_from`](Self::answer_windows_from)
+/// attaches. A request it does not carry out, a query with no store attached and a command
+/// before [`take_window_commands`](Self::take_window_commands) included, is answered
 /// [`OpenReply::Error`] and never queued. Dropping the listener stops it and removes its socket
 /// file, unless another listener has replaced that file since.
 pub struct OpenListener {
@@ -454,6 +775,8 @@ impl OpenListener {
         let shared = Arc::new(Shared {
             queue: Mutex::new(VecDeque::new()),
             wake,
+            windows: Mutex::new(None),
+            commands: AtomicBool::new(false),
         });
         let accept_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -468,10 +791,37 @@ impl OpenListener {
         })
     }
 
-    /// The requests taken since the last drain, in arrival order, each with its wait.
+    /// Answers `list-` and `get-` from `store`'s [`AppStateStore::open_windows`]; until then
+    /// they are answered `not-implemented`.
+    pub fn answer_windows_from(&self, store: AppStateStore) {
+        *self.shared.windows.lock() = Some(store);
+    }
+
+    /// Queues `new-`, `close-` and `focus-` commands for the front-end to carry out; until then
+    /// they are answered `not-implemented`. A front-end that calls it drains with
+    /// [`drain_queued`](Self::drain_queued).
+    pub fn take_window_commands(&self) {
+        self.shared.commands.store(true, Ordering::Release);
+    }
+
+    /// The requests and commands taken since the last drain, in arrival order.
+    #[must_use]
+    pub fn drain_queued(&self) -> Vec<Queued> {
+        self.shared.queue.lock().drain(..).collect()
+    }
+
+    /// The requests taken since the last drain, in arrival order, each with its wait. A command
+    /// among them is dropped, which answers it `unreachable`; a front-end that takes commands
+    /// drains with [`drain_queued`](Self::drain_queued).
     #[must_use]
     pub fn drain_taken(&self) -> Vec<TakenRequest> {
-        self.shared.queue.lock().drain(..).collect()
+        self.drain_queued()
+            .into_iter()
+            .filter_map(|queued| match queued {
+                Queued::Open(taken) => Some(taken),
+                Queued::Command(_) => None,
+            })
+            .collect()
     }
 
     /// The requests taken since the last drain, in arrival order. Every wait among them is
@@ -579,27 +929,53 @@ fn serve(mut stream: UnixStream, shared: &Shared) {
         return;
     }
     match read_request(&stream) {
-        Ok(request) if request.wait => {
+        Ok(Read::Open(request)) if request.wait => {
             write_reply(&mut stream, &OpenReply::Taken);
             let wait = OpenWait {
                 stream: Some(stream),
             };
-            push(shared, request, Some(wait));
+            push(
+                shared,
+                Queued::Open(TakenRequest {
+                    request,
+                    wait: Some(wait),
+                }),
+            );
         }
-        Ok(request) => {
-            push(shared, request, None);
+        Ok(Read::Open(request)) => {
+            push(
+                shared,
+                Queued::Open(TakenRequest {
+                    request,
+                    wait: None,
+                }),
+            );
             write_reply(&mut stream, &OpenReply::Taken);
         }
-        Err((code, message)) => write_reply(&mut stream, &OpenReply::Error { code, message }),
+        Ok(Read::Query(query)) => {
+            let store = shared.windows.lock().clone();
+            let reply = match store {
+                Some(store) => answer_query(&store.open_windows(), query),
+                None => not_implemented(query.name()),
+            };
+            write_reply(&mut stream, &reply);
+        }
+        Ok(Read::Command(command)) => {
+            if shared.commands.load(Ordering::Acquire) {
+                write_reply(&mut stream, &OpenReply::Taken);
+                let reply = Some(stream);
+                push(shared, Queued::Command(TakenCommand { command, reply }));
+            } else {
+                write_reply(&mut stream, &not_implemented(command.name()));
+            }
+        }
+        Err(reply) => write_reply(&mut stream, &reply),
     }
 }
 
-/// Queues `request` with `wait`, then wakes the front-end.
-fn push(shared: &Shared, request: OpenRequest, wait: Option<OpenWait>) {
-    shared
-        .queue
-        .lock()
-        .push_back(TakenRequest { request, wait });
+/// Queues `queued`, then wakes the front-end.
+fn push(shared: &Shared, queued: Queued) {
+    shared.queue.lock().push_back(queued);
     (shared.wake)();
 }
 
@@ -611,9 +987,19 @@ fn write_reply(stream: &mut UnixStream, reply: &OpenReply) {
     }
 }
 
+/// A request as [`read_request`] reads it, by its `command`.
+enum Read {
+    Open(OpenRequest),
+    Query(WindowQuery),
+    Command(WindowCommand),
+}
+
 /// The request `stream` sends, or the error it is answered with.
-fn read_request(stream: &UnixStream) -> Result<OpenRequest, (ErrorCode, String)> {
-    let bad = |message: String| (ErrorCode::BadRequest, message);
+fn read_request(stream: &UnixStream) -> Result<Read, OpenReply> {
+    let bad = |message: String| OpenReply::Error {
+        code: ErrorCode::BadRequest,
+        message,
+    };
     let mut line = Vec::new();
     BufReader::new(stream.take(OPEN_REQUEST_MAX))
         .read_until(b'\n', &mut line)
@@ -631,18 +1017,24 @@ fn read_request(stream: &UnixStream) -> Result<OpenRequest, (ErrorCode, String)>
     }
     let object: serde_json::Map<String, serde_json::Value> =
         serde_json::from_slice(&line).map_err(|e| bad(format!("malformed request: {e}")))?;
+    let object = serde_json::Value::Object(object);
     match object.get("command").and_then(serde_json::Value::as_str) {
         Some(OPEN_FILE_COMMAND) => {}
-        Some(command) => {
-            return Err((
-                ErrorCode::NotImplemented,
-                format!("Wolf does not carry out {command}"),
-            ))
+        Some(name) if QUERY_NAMES.contains(&name) => {
+            return serde_json::from_value(object)
+                .map(Read::Query)
+                .map_err(|e| bad(format!("malformed request: {e}")));
         }
+        Some(name) if COMMAND_NAMES.contains(&name) => {
+            return serde_json::from_value(object)
+                .map(Read::Command)
+                .map_err(|e| bad(format!("malformed request: {e}")));
+        }
+        Some(command) => return Err(not_implemented(command)),
         None => return Err(bad("the request names no command".to_owned())),
     }
-    let request: OpenRequest = serde_json::from_value(serde_json::Value::Object(object))
-        .map_err(|e| bad(format!("malformed request: {e}")))?;
+    let request: OpenRequest =
+        serde_json::from_value(object).map_err(|e| bad(format!("malformed request: {e}")))?;
     if request
         .path
         .as_deref()
@@ -653,5 +1045,5 @@ fn read_request(stream: &UnixStream) -> Result<OpenRequest, (ErrorCode, String)>
     if request.wait && !matches!(request.target(), OpenTarget::File(_)) {
         return Err(bad("--wait needs a file".to_owned()));
     }
-    Ok(request)
+    Ok(Read::Open(request))
 }

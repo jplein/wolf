@@ -285,6 +285,19 @@ rust_test(
     ] + all_crate_deps(normal_dev = True),
 )
 
+rust_test(
+    name = "window_queries",
+    srcs = ["tests/window_queries.rs"],
+    crate_root = "tests/window_queries.rs",
+    tags = ["no-sandbox"],
+    size = "small",
+    edition = "2021",
+    deps = [
+        ":wolf_ffi",
+        "//crates/wolf-core:wolf_core",
+    ] + all_crate_deps(normal_dev = True),
+)
+
 # Headless (no nvim). wolf-core is a direct dep so the test can name FONT_LICENSE_NOTICES.
 rust_test(
     name = "font_license_notices",

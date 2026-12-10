@@ -5,9 +5,11 @@
 //! submits its windows, each naming its tabs by those IDs, plus, per window, its tabs'
 //! selection recency, which is input to §4's rule and never persisted
 //! ([`AppStateStore::submit`]). The store joins the two by [`app_state::join_windows`] on every
-//! submit and every post, and writes the joined tree. Each write is one transaction that replaces the window state, upserts the project state of
-//! every directory with an open tab, chosen by [`app_state::project_states`],
-//! leaves every other project state untouched, and enforces
+//! submit and every post, and writes the joined tree. The front-end also reports the window
+//! holding the keyboard ([`AppStateStore::set_focused`]), which the store keeps for
+//! [`AppStateStore::open_windows`] and never writes. Each write is one transaction that replaces
+//! the window state, upserts the project state of every directory with an open tab, chosen by
+//! [`app_state::project_states`], leaves every other project state untouched, and enforces
 //! [`PROJECT_STATE_LIMIT`]. See `specs/application-state.md#4-saving` and
 //! `specs/application-state.md#size-limits-and-pruning`.
 //!
@@ -25,7 +27,8 @@ use rusqlite::{OptionalExtension, Transaction, TransactionBehavior};
 use serde::Deserialize;
 
 use crate::app_state::{
-    self, Layout, Node, Pane, ProjectState, Tab, TabEntry, Window, WindowEntry, WindowState,
+    self, Layout, Node, OpenWindow, Pane, ProjectState, Tab, TabEntry, Window, WindowEntry,
+    WindowState,
 };
 use crate::db::{Table, TablePolicy, TableSpec};
 use crate::ids::{TabId, WindowId};
@@ -72,6 +75,7 @@ struct Posted {
 struct Cell {
     windows: Vec<WindowEntry>,
     submitted_recency: Vec<Vec<usize>>,
+    focused: Option<WindowId>,
     tabs: HashMap<TabId, Posted>,
     state: Option<WindowState>,
     recency: Vec<Vec<usize>>,
@@ -142,6 +146,7 @@ impl AppStateStore {
             cell: Mutex::new(Cell {
                 windows: Vec::new(),
                 submitted_recency: Vec::new(),
+                focused: None,
                 tabs: HashMap::new(),
                 state: None,
                 recency: Vec::new(),
@@ -264,6 +269,21 @@ impl AppStateStore {
         if cell.join() {
             self.inner.cond.notify_all();
         }
+    }
+
+    /// Records `window` as the window holding the keyboard focus, `None` for none, as
+    /// `specs/wolf-command.md#3-commands` defines it. It writes nothing and wakes no writer; a
+    /// front-end calls it on every change of the focused window.
+    pub fn set_focused(&self, window: Option<WindowId>) {
+        self.inner.cell.lock().focused = window;
+    }
+
+    /// The windows last submitted, as [`app_state::open_windows`] reads them, with the window
+    /// last set focused by [`set_focused`](Self::set_focused).
+    #[must_use]
+    pub fn open_windows(&self) -> Vec<OpenWindow> {
+        let cell = self.inner.cell.lock();
+        app_state::open_windows(&cell.windows, cell.focused)
     }
 
     /// Records `tab` as the tab the core with ID `id` posts, and joins it with the windows

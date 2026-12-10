@@ -51,6 +51,32 @@ final class TabCloseGate {
     confirmation.confirming { window.close() }
   }
 
+  /// What a `close-tab` command's Close Tab did.
+  enum CommandClose {
+    /// The window closed.
+    case closed
+    /// The tab's Neovim closes it, through a drained `close_tab`.
+    case closing
+    /// The tab stays open: its Neovim refused, or waits on the user.
+    case kept
+  }
+
+  /// A `close-tab` command's Close Tab: `closeChecked`'s check and close, reporting which it did.
+  func closeForCommand(
+    _ window: NSWindow, coordinator: AppDelegate?, liveness: () -> NvimLiveness,
+    ask: () -> CloseTabAnswer
+  ) -> CommandClose {
+    var answer: CloseTabAnswer?
+    let closes = check(coordinator: coordinator, liveness: liveness) {
+      let asked = ask()
+      answer = asked
+      return asked
+    }
+    guard closes else { return answer == .closing ? .closing : .kept }
+    confirmation.confirming { window.close() }
+    return .closed
+  }
+
   /// Close Tab's check through `CloseTabSeam`: it stays open while the tab's Neovim refuses or
   /// waits on the user, and a close its Neovim did not check sets `closeUnchecked`.
   private func check(

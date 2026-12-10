@@ -35,6 +35,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// The tab whose Neovim was last told it has focus (`refreshTabFocus()`), or `nil`.
   private var focusedTabId: Int?
 
+  /// The window ID `reportFocusedWindow()` last gave the store, `""` for none.
+  private var reportedFocus = ""
+
   /// The main window's tab at the last `refreshTabFocus()`, whose panes are captured when
   /// another tab becomes main.
   private var lastMainTabId: Int?
@@ -72,8 +75,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// session first (`specs/cli-and-file-open.md` §2).
   private var isLaunched = false
 
-  /// The requests from the socket and from Finder not yet handled, in arrival order.
-  private var openQueue: [FileOpenSeam.Request] = []
+  /// One item of `openQueue`: an open request, or a window or tab command from `wolf`.
+  private enum QueuedRequest {
+    case open(FileOpenSeam.Request)
+    case command(FfiOpenItem)
+  }
+
+  /// The requests and commands from the socket and from Finder not yet handled, in arrival
+  /// order.
+  private var openQueue: [QueuedRequest] = []
 
   /// The saved windows, or the saved tabs of a window, that no live view took at
   /// launch (a failed core start). Never retried, but carried into
@@ -122,7 +132,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     // Listen before the restore, so a launching `wolf` connects as soon as it can; its request
     // waits in the queue until `isLaunched`.
     let listening = wolf_ffi_open_listen("").toString()
-    if !listening.isEmpty {
+    if listening.isEmpty {
+      wolf_ffi_open_answer_windows()
+    } else {
       NSLog("wolf: the open channel is not listening: \(listening)")
     }
 
@@ -437,6 +449,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       tab?.tabCore.setUiFocus(gained: edge.gained)
     }
     focusedTabId = next
+    reportFocusedWindow()
+  }
+
+  /// Gives the store the focused window, by `TabFocusSeam`'s rule: the tab group of the focused
+  /// tab, `""` with none. Only a change is reported.
+  private func reportFocusedWindow() {
+    let focused = focusedTabId.flatMap { id in
+      controllers.first { !$0.isTornDown && $0.tabId == id }?.nsWindow
+    }
+    let id = focused.map { tabGroupIds.id(of: $0) } ?? ""
+    guard id != reportedFocus else { return }
+    reportedFocus = id
+    wolf_ffi_app_state_set_focused(id)
   }
 
   /// A FileManager-backed `isDirectory` check for `RestoreSeam`/`StateSeam`.
@@ -528,15 +553,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// Close Window's check over `group`, then its close. Every window closes with `close()`,
   /// which asks no `windowShouldClose`, in one loop, so `closeBurst` commits the tree read at
   /// the first close: the last window keeps every tab, and one of several drops its tabs.
-  private func closeGroup(_ group: [NSWindow]) {
+  /// Returns whether the group closed.
+  @discardableResult
+  private func closeGroup(_ group: [NSWindow]) -> Bool {
     let members = group.compactMap { window in
       controllers.first { !$0.isTornDown && $0.owns(window) }
     }
     switch WindowCloseSeam.closeWindow(members.lazy.map { $0.unsavedAnswer() }) {
     case .show(let tab):
       members[tab].showUnsaved()
+      return false
     case .closeAll:
       for window in group { window.close() }
+      return true
     }
   }
 
@@ -566,32 +595,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// folder…" overlay is shown. `originatingCwd` is ignored (kept as a label for
   /// the shared dispatcher call site). The window takes the active window's normal
   /// size and cascades from it (`newWindowPlacement`), and inherits nothing else.
-  func makeNewWindow(originatingCwd _: String) {
+  /// Returns the new window's controller, `nil` when none opened.
+  @discardableResult
+  func makeNewWindow(originatingCwd _: String) -> WolfWindowController? {
     // Metrics/config are set at launch before any window opens; bail if not.
-    guard metrics != nil, config != nil else { return }
+    guard metrics != nil, config != nil else { return nil }
     // A new window is a new tab with its own fresh nvim, in the empty state.
     let placement = newWindowPlacement(stored: nil)
     guard let controller = startEmptyStateWindow(placement: placement) else {
       controllers.first { $0.owns(effectiveKeyWindow) }?.refuse(RefusalSeam.newWindowNotOpened)
-      return
+      return nil
     }
     controllers.append(controller)
     // Its window became main before it joined `controllers`, so that refresh missed it.
     refreshTabFocus()
     rebuildWindowMenu()
     scheduleStateSnapshot()
+    return controller
   }
 
   /// The ⌘T / `:WolfNewTab` entry point: opens New Window's empty tab
   /// (`specs/application-state.md#7-new-windows-and-tabs`), `addTabbedWindow`-ed into `key`'s
   /// window group and selected. It carries `key`'s sidebar visibility, read before the tab is
   /// built, for a folder later opened into it. A no-op before launch; a core that fails to
-  /// start is refused in `key`'s toast.
-  func makeNewTab(from key: WolfWindowController) {
-    guard metrics != nil, config != nil else { return }
+  /// start is refused in `key`'s toast. Returns the new tab's controller, `nil` when none opened.
+  @discardableResult
+  func makeNewTab(from key: WolfWindowController) -> WolfWindowController? {
+    guard metrics != nil, config != nil else { return nil }
     guard let controller = startEmptyStateWindow(newTabSidebar: key.sidebarVisible) else {
       key.refuse(RefusalSeam.newTabNotOpened)
-      return
+      return nil
     }
     if let keyWindow = key.nsWindow, let newWindow = controller.nsWindow {
       keyWindow.addTabbedWindow(newWindow, ordered: .above)
@@ -602,6 +635,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     refreshTabFocus()
     rebuildWindowMenu()
     scheduleStateSnapshot()
+    return controller
   }
 
   /// The native tab bar's "+" button forwards here (NSApp → delegate). Opens a
@@ -755,24 +789,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// with no `WOLF_TAB_ID` (§7), through the same queue as the socket's requests.
   func application(_ application: NSApplication, open urls: [URL]) {
     for url in urls where url.isFileURL {
-      openQueue.append(FileOpenSeam.Request(wolf_ffi_open_item(url.path)))
+      openQueue.append(.open(FileOpenSeam.Request(wolf_ffi_open_item(url.path))))
     }
     handleOpenRequests()
   }
 
-  /// Takes the socket's requests into `openQueue`, then, once launched and while not quitting,
-  /// handles every queued request in order against the live windows.
+  /// Takes the socket's requests and commands into `openQueue`, then, once launched and while
+  /// not quitting, handles every queued one in order against the live windows. An item whose
+  /// command does not decode is dropped, which answers its command.
   func handleOpenRequests() {
     // Popped, so each request owns its item: iterating borrows, and the vec's drop ends waits.
     let items = wolf_ffi_open_drain()
     var popped: [FfiOpenItem] = []
     while let item = items.pop() { popped.append(item) }
     for item in popped.reversed() {
-      openQueue.append(FileOpenSeam.Request(owning: item))
+      switch FileOpenSeam.WindowCommandKind(ffi: item.command()) {
+      case .open?: openQueue.append(.open(FileOpenSeam.Request(owning: item)))
+      case .some: openQueue.append(.command(item))
+      case nil: break
+      }
     }
     guard isLaunched, !isTerminating else { return }
     while !openQueue.isEmpty {
-      performOpenRequest(openQueue.removeFirst())
+      switch openQueue.removeFirst() {
+      case .open(let request): performOpenRequest(request)
+      case .command(let item): performWindowCommand(item)
+      }
     }
   }
 
@@ -808,6 +850,118 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     case .openFileInProject(let file, let project, let current):
       openFolder(project, from: controller(current))?.openFile(file, wait: request.wait)
     }
+  }
+
+  // MARK: - Window and tab commands
+
+  /// Carries out a window or tab command from `wolf` (`specs/wolf-command.md` §3) and answers it
+  /// after a snapshot, so a `list-` or `get-` run after it sees the change. A `close-tab` whose
+  /// Neovim checks the close is answered at that tab's teardown.
+  private func performWindowCommand(_ item: FfiOpenItem) {
+    guard let kind = FileOpenSeam.WindowCommandKind(ffi: item.command()) else { return }
+    let windowId = item.command_window().toString()
+    let tabId = item.command_tab().toString()
+    let refusal = "a tab has unsaved changes or its Neovim waits on you"
+    switch kind {
+    case .open:
+      return
+    case .newWindow:
+      openCommandWindow(item)
+    case .newTab:
+      let groups = liveGroups()
+      let group: LiveGroup?
+      if windowId.isEmpty {
+        group = stacking.order(groups.map { $0.members.map(\.tabId) }).first.map { groups[$0] }
+      } else {
+        guard let named = commandGroup(windowId, in: groups) else {
+          item.answer_not_found("no window has ID \(windowId)")
+          return
+        }
+        group = named
+      }
+      guard let from = group?.selected ?? group?.members.first else {
+        openCommandWindow(item)
+        return
+      }
+      guard let controller = makeNewTab(from: from) else {
+        item.answer_refused(RefusalSeam.newTabNotOpened)
+        return
+      }
+      controller.raise()
+      answerCommand(item, controller: controller, tab: true)
+    case .closeWindow:
+      guard let group = commandGroup(windowId, in: liveGroups()) else {
+        item.answer_not_found("no window has ID \(windowId)")
+        return
+      }
+      if closeGroup(Self.group(of: group.selectedWindow)) {
+        snapshotNow()
+        item.answer(windowId, "")
+      } else {
+        item.answer_refused(refusal)
+      }
+    case .closeTab:
+      guard let controller = commandTab(tabId), let window = controller.nsWindow else {
+        item.answer_not_found("no tab has ID \(tabId)")
+        return
+      }
+      let id = tabGroupIds.id(of: window)
+      switch controller.closeTabForCommand() {
+      case .closed:
+        snapshotNow()
+        item.answer(id, tabId)
+      case .closing:
+        controller.answerOnClose(item, window: id)
+      case .kept:
+        item.answer_refused(refusal)
+      }
+    case .focusWindow:
+      guard let group = commandGroup(windowId, in: liveGroups()) else {
+        item.answer_not_found("no window has ID \(windowId)")
+        return
+      }
+      (group.selected ?? group.members.first)?.raise()
+      snapshotNow()
+      item.answer(windowId, "")
+    case .focusTab:
+      guard let controller = commandTab(tabId), let window = controller.nsWindow else {
+        item.answer_not_found("no tab has ID \(tabId)")
+        return
+      }
+      if item.focus_window() {
+        controller.raise()
+      } else {
+        window.tabGroup?.selectedWindow = window
+      }
+      answerCommand(item, controller: controller, tab: true)
+    }
+  }
+
+  /// `new-window`'s New Window, raised, or its refusal.
+  private func openCommandWindow(_ item: FfiOpenItem) {
+    guard let controller = makeNewWindow(originatingCwd: "") else {
+      item.answer_refused(RefusalSeam.newWindowNotOpened)
+      return
+    }
+    controller.raise()
+    answerCommand(item, controller: controller, tab: true)
+  }
+
+  /// Answers `item` after a snapshot with `controller`'s window ID and, when `tab`, its tab ID.
+  private func answerCommand(_ item: FfiOpenItem, controller: WolfWindowController, tab: Bool) {
+    snapshotNow()
+    let window = controller.nsWindow.map { tabGroupIds.id(of: $0) } ?? ""
+    item.answer(window, tab ? controller.tabCore.wolfTabId : "")
+  }
+
+  /// The live group among `groups` whose window ID is `id`.
+  private func commandGroup(_ id: String, in groups: [LiveGroup]) -> LiveGroup? {
+    groups.first { tabGroupIds.id(of: $0.selectedWindow) == id }
+  }
+
+  /// The live tab whose tab ID is `id`.
+  private func commandTab(_ id: String) -> WolfWindowController? {
+    controllers.first { !$0.isTornDown && $0.tabCore.wolfTabId == id }
   }
 
   // MARK: - Install and Uninstall `wolf` Command (§1)
@@ -985,6 +1139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// Walks the live window/tab tree and submits it to the window state, when
   /// `gatherTree()` answers a tree.
   func snapshotNow() {
+    // A tab torn off into a new group keeps its main window, so no focus refresh reports it.
+    reportFocusedWindow()
     if let windows = gatherTree() { commitTree(windows) }
   }
 

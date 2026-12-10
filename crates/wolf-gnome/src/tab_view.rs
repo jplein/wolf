@@ -1202,6 +1202,15 @@ pub fn build(parts: TabsParts<'_>) -> TabsHandle {
     }
     {
         let weak = Rc::downgrade(&handle.inner);
+        view.connect_page_reordered(move |_view, _page, _position| {
+            // A reorder wakes no tab, so this wake commits the window state, which `list-tabs` reads.
+            if let Some(selected) = upgrade(&weak).and_then(|tabs| tabs.inner.selected()) {
+                selected.wake();
+            }
+        });
+    }
+    {
+        let weak = Rc::downgrade(&handle.inner);
         view.connect_is_transferring_page_notify(move |_view| {
             if !upgrade(&weak).is_some_and(|tabs| tabs.inner.emptied()) {
                 return;

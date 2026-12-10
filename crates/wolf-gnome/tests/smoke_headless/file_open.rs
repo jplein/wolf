@@ -33,6 +33,7 @@
 //! | `53` | S5's leg 3: `wolf --wait` was still running at its bound |
 //! | `54` | S5's leg 3: `:wq` on tab 1's last pane ended the app, not that tab alone |
 //! | `55` | S5's leg 3: `:wq` on tab 1's last pane did not leave exactly one Neovim |
+//! | `56` | S3: `wolf list-tabs` never named both planted tabs within `READ_TRIES` attempts |
 
 use super::open_folder::{canonical, edit, make_dir, plant};
 use super::recovery::with_nvim_pid_helper;
@@ -216,11 +217,26 @@ for i in 1 2 3 4 5; do
 done
 "#;
 
-/// S3's body: tab 1's terminal writes its tab ID and runs `wolf` on a file of tab 2's project;
-/// then `wolf` with a stale ID from this shell; then tab 2's drawer writes its tab ID.
+/// S3's body: `wolf list-tabs`, until it names both planted tabs, and `wolf get-window` read the
+/// window state; tab 1's terminal writes its tab ID and runs `wolf` on a file of tab 2's
+/// project; then `wolf` with a stale ID from this shell; then tab 2's drawer writes its tab ID.
 const FO_TAB_ID_BODY: &str = r#"
 wait_nvim_count 2 21 "after the launch restored two tabs"
 sleep "$SETTLE"
+_fo_n=0
+while :; do
+    "$WOLF_CMD" list-tabs -o json > "$FO_LIST_TABS" || true
+    if grep -qF -- "$FO_TAB1_ID" "$FO_LIST_TABS" && grep -qF -- "$FO_TAB2_ID" "$FO_LIST_TABS"; then
+        break
+    fi
+    _fo_n=$((_fo_n + 1))
+    if [ "$_fo_n" -ge "$READ_TRIES" ]; then
+        echo "wolf-gnome file-open smoke: list-tabs: $(tr '\n' ' ' < "$FO_LIST_TABS")" >&2
+        exit 56
+    fi
+    sleep "$SETTLE"
+done
+"$WOLF_CMD" get-window --window "$FO_WINDOW_ID" -o json > "$FO_GET_WINDOW" || true
 fo_shell "printf 'id=%s\n' \"\${WOLF_TAB_ID-unset}\" > '$FO_ID1'"
 wait_file_contains "$FO_ID1" "id=" "tab 1's terminal" || exit 32
 fo_shell "'$WOLF_CMD' '$FO_TAB_FILE'; echo \"rc=\$?\" > '$FO_RC1'"
@@ -365,7 +381,9 @@ fn run_file_open(run: &FileOpenRun<'_>, runtime_dir: &CageRuntime<'_>) -> PathBu
          to 53: a wolf --wait leg's git or wolf never finished, so nothing ended its wait. Exit \
          54: :wq on tab 1's last pane ended the app, closing the window rather than the tab. \
          Exit 55: that :wq did not leave exactly one Neovim, so the tab's close shut down no \
-         core or more than one. Exit 11, 40 or 41: the app never \
+         core or more than one. Exit 56: wolf list-tabs never named both planted tabs, so the \
+         app answers no window state, or one without the restored tabs or their saved IDs; the \
+         cage log quotes its last output. Exit 11, 40 or 41: the app never \
          became ready. Exit 12, 13 or 16: the quit failed or left no save. The cage log in the \
          runtime dir carries the scenario's own lines, each readback that did not match among \
          them."
@@ -845,9 +863,10 @@ fn wolf_file_lands_by_each_pane_rule_under_cage() {
 const FO_TAB_B_NAME: &str = "fobravo";
 
 /// **`WOLF_TAB_ID` reaches each tab's terminal sessions and names its tab, and a stale one is
-/// as if unset.** §3 and §5.1 rule 1.
+/// as if unset.** §3 and §5.1 rule 1. The window state `wolf` reads matches the planted window.
 ///
-/// Tab 1 is on the launch cwd `A`, `Horizontal[terminal, terminal]` focused on pane 1; tab 2
+/// First the scenario shell runs `wolf list-tabs` until it names both planted tabs, then
+/// `wolf get-window` on the planted window. Tab 1 is on the launch cwd `A`, `Horizontal[terminal, terminal]` focused on pane 1; tab 2
 /// is on `B`, one edit pane; tab 1 is selected. Typed into tab 1's terminal: a line writing
 /// `$WOLF_TAB_ID`, then `wolf B/f.md`. From the scenario shell: `wolf B/g.md` with a fresh,
 /// well-formed `WOLF_TAB_ID` no tab holds. Then tab 2's drawer writes its `$WOLF_TAB_ID`.
@@ -858,6 +877,9 @@ const FO_TAB_B_NAME: &str = "fobravo";
 /// with its window the first leaf of a `row`: the whole tab was split vertically, the new pane
 /// on the left. The stale request's readback is in `B` on `B/g.md`: it went to its project.
 /// The save holds tab 1 as `Vertical[edit B/f.md, Horizontal[terminal, terminal]]`.
+/// `list-tabs` lists exactly the planted tabs by their saved IDs in tab-bar order, and
+/// `get-window` reports the planted window by its ID, frontmost, tab 1 alone active. Whether it
+/// is focused under `cage` is unmeasured (spike 7), so it is quoted, not asserted.
 #[test]
 fn wolf_tab_id_names_its_tab_under_cage() {
     const SMOKE: &str = "wolf_tab_id_names_its_tab_under_cage";
@@ -884,21 +906,26 @@ fn wolf_tab_id_names_its_tab_under_cage() {
         ),
         fo_tab(&b, Some(edit(&b_shown)), Some(0), None),
     ];
+    let (tab1_id, tab2_id) = (tabs[0].id, tabs[1].id);
+    let window = fo_window(tabs, 0);
+    let window_id = window.id;
     let state = smoke_state_dir(&cwd);
     plant(
         SMOKE,
         &state,
         &[WindowState {
-            windows: vec![fo_window(tabs, 0)],
+            windows: vec![window],
         }],
     );
 
+    let list_tabs = runtime_dir.join("fo_tab_list_tabs.json");
+    let get_window = runtime_dir.join("fo_tab_get_window.json");
     let id1 = runtime_dir.join("fo_tab_id1.txt");
     let id2 = runtime_dir.join("fo_tab_id2.txt");
     let rc1 = runtime_dir.join("fo_tab_rc1.txt");
     let read1 = runtime_dir.join("fo_tab_read1.txt");
     let read2 = runtime_dir.join("fo_tab_read2.txt");
-    for path in [&id1, &id2, &rc1, &read1, &read2] {
+    for path in [&list_tabs, &get_window, &id1, &id2, &rc1, &read1, &read2] {
         clear_evidence(path, SMOKE);
     }
     let lossy = |path: &Path| path.to_string_lossy().into_owned();
@@ -919,10 +946,50 @@ fn wolf_tab_id_names_its_tab_under_cage() {
             (var("FO_RC1"), lossy(&rc1)),
             (var("FO_READ1"), lossy(&read1)),
             (var("FO_READ2"), lossy(&read2)),
+            (var("FO_TAB1_ID"), tab1_id.to_string()),
+            (var("FO_TAB2_ID"), tab2_id.to_string()),
+            (var("FO_WINDOW_ID"), window_id.to_string()),
+            (var("FO_LIST_TABS"), lossy(&list_tabs)),
+            (var("FO_GET_WINDOW"), lossy(&get_window)),
         ],
         frozen_name: "wolf_gnome_file_open_tab_id_state",
     };
     let frozen = run_file_open(&run, &runtime_dir);
+
+    let json = |path: &Path, what: &str| -> serde_json::Value {
+        let raw = read_readback(path, SMOKE);
+        serde_json::from_str(&raw).unwrap_or_else(|e| {
+            panic!("{SMOKE}: {what} printed {raw:?}, which is not one JSON object: {e}")
+        })
+    };
+    let listed = json(&list_tabs, "wolf list-tabs -o json");
+    assert_eq!(
+        listed,
+        serde_json::json!({ "tabs": [{ "id": tab1_id.to_string() }, { "id": tab2_id.to_string() }] }),
+        "{SMOKE}: wolf list-tabs must list the planted tabs alone, tab 1 {tab1_id} then tab 2 \
+         {tab2_id}, by the IDs they were saved with"
+    );
+    let window_read = json(&get_window, "wolf get-window -o json");
+    let expected_tabs = serde_json::json!([
+        { "id": tab1_id.to_string(), "active": true },
+        { "id": tab2_id.to_string(), "active": false },
+    ]);
+    assert_eq!(
+        (
+            &window_read["id"],
+            &window_read["frontmost"],
+            &window_read["tabs"]
+        ),
+        (
+            &serde_json::Value::from(window_id.to_string()),
+            &serde_json::Value::Bool(true),
+            &expected_tabs
+        ),
+        "{SMOKE}: wolf get-window on the planted window {window_id} must report it by that ID, \
+         frontmost, with tab 1 active and tab 2 not, as (id, frontmost, tabs). Its focused, \
+         which cage's focus decides, reads {}. The whole output: {window_read}",
+        window_read["focused"]
+    );
 
     let parse_id = |path: &Path, what: &str| -> String {
         let raw = read_trimmed(path, SMOKE);

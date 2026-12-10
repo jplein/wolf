@@ -4,6 +4,11 @@
 //! `UnixListener` that records what it is sent and answers with scripted `OpenReply` lines, for
 //! replies a real listener never sends, such as a status other than 0 or 1.
 //!
+//! The window and tab queries run against a real listener answering from an `AppStateStore` of
+//! submitted windows ([`Case::listen_windows`]). The window commands run against a real listener
+//! that takes them, the test standing in for the front-end: it drains the command `wolf` sends
+//! and answers it ([`carry_out`]).
+//!
 //! The binary is Cargo's `CARGO_BIN_EXE_wolf`, or under Bazel the `:wolf` runfile named by
 //! `WOLF_TEST_WOLF_BIN`. Each test works in its own case directory under one kept, canonical
 //! base the binary changes into once ([`env`]): socket paths are named relative to it, because
@@ -38,9 +43,11 @@ use std::sync::{Arc, OnceLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
+use wolf_core::app_state::{Frame, TabEntry, WindowEntry};
 use wolf_core::{
-    ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, TabId, TakenRequest, WakeFn,
+    AppStateStore, ErrorCode, OpenListener, OpenReply, OpenRequest, OpenTarget, Queued, TabId,
+    TakenRequest, WakeFn, WindowCommand, WindowId,
 };
 use wolf_test_support::{resolve_test_runfile, write_executable};
 
@@ -883,7 +890,7 @@ fn assert_help(out: &Output, what: &str) -> String {
 /// The exit status `specs/wolf-command.md` §5 gives a failure's `code`.
 fn status_of(code: &str) -> i32 {
     match code {
-        "wait-failed" => 1,
+        "wait-failed" | "not-found" | "refused" => 1,
         "usage" | "not-implemented" | "unreachable" | "bad-request" => 2,
         other => panic!("{other} is not an error code of specs/wolf-command.md §5"),
     }
@@ -977,7 +984,7 @@ fn assert_json_failure(out: &Output, code: &str, what: &str) -> String {
 
 /// Asserts stdout of `out` is laid out as two-space indented JSON: a newline at the end, `{` as
 /// the first line and `}` as the last, and each line between indented two spaces per level of
-/// nesting, then `"` or `}`.
+/// nesting, an object's `{` or an array's `[` opening one, then `"`, `{`, `}` or `]`.
 fn assert_two_space_layout(out: &Output, what: &str) {
     let text = stdout(out);
     let lines: Vec<&str> = text.lines().collect();
@@ -992,18 +999,18 @@ fn assert_two_space_layout(out: &Output, what: &str) {
     let mut depth: usize = 1;
     for line in &lines[1..lines.len() - 1] {
         let body = line.trim_start_matches(' ');
-        let closes = body.starts_with('}');
+        let closes = body.starts_with('}') || body.starts_with(']');
         if closes {
             depth = depth.saturating_sub(1);
         }
         let indent = line.len() - body.len();
         assert!(
-            indent == 2 * depth && (body.starts_with('"') || closes),
+            indent == 2 * depth && (body.starts_with('"') || body.starts_with('{') || closes),
             "{what}'s line {line:?} is at nesting level {depth}, so it must start with {} spaces \
-             then `\"` or `}}`; it has {indent}. The whole output:\n{text}",
+             then `\"`, `{{`, `}}` or `]`; it has {indent}. The whole output:\n{text}",
             2 * depth
         );
-        if body.ends_with('{') {
+        if body.ends_with('{') || body.ends_with('[') {
             depth += 1;
         }
     }
@@ -1183,23 +1190,14 @@ fn usage_errors_answer_usage_before_connecting() {
 fn commands_not_carried_out_answer_not_implemented_before_connecting() {
     let u = TabId::random().to_string();
     let u = u.as_str();
-    let rows: [(&[&str], Option<&str>); 18] = [
+    // The two new- rows are carried out without --session and --dir, which they are not.
+    let rows: [(&[&str], Option<&str>); 8] = [
         (&["list-sessions"], None),
         (&["new-session", "--dir", "proj"], None),
         (&["get-session", "--session", u], None),
         (&["delete-session", "-s", u, "-F"], None),
-        (&["list-windows"], None),
-        (&["get-window", "-W", u], None),
-        (&["new-window"], None),
         (&["new-window", "--session", u], None),
-        (&["close-window", "--window", u], None),
-        (&["focus-window", "-W", u], None),
-        (&["list-tabs"], None),
-        (&["list-tabs", "-W", u], None),
-        (&["get-tab", "-t", u], None),
         (&["new-tab", "--window", u, "--dir", "proj"], None),
-        (&["close-tab", "--tab", u], None),
-        (&["focus-tab", "-t", u, "-n"], None),
         (&["get-session"], Some(u)),
         (&["delete-session"], Some(u)),
     ];
@@ -1475,4 +1473,525 @@ fn open_file_waits_as_wolf_wait_does() {
     ] {
         assert_waits_end(&case, &listener, args);
     }
+}
+
+/// The IDs of the windows and tabs [`Case::listen_windows`] submits.
+struct Submitted {
+    w1: WindowId,
+    w2: WindowId,
+    t1: TabId,
+    t2: TabId,
+    t3: TabId,
+}
+
+impl Case {
+    /// A real listener whose store holds W1 `[T1, T2]`, `T2` selected, then W2 `[T3]`, every
+    /// tab a core tab with nothing posted, and W2 set focused. Keep the temp dir alive while the
+    /// listener answers.
+    fn listen_windows(&self) -> (OpenListener, Submitted, tempfile::TempDir) {
+        let dir = tempfile::tempdir().expect("failed to create the store's temp dir");
+        let store = AppStateStore::open(dir.path());
+        let ids = Submitted {
+            w1: WindowId::random(),
+            w2: WindowId::random(),
+            t1: TabId::random(),
+            t2: TabId::random(),
+            t3: TabId::random(),
+        };
+        let window = |id: WindowId, active_tab: usize, tabs: Vec<TabId>| WindowEntry {
+            id,
+            frame: Frame {
+                x: None,
+                y: None,
+                width: 800.0,
+                height: 600.0,
+            },
+            active_tab,
+            minimized: false,
+            tabs: tabs.into_iter().map(TabEntry::Core).collect(),
+        };
+        store.submit(
+            vec![
+                window(ids.w1, 1, vec![ids.t1, ids.t2]),
+                window(ids.w2, 0, vec![ids.t3]),
+            ],
+            vec![vec![1, 0], vec![0]],
+        );
+        store.set_focused(Some(ids.w2));
+        let listener = self.listen();
+        listener.answer_windows_from(store);
+        (listener, ids, dir)
+    }
+}
+
+/// Asserts `out` is a JSON success printing exactly `expected`: exit 0, stdout that one object,
+/// laid out by two spaces, and stderr empty.
+fn assert_json_success(out: &Output, expected: &Value, what: &str) {
+    assert_exit(out, 0, what);
+    let object = Value::Object(json_object(out, what));
+    assert_eq!(
+        &object, expected,
+        "{what} must print exactly {expected}; it printed {object}. A missing or extra key breaks \
+         the command's JSON contract."
+    );
+    assert_no_stderr(out, what);
+    assert_two_space_layout(out, what);
+}
+
+/// Asserts `out` exited 0 printing exactly `lines` on stdout.
+fn assert_lines(out: &Output, lines: &[String], what: &str) {
+    assert_exit(out, 0, what);
+    let text = stdout(out);
+    assert_eq!(
+        text.lines().collect::<Vec<_>>(),
+        lines.iter().map(String::as_str).collect::<Vec<_>>(),
+        "{what} must print exactly these lines on stdout; it printed {text:?}. stderr:\n{}",
+        stderr(out)
+    );
+}
+
+/// What the stand-in front-end does with the command it drains.
+#[derive(Clone, Copy)]
+enum Carry {
+    /// Answers `done` with this window and tab.
+    Done(Option<WindowId>, Option<TabId>),
+    /// Answers `fail` with this code.
+    Fail(ErrorCode),
+    /// Drops the command unanswered.
+    Drop,
+}
+
+/// Runs `wolf args` against `listener`, which takes window commands, standing in for the
+/// front-end: drains the one command it sends, polled for up to [`RUN_WAIT`], answers it as
+/// `carry` says, and returns the command and wolf's output. Fails when `wolf` exits first or
+/// sends an open request instead.
+fn carry_out(
+    case: &Case,
+    listener: &OpenListener,
+    args: &[&str],
+    carry: Carry,
+) -> (WindowCommand, Output) {
+    let what = format!("wolf {args:?}");
+    let mut child = case.spawn(args);
+    let deadline = Instant::now() + RUN_WAIT;
+    let taken = loop {
+        let mut drained = listener.drain_queued();
+        if !drained.is_empty() {
+            assert_eq!(
+                drained.len(),
+                1,
+                "{what} must queue one command; the drain holds {drained:?}."
+            );
+            match drained.remove(0) {
+                Queued::Command(taken) => break taken,
+                Queued::Open(open) => {
+                    let _ = child.kill();
+                    panic!("{what} must send a window command; it sent the open request {open:?}.")
+                }
+            }
+        }
+        if let Some(status) = child.try_wait().expect("try_wait failed") {
+            let out = wait_to_end(child, &what);
+            panic!(
+                "{what} exited {status} before its command was queued; 2 means it was refused, by \
+                 the command or the listener. stdout:\n{}\nstderr:\n{}",
+                stdout(&out),
+                stderr(&out)
+            );
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{what} queued no command within {RUN_WAIT:?}.");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    let command = taken.command;
+    match carry {
+        Carry::Done(window, tab) => taken.done(window, tab),
+        Carry::Fail(code) => taken.fail(code, format!("the stand-in refuses {command:?}")),
+        Carry::Drop => drop(taken),
+    }
+    (command, wait_to_end(child, &what))
+}
+
+/// W1: `list-` and `get-` print the window state the app answers as JSON, each with exactly the
+/// keys of `specs/wolf-command.md` §4.
+#[test]
+fn list_and_get_print_the_window_state_as_json() {
+    let case = new_case();
+    let (_listener, ids, _dir) = case.listen_windows();
+    let Submitted { w1, w2, t1, t2, t3 } = ids;
+    let (w1s, w2s) = (w1.to_string(), w2.to_string());
+    let t3s = t3.to_string();
+    let rows: [(&[&str], Value); 5] = [
+        (
+            &["list-windows", "-o", "json"],
+            json!({ "windows": [
+                { "id": w1s, "frontmost": true, "focused": false },
+                { "id": w2s, "frontmost": false, "focused": true },
+            ] }),
+        ),
+        (
+            &["get-window", "-W", &w1s, "-o", "json"],
+            json!({
+                "id": w1s,
+                "frontmost": true,
+                "focused": false,
+                "tabs": [
+                    { "id": t1.to_string(), "active": false },
+                    { "id": t2.to_string(), "active": true },
+                ],
+            }),
+        ),
+        (
+            &["list-tabs", "-o", "json"],
+            json!({ "tabs": [
+                { "id": t1.to_string() },
+                { "id": t2.to_string() },
+                { "id": t3s },
+            ] }),
+        ),
+        (
+            &["list-tabs", "-W", &w2s, "-o", "json"],
+            json!({ "tabs": [{ "id": t3s }] }),
+        ),
+        (
+            &["get-tab", "-t", &t3s, "-o", "json"],
+            json!({ "id": t3s, "session": null, "window": w2s, "active": true }),
+        ),
+    ];
+    for (args, expected) in rows {
+        let out = case.run(args, None);
+        assert_json_success(&out, &expected, &format!("wolf {args:?}"));
+    }
+}
+
+/// W2: an ID that names nothing and a refused close each fail with their code, exiting 1.
+#[test]
+fn a_missing_id_or_a_refusal_exits_1() {
+    let case = new_case();
+    let (listener, ids, _dir) = case.listen_windows();
+    let u = WindowId::random().to_string();
+    let what = format!("wolf get-window -W {u} -o json, an ID no window holds,");
+    let out = case.run(&["get-window", "-W", &u, "-o", "json"], None);
+    let message = assert_json_failure(&out, "not-found", &what);
+    assert!(
+        message.contains(&u),
+        "{what} must name the ID it did not find; its message is {message:?}."
+    );
+
+    listener.take_window_commands();
+    let w1 = ids.w1.to_string();
+    let args = ["close-window", "-W", &w1, "-o", "json"];
+    let (command, out) = carry_out(&case, &listener, &args, Carry::Fail(ErrorCode::Refused));
+    assert_eq!(
+        command,
+        WindowCommand::CloseWindow { window: ids.w1 },
+        "wolf {args:?} must send close-window naming W1."
+    );
+    assert_json_failure(
+        &out,
+        "refused",
+        &format!("wolf {args:?}, whose close the app refused,"),
+    );
+}
+
+/// W3: text output prints one line per row, its ID then each mark that holds.
+#[test]
+fn list_and_get_print_one_line_per_row() {
+    let case = new_case();
+    let (_listener, ids, _dir) = case.listen_windows();
+    let Submitted { w1, w2, t1, t2, t3 } = ids;
+    let (w1s, t3s) = (w1.to_string(), t3.to_string());
+    let rows: [(&[&str], Vec<String>); 3] = [
+        (
+            &["list-windows"],
+            vec![format!("{w1} frontmost"), format!("{w2} focused")],
+        ),
+        (
+            &["get-window", "-W", &w1s],
+            vec![
+                format!("{w1} frontmost"),
+                format!("  {t1}"),
+                format!("  {t2} active"),
+            ],
+        ),
+        (
+            &["get-tab", "-t", &t3s],
+            vec![format!("{t3} active"), format!("window {w2}")],
+        ),
+    ];
+    for (args, lines) in rows {
+        let out = case.run(args, None);
+        assert_lines(&out, &lines, &format!("wolf {args:?}"));
+    }
+}
+
+/// W4: with nothing listening, `list-` reports no window and `get-`, or `list-tabs` of a window,
+/// finds none.
+#[test]
+fn with_nothing_listening_list_reports_no_window_and_get_none() {
+    let case = new_case();
+    std::fs::create_dir_all(&case.state).expect("failed to create the state dir");
+    let u = WindowId::random().to_string();
+    let rows: [(&[&str], Value); 2] = [
+        (&["list-windows", "-o", "json"], json!({ "windows": [] })),
+        (&["list-tabs", "-o", "json"], json!({ "tabs": [] })),
+    ];
+    for (args, expected) in rows {
+        let out = case.run(args, None);
+        assert_json_success(
+            &out,
+            &expected,
+            &format!("wolf {args:?} with nothing listening"),
+        );
+    }
+    let rows: [&[&str]; 3] = [
+        &["get-window", "-W", &u, "-o", "json"],
+        &["get-tab", "-t", &u, "-o", "json"],
+        &["list-tabs", "-W", &u, "-o", "json"],
+    ];
+    for args in rows {
+        let out = case.run(args, None);
+        assert_json_failure(
+            &out,
+            "not-found",
+            &format!("wolf {args:?} with nothing listening"),
+        );
+    }
+}
+
+/// Runs `wolf` at `wolf` with `args` beside the fake `wolf-gnome`, failing as soon as a launch
+/// record appears in `log`, and returns its output.
+#[cfg(target_os = "linux")]
+fn run_without_launch(case: &Case, wolf: &Path, log: &Path, args: &[&str]) -> Output {
+    let what = format!("wolf {args:?} with nothing listening and a wolf-gnome beside it");
+    let mut cmd = Command::new(wolf);
+    cmd.args(args)
+        .current_dir(&case.work)
+        .env("WOLF_STATE_DIR", STATE_FROM_WORK)
+        .env_remove("WOLF_TAB_ID")
+        .env(LAUNCH_LOG_ENV, log);
+    let mut child = spawn_piped(cmd, &what);
+    let deadline = Instant::now() + RUN_WAIT;
+    while child.try_wait().expect("try_wait failed").is_none() {
+        if log.exists() || Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!(
+                "{what} started the wolf-gnome beside it, or still ran after {RUN_WAIT:?}; only a \
+                 new- command or an open launches Wolf. Launch log exists: {}.",
+                log.exists()
+            );
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    let out = wait_to_end(child, &what);
+    assert!(
+        !log.exists(),
+        "{what} exited {:?} having started the wolf-gnome beside it; only a new- command or an \
+         open launches Wolf.",
+        out.status
+    );
+    out
+}
+
+/// W5: with nothing listening, `list-` and `close-` leave the `wolf-gnome` beside `wolf`
+/// unstarted, and `new-window` starts it, then carries out its command on the listener bound
+/// after the launch.
+#[cfg(target_os = "linux")]
+#[test]
+fn only_new_commands_start_the_wolf_gnome_beside_it() {
+    let case = new_case();
+    let case_dir = case.work.parent().expect("a case's work dir has a parent");
+    let wolf = copy_wolf(&env().bin, &case_dir.join("bin"));
+    write_executable(&wolf.with_file_name("wolf-gnome"), FAKE_GNOME.as_bytes());
+    let log = case_dir.join("launch.log");
+    std::fs::create_dir_all(&case.state).expect("failed to create the state dir");
+
+    let out = run_without_launch(&case, &wolf, &log, &["list-windows"]);
+    assert_exit(&out, 0, "wolf list-windows with nothing listening");
+    let u = WindowId::random().to_string();
+    let out = run_without_launch(&case, &wolf, &log, &["close-window", "-W", &u]);
+    assert_exit(
+        &out,
+        2,
+        "wolf close-window with nothing listening, which cannot reach Wolf,",
+    );
+
+    let what = "wolf new-window with nothing listening and a wolf-gnome beside it";
+    let mut cmd = Command::new(&wolf);
+    cmd.arg("new-window")
+        .current_dir(&case.work)
+        .env("WOLF_STATE_DIR", STATE_FROM_WORK)
+        .env_remove("WOLF_TAB_ID")
+        .env(LAUNCH_LOG_ENV, &log);
+    let mut child = spawn_piped(cmd, what);
+    let deadline = Instant::now() + RUN_WAIT;
+    while !log.exists() {
+        if child.try_wait().expect("try_wait failed").is_some() {
+            let out = wait_to_end(child, what);
+            panic!(
+                "{what} exited {:?} without starting the wolf-gnome beside it, so new-window \
+                 does not launch Wolf. stderr:\n{}",
+                out.status,
+                stderr(&out)
+            );
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{what} started no wolf-gnome within {RUN_WAIT:?}.");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // The launched app listens where the command connects, as the real one would.
+    let listener = case.listen();
+    listener.take_window_commands();
+    let (w, t) = (WindowId::random(), TabId::random());
+    let taken = loop {
+        if let Some(Queued::Command(taken)) = listener.drain_queued().into_iter().next() {
+            break taken;
+        }
+        if child.try_wait().expect("try_wait failed").is_some() {
+            let out = wait_to_end(child, what);
+            panic!(
+                "{what} exited {:?} before the listener bound after the launch took its command; \
+                 it gave up before retrying. stderr:\n{}",
+                out.status,
+                stderr(&out)
+            );
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            panic!("{what} queued no command within {RUN_WAIT:?}.");
+        }
+        thread::sleep(Duration::from_millis(20));
+    };
+    assert_eq!(
+        taken.command,
+        WindowCommand::NewWindow,
+        "{what} must send new-window to the listener bound after the launch."
+    );
+    taken.done(Some(w), Some(t));
+    let out = wait_to_end(child, what);
+    assert_lines(&out, &[w.to_string()], what);
+    assert_eq!(
+        launch_records(&log).len(),
+        4,
+        "{what} must start the fake wolf-gnome once, writing one four-line record; more means it \
+         started it again on a retry."
+    );
+}
+
+/// W6: `new-`, `close-` and `focus-` send their command, built from their flags, to the front-end
+/// and print what it answers, each with the keys `specs/wolf-command.md` §4 gives it.
+#[test]
+fn new_close_and_focus_reach_the_front_end() {
+    let case = new_case();
+    let listener = case.listen();
+    listener.take_window_commands();
+    let (w, t) = (WindowId::random(), TabId::random());
+    let (ws, ts) = (w.to_string(), t.to_string());
+
+    let args = ["new-window", "-o", "json"];
+    let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
+    assert_eq!(command, WindowCommand::NewWindow, "wolf {args:?}'s command");
+    assert_json_success(
+        &out,
+        &json!({ "session": null, "window": ws, "tab": ts }),
+        &format!("wolf {args:?}"),
+    );
+
+    let args = ["new-window"];
+    let (_, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
+    assert_lines(
+        &out,
+        std::slice::from_ref(&ws),
+        "wolf new-window, which prints the new window's ID,",
+    );
+
+    let args = ["new-tab", "-W", &ws];
+    let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
+    assert_eq!(
+        command,
+        WindowCommand::NewTab { window: Some(w) },
+        "wolf {args:?} must send new-tab naming its --window."
+    );
+    assert_lines(
+        &out,
+        std::slice::from_ref(&ts),
+        "wolf new-tab, which prints the new tab's ID,",
+    );
+
+    let args = ["close-window", "-W", &ws, "-o", "json"];
+    let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), None));
+    assert_eq!(
+        command,
+        WindowCommand::CloseWindow { window: w },
+        "wolf {args:?} must send close-window naming its --window."
+    );
+    assert_json_success(&out, &json!({ "window": ws }), &format!("wolf {args:?}"));
+
+    let args = ["close-tab", "-t", &ts, "-o", "json"];
+    let (command, out) = carry_out(&case, &listener, &args, Carry::Done(Some(w), Some(t)));
+    assert_eq!(
+        command,
+        WindowCommand::CloseTab { tab: t },
+        "wolf {args:?} must send close-tab naming its --tab."
+    );
+    assert_json_success(
+        &out,
+        &json!({ "window": ws, "tab": ts }),
+        &format!("wolf {args:?}"),
+    );
+
+    for (args, focus_window) in [
+        (&["focus-tab", "-t", ts.as_str(), "-n"][..], false),
+        (&["focus-tab", "-t", ts.as_str()], true),
+    ] {
+        let (command, out) = carry_out(&case, &listener, args, Carry::Done(Some(w), Some(t)));
+        assert_eq!(
+            command,
+            WindowCommand::FocusTab {
+                tab: t,
+                focus_window
+            },
+            "wolf {args:?} must send focus-tab with focus_window {focus_window}: false under \
+             --no-focus-window, true without it."
+        );
+        assert_exit(&out, 0, &format!("wolf {args:?}"));
+    }
+
+    let args = ["focus-window", "-W", &ws, "-o", "json"];
+    let (_, out) = carry_out(&case, &listener, &args, Carry::Drop);
+    assert_json_failure(
+        &out,
+        "unreachable",
+        &format!("wolf {args:?}, whose command the app dropped unanswered,"),
+    );
+}
+
+/// W8: JSON output holds after a usage error that precedes `-o json`, and a command's help in
+/// JSON is that command's.
+#[test]
+fn json_output_holds_after_a_usage_error_and_for_a_command_help() {
+    let u = TabId::random().to_string();
+    let args = ["get-tab", "--tab", &u, "extra", "-o", "json"];
+    let what = format!("wolf {args:?}");
+    let out = run_unconnected(&args, None, &what);
+    assert_json_failure(&out, "usage", &what);
+
+    let args = ["get-tab", "-o", "json", "help"];
+    let what = format!("wolf {args:?}");
+    let out = run_unconnected(&args, None, &what);
+    assert_exit(&out, 0, &format!("{what}, which asks for help,"));
+    let object = json_object(&out, &what);
+    assert_keys(&object, &["help"], &format!("{what}'s object"));
+    let help = object["help"].as_str().unwrap_or_default();
+    assert!(
+        is_command_usage(help, "get-tab"),
+        "{what} must print get-tab's help under `help`, starting `usage: wolf get-tab`; it \
+         printed {help:?}."
+    );
+    assert_no_stderr(&out, &what);
 }

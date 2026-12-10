@@ -73,7 +73,8 @@ use wolf_core::app_state as app;
 use wolf_core::{
     project_directory, AppStateStore, BufInfo, Command, CommandMru, CoreConfig, FileSearch,
     GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget, OpenWait, PaletteWindow,
-    ResolvedStyle, Rgb, SearchSession, TabId, TerminalFrame, WakeFn, WindowId, WolfCore,
+    Queued, ResolvedStyle, Rgb, SearchSession, TabId, TakenCommand, TerminalFrame, WakeFn,
+    WindowCommand, WindowId, WolfCore,
 };
 
 use discriminants::{
@@ -973,6 +974,9 @@ mod ffi {
         // `file`'s project directory, by `file_open::project_directory` over the directories of
         // every scratch tab. Reads the scratch only.
         fn wolf_ffi_app_state_project_directory(file: String) -> String;
+        // Records the window holding the keyboard in the shared store, "" for none. Saves
+        // nothing.
+        fn wolf_ffi_app_state_set_focused(window: String);
     }
 
     extern "Rust" {
@@ -986,6 +990,20 @@ mod ffi {
         fn tab_id(&self) -> String;
         // Whether the item still holds a `wolf --wait`, for `WolfCoreHandle::wait_on`.
         fn waits(&self) -> bool;
+        // A `window_command` discriminant; OPEN for an open request.
+        fn command(&self) -> u8;
+        // The command's window ID, lowercase; "" when it names none.
+        fn command_window(&self) -> String;
+        // The command's tab ID, lowercase; "" when it names none.
+        fn command_tab(&self) -> String;
+        // Whether focus-tab focuses its window; true for every other item.
+        fn focus_window(&self) -> bool;
+        // Answers the command `done` with the window and tab it acted on, "" for none.
+        fn answer(&self, window: String, tab: String);
+        // Answers the command `not-found`.
+        fn answer_not_found(&self, message: String);
+        // Answers the command `refused`.
+        fn answer_refused(&self, message: String);
     }
 
     extern "Rust" {
@@ -999,6 +1017,9 @@ mod ffi {
         fn wolf_ffi_open_drain() -> Vec<FfiOpenItem>;
         // `path` resolved as a request with no tab ID, which is Finder's route; "" activates.
         fn wolf_ffi_open_item(path: String) -> FfiOpenItem;
+        // Has the bound listener answer list- and get- from the shared app-state store. A no-op
+        // with no listener or no store.
+        fn wolf_ffi_open_answer_windows();
     }
 
     extern "Rust" {
@@ -1615,6 +1636,7 @@ pub fn wolf_ffi_open_listen(state_dir: String) -> String {
             };
             match OpenListener::bind(&dir, registered_open_wake()) {
                 Ok(bound) => {
+                    bound.take_window_commands();
                     *listener = Some(bound);
                     String::new()
                 }
@@ -1632,22 +1654,40 @@ pub fn wolf_ffi_open_stop() {
     })
 }
 
-/// The requests the listener took since the last drain, in arrival order, each resolved
-/// through [`OpenRequest::target`] and holding its wait. Empty with no listener.
+/// The requests and window commands the listener took since the last drain, in arrival
+/// order, each request resolved through [`OpenRequest::target`] and holding its wait, each
+/// command holding its answer. Empty with no listener.
 ///
-/// Dropping an item that still holds a wait ends that wait with `1`, so a caller takes each
-/// item out of the vec, rather than iterating it, before the vec drops.
+/// Dropping an item that still holds a wait ends that wait with `1`, and one that holds an
+/// unanswered command answers it `unreachable`, so a caller takes each item out of the vec,
+/// rather than iterating it, before the vec drops.
 #[must_use]
 pub fn wolf_ffi_open_drain() -> Vec<FfiOpenItem> {
     guarded(None, Vec::new(), || {
-        let taken = open_listener()
+        let queued = open_listener()
             .as_ref()
-            .map(OpenListener::drain_taken)
+            .map(OpenListener::drain_queued)
             .unwrap_or_default();
-        taken
+        queued
             .into_iter()
-            .map(|taken| FfiOpenItem::of(&taken.request, taken.wait))
+            .map(|queued| match queued {
+                Queued::Open(taken) => FfiOpenItem::of(&taken.request, taken.wait),
+                Queued::Command(taken) => FfiOpenItem::of_command(taken),
+            })
             .collect()
+    })
+}
+
+/// Has the bound listener answer `list-` and `get-` from the shared app-state store. A no-op
+/// with no listener or no store.
+///
+/// A call of its own rather than part of [`wolf_ffi_open_listen`], so that binding the listener
+/// opens no store.
+pub fn wolf_ffi_open_answer_windows() {
+    guarded(None, (), || {
+        if let (Some(listener), Some(store)) = (open_listener().as_ref(), shared_app_state()) {
+            listener.answer_windows_from(store);
+        }
     })
 }
 
@@ -1665,12 +1705,18 @@ pub fn wolf_ffi_open_item(path: String) -> FfiOpenItem {
     })
 }
 
-/// One open request, resolved (opaque to Swift).
+/// One drained request (opaque to Swift): a resolved open request, or a window command, which
+/// [`FfiOpenItem::command`] tells apart.
 pub struct FfiOpenItem {
     target: OpenTarget,
     tab_id: Option<TabId>,
     /// Taken by [`WolfCoreHandle::wait_on`]; ends with `1` when the item drops holding it.
     wait: RefCell<Option<OpenWait>>,
+    /// The window command, `None` for an open request, whose target is then its own.
+    command: Option<WindowCommand>,
+    /// The command's answer, taken when the item answers it; answers `unreachable` when the
+    /// item drops holding it.
+    reply: RefCell<Option<TakenCommand>>,
 }
 
 /// Returns the ancestor directory rel-paths of `rel_path`, from the cwd root down
@@ -2120,6 +2166,17 @@ pub fn wolf_ffi_app_state_commit() {
         let (windows, recency) = app_scratch().entries();
         if let Some(store) = shared_app_state() {
             store.submit(windows, recency);
+        }
+    })
+}
+
+/// Records `window` as the window holding the keyboard in the shared store, `""` (or an ID
+/// that does not parse) for none, as `specs/wolf-command.md#3-commands` defines it. Saves
+/// nothing. A no-op with no state dir.
+pub fn wolf_ffi_app_state_set_focused(window: String) {
+    guarded(None, (), || {
+        if let Some(store) = shared_app_state() {
+            store.set_focused(WindowId::parse(&window));
         }
     })
 }

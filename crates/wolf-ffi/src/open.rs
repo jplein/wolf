@@ -1,10 +1,13 @@
-//! The methods of [`FfiOpenItem`], one resolved open request.
+//! The methods of [`FfiOpenItem`], one drained request: a resolved open request or a window
+//! command.
 
 use std::cell::RefCell;
 
-use crate::discriminants::open_kind;
+use crate::discriminants::{open_kind, window_command};
 use crate::{guarded, FfiOpenItem};
-use wolf_core::{OpenRequest, OpenTarget, OpenWait};
+use wolf_core::{
+    ErrorCode, OpenRequest, OpenTarget, OpenWait, TabId, TakenCommand, WindowCommand, WindowId,
+};
 
 impl FfiOpenItem {
     /// An activate request, as `""` resolves to.
@@ -13,6 +16,8 @@ impl FfiOpenItem {
             target: OpenTarget::Activate,
             tab_id: None,
             wait: RefCell::new(None),
+            command: None,
+            reply: RefCell::new(None),
         }
     }
 
@@ -21,6 +26,17 @@ impl FfiOpenItem {
             target: request.target(),
             tab_id: request.tab_id,
             wait: RefCell::new(wait),
+            command: None,
+            reply: RefCell::new(None),
+        }
+    }
+
+    /// The item of a taken window command, which answers it.
+    pub(crate) fn of_command(taken: TakenCommand) -> FfiOpenItem {
+        FfiOpenItem {
+            command: Some(taken.command),
+            reply: RefCell::new(Some(taken)),
+            ..FfiOpenItem::activate()
         }
     }
 
@@ -58,5 +74,81 @@ impl FfiOpenItem {
         guarded(None, String::new(), || {
             self.tab_id.map(|id| id.to_string()).unwrap_or_default()
         })
+    }
+
+    /// The `window_command` discriminant: `OPEN` for an open request, else the command's.
+    #[must_use]
+    pub fn command(&self) -> u8 {
+        guarded(None, window_command::OPEN, || match self.command {
+            None => window_command::OPEN,
+            Some(WindowCommand::NewWindow) => window_command::NEW_WINDOW,
+            Some(WindowCommand::NewTab { .. }) => window_command::NEW_TAB,
+            Some(WindowCommand::CloseWindow { .. }) => window_command::CLOSE_WINDOW,
+            Some(WindowCommand::CloseTab { .. }) => window_command::CLOSE_TAB,
+            Some(WindowCommand::FocusWindow { .. }) => window_command::FOCUS_WINDOW,
+            Some(WindowCommand::FocusTab { .. }) => window_command::FOCUS_TAB,
+        })
+    }
+
+    /// The command's window ID, lowercase; `""` when it names none.
+    #[must_use]
+    pub fn command_window(&self) -> String {
+        guarded(None, String::new(), || match self.command {
+            Some(
+                WindowCommand::NewTab { window: Some(id) }
+                | WindowCommand::CloseWindow { window: id }
+                | WindowCommand::FocusWindow { window: id },
+            ) => id.to_string(),
+            _ => String::new(),
+        })
+    }
+
+    /// The command's tab ID, lowercase; `""` when it names none.
+    #[must_use]
+    pub fn command_tab(&self) -> String {
+        guarded(None, String::new(), || match self.command {
+            Some(WindowCommand::CloseTab { tab } | WindowCommand::FocusTab { tab, .. }) => {
+                tab.to_string()
+            }
+            _ => String::new(),
+        })
+    }
+
+    /// Whether `focus-tab` focuses its window too; `true` for every other item.
+    #[must_use]
+    pub fn focus_window(&self) -> bool {
+        guarded(None, true, || match self.command {
+            Some(WindowCommand::FocusTab { focus_window, .. }) => focus_window,
+            _ => true,
+        })
+    }
+
+    /// Answers the command with the window and tab it acted on, each `""` (or an ID that does
+    /// not parse) for none. A no-op on an open request or an answered item.
+    pub fn answer(&self, window: String, tab: String) {
+        guarded(None, (), || {
+            if let Some(taken) = self.reply.borrow_mut().take() {
+                taken.done(WindowId::parse(&window), TabId::parse(&tab));
+            }
+        });
+    }
+
+    /// Answers the command `refused`, with `message`. A no-op on an open request or an
+    /// answered item.
+    pub fn answer_refused(&self, message: String) {
+        guarded(None, (), || self.fail(ErrorCode::Refused, message));
+    }
+
+    /// Answers the command `not-found`, with `message`. A no-op on an open request or an
+    /// answered item.
+    pub fn answer_not_found(&self, message: String) {
+        guarded(None, (), || self.fail(ErrorCode::NotFound, message));
+    }
+
+    fn fail(&self, code: ErrorCode, message: String) {
+        let taken = self.reply.borrow_mut().take();
+        if let Some(taken) = taken {
+            taken.fail(code, message);
+        }
     }
 }

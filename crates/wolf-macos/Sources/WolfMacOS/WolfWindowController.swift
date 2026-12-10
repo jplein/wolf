@@ -160,6 +160,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// terminate-time backstop). The coordinator's commit walk skips a torn-down view.
   private(set) var isTornDown = false
 
+  /// The `close-tab` commands whose close this tab's Neovim checks, each with its window's ID,
+  /// answered at teardown.
+  private var closeCommands: [(item: FfiOpenItem, window: String)] = []
+
   /// The last live cwd observed on a render wake, so the dynamic Window menu is
   /// rebuilt (via the coordinator) ONLY when this window's cwd actually changes
   /// (its menu title is the full cwd path). `nil` until the first wake reads one.
@@ -1032,6 +1036,19 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       window, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
   }
 
+  /// A `close-tab` command's Close Tab, as `closeTabChecked()`; `.kept` once torn down.
+  func closeTabForCommand() -> TabCloseGate.CommandClose {
+    guard !isTornDown, let window else { return .kept }
+    return closeGate.closeForCommand(
+      window, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
+  }
+
+  /// Holds `item`, a `close-tab` command whose close this tab's Neovim checks, to answer with
+  /// `window` and this tab's ID at teardown.
+  func answerOnClose(_ item: FfiOpenItem, window: String) {
+    closeCommands.append((item, window))
+  }
+
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).
   /// A gone handle is `.noAnswer`, and an unknown discriminant `.unsaved`. An `.unreachable`
   /// answer marks the tab, so its teardown kills its Neovim; Close Window and Quit ask every tab
@@ -1103,6 +1120,13 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // count include it.
     let commit = coordinator?.closeCommit(for: self) ?? .skip
     isTornDown = true
+
+    if !closeCommands.isEmpty {
+      // A snapshot mid-quit would write a tree that shrinks one view at a time.
+      if coordinator?.isTerminating != true { coordinator?.snapshotNow() }
+      for command in closeCommands { command.item.answer(command.window, tabCore.wolfTabId) }
+      closeCommands = []
+    }
 
     // The coalesced commit walks only live views, so it persists the tree without this one.
     if commit == .dropSubtree {

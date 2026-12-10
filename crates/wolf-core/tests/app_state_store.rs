@@ -29,6 +29,10 @@
 //! - Window and tab IDs survive a write and a reopened store. A row written without IDs reads
 //!   fresh ones, which the next write saves, and an ID an earlier window or tab holds reads as a
 //!   fresh one.
+//! - `open_windows` lists the windows last submitted, never the joined tree, with the window
+//!   `set_focused` last named: a saved entry is no open tab, a window with none is left out, the
+//!   first window left is frontmost, and focus moves no window and survives a submit. These
+//!   tests post no tab, so only the submitted windows can answer.
 //!
 //! The tests of everything but the join submit each window with every tab a saved one, through
 //! `WindowEntry::from`, so their trees are written as they were built. Their fixtures' IDs are
@@ -46,8 +50,9 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OptionalExtension};
 use wolf_core::app_state::{
-    Cursor, Drawer, Frame, Layout, Node, Pane, PaneOrientation, PaneRef, ProjectState, Sidebar,
-    SidebarMode, Tab, TabContent, TabEntry, Window, WindowEntry, WindowState,
+    Cursor, Drawer, Frame, Layout, Node, OpenTab, OpenWindow, Pane, PaneOrientation, PaneRef,
+    ProjectState, Sidebar, SidebarMode, Tab, TabContent, TabEntry, Window, WindowEntry,
+    WindowState,
 };
 use wolf_core::{AppStateStore, TabId, WindowId, PROJECT_STATE_LIMIT};
 
@@ -1372,5 +1377,147 @@ fn a_repeated_id_reads_as_a_fresh_one() {
         "the second window and the two later tabs must read fresh IDs, so the five IDs differ; \
          {} distinct of windows {windows:?} and tabs {tabs:?} means a repeated ID was kept",
         all.len()
+    );
+}
+
+/// An [`OpenWindow`] as `open_windows` must report it.
+fn open_window(id: WindowId, frontmost: bool, focused: bool, tabs: Vec<OpenTab>) -> OpenWindow {
+    OpenWindow {
+        id,
+        frontmost,
+        focused,
+        tabs,
+    }
+}
+
+fn open_tab(id: TabId, active: bool) -> OpenTab {
+    OpenTab { id, active }
+}
+
+/// S1: `open_windows` lists the windows last submitted, in their order, the first frontmost, each
+/// with its core tabs in order and its selected one active, though no core has posted a tab.
+#[test]
+fn open_windows_list_the_submitted_windows_frontmost_first() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (t1, t2, t3) = (TabId::random(), TabId::random(), TabId::random());
+    store.submit(
+        vec![
+            entry(800.0, 1, vec![TabEntry::Core(t1), TabEntry::Core(t2)]),
+            entry(900.0, 0, vec![TabEntry::Core(t3)]),
+        ],
+        vec![vec![1, 0], vec![0]],
+    );
+    let (w1, w2) = (entry_id(800.0), entry_id(900.0));
+    assert_eq!(
+        store.open_windows(),
+        vec![
+            open_window(
+                w1,
+                true,
+                false,
+                vec![open_tab(t1, false), open_tab(t2, true)]
+            ),
+            open_window(w2, false, false, vec![open_tab(t3, true)]),
+        ],
+        "the open windows must be W1 {w1} then W2 {w2} as submitted, W1 alone frontmost, neither \
+         focused, W1's second tab active; an empty list means they were read from the joined \
+         tree, which leaves out a tab no core has posted"
+    );
+}
+
+/// S2: the focus setter marks the one window it names focused and moves none, an ID no window
+/// holds marks none, and the focus survives a submit that reorders the windows.
+#[test]
+fn the_focus_setter_marks_one_window_and_moves_none() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (t1, t2, t3) = (TabId::random(), TabId::random(), TabId::random());
+    let w1_entry = entry(800.0, 1, vec![TabEntry::Core(t1), TabEntry::Core(t2)]);
+    let w2_entry = entry(900.0, 0, vec![TabEntry::Core(t3)]);
+    store.submit(
+        vec![w1_entry.clone(), w2_entry.clone()],
+        vec![vec![1, 0], vec![0]],
+    );
+    let (w1, w2) = (entry_id(800.0), entry_id(900.0));
+    let w1_tabs = vec![open_tab(t1, false), open_tab(t2, true)];
+    let w2_tabs = vec![open_tab(t3, true)];
+    let marks = |store: &AppStateStore| -> Vec<(WindowId, bool, bool)> {
+        store
+            .open_windows()
+            .iter()
+            .map(|open| (open.id, open.frontmost, open.focused))
+            .collect()
+    };
+
+    store.set_focused(Some(w2));
+    assert_eq!(
+        store.open_windows(),
+        vec![
+            open_window(w1, true, false, w1_tabs.clone()),
+            open_window(w2, false, true, w2_tabs.clone()),
+        ],
+        "after set_focused(W2 {w2}), W2 must be focused and still second, and W1 {w1} still \
+         frontmost and not focused"
+    );
+
+    store.set_focused(None);
+    assert_eq!(
+        marks(&store),
+        vec![(w1, true, false), (w2, false, false)],
+        "after set_focused(None) no window may be focused, as (id, frontmost, focused)"
+    );
+
+    let unknown = WindowId::random();
+    store.set_focused(Some(unknown));
+    assert_eq!(
+        marks(&store),
+        vec![(w1, true, false), (w2, false, false)],
+        "after set_focused({unknown}), an ID no window holds, no window may be focused, as (id, \
+         frontmost, focused)"
+    );
+
+    store.set_focused(Some(w2));
+    store.submit(vec![w2_entry, w1_entry], vec![vec![0], vec![1, 0]]);
+    assert_eq!(
+        store.open_windows(),
+        vec![
+            open_window(w2, true, true, w2_tabs),
+            open_window(w1, false, false, w1_tabs),
+        ],
+        "after set_focused(W2 {w2}) then a submit of [W2, W1], W2 must be frontmost and still \
+         focused, W1 {w1} neither"
+    );
+}
+
+/// S3: a saved entry is no open tab, and a window holding only saved entries is left out, so
+/// the first window that holds an open tab is frontmost.
+#[test]
+fn a_saved_tab_is_no_open_tab() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (t1, t2) = (TabId::random(), TabId::random());
+    store.submit(
+        vec![
+            entry(700.0, 0, vec![TabEntry::Saved(tab("/open/w0", "s0"))]),
+            entry(
+                800.0,
+                0,
+                vec![TabEntry::Saved(tab("/open/w1", "s1")), TabEntry::Core(t1)],
+            ),
+            entry(900.0, 0, vec![TabEntry::Core(t2)]),
+        ],
+        vec![vec![0], vec![0, 1], vec![0]],
+    );
+    let (w0, w1, w2) = (entry_id(700.0), entry_id(800.0), entry_id(900.0));
+    assert_eq!(
+        store.open_windows(),
+        vec![
+            open_window(w1, true, false, vec![open_tab(t1, false)]),
+            open_window(w2, false, false, vec![open_tab(t2, true)]),
+        ],
+        "W0 {w0}, holding only a saved entry, must be left out, so W1 {w1} is frontmost with its \
+         core tab alone, not active since W1 selects its saved entry; W0 listed, or a saved tab \
+         among W1's, means a saved entry was taken for an open tab"
     );
 }

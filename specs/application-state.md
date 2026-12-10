@@ -140,7 +140,7 @@ Each window also keeps its tabs in order of recency, most recently selected firs
 
 ## 4. Saving
 
-Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it. The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency.
+Core captures each tab: its directory, its pane tree with each pane's kind and path, the weights, the focus, the zoom, the drawer, and the tab's ID, its sidebar and whether it has a folder, which its front-end hands it. The front-end submits only its windows: each one's ID and frame, its tabs in tab-bar order, the selected one, whether it is minimized, and its tabs' selection recency. It submits after each change of a window, a tab or the stacking order, and reports the window holding the keyboard after each change of focus, which is not saved; the `wolf` command's `list-` and `get-` read both ([wolf-command.md §3](wolf-command.md#3-commands)).
 
 The window state is the two joined, written whenever it changes through a writer that throttles and coalesces, and an unchanged tree writes nothing. After a write fails, the next tree is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
 

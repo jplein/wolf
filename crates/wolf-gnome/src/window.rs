@@ -225,6 +225,18 @@ impl WindowHandle {
         self.inner.id
     }
 
+    /// The window's ID in the window state and the `wolf` command.
+    #[must_use]
+    pub fn wolf_window_id(&self) -> wolf_core::WindowId {
+        self.inner.wolf_window_id
+    }
+
+    /// Whether this window's `GtkWindow` is active, which is how GNOME reads keyboard focus.
+    #[must_use]
+    pub fn is_active(&self) -> bool {
+        self.inner.window.is_active()
+    }
+
     /// Presents this window. Best-effort on Wayland: a compositor is free to
     /// ignore it, and `cage` does.
     pub fn present(&self) {
@@ -839,11 +851,13 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         window.connect_is_active_notify(move |window| {
             tabs.sync_terminal_focus(window.is_active());
             tabs.sync_ui_focus(window.is_active());
+            let Some(coordinator) = coordinator::upgrade(&coordinator) else {
+                return;
+            };
             if window.is_active() {
-                if let Some(coordinator) = coordinator::upgrade(&coordinator) {
-                    coordinator.on_window_focused(id);
-                }
+                coordinator.on_window_focused(id);
             }
+            coordinator.report_focus();
         });
     }
 

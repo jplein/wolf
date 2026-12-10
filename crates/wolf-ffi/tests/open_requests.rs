@@ -2,6 +2,8 @@
 //! sockets and `wolf-core`'s real `OpenClient`: `wolf_ffi_open_listen` and `wolf_ffi_open_stop`,
 //! the drained `FfiOpenItem`s with each request resolved as `specs/cli-and-file-open.md` §1 and
 //! §3 say, the wake `wolf_ffi_set_open_wake` registers, and `wolf_ffi_open_item`, Finder's route.
+//! A window command the listener takes drains as an item naming its command and IDs, which
+//! answers the command.
 //!
 //! ## Relative socket paths
 //!
@@ -12,7 +14,8 @@
 //! ## One listener per process
 //!
 //! The listener and the wake are process-wide, so every test takes [`SERIAL`] for its whole
-//! body. The discriminants are local constants mirroring the bridge's private `open_kind`.
+//! body. The discriminants are local constants mirroring the bridge's private `open_kind` and
+//! `window_command`.
 //!
 //! ## Premises about the components
 //!
@@ -28,7 +31,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
-use wolf_core::{open_socket_path, OpenChannelError, OpenClient, OpenReply, OpenRequest, TabId};
+use wolf_core::{
+    open_socket_path, ErrorCode, OpenChannelError, OpenClient, OpenReply, OpenRequest, TabId,
+    WindowCommand, WindowId,
+};
 use wolf_ffi::{
     wolf_ffi_open_drain, wolf_ffi_open_item, wolf_ffi_open_listen, wolf_ffi_open_stop,
     wolf_ffi_set_open_wake, FfiOpenItem,
@@ -38,6 +44,10 @@ use wolf_ffi::{
 const ACTIVATE: u8 = 0;
 const DIRECTORY: u8 = 1;
 const FILE: u8 = 2;
+// `window_command`
+const OPEN: u8 = 0;
+const NEW_TAB: u8 = 2;
+const FOCUS_TAB: u8 = 6;
 
 /// How long a test waits for a reply, a drain or a wake before failing rather than hanging.
 const WAIT: Duration = Duration::from_secs(10);
@@ -479,4 +489,179 @@ fn a_wait_drains_holding_its_wait() {
     );
     drop(waited);
     drop(client);
+}
+
+/// Connects to `state`, sends `command` through `OpenClient::send_command`, and returns the
+/// client once it has read `Taken`, for the command's answer.
+fn send_command(state: &Path, command: &WindowCommand) -> OpenClient {
+    let mut client = OpenClient::connect(state)
+        .unwrap_or_else(|e| panic!("OpenClient::connect({}) failed: {e:?}", state.display()));
+    client
+        .set_read_timeout(Some(WAIT))
+        .expect("set_read_timeout failed");
+    client.send_command(command).expect("send_command failed");
+    assert_eq!(
+        client.read_reply().expect("read_reply failed"),
+        Some(OpenReply::Taken),
+        "the listener wolf_ffi_open_listen binds must take {command:?}; an Error with code \
+         NotImplemented means it does not take window commands"
+    );
+    client
+}
+
+/// The command's answer, read after the item answered it.
+fn answer_of(client: &mut OpenClient) -> Option<OpenReply> {
+    client.read_reply().unwrap_or_else(|e| {
+        panic!("reading the command's answer failed, such as by timing out: {e:?}")
+    })
+}
+
+/// F1: a window command drains as an item naming its command and its IDs, and the item's
+/// `answer` reaches the command as `Done`.
+#[test]
+fn a_window_command_drains_with_its_ids_and_is_answered() {
+    let _serial = serial();
+    let state = listen();
+    let (window, tab) = (WindowId::random(), TabId::random());
+    let mut client = send_command(
+        &state,
+        &WindowCommand::NewTab {
+            window: Some(window),
+        },
+    );
+
+    let items = drain_items(1);
+    assert_eq!(
+        items.len(),
+        1,
+        "premise: the new-tab command must drain as one item"
+    );
+    let item = &items[0];
+    assert_eq!(
+        (
+            item.command(),
+            item.command_window(),
+            item.command_tab(),
+            item.kind()
+        ),
+        (NEW_TAB, window.to_string(), String::new(), ACTIVATE),
+        "new-tab with window {window} must drain as command NEW_TAB {NEW_TAB} naming that \
+         window, with no tab and the ACTIVATE kind, as (command, window, tab, kind)"
+    );
+    item.answer(window.to_string(), tab.to_string());
+    let done = answer_of(&mut client);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        done,
+        Some(OpenReply::Done {
+            session: None,
+            window: Some(window),
+            tab: Some(tab),
+        }),
+        "answer({window}, {tab}) must reach the command as Done with no session, that window and \
+         that tab"
+    );
+}
+
+/// F2: `focus-tab` drains with its tab and whether to focus its window.
+#[test]
+fn focus_tab_drains_with_its_tab_and_focus_window() {
+    let _serial = serial();
+    let state = listen();
+    let tab = TabId::random();
+    let client = send_command(
+        &state,
+        &WindowCommand::FocusTab {
+            tab,
+            focus_window: false,
+        },
+    );
+    let items = drain_items(1);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        items.len(),
+        1,
+        "premise: the focus-tab command must drain as one item"
+    );
+    assert_eq!(
+        (
+            items[0].command(),
+            items[0].command_tab(),
+            items[0].focus_window()
+        ),
+        (FOCUS_TAB, tab.to_string(), false),
+        "focus-tab {tab} with focus_window false must drain as command FOCUS_TAB {FOCUS_TAB} on \
+         that tab with focus_window() false; true means the item ignores the request's flag, so \
+         --no-focus-window raises the window anyway"
+    );
+    drop(items);
+    drop(client);
+}
+
+/// F3: an open request drains as no command, and as one that focuses its window.
+#[test]
+fn an_open_request_drains_as_no_command() {
+    let _serial = serial();
+    let state = listen();
+    send(&state, &request(Some(project().join("notes.md")), None));
+    let items = drain_items(1);
+    wolf_ffi_open_stop();
+    assert_eq!(
+        items.len(),
+        1,
+        "premise: the open request must drain as one item"
+    );
+    assert_eq!(
+        (items[0].command(), items[0].focus_window()),
+        (OPEN, true),
+        "an open request must drain as command OPEN {OPEN} with focus_window() true; another \
+         command means the coordinator would carry it out as a window command"
+    );
+}
+
+/// F4: a command item answers the command `refused` or `not-found`, with the message it is
+/// given.
+#[test]
+fn a_command_item_answers_refused_and_not_found() {
+    let _serial = serial();
+    let state = listen();
+    let mut refused = send_command(
+        &state,
+        &WindowCommand::CloseWindow {
+            window: WindowId::random(),
+        },
+    );
+    let items = drain_items(1);
+    let mut missing = send_command(
+        &state,
+        &WindowCommand::CloseTab {
+            tab: TabId::random(),
+        },
+    );
+    let more = drain_items(1);
+    assert_eq!(
+        (items.len(), more.len()),
+        (1, 1),
+        "premise: each close command must drain as one item"
+    );
+    items[0].answer_refused("r".to_owned());
+    more[0].answer_not_found("n".to_owned());
+    let (refused, missing) = (answer_of(&mut refused), answer_of(&mut missing));
+    wolf_ffi_open_stop();
+    assert_eq!(
+        refused,
+        Some(OpenReply::Error {
+            code: ErrorCode::Refused,
+            message: "r".to_owned(),
+        }),
+        "answer_refused(\"r\") must reach the command as Error with code Refused and message r"
+    );
+    assert_eq!(
+        missing,
+        Some(OpenReply::Error {
+            code: ErrorCode::NotFound,
+            message: "n".to_owned(),
+        }),
+        "answer_not_found(\"n\") must reach the command as Error with code NotFound and message n"
+    );
 }

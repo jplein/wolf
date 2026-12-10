@@ -58,6 +58,7 @@ final class BridgeDiscriminantTests: XCTestCase {
     mirror(TerminalCellStyle.Width.self),
     mirror(TerminalCellStyle.Flag.self),
     mirror(FileOpenSeam.OpenKind.self),
+    mirror(FileOpenSeam.WindowCommandKind.self),
     mirror(RestorePhase.self),
     mirror(PreviewLinkSeam.LinkKind.self),
   ]
@@ -289,6 +290,16 @@ final class BridgeDiscriminantTests: XCTestCase {
         FileOpenSeam.OpenKind(ffi: raw), .activate,
         "open_kind \(raw), which no case holds, must decode to .activate, which opens nothing:"
           + " .file or .directory opens the request's path as a kind it never named")
+    }
+  }
+
+  /// M2.
+  func testAnUnknownWindowCommandIsNil() {
+    for raw in unknowns("window_command", FileOpenSeam.WindowCommandKind.self) {
+      XCTAssertNil(
+        FileOpenSeam.WindowCommandKind(ffi: raw),
+        "window_command \(raw), which no case holds, must decode to nil, so the item is dropped"
+          + " and its command answered: a case opens, closes or focuses what wolf never asked for")
     }
   }
 

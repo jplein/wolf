@@ -222,7 +222,7 @@ Terminals emulated in core by libghostty-vt, with Neovim keeping the layout thro
 
 ### Input: open requests (outside → front-end)
 
-Requests from the `wolf` command reach the app over the channel [cli-and-file-open.md](cli-and-file-open.md#2-the-channel) §2 specifies. Core's listener answers each, and queues an `open-file` request for the front-end to drain on a wake, the drainable-queue shape above.
+Requests from the `wolf` command reach the app over the channel [cli-and-file-open.md](cli-and-file-open.md#2-the-channel) §2 specifies. Core's listener answers each. It answers a `list-` or `get-` command from the windows the front-end last submitted to its `AppStateStore` and the focused window it last reported there, and queues an `open-file` request, and a `new-`, `close-` or `focus-` command the front-end takes, for the front-end to drain on a wake, the drainable-queue shape above.
 
 ### Input: events (front-end → core)
 

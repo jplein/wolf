@@ -587,6 +587,28 @@ pub(crate) mod open_kind {
     }
 }
 
+/// The [`FfiOpenItem::command`](crate::FfiOpenItem::command) discriminants: `OPEN` for an open
+/// request, then [`wolf_core::WindowCommand`]'s variants in their order.
+pub(crate) mod window_command {
+    discriminants! {
+        u8;
+        /// An open request, no window command.
+        OPEN = 0,
+        /// `new-window`.
+        NEW_WINDOW = 1,
+        /// `new-tab`.
+        NEW_TAB = 2,
+        /// `close-window`.
+        CLOSE_WINDOW = 3,
+        /// `close-tab`.
+        CLOSE_TAB = 4,
+        /// `focus-window`.
+        FOCUS_WINDOW = 5,
+        /// `focus-tab`.
+        FOCUS_TAB = 6,
+    }
+}
+
 /// The [`FfiPaneLayout::restore`](crate::FfiPaneLayout::restore) discriminants, mirroring the
 /// variant order of [`wolf_core::RestorePhase`].
 pub(crate) mod restore_phase {
@@ -657,6 +679,7 @@ pub(crate) const DISCRIMINANT_TABLES: &[(&str, &[(&str, u32)])] = &[
     ("terminal_cell_width", terminal_cell_width::ALL),
     ("terminal_flag", terminal_flag::ALL),
     ("open_kind", open_kind::ALL),
+    ("window_command", window_command::ALL),
     ("restore_phase", restore_phase::ALL),
     ("preview_link_kind", preview_link_kind::ALL),
 ];

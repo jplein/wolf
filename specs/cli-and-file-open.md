@@ -33,13 +33,15 @@ One `wolf` binary, written in Rust, serves both platforms. Wolf terminals set `W
 
 The running app listens on a Unix-domain socket in `wolf_core::state_dir()`. The command connects, sends one request, and reads the replies; the app answers on both platforms through the same `wolf-core` code. One channel on both platforms, rather than GApplication's command-line forwarding on Linux and Apple Events on macOS, keeps `WOLF_TAB_ID`, the working directory, `--wait` and the exit status identical everywhere, and testable without a display. Apple Events carry neither the environment nor a wait.
 
-A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `tab_id`, the command's `WOLF_TAB_ID` when that holds a tab ID.
+A request is one JSON object on one line. It names its command under `command` and carries that command's fields beside it, and either side ignores a key it does not know. An `open-file` request, which `wolf [--wait] [PATH]` sends too, carries `path`, the absolute path or `null`, `wait`, whether to wait, and `tab_id`, the command's `WOLF_TAB_ID` when that holds a tab ID. A window or tab command carries the IDs its flags give as `window` and `tab`, and `focus-tab` carries `focus_window`, `false` under `--no-focus-window`.
 
 Each reply is one JSON object on one line, tagged by `reply`:
 
-- `taken`: the app has the `open-file` request.
+- `taken`: the app has the `open-file` request, or the `new-`, `close-` or `focus-` command a front-end carries out.
 - `wait_ended`, with a `status` that is `0` when the buffer closed: the wait ended (§6). A wait is answered `taken` first, and a connection that closes before `wait_ended` ends the wait as an abnormal close.
-- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path or waits for anything but a file, and `not-implemented` to one whose command it does not carry out.
+- `windows`, `window`, `tabs` and `tab`: the answer to `list-windows`, `get-window`, `list-tabs` and `get-tab`, with the keys of that command's JSON output ([wolf-command.md §4](wolf-command.md#4-output)).
+- `done`, with `session`, `window` and `tab`: the front-end carried out the command it took. A command is answered `taken` first, and a connection that closes before `done` or `error` is a failure.
+- `error`, with a `code` and a `message`: the request failed, and the command exits with the status [wolf-command.md §5](wolf-command.md#5-exit-statuses-and-error-codes) gives the code. The app answers `bad-request` to a request that does not arrive whole in time, is malformed, names no command, carries a relative path or waits for anything but a file, and `not-implemented` to one whose command it does not carry out. It answers `not-found` to an ID that names no window or tab, `refused` to a refused close, and `unreachable` to a command it took and ended before carrying out.
 
 A socket path is limited to 104 bytes on macOS, the terminating null byte included, so on both platforms a socket path over 103 bytes is an error the command and the app both report, rather than a silent fallback elsewhere.
 
