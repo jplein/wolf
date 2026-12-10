@@ -36,6 +36,7 @@ Each of these files shares its cases with a wolf-gnome test, in one vocabulary o
 
 - `PickerSeamTests.swift`'s `nextSelection` and `restoredIndex` tables, with the tests of [`overlay_list.rs`](../../../wolf-gnome/src/overlays/overlay_list.rs).
 - `StatusbarTextTests.swift`, with `statusbar_text_table` in [`statusbar_layout.rs`](../../../wolf-gnome/src/statusbar_layout.rs).
+- `PreviewScrollSeamTests.swift`'s `arrives` table, with `a_load_arrives_on_a_first_load_or_a_source_switch` in [`pane_views.rs`](../../../wolf-gnome/tests/pane_views.rs).
 - `PaneZoomTests.swift`'s K10, with K10 in [`pane_render.rs`](../../../wolf-gnome/tests/pane_render.rs).
 - `TerminalPickerSeamTests.swift`, with [`terminal_picker.rs`](../../../wolf-gnome/tests/terminal_picker.rs).
 - `WakePassTests.swift`, with [`wake_pass.rs`](../../../wolf-gnome/tests/wake_pass.rs).
