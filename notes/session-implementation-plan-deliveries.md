@@ -80,7 +80,7 @@ c2 includes the per-version copy on macOS and a package with no GTK.
 
 Group F needs no server. It touches each front-end's window and tab code and not the pane files group B rewrites, so it can run beside A or B. Until c6, `new-window` and `new-tab` open empty tabs only. c6 adds the session commands and the two attaching flags, and d5 adds `--host`.
 
-f3 leaves f4 these premises. GNOME's listener answers `list-` and `get-`, and answers `new-`, `close-` and `focus-` `not-implemented` until the coordinator calls `take_window_commands` and drains with `drain_queued`; `AppDelegate.performWindowCommand(_:)` is the macOS model. GNOME reports focus by `is-active`, which spike 7 measures under real compositors. The Linux launcher hands `wolf-gnome` the command's stdout and stderr when they are not a terminal, so `$(wolf new-tab)` on a cold launch would wait for the app to quit: f4 decides how a launching `new-` command hands them over.
+After f4 both front-ends carry out `new-`, `close-` and `focus-`, each answering once its change is recorded. GNOME reports focus by `is-active`, which spike 7 measures under real compositors, and hands the compositor `wolf`'s `XDG_ACTIVATION_TOKEN` with each raise. The Linux launcher hands `wolf-gnome` none of the command's terminals or pipes, so `$(wolf new-tab)` on a cold launch returns when `wolf` exits.
 
 Wolf answers `open-file` and the first form at `taken`, before a front-end places the path, so their `window` and `tab` are `null` until a front-end answers after placing it. `WOLF_SESSION_ID` defaults `--session` only on `get-session` and `delete-session`.
 
@@ -92,7 +92,7 @@ Core's tests keep constructing a `WolfCore` directly, since that is what a serve
 
 Remote tests point a `WOLF_SSH_BIN` override at a stand-in that runs the remote command on the same machine. That exercises the broker, the relay and the reconnect path without an `sshd` in the gates. One manual run in each direction between the Mac and the Linux machine covers the real client.
 
-The command line's grammar, its JSON and its `list-` and `get-` answers are tested in core with no display, against core's listener and a stand-in for the front-end that drains it. Session commands run against real servers. `new-`, `close-` and `focus-` need a running application and get a manual pass on each platform.
+The command line's grammar, its JSON and its `list-` and `get-` answers are tested in core with no display, against core's listener and a stand-in for the front-end that drains it. Session commands run against real servers. `new-`, `close-` and `focus-` need a running application: they get a smoke under `cage` on GNOME and a manual pass on macOS, and whether a requested focus arrives stays a manual check on both.
 
 ## The cleanup and the review
 
@@ -135,7 +135,7 @@ Each is a measurement to take before the delivery that depends on it.
 4. **Upgrade under a running server.** Replacing the bundle on macOS, and a Nix garbage collection on Linux. Before c2.
 5. **The remote `PATH`.** Finding `wolf` through a login shell from a non-interactive ssh command, for zsh, bash and fish. Before d1.
 6. **Channel reuse.** The time to open a second channel on the control connection. Before d1.
-7. **Focus on Wayland.** What `is-active` reads, and whether a requested focus arrives, on Mutter, niri and sway, with the command run from a compositor key binding. The cases are Wolf focused, another application focused, Wolf on another workspace, a launcher holding the keyboard, and a Wolf popover open. Before f4.
+7. **Focus on Wayland.** What `is-active` reads, and whether a requested focus arrives, on Mutter, niri and sway, with the command run from a compositor key binding. The cases are Wolf focused, another application focused, Wolf on another workspace, a launcher holding the keyboard, and a Wolf popover open. It is a check a person runs, and f4 is implemented ahead of it, on a reading of GTK's source.
 
 ## Open questions
 

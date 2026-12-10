@@ -40,7 +40,7 @@ Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection ch
 
 ## The `wolf` command reads the submitted windows
 
-The `wolf` command's `list-` and `get-` read the windows the coordinator last submitted and the focused window it last reported ([why](../wolf-core/opening-files.md#window-and-tab-commands)), so each must follow every change.
+The `wolf` command's `list-` and `get-` read the windows the coordinator last submitted and the focused window it last reported ([why](../wolf-core/opening-files.md#window-and-tab-commands)), so each must follow every change. A `new-`, `close-` or `focus-` command commits the windows before it answers, so a query run after it reports its change ([why](the-coordinator-and-its-windows.md#window-commands)).
 
 **A reorder wakes the selected tab.** Dragging a tab within its window wakes no tab, and the windows are submitted on a tab's wake, so `page-reordered` wakes the selected tab. Without it, `list-tabs` would report the old order until some tab next woke.
 

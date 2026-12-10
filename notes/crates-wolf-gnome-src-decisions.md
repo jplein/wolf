@@ -71,7 +71,7 @@ A render node per row would need a custom widget with a `snapshot` vfunc in plac
 
 ## The coordinator and its windows
 
-Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, and the tab ids with the tabs moving between windows. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, and how a request from outside Wolf is routed.
+Each process-scoped thing is there because a second copy would be wrong rather than wasteful: the one `AppStateStore`, the window stacking order, the config read, the `CellMetrics`, the `app.` actions, the launch plans, the readiness probe, the open channel's listener, the held `close-tab` commands, and the tab ids with the tabs moving between windows. [The coordinator and its windows](wolf-gnome/the-coordinator-and-its-windows.md) gives each reason, why restore is positional, why it maps the windows backmost first, each after the one behind it, how a request from outside Wolf is routed, and how a window command is carried out.
 
 ## Moving a tab between windows
 

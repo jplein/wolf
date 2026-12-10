@@ -1,6 +1,6 @@
 # wolf-core/src decisions: opening files
 
-Last verified at commit `8df450e9401f3c1840b9ea87b86584d331df156e`.
+Last verified at commit `d080d52f8f381fad8d628d2677179ddfe5049634`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -26,7 +26,8 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 - On macOS the command's `launcher` runs `/usr/bin/open -b` on Wolf's bundle identifier, which `crates/wolf-macos/Info.plist` also holds. Under a non-empty `WOLF_STATE_DIR` there is no launcher: an app started by Launch Services inherits no environment, so it listens in the default state directory and never in the override, and a launch could only wait out `LAUNCH_TIMEOUT`. This also keeps every test, which sets `WOLF_STATE_DIR`, from launching an installed Wolf.
 - On Linux the `launcher` starts the `wolf-gnome` beside the executable, the package's `bin/` layout, and with none there is no launcher, which keeps a test's copied `wolf` from launching anything. The child inherits the environment, so it listens where the command connects and the `WOLF_STATE_DIR` rule does not apply; a relative `WOLF_STATE_DIR` is made absolute, since the child starts elsewhere.
 - The Linux child starts in `/`, so its restore adds no window for the command's directory and a cold launch restores the session alone; the request carries its own absolute path. It gets no `WOLF_TAB_ID`, since the app belongs to no tab.
-- The Linux child's stdout and stderr are nulled when they are a terminal, since writing to a closed terminal would fail every later `eprintln!`, and inherited otherwise, for the journal or a smoke's log. It runs in its own process group, so a terminal's hangup does not reach it.
+- The Linux child's stdout and stderr are nulled when they are a terminal or a pipe, or of a kind that cannot be read, and inherited otherwise, as a regular file such as a smoke's log or the journal's socket. Writing to a closed terminal would fail every later `eprintln!`, and a pipe's reader waits until every writer has closed it, so an app holding the pipe of `$(wolf new-tab)` would keep it waiting until the app quit. Nobody waits on a file. It runs in its own process group, so a terminal's hangup does not reach it.
+- The Linux child inherits `XDG_ACTIVATION_TOKEN`. GDK reads and unsets it as it loads, so the app's first window takes it and no Neovim or shell the app starts inherits it.
 - [§5.2](../../specs/cli-and-file-open.md#52-choosing-the-pane) rule 4's whole-tab split is `WolfCore::open_split_left`, a `topleft vsplit` that answers the new window synchronously and emits no `Split` intent. A `Split` intent names the pane it split from, which a front-end splits, never the whole tab, so the caller binds the window it is handed: core's pane model, or a front-end that keeps its own pane tree.
 
 ## The command line
@@ -49,6 +50,6 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 - A listener with no store attached answers `list-` and `get-` `not-implemented`, and one whose front-end has not called `take_window_commands` answers `new-`, `close-` and `focus-` so too. It cannot tell an app with no window from one that does not report its windows, so it never answers either as "no window".
 - A taken command is answered `taken` at once and its result once the front-end carries it out, as a wait is. A cold launch restores the session before it drains, which can outlast `REPLY_TIMEOUT`, so `wolf` reads `taken` within that bound and the result within `COMMAND_TIMEOUT`. A `TakenCommand` dropped unanswered answers `unreachable`, so a command lost with the app ends rather than waits out its timeout.
 - Commands and open requests share one queue, drained in arrival order by `drain_queued`, so `open-file` then `new-window` act in that order. Sequential `wolf` runs need no lock of their own: a command's `wolf` exits only after `done`, which follows the drain.
-- `drain_taken` returns the open requests alone and drops any command, which answers it `unreachable`, so a front-end that takes no command keeps `drain_taken`.
+- `drain_taken` returns the open requests alone and drops any command, which answers it `unreachable`, so a front-end that takes no command can keep `drain_taken`.
 - The replies `windows`, `window`, `tabs`, `tab` and `done` each carry exactly the keys of its command's JSON output, so `wolf` prints a `list-` or `get-` reply as the reply object less its `reply` key, and the channel and the output cannot drift apart.
 - With nothing listening, `bin/wolf.rs` answers a `list-` or `get-` command through core's own `answer_query` over no window, so the not-running answer cannot drift from the listener's.

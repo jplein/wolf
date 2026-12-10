@@ -11,7 +11,7 @@ nix develop --command cargo test -p wolf-gnome --test smoke_headless -- --exact 
 
 The smokes run in the standard suite rather than opting in, inside the devShell, which supplies `cage` and every tool a scenario drives it with.
 
-The file-open smokes run the `wolf` command beside the app binary, `target/debug/wolf`, which a bare `cargo test -p wolf-gnome` does not build: run `cargo build -p wolf-core --bin wolf` first, or they fail naming it.
+The file-open and window-command smokes run the `wolf` command beside the app binary, `target/debug/wolf`, which a bare `cargo test -p wolf-gnome` does not build: run `cargo build -p wolf-core --bin wolf` first, or they fail naming it.
 
 Several cages run at once. `WOLF_SMOKE_JOBS=<n>` sets how many, and `1` runs them serially; unset, `parse_smoke_jobs` in `main.rs` derives it from the host's CPUs. Two `cargo test` runs share no socket or file, but each sizes its slots for the whole host, so never overlap them: together they oversubscribe the CPU and stretch the scenarios' fixed settles.
 
