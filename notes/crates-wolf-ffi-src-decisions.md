@@ -42,13 +42,13 @@ The wake must not touch the `!Send` handle, which is precisely why identity cros
 
 Each is registered independently:
 
-| Registration                   | Fires for                                             |
-| ------------------------------ | ----------------------------------------------------- |
-| `wolf_ffi_set_wake`            | The editor render stream and terminal frame publishes |
-| `wolf_ffi_set_filesearch_wake` | File-picker traversal                                 |
-| `wolf_ffi_set_tree_wake`       | File-tree traversal                                   |
-| `wolf_ffi_set_search_wake`     | Content-search results                                |
-| `wolf_ffi_set_open_wake`       | An open request the listener took, with token `0`     |
+| Registration                   | Fires for                                                             |
+| ------------------------------ | --------------------------------------------------------------------- |
+| `wolf_ffi_set_wake`            | The editor render stream and terminal frame publishes                 |
+| `wolf_ffi_set_filesearch_wake` | File-picker traversal                                                 |
+| `wolf_ffi_set_tree_wake`       | File-tree traversal                                                   |
+| `wolf_ffi_set_search_wake`     | Content-search results                                                |
+| `wolf_ffi_set_open_wake`       | An open request or a window command the listener took, with token `0` |
 
 The open wake is process-wide, because one listener serves the app rather than one core, so its token is always `0`, and it fires on the listener's connection threads rather than on tokio's.
 
@@ -79,6 +79,10 @@ A row crosses as one `FfiGridRow` of flat arrays, each cell resolved once, becau
 The cursor crosses on the frame as `FfiGridFrame::cursor`, read from the same snapshot, so the painter's cursor and rows describe one flush.
 
 A site that needs only a grid's size, the default colours, the cursor's grid or a viewport reads that accessor, because `read_frame_for_grid` resolves and copies every cell.
+
+## The open channel
+
+`wolf_ffi_open_answer_windows` attaches the store to the listener as a call of its own, after `wolf_ffi_open_listen`, rather than inside it. The shared store opens at its first use, in whatever `state_dir()` then names, so a listen that attached it would open the store in the user's own state directory for any test that binds the listener without setting `WOLF_STATE_DIR`, and that store would then stay the process's.
 
 ## The application-state builder
 

@@ -263,7 +263,7 @@ Run the built binary by its path from the directory a relative `PATH` should res
 
 On macOS, `:Wolf` and `:WolfRelease` bundle it at `Wolf.app/Contents/Resources/bin/wolf`, through the `:wolf_cli_tree` copy of `//crates/wolf-core:wolf`, and the app's Install `wolf` Command links `/usr/local/bin/wolf` to it ([`crates/wolf-macos`](crates/wolf-macos/README.md#the-wolf-command-and-finder)).
 
-The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, `wolf [PATH]` and `open-file` launch `Wolf.app` on macOS by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux they start the `wolf-gnome` beside the command, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there they exit `2` saying Wolf is not running ([why](notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
+The command reaches Wolf through a socket in `state_dir()`, which `WOLF_STATE_DIR` overrides, and both apps listen on it from launch. With nothing listening, `wolf [PATH]`, `open-file`, `new-window` and `new-tab` launch `Wolf.app` on macOS by bundle identifier unless `WOLF_STATE_DIR` is set, and on Linux they start the `wolf-gnome` beside the command, whatever `WOLF_STATE_DIR` says; with no `wolf-gnome` there they exit `2` saying Wolf is not running. A `list-` or `get-` command never launches Wolf and reports no window, and a `close-` or `focus-` command exits `2` ([why](notes/wolf-core/opening-files.md#opening-files-from-outside-wolf)).
 
 ## Running the pinned Neovim
 

@@ -62,6 +62,12 @@ That rests on AppKit keeping a group's object for the windows that stay when a t
 
 An ID kept on each tab's view could not tell the two sides of a move apart: two one-tab windows merged would hold an ID each, with nothing to say which window the merge kept. The launch restore seeds each group it assembles with its saved ID before any commit asks for one.
 
+## The focused window
+
+The `wolf` command reports a window `focused` by [§3](../specs/wolf-command.md#3-commands)'s rule, which is `TabFocusSeam`'s: Wolf is the active application and the window's tab is main, so a picker panel changes nothing. `reportFocusedWindow()` maps that focused tab to its tab group's ID and gives it to the store through `wolf_ffi_app_state_set_focused`, only when it differs from the ID it last gave.
+
+It runs at the end of every `refreshTabFocus()` and at the start of every `snapshotNow()`. A tab torn off into a new group keeps its main window, so no focus refresh follows, but the group's membership changes and schedules a snapshot, which reports the tab's new window ID.
+
 ## The per-tab extras
 
 [§2](../specs/application-state.md#2-the-state-model) gives what a tab saves beyond its layout. The drawer is no layout leaf, so a focus on it is the tab's `focused` reference and its zoom is `SavedDrawer.zoomed`, never a leaf mark.
@@ -109,6 +115,18 @@ The palette lists every recent directory, the invoking tab's own included, whose
 **A file waits in core.** `PaneContainerView.openFile` hands the path to `place_file`, or to `place_file_waiting` with a `wolf --wait`, and core's model holds it until the tab is ready ([why](wolf-core/pane-model.md#the-restores-phases)), so the view queues nothing.
 
 **Rule 4's split binds in core.** `open_split_left` answers the new window and emits no `Split` intent ([why](wolf-core/opening-files.md#opening-files-from-outside-wolf)), so core's model binds it as a new pane left of the whole tree. With the drawer open, Neovim's own layout then differs from the published one, which is harmless because Wolf owns the geometry.
+
+## Window and tab commands
+
+`new-`, `close-` and `focus-` from the `wolf` command ([§3](../specs/wolf-command.md#3-commands)) reach `performWindowCommand(_:)` through `openQueue`, beside the open requests, so they wait for the launch restore as a request does and act in arrival order with them. A window is found by its tab group's ID over the live groups, a tab by its core's tab ID over the live views, and an ID that finds none is answered `not-found`.
+
+**A command is answered after `snapshotNow()`.** The listener answers `list-` and `get-` from the windows last submitted, and an ordinary change submits only after `snapshotCoalesceDelay`, so a `list-` run straight after a command that answered before its snapshot would not see the change.
+
+**A `close-tab` its Neovim checks is answered at the tab's teardown.** `TabCloseGate.closeForCommand` runs Close Tab's check and reports `.closed`, `.closing` or `.kept`. On `.closing` the close arrives later through a drained `close_tab`, so the view holds the command and answers it in `teardown()`, after a snapshot unless the app is terminating, since a snapshot mid-quit would write a tree that shrinks one view at a time. A tab that stays open answers `refused`, as does a Close Window refused through `closeGroup`.
+
+**`new-window` and `new-tab` raise what they open**, as a directory request raises the view its Open Folder lands on. `new-tab` with no `--window` opens in the stacking order's first window, as New Window reads it, and with no window at all opens a window.
+
+**`focus-tab --no-focus-window` sets its group's `selectedWindow`**, which selects the tab and raises nothing. That the front window keeps the keyboard across it is unmeasured: a sandboxed probe ran with the app inactive, whose key and main windows stay `nil`.
 
 ## New windows
 

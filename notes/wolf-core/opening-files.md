@@ -1,6 +1,6 @@
 # wolf-core/src decisions: opening files
 
-Last verified at commit `5ef7d834f609c86d735bbb394bb6ebdac1ef9779`.
+Last verified at commit `8df450e9401f3c1840b9ea87b86584d331df156e`.
 
 A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decisions.md).
 
@@ -35,8 +35,20 @@ A part of [the decisions of wolf-core's `src/`](../crates-wolf-core-src-decision
 
 - The parser, both helps, the usage lines and the reserved words read only `FLAGS` and `COMMANDS`, plus the verbs and nouns, so help and the reserved words cannot drift from what the parser accepts, and a flag's letter, defined once, means the same in every command.
 - Parsed values live in a map keyed by the flag's long name, never in typed fields per command. A command not carried out checks its values and never reads them, and rustc's `dead_code` fails the lint on a field nothing reads.
-- A command not carried out answers `not-implemented` before it connects, so it launches no Wolf and waits out no `LAUNCH_TIMEOUT` to answer nothing. Its command line is checked first, so one that is wrong is refused the same way once the command is carried out.
+- A command not carried out answers `not-implemented` before it connects, so it launches no Wolf and waits out no `LAUNCH_TIMEOUT` to answer nothing. Its command line is checked first, so one that is wrong is refused the same way once the command is carried out. `--session` and `--dir` on `new-window` and `new-tab` answer so too, after the exclusivity rule, so giving both is still `usage`.
 - Help wins over every usage error on its command line, so `help` added to a wrong command line shows what is right. Under `--output json` help is an object too, so every JSON run prints exactly one object.
 - `open-file` and the first form answer `null` for `window` and `tab`, because the listener answers `taken` before a front-end places the path (above). Naming the tab needs a front-end to answer after it places the path, which no front-end does.
 - `--session` defaults to `WOLF_SESSION_ID` only where it is required. On `new-window` and `new-tab` it is optional and attaches, so a default would attach every `wolf new-tab` run where `WOLF_SESSION_ID` is set to that session, when an empty tab was asked for.
 - `exit_status` matches `ErrorCode` with no wildcard arm, so a new code cannot reach a user without an exit status chosen for it.
+
+## Window and tab commands
+
+[The `wolf` command line](../../specs/wolf-command.md#3-commands) owns what the window and tab commands answer, and [the channel](../../specs/cli-and-file-open.md#2-the-channel) their requests and replies. These are the decisions behind how core answers them.
+
+- `list-` and `get-` read the windows the front-end last submitted, through `app_state::open_windows`, never the joined tree. The join leaves out a core tab that has posted nothing, such as a tab just opened, so a `new-tab` followed by `list-tabs` would not list its tab. A `TabEntry::Saved` entry is no open tab, and a window with no open tab is left out.
+- A listener with no store attached answers `list-` and `get-` `not-implemented`, and one whose front-end has not called `take_window_commands` answers `new-`, `close-` and `focus-` so too. It cannot tell an app with no window from one that does not report its windows, so it never answers either as "no window".
+- A taken command is answered `taken` at once and its result once the front-end carries it out, as a wait is. A cold launch restores the session before it drains, which can outlast `REPLY_TIMEOUT`, so `wolf` reads `taken` within that bound and the result within `COMMAND_TIMEOUT`. A `TakenCommand` dropped unanswered answers `unreachable`, so a command lost with the app ends rather than waits out its timeout.
+- Commands and open requests share one queue, drained in arrival order by `drain_queued`, so `open-file` then `new-window` act in that order. Sequential `wolf` runs need no lock of their own: a command's `wolf` exits only after `done`, which follows the drain.
+- `drain_taken` returns the open requests alone and drops any command, which answers it `unreachable`, so a front-end that takes no command keeps `drain_taken`.
+- The replies `windows`, `window`, `tabs`, `tab` and `done` each carry exactly the keys of its command's JSON output, so `wolf` prints a `list-` or `get-` reply as the reply object less its `reply` key, and the channel and the output cannot drift apart.
+- With nothing listening, `bin/wolf.rs` answers a `list-` or `get-` command through core's own `answer_query` over no window, so the not-running answer cannot drift from the listener's.

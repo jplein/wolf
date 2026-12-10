@@ -1,6 +1,6 @@
 # wolf-core/src
 
-The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model; the state under `state_dir()`; the Markdown preview; and the placement of a path opened from outside Wolf. They draw nothing.
+The modules of [`wolf-core`](../README.md): the captive Neovim, the input sent to it and the render state folded from it; the sessions a front-end reads by snapshot and wake; each tab's pane model; the state under `state_dir()`; the Markdown preview; and the `wolf` command's channel and placement. They draw nothing.
 
 The rationale for the decisions below, and the present limitations, are in [the decisions of wolf-core's `src/`](../../../notes/crates-wolf-core-src-decisions.md) and its parts.
 
@@ -69,7 +69,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - A project's swap directory is named by `swap_dir_name`, a toolchain-independent hash, and `migrate_legacy_swap_dir` runs before anything creates it ([why](../../../notes/crates-wolf-core-src-decisions.md#naming-the-swap-directories)).
 - `wolf.sqlite` is reached only through `db.rs`'s `Table`, by [§1](../../../specs/application-state.md#1-storage), and a heal deletes the file only while the path names the file the failing connection opened ([why](../../../notes/wolf-core/layout-and-state.md#the-heal-guard)).
 - A core's `MruStore`, `RecentDirs` and `CommandMru` share one connection ([why](../../../notes/wolf-core/layout-and-state.md#one-connection-for-the-recency-stores)), and every store is infallible and silent. `RecentDirs` and `CommandMru` order by a `seq` stamped in one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#one-transaction-per-recency-record)).
-- A front-end opens one `AppStateStore` per process, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
+- A front-end opens one `AppStateStore` per process, which keeps the window `set_focused` names unwritten, and each write is one immediate transaction ([why](../../../notes/wolf-core/layout-and-state.md#the-application-state-store)). Each core posts its own tab, which the store joins with the windows a front-end submits ([why](../../../notes/wolf-core/layout-and-state.md#core-captures-the-saved-tab)).
 - `app_state::tab_rebuild_spec` renders the document `WolfCore::rebuild_layout` takes, so no front-end hand-rolls it, and a saved zoom is a depth-first pane index ([why](../../../notes/wolf-core/layout-and-state.md#the-rebuild-layout-wire-format), [why](../../../notes/wolf-core/layout-and-state.md#the-persisted-zoom-mark)).
 
 ## Sessions
@@ -79,7 +79,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 - The walk and content search's `rg` take their ignore rules from `files::PROJECT_IGNORE`, and the Markdown-only search takes its extensions from `markdown::MARKDOWN_EXTENSIONS` ([why](../../../notes/wolf-core/search.md#what-a-project-contains)).
 - A file search publishes every `SearchBounds::flush` and once at its end, each publish carrying `FileSearchState::tree`, which the walk's thread builds ([why](../../../notes/wolf-core/search.md#publishing-a-file-search)).
 - `rg` runs with `--no-config`, the query after `-e` and the root after `--` ([why](../../../notes/crates-wolf-core-src-decisions.md#ripgrep-arguments)), and core bounds what it holds by [the content-search ceiling](../../../notes/wolf-core/search.md#the-content-search-ceiling). A front-end draws `SearchSession::projection`, never projecting `matches` itself.
-- [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract, and [the terminal-sessions part](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions) the decisions behind core's half. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
+- [Terminal panes](../../../specs/terminal-panes.md) owns the terminal contract. The session registry reaches Neovim over the pump's current handle, never a captured one ([why](../../../notes/crates-wolf-core-src-decisions.md#the-session-registry-follows-the-current-handle)).
 - Both ends of a session's pty are close-on-exec, every pty write goes through the session's writer thread, and its reader thread builds every frame but the first at spawn ([why](../../../notes/wolf-core/terminal-sessions.md#terminal-sessions)).
 
 ## Pure modules
@@ -97,7 +97,7 @@ The rationale for the decisions below, and the present limitations, are in [the 
 
 ## Opening files from outside Wolf
 
-- [The `wolf` command line](../../../specs/wolf-command.md) owns the grammar, output and exit statuses, [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) the channel and the placement, and [the opening-files part](../../../notes/wolf-core/opening-files.md#opening-files-from-outside-wolf) the decisions behind core's half.
+- [The `wolf` command line](../../../specs/wolf-command.md) owns the grammar, output and exit statuses, and [The `wolf` command and opening files](../../../specs/cli-and-file-open.md) the channel and the placement.
 - `bin/wolf.rs` is the command. Its parser, help and reserved words read one table of flags and one of commands, so a command or a flag is added there alone ([why](../../../notes/wolf-core/opening-files.md#the-command-line)).
-- One `OpenListener` serves an app process, on std threads rather than a core's runtime. Its accept loop waits `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)).
+- One `OpenListener` serves an app process, on std threads rather than a core's runtime. Its accept loop waits `ACCEPT_BACKOFF` after a failed accept ([why](../../../notes/crates-wolf-core-src-decisions.md#the-descriptor-limit)). It answers `list-` and `get-` from the store `answer_windows_from` attaches, and queues `new-`, `close-` and `focus-` in the open requests' queue only after `take_window_commands` ([why](../../../notes/wolf-core/opening-files.md#window-and-tab-commands)).
 - `file_open` compares paths lexically, in the form `OpenTarget::of` gives, and recognises a linked worktree by reading `.git`, never by running `git`.

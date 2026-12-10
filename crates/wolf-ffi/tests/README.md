@@ -11,7 +11,9 @@ The rationale for the conventions below is in [the decisions of wolf-ffi's tests
 
 ## What the tests cover
 
-Each file's `//!` doc says what it covers. Together they cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette and the close answers; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links and images, and its other-pane commands; terminal sessions; the theme and the vendored colorscheme, plugin and treesitter trees; the open channel and Open Folder; a core's saved tab committed through the app-state builder; and, headlessly, frame packing, config, licence notices and the application state.
+Each file's `//!` doc says what it covers.
+
+Together the files cover the handle's lifecycle, frames, wake routing and a panicking call; key, mouse, scroll and composed-character input; the command line, completion popup and toasts; panes, windows, the statusbar, and the published pane layout and its operations; commands, the command palette and the close answers; the file picker, file tree, content search, buffer picker, navigation history and recent folders; the preview, its links and images, and its other-pane commands; terminal sessions; the theme and the vendored colorscheme, plugin and treesitter trees; the open channel with its window commands and queries, and Open Folder; a core's saved tab committed through the app-state builder; and, headlessly, frame packing, config, licence notices and the application state.
 
 - `bridge_smoke.rs` is the baseline: a core from start to shutdown with no Swift.
 - `generated_bindings.rs`, `guard_rule.rs`, `no_nvim.rs` and `state_isolation.rs` guard the bindings, the [guard rule](../src/README.md#crossing-the-boundary) and the harness.
@@ -23,7 +25,7 @@ Each file's `//!` doc says what it covers. Together they cover the handle's life
 Cargo discovers every `tests/*.rs`. **Bazel does not.** A new file needs a matching target in [`../BUILD.bazel`](../BUILD.bazel) or it runs under `cargo test` alone, which makes it a silent macOS-only gap. Declare it by kind:
 
 - **Real-nvim** — `wolf_nvim_test(name = "<file stem>")`, the [macro](../../wolf-test-support/README.md#declaring-a-real-neovim-test) that supplies the harness, the staged nvim and `init.lua`, their env and `no-sandbox`. A call passes only what its test adds: `size`, a `data` entry with the `env` value naming it, or `deps`. [`nvim-test-macro`](../../../tools/lint/README.md#nvim_test_macro) fails a file with `mod common;` and no call, and a call whose file has none.
-- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, or a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings`. `open_requests` also carries `no-sandbox`, since the macOS build sandbox forbids its sockets.
+- **Headless** — a plain `rust_test` with no `common/`, carrying only what its test adds: `deps`, `size`, or a `data` entry with the `env` naming it, as `generated_bindings` stages `:gen_bindings`. `open_requests` and `window_queries` also carry `no-sandbox`, since the macOS build sandbox forbids their sockets.
 
 A test needing a vendored tree or tool adds it as `data` with the `env` its resolver reads, as `search` stages `rg` and the treesitter targets their trees. Every target is `//crates/wolf-ffi:<file stem>`.
 
@@ -43,7 +45,7 @@ The helper publishes `WOLF_NVIM_BIN`, so a test body sets none: a `set_var` of i
 
 ## Conventions
 
-- A case that writes a process-global variable, such as `WOLF_STATE_DIR`, `WOLF_CONFIG_DIR` or `WOLF_TERMINFO_DIR`, or registers a process-wide wake, the open listener or the app-state scratch, is its binary's only `#[test]` or holds its file's lock. `pin_default_shell` sets `SHELL` once, before any core starts ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
+- A case that writes a process-global variable, such as `WOLF_STATE_DIR`, `WOLF_CONFIG_DIR` or `WOLF_TERMINFO_DIR`, or registers a process-wide wake, the open listener or the app-state scratch, or opens the shared app-state store, which opens once per process in the state directory it first finds, is its binary's only `#[test]` or holds its file's lock. `pin_default_shell` sets `SHELL` once, before any core starts ([why](../../../notes/crates-wolf-core-tests-decisions.md#process-global-state)).
 - The startup buffer is a named, Markdown-typed `<cwd>/Untitled.md`. So after an `:e` a case waits on `current_file()`, through `wait_for_current_file`, never on [`is_markdown_active()`](../src/README.md#preview), before a synchronous call such as `open_preview`, and history depths are asserted relative to its row.
 - A case drives the handle method, never its `:Wolf…` Ex command, which only enqueues an `FfiCommand` no front-end is present to dispatch; `commands.rs` covers that channel.
 - A plain `:hi` fires no `ColorScheme`, so a case follows it with `:doautocmd ColorScheme`.

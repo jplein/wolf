@@ -38,6 +38,14 @@ A focus or a minimize during a quit updates the order and commits nothing, since
 
 Each window's tab recency lives in `tab_view`'s `TabsInner`: a real selection change moves the tab to the front, a tab that closes or moves away is forgotten, and a restore reseeds it with the active tab first and the rest in page order, since opening each planned tab selects it in turn. A window's `active_tab` is the selected tab's index, or the most recently selected tab's when the selected tab is not in the window, and the store's join moves it onto the tabs left when a tab's core has posted nothing (`wolf_core::app_state::join_windows`).
 
+## The `wolf` command reads the submitted windows
+
+The `wolf` command's `list-` and `get-` read the windows the coordinator last submitted and the focused window it last reported ([why](../wolf-core/opening-files.md#window-and-tab-commands)), so each must follow every change.
+
+**A reorder wakes the selected tab.** Dragging a tab within its window wakes no tab, and the windows are submitted on a tab's wake, so `page-reordered` wakes the selected tab. Without it, `list-tabs` would report the old order until some tab next woke.
+
+**Focus is the active `GtkWindow`.** `Coordinator::report_focus` gives the store the window whose `is_active()` is true, or none, on both edges of every window's `is-active` and when a window deregisters. It recomputes from every window rather than tracking one edge, so the order in which one window's deactivation and another's activation arrive does not matter, and a closed window is never left reported. Whether `is-active` follows the keyboard under each compositor, with a launcher or a popover holding it, is unmeasured.
+
 ## New Tab
 
 **New Tab captures what the sidebar shows, not the preference.** It opens New Window's empty tab, planned by the same `restore_plans` call so the two cannot diverge, and takes one value from the selected tab: `state_seam::sidebar_is_shown` of its preference and emptiness, so a New Tab from an empty tab captures hidden. The value is taken at New Tab, because the origin may close or change before a folder opens into the new tab, and it is kept in that tab's `TabInner`, in memory only. `open_folder::plan` applies it only to a fill whose folder has no project state; a stored tab keeps its own setting.

@@ -32,6 +32,8 @@ The rebuild document carries `zoomed` on every leaf, and `wolf_rebuild_layout` e
 
 The store holds two inputs: the tabs cores post with `set_tab`, keyed by `TabId`, and the windows the front-end last submitted, whose `TabEntry::Core` entries name those tabs. It joins them with `app_state::join_windows` on every submit and every post, so a core's change writes with no commit from its front-end, and the one writer, its throttle, its unchanged-tree check and its transaction serve both. A `TabEntry::Saved` is a saved tab no core holds, which macOS keeps for a tab whose core failed to start, so the next launch tries it again.
 
+The focused window a front-end reports with `set_focused` lives in the store's cell beside the windows last submitted, for the `wolf` command's `list-` and `get-`, and is never written and wakes no writer: [§4](../../specs/application-state.md#4-saving) does not save it, so a focus change costs no write.
+
 The join leaves out a core entry with nothing posted and a window with no entry left, and a join with no window left changes nothing. A tab no core has captured or been seeded with has nothing to write, and writing its window anyway would put an empty tab, or an empty session, over a good save.
 
 `forget_tab`, which `shutdown` and `kill` call, drops a tab at once only when the windows last submitted do not name it. Otherwise it marks the tab, and the first submit that no longer names it drops it. macOS's close burst submits the windows as they stood at its first close while it tears the cores down in turn, so a tab dropped at its core's teardown would vanish from the windows that burst writes.

@@ -1,6 +1,6 @@
 # Session implementation plan: deliveries
 
-Last verified at commit `e5f3b8c59e06ec3fa83e47b179637f5779edf4ea`.
+Last verified at commit `8df450e9401f3c1840b9ea87b86584d331df156e`.
 
 The deliveries, the review findings they take up, the spikes, the open questions and the documents to write of the [session implementation plan](session-implementation-plan.md).
 
@@ -76,11 +76,13 @@ c2 includes the per-version copy on macOS and a package with no GTK.
 | f1  | Window and tab ids: UUIDs saved in the window state and kept across a relaunch, on both front-ends                         | Small  |
 | f2  | `wolf`: the grammar, `help`, reserved words, both outputs, exit statuses, `open-file`, the listener's requests and replies | Medium |
 | f3  | `list-` and `get-` for windows and tabs, answered in core, with the focus setter; `new-`, `close-` and `focus-` on macOS   | Medium |
-| f4  | GNOME: the focus setter, `new-`, `close-` and `focus-`, the activation token                                               | Small  |
+| f4  | GNOME: `new-`, `close-` and `focus-`, the activation token                                                                 | Small  |
 
 Group F needs no server. It touches each front-end's window and tab code and not the pane files group B rewrites, so it can run beside A or B. Until c6, `new-window` and `new-tab` open empty tabs only. c6 adds the session commands and the two attaching flags, and d5 adds `--host`.
 
-f2 leaves f3 these premises. Wolf answers `open-file` and the first form at `taken`, before a front-end places the path, so their `window` and `tab` are `null` until a front-end answers after placing it. Each command not carried out answers `not-implemented` in `wolf` itself, before it connects, and `wolf_core::ErrorCode` has no code for an unknown ID or a refusal, which exit `1`. `WOLF_SESSION_ID` defaults `--session` only on `get-session` and `delete-session`.
+f3 leaves f4 these premises. GNOME's listener answers `list-` and `get-`, and answers `new-`, `close-` and `focus-` `not-implemented` until the coordinator calls `take_window_commands` and drains with `drain_queued`; `AppDelegate.performWindowCommand(_:)` is the macOS model. GNOME reports focus by `is-active`, which spike 7 measures under real compositors. The Linux launcher hands `wolf-gnome` the command's stdout and stderr when they are not a terminal, so `$(wolf new-tab)` on a cold launch would wait for the app to quit: f4 decides how a launching `new-` command hands them over.
+
+Wolf answers `open-file` and the first form at `taken`, before a front-end places the path, so their `window` and `tab` are `null` until a front-end answers after placing it. `WOLF_SESSION_ID` defaults `--session` only on `get-session` and `delete-session`.
 
 The order is A, B, C, D, E, with F beside A or B. A is useful alone. C delivers the first two scenarios, D the remote one, and E the last.
 
@@ -90,7 +92,7 @@ Core's tests keep constructing a `WolfCore` directly, since that is what a serve
 
 Remote tests point a `WOLF_SSH_BIN` override at a stand-in that runs the remote command on the same machine. That exercises the broker, the relay and the reconnect path without an `sshd` in the gates. One manual run in each direction between the Mac and the Linux machine covers the real client.
 
-The command line's grammar, its JSON and its `list-` and `get-` answers are tested in core with no display, against a stand-in for the application's side of the listener. Session commands run against real servers. `new-`, `close-` and `focus-` need a running application and get a manual pass on each platform.
+The command line's grammar, its JSON and its `list-` and `get-` answers are tested in core with no display, against core's listener and a stand-in for the front-end that drains it. Session commands run against real servers. `new-`, `close-` and `focus-` need a running application and get a manual pass on each platform.
 
 ## The cleanup and the review
 

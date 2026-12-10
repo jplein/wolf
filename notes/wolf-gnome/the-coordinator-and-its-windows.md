@@ -72,6 +72,8 @@ A file goes to its tab's core through `WolfCore::place_file`, which places it by
 
 A `wolf --wait` rides with its file. The drain is `drain_taken`, never `drain_requests`, which would drop every wait and end each command with `1`, and the pane view hands the wait to its tab's core with the file, which takes it on once the file is placed. Any route that loses the file, such as a tab closed first, drops the wait, which answers `1`.
 
+**The listener answers window queries and takes no window command.** `listen` attaches the coordinator's store, so the listener answers `list-` and `get-` from the windows last submitted ([why](../wolf-core/opening-files.md#window-and-tab-commands)). GNOME does not carry out `new-`, `close-` or `focus-`, so the coordinator never calls `take_window_commands`, its listener answers them `not-implemented`, and the drain stays `drain_taken`.
+
 Core makes the pane a file lands in active at once, as it does a clicked pane, the whole-tab split's new pane included ([Focus](../../specs/pane-model.md#focus)).
 
 ## Moving a tab between windows

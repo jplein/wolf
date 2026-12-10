@@ -17,7 +17,7 @@ The rationale for these conventions is in [the bridge's decisions](../../../note
 - Colours reach Swift resolved in Rust against the snapshot's `HighlightTable`; Swift never re-resolves a highlight id.
 - A `wolf_ffi_*` free function other than `wolf_ffi_start` needs no core.
 - `WolfCoreHandle` is main-thread-only, since `WolfCore` is not `Send`, and so are the session handles `FfiFileSearch`, `FfiSearch`, `FfiCommandPalette` and `FfiBufferPicker`.
-- Iterating a `RustVec` only borrows its items, and dropping the vec drops every item still in it. An item that must outlive the vec is taken out with `pop()`, as `wolf_ffi_open_drain`'s doc requires for an `FfiOpenItem` holding a wait.
+- Iterating a `RustVec` only borrows its items, and dropping the vec drops every item still in it. An item that must outlive the vec is taken out with `pop()`, as `wolf_ffi_open_drain`'s doc requires for an `FfiOpenItem` holding a wait or a command.
 
 ## Wakes
 
@@ -56,6 +56,12 @@ A discriminant module declares its constants through `discriminants!`, which als
 Core pushes a preview's body, and `FfiPreview.body_version` moves with each push. `preview_body` reads that body for an in-place swap and `preview_page` the page around it for a full load, both from the snapshot, with no Neovim call. `preview_asset` answers a `wolf-preview:` image request under core's guard ([Preview trust §5](../../../specs/preview-trust.md#5-the-image-url-scheme)). Swift keeps no copy of core's link classification, scheme or marker stride: it reads them through `wolf_ffi_classify_preview_link`, `wolf_ffi_preview_scheme` and `wolf_ffi_marker_column_stride`.
 
 `is_markdown_active()` is true from launch, because the startup buffer is the Markdown-typed `Untitled.md`, and it stays true across a Markdown-to-Markdown `:e`. So it never shows that a file opened: wait on `current_file()` for that.
+
+## The open channel
+
+`wolf_ffi_open_listen` binds core's listener and has it take the `new-`, `close-` and `focus-` commands, which `wolf_ffi_open_drain` drains with the open requests, in arrival order. Each `FfiOpenItem` is an open request or a command, which `command()`'s `mod window_command` discriminant tells apart. A command's item answers it once, through `answer`, `answer_not_found` or `answer_refused`, and an item dropped unanswered answers it `unreachable`.
+
+`wolf_ffi_open_answer_windows` has the bound listener answer `list-` and `get-` from the shared app-state store, and `wolf_ffi_app_state_set_focused` records the focused window there, saving nothing. Attaching the store is a call of its own, so binding the listener opens no store ([why](../../../notes/crates-wolf-ffi-src-decisions.md#the-open-channel)).
 
 ## Application state
 
