@@ -18,7 +18,7 @@ The subdirectories are folders of this module, not modules of their own, and thi
 ## Tabs and threads
 
 - Each tab is its own `NSWindow`, whose `WolfWindowController` owns a `TabCore`: its core, wake token and crash restart. The tab's teardown shuts its core down, or detaches a tab on a session ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#one-neovim-per-tab)).
-- Everything here but a wake callback runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
+- Everything here but a wake callback and the [session picker's listing](Pickers/README.md) runs on the main thread, every `WolfCoreHandle` call included, so `WindowRegistry` and `FrameMetrics` take no lock ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - Each `*WakeBridge` registers a process-global `extern "C"` callback at launch, whose closure captures no state, so that it converts to a `@convention(c)` function pointer. The callback defers what it triggers to the main queue ([why](../../../wolf-ffi/src/README.md#wakes)).
 - A per-core wake resolves its token through `WindowRegistry`, and one whose tab has closed finds no `TabCore` and does nothing. The render wake goes through `WakeBridge`'s `WakeCoalescer`, so a burst of a core's wakes runs its pass once ([why](../../../../notes/crates-wolf-macos-Sources-WolfMacOS-decisions.md#threading)).
 - Tab focus and the stacking order follow the main window, not the key one ([why](../../../../notes/crates-wolf-macos-Sources-WolfKeyMap-decisions.md#tab-focus-follows-the-main-window)).

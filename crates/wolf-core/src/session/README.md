@@ -44,8 +44,8 @@ The rationale for the decisions below is in [the session decisions](../../../../
 
 ## Ending and the driver
 
-- Every way the session ends sends `ended` to each attached client before the connections close, through `announce_end`, as `end`, `kill` and `end_from_neovim` do ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
-- A message for the window that shows the session, as `commands`, goes to the driver alone through `send_to_driver` ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
+- Every way the session ends, `end`, `kill` and an end from its Neovim, sends `ended` to each attached client before the connections close ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ended-reaches-every-client)).
+- A message for the window that shows the session, as `commands`, goes to the driver alone ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#the-driver)).
 - The `:qa` family in a server's Neovim reaches the server as the end request `WolfCore::take_end_request` answers on each wake, never as a `Command`, and only a Neovim of `wolf internal-server` sends it, which `WOLF_SESSION_SERVER` in its environment marks ([why](../../../../notes/crates-wolf-core-src-session-decisions.md#ending-from-neovim)).
 
 ## The client
