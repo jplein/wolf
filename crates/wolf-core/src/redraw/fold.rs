@@ -80,6 +80,11 @@ pub enum Effect {
     WindowsReported,
     /// Queue a command for the front-end.
     PushCommand(Command),
+    /// Ask the session server to end the session, forced or not.
+    RequestEnd {
+        /// Whether the end is forced.
+        force: bool,
+    },
     /// Neovim's working directory.
     SetCwd(PathBuf),
     /// Record a directory the user changed into as recent.
@@ -236,6 +241,11 @@ impl RedrawFold {
             },
             Event::Command(command) => FoldOutcome {
                 effects: command.map(Effect::PushCommand).into_iter().collect(),
+                wake: true,
+                ..FoldOutcome::default()
+            },
+            Event::EndSession { force } => FoldOutcome {
+                effects: vec![Effect::RequestEnd { force }],
                 wake: true,
                 ..FoldOutcome::default()
             },

@@ -193,10 +193,12 @@ enum AppMenu {
   }
 
   /// The File menu (New `⌘n` / New Window `⇧⌘n` / New Tab `⌘t` / Go to File `⌘o`
-  /// / Open File / Open Folder `⇧⌘o` / Close `⌘w` / Close Tab / Close Window `⇧⌘w`).
+  /// / Open File / Open Folder `⇧⌘o` / Sessions… / Close `⌘w` / Close Tab / Close Window `⇧⌘w`
+  /// / End Session).
   ///
-  /// The item titles mirror `wolf_core::COMMAND_SPECS` (the canonical registry);
-  /// the ellipsis characters are single U+2026, matching those specs.
+  /// The tagged item titles mirror `wolf_core::COMMAND_SPECS` (the canonical registry);
+  /// the ellipsis characters are single U+2026, matching those specs. Sessions… and End Session
+  /// are front-end-only items, with no tag and no key equivalent.
   private static func fileMenuItem(target: AppDelegate, openRecent: NSMenu) -> NSMenuItem {
     let item = NSMenuItem()
     let menu = NSMenu(title: "File")
@@ -223,6 +225,10 @@ enum AppMenu {
         title: "Open Folder…", tag: Tag.openFolder, keyEquivalent: "o",
         target: target, modifiers: [.command, .shift]))
     menu.addItem(openRecentItem(submenu: openRecent))
+    let sessions = NSMenuItem(
+      title: "Sessions…", action: #selector(AppDelegate.sessionsMenuItem(_:)), keyEquivalent: "")
+    sessions.target = target
+    menu.addItem(sessions)
     menu.addItem(.separator())
     menu.addItem(
       commandItem(
@@ -234,6 +240,12 @@ enum AppMenu {
       commandItem(
         title: "Close Window", tag: Tag.closeWindow, keyEquivalent: "w",
         target: target, modifiers: [.command, .shift]))
+    menu.addItem(.separator())
+    let endSession = NSMenuItem(
+      title: "End Session", action: #selector(AppDelegate.endSessionMenuItem(_:)),
+      keyEquivalent: "")
+    endSession.target = target
+    menu.addItem(endSession)
 
     item.submenu = menu
     return item

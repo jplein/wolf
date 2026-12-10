@@ -818,6 +818,39 @@ pub fn run_line<C: CoreApi + ?Sized>(core: &C, id: TerminalId, line: &str) {
     core.terminal_key(id, term_key(Key::Enter));
 }
 
+/// Polls until `core`'s terminal list reports whether a program runs in `id` as `running`.
+pub fn wait_running<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    id: TerminalId,
+    running: bool,
+) {
+    poll_until(
+        waiter,
+        &format!("terminal_list to report a program running in {id:?}: {running}"),
+        || {
+            core.terminal_list()
+                .into_iter()
+                .find(|info| info.id == id)
+                .map(|info| info.running)
+        },
+        |seen| *seen == Some(running),
+    );
+}
+
+/// A terminal in `target` whose interactive `/bin/sh` runs `sleep` in the foreground, once
+/// `core`'s terminal list reports it running.
+pub fn busy_terminal<C: CoreApi + ?Sized>(
+    core: &C,
+    waiter: &FlushWaiter,
+    target: TerminalTarget,
+) -> TerminalId {
+    let id = open_session(core, target, interactive_sh());
+    run_line(core, id, "sleep 30");
+    wait_running(core, waiter, id, true);
+    id
+}
+
 // --- Core's pane model --------------------------------------------------------
 
 /// Starts a core in a fresh canonical cwd and waits for its first pane, as [`wait_first_pane`].

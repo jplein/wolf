@@ -1,6 +1,6 @@
 # Application state
 
-What Wolf remembers between launches, where it keeps it, and how it decides what to save and what to restore. This spec owns the state database, the state model, the save and restore rules, the rule that every tab runs its own Neovim, how a new window is sized and placed, and what closing a window and quitting do when a tab has unsaved changes. The core↔front-end contract these rules travel over is in [architecture.md](architecture.md).
+What Wolf remembers between launches, where it keeps it, and how it decides what to save and what to restore. This spec owns the state database, the state model, the save and restore rules, the rule that every tab runs its own Neovim, how a new window is sized and placed, and what closing a tab and ending its session do when the tab has unsaved changes. The core↔front-end contract these rules travel over is in [architecture.md](architecture.md).
 
 ## 1. Storage
 
@@ -174,7 +174,9 @@ Core captures each tab: its directory, its pane tree with each pane's kind and p
 
 The front-end's store joins the two, and writes the join whenever it changes through a writer that throttles and coalesces: the window state, and each folder tab's saved tab as its session's `session_state` row. An unchanged join writes nothing. After a write fails, the next join is written even when it is unchanged, so a failed write is retried rather than taken for saved state.
 
-A front-end runs each tab's core in process, so its store keeps each tab's session. A folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write. A session server writes its own row ([sessions.md](sessions.md#saved-state)), which outlives the server and goes when the session ends.
+The store keeps the session of each tab whose core runs in process (§8). Such a folder tab's session is the one its reference was read with at launch, else a new ID the first time the tab is written, and an empty tab has none. A write deletes the row of each session the store's last write held and this one does not, as when its tab closes, and never a row the store did not write.
+
+A tab attached to a session server names that server's session, whose row and whose directory's project state the server writes, so the store writes neither ([sessions.md](sessions.md#saved-state)). The row outlives the server and goes when the session ends.
 
 A tab whose live state cannot be read yet, such as one whose Neovim is dead, whose panes are not bound or whose saved tab waits to be rebuilt, contributes its last known state rather than an empty one: the tab it last captured, else the saved tab it was restored from. Otherwise one launch that has not finished restoring would overwrite a saved layout with nothing. A tab whose restore failed goes on contributing the tab it was restored from, and so does one restored empty because its directory was missing (§5), until it opens a folder. A tab with no known state contributes nothing, and a window none of whose tabs contributes is left out.
 
@@ -188,7 +190,7 @@ At quit, once its check passes (§9), every tab is captured before any Neovim ex
 
 ### One transaction per write
 
-Every write of the front-end's store is one transaction that replaces the window state, writes and deletes its sessions' rows, writes the project state of every directory that has a tab open, and enforces `PROJECT_STATE_LIMIT`. The window state, the saved tabs and the project states therefore never disagree about a moment. A session server's write is one transaction too, of its row and its directory's project state.
+Every write of the front-end's store is one transaction that replaces the window state, writes and deletes its sessions' rows, writes the project state of every directory that has a tab open and no tab attached to a session server, and enforces `PROJECT_STATE_LIMIT`. The window state, the saved tabs and the project states therefore never disagree about a moment. A session server's write is one transaction too, of its row and its directory's project state.
 
 ### Which tab becomes a directory's project state
 
@@ -207,6 +209,8 @@ A tab's directory is its Neovim's working directory, so `:cd` moves a tab to ano
 
 Launch reads the window state and each reference's saved tab, and recreates every window in stacking order, the first one frontmost and focused, and minimized windows minimized. The project state plays no part.
 
+On macOS a folder tab attaches to its reference's session (§8): to its server when one runs, else to a server Wolf starts under the session's ID, which restores the saved tab itself by the rules below ([sessions.md](sessions.md#saved-state)). A tab whose session can be neither reached nor started is left out, and every save keeps its reference, so the next launch tries again.
+
 - Each window and each tab keeps the ID it was saved with.
 - A reference whose session has no row, or a row that does not parse, restores no tab, and a window left with no tab is skipped. A reference to no session restores an empty tab with its sidebar.
 - A frame that intersects no screen is discarded on macOS, and the window is placed as a new one (§7). GNOME applies the size alone.
@@ -223,12 +227,14 @@ Launch reads the window state and each reference's saved tab, and recreates ever
 Open Folder, Open Recent included, is the only reader of `project_state`. For a directory `D`:
 
 1. If any tab is open on `D`, Wolf focuses it rather than opening another. It chooses the tab by the rule in §4, raises its window and selects it.
-2. Otherwise, if the current tab is empty, Wolf fills it with `D`'s stored tab. When that tab is its window's only tab and the project state has a frame, that frame applies to the window as well.
-3. Otherwise Wolf opens a new window from `D`'s stored tab, at its stored frame when it has one.
+2. Otherwise, on macOS, when `D` has a session, Wolf opens a tab attached to it, which shows the session's tab as its server holds it. The session is the running one of `D` a client attached to last, else the saved one of `D` saved last, whose server Wolf starts under its ID ([sessions.md](sessions.md#the-registry)).
+3. Otherwise Wolf opens `D`'s stored tab, on macOS in a new session of `D`.
 
-When `D` has no project state, steps 2 and 3 use a fresh tab on `D`. A new window with no stored frame is sized by §7. Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
+The tab of step 2 or 3 fills the current tab when that is empty, and otherwise opens in a new window, at `D`'s stored frame when the project state has one. A filled tab's window takes that frame only when the tab is its window's only tab. When `D` has no project state, step 3 uses a fresh tab on `D`. A new window with no stored frame is sized by §7.
 
-A stored tab keeps its own sidebar setting. A fresh tab shows the sidebar, unless it fills an empty tab New Tab made (§7). It then shows the sidebar exactly when the tab New Tab was invoked from showed it at that moment, whether or not that tab is still open or has changed since.
+Opening a folder never replaces a tab that has a directory. `:cd` inside Neovim is not Open Folder and reads no project state.
+
+A session's tab and a stored tab keep their own sidebar setting. A fresh tab shows the sidebar, unless it fills an empty tab New Tab made (§7). It then shows the sidebar exactly when the tab New Tab was invoked from showed it at that moment, whether or not that tab is still open or has changed since.
 
 ## 7. New windows and tabs
 
@@ -248,7 +254,9 @@ The window state (§2) holds the tab in the window it moved to, at its tab-bar p
 
 ## 8. One Neovim per tab
 
-Every tab runs its own captive Neovim, on both platforms. It starts when the tab is created or restored, background tabs included, and ends when the tab closes. Tabs never share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.
+Every tab runs its own captive Neovim, on both platforms. No two tabs of an application share a Neovim, even when they share a directory, so a `:cd` in one tab moves only that tab, and a Neovim crash restarts only its own tab.
+
+On GNOME a tab's Neovim starts when the tab is created or restored, background tabs included, and ends when the tab closes. On macOS a folder tab's Neovim is its session's ([sessions.md](sessions.md)): it starts and ends with the session and outlives a tab that detaches from it (§9). An empty tab's runs in a session server inside the application, which ends when the tab closes. `WOLF_IN_PROCESS`, set and not empty, runs every macOS tab's core in process, as GNOME does.
 
 A crashed Neovim restarts by itself unless its tab's Neovim has been restarted `wolf_core::AUTO_RESTART_LIMIT` times within the last `wolf_core::AUTO_RESTART_WINDOW`. Every restart counts, the user's included, and so does a respawn that fails. Past the limit the tab stays in its crashed state, with its Restart Neovim button, until the user restarts it, even once the window has passed, so a Neovim that dies because of what it reopens is not restarted forever. That button restarts whatever the count.
 
@@ -267,10 +275,18 @@ Unsaved changes in both tabs remain an ordinary Neovim write conflict, which Neo
 
 Close Window and the window's own close button close every tab of the window, and the window with them. Quit closes every window, and on macOS a logout or shutdown asks Wolf to quit.
 
-Each first asks every tab it would close whether its Neovim holds a modified buffer, shown or hidden, as `:qa` checks. If one does, nothing closes: the first such tab is selected, its window is raised, and it shows Neovim's E37 or E162. Close Window takes the first in tab order, and Quit takes windows in the stacking order of §3, frontmost first, then tabs in tab order. A refused Quit also cancels a macOS logout or shutdown.
+On macOS a folder tab detaches from its session when it closes, by Close Tab, Close Window, Quit or `:q` on its last pane. Nothing is asked, since nothing is lost: the session goes on in its server with its unsaved buffers and running terminals. The rest of this section asks only a tab whose Neovim ends with it (§8).
+
+Close Window and Quit first ask every such tab they would close whether its Neovim holds a modified buffer, shown or hidden, as `:qa` checks. If one does, nothing closes: the first such tab is selected, its window is raised, and it shows Neovim's E37 or E162. Close Window takes the first in tab order, and Quit takes windows in the stacking order of §3, frontmost first, then tabs in tab order. A refused Quit also cancels a macOS logout or shutdown.
 
 A tab whose Neovim waits on the user refuses Close Window and Quit the same way, and its own Close Tab too, but shows no message: its Neovim is not asked, since the user must answer it first. Neovim waits on the user after a half-typed command, such as `<C-w>` or a count, and at a prompt, such as `:write`'s question about a file changed on disk.
 
 While a tab is moving between windows, Quit and the close of the last window are refused, and nothing is raised: the tab is in no window, so nothing could ask it.
 
 A tab whose Neovim has crashed, is restarting or gives no answer within core's RPC timeout counts as having nothing unsaved, and closes unchecked, so a wedged tab never keeps its window or the app open. An unchecked close kills its Neovim rather than asking it to quit, so its swap files survive and keep its edits recoverable ([architecture.md](architecture.md#8-the-captive-neovim-is-hermetic-pinned-and-markdown-only)). A Neovim that was only busy would obey a quit once free, discarding its buffers and deleting their swap files.
+
+### Ending a session
+
+End Session, in the macOS File menu, and the `:qa` family in a session server's Neovim end the session, and every tab that shows it, in any client, closes without asking. On a tab whose Neovim ends with it, End Session is Close Tab.
+
+An end refuses while a buffer is unsaved or a terminal runs a program, and kills a Neovim that gives no answer, so its swap files survive, as [the server endpoint](sessions.md#the-server-endpoint) gives for `end`. A refused `:qa` shows E37 or E162, or names the running programs. A refused End Session offers to end the session anyway, which ends it as `:qa!` does, unasked, and one whose Neovim waits on the user refuses with no offer, since the user must answer it first.

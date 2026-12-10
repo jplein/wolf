@@ -169,7 +169,7 @@ fn open_slave(master: &OwnedFd) -> io::Result<OwnedFd> {
 /// The changes that undo the launcher's: for each name in [`LAUNCH_ENV`], its prior value or
 /// `None` to remove it, and `None` for each prior and for the record itself. Empty without a
 /// record.
-fn launch_env_undo() -> Vec<(OsString, Option<OsString>)> {
+pub(crate) fn launch_env_undo() -> Vec<(OsString, Option<OsString>)> {
     let Some(names) = std::env::var_os(LAUNCH_ENV) else {
         return Vec::new();
     };
@@ -347,6 +347,61 @@ pub(crate) fn process_cwd(pid: u32) -> Option<PathBuf> {
         unsafe { std::ffi::CStr::from_ptr(info.pvi_cdir.vip_path.as_ptr().cast::<libc::c_char>()) };
     let bytes = path.to_bytes();
     (!bytes.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(bytes)))
+}
+
+/// The name process `pid` was executed by: the basename of the path its `execve` was given,
+/// so a program run through a symlink, such as a multi-call `coreutils`, keeps the symlink's
+/// name. Linux's `comm`, which keeps the first 15 bytes. `None` for a process that is gone.
+#[cfg(target_os = "linux")]
+pub(crate) fn process_name(pid: libc::pid_t) -> Option<String> {
+    let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    let name = comm.trim_end_matches('\n');
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+/// The name process `pid` was executed by: the basename of the path its `execve` was given,
+/// so a program run through a symlink, such as a multi-call `coreutils`, keeps the symlink's
+/// name. Read from `KERN_PROCARGS2`. `None` for a process that is gone.
+#[cfg(target_os = "macos")]
+pub(crate) fn process_name(pid: libc::pid_t) -> Option<String> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
+    let mut size: libc::size_t = 0;
+    // SAFETY: a null buffer asks KERN_PROCARGS2 for the size it needs, written to `size`.
+    let sized = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            ptr::null_mut(),
+            &mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if sized == -1 {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    // SAFETY: `buf` is valid for `size` bytes, and the call writes at most `size`.
+    let read = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            3,
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            ptr::null_mut(),
+            0,
+        )
+    };
+    if read == -1 {
+        return None;
+    }
+    // The buffer holds argc, then the path given to execve, NUL-terminated, then argv.
+    let path = buf
+        .get(std::mem::size_of::<libc::c_int>()..size)?
+        .split(|&b| b == 0)
+        .next()?;
+    let name = Path::new(OsStr::from_bytes(path)).file_name()?;
+    Some(name.to_string_lossy().into_owned())
 }
 
 /// Tells the pty its size, which sends the foreground process group `SIGWINCH`.

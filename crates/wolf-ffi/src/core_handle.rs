@@ -11,18 +11,20 @@ use crate::discriminants::{
 use crate::{
     clamp_u16, guarded, registered_filesearch_wake, registered_search_wake, registered_tree_wake,
     registered_wake, FfiAppTab, FfiBufferPicker, FfiCmdline, FfiColor, FfiCommand,
-    FfiCommandPalette, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize, FfiHistoryEntry,
-    FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout, FfiPaneStatus,
-    FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch, FfiTerminalFrame,
-    FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo, FfiWindowCursor,
-    WolfCoreHandle,
+    FfiCommandPalette, FfiEndReply, FfiFileSearch, FfiFrame, FfiGridFrame, FfiGridSize,
+    FfiHistoryEntry, FfiKeyEvent, FfiLayoutIntent, FfiMouseEvent, FfiOpenItem, FfiPaneLayout,
+    FfiPaneStatus, FfiPreview, FfiPreviewAsset, FfiPum, FfiScrollEvent, FfiSearch,
+    FfiTerminalFrame, FfiTerminalInfo, FfiToast, FfiViewport, FfiWinBuffer, FfiWinInfo,
+    FfiWindowCursor, HandleCore, WolfCoreHandle,
 };
 use wolf_core::app_state as app;
+#[cfg(doc)]
+use wolf_core::WolfCore;
 use wolf_core::{
     CloseTabAnswer, CommandMru, InputEvent, Key, KeyEvent, Liveness, MouseAction, MouseButton,
     MouseEvent, OpenTarget, OtherSide, PaneOp, ScrollDirection, ScrollEvent, SearchOptions,
     SplitOrientation, TabId, TerminalCommand, TerminalId, TerminalMouseEvent, TerminalMouseKind,
-    TerminalScrollEvent, TerminalTarget, UnsavedAnswer, WolfCore,
+    TerminalScrollEvent, TerminalTarget, UnsavedAnswer,
 };
 
 impl WolfCoreHandle {
@@ -254,7 +256,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(WolfCore::has_pending_intents)
+                .is_some_and(|core| core.has_pending_intents())
         })
     }
 
@@ -371,7 +373,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(WolfCore::sync_panes)
+                .is_some_and(|core| core.sync_panes())
         })
     }
 
@@ -603,7 +605,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .and_then(WolfCore::saved_tab)
+                .and_then(|core| core.saved_tab())
                 .map_or_else(FfiAppTab::empty, FfiAppTab::from_tab)
         })
     }
@@ -675,7 +677,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(WolfCore::may_auto_restart)
+                .is_some_and(|core| core.may_auto_restart())
         })
     }
 
@@ -693,7 +695,8 @@ impl WolfCoreHandle {
         })
     }
 
-    /// Shuts down the captive Neovim and tears down the runtime.
+    /// Shuts down the captive Neovim and tears down the runtime, or, for a handle attached to a
+    /// session server ([`detaches`](Self::detaches)), detaches from the session, which goes on.
     ///
     /// Takes the core out of the handle (so a second call is a no-op) and consumes
     /// it via [`WolfCore::shutdown`]; any shutdown error is logged, not returned
@@ -702,7 +705,9 @@ impl WolfCoreHandle {
     pub fn shutdown(&self) {
         guarded(Some(self), (), || {
             if let Some(core) = self.core.borrow_mut().take() {
-                if let Err(e) = core.shutdown() {
+                if core.detaches() {
+                    core.detach();
+                } else if let Err(e) = core.shutdown() {
                     tracing::warn!("wolf-ffi: core shutdown failed: {e}");
                 }
             }
@@ -710,21 +715,26 @@ impl WolfCoreHandle {
     }
 
     /// Shuts down like [`shutdown`](Self::shutdown), but force-kills the captive Neovim
-    /// through [`WolfCore::kill`], so the swap files of its unsaved buffers survive.
+    /// through [`WolfCore::kill`], so the swap files of its unsaved buffers survive. A handle
+    /// attached to a session server detaches, as its `shutdown` does.
     ///
     /// Takes the core out of the handle, so a second call, or a later `shutdown`, is a
     /// no-op. It is for a close the tab's Neovim did not check.
     pub fn kill(&self) {
         guarded(Some(self), (), || {
             let taken = self.core.borrow_mut().take();
-            if let Some(core) = taken {
-                core.kill();
+            match taken {
+                Some(core) if core.detaches() => core.detach(),
+                Some(core) => core.kill(),
+                None => {}
             }
         })
     }
 
     /// Takes this handle's core out after a panic in one of its calls, kills it as
-    /// [`kill`](Self::kill) does, and fires its wake, so the front-end reads `DEAD` at once.
+    /// [`kill`](Self::kill) does, and fires its wake, so the front-end reads `DEAD` at once. A
+    /// handle attached to a session server detaches instead and reads its connection lost, so its
+    /// tab reconnects to the session, which goes on.
     pub(crate) fn mark_dead(&self) {
         let taken = self
             .core
@@ -732,8 +742,18 @@ impl WolfCoreHandle {
             .ok()
             .and_then(|mut core| core.take());
         if let Some(core) = taken {
-            let killed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| core.kill()));
-            if killed.is_err() {
+            let detached = core.detaches();
+            if detached {
+                self.lost.set(true);
+            }
+            let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if detached {
+                    core.detach();
+                } else {
+                    core.kill();
+                }
+            }));
+            if ended.is_err() {
                 tracing::error!(
                     "wolf-ffi: killing core {} after a panic panicked",
                     self.wake_token
@@ -741,6 +761,106 @@ impl WolfCoreHandle {
             }
         }
         registered_wake(self.wake_token)();
+    }
+
+    /// Whether the handle is attached to a session server's session, by
+    /// [`wolf_ffi_attach`](crate::wolf_ffi_attach), so its [`shutdown`](Self::shutdown),
+    /// [`kill`](Self::kill) and a caught panic detach it and the session goes on. `false` once
+    /// shut down.
+    #[must_use]
+    pub fn detaches(&self) -> bool {
+        guarded(Some(self), false, || {
+            self.core
+                .borrow()
+                .as_ref()
+                .is_some_and(HandleCore::detaches)
+        })
+    }
+
+    /// The ID of the session the handle attached to, lowercase; `""` for a handle that did not
+    /// attach to one.
+    #[must_use]
+    pub fn session_id(&self) -> String {
+        guarded(Some(self), String::new(), || {
+            self.session.map(|id| id.to_string()).unwrap_or_default()
+        })
+    }
+
+    /// The directory of the session the handle attached to, as its server's answer to the hello
+    /// named it, canonical; `""` for a handle that did not attach to one.
+    #[must_use]
+    pub fn session_dir(&self) -> String {
+        guarded(Some(self), String::new(), || self.session_dir.clone())
+    }
+
+    /// Whether the session ended, by an end from this client or another, a kill or a quit in its
+    /// Neovim: the server sent `ended`. The front-end closes the tab unasked. `false` for a core in
+    /// process and once shut down.
+    #[must_use]
+    pub fn session_ended(&self) -> bool {
+        guarded(Some(self), false, || match self.core.borrow().as_ref() {
+            Some(HandleCore::Session { client, .. }) => client.ended(),
+            _ => false,
+        })
+    }
+
+    /// Whether the connection to the session's server was lost while the session had not ended,
+    /// as when the server crashed, or a caught panic detached the handle. The front-end
+    /// reconnects. `false` for a core in process and once shut down otherwise.
+    #[must_use]
+    pub fn connection_lost(&self) -> bool {
+        guarded(Some(self), false, || {
+            if self.lost.get() {
+                return true;
+            }
+            match self.core.borrow().as_ref() {
+                Some(HandleCore::Session { client, .. }) => !client.connected() && !client.ended(),
+                _ => false,
+            }
+        })
+    }
+
+    /// Whether the handle's client drives its session, so its tab shows the session unveiled
+    /// (`specs/sessions.md#the-driver`). `true` for a core in process, for a client no other has
+    /// taken the driver from, and once shut down.
+    #[must_use]
+    pub fn is_driver(&self) -> bool {
+        guarded(Some(self), true, || match self.core.borrow().as_ref() {
+            Some(HandleCore::Session { client, .. }) => client.is_driver(),
+            _ => true,
+        })
+    }
+
+    /// Makes the handle's client its session's driver once the server takes it, which fires a
+    /// wake. A no-op for a core in process and once shut down.
+    pub fn take_driver(&self) {
+        guarded(Some(self), (), || {
+            if let Some(HandleCore::Session { client, .. }) = self.core.borrow().as_ref() {
+                client.take_driver();
+            }
+        })
+    }
+
+    /// Ends the session through the handle's own connection: the server refuses, unless
+    /// `force`, a Neovim waiting on the user, an unsaved buffer and a running program, and
+    /// answers this client alone; an end reaches every client as ended
+    /// (`specs/application-state.md#ending-a-session`). The default reply, not ended with no
+    /// reason, for a core in process, once shut down, and when no answer came, logged.
+    #[must_use]
+    pub fn end_session(&self, force: bool) -> FfiEndReply {
+        guarded(Some(self), FfiEndReply::default(), || {
+            let core = self.core.borrow();
+            let Some(HandleCore::Session { client, .. }) = core.as_ref() else {
+                return FfiEndReply::default();
+            };
+            match client.end(force) {
+                Ok(reply) => FfiEndReply::from(reply),
+                Err(e) => {
+                    tracing::warn!("wolf-ffi: ending the session got no answer: {e}");
+                    FfiEndReply::default()
+                }
+            }
+        })
     }
 
     /// Starts a streaming file-search session over the core's cwd, fed by the
@@ -822,7 +942,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(WolfCore::ignorecase)
+                .is_some_and(|core| core.ignorecase())
         })
     }
 
@@ -1047,7 +1167,11 @@ impl WolfCoreHandle {
     #[must_use]
     pub fn request_close_tab(&self) -> u8 {
         guarded(Some(self), close_tab_answer::NO_ANSWER, || {
-            let answer = self.core.borrow().as_ref().map(WolfCore::request_close_tab);
+            let answer = self
+                .core
+                .borrow()
+                .as_ref()
+                .map(|core| core.request_close_tab());
             match answer {
                 None | Some(CloseTabAnswer::NoAnswer) => close_tab_answer::NO_ANSWER,
                 Some(CloseTabAnswer::Refused) => close_tab_answer::REFUSED,
@@ -1066,7 +1190,11 @@ impl WolfCoreHandle {
     #[must_use]
     pub fn request_unsaved(&self) -> u8 {
         guarded(Some(self), unsaved_answer::NO_ANSWER, || {
-            let answer = self.core.borrow().as_ref().map(WolfCore::request_unsaved);
+            let answer = self
+                .core
+                .borrow()
+                .as_ref()
+                .map(|core| core.request_unsaved());
             match answer {
                 None | Some(UnsavedAnswer::NoAnswer) => unsaved_answer::NO_ANSWER,
                 Some(UnsavedAnswer::Unsaved) => unsaved_answer::UNSAVED,
@@ -1081,7 +1209,7 @@ impl WolfCoreHandle {
     /// unsaved, on an error or once the core has been shut down.
     pub fn show_unsaved(&self) -> bool {
         guarded(Some(self), false, || {
-            let shown = self.core.borrow().as_ref().map(WolfCore::show_unsaved);
+            let shown = self.core.borrow().as_ref().map(|core| core.show_unsaved());
             shown.unwrap_or(false)
         })
     }
@@ -1213,7 +1341,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .is_some_and(WolfCore::is_full_width_active)
+                .is_some_and(|core| core.is_full_width_active())
         })
     }
 
@@ -1241,7 +1369,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .and_then(WolfCore::copy_visual_selection)
+                .and_then(|core| core.copy_visual_selection())
                 .unwrap_or_default()
         })
     }
@@ -1336,7 +1464,10 @@ impl WolfCoreHandle {
     #[must_use]
     pub fn edit_source(&self) -> i64 {
         guarded(Some(self), 0, || {
-            self.core.borrow().as_ref().map_or(0, WolfCore::edit_source)
+            self.core
+                .borrow()
+                .as_ref()
+                .map_or(0, |core| core.edit_source())
         })
     }
 
@@ -1351,7 +1482,7 @@ impl WolfCoreHandle {
             self.core
                 .borrow()
                 .as_ref()
-                .map_or(0, WolfCore::open_preview)
+                .map_or(0, |core| core.open_preview())
         })
     }
 
@@ -1481,7 +1612,9 @@ impl WolfCoreHandle {
     ///
     /// The ID goes to the core through [`WolfCore::set_tab_id`], so the terminal sessions it
     /// starts from now on carry it, and the core posts its tab under that ID to the shared
-    /// app-state store, when a state dir resolved, through [`WolfCore::save_tab_to`].
+    /// app-state store, when a state dir resolved, through [`WolfCore::save_tab_to`]. A handle
+    /// attached to a session server first makes the tab name the server's session there, whose
+    /// row and project state the server writes ([`wolf_core::AppStateStore::serve_tab`]).
     #[must_use]
     pub fn assign_tab_id(&self, saved: String) -> String {
         guarded(Some(self), String::new(), || {
@@ -1492,6 +1625,9 @@ impl WolfCoreHandle {
             let id = TabId::parse(&saved).unwrap_or_else(TabId::random);
             core.set_tab_id(id);
             if let Some(store) = crate::shared_app_state() {
+                if let Some(session) = self.session.filter(|_| core.detaches()) {
+                    store.serve_tab(id, session);
+                }
                 core.save_tab_to(store, id);
             }
             id.to_string()

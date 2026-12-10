@@ -89,7 +89,7 @@ An `OSC 7` report counts only when its host is empty, `localhost` or the machine
 
 A terminal pane is focused like any other, with a `FocusWin` for its placeholder, which keeps Neovim's current window, `active_win` and every current-window command consistent.
 
-`<C-w>c` or `<C-w>q` in the pane, or `:close` from elsewhere, closes the placeholder window, and the tab's last pane is refused as `wolf_do_close` refuses it. Close Pane closes the window the same way, except on the tab's last pane, where it closes the tab as `:q` does there ([command-lifecycle.md](command-lifecycle.md#5-invocation--drain)), and the tab's shutdown hangs up its terminals, the hidden ones included. Core observes the close through `win_close`, and the terminal the window showed keeps running, hidden.
+`<C-w>c` or `<C-w>q` in the pane, or `:close` from elsewhere, closes the placeholder window, and the tab's last pane is refused as `wolf_do_close` refuses it. Close Pane closes the window the same way, except on the tab's last pane, where it closes the tab as `:q` does there ([command-lifecycle.md](command-lifecycle.md#5-invocation--drain)), and the end of the tab's session hangs up its terminals, the hidden ones included. Core observes the close through `win_close`, and the terminal the window showed keeps running, hidden.
 
 Terminal panes default to full width, and the existing full-width command toggles it. The front-end sizes the terminal from the framed content area of the one pane that shows it.
 
@@ -195,7 +195,7 @@ Core replaces the `TermLeave` trigger. When a terminal pane loses focus, through
 
 ## Session restore
 
-Shells never survive a quit, so a cold start restores the visible terminal panes and an open drawer with fresh shells. A hidden terminal is in no pane of the tree, so it is neither saved nor restored. A tab's drawer persists as its `drawer` ([application-state.md](application-state.md#tab)), so an open one restores with a fresh shell in the tab's directory.
+Shells never survive their session, so a cold start restores the visible terminal panes and an open drawer with fresh shells. A hidden terminal is in no pane of the tree, so it is neither saved nor restored. A tab's drawer persists as its `drawer` ([application-state.md](application-state.md#tab)), so an open one restores with a fresh shell in the tab's directory.
 
 A terminal pane persists as a pane of kind `terminal` ([application-state.md](application-state.md#pane)), whose `path` holds the directory to start in, chosen by the cwd rule under [Terminal panes in the pane tree](#terminal-panes-in-the-pane-tree). Its `abs_path` is `""`, so no file path is persisted for it. A zoomed terminal pane keeps its zoom at restore whether or not its directory exists, since the leaf restores either way, and a zoomed drawer restores zoomed when it restores open.
 

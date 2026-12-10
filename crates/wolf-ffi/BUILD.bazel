@@ -125,6 +125,15 @@ wolf_nvim_test(
 
 wolf_nvim_test(name = "close_answers")
 
+# Own binary: it sets the process-global `WOLF_STATE_DIR`. Unsandboxed also for the sessions'
+# sockets. wolf-core is a direct dep for the session daemon each case serves.
+wolf_nvim_test(
+    name = "session_handle",
+    # Medium: each case starts a session server of its own.
+    size = "medium",
+    deps = ["//crates/wolf-core:wolf_core"],
+)
+
 wolf_nvim_test(name = "full_width")
 
 wolf_nvim_test(name = "close_pane")

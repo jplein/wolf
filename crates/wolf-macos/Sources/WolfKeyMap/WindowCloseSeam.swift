@@ -39,16 +39,20 @@ public enum TabUnsaved: Equatable {
 }
 
 /// Close Window's and Quit's decisions over each tab's answer, the same rule as wolf-gnome's
-/// `tabs_ui::window_close` and `quit`. A namespace (`enum` with only static members), mirroring
-/// the other seams.
+/// `tabs_ui::window_close` and `quit` for a tab whose Neovim ends with it; wolf-gnome has no tab
+/// that detaches. A namespace (`enum` with only static members), mirroring the other seams.
 public enum WindowCloseSeam {
   /// How long `CloseScopeSeam` waits for the other windows of a tab group to ask, before it
   /// decides a lone request is a tab's own close. The debounce Ghostty's tab-group close uses.
   public static let closeScopeSettle: TimeInterval = 0.1
 
-  /// One tab's answer, given its Neovim's `liveness`. Only an `.alive` Neovim is asked, once,
+  /// One tab's answer, given its Neovim's `liveness`. A tab that `detaches` from its session is
+  /// `.clean`, unasked, since closing it loses nothing. Only an `.alive` Neovim is asked, once,
   /// through `ask`; any other is `.unreachable`, as is an `.noAnswer`.
-  public static func tabUnsaved(liveness: NvimLiveness, ask: () -> UnsavedAnswer) -> TabUnsaved {
+  public static func tabUnsaved(
+    liveness: NvimLiveness, detaches: Bool = false, ask: () -> UnsavedAnswer
+  ) -> TabUnsaved {
+    if detaches { return .clean }
     switch liveness {
     case .alive:
       break

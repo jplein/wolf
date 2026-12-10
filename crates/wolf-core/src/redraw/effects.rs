@@ -20,7 +20,7 @@ use crate::render::{
     WinBuffer,
 };
 use crate::session::protocol::{EditorRecord, RecordedEvent};
-use crate::shared::{CommandQueue, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
+use crate::shared::{CommandQueue, EndRequest, IntentQueue, NavHistoryCell, TrackedCwd, WakeFn};
 use crate::terminal::TerminalRegistry;
 
 /// Publishes what `outcome` names from `fold`'s state into `shared`.
@@ -281,6 +281,8 @@ pub(crate) struct Effects {
     pub(crate) intents: IntentQueue,
     /// The commands a front-end drains.
     pub(crate) commands: CommandQueue,
+    /// The session end a session server's Neovim asked for.
+    pub(crate) end_request: EndRequest,
     /// Neovim's working directory.
     pub(crate) cwd: TrackedCwd,
     /// The recency writer, which records each directory the user changes into.
@@ -355,6 +357,10 @@ impl Effects {
             // After the publish, so a counted report is in the snapshot.
             Effect::WindowsReported => self.intents.lock().note_report(),
             Effect::PushCommand(command) => self.commands.lock().push_back(command),
+            Effect::RequestEnd { force } => {
+                let mut request = self.end_request.lock();
+                *request = Some(request.unwrap_or(false) || force);
+            }
             Effect::SetCwd(dir) => *self.cwd.write() = Some(dir),
             // The writer records off this handler, so a busy database holds back no notification.
             Effect::RecordDir(dir) => self.recency.send(RecencyWrite::Dir(dir)),

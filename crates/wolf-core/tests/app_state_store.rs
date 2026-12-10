@@ -41,6 +41,9 @@
 //!   `set_focused` last named: a saved entry is no open tab, a window with none is left out, the
 //!   first window left is frontmost, and focus moves no window and survives a submit. These
 //!   tests post no tab, so only the submitted windows can answer.
+//! - A tab a session server serves names the server's session in its reference, and the store
+//!   writes neither that session's row nor the project state of the tab's directory. `tab_session`
+//!   answers the session a reference read at launch named.
 //!
 //! The tests of everything but the join submit each window with every tab a saved one, through
 //! `WindowEntry::from`, so their trees are written as they were built. Their fixtures' IDs are
@@ -1940,5 +1943,108 @@ fn a_reopened_store_keeps_each_tab_s_session() {
         2,
         "session_state must hold the two tabs' rows alone; more means the write added rows under \
          new sessions"
+    );
+}
+
+/// N11: a tab served by a session server names the server's session, and the store writes neither
+/// that session's row nor the project state of the tab's directory, while it writes both for the
+/// tab beside it.
+#[test]
+fn a_served_tab_names_its_servers_session_and_writes_no_row_or_project() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let store = AppStateStore::open(dir.path());
+    let (served, local) = (TabId::random(), TabId::random());
+    let server = SessionId::random();
+    store.serve_tab(served, server);
+    store.set_tab(
+        served,
+        Tab {
+            id: served,
+            ..tab("/served", "s")
+        },
+    );
+    store.set_tab(
+        local,
+        Tab {
+            id: local,
+            ..tab("/local", "l")
+        },
+    );
+    submit_entries(
+        &store,
+        vec![entry(
+            800.0,
+            0,
+            vec![TabEntry::Core(served), TabEntry::Core(local)],
+        )],
+        vec![vec![0, 1]],
+    );
+
+    let conn = raw(dir.path());
+    let sessions = stored_sessions(&conn);
+    let [references] = &sessions[..] else {
+        panic!("premise: the store must write one window; the references name {sessions:?}");
+    };
+    let [Some(served_session), Some(local_session)] = references[..] else {
+        panic!("premise: both folder tabs must name a session; the references name {sessions:?}");
+    };
+    assert_eq!(
+        served_session, server,
+        "the served tab's reference must name its server's session {server}; another session \
+         means the store gave the served tab a session of its own"
+    );
+    let rows = session_rows(&conn);
+    assert_eq!(
+        (
+            rows.contains_key(&server.to_string()),
+            rows.contains_key(&local_session.to_string())
+        ),
+        (false, true),
+        "the store must write the row of the in-process tab's session {local_session} and not \
+         the served session {server}'s, which its server writes, as (server's row, in-process \
+         row)"
+    );
+    assert_eq!(
+        (
+            project_row(&conn, "/served").is_some(),
+            project_row(&conn, "/local").is_some()
+        ),
+        (false, true),
+        "the store must write the project state of the in-process tab's directory /local and \
+         not the served tab's /served, which its server writes, as (/served, /local)"
+    );
+}
+
+/// N12: `tab_session` answers the session a reference read with the window state named.
+#[test]
+fn tab_session_answers_a_read_references_session() {
+    let dir = tempfile::tempdir().expect("failed to create the state tempdir");
+    let saved = tab("/read/a", "a");
+    {
+        let store = AppStateStore::open(dir.path());
+        submit_and_flush(
+            &store,
+            &one_window(800.0, vec![saved.clone()]),
+            vec![vec![0]],
+        );
+    }
+    let conn = raw(dir.path());
+    let sessions = stored_sessions(&conn);
+    let Some(Some(session)) = sessions.first().and_then(|window| window.first()).copied() else {
+        panic!("premise: the folder tab must name a session; the references name {sessions:?}");
+    };
+
+    let store = AppStateStore::open(dir.path());
+    let before = store.tab_session(saved.id);
+    assert!(
+        store.window_state().is_some(),
+        "premise: the reopened store must read the window state"
+    );
+    let after = store.tab_session(saved.id);
+    assert_eq!(
+        (before, after),
+        (None, Some(session)),
+        "tab_session of the saved tab must answer nothing before the window state is read and \
+         the session {session} its reference names after, as (before, after)"
     );
 }

@@ -1,19 +1,25 @@
 //! Real-Neovim tests of a detached `wolf internal-server` against `specs/sessions.md`, "The
-//! server process": a daemon outlives its starter and a signal to the starter's process group, and
-//! `registry::start_server` returns once the daemon listens, whose end removes its socket and its
-//! log.
+//! server process" and "The registry": a daemon outlives its starter and a signal to the
+//! starter's process group; `registry::start_server` returns once the daemon listens, whose end
+//! removes its socket and its log, and starts it with the starter's launch record undone;
+//! `registry::open_dir` cold-starts a directory's saved session, then finds it running, and
+//! says whether the session it answers is new; and `registry::ensure` starts a session only
+//! when no server runs it.
 //!
 //! The binary is its own because the daemons take `WOLF_STATE_DIR`, `WOLF_NVIM_BIN` and
 //! `WOLF_INIT_LUA` from the process environment, which [`daemon_env`] sets once, before any case
-//! starts one. A daemon is no child of the test, so each case holds an [`EndsDaemons`], which on
-//! drop, a panic's included, force-ends every session of its directory and, when its case panics,
-//! every session the case learned the ID of once it listens, so none outlives the run, not even one
-//! still starting.
+//! starts one, with a launch record naming [`LAUNCH_PROBE`]. A daemon is no child of the test, so
+//! each case holds an [`EndsDaemons`], which on drop, a panic's included, force-ends every session
+//! of its directory and, when its case panics, every session the case learned the ID of once it
+//! listens, so none outlives the run, not even one still starting.
 //!
 //! ## Premises about the components
 //!
 //! - A signal sent to a process group reaches every process still in it, and a process that has
 //!   called `setsid` is in a group of its own.
+//! - A server's Neovim inherits the server's environment whole, launch record included: only a
+//!   terminal's shell has the record undone, so what Neovim reads of a recorded variable is what
+//!   the server was started with.
 
 mod common;
 
@@ -24,11 +30,12 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use common::{
-    enter_server_base, server_cwd, server_init_lua, wolf_bin, FLUSH_TIMEOUT, POLL_INTERVAL,
-    SERVER_START_WAIT,
+    enter_server_base, probe_values, server_cwd, server_init_lua, wake_channel, wolf_bin,
+    FLUSH_TIMEOUT, POLL_INTERVAL, SERVER_START_WAIT,
 };
-use wolf_core::session::{end_session, identify, registry};
-use wolf_core::SessionId;
+use wolf_core::app_state::{Node, Pane, Tab, TabContent};
+use wolf_core::session::{end_session, identify, registry, SessionStore};
+use wolf_core::{ClientOptions, SessionClient, SessionId, TabId};
 
 /// The daemons' state dir, relative to the base [`daemon_env`] enters.
 const STATE: &str = "s";
@@ -42,15 +49,29 @@ const SIGNAL_SETTLE: Duration = Duration::from_millis(500);
 const STARTER_SCRIPT: &str =
     "\"$0\" internal-server --dir \"$1\" > \"$2/id\" 2> \"$2/err\"; exec sleep 60";
 
+/// A variable the launch record [`daemon_env`] sets names, as a launcher names what it set.
+const LAUNCH_PROBE: &str = "WOLF_LAUNCH_PROBE";
+
+/// [`LAUNCH_PROBE`]'s value in this process, as the launcher set it.
+const LAUNCH_VALUE: &str = "launch";
+
+/// [`LAUNCH_PROBE`]'s value from before the launcher, which the launch record keeps.
+const PRIOR_VALUE: &str = "prior";
+
 /// Enters the base and points `WOLF_STATE_DIR` at [`STATE`], `WOLF_NVIM_BIN` at the pinned
 /// Neovim and `WOLF_INIT_LUA` at the harness's `init.lua`, once, before any helper can set the
-/// hermetic state dir.
+/// hermetic state dir. It also sets [`LAUNCH_PROBE`] to [`LAUNCH_VALUE`] and names it in the
+/// launch record, `WOLF_LAUNCH_ENV`, with [`PRIOR_VALUE`] as its prior, as a launcher does
+/// (`specs/terminal-panes.md#terminal-sessions`).
 fn daemon_env() {
     static ENV: Once = Once::new();
     ENV.call_once(|| {
         enter_server_base();
         std::env::set_var("WOLF_STATE_DIR", STATE);
         std::env::set_var("WOLF_INIT_LUA", server_init_lua());
+        std::env::set_var(LAUNCH_PROBE, LAUNCH_VALUE);
+        std::env::set_var(format!("WOLF_LAUNCH_PRIOR_{LAUNCH_PROBE}"), PRIOR_VALUE);
+        std::env::set_var("WOLF_LAUNCH_ENV", LAUNCH_PROBE);
     });
 }
 
@@ -230,4 +251,166 @@ fn start_server_returns_once_the_daemon_listens_and_its_end_removes_its_log() {
         .unwrap_or_else(|e| panic!("registry::socket_path failed: {e:?}"));
     wait_gone(&socket, "the ended daemon must remove its socket");
     wait_gone(&log, "a daemon that ended cleanly must remove its log");
+}
+
+/// Writes a `session_state` row for a fresh session in `dir`, whose saved tab is a lone edit pane
+/// on a file of `dir`, as a server that was killed leaves it, and returns the session.
+fn saved_session_in(dir: &Path) -> SessionId {
+    let file = dir.join("saved.md");
+    std::fs::write(&file, "# saved\n").expect("failed to write saved.md");
+    let directory = dir.to_string_lossy().into_owned();
+    let tab = Tab {
+        id: TabId::random(),
+        directory: directory.clone(),
+        content: TabContent {
+            root: Some(Node::Pane(Pane::Edit {
+                path: file.to_string_lossy().into_owned(),
+                cursor: None,
+                top_line: None,
+            })),
+            ..TabContent::default()
+        },
+    };
+    let session = SessionId::random();
+    assert!(
+        SessionStore::open(Path::new(STATE)).write(session, &directory, &tab),
+        "premise: session {session}'s row must be written"
+    );
+    session
+}
+
+/// The session the server on `session`'s socket answers a hello with, or why none answered.
+fn answering(session: SessionId) -> Result<SessionId, String> {
+    registry::connect(Path::new(STATE), session)
+        .map_err(|e| format!("{e:?}"))
+        .and_then(|stream| identify(stream).map_err(|e| format!("{e:?}")))
+        .map(|hello| hello.session)
+}
+
+/// N8. A directory with a saved session and no server opens that session, cold-started under its
+/// ID and not new, then finds it running; a directory with no session opens a new one.
+#[test]
+fn open_dir_cold_starts_a_saved_session_then_finds_it_running() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let state = Path::new(STATE);
+    let saved = saved_session_in(&dir);
+    ends.sessions.push(saved);
+
+    let first = registry::open_dir(state, &wolf_bin(), &dir)
+        .unwrap_or_else(|e| panic!("open_dir of a directory with a saved session failed: {e:?}"));
+    assert_eq!(
+        (first.session, first.fresh),
+        (saved, false),
+        "open_dir of a directory whose saved session {saved} no server runs must start that \
+         session and say it is not new, as (session, fresh); another session means the saved \
+         one was passed over, and fresh true means a front-end would seed it over its restore"
+    );
+    assert_eq!(
+        answering(saved),
+        Ok(saved),
+        "the server open_dir started must answer as the saved session {saved}"
+    );
+
+    let second = registry::open_dir(state, &wolf_bin(), &dir)
+        .unwrap_or_else(|e| panic!("a second open_dir failed: {e:?}"));
+    assert_eq!(
+        (second.session, second.fresh),
+        (saved, false),
+        "a second open_dir must find the running session {saved}, not new, as (session, fresh)"
+    );
+
+    let other = server_cwd();
+    let mut ends_other = EndsDaemons::new(other.clone());
+    let opened = registry::open_dir(state, &wolf_bin(), &other)
+        .unwrap_or_else(|e| panic!("open_dir of a directory with no session failed: {e:?}"));
+    ends_other.sessions.push(opened.session);
+    assert!(
+        opened.fresh && opened.session != saved,
+        "open_dir of a directory with no session must start a new one and say so; it answered \
+         session {} (the saved one is {saved}) and fresh {}",
+        opened.session,
+        opened.fresh
+    );
+
+    force_end(saved);
+    force_end(opened.session);
+}
+
+/// N9. `ensure` starts a session under its ID when no server runs it, and starts nothing when
+/// one does.
+#[test]
+fn ensure_starts_only_a_session_no_server_runs() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let state = Path::new(STATE);
+    let session = saved_session_in(&dir);
+    ends.sessions.push(session);
+    assert!(
+        !registry::running(state, session),
+        "premise: no server runs session {session} before ensure"
+    );
+
+    let started = registry::ensure(state, &wolf_bin(), session, &dir).map_err(|e| format!("{e:?}"));
+    assert_eq!(
+        started,
+        Ok(true),
+        "ensure of session {session}, which no server runs, must start it"
+    );
+    assert_eq!(
+        answering(session),
+        Ok(session),
+        "the server ensure started must answer as session {session}"
+    );
+
+    let again = registry::ensure(state, &wolf_bin(), session, &dir).map_err(|e| format!("{e:?}"));
+    assert_eq!(
+        again,
+        Ok(false),
+        "ensure of session {session}, which a server runs, must start nothing; Ok(true) or a \
+         refused start means it started a second server of the session"
+    );
+
+    force_end(session);
+}
+
+/// N10. A server `start_server` starts runs with its starter's launch record undone, so its
+/// Neovim reads each recorded variable's prior value.
+#[test]
+fn a_started_server_undoes_its_starters_launch_record() {
+    daemon_env();
+    let dir = server_cwd();
+    let mut ends = EndsDaemons::new(dir.clone());
+    let state = Path::new(STATE);
+    assert_eq!(
+        std::env::var(LAUNCH_PROBE).as_deref(),
+        Ok(LAUNCH_VALUE),
+        "premise: the starter runs with the launcher's {LAUNCH_PROBE}"
+    );
+
+    let session = registry::start_server(&wolf_bin(), &dir, None)
+        .unwrap_or_else(|e| panic!("registry::start_server failed: {e:?}"));
+    ends.sessions.push(session);
+    let stream = registry::connect(state, session)
+        .unwrap_or_else(|e| panic!("registry::connect to session {session} failed: {e:?}"));
+    let (wake, waiter) = wake_channel();
+    let client = SessionClient::connect(stream, wake, ClientOptions::default())
+        .unwrap_or_else(|e| panic!("SessionClient::connect to session {session} failed: {e:?}"));
+    waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
+
+    let probe = server_cwd().join("probe");
+    let read = probe_values(&client, &[&format!("${LAUNCH_PROBE}")], &probe);
+    assert_eq!(
+        read,
+        vec![PRIOR_VALUE.to_owned()],
+        "the started server's Neovim must read {LAUNCH_PROBE} as its prior {PRIOR_VALUE:?}; \
+         {LAUNCH_VALUE:?} means the server kept its starter's launch record, so a server an app \
+         starts runs with what the app's launcher set, and \"\" that the variable was removed"
+    );
+
+    drop(client);
+    drop(waiter);
+    force_end(session);
 }

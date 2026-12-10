@@ -4,8 +4,8 @@ import XCTest
 
 @testable import WolfKeyMap
 
-/// `CloseTabSeam.decision(confirmed:liveness:ask:)`, the decision `windowShouldClose(_:)`
-/// makes.
+/// `CloseTabSeam.decision(confirmed:liveness:detaches:ask:)`, the decision
+/// `windowShouldClose(_:)` makes.
 final class CloseTabSeamTests: XCTestCase {
 
   /// One row per case: the inputs, then the decision the seam must give and how many times it
@@ -74,6 +74,29 @@ final class CloseTabSeamTests: XCTestCase {
         asks, row.asks,
         "\(row.name) must ask Neovim \(row.asks) time(s): an ask of a dead or stalled Neovim, or"
           + " of a confirmed close, means a guard is missing; more than one means it asks twice")
+    }
+  }
+
+  /// M1: a tab that detaches from its session closes with nothing asked, whatever its Neovim's
+  /// liveness, since its close loses nothing and its teardown detaches.
+  func testADetachingTabClosesUnasked() {
+    for liveness in [NvimLiveness.alive, .notResponding, .dead] {
+      var asks = 0
+      let got = CloseTabSeam.decision(
+        confirmed: false, liveness: liveness, detaches: true,
+        ask: {
+          asks += 1
+          return .refused
+        })
+      XCTAssertEqual(
+        got, .close,
+        "a detaching tab whose Neovim is \(liveness) and would refuse must close: .keep means the"
+          + " refusal kept a tab whose close loses nothing; .closeUnchecked that it was taken"
+          + " for a tab whose Neovim ends with it")
+      XCTAssertEqual(
+        asks, 0,
+        "a detaching tab whose Neovim is \(liveness) must not be asked; \(asks) asks mean its"
+          + " Neovim's check ran on a close that detaches")
     }
   }
 

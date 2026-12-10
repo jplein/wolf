@@ -62,6 +62,29 @@ final class WindowCloseSeamTests: XCTestCase {
     }
   }
 
+  /// M2: a tab that detaches from its session is clean to Close Window and Quit, with nothing
+  /// asked, whatever its Neovim's liveness, since closing it loses nothing.
+  func testADetachingTabIsCleanUnasked() {
+    for liveness in [NvimLiveness.alive, .notResponding, .dead] {
+      var asks = 0
+      let got = WindowCloseSeam.tabUnsaved(
+        liveness: liveness, detaches: true,
+        ask: {
+          asks += 1
+          return .unsaved
+        })
+      XCTAssertEqual(
+        got, .clean,
+        "a detaching tab whose Neovim is \(liveness) and holds unsaved changes must be .clean:"
+          + " .unsaved refuses a close that loses nothing; .unreachable means it was taken for a"
+          + " tab whose Neovim ends with it")
+      XCTAssertEqual(
+        asks, 0,
+        "a detaching tab whose Neovim is \(liveness) must not be asked; \(asks) asks mean its"
+          + " Neovim's check ran on a close that detaches")
+    }
+  }
+
   /// A window's answers in tab order, the decision, and the indices that must be pulled.
   private typealias WindowRow = (
     name: String, tabs: [TabUnsaved], want: WindowCloseSeam.WindowClose, pulled: [Int]

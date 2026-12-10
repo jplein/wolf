@@ -17,7 +17,9 @@
 //! `specs/application-state.md#size-limits-and-pruning`.
 //!
 //! The store keeps each tab's session: the one its reference was read with, else one it mints the
-//! first time it joins the tab. A version-1 `window_state`, which holds each tab whole, migrates
+//! first time it joins the tab. A tab a session server serves ([`AppStateStore::serve_tab`])
+//! names that server's session, whose row and whose directory's project state the server writes,
+//! so the store writes neither (`specs/application-state.md#4-saving`). A version-1 `window_state`, which holds each tab whole, migrates
 //! in place to references and rows when the store opens.
 //!
 //! The tables are state tables (see the `db` module): one written by a newer build is neither
@@ -86,7 +88,8 @@ struct Posted {
 /// last submitted, the posted tabs, and the joined, sanitized tree with its recency, which the
 /// writer writes. `generation` counts changed trees; `written` is the highest generation whose
 /// write was attempted, failures included, so `flush` cannot hang on a bad disk. `sessions` is
-/// each tab's session, and `saved_sessions` the sessions whose rows the last committed write held.
+/// each tab's session, `served` the tabs a session server serves, and `saved_sessions` the
+/// sessions whose rows the last committed write held.
 struct Cell {
     windows: Vec<WindowEntry>,
     submitted_recency: Vec<Vec<usize>>,
@@ -97,6 +100,7 @@ struct Cell {
     generation: u64,
     written: u64,
     sessions: HashMap<TabId, SessionId>,
+    served: HashSet<TabId>,
     saved_sessions: HashSet<SessionId>,
 }
 
@@ -177,6 +181,7 @@ impl AppStateStore {
                 generation: 0,
                 written: 0,
                 sessions: HashMap::new(),
+                served: HashSet::new(),
                 saved_sessions: HashSet::new(),
             }),
             cond: Condvar::new(),
@@ -334,6 +339,26 @@ impl AppStateStore {
         if cell.join() {
             self.inner.cond.notify_all();
         }
+    }
+
+    /// Makes tab `id` name `session`, a session server's, and joins as [`set_tab`](Self::set_tab)
+    /// does. The store writes neither that session's row nor the project state of a directory
+    /// holding a served tab, since the server writes both, and never deletes the row.
+    pub fn serve_tab(&self, id: TabId, session: SessionId) {
+        let mut cell = self.inner.cell.lock();
+        cell.sessions.insert(id, session);
+        cell.served.insert(id);
+        if cell.join() {
+            self.inner.cond.notify_all();
+        }
+    }
+
+    /// The session tab `id` names: the one its reference was read with by
+    /// [`window_state`](Self::window_state), the one [`serve_tab`](Self::serve_tab) gave it, or
+    /// the one the store minted for it. `None` before any.
+    #[must_use]
+    pub fn tab_session(&self, id: TabId) -> Option<SessionId> {
+        self.inner.cell.lock().sessions.get(&id).copied()
     }
 
     /// Forgets the tab of the core with ID `id`, whose core has gone: at once when the windows
@@ -534,18 +559,27 @@ fn writer_loop(inner: &Arc<Inner>) {
             }
         }
         std::thread::sleep(WRITE_COALESCE_DELAY);
-        let (state, recency, sessions, saved_sessions, target) = {
+        let (state, recency, sessions, served, saved_sessions, target) = {
             let cell = inner.cell.lock();
             (
                 cell.state.clone(),
                 cell.recency.clone(),
                 cell.sessions.clone(),
+                cell.served.clone(),
                 cell.saved_sessions.clone(),
                 cell.generation,
             )
         };
-        let written =
-            state.map(|state| write(&inner.table, &state, &recency, &sessions, &saved_sessions));
+        let written = state.map(|state| {
+            write(
+                &inner.table,
+                &state,
+                &recency,
+                &sessions,
+                &served,
+                &saved_sessions,
+            )
+        });
         let mut cell = inner.cell.lock();
         match written {
             Some(Some(rows)) => cell.saved_sessions = rows,
@@ -584,7 +618,8 @@ fn session_rows(
 /// Writes `state` in one immediate transaction: the window state first, as references to the
 /// sessions `sessions` gives its tabs, then each folder tab's `session_state` row, sharing one
 /// fresh `last_used`, then the deletion of the row of each of `saved_sessions` this write does
-/// not hold, then every chosen project state with one fresh `last_used`, then the prune. A
+/// not hold, then every chosen project state with one fresh `last_used`, then the prune. A tab of
+/// `served` contributes no row and no project state, and its session's row is never deleted. A
 /// table written by a newer build is skipped, and no row is written or deleted while the window
 /// state is, since no reference of this store's would name it.
 ///
@@ -596,9 +631,22 @@ fn write(
     state: &WindowState,
     recency: &[Vec<usize>],
     sessions: &HashMap<TabId, SessionId>,
+    served: &HashSet<TabId>,
     saved_sessions: &HashSet<SessionId>,
 ) -> Option<HashSet<SessionId>> {
     let saved = app_state::saved_windows(state, sessions, canonical_home());
+    let served_sessions: HashSet<SessionId> = served
+        .iter()
+        .filter_map(|id| sessions.get(id))
+        .copied()
+        .collect();
+    let served_dirs: HashSet<String> = state
+        .windows
+        .iter()
+        .flat_map(|window| &window.tabs)
+        .filter(|tab| served.contains(&tab.id))
+        .map(|tab| tab.directory.clone())
+        .collect();
     let serialized = serde_json::to_string(&saved).and_then(|window_json| {
         let rows = if table.is_newer(&WINDOW_STATE) {
             Vec::new()
@@ -607,20 +655,25 @@ fn write(
         };
         Ok((window_json, rows))
     });
-    let (window_json, rows) = match serialized {
+    let (window_json, mut rows) = match serialized {
         Ok(serialized) => serialized,
         Err(e) => {
             tracing::debug!(error = %e, "could not serialize the window state");
             return None;
         }
     };
+    rows.retain(|(session, _, _)| !served_sessions.contains(session));
     let held: HashSet<SessionId> = rows.iter().map(|(session, _, _)| *session).collect();
     let stale: Vec<SessionId> = if table.is_newer(&WINDOW_STATE) {
         Vec::new()
     } else {
-        saved_sessions.difference(&held).copied().collect()
+        saved_sessions
+            .difference(&held)
+            .filter(|session| !served_sessions.contains(session))
+            .copied()
+            .collect()
     };
-    let projects: Vec<(String, String)> = app_state::project_states(state, recency)
+    let mut projects: Vec<(String, String)> = app_state::project_states(state, recency)
         .into_iter()
         .filter_map(
             |(directory, project)| match serde_json::to_string(&project) {
@@ -632,6 +685,7 @@ fn write(
             },
         )
         .collect();
+    projects.retain(|(directory, _)| !served_dirs.contains(directory));
     let committed = table.with_conn(|conn| {
         let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
         if !table.is_newer(&WINDOW_STATE) {

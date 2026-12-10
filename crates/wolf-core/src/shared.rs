@@ -122,6 +122,14 @@ pub(crate) type SharedFocusLedger = Arc<Mutex<FocusLedger>>;
 /// pushing one does not bump the snapshot `seq`.
 pub type CommandQueue = Arc<Mutex<VecDeque<Command>>>;
 
+/// A shared cell holding a session end a `wolf_end_session` notification asked for, with whether
+/// it was forced, until a session server takes it with
+/// [`WolfCore::take_end_request`](crate::api::WolfCore::take_end_request).
+///
+/// Built as [`CommandQueue`] is: the redraw handler's effects set it, and it is no part of the
+/// render snapshot.
+pub(crate) type EndRequest = Arc<Mutex<Option<bool>>>;
+
 /// A shared cell holding the captive Neovim's current working directory.
 ///
 /// Owned by [`crate::api::WolfCore`] and cloned into the

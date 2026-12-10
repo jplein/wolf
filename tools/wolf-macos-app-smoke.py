@@ -8,6 +8,10 @@ only through Neovim: a two-line prelude (``PRELUDE_LUA``) opens a socket before 
 bundled ``init.lua``, and the bundle's own ``nvim`` evaluates one expression per call through
 ``--server <sock> --remote-expr``. It reads back only Neovim window sizes and the window state.
 
+The app runs its tabs in process (``WOLF_IN_PROCESS=1``): through session servers its Quit would
+leave their daemons running, and its relaunch would reattach the live session rather than
+restore the zoom R2 checks.
+
 Every Wolf Ex command is an ``rpcnotify`` on core's channel, captured when core calls
 ``wolf_setup_commands`` after the init file loads, so one issued by a second RPC client takes
 the route a typed one does: ``wolf_command`` ->
@@ -528,6 +532,7 @@ def app_env(run: RunDir, bundle: Bundle, sock: str) -> Dict[str, str]:
             "WOLF_STATE_DIR": run.state,
             "WOLF_CONFIG_DIR": run.config,
             "WOLF_INIT_LUA": os.path.join(run.init, "smoke_init.lua"),
+            "WOLF_IN_PROCESS": "1",
             "WOLF_APP_SMOKE_SOCKET": sock,
             "WOLF_APP_SMOKE_BUNDLED_INIT": bundle.bundled_init,
             "SHELL": "/bin/sh",

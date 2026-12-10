@@ -63,18 +63,22 @@ mod search;
 mod terminal;
 mod toast;
 
-use std::cell::RefCell;
-use std::path::PathBuf;
+use std::cell::{Cell, RefCell};
+use std::ops::Deref;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use wolf_core::app_state as app;
+use wolf_core::session::protocol::EndReply;
+use wolf_core::session::registry::{self, RegistryError};
+use wolf_core::session::{list_sessions, SessionListing};
 use wolf_core::{
-    project_directory, AppStateStore, BufInfo, Command, CommandMru, CoreConfig, FileSearch,
-    GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget, OpenWait, PaletteWindow,
-    Queued, ResolvedStyle, Rgb, SearchSession, TabId, TakenCommand, TerminalFrame, WakeFn,
-    WindowCommand, WindowId, WolfCore,
+    project_directory, AppStateStore, BufInfo, ClientOptions, Command, CommandMru, CoreApi,
+    CoreConfig, FileSearch, GridFrame, HighlightTable, OpenListener, OpenRequest, OpenTarget,
+    OpenWait, PaletteWindow, Queued, ResolvedStyle, Rgb, SearchSession, SessionClient, SessionId,
+    TabId, TakenCommand, TerminalFrame, WakeFn, WindowCommand, WindowId, WolfCore,
 };
 
 use discriminants::{
@@ -183,6 +187,64 @@ mod ffi {
             cols: u16,
             rows: u16,
         ) -> Option<WolfCoreHandle>;
+        // Starts a session server inside the app, owned by the handle, which ends it when the tab
+        // closes: an empty tab's. None on error.
+        fn wolf_ffi_start_served(
+            init_lua: String,
+            cwd: String,
+            cols: u16,
+            rows: u16,
+        ) -> Option<WolfCoreHandle>;
+        // Attaches to the running session `session` as tab `tab_id`; the handle detaches when it
+        // shuts down. None, logged, when the session does not answer or speaks another version.
+        fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle>;
+    }
+
+    extern "Rust" {
+        // Open Folder's session for `dir`: running, else its saved one started, else a new one
+        // started with the `wolf` binary. Blocks on a start; callable off the main thread.
+        fn wolf_ffi_session_open(wolf: String, dir: String) -> FfiSessionTarget;
+        // Starts session `session` in `dir` with `wolf` when no server runs it; never fresh.
+        // Blocks on a start; callable off the main thread.
+        fn wolf_ffi_session_ensure(wolf: String, session: String, dir: String) -> FfiSessionTarget;
+        // Whether a server answers on session `session`'s socket.
+        fn wolf_ffi_session_running(session: String) -> bool;
+        // The running sessions, then the saved ones; identifies each server, so call it off the
+        // main thread.
+        fn wolf_ffi_list_sessions() -> Vec<FfiSessionListing>;
+    }
+
+    extern "Rust" {
+        type FfiSessionTarget;
+
+        // The session, "" when it could not be opened or started.
+        fn session(&self) -> String;
+        // Whether it is new, so it restored nothing and the tab is to be seeded.
+        fn fresh(&self) -> bool;
+        // Why it could not be opened or started; "" on success.
+        fn error(&self) -> String;
+    }
+
+    extern "Rust" {
+        type FfiSessionListing;
+
+        fn id(&self) -> String;
+        fn dir(&self) -> String;
+        // Whether a server runs it; false for a saved session.
+        fn running(&self) -> bool;
+    }
+
+    extern "Rust" {
+        type FfiEndReply;
+
+        // Whether the session ended; every other field is false or empty then.
+        fn ended(&self) -> bool;
+        // Whether an unsaved buffer refused the end.
+        fn unsaved(&self) -> bool;
+        // Whether a Neovim waiting on the user refused it.
+        fn waiting(&self) -> bool;
+        // The running programs that refused it.
+        fn programs(&self) -> Vec<String>;
     }
 
     extern "Rust" {
@@ -318,6 +380,24 @@ mod ffi {
         // Like `shutdown`, but kills Neovim rather than asking it to quit, so the swap files of its
         // unsaved buffers survive: for a close the tab's Neovim did not check.
         fn kill(&self);
+        // Whether the handle is attached to a session server, so `shutdown`, `kill` and a caught
+        // panic detach it and leave the session running.
+        fn detaches(&self) -> bool;
+        // The attached session's ID, "" for a handle that is not attached.
+        fn session_id(&self) -> String;
+        // The attached session's directory, as its server answered; "" when not attached.
+        fn session_dir(&self) -> String;
+        // Whether the session ended, here or in another client: the tab closes unasked.
+        fn session_ended(&self) -> bool;
+        // Whether the connection to the session's server was lost without the session ending.
+        fn connection_lost(&self) -> bool;
+        // Whether the client drives the session; true but for a client another took it from.
+        fn is_driver(&self) -> bool;
+        // Makes the client the session's driver once the server takes it.
+        fn take_driver(&self);
+        // Ends the session, refusing an unsaved buffer, a waiting Neovim or a running program
+        // unless `force`. The default, not ended, for a handle that is not on a server.
+        fn end_session(&self, force: bool) -> FfiEndReply;
         // A streaming file search over the core's cwd, fed by the file-search wake. Infallible:
         // empty-backed when the core is gone.
         fn start_file_search(&self) -> FfiFileSearch;
@@ -982,6 +1062,12 @@ mod ffi {
         // Records the window holding the keyboard in the shared store, "" for none. Saves
         // nothing.
         fn wolf_ffi_app_state_set_focused(window: String);
+        // The session tab `tab_id` names in the shared store, "" for none: the one its reference
+        // was read with, after `wolf_ffi_app_state_window_state`.
+        fn wolf_ffi_app_state_tab_session(tab_id: String) -> String;
+        // Makes tab `tab_id` name `session`, a session server's, whose row and project state the
+        // store then never writes.
+        fn wolf_ffi_app_state_serve_tab(tab_id: String, session: String);
     }
 
     extern "Rust" {
@@ -2186,6 +2272,32 @@ pub fn wolf_ffi_app_state_set_focused(window: String) {
     })
 }
 
+/// The session tab `tab_id` names in the shared store, through [`AppStateStore::tab_session`]:
+/// at launch, after [`wolf_ffi_app_state_window_state`], the one its reference was read with.
+/// `""` for none, for an ID that does not parse, and with no store.
+#[must_use]
+pub fn wolf_ffi_app_state_tab_session(tab_id: String) -> String {
+    guarded(None, String::new(), || {
+        TabId::parse(&tab_id)
+            .zip(shared_app_state())
+            .and_then(|(id, store)| store.tab_session(id))
+            .map(|session| session.to_string())
+            .unwrap_or_default()
+    })
+}
+
+/// Makes tab `tab_id` name `session`, a session server's, in the shared store, through
+/// [`AppStateStore::serve_tab`]: for a tab whose server writes its own row, such as one that
+/// failed to attach at launch. A no-op for an ID that does not parse and with no store.
+pub fn wolf_ffi_app_state_serve_tab(tab_id: String, session: String) {
+    guarded(None, (), || {
+        let ids = TabId::parse(&tab_id).zip(SessionId::parse(&session));
+        if let (Some((id, session)), Some(store)) = (ids, shared_app_state()) {
+            store.serve_tab(id, session);
+        }
+    })
+}
+
 /// Blocks until the pending app-state write has been attempted, bounded by
 /// `STATE_FLUSH_TIMEOUT`. Returns whether it was in time; `true` with no store.
 #[must_use]
@@ -2313,7 +2425,8 @@ pub struct FfiProjectState {
 /// shut-down core. A caught panic is logged with the call site. When `core` is
 /// given, the panic also kills that core as [`WolfCoreHandle::kill`] does and fires its wake, so
 /// every later call on it returns its neutral value and [`WolfCoreHandle::liveness`] reads
-/// `DEAD`.
+/// `DEAD`. A handle attached to a session server is detached instead, leaving the session
+/// running, and reads [`WolfCoreHandle::connection_lost`], so its tab reconnects.
 #[track_caller]
 pub fn guarded<T>(core: Option<&WolfCoreHandle>, neutral: T, body: impl FnOnce() -> T) -> T {
     let site = std::panic::Location::caller();
@@ -2336,18 +2449,99 @@ pub fn guarded<T>(core: Option<&WolfCoreHandle>, neutral: T, body: impl FnOnce()
 
 // --- Opaque handles ---
 
-/// An opaque, main-thread-only handle to a live [`WolfCore`].
+/// The core a [`WolfCoreHandle`] drives: in process, or a session server's client.
+pub(crate) enum HandleCore {
+    /// A [`WolfCore`] in process, which ends with the tab.
+    Local(Box<WolfCore>),
+    /// A session server's client. `detaches` for a daemon's session, which outlives the tab; not
+    /// for a server the client owns, which ends with it.
+    Session {
+        /// The client.
+        client: Box<SessionClient>,
+        /// Whether the handle's teardown detaches rather than ends the session.
+        detaches: bool,
+    },
+}
+
+impl Deref for HandleCore {
+    type Target = dyn CoreApi;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Local(core) => &**core,
+            Self::Session { client, .. } => &**client,
+        }
+    }
+}
+
+impl HandleCore {
+    /// Whether the handle's teardown detaches from a session that goes on.
+    pub(crate) fn detaches(&self) -> bool {
+        matches!(self, Self::Session { detaches: true, .. })
+    }
+
+    /// Detaches from the session; an in-process core, which has no session, is shut down.
+    pub(crate) fn detach(self) {
+        match self {
+            Self::Local(core) => {
+                if let Err(e) = (*core).shutdown() {
+                    tracing::warn!("wolf-ffi: core shutdown failed: {e}");
+                }
+            }
+            Self::Session { client, .. } => (*client).detach(),
+        }
+    }
+
+    /// Shuts the core down as [`CoreApi::shutdown`] does: an owned server's session ends.
+    pub(crate) fn shutdown(self) -> Result<(), wolf_core::CoreError> {
+        match self {
+            Self::Local(core) => (*core).shutdown(),
+            Self::Session { client, .. } => (*client).shutdown(),
+        }
+    }
+
+    /// Kills the core as [`CoreApi::kill`] does, keeping its swap files.
+    pub(crate) fn kill(self) {
+        match self {
+            Self::Local(core) => (*core).kill(),
+            Self::Session { client, .. } => (*client).kill(),
+        }
+    }
+}
+
+/// An opaque, main-thread-only handle to a live core: a [`WolfCore`] in process, or a session
+/// server's [`SessionClient`] ([`HandleCore`]).
 ///
 /// [`WolfCore`] is not `Send`; this handle and every method on it are used only on
 /// the AppKit main thread. The interior `RefCell<Option<…>>` lets
 /// [`shutdown`](WolfCoreHandle::shutdown) take the core out by value (it consumes
 /// `self`) while the bridge only ever hands Swift a `&self`. A call that panics has
-/// [`guarded`] take the core out and kill it, so the handle then reads as shut down.
+/// [`guarded`] take the core out and kill it, or detach it from its session, so the handle then
+/// reads as shut down.
 pub struct WolfCoreHandle {
-    core: RefCell<Option<WolfCore>>,
+    core: RefCell<Option<HandleCore>>,
     /// The per-core wake-routing identity token minted at [`wolf_ffi_start`],
     /// captured by the core's [`WakeFn`] and carried to the front-end callback.
     wake_token: u64,
+    /// The session attached to by [`wolf_ffi_attach`], `None` for any other handle.
+    session: Option<SessionId>,
+    /// That session's directory, as its server answered the hello; `""` for no session.
+    session_dir: String,
+    /// Set when a caught panic detached the handle, which reads its connection lost.
+    lost: Cell<bool>,
+}
+
+impl WolfCoreHandle {
+    /// A handle over `core`, whose wakes carry `wake_token`, attached to no session.
+    fn new(core: HandleCore, wake_token: u64) -> Self {
+        Self {
+            core: RefCell::new(Some(core)),
+            wake_token,
+            session: None,
+            session_dir: String::new(),
+            lost: Cell::new(false),
+        }
+    }
 }
 
 /// Starts the core. `init_lua` and `cwd` are filesystem paths (mirroring
@@ -2379,16 +2573,292 @@ pub fn wolf_ffi_start(
         };
         let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
         match WolfCore::start(cfg, registered_wake(wake_token)) {
-            Ok(core) => Some(WolfCoreHandle {
-                core: RefCell::new(Some(core)),
+            Ok(core) => Some(WolfCoreHandle::new(
+                HandleCore::Local(Box::new(core)),
                 wake_token,
-            }),
+            )),
             Err(e) => {
                 tracing::error!("wolf-ffi: WolfCore::start failed: {e}");
                 None
             }
         }
     })
+}
+
+/// Starts a session server inside the app over a core configured as [`wolf_ffi_start`]
+/// configures one, and connects to it. The handle owns the server, so the session ends when the
+/// handle shuts down or is killed, as an in-process core does: an empty tab's
+/// (`specs/application-state.md#8-one-neovim-per-tab`). It writes no saved state and no socket
+/// lists it. `None`, logged, on any startup error.
+#[must_use]
+pub fn wolf_ffi_start_served(
+    init_lua: String,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+) -> Option<WolfCoreHandle> {
+    guarded(None, None, || {
+        wolf_core::init_tracing();
+        let cfg = CoreConfig {
+            init_lua: PathBuf::from(init_lua),
+            cols,
+            rows,
+            cwd: PathBuf::from(cwd),
+            terminfo_dir: wolf_core::terminfo_dir_from_env(),
+        };
+        let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let wake = registered_wake(wake_token);
+        match SessionClient::start_in_process(cfg, wake, ClientOptions::default()) {
+            Ok(client) => {
+                let core = HandleCore::Session {
+                    client: Box::new(client),
+                    detaches: false,
+                };
+                Some(WolfCoreHandle::new(core, wake_token))
+            }
+            Err(e) => {
+                tracing::error!("wolf-ffi: a served core did not start: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// Attaches to the running session `session` under the state directory, showing it in tab
+/// `tab_id`, which its hello carries. The handle detaches when it shuts down, is killed or
+/// catches a panic, and the session goes on (`specs/application-state.md#9-closing-a-window-and-quitting`).
+/// `None`, logged, when `session` does not parse, no server answers on its socket, or the server
+/// speaks another protocol version.
+#[must_use]
+pub fn wolf_ffi_attach(session: String, tab_id: String) -> Option<WolfCoreHandle> {
+    guarded(None, None, || {
+        wolf_core::init_tracing();
+        let Some(id) = SessionId::parse(&session) else {
+            tracing::warn!("wolf-ffi: cannot attach to {session:?}, not a session ID");
+            return None;
+        };
+        let state = wolf_core::state_dir()?;
+        let stream = match registry::connect(&state, id) {
+            Ok(stream) => stream,
+            Err(e) => {
+                tracing::warn!("wolf-ffi: session {id} did not answer: {e}");
+                return None;
+            }
+        };
+        let wake_token = NEXT_WAKE_TOKEN.fetch_add(1, Ordering::Relaxed);
+        let opts = ClientOptions {
+            tab: TabId::parse(&tab_id),
+            ..ClientOptions::default()
+        };
+        match SessionClient::connect(stream, registered_wake(wake_token), opts) {
+            Ok(client) => {
+                let session_dir = client.hello().dir.clone();
+                let core = HandleCore::Session {
+                    client: Box::new(client),
+                    detaches: true,
+                };
+                Some(WolfCoreHandle {
+                    session: Some(id),
+                    session_dir,
+                    ..WolfCoreHandle::new(core, wake_token)
+                })
+            }
+            Err(e) => {
+                tracing::warn!("wolf-ffi: attaching to session {id} failed: {e}");
+                None
+            }
+        }
+    })
+}
+
+/// A session [`wolf_ffi_session_open`] or [`wolf_ffi_session_ensure`] found or started (opaque
+/// to Swift).
+pub struct FfiSessionTarget {
+    session: Option<SessionId>,
+    fresh: bool,
+    error: String,
+}
+
+impl FfiSessionTarget {
+    /// The target `result` answers, its error logged as `what`.
+    fn from_result(what: &str, result: Result<(SessionId, bool), RegistryError>) -> Self {
+        match result {
+            Ok((session, fresh)) => Self {
+                session: Some(session),
+                fresh,
+                error: String::new(),
+            },
+            Err(e) => {
+                tracing::warn!("wolf-ffi: {what} failed: {e}");
+                Self {
+                    session: None,
+                    fresh: false,
+                    error: e.to_string(),
+                }
+            }
+        }
+    }
+
+    /// The neutral target of a call that panicked.
+    fn panicked() -> Self {
+        Self {
+            session: None,
+            fresh: false,
+            error: "the call panicked".to_owned(),
+        }
+    }
+
+    /// The session, `""` when none could be opened or started.
+    #[must_use]
+    pub fn session(&self) -> String {
+        guarded(None, String::new(), || {
+            self.session.map(|id| id.to_string()).unwrap_or_default()
+        })
+    }
+
+    /// Whether the session is new, so it restored nothing.
+    #[must_use]
+    pub fn fresh(&self) -> bool {
+        guarded(None, false, || self.fresh)
+    }
+
+    /// Why no session could be opened or started; `""` on success.
+    #[must_use]
+    pub fn error(&self) -> String {
+        guarded(None, String::new(), || self.error.clone())
+    }
+}
+
+/// One session [`wolf_ffi_list_sessions`] lists (opaque to Swift).
+pub struct FfiSessionListing {
+    listing: SessionListing,
+}
+
+impl FfiSessionListing {
+    /// The session's ID.
+    #[must_use]
+    pub fn id(&self) -> String {
+        guarded(None, String::new(), || self.listing.id.to_string())
+    }
+
+    /// The session's directory.
+    #[must_use]
+    pub fn dir(&self) -> String {
+        guarded(None, String::new(), || self.listing.dir.clone())
+    }
+
+    /// Whether a server runs the session; `false` for a saved one.
+    #[must_use]
+    pub fn running(&self) -> bool {
+        guarded(None, false, || self.listing.running)
+    }
+}
+
+/// A server's answer to [`WolfCoreHandle::end_session`] (opaque to Swift). The default is not
+/// ended, with no reason.
+#[derive(Default)]
+pub struct FfiEndReply {
+    reply: EndReply,
+}
+
+impl From<EndReply> for FfiEndReply {
+    fn from(reply: EndReply) -> Self {
+        Self { reply }
+    }
+}
+
+impl FfiEndReply {
+    /// Whether the session ended.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        guarded(None, false, || self.reply.ended)
+    }
+
+    /// Whether an unsaved buffer refused the end.
+    #[must_use]
+    pub fn unsaved(&self) -> bool {
+        guarded(None, false, || self.reply.unsaved)
+    }
+
+    /// Whether a Neovim waiting on the user refused the end.
+    #[must_use]
+    pub fn waiting(&self) -> bool {
+        guarded(None, false, || self.reply.waiting)
+    }
+
+    /// The running programs that refused the end.
+    #[must_use]
+    pub fn programs(&self) -> Vec<String> {
+        guarded(None, Vec::new(), || self.reply.programs.clone())
+    }
+}
+
+/// Open Folder's session for `dir` under the state directory, through
+/// [`registry::open_dir`]: the directory's running session, else its saved one started under its
+/// ID with the `wolf` binary, else a new one, [`FfiSessionTarget::fresh`]. Blocks while a server
+/// starts, and needs no core, so it may run off the main thread.
+#[must_use]
+pub fn wolf_ffi_session_open(wolf: String, dir: String) -> FfiSessionTarget {
+    guarded(None, FfiSessionTarget::panicked(), || {
+        let result = wolf_core::state_dir()
+            .ok_or_else(no_state)
+            .and_then(|state| registry::open_dir(&state, Path::new(&wolf), Path::new(&dir)))
+            .map(|opened| (opened.session, opened.fresh));
+        FfiSessionTarget::from_result("opening a folder's session", result)
+    })
+}
+
+/// Starts session `session` in `dir` with the `wolf` binary when no server answers on its
+/// socket, through [`registry::ensure`], which restores its saved tab. The target is never
+/// fresh. Blocks while a server starts, and needs no core, so it may run off the main thread.
+#[must_use]
+pub fn wolf_ffi_session_ensure(wolf: String, session: String, dir: String) -> FfiSessionTarget {
+    guarded(None, FfiSessionTarget::panicked(), || {
+        let result = SessionId::parse(&session)
+            .ok_or_else(|| RegistryError::Start(format!("{session:?} is not a session ID")))
+            .and_then(|id| {
+                let state = wolf_core::state_dir().ok_or_else(no_state)?;
+                registry::ensure(&state, Path::new(&wolf), id, Path::new(&dir))?;
+                Ok((id, false))
+            });
+        FfiSessionTarget::from_result("starting a saved session", result)
+    })
+}
+
+/// Whether a server answers on session `session`'s socket, through [`registry::running`].
+/// `false` for an ID that does not parse. Needs no core.
+#[must_use]
+pub fn wolf_ffi_session_running(session: String) -> bool {
+    guarded(None, false, || {
+        let Some(id) = SessionId::parse(&session) else {
+            return false;
+        };
+        wolf_core::state_dir().is_some_and(|state| registry::running(&state, id))
+    })
+}
+
+/// The sessions of the state directory, through [`wolf_core::session::list_sessions`]: the
+/// running ones, then the saved ones. It identifies each server, waiting up to
+/// [`registry::IDENTIFY_TIMEOUT`] for a wedged one, and needs no core, so call it off the main
+/// thread.
+#[must_use]
+pub fn wolf_ffi_list_sessions() -> Vec<FfiSessionListing> {
+    guarded(None, Vec::new(), || {
+        wolf_core::state_dir().map_or_else(Vec::new, |state| {
+            list_sessions(&state)
+                .into_iter()
+                .map(|listing| FfiSessionListing { listing })
+                .collect()
+        })
+    })
+}
+
+/// The error of a session function with no state directory.
+fn no_state() -> RegistryError {
+    RegistryError::Io(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "no state directory: set WOLF_STATE_DIR or HOME",
+    ))
 }
 
 // --- FfiCell: one resolved grid cell (opaque to Swift) ---

@@ -26,10 +26,10 @@ use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use common::{
-    config, config_in, ex_command, fresh_cwd, hermetic_state_dir, insert_text, interactive_sh,
-    join_within, open_session, poll_until, run_line, serve, split_by_op, start_served_panes,
-    wait_for_text, wake_channel, RawConnection, Served, DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT,
-    POLL_INTERVAL,
+    busy_terminal, config, config_in, ex_command, fresh_cwd, hermetic_state_dir, insert_text,
+    interactive_sh, join_within, open_session, poll_until, run_line, serve, split_by_op,
+    start_served_panes, wait_for_text, wait_running, wake_channel, RawConnection, Served,
+    DEFAULT_COLS, DEFAULT_ROWS, FLUSH_TIMEOUT, POLL_INTERVAL,
 };
 use wolf_core::app_state::{Frame, Tab, TabEntry, WindowEntry};
 use wolf_core::session::protocol::{
@@ -39,7 +39,7 @@ use wolf_core::session::{end_session, identify};
 use wolf_core::{
     AppStateStore, ClientOptions, Command, CoreApi, InputEvent, Liveness, OpenClient, OpenListener,
     OpenReply, OpenRequest, PaneOp, ServerOptions, SessionClient, SessionId, SessionServer,
-    SplitOrientation, TabId, TerminalId, TerminalTarget, WakeFn, WindowId,
+    SplitOrientation, TabId, TerminalTarget, WakeFn, WindowId,
 };
 
 /// A terminal split beside the current window.
@@ -98,31 +98,6 @@ fn serve_in(cwd: PathBuf, opts: ServerOptions) -> Served {
 fn identify_server(server: &SessionServer) -> HelloReply {
     let stream = server.connect().expect("SessionServer::connect failed");
     identify(stream).unwrap_or_else(|e| panic!("session::identify failed: {e:?}"))
-}
-
-/// Polls until `client`'s terminal list reports `id`'s program as `running`.
-fn wait_running(served: &Served, id: TerminalId, running: bool) {
-    poll_until(
-        &served.waiter,
-        &format!("terminal_list to report a program running in {id:?}: {running}"),
-        || {
-            served
-                .client
-                .terminal_list()
-                .into_iter()
-                .find(|info| info.id == id)
-                .map(|info| info.running)
-        },
-        |seen| *seen == Some(running),
-    );
-}
-
-/// A terminal through `served`'s client whose shell runs `sleep` in the foreground.
-fn busy_terminal(served: &Served, target: TerminalTarget) -> TerminalId {
-    let id = open_session(&served.client, target, interactive_sh());
-    run_line(&served.client, id, "sleep 30");
-    wait_running(served, id, true);
-    id
 }
 
 /// C1. `identify` answers the server's protocol, session and canonical directory, lists an
@@ -184,8 +159,8 @@ fn identify_answers_the_session_its_clients_and_running_programs() {
     let idle = open_session(&served.client, TerminalTarget::Window(0), interactive_sh());
     run_line(&served.client, idle, "echo idle-$((3+3))");
     wait_for_text(&served.client, &served.waiter, idle, "idle-6");
-    busy_terminal(&served, SPLIT_CURRENT);
-    wait_running(&served, idle, false);
+    busy_terminal(&served.client, &served.waiter, SPLIT_CURRENT);
+    wait_running(&served.client, &served.waiter, idle, false);
     let programs = identify_server(&served.server).programs;
     assert_eq!(
         programs.len(),
@@ -266,7 +241,7 @@ fn end_refuses_a_running_program_unless_forced() {
     enter_base();
     common::pin_default_shell();
     let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
-    busy_terminal(&served, TerminalTarget::Window(0));
+    busy_terminal(&served.client, &served.waiter, TerminalTarget::Window(0));
 
     let stream = served
         .server

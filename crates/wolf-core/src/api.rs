@@ -55,7 +55,8 @@ use crate::restart_budget::RestartBudget;
 use crate::search::{self, SearchOptions, SearchSession, SearchState};
 use crate::session::SessionError;
 use crate::shared::{
-    CommandQueue, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger, TrackedCwd, WakeFn,
+    CommandQueue, EndRequest, IntentLog, IntentQueue, NavHistoryCell, SharedFocusLedger,
+    TrackedCwd, WakeFn,
 };
 use crate::state::{
     backup_dir, migrate_legacy_swap_dir, parsers_user_dir, runtime_user_dir, seed_runtime_user_dir,
@@ -223,6 +224,9 @@ pub struct WolfCore {
     /// Lua calls) here; the front-end consumes them via
     /// [`WolfCore::drain_commands`] on wake.
     commands: CommandQueue,
+    /// The session end a `wolf_end_session` notification asked for, which a session server takes
+    /// on its wake.
+    end_request: EndRequest,
     /// Ordered input queue. Every input event is enqueued here and applied by a
     /// single consumer task, the input pump, in FIFO order, so keystrokes never
     /// reorder (which would garble typed text). [`WolfCore::send_input`] gives the
@@ -500,6 +504,7 @@ impl WolfCore {
         let snapshot = SharedSnapshot::new(cfg.cols as usize, cfg.rows as usize);
         let intents: IntentQueue = Arc::new(Mutex::new(IntentLog::default()));
         let commands: CommandQueue = Arc::new(Mutex::new(VecDeque::new()));
+        let end_request: EndRequest = Arc::new(Mutex::new(None));
         let nav_history: NavHistoryCell =
             Arc::new(Mutex::new(crate::nav_history::NavHistory::default()));
 
@@ -539,6 +544,7 @@ impl WolfCore {
             snapshot: snapshot.clone_handle(),
             intents: intents.clone(),
             commands: commands.clone(),
+            end_request: end_request.clone(),
             cwd: tracked_cwd.clone(),
             recency: recency.clone(),
             nav_history: nav_history.clone(),
@@ -625,6 +631,7 @@ impl WolfCore {
             snapshot,
             intents,
             commands,
+            end_request,
             input_tx,
             mru,
             tracked_cwd,
@@ -953,9 +960,10 @@ impl WolfCore {
     /// Asks the tab's Neovim whether it holds a modified buffer, through the silent
     /// `wolf_has_unsaved` helper (see [`crate::nvim::NvimProcess::has_unsaved`]).
     ///
-    /// Close Window and Quit ask every tab this way and then show one, through
-    /// [`show_unsaved`](Self::show_unsaved), once it is selected: an echo here would show in
-    /// every unsaved tab, background ones included. Blocks through
+    /// Close Window and Quit ask every tab whose Neovim ends with it this way and then show one,
+    /// through [`show_unsaved`](Self::show_unsaved), once it is selected: an echo here would show
+    /// in every unsaved tab, background ones included. A session server asks it for an `end`
+    /// without force. Blocks through
     /// [`block_on_queued`](Self::block_on_queued), behind input queued before it, so it counts the last
     /// edit; an error, a timeout or a non-boolean is
     /// [`UnsavedAnswer::NoAnswer`], logged. While Neovim waits on the user it answers
@@ -1402,6 +1410,13 @@ impl WolfCore {
         queue.drain(..).collect()
     }
 
+    /// Takes the session end a `wolf_end_session` notification asked for: `Some(force)`, forced
+    /// when any request since the last take was, else `None`. A session server takes it on each
+    /// wake (`specs/sessions.md#ending-from-neovim`).
+    pub(crate) fn take_end_request(&self) -> Option<bool> {
+        self.end_request.lock().take()
+    }
+
     /// Focuses a specific Neovim window (e.g. click-to-focus, or after resolving a
     /// [`LayoutIntent::FocusDir`] into a concrete neighbour window).
     ///
@@ -1763,6 +1778,16 @@ impl WolfCore {
     #[must_use]
     pub fn terminal_list(&self) -> Vec<TerminalInfo> {
         self.terminals.list()
+    }
+
+    /// The program each running terminal runs in its foreground other than its shell, ascending
+    /// by id: the name its foreground process group's leader was executed by, else the
+    /// terminal's own program when that cannot be read. A session server answers it as
+    /// `programs` (`specs/sessions.md#the-frozen-messages`). Brief locks, one `tcgetpgrp` per
+    /// terminal and a read of each running one's leader; no RPC.
+    #[must_use]
+    pub(crate) fn running_programs(&self) -> Vec<String> {
+        self.terminals.running_programs()
     }
 
     /// Gives this core's tab ID to the terminal sessions it starts after the call, panes and

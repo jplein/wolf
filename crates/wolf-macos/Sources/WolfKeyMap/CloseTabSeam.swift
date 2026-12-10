@@ -42,16 +42,19 @@ public enum CloseTabSeam {
   /// Whether the window closes now, and whether its Neovim checked the close.
   ///
   /// A `confirmed` close, a drained `close_tab` or termination the user has confirmed, closes
-  /// without asking. A Neovim that is not `.alive` closes unchecked, so a wedged tab stays
-  /// closable. Otherwise `ask` runs once: `.refused` keeps the window, `.closing` keeps it too,
-  /// since the drained `close_tab` closes it confirmed, `.waiting` keeps it, and `.noAnswer`
-  /// closes it unchecked.
+  /// without asking. A tab that `detaches` from its session closes unasked too, since its close
+  /// loses nothing and its teardown detaches. A Neovim that is not `.alive` closes unchecked, so
+  /// a wedged tab stays closable. Otherwise `ask` runs once: `.refused` keeps the window,
+  /// `.closing` keeps it too, since the drained `close_tab` closes it confirmed, `.waiting`
+  /// keeps it, and `.noAnswer` closes it unchecked.
   public static func decision(
-    confirmed: Bool, liveness: NvimLiveness, ask: () -> CloseTabAnswer
+    confirmed: Bool, liveness: NvimLiveness, detaches: Bool = false,
+    ask: () -> CloseTabAnswer
   ) -> Decision {
     if confirmed {
       return .close
     }
+    if detaches { return .close }
     switch liveness {
     case .alive:
       break
@@ -70,7 +73,8 @@ public enum CloseTabSeam {
 
   /// A drained `close_tab`'s confirmation, which lasts for the one close it confirms.
   public final class Confirmation {
-    /// Whether a confirmed close is running; `decision(confirmed:liveness:ask:)` takes it.
+    /// Whether a confirmed close is running; `decision(confirmed:liveness:detaches:ask:)` takes
+    /// it.
     public private(set) var isConfirmed = false
 
     public init() {}

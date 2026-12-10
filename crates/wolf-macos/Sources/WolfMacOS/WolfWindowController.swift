@@ -5,8 +5,8 @@ import Foundation
 import WolfFFI
 import WolfKeyMap
 
-/// One saved tab as the launch restores it, read out of the window state at launch. Each tab is
-/// its own captive Neovim.
+/// One saved tab as the launch restores it, read out of the window state at launch, or a
+/// session's tab as its server holds it. Each tab is its own captive Neovim.
 struct RestoredTabState {
   /// The tab as saved, which the view restores its sidebar from.
   let saved: RestoreSeam.SavedTab
@@ -14,6 +14,9 @@ struct RestoredTabState {
   let tab: FfiAppTab
   /// The restored tab to rebuild, `nil` for one with no root or no folder.
   let rebuild: WindowStateCodec.Rebuild?
+  /// Whether `build()` seeds the core with `tab` and rebuilds it: `false` for a tab attached to a
+  /// session its server restored, whose view restores only its sidebar.
+  var seeds: Bool = true
 }
 
 /// Where a controller's window opens before `build()` first orders it front.
@@ -164,6 +167,17 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// answered at teardown.
   private var closeCommands: [(item: FfiOpenItem, window: String)] = []
 
+  /// The veil over a tab whose client does not drive its session; `nil` before `build()`.
+  private var veil: SessionVeilView?
+
+  /// The session picker (File > Sessions…) and the panel host owning its child window, `nil`
+  /// until first opened and after `teardown()`.
+  private var sessionPicker: SessionPickerView?
+  private var sessionPickerHost: PickerPanelHost?
+
+  /// The directory the window's title was last set for, so a full pass sets it only on a change.
+  private var titleCache = CwdTitleSeam.TitleCache()
+
   /// The last live cwd observed on a render wake, so the dynamic Window menu is
   /// rebuilt (via the coordinator) ONLY when this window's cwd actually changes
   /// (its menu title is the full cwd path). `nil` until the first wake reads one.
@@ -210,7 +224,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     // Before any wake can let core capture: an empty tab must never write its Neovim's home as
     // a folder, and a restored one writes its saved tab until it captures its own.
     pushTabState()
-    if let restoredTab { handle.seed_tab(restoredTab.tab) }
+    if let restoredTab, restoredTab.seeds { handle.seed_tab(restoredTab.tab) }
 
     let paneContainer = PaneContainerView(
       handle: handle, metrics: metrics, optionAsAlt: config.macos_option_as_alt())
@@ -222,7 +236,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     }
     // Rebuild any saved layout, including a single leaf, which reopens its file or preview in the
     // tab's sole window.
-    if let rebuild = restoredTab?.rebuild {
+    if let restoredTab, restoredTab.seeds, let rebuild = restoredTab.rebuild {
       paneContainer.requestLayoutRebuild(rebuild.layout, tab: rebuild.tab)
     }
 
@@ -256,9 +270,12 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     emptyState.isHidden = hasFolder
     self.emptyState = emptyState
 
-    // The "Restart Neovim" button (on the crash/stall overlay) restarts this tab's Neovim (kill +
-    // respawn + reopen the Tier-1 files).
-    paneContainer.onRestart = { [weak self] in self?.tabCore.restartNeovim() }
+    // The overlay's button restarts this tab's Neovim, or starts its stopped session again.
+    paneContainer.onRestart = { [weak self] in self?.tabCore.overlayAction() }
+
+    let veil = SessionVeilView()
+    veil.onTakeBack = { [weak self] in self?.handle?.take_driver() }
+    self.veil = veil
 
     // Hosted in a child panel in front of this window, so it renders above the preview
     // `WKWebView`. The host is held strongly; resign-key dismisses through a weak capture.
@@ -328,12 +345,10 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     sidebarContainer.onChange = { [weak self] in self?.coordinator?.scheduleStateSnapshot() }
 
     window.delegate = self
-    // A placed window opens standalone: automatic tabbing off for its first order-front keeps it
-    // out of a full-screen window's tab group, which would open it full screen.
-    let standalone = placement != .system
-    if standalone { window.tabbingMode = .disallowed }
+    // Every window opens standalone, whatever "Prefer tabs" says; the coordinator groups tabs.
+    window.tabbingMode = .disallowed
     window.makeKeyAndOrderFront(nil)
-    if standalone { window.tabbingMode = .automatic }
+    window.tabbingMode = .automatic
     // Setting the content VC can move first responder; ensure the editor pane
     // container keeps it so launch keystrokes reach Neovim.
     window.makeFirstResponder(paneContainer)
@@ -427,9 +442,11 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
       }
     }
 
-    // Re-derive tab titles every full pass: a `:cd` changes a tab's cwd with no signal of its own.
-    if let window {
-      coordinator?.refreshTabTitles(forGroupOf: window)
+    // A `:cd` changes a tab's cwd with no signal of its own, so every full pass checks the title.
+    let shown = persistedCwd
+    if let window, let title = titleCache.update(cwd: shown, home: Self.home) {
+      window.title = title
+      window.representedURL = shown.isEmpty ? nil : URL(fileURLWithPath: shown, isDirectory: true)
     }
 
     // Rebuild the Window menu, whose titles are cwd paths, and persist only when this cwd changed.
@@ -462,6 +479,105 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   func resetAfterRestart() {
     paneContainer?.resetAfterRestart()
   }
+
+  /// The tab's session ended, here or in another client: the window closes unasked, its
+  /// teardown detaching from a session that is gone.
+  func sessionEnded() {
+    guard !isTornDown else { return }
+    window?.close()
+  }
+
+  /// Shows or hides the veil over a tab whose client does not drive its session. Hiding it, as
+  /// the client drives again, sends the session this view's sizes again.
+  func showVeil(_ shown: Bool) {
+    guard let veil, let paneContainer, veil.isHidden == shown else { return }
+    if shown {
+      veil.removeFromSuperview()
+      paneContainer.addSubview(veil)
+      veil.show()
+    } else {
+      veil.hide()
+      paneContainer.resendSizes()
+      window?.makeFirstResponder(paneContainer)
+    }
+  }
+
+  /// File > End Session (`specs/application-state.md#ending-a-session`). A tab whose Neovim
+  /// ends with it closes as Close Tab does. A tab on a session asks its server to end it: an
+  /// end closes the tab through its wake, a Neovim waiting on the user raises the tab, an
+  /// unsaved buffer or a running program asks whether to end the session anyway, and an
+  /// answer with no reason is refused in the toast.
+  func endSession() {
+    guard !isTornDown, let handle, let window else { return }
+    guard tabCore.detaches else {
+      window.performClose(nil)
+      return
+    }
+    let reply = handle.end_session(false)
+    guard !reply.ended() else { return }
+    if reply.waiting() {
+      raise()
+      return
+    }
+    let programs = reply.programs().map { $0.as_str().toString() }
+    guard
+      let prompt = EndSessionSeam.prompt(
+        ended: false, unsaved: reply.unsaved(), waiting: false, programs: programs,
+        title: CwdTitleSeam.windowTitle(cwd: persistedCwd, home: Self.home))
+    else {
+      refuse(RefusalSeam.sessionNotEnded)
+      return
+    }
+    raise()
+    let alert = NSAlert()
+    alert.messageText = prompt.message
+    alert.informativeText = prompt.detail
+    alert.alertStyle = .warning
+    alert.addButton(withTitle: "End Session")
+    alert.addButton(withTitle: "Cancel")
+    alert.beginSheetModal(for: window) { [weak self] response in
+      guard response == .alertFirstButtonReturn, let self, let handle = self.handle else { return }
+      if !handle.end_session(true).ended() {
+        self.refuse(RefusalSeam.sessionNotEnded)
+      }
+    }
+  }
+
+  /// File > Sessions…: lists the running and saved sessions off the main queue, since a wedged
+  /// server costs up to the registry's identify timeout, then opens the session picker over them.
+  func openSessionPicker() {
+    guard !isTornDown, let window, let paneContainer else { return }
+    let picker: SessionPickerView
+    if let existing = sessionPicker {
+      picker = existing
+    } else {
+      picker = SessionPickerView()
+      let host = PickerPanelHost(
+        parentWindow: window, paneContainer: paneContainer, contentView: picker,
+        onResignKey: { [weak picker] in picker?.close() })
+      picker.host = host
+      picker.onActivate = { [weak self] row in
+        guard let self else { return }
+        self.sessionPicker?.close()
+        self.coordinator?.openSession(row, from: self)
+      }
+      sessionPicker = picker
+      sessionPickerHost = host
+    }
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let sessions = wolf_ffi_list_sessions().map {
+        SessionPickerSeam.Session(
+          id: $0.id().toString(), dir: $0.dir().toString(), running: $0.running())
+      }
+      DispatchQueue.main.async {
+        guard let self, !self.isTornDown else { return }
+        self.sessionPicker?.open(sessions)
+      }
+    }
+  }
+
+  /// The home directory titles show as `~`.
+  private static let home = FileManager.default.homeDirectoryForCurrentUser.path
 
   /// Refreshes this tab's picker on a file-search wake (session-local, so a wake
   /// while no picker is open is harmless).
@@ -1016,7 +1132,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// decided by `TabCloseGate`.
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     closeGate.shouldClose(
-      sender, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
+      sender, coordinator: coordinator, liveness: liveness, detaches: tabCore.detaches,
+      ask: askCloseTab)
   }
 
   /// Close Tab's ask of the tab's Neovim, after raising the tab so its refusal, or the key it
@@ -1033,14 +1150,16 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   func closeTabChecked() {
     guard !isTornDown, let window else { return }
     closeGate.closeChecked(
-      window, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
+      window, coordinator: coordinator, liveness: liveness, detaches: tabCore.detaches,
+      ask: askCloseTab)
   }
 
   /// A `close-tab` command's Close Tab, as `closeTabChecked()`; `.kept` once torn down.
   func closeTabForCommand() -> TabCloseGate.CommandClose {
     guard !isTornDown, let window else { return .kept }
     return closeGate.closeForCommand(
-      window, coordinator: coordinator, liveness: liveness, ask: askCloseTab)
+      window, coordinator: coordinator, liveness: liveness, detaches: tabCore.detaches,
+      ask: askCloseTab)
   }
 
   /// Holds `item`, a `close-tab` command whose close this tab's Neovim checks, to answer with
@@ -1050,13 +1169,13 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   }
 
   /// This tab's answer to Close Window's and Quit's silent ask (`WindowCloseSeam.tabUnsaved`).
-  /// A gone handle is `.noAnswer`, and an unknown discriminant `.unsaved`. An `.unreachable`
-  /// answer marks the tab, so its teardown kills its Neovim; Close Window and Quit ask every tab
-  /// they close.
+  /// A tab that detaches from its session is clean, unasked. A gone handle is `.noAnswer`, and
+  /// an unknown discriminant `.unsaved`. An `.unreachable` answer marks the tab, so its teardown
+  /// kills its Neovim; Close Window and Quit ask every tab they close whose Neovim ends with it.
   func unsavedAnswer() -> TabUnsaved {
     let handle = self.handle
     let answer = WindowCloseSeam.tabUnsaved(
-      liveness: liveness(),
+      liveness: liveness(), detaches: tabCore.detaches,
       ask: {
         guard let handle else { return .noAnswer }
         return UnsavedAnswer(ffi: handle.request_unsaved())
@@ -1112,8 +1231,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
   /// Tears this VIEW down. It decides its close commit (`AppDelegate.closeCommit(for:)`)
   /// while it still counts as live, then drops the state writer, the sidebar's and
   /// picker's file-search sessions and the palette session. It shuts this tab's
-  /// core down, and asks the coordinator to drop this controller. Idempotent
-  /// (windowWillClose + terminate-time backstop).
+  /// core down, which detaches a tab on a session, and asks the coordinator to drop this
+  /// controller. Idempotent (windowWillClose + terminate-time backstop).
   func teardown() {
     guard !isTornDown else { return }
     // Decided while this view still counts as live, so the burst's read and the last-view
@@ -1155,6 +1274,8 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     showTerminalPicker = nil
     killTerminalPicker?.close()
     killTerminalPicker = nil
+    sessionPicker?.close()
+    sessionPicker = nil
     // Each `close()` above already dismissed its panel (removing the child
     // window); drop the hosts so no dangling panel survives.
     pickerHost = nil
@@ -1162,6 +1283,7 @@ final class WolfWindowController: NSObject, NSWindowDelegate, HistoryNavigating,
     bufferPickerHost = nil
     showTerminalPickerHost = nil
     killTerminalPickerHost = nil
+    sessionPickerHost = nil
 
     if closeGate.closeUnchecked {
       tabCore.kill()

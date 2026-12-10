@@ -18,6 +18,16 @@ extension PaneContainerView {
     nvimOverlay.hide()
   }
 
+  /// Sends the session this view's sizes again, the pane area and every terminal's, as if
+  /// none had been sent: for a client that becomes its session's driver, whose sizes another
+  /// client's may have replaced.
+  func resendSizes() {
+    reportedArea = nil
+    sentTerminalSizes.removeAll()
+    syncGridSizes()
+    syncTerminalViews()
+  }
+
   /// Flashes the transient "Neovim was restarted" banner (auto-dismisses on its own
   /// timer). Independent of the liveness overlay — kept separate from
   /// `hideNvimOverlay()` so the Alive render wake never clears it.

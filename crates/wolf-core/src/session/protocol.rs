@@ -29,7 +29,7 @@ use crate::terminal::{
 };
 
 /// The protocol version this build speaks, which a hello carries.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;
 
 /// A client's hello: its first message on a connection. Frozen.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,7 +58,8 @@ pub struct HelloReply {
     pub clients: Vec<ClientInfo>,
     /// The session's configured working directory, canonical.
     pub dir: String,
-    /// The program of each terminal that runs one other than its shell.
+    /// The program each terminal runs in its foreground other than its shell, by the name its
+    /// foreground process group's leader was executed by.
     pub programs: Vec<String>,
     /// The protocol version the server speaks.
     pub protocol: u32,
@@ -301,6 +302,8 @@ pub enum ClientMessage {
     Hello(Hello),
     /// `end`, which ends the session.
     End(End),
+    /// `drive`, which makes the client the session's driver.
+    Drive,
     /// `op`: an ordered call with no reply.
     Op(Call),
     /// `request`: a call answered by the `reply` of the same `id`.
@@ -336,6 +339,7 @@ impl ClientMessage {
         let (name, body) = match self {
             Self::Hello(hello) => ("hello", to_value(hello)?),
             Self::End(end) => ("end", to_value(end)?),
+            Self::Drive => ("drive", Value::Nil),
             Self::Op(call) => ("op", to_value(call)?),
             Self::Request { id, call } => ("request", to_value(&RequestOut { id: *id, call })?),
         };
@@ -353,6 +357,7 @@ impl ClientMessage {
         Ok(match name.as_str() {
             "hello" => Self::Hello(from_value(body)?),
             "end" => Self::End(from_value(body)?),
+            "drive" => Self::Drive,
             "op" => Self::Op(from_value(body)?),
             "request" => {
                 let RequestIn { id, call } = from_value(body)?;
@@ -517,6 +522,8 @@ pub enum ServerMessage {
     FrameGone(TerminalId),
     /// `commands`: the commands the core queued.
     Commands(Vec<Command>),
+    /// `driver`: whether the client is the session's driver.
+    Driver(bool),
     /// `reply`: the answer to the request `id`.
     Reply {
         /// The request's id.
@@ -558,6 +565,7 @@ impl ServerMessage {
             Self::Frame(delta) => ("frame", to_value(delta)?),
             Self::FrameGone(id) => ("frame_gone", to_value(id)?),
             Self::Commands(commands) => ("commands", to_value(commands)?),
+            Self::Driver(driver) => ("driver", Value::from(*driver)),
             Self::Reply { id, value } => (
                 "reply",
                 Value::Map(vec![
@@ -595,6 +603,7 @@ impl ServerMessage {
             "frame" => Self::Frame(from_value(body)?),
             "frame_gone" => Self::FrameGone(from_value(body)?),
             "commands" => Self::Commands(from_value(body)?),
+            "driver" => Self::Driver(from_value(body)?),
             "reply" => {
                 let mut entries = into_map(body)?;
                 let id = take(&mut entries, "id")

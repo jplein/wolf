@@ -211,7 +211,8 @@ pub(crate) mod command_kind {
         /// Toggle the active pane between zoomed, over the whole pane area, and not.
         ZOOM_PANE = 30,
         /// Close Tab: close the tab, and its window on its last tab, once the tab's Neovim
-        /// finds nothing unsaved. Also what the `:q` and `:qa` families send.
+        /// finds nothing unsaved, or at once when the tab detaches from its session. Also what
+        /// the `:q` family sends, and the `:qa` family outside a session server.
         CLOSE_TAB = 31,
         /// Open a new terminal in the active pane, the drawer included, as `:terminal` does.
         NEW_TERMINAL = 32,

@@ -201,6 +201,11 @@ public enum WindowStateCodec {
     return LoadedProject(frame: frame, tab: loadedTab(project.tab()))
   }
 
+  /// Reads a tab a session's server holds (`WolfCoreHandle.saved_tab`) as a saved one.
+  public static func loadTab(_ tab: FfiAppTabRef) -> LoadedTab {
+    loadedTab(tab)
+  }
+
   /// Reads the saved window state, frontmost first. A window with no tabs is dropped.
   public static func load(_ state: FfiAppState) -> [LoadedWindow] {
     // Element refs must not outlive their vec, so `windows` and `tabs` stay bound.

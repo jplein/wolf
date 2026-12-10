@@ -8,9 +8,9 @@ import WolfKeyMap
 /// The application delegate, a thin COORDINATOR over a collection of per-TAB
 /// `WolfWindowController`s (each its own OS window; several may share one native
 /// tab group), each running its own captive Neovim. It performs the once-only
-/// launch setup, restores the saved window/tab tree, opens new windows (⇧⌘N) and
-/// tabs (⌘T / the native "+"), reports which tab is focused to the tabs' Neovims,
-/// owns the coalesced whole-tree state snapshot, and refreshes the tab-bar titles.
+/// launch setup, restores the saved window/tab tree through `LaunchRestorer`, opens new
+/// windows (⇧⌘N) and tabs (⌘T / the native "+"), places a session's tab, reports which tab is
+/// focused to the tabs' Neovims, and owns the coalesced whole-tree state snapshot.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
   /// The once-measured shared cell metrics (nil until launch).
   private var metrics: CellMetrics?
@@ -186,9 +186,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       windows: loaded.map { RestoreSeam.SavedWindow(tabs: $0.tabs.map(\.saved)) },
       home: homeDir(),
       isDirectory: isDirectoryCheck())
-    let byGroup = materializeTabs(plan, windows: loaded)
-    stacking = StackingOrder(seed: assembleWindows(byGroup, windows: loaded))
-    orphanWindows = Self.unmaterializedWindows(byGroup, windows: loaded)
+    let restorer = LaunchRestorer(
+      makeTab: { [unowned self] tab, loadedTab in self.restoreTab(tab, loadedTab) },
+      tabGroupIds: tabGroupIds)
+    let byGroup = restorer.materializeTabs(plan, windows: loaded)
+    stacking = StackingOrder(seed: restorer.assembleWindows(byGroup, windows: loaded))
+    orphanWindows = LaunchRestorer.unmaterializedWindows(byGroup, windows: loaded)
 
     // Every restored core failed (edge case): quit rather than run windowless.
     if controllers.isEmpty {
@@ -202,131 +205,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     handleOpenRequests()
   }
 
-  /// PHASE A — starts a core and builds a controller for every planned tab
-  /// WITHOUT anchoring or tab-grouping them yet. Returns a map from the ORIGINAL
-  /// saved window index to the window's `(positionInGroup, controller)` members, so
-  /// Phase B can drop each view back into the right OS window/tab-group. A tab
-  /// whose core fails to start is skipped and stays an orphan. Only a tab planned
-  /// with a folder rebuilds its saved layout; one whose directory is missing shows
-  /// the empty state and keeps its saved tab in its cache.
-  private func materializeTabs(
-    _ plan: [RestoreSeam.PlannedTab], windows: [WindowStateCodec.LoadedWindow]
-  ) -> [Int: [(pos: Int, controller: WolfWindowController)]] {
-    var byGroup: [Int: [(pos: Int, controller: WolfWindowController)]] = [:]
-    for tab in plan {
-      guard
-        let loadedTab = windows[safe: tab.groupIndex]?.tabs[safe: tab.positionInGroup],
-        let tabCore = startTabCore(launchCwd: tab.launchCwd, tabId: loadedTab.saved.id)
-      else { continue }
-      let restoredTab = RestoredTabState(
-        saved: loadedTab.saved, tab: loadedTab.tab, rebuild: tab.hasFolder ? loadedTab.rebuild : nil
-      )
-      let controller = makeController(
-        tabId: mintTabId(), tabCore: tabCore, restoredTab: restoredTab, placement: .system,
-        hasFolder: tab.hasFolder)
-      controller.build()
-      controllers.append(controller)
-      byGroup[tab.groupIndex, default: []].append((tab.positionInGroup, controller))
-    }
-    return byGroup
-  }
-
-  /// The saved tabs no view took in `byGroup`, each saved window's in saved order
-  /// under that window's frame, active tab and minimized flag (`SessionSeam.orphanedSlots`).
-  private static func unmaterializedWindows(
-    _ byGroup: [Int: [(pos: Int, controller: WolfWindowController)]],
-    windows: [WindowStateCodec.LoadedWindow]
-  ) -> [WindowStateCodec.Window] {
-    var materialized = Set<SessionSeam.TabSlot>()
-    for (groupIndex, members) in byGroup {
-      for member in members {
-        materialized.insert(
-          SessionSeam.TabSlot(groupIndex: groupIndex, positionInGroup: member.pos))
+  /// The view of one planned tab at launch, built and kept in `controllers`, or `nil` when its
+  /// core does not start (`LaunchRestorer.makeTab`). Only a tab planned with a folder rebuilds
+  /// its saved layout; one whose directory is missing shows the empty state and keeps its saved
+  /// tab in its cache.
+  ///
+  /// In attach mode a folder tab attaches to its reference's session, starting it under its ID
+  /// when no server runs it, and restores only its sidebar, since the server restored the tab. A
+  /// tab that cannot attach marks its session served, so the store writes no row over the
+  /// server's. A folder tab whose reference names no session opens its directory's, which it
+  /// seeds when it is new.
+  private func restoreTab(
+    _ tab: RestoreSeam.PlannedTab, _ loadedTab: WindowStateCodec.LoadedTab
+  ) -> WolfWindowController? {
+    let saved = loadedTab.saved
+    var restoredTab = RestoredTabState(
+      saved: saved, tab: loadedTab.tab, rebuild: tab.hasFolder ? loadedTab.rebuild : nil)
+    let tabCore: TabCore?
+    if !tab.hasFolder {
+      tabCore = startEmptyTabCore(cwd: tab.launchCwd, tabId: saved.id)
+    } else if TabCore.attachesSessions, let wolf = TabCore.wolfBinPath() {
+      let session = wolf_ffi_app_state_tab_session(saved.id).toString()
+      let target =
+        session.isEmpty
+        ? wolf_ffi_session_open(wolf, tab.launchCwd)
+        : wolf_ffi_session_ensure(wolf, session, tab.launchCwd)
+      let opened = target.session().toString()
+      tabCore = opened.isEmpty ? nil : attachTabCore(session: opened, tabId: saved.id)
+      if tabCore == nil, !session.isEmpty {
+        wolf_ffi_app_state_serve_tab(saved.id, session)
       }
-    }
-    let orphans = SessionSeam.orphanedSlots(
-      savedTabCounts: windows.map { $0.tabs.count }, materialized: materialized)
-    return orphans.map { orphan in
-      let window = windows[orphan.groupIndex]
-      return WindowStateCodec.Window(
-        id: SessionSeam.orphanWindowId(
-          saved: window.id, anyMaterialized: byGroup[orphan.groupIndex] != nil,
-          mint: TabGroupIds.mint),
-        frame: window.frame ?? .zero,
-        activeTab: orphan.positions.firstIndex(of: window.activeTab) ?? 0,
-        minimized: window.minimized, tabs: orphan.positions.map { .saved(window.tabs[$0].saved) },
-        recency: [])
-    }
-  }
-
-  /// One assembled window: its members in tab order, the selected one's index, and
-  /// whether it restores minimized.
-  private struct AssembledWindow {
-    let members: [WolfWindowController]
-    let selected: Int
-    let minimized: Bool
-  }
-
-  /// PHASE B — assembles the OS windows/tab-groups: for each saved window in
-  /// stacking order, anchors the first surviving view at the saved frame when one
-  /// intersects a screen, `addTabbedWindow`s the rest and selects the saved active
-  /// tab. It then orders the windows so the first is frontmost and key, minimizes
-  /// the minimized ones, and returns the stacking-order seed. A window with no
-  /// surviving view is dropped.
-  private func assembleWindows(
-    _ byGroup: [Int: [(pos: Int, controller: WolfWindowController)]],
-    windows: [WindowStateCodec.LoadedWindow]
-  ) -> [StackingOrder.SeedWindow] {
-    var assembled: [AssembledWindow] = []
-    for groupIndex in byGroup.keys.sorted() {
-      guard let saved = windows[safe: groupIndex] else { continue }
-      let members = byGroup[groupIndex]!.sorted { $0.pos < $1.pos }
-      guard let anchor = members.first?.controller, let anchorWindow = anchor.nsWindow
-      else { continue }
-
-      if let frame = saved.frame,
-        let anchorFrame = StateSeam.restoredWindowFrame(
-          x: frame.origin.x, y: frame.origin.y, width: frame.size.width,
-          height: frame.size.height, screenVisibleFrames: NSScreen.screens.map(\.visibleFrame))
-      {
-        anchorWindow.setFrame(anchorFrame, display: false)
+      if !target.fresh() {
+        restoredTab = RestoredTabState(
+          saved: saved, tab: loadedTab.tab, rebuild: nil, seeds: false)
       }
-
-      for member in members.dropFirst() {
-        if let newWindow = member.controller.nsWindow {
-          anchorWindow.addTabbedWindow(newWindow, ordered: .above)
-        }
-      }
-      tabGroupIds.seed(saved.id, for: anchorWindow)
-      let positions = members.map(\.pos)
-      let selected = RestoreSeam.selectedPosition(active: saved.activeTab, materialized: positions)
-        .flatMap { positions.firstIndex(of: $0) }
-      assembled.append(
-        AssembledWindow(
-          members: members.map(\.controller), selected: selected ?? 0,
-          minimized: saved.minimized))
+    } else {
+      tabCore = startTabCore(launchCwd: tab.launchCwd, tabId: saved.id)
     }
-
-    // Back to front, each window's selected tab in front of its group, so the first ends
-    // frontmost; then the minimized windows leave, and the first other one takes key.
-    for window in assembled.reversed() {
-      guard let selected = window.members[window.selected].nsWindow else { continue }
-      selected.tabGroup?.selectedWindow = selected
-      selected.orderFront(nil)
-    }
-    for window in assembled where window.minimized {
-      window.members[window.selected].nsWindow?.miniaturize(nil)
-    }
-    if let front = assembled.first(where: { !$0.minimized }) {
-      front.members[front.selected].nsWindow?.makeKeyAndOrderFront(nil)
-    }
-    return assembled.map {
-      StackingOrder.SeedWindow(
-        tabs: $0.members.map(\.tabId), activeTab: $0.selected, minimized: $0.minimized)
-    }
+    guard let tabCore else { return nil }
+    let controller = makeController(
+      tabId: mintTabId(), tabCore: tabCore, restoredTab: restoredTab, placement: .system,
+      hasFolder: tab.hasFolder)
+    controller.build()
+    controllers.append(controller)
+    return controller
   }
 
-  /// Starts a tab's captive Neovim at `launchCwd` and pushes the resolved appearance
+  /// Starts a tab's captive Neovim in process at `launchCwd` and pushes the resolved appearance
   /// to it, so its first paint uses the right background (the config value is
   /// restart-only). `tabId` is a restored tab's saved ID, `""` for a new tab. `nil` when
   /// the core fails to start.
@@ -338,13 +263,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return tabCore
   }
 
+  /// Starts an empty tab's core at `cwd`, in a session server inside the app in attach mode,
+  /// and pushes the resolved appearance to it. `nil` when the core fails to start.
+  private func startEmptyTabCore(cwd: String, tabId: String = "") -> TabCore? {
+    guard
+      let tabCore = TabCore.startEmpty(
+        cwd: cwd, tabId: tabId, served: TabCore.attachesSessions, coordinator: self)
+    else { return nil }
+    tabCore.setBackground(dark: resolvedDark)
+    return tabCore
+  }
+
+  /// Attaches a tab to the running session `session` as tab `tabId`, and pushes the resolved
+  /// appearance to it. `nil` when the session does not answer.
+  private func attachTabCore(session: String, tabId: String) -> TabCore? {
+    guard let tabCore = TabCore.attach(session: session, tabId: tabId, coordinator: self) else {
+      return nil
+    }
+    tabCore.setBackground(dark: resolvedDark)
+    return tabCore
+  }
+
+  /// The tab `tabCore`'s session holds, as its view restores it: its sidebar only, since the
+  /// server restored the tab. `nil` when the server holds no tab yet.
+  private static func sessionTab(_ tabCore: TabCore) -> RestoredTabState? {
+    guard tabCore.handle.has_saved_tab() else { return nil }
+    let loaded = WindowStateCodec.loadTab(tabCore.handle.saved_tab())
+    return RestoredTabState(saved: loaded.saved, tab: loaded.tab, rebuild: nil, seeds: false)
+  }
+
   /// Starts a fresh empty-state tab (nvim at home) in a window of its own at `placement`,
   /// carrying `newTabSidebar` for a tab New Tab makes. Returns the view, or `nil` when the core
   /// fails to start. The caller appends it.
   private func startEmptyStateWindow(
     placement: WindowPlacement = .system, newTabSidebar: Bool? = nil
   ) -> WolfWindowController? {
-    guard let tabCore = startTabCore(launchCwd: homeDir()) else { return nil }
+    guard let tabCore = startEmptyTabCore(cwd: homeDir()) else { return nil }
     let controller = makeController(
       tabId: mintTabId(), tabCore: tabCore, restoredTab: nil, placement: placement,
       hasFolder: false, newTabSidebar: newTabSidebar)
@@ -742,8 +696,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// from `current`, the key window's view, `nil` when no Wolf window is key.
   ///
   /// `OpenFolderSeam.step` decides over every live tab's directory. A focus raises the tab §4's
-  /// rule picks; a fill replaces the empty current tab with one from the folder's project state;
-  /// otherwise a new window opens from it. The landed tab's core records the folder in the
+  /// rule picks; a fill replaces the empty current tab with the folder's tab (`folderTab`);
+  /// otherwise a new window opens on it. The landed tab's core records the folder in the
   /// recent directories, since its Neovim starts there and core records no launch directory.
   /// Returns the landed tab's view, `nil` when none landed.
   @discardableResult
@@ -760,6 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     let invoking = current.flatMap { view in
       view.isTornDown ? nil : OpenFolderSeam.LiveTab(id: view.tabId, directory: view.persistedCwd)
     }
+    var refusal = RefusalSeam.folderNotOpened(directory)
     let landed: WolfWindowController?
     switch OpenFolderSeam.step(
       directory: directory, current: invoking, windows: windows, stacking: stacking)
@@ -768,12 +723,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
       landed = controllers.first { $0.tabId == tab && !$0.isTornDown }
       landed?.raise()
     case .fill:
-      landed = current.flatMap { fill($0, from: directory) }
+      switch current.map({ ($0, folderTab(at: directory)) }) {
+      case .some((let empty, .success(let tab))): landed = fill(empty, with: tab)
+      case .none: landed = nil
+      case .some((_, .failure(let failure))):
+        landed = nil
+        refusal = failure.message
+      }
     case .newWindow:
-      landed = openWindow(at: directory)
+      switch folderTab(at: directory) {
+      case .success(let tab): landed = openWindow(tab)
+      case .failure(let failure):
+        landed = nil
+        refusal = failure.message
+      }
     }
     guard let landed else {
-      current?.refuse(RefusalSeam.folderNotOpened(directory))
+      current?.refuse(refusal)
       return nil
     }
     refreshTabFocus()
@@ -1029,28 +995,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     alert.runModal()
   }
 
-  /// §6 step 2: opens a tab on `directory` from its project state at `empty`'s position in its
-  /// window, selects it, then closes `empty`. The stored frame applies only when `empty` was its
-  /// window's only tab. `nil`, with `empty` kept, when the core fails to start.
+  /// Opens `landing`'s tab at `empty`'s position in its window, selects it, then closes `empty`
+  /// (§6). The stored frame applies only when `empty` was its window's only tab. `nil`, with
+  /// `empty` kept and `landing`'s core shut down, when `empty` has no window.
   ///
   /// A replacement rather than a chdir of the empty tab's Neovim: core's cwd moves only when
   /// Neovim reports it, so a rebuild racing the chdir would start its shells in the old
   /// directory, and a snapshot between the two would write the empty tab over the project state.
-  private func fill(_ empty: WolfWindowController, from directory: String)
+  private func fill(_ empty: WolfWindowController, with landing: FolderTab)
     -> WolfWindowController?
   {
-    guard let emptyWindow = empty.nsWindow, let tabCore = startTabCore(launchCwd: directory)
-    else { return nil }
+    guard let emptyWindow = empty.nsWindow else {
+      landing.tabCore.shutdown()
+      return nil
+    }
     let windowTabs = emptyWindow.tabGroup?.windows.count ?? 1
-    let project = WindowStateCodec.loadProject(wolf_ffi_app_state_project_state(directory))
     let controller = makeController(
-      tabId: mintTabId(), tabCore: tabCore, restoredTab: Self.restoredTab(project, at: directory),
+      tabId: mintTabId(), tabCore: landing.tabCore, restoredTab: landing.restoredTab,
       placement: .system, hasFolder: true, newTabSidebar: empty.newTabSidebar)
     controller.build()
     if let newWindow = controller.nsWindow {
       emptyWindow.addTabbedWindow(newWindow, ordered: .above)
       if let frame = OpenFolderSeam.fillFrame(
-        stored: project?.frame, windowTabs: windowTabs,
+        stored: landing.frame, windowTabs: windowTabs,
         screenVisibleFrames: NSScreen.screens.map(\.visibleFrame))
       {
         newWindow.setFrame(frame, display: true)
@@ -1063,19 +1030,59 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     return controller
   }
 
-  /// §6 step 3: a new window holding one tab on `directory`, from its project state when it has
-  /// one, else a fresh tab. It opens at the stored frame when that intersects a screen, else as
-  /// `newWindowPlacement` places a new window. `nil` when the core fails to start.
-  private func openWindow(at directory: String) -> WolfWindowController? {
-    guard let tabCore = startTabCore(launchCwd: directory) else { return nil }
-    let project = WindowStateCodec.loadProject(wolf_ffi_app_state_project_state(directory))
-    let placement = newWindowPlacement(stored: project?.frame)
+  /// §6 step 2 or 3 in a new window holding `landing`'s tab, at its stored frame when that
+  /// intersects a screen, else as `newWindowPlacement` places a new window.
+  private func openWindow(_ landing: FolderTab) -> WolfWindowController? {
+    let placement = newWindowPlacement(stored: landing.frame)
     let controller = makeController(
-      tabId: mintTabId(), tabCore: tabCore, restoredTab: Self.restoredTab(project, at: directory),
+      tabId: mintTabId(), tabCore: landing.tabCore, restoredTab: landing.restoredTab,
       placement: placement, hasFolder: true)
     controller.build()
     controllers.append(controller)
     return controller
+  }
+
+  /// What Open Folder lands on a directory: the tab's core, the tab it restores, and the stored
+  /// frame of the directory's project state.
+  private struct FolderTab {
+    let tabCore: TabCore
+    let restoredTab: RestoredTabState?
+    let frame: CGRect?
+  }
+
+  /// Why Open Folder landed nothing, as the toast says it.
+  private struct FolderFailure: Error {
+    let message: String
+  }
+
+  /// The tab Open Folder lands on `directory` (`specs/application-state.md#6-opening-a-folder`).
+  /// It reads the directory's project state first, since a new session's server writes it
+  /// from its own first capture. In process the tab opens the project state's tab, or a fresh
+  /// one. In attach mode it attaches to the directory's session, the running one, else the
+  /// saved one started under its ID, whose server restored its tab, else a new one, which
+  /// opens the project state's tab as in process.
+  private func folderTab(at directory: String) -> Result<FolderTab, FolderFailure> {
+    let project = WindowStateCodec.loadProject(wolf_ffi_app_state_project_state(directory))
+    let stored = Self.restoredTab(project, at: directory)
+    guard TabCore.attachesSessions, let wolf = TabCore.wolfBinPath() else {
+      guard let tabCore = startTabCore(launchCwd: directory) else {
+        return .failure(FolderFailure(message: RefusalSeam.folderNotOpened(directory)))
+      }
+      return .success(FolderTab(tabCore: tabCore, restoredTab: stored, frame: project?.frame))
+    }
+    let target = wolf_ffi_session_open(wolf, directory)
+    let session = target.session().toString()
+    guard !session.isEmpty else {
+      return .failure(
+        FolderFailure(
+          message: RefusalSeam.sessionNotOpened(directory, error: target.error().toString())))
+    }
+    guard let tabCore = attachTabCore(session: session, tabId: "") else {
+      return .failure(
+        FolderFailure(message: RefusalSeam.sessionNotOpened(directory, error: "")))
+    }
+    let restoredTab = target.fresh() ? stored : Self.sessionTab(tabCore)
+    return .success(FolderTab(tabCore: tabCore, restoredTab: restoredTab, frame: project?.frame))
   }
 
   /// The restored tab a project state opens as, on `directory`; `nil` with no project state.
@@ -1089,6 +1096,123 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         cwd: directory, sidebarVisible: saved.sidebarVisible, layout: saved.layout,
         focused: saved.focused, sidebar: saved.sidebar, drawer: saved.drawer),
       tab: project.tab.tab, rebuild: project.tab.rebuild)
+  }
+
+  /// The session picker's choice of `row`, from `view`: raises the tab that shows its session,
+  /// else attaches to it, starting it when no server runs it, filling `view` when it is empty,
+  /// else in a new window.
+  func openSession(_ row: SessionPickerSeam.Row, from view: WolfWindowController) {
+    var openTabs: [String: Int] = [:]
+    for controller in controllers where !controller.isTornDown {
+      let session = controller.tabCore.sessionId
+      if !session.isEmpty { openTabs[session] = controller.tabId }
+    }
+    switch SessionPickerSeam.activation(row, openTabs: openTabs) {
+    case .raise(let tab):
+      raiseWindow(tabId: tab)
+    case .open(let session):
+      if !session.running {
+        let target = TabCore.wolfBinPath().map {
+          wolf_ffi_session_ensure($0, session.id, session.dir)
+        }
+        guard let target, !target.session().toString().isEmpty else {
+          let error = target?.error().toString() ?? ""
+          view.refuse(RefusalSeam.sessionNotOpened(session.dir, error: error))
+          return
+        }
+      }
+      guard let tabCore = attachTabCore(session: session.id, tabId: "") else {
+        view.refuse(RefusalSeam.sessionNotOpened(session.dir, error: ""))
+        return
+      }
+      let landing = FolderTab(
+        tabCore: tabCore, restoredTab: Self.sessionTab(tabCore), frame: nil)
+      guard (view.hasFolder ? openWindow(landing) : fill(view, with: landing)) != nil else {
+        return
+      }
+      refreshTabFocus()
+      rebuildWindowMenu()
+      scheduleStateSnapshot()
+    }
+  }
+
+  /// A lost connection's reconnect (`specs/application-state.md#8-one-neovim-per-tab`): while
+  /// the session's server runs, a new tab attaches to it in `tabCore`'s place, retried after
+  /// `AttachSeam.retryDelay(attempt:)` when the attach fails; once it does not, the overlay
+  /// offers to start the session again. A tab with no session, whose server was the app's,
+  /// offers it at once.
+  func reconnect(_ tabCore: TabCore, attempt: Int) {
+    guard controllers.contains(where: { $0.tabCore === tabCore && !$0.isTornDown }) else {
+      return
+    }
+    guard !tabCore.sessionId.isEmpty, wolf_ffi_session_running(tabCore.sessionId) else {
+      tabCore.showServerGone()
+      return
+    }
+    if reattach(tabCore, coldStart: false) { return }
+    let delay = AttachSeam.retryDelay(attempt: attempt)
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak tabCore] in
+      guard let self, let tabCore else { return }
+      self.reconnect(tabCore, attempt: attempt + 1)
+    }
+  }
+
+  /// Replaces `tabCore`'s tab, at its place in its window, with a new tab on the same session
+  /// and tab ID, which restores its sidebar from the session's tab; `coldStart` starts the
+  /// session first when no server runs it. A tab with no session is replaced by a fresh empty
+  /// tab. Replacing the tab, rather than its core, restarts the searches that ran on the old
+  /// client. Returns whether it replaced the tab.
+  @discardableResult
+  func reattach(_ tabCore: TabCore, coldStart: Bool) -> Bool {
+    guard
+      let old = controllers.first(where: { $0.tabCore === tabCore && !$0.isTornDown }),
+      let oldWindow = old.nsWindow
+    else { return false }
+    let session = tabCore.sessionId
+    let replacement: TabCore?
+    var restoredTab: RestoredTabState?
+    if session.isEmpty {
+      replacement = startEmptyTabCore(cwd: homeDir())
+    } else {
+      if coldStart {
+        let target = TabCore.wolfBinPath().map {
+          wolf_ffi_session_ensure($0, session, tabCore.launchCwd)
+        }
+        guard let target, !target.session().toString().isEmpty else {
+          let error = target?.error().toString() ?? ""
+          old.refuse(RefusalSeam.sessionNotOpened(tabCore.launchCwd, error: error))
+          return false
+        }
+      }
+      replacement = attachTabCore(session: session, tabId: tabCore.wolfTabId)
+      restoredTab = replacement.flatMap { Self.sessionTab($0) }
+    }
+    guard let replacement else { return false }
+    let controller = makeController(
+      tabId: mintTabId(), tabCore: replacement, restoredTab: restoredTab, placement: .system,
+      hasFolder: !session.isEmpty, newTabSidebar: old.newTabSidebar)
+    controller.build()
+    if let newWindow = controller.nsWindow {
+      oldWindow.addTabbedWindow(newWindow, ordered: .above)
+      newWindow.makeKeyAndOrderFront(nil)
+    }
+    controllers.append(controller)
+    DispatchQueue.main.async { oldWindow.close() }
+    refreshTabFocus()
+    rebuildWindowMenu()
+    scheduleStateSnapshot()
+    return true
+  }
+
+  /// File > Sessions…: the key window's session picker.
+  @objc func sessionsMenuItem(_ sender: NSMenuItem) {
+    let target = controllers.first { $0.owns(effectiveKeyWindow) } ?? controllers.first
+    target?.openSessionPicker()
+  }
+
+  /// File > End Session: ends the key window's tab's session (`WolfWindowController.endSession`).
+  @objc func endSessionMenuItem(_ sender: NSMenuItem) {
+    controllers.first { $0.owns(effectiveKeyWindow) }?.endSession()
   }
 
   /// Raises the tab whose `tabId` equals `tabId` (the palette's "Switch to
@@ -1234,24 +1358,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
   /// Submits `windows` to the window state (`WindowStateCodec.submit`).
   private func commitTree(_ windows: [WindowStateCodec.Window]) {
     WindowStateCodec.submit(windows)
-  }
-
-  /// Refreshes the tab-bar titles for `window`'s whole tab group from each tab's
-  /// working directory, abbreviating the home prefix to `~` via `CwdTitleSeam`.
-  /// Each tab IS its own NSWindow, so setting `window.title` per tab drives both
-  /// the tab label and that tab's titlebar; the tab's `representedURL` is set to
-  /// the cwd directory so the proxy icon + command-click parent-hierarchy popup
-  /// work. An empty-state tab (no folder) gets the "Wolf" fallback title and no
-  /// proxy. A solo window is a one-element group.
-  func refreshTabTitles(forGroupOf window: NSWindow) {
-    let home = homeDir()
-    let groupWindows = window.tabGroup?.windows ?? [window]
-    for tabWindow in groupWindows {
-      let cwd = controllers.first { $0.owns(tabWindow) }?.persistedCwd ?? ""
-      let title = CwdTitleSeam.displayTitle(cwd: cwd, home: home)
-      tabWindow.title = title.isEmpty ? "Wolf" : title
-      tabWindow.representedURL = cwd.isEmpty ? nil : URL(fileURLWithPath: cwd, isDirectory: true)
-    }
   }
 
   /// `NSMenuDelegate`: rebuilds a dynamic submenu just before it opens, reading

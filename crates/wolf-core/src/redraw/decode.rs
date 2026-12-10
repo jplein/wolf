@@ -50,6 +50,12 @@ const LAYOUT_EVENT: &str = "wolf_layout";
 /// [`CommandQueue`](crate::shared::CommandQueue).
 const COMMAND_EVENT: &str = "wolf_command";
 
+/// Name of the out-of-band notification a session server's Neovim sends for the `:qa` family,
+/// carrying whether it was forced, for the server to end the session
+/// (`specs/sessions.md#ending-from-neovim`). Set in the
+/// [`EndRequest`](crate::shared::EndRequest) cell.
+const END_SESSION_EVENT: &str = "wolf_end_session";
+
 /// Name of the out-of-band notification carrying the captive Neovim's current
 /// working directory (`getcwd()`), emitted by the `WolfDir` `DirChanged` autocmd
 /// in `runtime/nvim/init.lua` (and once immediately at setup, flagged initial), and stored in
@@ -164,6 +170,8 @@ pub enum LuaNotification {
     Layout,
     /// [`COMMAND_EVENT`].
     Command,
+    /// [`END_SESSION_EVENT`].
+    EndSession,
     /// [`CWD_EVENT`].
     Cwd,
     /// [`THEME_EVENT`].
@@ -196,6 +204,7 @@ impl LuaNotification {
             ACTIVE_WIN_EVENT => Some(Self::ActiveWin),
             LAYOUT_EVENT => Some(Self::Layout),
             COMMAND_EVENT => Some(Self::Command),
+            END_SESSION_EVENT => Some(Self::EndSession),
             CWD_EVENT => Some(Self::Cwd),
             THEME_EVENT => Some(Self::Theme),
             MARKDOWN_DIRTY_EVENT => Some(Self::MarkdownDirty),
@@ -275,6 +284,11 @@ pub enum Event {
     Layout(Option<LayoutIntent>),
     /// `wolf_command`, its payload `None` for an unknown id.
     Command(Option<Command>),
+    /// `wolf_end_session`: end the session.
+    EndSession {
+        /// Whether the end is forced, as `:qa!` is.
+        force: bool,
+    },
     /// `wolf_cwd`: Neovim's canonical working directory.
     Cwd {
         /// The directory.
@@ -541,6 +555,9 @@ impl Decoder {
                     .and_then(Value::as_str)
                     .and_then(Command::from_id),
             )),
+            LuaNotification::EndSession => Some(Event::EndSession {
+                force: args.first().and_then(Value::as_bool).unwrap_or(false),
+            }),
             LuaNotification::Cwd => {
                 let dir = canonical(args.first().and_then(Value::as_str))?;
                 let initial = matches!(args.get(1).and_then(Value::as_bool), Some(true));

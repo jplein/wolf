@@ -10,6 +10,10 @@
 //! A server given a state directory posts each changed saved tab to a [`SaveWriter`], whose
 //! thread writes it, so no SQLite commit runs on the server's thread. A panic while the server's
 //! thread handles an event is caught and logged ([`guarded`]), and the server goes on.
+//!
+//! The core's commands go to the driver alone, the attached client that attached or sent `drive`
+//! last (`specs/sessions.md#the-driver`). When the session ends, every attached client is sent
+//! `ended`, and a refused `end` answers its sender alone.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::Write as _;
@@ -561,6 +565,8 @@ fn serve(
         socket: opts.socket,
         panic_on: opts.panic_on,
         writers: Vec::new(),
+        driver: None,
+        claims: 0,
     };
     *shared.state.lock() = server.session_state();
     if ready.send(Ok(shared)).is_err() {
@@ -615,6 +621,14 @@ fn touch_socket(socket: Option<&Path>) {
     }
 }
 
+/// The error a refused `:qa` echoes in Neovim for the running `programs`.
+fn running_programs_refusal(programs: &[String]) -> String {
+    format!(
+        "{}: still running in a terminal; :qa! ends the session",
+        programs.join(", ")
+    )
+}
+
 /// The leading identifier of `call`'s `Debug` form: its variant's name.
 fn call_name(call: &Call) -> String {
     format!("{call:?}")
@@ -643,6 +657,8 @@ enum ConnState {
         outbox: Arc<Outbox>,
         /// The client, as its hello named it.
         info: ClientInfo,
+        /// The number of its last claim of the driver, by attaching or by `drive`.
+        claim: u64,
     },
 }
 
@@ -692,6 +708,10 @@ struct Server {
     panic_on: Option<String>,
     /// The connections' writer threads, each with its stream, pruned as they end.
     writers: Vec<(JoinHandle<()>, UnixStream)>,
+    /// The attached connection that drives, `None` while none is attached.
+    driver: Option<u64>,
+    /// The number of the last claim of the driver.
+    claims: u64,
 }
 
 impl Server {
@@ -700,8 +720,7 @@ impl Server {
         match event {
             ServerEvent::Wake => {
                 self.woke.store(false, Ordering::SeqCst);
-                self.on_wake();
-                true
+                self.on_wake()
             }
             ServerEvent::Connect(stream) => {
                 self.connect(stream);
@@ -716,19 +735,118 @@ impl Server {
         }
     }
 
-    /// The core's wake: advances the pane model, forwards the commands, and marks the terminal
-    /// frames changed for every writer.
-    fn on_wake(&mut self) {
+    /// The core's wake: takes an end its Neovim asked for, else advances the pane model, sends
+    /// the driver the commands, and marks the terminal frames changed for every writer. `false`
+    /// once the session has ended.
+    fn on_wake(&mut self) -> bool {
         let Some(core) = &self.core else {
-            return;
+            return true;
         };
+        let end_request = core.take_end_request();
+        if let Some(force) = end_request {
+            return self.end_from_neovim(force);
+        }
         core.sync_panes();
         let commands = core.drain_commands();
         if !commands.is_empty() {
-            self.broadcast(&ServerMessage::Commands(commands));
+            self.send_to_driver(&ServerMessage::Commands(commands));
         }
         self.send_state();
         self.shared.tap.each(|outbox| outbox.frames_changed());
+        true
+    }
+
+    /// Ends the session as an `end` with `force` does, for the `:qa` family in its Neovim
+    /// (`specs/sessions.md#ending-from-neovim`): an end reaches every client, and a refusal for
+    /// running programs is echoed in Neovim. `false` once the session has ended.
+    fn end_from_neovim(&mut self, force: bool) -> bool {
+        let reply = self.end(force);
+        if reply.ended {
+            self.announce_end(None);
+            return false;
+        }
+        if !reply.programs.is_empty() {
+            if let Some(core) = &self.core {
+                core.echo_error(&running_programs_refusal(&reply.programs));
+            }
+        }
+        true
+    }
+
+    /// Queues `ended`, with `ended` true, for every attached client but `except`.
+    fn announce_end(&self, except: Option<u64>) {
+        let bytes = match encode(&ServerMessage::Ended(EndReply {
+            ended: true,
+            ..EndReply::default()
+        })) {
+            Ok(bytes) => bytes,
+            Err(e) => return tracing::warn!("a session's end did not encode: {e}"),
+        };
+        for (id, conn) in &self.conns {
+            if let ConnState::Attached { outbox, .. } = &conn.state {
+                if Some(*id) != except {
+                    outbox.push_other(bytes.clone());
+                }
+            }
+        }
+    }
+
+    /// Makes connection `id` the driver: sends `driver` false to the previous one and true to
+    /// `id`. Returns `true`, the session going on.
+    fn claim(&mut self, id: u64) -> bool {
+        self.claims += 1;
+        let claims = self.claims;
+        if let Some(ConnState::Attached { claim, .. }) =
+            self.conns.get_mut(&id).map(|conn| &mut conn.state)
+        {
+            *claim = claims;
+        } else {
+            return true;
+        }
+        if let Some(previous) = self.driver.replace(id).filter(|previous| *previous != id) {
+            self.send_to(previous, &ServerMessage::Driver(false));
+        }
+        self.send_to(id, &ServerMessage::Driver(true));
+        true
+    }
+
+    /// When connection `id`, gone, was the driver, makes the remaining attached connection that
+    /// claimed it last the driver and tells it.
+    fn hand_over(&mut self, id: u64) {
+        if self.driver != Some(id) {
+            return;
+        }
+        self.driver = self
+            .conns
+            .iter()
+            .filter_map(|(id, conn)| match &conn.state {
+                ConnState::Attached { claim, .. } => Some((*claim, *id)),
+                _ => None,
+            })
+            .max()
+            .map(|(_, id)| id);
+        if let Some(driver) = self.driver {
+            self.send_to(driver, &ServerMessage::Driver(true));
+        }
+    }
+
+    /// Queues `message` for attached connection `id`, in order with what is queued.
+    fn send_to(&self, id: u64, message: &ServerMessage) {
+        let Some(ConnState::Attached { outbox, .. }) = self.conns.get(&id).map(|c| &c.state) else {
+            return;
+        };
+        match encode(message) {
+            Ok(bytes) => outbox.push_other(bytes),
+            Err(e) => tracing::warn!("a session message did not encode: {e}"),
+        }
+    }
+
+    /// Queues `message` for the driver, or for every attached client when none drives.
+    fn send_to_driver(&self, message: &ServerMessage) {
+        match self.driver {
+            Some(driver) => self.send_to(driver, message),
+            None => self.broadcast(message),
+        }
     }
 
     /// Sends every attached client the session state when it differs from the last sent.
@@ -833,6 +951,9 @@ impl Server {
                 let reply = self.end(end.force);
                 let ended = reply.ended;
                 self.reply_to(id, &ServerMessage::Ended(reply));
+                if ended {
+                    self.announce_end(Some(id));
+                }
                 !ended
             }
             (ClientMessage::Op(call), Stage::Attached) => {
@@ -844,6 +965,7 @@ impl Server {
                 }
                 true
             }
+            (ClientMessage::Drive, Stage::Attached) => self.claim(id),
             (ClientMessage::Request { id: request, call }, Stage::Attached) => {
                 if matches!(call, Call::Kill) {
                     self.reply_to(
@@ -893,15 +1015,12 @@ impl Server {
         }
     }
 
-    /// The program of each terminal that runs one other than its shell.
+    /// The program each terminal runs in its foreground other than its shell, as
+    /// [`WolfCore::running_programs`] names it.
     fn running_programs(&self) -> Vec<String> {
-        self.core.as_ref().map_or_else(Vec::new, |core| {
-            core.terminal_list()
-                .into_iter()
-                .filter(|info| info.running)
-                .map(|info| info.program)
-                .collect()
-        })
+        self.core
+            .as_ref()
+            .map_or_else(Vec::new, WolfCore::running_programs)
     }
 
     /// Attaches connection `id`: registers its outbox, then queues the answer to its hello and
@@ -962,9 +1081,14 @@ impl Server {
         self.writers.retain(|(thread, _)| !thread.is_finished());
         self.writers.push((thread, shutdown));
         if let Some(conn) = self.conns.get_mut(&id) {
-            conn.state = ConnState::Attached { outbox, info };
+            conn.state = ConnState::Attached {
+                outbox,
+                info,
+                claim: 0,
+            };
         }
         touch_socket(self.socket.as_deref());
+        self.claim(id);
     }
 
     /// Writes `message` to connection `id` from this thread, for a connection with no writer.
@@ -992,17 +1116,19 @@ impl Server {
         }
     }
 
-    /// Detaches connection `id`.
+    /// Detaches connection `id`, and hands the driver over when it drove.
     fn drop_conn(&mut self, id: u64) {
-        let Some(conn) = self.conns.remove(&id) else {
-            return;
-        };
-        if let ConnState::Attached { outbox, .. } = conn.state {
-            self.shared.tap.unregister(&outbox);
-            outbox.close();
-        } else {
-            let _ = conn.stream.shutdown(Shutdown::Both);
+        match self.conns.remove(&id).map(|conn| (conn.state, conn.stream)) {
+            Some((ConnState::Attached { outbox, .. }, _)) => {
+                self.shared.tap.unregister(&outbox);
+                outbox.close();
+            }
+            Some((_, stream)) => {
+                let _ = stream.shutdown(Shutdown::Both);
+            }
+            None => {}
         }
+        self.hand_over(id);
     }
 
     /// Answers `end`: refuses, unless `force`, a Neovim waiting on the user, an unsaved buffer
@@ -1043,12 +1169,14 @@ impl Server {
         }
     }
 
-    /// Kills the core, keeping its swap files, which ends the session.
+    /// Kills the core, keeping its swap files, which ends the session, and sends every attached
+    /// client `ended`.
     fn kill(&mut self) -> bool {
         if let Some(core) = self.core.take() {
             core.kill();
         }
         self.forget_saved();
+        self.announce_end(None);
         false
     }
 

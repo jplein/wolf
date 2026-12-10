@@ -39,6 +39,7 @@ swift_library(
     name = "wolf_key_map",
     srcs = [
         "Sources/WolfKeyMap/AppearanceSeam.swift",
+        "Sources/WolfKeyMap/AttachSeam.swift",
         "Sources/WolfKeyMap/BridgeDiscriminant.swift",
         "Sources/WolfKeyMap/CellMetricsMath.swift",
         "Sources/WolfKeyMap/CloseTabSeam.swift",
@@ -50,6 +51,7 @@ swift_library(
         "Sources/WolfKeyMap/DividerHitTest.swift",
         "Sources/WolfKeyMap/DrawerLayout.swift",
         "Sources/WolfKeyMap/EditorInset.swift",
+        "Sources/WolfKeyMap/EndSessionSeam.swift",
         "Sources/WolfKeyMap/FileOpenSeam.swift",
         "Sources/WolfKeyMap/FontSizeSeam.swift",
         "Sources/WolfKeyMap/FrameStats.swift",
@@ -87,6 +89,7 @@ swift_library(
         "Sources/WolfKeyMap/Render/WakePass.swift",
         "Sources/WolfKeyMap/ScrollAccumulator.swift",
         "Sources/WolfKeyMap/ScrollbarGeometry.swift",
+        "Sources/WolfKeyMap/SessionPickerSeam.swift",
         "Sources/WolfKeyMap/ShortcutSeam.swift",
         "Sources/WolfKeyMap/Sidebar/SearchBudgetSeam.swift",
         "Sources/WolfKeyMap/Sidebar/SearchHighlightSeam.swift",

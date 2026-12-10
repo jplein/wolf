@@ -73,7 +73,7 @@ A command that is not carried out checks its command line against §1, §2 and t
 
 **What Wolf reports.** Wolf answers `list-` and `get-` from the windows and tabs it last recorded, which follow each change of a window, a tab or the stacking order within a moment. A `new-` or `close-` command answers once its window or tab has opened or closed, so a `list-` or `get-` command run after it reports the change, and a `new-` command whose tab cannot start fails with `refused` (§5). A `focus-` command answers once it has asked for focus, and `frontmost` and `focused` report it once it arrives.
 
-**Closing.** `close-window` and `close-tab` are Close Window and Close Tab, which [refuse](application-state.md#9-closing-a-window-and-quitting) while a tab they would close holds unsaved changes or its Neovim waits on the user. The command then fails with `refused` (§5), and the refusing tab is selected and its window raised, as when the user closes it.
+**Closing.** `close-window` and `close-tab` are Close Window and Close Tab, which [refuse](application-state.md#9-closing-a-window-and-quitting) while a tab they would close, whose Neovim ends with it, holds unsaved changes or its Neovim waits on the user. The command then fails with `refused` (§5), and the refusing tab is selected and its window raised, as when the user closes it.
 
 **Attaching.** `--session` attaches to that session. `--dir` attaches to the directory's most recently used session, or cold-starts one, as Open Folder does. Neither focuses a tab already open on the session, since the command asked for a new one, so one application can hold two tabs on a session. An empty tab has no session: `get-tab` reports none, and `list-sessions` omits its server.
 

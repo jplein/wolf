@@ -799,6 +799,7 @@ fn every_client_message_round_trips() {
         }),
         ClientMessage::End(End { force: false }),
         ClientMessage::End(End { force: true }),
+        ClientMessage::Drive,
         ClientMessage::Request {
             id: u64::MAX,
             call: Call::ListBuffers,
@@ -902,6 +903,8 @@ fn every_server_message_round_trips() {
         ServerMessage::Frame(frame_delta()),
         ServerMessage::FrameGone(TerminalId(3)),
         ServerMessage::Commands(vec![Command::CloseTab, Command::NewWindow]),
+        ServerMessage::Driver(true),
+        ServerMessage::Driver(false),
         ServerMessage::Reply {
             id: u64::MAX,
             value: Value::Nil,
@@ -1028,9 +1031,9 @@ fn frozen_messages_are_the_contracts_bytes() {
     .concat();
 
     assert_eq!(
-        PROTOCOL_VERSION, 1,
-        "the frozen bytes below are protocol 1's; another PROTOCOL_VERSION needs no change to \
-         them, only to this check"
+        PROTOCOL_VERSION, 2,
+        "the frozen bytes below are unchanged since protocol 1; another PROTOCOL_VERSION needs no \
+         change to them, only to this check"
     );
     let cases = [
         ("the client's hello", client_bytes(&hello), hello_bytes),

@@ -1,4 +1,4 @@
-// Starts tab cores through TabCore.start: each tab's Neovim runs, closes and restarts alone.
+// Starts tab cores through TabCore's starters: each tab's Neovim runs, closes and restarts alone.
 
 import AppKit
 import WolfKeyMap
@@ -15,6 +15,10 @@ private final class RecordingTabCoreView: TabCoreView {
   private(set) var resets = 0
   /// How many times the restart notice was flashed.
   private(set) var flashes = 0
+  /// How many times the view was told its session ended.
+  private(set) var sessionEnds = 0
+  /// Every veil state shown, in order.
+  private(set) var veils: [Bool] = []
 
   func onRenderWake() {}
   func drainAndDispatchCommands() {}
@@ -25,6 +29,8 @@ private final class RecordingTabCoreView: TabCoreView {
   func hideNvimOverlay() {}
   func flashRestartNotice() { flashes += 1 }
   func resetAfterRestart() { resets += 1 }
+  func sessionEnded() { sessionEnds += 1 }
+  func showVeil(_ shown: Bool) { veils.append(shown) }
 
   /// Whether any overlay shown was the crash overlay.
   var showedCrash: Bool {
@@ -43,12 +49,13 @@ private final class RecordingTabCoreView: TabCoreView {
 }
 
 /// Each tab owns its own captive Neovim: two tabs on one directory run two processes, closing
-/// one leaves the other running, and a crash restarts only the tab whose Neovim died.
+/// one leaves the other running, and a crash restarts only the tab whose Neovim died. A tab on a
+/// session server inside the app closes when its session ends.
 ///
-/// The cores come from `TabCore.start`, the production entry, over the staged Neovim and
-/// `init.lua` that `LiveCore`'s environment points it at. No wake callback is installed, so
-/// each test drives `onWake()` itself while it spins the main run loop, which runs the
-/// automatic restart's deferred block.
+/// The cores come from `TabCore.start` and `TabCore.startEmpty`, the production entries, over
+/// the staged Neovim and `init.lua` that `LiveCore`'s environment points them at. No wake
+/// callback is installed, so each test drives `onWake()` itself while it spins the main run
+/// loop, which runs the automatic restart's deferred block.
 @MainActor
 final class TabCoreTests: XCTestCase {
   /// How long a core gets to attach, open a file, answer a probe or restart.
@@ -298,6 +305,39 @@ final class TabCoreTests: XCTestCase {
     XCTAssertEqual(
       view.resets, resetsAtRefusal + 1,
       "K4: the user's restart must reset the tab's view once, as a respawn does")
+  }
+
+  /// M8: a tab on a session server inside the app whose session ends is told so, and closes
+  /// unasked, rather than showing the crash overlay of a dead Neovim.
+  func testAServedTabWhoseSessionEndsCloses() {
+    guard let dir = LiveCore.scratchDirectory() else { return }
+    guard let tab = TabCore.startEmpty(cwd: dir, served: true, coordinator: nil) else {
+      XCTFail("TabCore.startEmpty(served: true) returned nil at \(dir)")
+      return
+    }
+    defer { shutDown([tab]) }
+    let attached = LiveCore.spin(timeout: Self.timeout) { tab.handle.read_frame().cols() > 0 }
+    XCTAssertTrue(attached, "premise: the served tab's core at \(dir) must attach")
+    guard attached else { return }
+    let view = RecordingTabCoreView()
+    tab.view = view
+
+    XCTAssertTrue(
+      tab.handle.end_session(true).ended(),
+      "premise: a forced end_session must end the served tab's session")
+    let acted = LiveCore.spin(timeout: Self.timeout) {
+      tab.onWake()
+      return view.sessionEnds > 0 || view.showedCrash
+    }
+    XCTAssertTrue(
+      acted && view.sessionEnds > 0,
+      "M8: a wake after the tab's session ended must tell its view the session ended; it did"
+        + " \(view.sessionEnds) time(s), with overlays \(view.overlays). Neither within"
+        + " \(Self.timeout) s means onWake never acted on the end")
+    XCTAssertFalse(
+      view.showedCrash,
+      "M8: the ended session's tab must show no crash overlay; it showed \(view.overlays), so"
+        + " the end was taken for a dead Neovim")
   }
 
   // MARK: - Helpers

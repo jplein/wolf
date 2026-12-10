@@ -82,4 +82,27 @@ final class CwdTitleSeamTests: XCTestCase {
       CwdTitleSeam.displayTitle(cwd: "/Users/jane/a/b/c/d", home: home), "~/a/b/c/d",
       "a deeply nested cwd must keep every trailing segment after the home prefix")
   }
+
+  // MARK: - the title cache answers a title only when the cwd changes
+
+  /// M7: a render pass sets its window's title only when its directory changed: the first
+  /// update and each change answer the title, `"Wolf"` for no directory, and a repeat nothing.
+  func testTitleCacheAnswersOnlyAChange() {
+    var cache = CwdTitleSeam.TitleCache()
+    let steps: [(cwd: String, want: String?, meaning: String)] = [
+      ("/Users/jane/Git/wolf", "~/Git/wolf", "the first update must answer its title"),
+      ("/Users/jane/Git/wolf", nil, "a repeat of the same cwd must answer nothing"),
+      ("", "Wolf", "a change to no directory must answer the app's name"),
+      ("", nil, "a repeat of no directory must answer nothing"),
+      ("/etc", "/etc", "a change to a cwd outside home must answer it verbatim"),
+    ]
+    for (index, step) in steps.enumerated() {
+      let got = cache.update(cwd: step.cwd, home: home)
+      XCTAssertEqual(
+        got, step.want,
+        "update \(index) to \"\(step.cwd)\" answered \(String(describing: got)): \(step.meaning);"
+          + " a title for a repeat means every render pass sets the title again, and nil for"
+          + " a change that a new directory is not shown")
+    }
+  }
 }

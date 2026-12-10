@@ -33,4 +33,27 @@ public enum CwdTitleSeam {
     // Otherwise: verbatim full absolute path.
     return cwd
   }
+
+  /// The window title for `cwd`: its `displayTitle`, or `"Wolf"` for no directory.
+  public static func windowTitle(cwd: String, home: String) -> String {
+    let title = displayTitle(cwd: cwd, home: home)
+    return title.isEmpty ? "Wolf" : title
+  }
+
+  /// The directory a window's title was last set for, so a render pass sets the title only when
+  /// it changed: AppKit redraws the title bar, and the tab bar of its group, on every set.
+  public struct TitleCache {
+    /// The directory last answered; `nil` before the first update.
+    private var applied: String?
+
+    public init() {}
+
+    /// The window title for `cwd`, by `windowTitle(cwd:home:)`, when `cwd` differs from the last
+    /// update's; `nil` for a repeat.
+    public mutating func update(cwd: String, home: String) -> String? {
+      guard cwd != applied else { return nil }
+      applied = cwd
+      return CwdTitleSeam.windowTitle(cwd: cwd, home: home)
+    }
+  }
 }

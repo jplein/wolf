@@ -21,9 +21,11 @@ use std::time::{Duration, SystemTime};
 use crate::ids::SessionId;
 use crate::open_channel::OPEN_SOCKET_PATH_MAX;
 use crate::session::protocol::HelloReply;
+use crate::session::store::SessionStore;
 use crate::session::{identify, SessionError, REQUEST_TIMEOUT_DEFAULT};
 use crate::socket::{probe, Probe};
 use crate::state::{ensure_private_dir, swap_dir_name};
+use crate::terminal::launch_env_undo;
 
 /// The directory of the session servers' sockets, their logs and the find-or-create locks, under
 /// the state directory.
@@ -84,6 +86,16 @@ pub struct Found {
     pub hello: HelloReply,
     /// When a client last attached to it: its socket's modification time.
     pub used: SystemTime,
+}
+
+/// The session [`open_dir`] found or started for a directory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Opened {
+    /// The session.
+    pub session: SessionId,
+    /// Whether it is new: no server ran and no saved session was started, so it restored
+    /// nothing.
+    pub fresh: bool,
 }
 
 /// The directory of the session servers' sockets under `state_dir`.
@@ -222,11 +234,7 @@ pub fn find_or_create(
     dir: &Path,
     start: impl FnOnce() -> io::Result<SessionId>,
 ) -> Result<Found, RegistryError> {
-    let sessions = sessions_dir(state_dir);
-    ensure_private_dir(&sessions)?;
-    let canonical = fs::canonicalize(dir)?;
-    let lock_path = sessions.join(format!("{}{LOCK_SUFFIX}", swap_dir_name(&canonical)));
-    let _held = lock_exclusive(&lock_path)?;
+    let (_held, canonical) = lock_dir(state_dir, dir)?;
     if let Some(found) = find(state_dir, &canonical) {
         return Ok(found);
     }
@@ -241,6 +249,76 @@ pub fn find_or_create(
         hello,
         used,
     })
+}
+
+/// Open Folder's session for `dir` under `state_dir` (`specs/sessions.md#the-registry`): its
+/// running session a client attached to last, else its saved session saved last, started under
+/// its ID with `wolf`, else a new session started with `wolf`, which is [`Opened::fresh`]. Found
+/// under `dir`'s lock, as [`find_or_create`] finds.
+///
+/// # Errors
+///
+/// Those of [`find_or_create`], a start's error among them.
+pub fn open_dir(state_dir: &Path, wolf: &Path, dir: &Path) -> Result<Opened, RegistryError> {
+    let mut fresh = false;
+    let found = find_or_create(state_dir, dir, || {
+        let saved = saved_session(state_dir, dir);
+        fresh = saved.is_none();
+        start_server(wolf, dir, saved).map_err(io::Error::other)
+    })?;
+    Ok(Opened {
+        session: found.hello.session,
+        fresh,
+    })
+}
+
+/// `dir`'s saved session under `state_dir`: of the `session_state` rows whose directory is `dir`,
+/// canonical, the one saved last.
+fn saved_session(state_dir: &Path, dir: &Path) -> Option<SessionId> {
+    let dir = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    SessionStore::open(state_dir)
+        .sessions()
+        .into_iter()
+        .find(|(_, directory)| Path::new(directory) == dir)
+        .map(|(session, _)| session)
+}
+
+/// Whether a live server answers on `session`'s socket under `state_dir`. A stale socket is
+/// removed, as a listing removes it.
+#[must_use]
+pub fn running(state_dir: &Path, session: SessionId) -> bool {
+    socket_path(state_dir, session).is_ok_and(|socket| matches!(probe(&socket), Probe::Live(_)))
+}
+
+/// Starts `session`'s server in `dir` with `wolf` when none answers on its socket, under `dir`'s
+/// lock, as [`find_or_create`] takes it. `true` when it started one, which restores the
+/// session's saved tab.
+///
+/// # Errors
+///
+/// [`RegistryError::Io`] when the lock cannot be taken, and a start's error.
+pub fn ensure(
+    state_dir: &Path,
+    wolf: &Path,
+    session: SessionId,
+    dir: &Path,
+) -> Result<bool, RegistryError> {
+    let _held = lock_dir(state_dir, dir)?;
+    if running(state_dir, session) {
+        return Ok(false);
+    }
+    start_server(wolf, dir, Some(session))?;
+    Ok(true)
+}
+
+/// Takes `dir`'s find-or-create lock under `state_dir`, creating [`sessions_dir`] private, and
+/// returns it with `dir`'s canonical path. The lock is held until the file is dropped.
+fn lock_dir(state_dir: &Path, dir: &Path) -> Result<(File, PathBuf), RegistryError> {
+    let sessions = sessions_dir(state_dir);
+    ensure_private_dir(&sessions)?;
+    let canonical = fs::canonicalize(dir)?;
+    let lock_path = sessions.join(format!("{}{LOCK_SUFFIX}", swap_dir_name(&canonical)));
+    Ok((lock_exclusive(&lock_path)?, canonical))
 }
 
 /// Opens `path`, creating it with mode `0600`, and takes an exclusive `flock` on it, blocking.
@@ -268,7 +346,8 @@ fn lock_exclusive(path: &Path) -> io::Result<File> {
 
 /// Starts a detached session server, `wolf internal-server --dir <dir> [--session <session>]`
 /// run from `wolf`, and returns its session once it listens. The server takes its state
-/// directory and runtime from this process's environment.
+/// directory from this process's environment, with the launch record undone, as a terminal's
+/// shell takes it, so it finds its runtime beside its own binary.
 ///
 /// # Errors
 ///
@@ -280,6 +359,12 @@ pub fn start_server(
     session: Option<SessionId>,
 ) -> Result<SessionId, RegistryError> {
     let mut cmd = Command::new(wolf);
+    for (name, prior) in launch_env_undo() {
+        match prior {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
     cmd.arg("internal-server").arg("--dir").arg(dir);
     if let Some(session) = session {
         cmd.arg("--session").arg(session.to_string());

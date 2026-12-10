@@ -1085,6 +1085,9 @@ function _G.wolf_setup_layout(chan)
 		return closes
 	end
 
+	-- specs/sessions.md#the-server-process: set in a session server's Neovim alone.
+	local session_server = vim.env.WOLF_SESSION_SERVER == "1"
+
 	-- A failed write or close is echoed and aborts the quit; `write` is a parsed write command, or
 	-- true for :write. all=true closes the tab whatever the pane count.
 	local function do_quit(opts)
@@ -1107,10 +1110,11 @@ function _G.wolf_setup_layout(chan)
 			end
 			return closed
 		end
-		-- Closing the tab refuses on any unsaved buffer of its Neovim. Forced, :q passes over its own
-		-- window's buffer, as Vim's :q! does, and :qa checks nothing.
+		-- The tab's close refuses on any unsaved buffer, but a forced :q skips its own window's and :qa!
+		-- all; a session server's :q skips the check, since it detaches the tab and loses nothing.
+		local checks = opts.all or not session_server
 		local skip = opts.force and vim.api.nvim_win_get_buf(win) or nil
-		if not (opts.force and opts.all) and refuse_unsaved(skip) then
+		if checks and not (opts.force and opts.all) and refuse_unsaved(skip) then
 			return false
 		end
 		-- With 0 (specs/cli-and-file-open.md#6-waiting), before close_tab's shutdown ends them with 1.
@@ -1118,7 +1122,12 @@ function _G.wolf_setup_layout(chan)
 		for _, buf in ipairs(vim.api.nvim_list_bufs()) do
 			end_waits(buf, 0)
 		end
-		vim.rpcnotify(chan, "wolf_command", "close_tab")
+		-- The server ends the session or refuses: specs/sessions.md#ending-from-neovim
+		if session_server and opts.all then
+			vim.rpcnotify(chan, "wolf_end_session", opts.force == true)
+		else
+			vim.rpcnotify(chan, "wolf_command", "close_tab")
+		end
 		return true
 	end
 

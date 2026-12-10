@@ -9,7 +9,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -47,8 +47,8 @@ use crate::redraw::Event;
 use crate::render::{PreviewBody, SharedSnapshot, Snapshot, TabFiles};
 use crate::search::{SearchOptions, SearchSession};
 use crate::session::protocol::{
-    Call, ClientMessage, End, FrameDelta, Hello, HelloReply, RecordedEvent, ServerMessage,
-    SessionState, PROTOCOL_VERSION,
+    Call, ClientMessage, End, EndReply, FrameDelta, Hello, HelloReply, RecordedEvent,
+    ServerMessage, SessionState, PROTOCOL_VERSION,
 };
 use crate::session::replica::Replica;
 use crate::session::server::SessionServer;
@@ -123,6 +123,14 @@ struct ClientShared {
     dead: Mutex<bool>,
     /// Signalled when the connection ends.
     ended: Condvar,
+    /// Whether the server sent `ended` with `ended` true.
+    session_ended: AtomicBool,
+    /// The last `ended` the server sent, until [`SessionClient::end`] takes it.
+    end_reply: Mutex<Option<EndReply>>,
+    /// Signalled when an `ended` arrives and when the connection ends.
+    end_answered: Condvar,
+    /// Whether the client is the session's driver, as the server last said.
+    driver: AtomicBool,
     /// The store the session state's tab is posted to, and what was last posted.
     store: Mutex<StorePost>,
     /// The live file searches.
@@ -230,6 +238,10 @@ impl SessionClient {
             waits: Mutex::new(HashMap::new()),
             dead: Mutex::new(false),
             ended: Condvar::new(),
+            session_ended: AtomicBool::new(false),
+            end_reply: Mutex::new(None),
+            end_answered: Condvar::new(),
+            driver: AtomicBool::new(true),
             store: Mutex::new(StorePost::default()),
             search_registry: search_registry.clone(),
             wake,
@@ -290,6 +302,75 @@ impl SessionClient {
             replica.fold_state().clone(),
             Snapshot::clone(&replica.published()),
         )
+    }
+
+    /// Sends `end` on this connection and returns the server's `ended`: the session ended, or the
+    /// reasons it refused, which only this client is sent.
+    ///
+    /// # Errors
+    ///
+    /// [`SessionError::Closed`] when the connection ends before an answer, a timed-out
+    /// [`SessionError::Io`] when none arrives within the request timeout, and any error of the
+    /// send.
+    pub fn end(&self, force: bool) -> Result<EndReply, SessionError> {
+        self.shared.end_reply.lock().take();
+        self.send(&ClientMessage::End(End { force }))?;
+        let deadline = Instant::now() + self.opts.request_timeout;
+        let mut slot = self.shared.end_reply.lock();
+        loop {
+            if let Some(reply) = slot.take() {
+                return Ok(reply);
+            }
+            if *self.shared.dead.lock() {
+                return Err(SessionError::Closed);
+            }
+            if self
+                .shared
+                .end_answered
+                .wait_until(&mut slot, deadline)
+                .timed_out()
+            {
+                return Err(SessionError::Io(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the end timed out",
+                )));
+            }
+        }
+    }
+
+    /// Detaches from the session, which goes on running: forgets the tab in an attached store,
+    /// then closes the connection. An owned server's session ends with it, as on a drop.
+    pub fn detach(self) {
+        if let Some((store, id)) = self.shared.store.lock().target.take() {
+            store.forget_tab(id);
+        }
+    }
+
+    /// Whether the server sent `ended` with `ended` true: the session ended, by this client's
+    /// `end` or another's, a `kill` or a quit in its Neovim.
+    #[must_use]
+    pub fn ended(&self) -> bool {
+        self.shared.session_ended.load(Ordering::SeqCst)
+    }
+
+    /// Whether the connection stands.
+    #[must_use]
+    pub fn connected(&self) -> bool {
+        !*self.shared.dead.lock()
+    }
+
+    /// Whether the client is the session's driver, as the server's last `driver` said; `true`
+    /// until it says otherwise.
+    #[must_use]
+    pub fn is_driver(&self) -> bool {
+        self.shared.driver.load(Ordering::SeqCst)
+    }
+
+    /// Sends `drive`, which makes the client the session's driver once the server takes it.
+    pub fn take_driver(&self) {
+        if let Err(e) = self.send(&ClientMessage::Drive) {
+            tracing::debug!("a session's drive was not sent: {e}");
+        }
     }
 
     /// Sends `message`.
@@ -463,7 +544,19 @@ impl ClientShared {
                 }
                 false
             }
-            ServerMessage::Hello(_) | ServerMessage::Ended(_) => false,
+            ServerMessage::Ended(reply) => {
+                if reply.ended {
+                    self.session_ended.store(true, Ordering::SeqCst);
+                }
+                *self.end_reply.lock() = Some(reply);
+                self.end_answered.notify_all();
+                true
+            }
+            ServerMessage::Driver(driver) => {
+                self.driver.store(driver, Ordering::SeqCst);
+                true
+            }
+            ServerMessage::Hello(_) => false,
         };
         if wake {
             (self.wake)();
@@ -478,7 +571,10 @@ impl ClientShared {
             if let Some((target, id)) = &store.target {
                 if store.posted != state.saved_tab {
                     if let Some(tab) = &state.saved_tab {
-                        target.set_tab(*id, tab.clone());
+                        let mut posted = tab.clone();
+                        // The server's core carries the ID of the client that set it last.
+                        posted.id = *id;
+                        target.set_tab(*id, posted);
                     }
                     store.posted.clone_from(&state.saved_tab);
                 }
@@ -504,6 +600,10 @@ impl ClientShared {
         drop(waits);
         *self.dead.lock() = true;
         self.ended.notify_all();
+        {
+            let _slot = self.end_reply.lock();
+            self.end_answered.notify_all();
+        }
         (self.wake)();
     }
 

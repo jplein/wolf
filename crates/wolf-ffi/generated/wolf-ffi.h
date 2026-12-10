@@ -15,6 +15,42 @@ typedef struct __swift_bridge__$FfiViewport { uint64_t topline; uint64_t botline
 typedef struct __swift_bridge__$Option$FfiViewport { bool is_some; __swift_bridge__$FfiViewport val; } __swift_bridge__$Option$FfiViewport;
 typedef struct __swift_bridge__$FfiGridCursor { bool visible; uint16_t row; uint16_t col; uint8_t shape; uint32_t cell_percentage; uint32_t fill; uint32_t glyph; } __swift_bridge__$FfiGridCursor;
 typedef struct __swift_bridge__$Option$FfiGridCursor { bool is_some; __swift_bridge__$FfiGridCursor val; } __swift_bridge__$Option$FfiGridCursor;
+typedef struct FfiSessionTarget FfiSessionTarget;
+void __swift_bridge__$FfiSessionTarget$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiSessionTarget$new(void);
+void __swift_bridge__$Vec_FfiSessionTarget$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiSessionTarget$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiSessionTarget$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionTarget$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiSessionTarget$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiSessionTarget$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionTarget$as_ptr(void* vec_ptr);
+
+typedef struct FfiSessionListing FfiSessionListing;
+void __swift_bridge__$FfiSessionListing$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiSessionListing$new(void);
+void __swift_bridge__$Vec_FfiSessionListing$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiSessionListing$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiSessionListing$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionListing$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiSessionListing$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiSessionListing$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiSessionListing$as_ptr(void* vec_ptr);
+
+typedef struct FfiEndReply FfiEndReply;
+void __swift_bridge__$FfiEndReply$_free(void* self);
+
+void* __swift_bridge__$Vec_FfiEndReply$new(void);
+void __swift_bridge__$Vec_FfiEndReply$drop(void* vec_ptr);
+void __swift_bridge__$Vec_FfiEndReply$push(void* vec_ptr, void* item_ptr);
+void* __swift_bridge__$Vec_FfiEndReply$pop(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiEndReply$get(void* vec_ptr, uintptr_t index);
+void* __swift_bridge__$Vec_FfiEndReply$get_mut(void* vec_ptr, uintptr_t index);
+uintptr_t __swift_bridge__$Vec_FfiEndReply$len(void* vec_ptr);
+void* __swift_bridge__$Vec_FfiEndReply$as_ptr(void* vec_ptr);
+
 typedef struct WolfCoreHandle WolfCoreHandle;
 void __swift_bridge__$WolfCoreHandle$_free(void* self);
 
@@ -520,6 +556,22 @@ uintptr_t __swift_bridge__$Vec_FfiToastChunk$len(void* vec_ptr);
 void* __swift_bridge__$Vec_FfiToastChunk$as_ptr(void* vec_ptr);
 
 void* __swift_bridge__$wolf_ffi_start(void* init_lua, void* cwd, uint16_t cols, uint16_t rows);
+void* __swift_bridge__$wolf_ffi_start_served(void* init_lua, void* cwd, uint16_t cols, uint16_t rows);
+void* __swift_bridge__$wolf_ffi_attach(void* session, void* tab_id);
+void* __swift_bridge__$wolf_ffi_session_open(void* wolf, void* dir);
+void* __swift_bridge__$wolf_ffi_session_ensure(void* wolf, void* session, void* dir);
+bool __swift_bridge__$wolf_ffi_session_running(void* session);
+void* __swift_bridge__$wolf_ffi_list_sessions(void);
+void* __swift_bridge__$FfiSessionTarget$session(void* self);
+bool __swift_bridge__$FfiSessionTarget$fresh(void* self);
+void* __swift_bridge__$FfiSessionTarget$error(void* self);
+void* __swift_bridge__$FfiSessionListing$id(void* self);
+void* __swift_bridge__$FfiSessionListing$dir(void* self);
+bool __swift_bridge__$FfiSessionListing$running(void* self);
+bool __swift_bridge__$FfiEndReply$ended(void* self);
+bool __swift_bridge__$FfiEndReply$unsaved(void* self);
+bool __swift_bridge__$FfiEndReply$waiting(void* self);
+void* __swift_bridge__$FfiEndReply$programs(void* self);
 uint64_t __swift_bridge__$WolfCoreHandle$wake_token(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame(void* self);
 void* __swift_bridge__$WolfCoreHandle$read_frame_for_grid(void* self, uint64_t grid);
@@ -571,6 +623,14 @@ bool __swift_bridge__$WolfCoreHandle$may_auto_restart(void* self);
 void __swift_bridge__$WolfCoreHandle$set_ui_focus(void* self, bool gained);
 void __swift_bridge__$WolfCoreHandle$shutdown(void* self);
 void __swift_bridge__$WolfCoreHandle$kill(void* self);
+bool __swift_bridge__$WolfCoreHandle$detaches(void* self);
+void* __swift_bridge__$WolfCoreHandle$session_id(void* self);
+void* __swift_bridge__$WolfCoreHandle$session_dir(void* self);
+bool __swift_bridge__$WolfCoreHandle$session_ended(void* self);
+bool __swift_bridge__$WolfCoreHandle$connection_lost(void* self);
+bool __swift_bridge__$WolfCoreHandle$is_driver(void* self);
+void __swift_bridge__$WolfCoreHandle$take_driver(void* self);
+void* __swift_bridge__$WolfCoreHandle$end_session(void* self, bool force);
 void* __swift_bridge__$WolfCoreHandle$start_file_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_tree_search(void* self);
 void* __swift_bridge__$WolfCoreHandle$start_search(void* self, void* query, bool use_regex, bool case_sensitive, bool all_files);
@@ -816,6 +876,8 @@ void* __swift_bridge__$wolf_ffi_app_state_project_state(void* directory);
 void* __swift_bridge__$wolf_ffi_app_state_project_tab(void* directory);
 void* __swift_bridge__$wolf_ffi_app_state_project_directory(void* file);
 void __swift_bridge__$wolf_ffi_app_state_set_focused(void* window);
+void* __swift_bridge__$wolf_ffi_app_state_tab_session(void* tab_id);
+void __swift_bridge__$wolf_ffi_app_state_serve_tab(void* tab_id, void* session);
 uint8_t __swift_bridge__$FfiOpenItem$kind(void* self);
 void* __swift_bridge__$FfiOpenItem$path(void* self);
 void* __swift_bridge__$FfiOpenItem$tab_id(void* self);

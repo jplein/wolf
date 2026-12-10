@@ -120,6 +120,7 @@ fn run(args: &[OsString]) -> Result<ExitCode, String> {
     #[cfg(target_os = "macos")]
     let version_lock = versions::take_lock(&parsed)?;
     let runtime = runtime::resolve(&exe)?;
+    runtime::mark_session_server();
     let state = state_dir().ok_or("no state directory: set WOLF_STATE_DIR or HOME")?;
     let session = parsed.session.unwrap_or_else(SessionId::random);
     registry::socket_path(&state, session).map_err(|e| e.to_string())?;

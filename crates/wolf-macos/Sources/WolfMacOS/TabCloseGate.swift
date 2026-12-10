@@ -25,10 +25,11 @@ final class TabCloseGate {
   /// Whether `sender`, the tab's window, closes. A drained `close_tab` or a confirmed termination
   /// closes at once. A window of a tab group with several windows answers no and files the
   /// request with `coordinator`'s `CloseScopeSeam`, which tells the red button, sent to every
-  /// window of the group, from one tab's close. A one-tab window takes Close Tab's check.
+  /// window of the group, from one tab's close. A one-tab window takes Close Tab's check, which
+  /// a tab that `detaches` from its session passes unasked.
   func shouldClose(
     _ sender: NSWindow, coordinator: AppDelegate?, liveness: () -> NvimLiveness,
-    ask: () -> CloseTabAnswer
+    detaches: Bool = false, ask: () -> CloseTabAnswer
   ) -> Bool {
     if confirmation.isConfirmed || coordinator?.isTerminating == true {
       return true
@@ -38,16 +39,17 @@ final class TabCloseGate {
       coordinator.requestCloseScope(sender, group: group)
       return false
     }
-    return check(coordinator: coordinator, liveness: liveness, ask: ask)
+    return check(coordinator: coordinator, liveness: liveness, detaches: detaches, ask: ask)
   }
 
   /// `CloseScopeSeam`'s `.tab` decision, one tab's own close in a group of several: Close Tab's
   /// check, and `window` closes, confirmed, when it lets the close through.
   func closeChecked(
     _ window: NSWindow, coordinator: AppDelegate?, liveness: () -> NvimLiveness,
-    ask: () -> CloseTabAnswer
+    detaches: Bool = false, ask: () -> CloseTabAnswer
   ) {
-    guard check(coordinator: coordinator, liveness: liveness, ask: ask) else { return }
+    guard check(coordinator: coordinator, liveness: liveness, detaches: detaches, ask: ask)
+    else { return }
     confirmation.confirming { window.close() }
   }
 
@@ -64,10 +66,10 @@ final class TabCloseGate {
   /// A `close-tab` command's Close Tab: `closeChecked`'s check and close, reporting which it did.
   func closeForCommand(
     _ window: NSWindow, coordinator: AppDelegate?, liveness: () -> NvimLiveness,
-    ask: () -> CloseTabAnswer
+    detaches: Bool = false, ask: () -> CloseTabAnswer
   ) -> CommandClose {
     var answer: CloseTabAnswer?
-    let closes = check(coordinator: coordinator, liveness: liveness) {
+    let closes = check(coordinator: coordinator, liveness: liveness, detaches: detaches) {
       let asked = ask()
       answer = asked
       return asked
@@ -78,13 +80,15 @@ final class TabCloseGate {
   }
 
   /// Close Tab's check through `CloseTabSeam`: it stays open while the tab's Neovim refuses or
-  /// waits on the user, and a close its Neovim did not check sets `closeUnchecked`.
+  /// waits on the user, and a close its Neovim did not check sets `closeUnchecked`. A tab that
+  /// `detaches` closes unasked.
   private func check(
-    coordinator: AppDelegate?, liveness: () -> NvimLiveness, ask: () -> CloseTabAnswer
+    coordinator: AppDelegate?, liveness: () -> NvimLiveness, detaches: Bool,
+    ask: () -> CloseTabAnswer
   ) -> Bool {
     let decision = CloseTabSeam.decision(
       confirmed: confirmation.isConfirmed || coordinator?.isTerminating == true,
-      liveness: liveness(), ask: ask)
+      liveness: liveness(), detaches: detaches, ask: ask)
     switch decision {
     case .close:
       return true

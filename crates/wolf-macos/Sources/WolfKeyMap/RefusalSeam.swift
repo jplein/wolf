@@ -59,6 +59,15 @@ public enum RefusalSeam {
     "No application opened \(url.absoluteString)"
   }
 
+  /// A session did not open or attach: `error` is why, as the registry or the attach gave it.
+  public static func sessionNotOpened(_ dir: String, error: String) -> String {
+    error.isEmpty
+      ? "Session not opened for \(dir)" : "Session not opened for \(dir): \(error)"
+  }
+
+  /// End Session got no answer from the session's server.
+  public static let sessionNotEnded = "Session not ended: its server gave no answer"
+
   /// Open Folder failed for `path`: the tab it would land in did not start its core.
   public static func folderNotOpened(_ path: String) -> String {
     "Open Folder opened nothing for \(path): its tab's Neovim did not start"

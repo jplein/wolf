@@ -40,7 +40,9 @@ Rebinds the window chords and routes the typed quit, close and split commands to
 
 The close chords and commands refuse the tab's last pane, the drawer not counting, and report nothing ([why](../runtime/nvim/README.md#decisions)).
 
-It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane). `wolf_do_close(win)` returns whether it closed `win`, and `wolf_do_quit(opts)` whether it closed a window or notified `close_tab`.
+It also notifies **`wolf_active_win`** with the current window on `WinEnter`, and **`wolf_command`** with `close_tab` when a quit or Close Pane closes the tab or Close Tab's check passes. Exposes `_G.wolf_do_split`, `wolf_do_close`, `wolf_do_quit`, `wolf_do_focus`, `wolf_emit_drawer`, [`wolf_close_tab`](#wolf_close_tab) and [`wolf_close_pane`](#wolf_close_pane). `wolf_do_close(win)` returns whether it closed `win`, and `wolf_do_quit(opts)` whether it closed a window or notified `close_tab` or `wolf_end_session`.
+
+In a session server's Neovim, whose `WOLF_SESSION_SERVER` is `1` ([sessions.md](sessions.md#the-server-process)), `do_quit` closes the tab on its last pane with no unsaved check, since the close detaches the tab and loses nothing. Its `:qa` family notifies **`wolf_end_session`** with whether it was forced, in place of `close_tab`, for the server to end the session.
 
 `_G.wolf_split_pane(orient)`, the split commands' entry, is `wolf_do_split` but in a terminal placeholder, where it notifies **`wolf_terminal_split`** with the session id and `orient` for core to start the session.
 
@@ -164,15 +166,15 @@ It shares one local function with `wolf_rebuild_layout`'s edit leaves, so their 
 
 #### `wolf_close_tab()`
 
-Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor. Core's caller is `WolfCore::request_close_tab`, which a front-end runs before a user's close of the tab. Defined by `wolf_setup_layout`, as a closure over its channel.
+Close Tab's check, [`wolf_refuse_unsaved`](#wolf_refuse_unsaved), which `:qa` runs too. It returns `false` when the check refused with E37 or E162, and otherwise notifies `close_tab` and returns `true`. It ends no wait, so it must not reuse `do_quit`: Close Tab closes no window, so the shutdown's `1` answers each wait, as [§6](cli-and-file-open.md#6-waiting) gives, and `EDITOR="wolf --wait"` sees a failed editor. Core's caller is `WolfCore::request_close_tab`, which a front-end runs before a user's close of a tab whose Neovim ends with it. Defined by `wolf_setup_layout`, as a closure over its channel.
 
 #### `wolf_close_pane()`
 
-Close Pane's action, which core's `InputEvent::ClosePane` runs. A pane that can close, the drawer or any pane but the tab's last, closes as `wolf_do_close` closes it. The tab's last pane takes `:q`'s path, `do_quit`, not `wolf_close_tab`'s: it refuses with E37 or E162 and notifies nothing, or else ends every wait of the tab with `0` and notifies `close_tab`. Vim's own `:close` refuses the last window, so a typed close never closes a tab, but Close Pane there closes the buffer's last window, which [§6](cli-and-file-open.md#6-waiting) counts as a close that also closes its tab. Defined by `wolf_setup_layout`.
+Close Pane's action, which core's `InputEvent::ClosePane` runs. A pane that can close, the drawer or any pane but the tab's last, closes as `wolf_do_close` closes it. The tab's last pane takes `:q`'s path, `do_quit`, not `wolf_close_tab`'s: it ends every wait of the tab with `0` and notifies `close_tab`, unless it refuses with E37 or E162 and notifies nothing, which it never does in a session server's Neovim. Vim's own `:close` refuses the last window, so a typed close never closes a tab, but Close Pane there closes the buffer's last window, which [§6](cli-and-file-open.md#6-waiting) counts as a close that also closes its tab. Defined by `wolf_setup_layout`.
 
 #### `wolf_refuse_unsaved()`
 
-Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`. `do_quit` runs the same check, passing over its own window's buffer for a forced `:q` and skipping it for a forced `:qa`, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
+Whether closing the tab must be refused for unsaved changes. At the first modified buffer of this Neovim, which is the tab's ([§8](application-state.md#8-one-neovim-per-tab)), it echoes Vim's refusal as an `ErrorMsg` and returns `true`; with none it echoes nothing and returns `false`. `do_quit` runs the same check, passing over its own window's buffer for a forced `:q` and skipping it for a forced `:qa` and for `:q` in a session server's Neovim, and core reaches it through [`wolf_close_tab`](#wolf_close_tab) and through `WolfCore::show_unsaved`, which echoes for the tab a refused Close Window or Quit shows.
 
 The search takes the order of Neovim's `check_changed_any`. The current buffer gives `E37`, and any other `E162` with the name Vim gives. Unlike native `:qa`, it does not show the refused buffer, because a refusal changes nothing.
 
@@ -180,7 +182,7 @@ The search takes the order of Neovim's `check_changed_any`. The current buffer g
 
 #### `wolf_has_unsaved()`
 
-Close Window's and Quit's silent ask: whether [`wolf_refuse_unsaved`](#wolf_refuse_unsaved) would refuse, by the same search, echoing nothing. Core's caller is `WolfCore::request_unsaved`, which a front-end runs for every tab it would close, so a refusal echoes only in the tab it then shows. Like [`wolf_close_tab`](#wolf_close_tab), it ends no wait.
+Close Window's and Quit's silent ask: whether [`wolf_refuse_unsaved`](#wolf_refuse_unsaved) would refuse, by the same search, echoing nothing. Core's caller is `WolfCore::request_unsaved`, which a front-end runs for every tab it would close whose Neovim ends with it, so a refusal echoes only in the tab it then shows, and which a session server runs for an `end` without force. Like [`wolf_close_tab`](#wolf_close_tab), it ends no wait.
 
 #### `wolf_switch_buffer(win, buf)`
 

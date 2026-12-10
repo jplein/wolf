@@ -25,6 +25,7 @@ use crate::pump::PumpTarget;
 use crate::render::{Rgb, SharedSnapshot};
 use crate::shared::{IntentQueue, TrackedCwd, WakeFn};
 
+pub(crate) use pty::launch_env_undo;
 use router::Route;
 use session::Session;
 
@@ -499,6 +500,17 @@ impl TerminalRegistry {
                     in_drawer,
                 }
             })
+            .collect()
+    }
+
+    /// The program each live terminal runs in its foreground other than its shell, ascending by
+    /// id, as [`Session::foreground_program`] names it.
+    pub(crate) fn running_programs(&self) -> Vec<String> {
+        let sessions: Vec<Arc<Session>> = self.sessions.lock().values().cloned().collect();
+        sessions
+            .into_iter()
+            .filter(|session| !session.has_exited())
+            .filter_map(|session| session.foreground_program())
             .collect()
     }
 

@@ -1,18 +1,24 @@
-// The full-bleed overlay shown while the captive Neovim is dead or not responding.
+// The full-bleed overlay shown while the captive Neovim is dead or not responding, or while the
+// tab's session cannot be reached.
 
 import AppKit
 
-/// The overlay's mode, mirroring the non-`Alive` `wolf_core::Liveness` states.
+/// The overlay's mode: the non-`Alive` `wolf_core::Liveness` states, and the two states of a
+/// session's connection (`specs/application-state.md#8-one-neovim-per-tab`).
 enum NvimStatusMode {
   /// The captive nvim process died. `retrying` is whether the tab's core may still
   /// make an automatic restart attempt (`LivenessSeam.Overlay.crashed`).
   case dead(retrying: Bool)
   /// The captive nvim stalled (the user drives a manual restart via the button).
   case notResponding
+  /// The connection to the session's server was lost, and the tab reattaches by itself.
+  case reconnecting
+  /// The session's server stopped; the button starts the session again.
+  case serverGone
 }
 
 /// A full-bleed opaque overlay on the editor pane with a centered status label
-/// and a "Restart Neovim" button. Fills its superview (the `PaneContainerView`)
+/// and a "Restart Neovim" or "Start Again" button, which `.reconnecting` hides. Fills its superview (the `PaneContainerView`)
 /// and toggles via `isHidden`. Deliberately never first responder.
 final class NvimStatusOverlayView: NSView {
   /// The restart button's title.
@@ -30,8 +36,17 @@ final class NvimStatusOverlayView: NSView {
   /// The status message shown for a stalled (`.notResponding`) captive nvim.
   private static let notRespondingMessage = "Neovim stopped responding"
 
-  /// Invoked when the "Restart Neovim" button is clicked. The controller wires
-  /// this to `tabCore.restartNeovim()`.
+  /// The status message shown while the tab reattaches to its session (`.reconnecting`).
+  private static let reconnectingMessage = "Reconnecting to the session…"
+
+  /// The status message shown once the session's server stopped (`.serverGone`).
+  private static let serverGoneMessage = "The session's server stopped"
+
+  /// The button's title for `.serverGone`, which starts the session again.
+  private static let startAgainTitle = "Start Again"
+
+  /// Invoked when the button is clicked. The controller wires this to
+  /// `tabCore.overlayAction()`.
   var onRestart: (() -> Void)?
 
   private let messageLabel = NSTextField(labelWithString: "")
@@ -81,10 +96,12 @@ final class NvimStatusOverlayView: NSView {
     ])
   }
 
-  /// Reveals the overlay for `mode`, updating the status message. The restart
-  /// button is always present (for `.dead(retrying: true)` it is a fallback while
-  /// the tab's core auto-restarts; otherwise it is the primary action).
+  /// Reveals the overlay for `mode`, updating the status message. The button is present but
+  /// for `.reconnecting` (for `.dead(retrying: true)` it is a fallback while the tab's core
+  /// auto-restarts; otherwise it is the primary action).
   func show(mode: NvimStatusMode) {
+    restartButton.title = Self.buttonTitle
+    restartButton.isHidden = false
     switch mode {
     case .dead(retrying: true):
       messageLabel.stringValue = Self.deadMessage
@@ -92,6 +109,12 @@ final class NvimStatusOverlayView: NSView {
       messageLabel.stringValue = Self.deadRetryFailedMessage
     case .notResponding:
       messageLabel.stringValue = Self.notRespondingMessage
+    case .reconnecting:
+      messageLabel.stringValue = Self.reconnectingMessage
+      restartButton.isHidden = true
+    case .serverGone:
+      messageLabel.stringValue = Self.serverGoneMessage
+      restartButton.title = Self.startAgainTitle
     }
     isHidden = false
   }

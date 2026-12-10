@@ -500,11 +500,23 @@ impl Session {
     /// process group is not the shell's, which `setsid` made a group leader. `false` once
     /// the hang-up closed the master.
     pub(super) fn runs_program(&self) -> bool {
+        self.foreground_leader().is_some()
+    }
+
+    /// The name of the program holding the pty's foreground when it is not the shell: that of
+    /// its foreground process group's leader, as [`pty::process_name`] reads it, else the
+    /// shell's own, so a group whose leader has exited still counts. `None` when
+    /// [`runs_program`](Self::runs_program) is `false`.
+    pub(super) fn foreground_program(&self) -> Option<String> {
+        self.foreground_leader()
+            .map(|leader| pty::process_name(leader).unwrap_or_else(|| self.shell.clone()))
+    }
+
+    /// The pty's foreground process group, when it is not the shell's.
+    fn foreground_leader(&self) -> Option<libc::pid_t> {
         let control = self.control.lock();
-        let Some(master) = control.as_ref() else {
-            return false;
-        };
-        pty::foreground_group(master).is_some_and(|group| i64::from(group) != i64::from(self.pid))
+        let master = control.as_ref()?;
+        pty::foreground_group(master).filter(|&group| i64::from(group) != i64::from(self.pid))
     }
 
     /// Sends typed bytes, first snapping the viewport back to the bottom.

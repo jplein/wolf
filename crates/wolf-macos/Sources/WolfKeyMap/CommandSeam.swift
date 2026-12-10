@@ -78,7 +78,8 @@ public enum CommandKind: CaseIterable {
   /// and not; front-end geometry that never reaches Neovim.
   case zoomPane
   /// Close Tab: close the tab, and its window when that is the window's only tab, once the
-  /// tab's Neovim finds nothing unsaved. It is also what the `:q` and `:qa` families send.
+  /// tab's Neovim finds nothing unsaved, or at once when the tab detaches from its session. It
+  /// is also what the `:q` family sends, and the `:qa` family outside a session server.
   case closeTab
   /// Open a new terminal of the user's shell in the active pane, the terminal drawer included,
   /// as `:terminal` does there.

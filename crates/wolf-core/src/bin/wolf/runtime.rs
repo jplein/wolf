@@ -23,6 +23,9 @@ const TERMINFO_DIR: &str = wolf_core::TERMINFO_DIR_ENV;
 const LAUNCH_ENV: &str = "WOLF_LAUNCH_ENV";
 /// The prefix of the variable keeping a recorded variable's value from before the launcher.
 const LAUNCH_PRIOR_PREFIX: &str = "WOLF_LAUNCH_PRIOR_";
+/// The variable marking a session server's Neovim, whose `:q` on the tab's last pane detaches
+/// unasked and whose `:qa` family ends the session (`specs/sessions.md#the-server-process`).
+const SESSION_SERVER: &str = "WOLF_SESSION_SERVER";
 
 /// Each runtime variable and its path relative to the directory of the binary's resolved path:
 /// a macOS bundle's `Contents/Resources/bin/wolf`.
@@ -108,6 +111,15 @@ fn resolve_one(var: &str, relative: &str, bin_dir: &Path) -> Option<PathBuf> {
     record_launch_default(var);
     std::env::set_var(var, &beside);
     Some(beside)
+}
+
+/// Sets [`SESSION_SERVER`] to `1`, for this server's Neovim to read, and names it in the launch
+/// record, so no terminal's shell inherits it. An environment marker rather than a core option,
+/// since a session server inside an application must keep `:q`'s unsaved check. Runs before any
+/// thread exists, as [`resolve`] does.
+pub fn mark_session_server() {
+    record_launch_default(SESSION_SERVER);
+    std::env::set_var(SESSION_SERVER, "1");
 }
 
 /// Names `var` in the launch record, keeping the value it held, an empty one, as its prior, so
