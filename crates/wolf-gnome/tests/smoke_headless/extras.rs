@@ -1,7 +1,8 @@
 //! The per-tab and per-pane extras of `specs/application-state.md` §2, saved at §4's capture
 //! moments and restored at the next launch (§5): an edit pane's cursor and top line, a preview
 //! pane's scroll, a tab's focused pane and sidebar page, and a zoomed and focused drawer. A
-//! restored top line must also survive the grid resize that lays its pane out.
+//! restored top line must also survive the grid resize that lays its pane out. Within one launch,
+//! a preview's scroll must also be restored when Back returns to the preview.
 //!
 //! Every observable is a readback the captive Neovim or a drawer's shell writes, the frozen
 //! window state, or the sidebar band's raw pixels as a precondition. Nothing is OCRed, so no

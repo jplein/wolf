@@ -1241,9 +1241,9 @@ fn current_history_row(handle: &WolfCoreHandle, win: i64) -> Option<String> {
 /// T14: a preview row carries the scroll its pane's history recorded for the preview, once the
 /// pane has left the entry and come back to it.
 ///
-/// It waits for the `Preview: alpha.md` row to be current before it reports a scroll, because a
-/// report counts for the history's current preview and the history pushes the preview's entry
-/// after the snapshot shows the preview.
+/// It waits for the `Preview: alpha.md` row to be current before it reports a scroll, and for
+/// `Preview: beta.md` before Back, because a report counts for the history's current preview and
+/// the history pushes the preview's entry after the snapshot shows the preview.
 #[test]
 fn a_preview_row_carries_the_scroll_its_history_recorded() {
     /// The scroll the test reports for alpha.md's page.
@@ -1315,6 +1315,15 @@ fn a_preview_row_carries_the_scroll_its_history_recorded() {
         p.iter()
             .any(|row| row.win() == win && row.source_name() == "beta.md")
     });
+    let row = poll_last(
+        || current_history_row(&handle, win),
+        |row| row.as_deref() == Some("Preview: beta.md"),
+    );
+    assert_eq!(
+        row.as_deref(),
+        Some("Preview: beta.md"),
+        "premise: window {win}'s current history row must become beta.md's preview before Back"
+    );
     handle.history_back(win);
     let previews = wait_for_previews(&handle, "Back to preview alpha.md again", |p| {
         p.iter()
