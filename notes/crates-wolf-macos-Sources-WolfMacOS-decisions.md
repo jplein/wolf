@@ -154,7 +154,7 @@ Show Terminal's choice and New Terminal's terminal go where core binds them, Neo
 
 Hidden terminal views and preview web views are kept with `isHidden` set, never removed. A removed web view reloads and loses its scroll state on unzoom, and one left shown paints over the zoomed pane, since a subview draws above the container's own paint.
 
-The view never sends `pane_focus` for a pane the zoom hides, so core's focus needs no guard against one. `mouseDown` hit-tests `paneRects()`, which holds only the shown panes, and `focusPreviewPane(win:)` answers a click in a preview web view, which AppKit never delivers to a hidden view.
+The view never sends `pane_focus` for a pane the zoom hides, which core would answer by unzooming ([Zoom](../specs/pane-model.md#zoom)). `mouseDown` hit-tests `paneRects()`, which holds only the shown panes, and `focusPreviewPane(win:)` answers a click in a preview web view, which AppKit never delivers to a hidden view.
 
 ## Nerd Font icons
 
