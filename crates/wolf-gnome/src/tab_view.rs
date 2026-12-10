@@ -1,5 +1,5 @@
 //! The GTK GLUE for NATIVE TABS: an [`adw::TabBar`] over an [`adw::TabView`],
-//! where every tab owns its own captive [`WolfCore`]
+//! where every tab owns its own core, a [`TabCore`]
 //! (`specs/application-state.md#8-one-neovim-per-tab`).
 //!
 //! Every decision this module acts on is [`mod@crate::tabs_ui`]'s — what closing
@@ -86,28 +86,34 @@ use adw::prelude::*;
 use gtk::glib;
 
 use wolf_core::app_state::Tab;
+use wolf_core::session::protocol::EndReply;
+#[cfg(doc)]
+use wolf_core::WolfCore;
 use wolf_core::{
-    AppStateStore, CloseTabAnswer, CoreConfig, Liveness, PaneOp, TerminalId, UnsavedAnswer, WakeFn,
-    WolfConfig, WolfCore,
+    AppStateStore, CloseTabAnswer, CoreConfig, Liveness, PaneOp, SessionId, TerminalId,
+    UnsavedAnswer, WakeFn, WolfConfig,
 };
 
 use crate::appearance;
 use crate::drawer::DrawerShare;
-use crate::liveness_ui::{liveness_ui_of, LivenessUi};
+use crate::liveness_ui::{self, liveness_ui_of, LivenessUi};
 use crate::overlay_list::FocusTarget;
 use crate::pane_view::{self, PaneHandle};
 use crate::persistence::{self, StateHandle, StateParts};
 use crate::refusal;
 use crate::search_panel::SearchFields;
+use crate::session_ui::{self, SessionLink, TabSession, WakeAction};
 use crate::shell;
 use crate::sidebar::SidebarPage;
 use crate::stacking::TabRecency;
+use crate::state_seam;
+use crate::tab_core::{self, TabCore};
 use crate::tabs_ui::{self, Attached, ClosePage, Detached, TabClose, TabId, TabUnsaved};
 use crate::titlebar_background::{empty_state_background, EmptyStateStyle};
 use crate::wake_pass::{self, WakePass};
 use crate::CellMetrics;
 
-/// Initial grid size handed to each tab's [`WolfCore`]; the authoritative size is
+/// Initial grid size handed to each tab's core; the authoritative size is
 /// recomputed from the real widget allocation on the first resize.
 const INITIAL_COLS: u16 = 80;
 /// Initial grid rows (see [`INITIAL_COLS`]).
@@ -119,7 +125,7 @@ const INITIAL_ROWS: u16 = 24;
 const WAKE_CHANNEL_CAP: usize = 1;
 
 /// One tab's core: `None` once [`TabHandle::shutdown`] has taken it out.
-pub type CoreCell = Rc<RefCell<Option<WolfCore>>>;
+pub type CoreCell = Rc<RefCell<Option<TabCore>>>;
 
 /// Resolves the core a window-level widget acts on — the SELECTED tab's — at call
 /// time. A closure rather than a cell for [`FocusTarget`]'s reason: a value bound
@@ -136,7 +142,7 @@ pub type FileOpener = Rc<dyn Fn(&Path, Option<(u64, u64)>) -> bool>;
 /// The cell's borrow lives for this call alone, so a caller never holds it across
 /// another core call — the borrow discipline `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake`
 /// records.
-pub fn with_core<R>(source: &CoreSource, f: impl FnOnce(&WolfCore) -> R) -> Option<R> {
+pub fn with_core<R>(source: &CoreSource, f: impl FnOnce(&TabCore) -> R) -> Option<R> {
     let cell = source()?;
     let core_ref = cell.borrow();
     let result = core_ref.as_ref().map(f);
@@ -188,6 +194,11 @@ pub struct TabParts {
     /// this empty tab, and `None` for every other tab. A folder opened into this tab with
     /// no project state takes it ([`crate::open_folder::plan`]).
     pub new_tab_sidebar: Option<bool>,
+    /// The session a folder tab attaches to ([`crate::session_ui::core_start`]).
+    pub session: TabSession,
+    /// The tab's `WOLF_TAB_ID` when it replaces a tab on the same session, which keeps that
+    /// tab's; `None` takes the saved tab's, else a fresh one.
+    pub tab_id: Option<wolf_core::TabId>,
 }
 
 /// One tab's restart state, read and written by [`crate::shell`]'s restart path.
@@ -250,6 +261,11 @@ struct TabInner {
     painted_generation: Cell<Option<u64>>,
     /// Set by [`TabHandle::wake`]: the next wake runs the full pass.
     wake_requested: Cell<bool>,
+    /// The state of this tab's connection to its session, kept between wakes.
+    link: Cell<SessionLink>,
+    /// The veil over a tab whose client does not drive its session, an overlay child above
+    /// every other.
+    veil: gtk::Widget,
 }
 
 /// A cloneable handle to ONE tab.
@@ -303,15 +319,98 @@ impl TabHandle {
     /// A lock-free atomic read, never an RPC.
     #[must_use]
     pub fn liveness(&self) -> Option<Liveness> {
-        self.inner.core.borrow().as_ref().map(WolfCore::liveness)
+        self.inner
+            .core
+            .borrow()
+            .as_ref()
+            .map(|core| core.liveness())
     }
 
-    /// This tab's core's [`LivenessUi`], from its liveness and its answer to
-    /// [`WolfCore::may_auto_restart`], or `None` once the core has been taken out.
-    /// Never an RPC.
+    /// This tab's core's [`LivenessUi`]: the overlay of its session's link while that is not
+    /// live ([`liveness_ui::link_ui`]), else from its liveness and, for a dead Neovim, its answer
+    /// to [`WolfCore::may_auto_restart`]. `None` once the core has been taken out.
     #[must_use]
     pub fn liveness_ui(&self) -> Option<LivenessUi> {
-        self.inner.core.borrow().as_ref().map(liveness_ui_of)
+        let core_ref = self.inner.core.borrow();
+        let core = core_ref.as_ref()?;
+        liveness_ui::link_ui(self.link()).or_else(|| Some(liveness_ui_of(&**core)))
+    }
+
+    /// The session this tab attached to, or `None` for a core in process or in a server of the
+    /// app's, and once the core has been taken out.
+    #[must_use]
+    pub fn session(&self) -> Option<SessionId> {
+        self.inner.core.borrow().as_ref().and_then(TabCore::session)
+    }
+
+    /// Whether closing this tab detaches from a session that goes on, so it asks nothing;
+    /// `false` once the core has been taken out.
+    #[must_use]
+    pub fn detaches(&self) -> bool {
+        self.inner
+            .core
+            .borrow()
+            .as_ref()
+            .is_some_and(TabCore::detaches)
+    }
+
+    /// What this wake does for the tab's session, by [`session_ui::wake_action`];
+    /// [`WakeAction::Live`] once the core has been taken out.
+    #[must_use]
+    pub fn session_wake(&self) -> WakeAction {
+        let core_ref = self.inner.core.borrow();
+        core_ref.as_ref().map_or(WakeAction::Live, |core| {
+            session_ui::wake_action(core.ended(), core.connection_lost())
+        })
+    }
+
+    /// The state of this tab's connection to its session.
+    #[must_use]
+    pub fn link(&self) -> SessionLink {
+        self.inner.link.get()
+    }
+
+    /// Sets the state of this tab's connection to its session.
+    pub fn set_link(&self, link: SessionLink) {
+        self.inner.link.set(link);
+    }
+
+    /// Whether this tab's client drives its session; `true` with no core.
+    #[must_use]
+    pub fn is_driver(&self) -> bool {
+        self.inner
+            .core
+            .borrow()
+            .as_ref()
+            .is_none_or(TabCore::is_driver)
+    }
+
+    /// Whether this tab's veil shows.
+    #[must_use]
+    pub fn is_veiled(&self) -> bool {
+        self.inner.veil.is_visible()
+    }
+
+    /// Shows or hides this tab's veil. Hiding it resends every size, which another client may
+    /// have changed meanwhile, and wakes the tab.
+    pub fn show_veil(&self, shown: bool) {
+        if self.is_veiled() == shown {
+            return;
+        }
+        self.inner.veil.set_visible(shown);
+        if !shown {
+            self.inner.panes.resend_sizes();
+            self.wake();
+        }
+    }
+
+    /// Ends this tab's session through [`TabCore::end`]; the default reply with no core.
+    #[must_use]
+    pub fn end_session(&self, force: bool) -> EndReply {
+        let core_ref = self.inner.core.borrow();
+        core_ref
+            .as_ref()
+            .map_or_else(EndReply::default, |core| core.end(force))
     }
 
     /// Marks this tab's next close as confirmed, so the `close-page` veto closes it
@@ -341,7 +440,9 @@ impl TabHandle {
     #[must_use]
     pub fn unsaved_answer(&self) -> TabUnsaved {
         let confirmed = self.close_confirmed();
-        let answer = tabs_ui::tab_unsaved(confirmed, self.liveness(), || self.request_unsaved());
+        let answer = tabs_ui::tab_unsaved(confirmed, self.detaches(), self.liveness(), || {
+            self.request_unsaved()
+        });
         if !confirmed {
             self.inner
                 .close_unchecked
@@ -363,7 +464,7 @@ impl TabHandle {
             .core
             .borrow()
             .as_ref()
-            .map(WolfCore::request_close_tab);
+            .map(|core| core.request_close_tab());
         let answer = answer.unwrap_or(CloseTabAnswer::NoAnswer);
         self.inner.close_answer.set(Some(answer));
         answer
@@ -387,7 +488,7 @@ impl TabHandle {
             .core
             .borrow()
             .as_ref()
-            .map(WolfCore::request_unsaved);
+            .map(|core| core.request_unsaved());
         answer.unwrap_or(UnsavedAnswer::NoAnswer)
     }
 
@@ -615,7 +716,7 @@ impl TabHandle {
         // Own statement: the cell borrow drops before the widget calls; `live_cwd` is no RPC.
         let live = {
             let core_ref = self.inner.core.borrow();
-            core_ref.as_ref().and_then(WolfCore::live_cwd)
+            core_ref.as_ref().and_then(|core| core.live_cwd())
         };
         let label = tabs_ui::tab_label(self.is_empty(), live.as_deref(), home);
         let page = &self.inner.page;
@@ -629,23 +730,20 @@ impl TabHandle {
         }
     }
 
-    /// Shuts this tab's Neovim down: closes the wake channel, which ends the drain,
-    /// uninstalls the empty state's provider ([`EmptyStateStyle::uninstall`]), then takes
-    /// the core out and runs [`WolfCore::shutdown`], or [`WolfCore::kill`] for a tab
-    /// marked by [`TabHandle::set_close_unchecked`], so its swap files survive. Idempotent.
+    /// Closes this tab's core: closes the wake channel, which ends the drain, uninstalls the
+    /// empty state's provider ([`EmptyStateStyle::uninstall`]), then takes the core out and
+    /// closes it through [`TabCore::close`]. That detaches from a session that goes on, and
+    /// otherwise kills its Neovim for a tab marked by [`TabHandle::set_close_unchecked`], so its
+    /// swap files survive, and shuts it down for any other. Idempotent.
     ///
     /// The core is taken in a statement of its own, so the cell's borrow is released
-    /// before `shutdown()` consumes the core and blocks on its teardown.
+    /// before the close consumes the core and blocks on its teardown.
     pub fn shutdown(&self) {
         self.inner.wake.close();
         self.inner.empty_style.uninstall();
         let taken = self.inner.core.borrow_mut().take();
         if let Some(core) = taken {
-            if self.inner.close_unchecked.get() {
-                core.kill();
-            } else if let Err(err) = core.shutdown() {
-                stderr_line!("wolf-gnome: core shutdown error: {err}");
-            }
+            core.close(self.inner.close_unchecked.get());
         }
     }
 }
@@ -776,7 +874,7 @@ impl TabsInner {
     }
 
     /// Opens one tab at page `position`, appended when `None`; see [`TabsHandle::open_tab`].
-    fn open_tab(self: &Rc<Self>, parts: TabParts, position: Option<i32>) -> Option<TabHandle> {
+    fn open_tab(self: &Rc<Self>, mut parts: TabParts, position: Option<i32>) -> Option<TabHandle> {
         if self.closing.get() {
             stderr_line!("wolf-gnome: new tab not opened: the window is closing");
             return None;
@@ -798,24 +896,39 @@ impl TabsInner {
             cwd: parts.cwd.clone(),
             terminfo_dir: wolf_core::terminfo_dir_from_env(),
         };
-        let core = match WolfCore::start(config, wake) {
-            Ok(core) => core,
-            Err(err) => {
+        let wolf_tab_id = parts
+            .tab_id
+            .or_else(|| parts.saved.as_ref().map(|saved| saved.id))
+            .unwrap_or_else(wolf_core::TabId::random);
+        let how = session_ui::core_start(tab_core::attaches_sessions(), parts.empty, parts.session);
+        let started = match tab_core::start(how, config, wake, wolf_tab_id) {
+            Ok(started) => started,
+            Err(message) => {
                 refusal::refuse(
                     self.selected().map(|tab| tab.core().clone()).as_ref(),
-                    &format!("failed to start core: {err}"),
+                    &message,
                 );
                 return None;
             }
         };
+        let core = started.core;
         // Before anything else touches the core, so no terminal session starts without it.
-        let wolf_tab_id = parts
-            .saved
-            .as_ref()
-            .map_or_else(wolf_core::TabId::random, |saved| saved.id);
         core.set_tab_id(wolf_tab_id);
         if let Some(store) = &self.store {
+            if let Some(session) = core.session() {
+                store.serve_tab(wolf_tab_id, session);
+            }
             core.save_tab_to(store.clone(), wolf_tab_id);
+        }
+        // The session's server holds the tab: the tab takes its sidebar and seeds nothing.
+        if started.restored {
+            if let Some(tab) = core.saved_tab() {
+                let plan = state_seam::saved_tab_plan(&tab, parts.cwd.clone(), false);
+                parts.sidebar_shown = plan.sidebar_visible;
+                parts.sidebar_page = plan.sidebar_page;
+                parts.search = plan.search;
+            }
+            parts.saved = None;
         }
         let core: CoreCell = Rc::new(RefCell::new(Some(core)));
         // Before any widget, so the tab's panes first paint under the resolved scheme.
@@ -823,7 +936,7 @@ impl TabsInner {
 
         let panes = pane_view::build(&core, &self.metrics);
         // Core's restore carries a non-empty saved tab's share; this keeps an empty one's.
-        if parts.drawer_share != DrawerShare::new() {
+        if !started.restored && parts.drawer_share != DrawerShare::new() {
             if let Some(core) = core.borrow().as_ref() {
                 core.pane_op(PaneOp::ResizeDrawer(parts.drawer_share.get()));
             }
@@ -843,6 +956,8 @@ impl TabsInner {
         overlay.add_overlay(&empty_state);
         overlay.add_overlay(&panes.toast_widget());
         overlay.add_overlay(&panes.pum_widget());
+        let veil = build_veil(Rc::downgrade(&core));
+        overlay.add_overlay(&veil);
 
         let state = persistence::build(StateParts {
             core: &core,
@@ -879,6 +994,8 @@ impl TabsInner {
                 close_answer: Cell::new(None),
                 painted_generation: Cell::new(None),
                 wake_requested: Cell::new(false),
+                link: Cell::new(SessionLink::Live),
+                veil,
             }),
         };
         // The real title arrives with this tab's first refresh; until then the bar
@@ -937,14 +1054,18 @@ impl TabsInner {
     fn on_close_page(&self, page: &adw::TabPage) -> glib::Propagation {
         // No borrow outlives the ask: the arms below take the core with `borrow_mut`.
         if let Some(entry) = self.entry_for(page) {
-            let decision =
-                tabs_ui::close_page_now(entry.close_confirmed(), entry.liveness(), || {
+            let decision = tabs_ui::close_page_now(
+                entry.close_confirmed(),
+                entry.detaches(),
+                entry.liveness(),
+                || {
                     // Commands drain from the selected tab only, and its refusal must show.
                     if !entry.is_selected() {
                         self.view.set_selected_page(page);
                     }
                     entry.request_close_tab()
-                });
+                },
+            );
             match decision {
                 ClosePage::Keep => {
                     self.view.close_page_finish(page, false);
@@ -1102,6 +1223,37 @@ impl TabsInner {
             ),
         }
     }
+}
+
+/// Builds a tab's veil, hidden: an opaque page over the tab with [`session_ui::VEIL_MESSAGE`] and
+/// a [`session_ui::TAKE_BACK_LABEL`] button that makes the tab's client its session's driver.
+fn build_veil(core: Weak<RefCell<Option<TabCore>>>) -> gtk::Widget {
+    let button = gtk::Button::builder()
+        .label(session_ui::TAKE_BACK_LABEL)
+        .halign(gtk::Align::Center)
+        .build();
+    button.add_css_class("suggested-action");
+    button.add_css_class("pill");
+    button.connect_clicked(move |_| {
+        if let Some(core) = core.upgrade() {
+            if let Some(core) = core.borrow().as_ref() {
+                core.take_driver();
+            }
+        }
+    });
+    let status = adw::StatusPage::builder()
+        .title(session_ui::VEIL_MESSAGE)
+        .child(&button)
+        .hexpand(true)
+        .vexpand(true)
+        .build();
+    let container = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    container.add_css_class("background");
+    container.set_hexpand(true);
+    container.set_vexpand(true);
+    container.append(&status);
+    container.set_visible(false);
+    container.upcast::<gtk::Widget>()
 }
 
 /// Spawns one tab's drain: each received wake runs the [`TabsHandle::connect_wake`]
@@ -1268,7 +1420,7 @@ impl TabsHandle {
         self.inner.view.connect_n_pages_notify(move |_view| f());
     }
 
-    /// Opens one tab: starts its own [`WolfCore`] in [`TabParts::cwd`], then builds
+    /// Opens one tab: starts its own [`TabCore`] in [`TabParts::cwd`], then builds
     /// a fresh pane view inside a fresh page, with its own empty-state overlay, its
     /// own persistence glue and its own wake drain, SELECTED.
     ///

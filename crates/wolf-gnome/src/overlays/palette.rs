@@ -77,7 +77,9 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{rank_palette, Command, PaletteRow, PaletteRowKind, PaletteWindow};
 
 use crate::command_action::{ui_action_for, UiAction};
 use crate::overlay_list::{top_row, Activation, FocusTarget, ListHeight, ListParts, OverlayList};
@@ -367,7 +369,7 @@ fn activate_row(
     }
 
     // Short core borrow in its own statement; the SQLite write happens with no borrow live.
-    let mru = with_core(core, WolfCore::command_mru);
+    let mru = with_core(core, |core| core.command_mru());
     if let Some(mru) = mru {
         mru.record(mru_key);
     }

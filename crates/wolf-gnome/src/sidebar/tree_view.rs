@@ -100,10 +100,11 @@ use adw::prelude::*;
 use gtk::{gio, glib};
 
 use wolf_core::tree::TreeIndex;
-use wolf_core::{FileSearch, InputEvent, WakeFn, WolfCore};
+use wolf_core::{FileSearch, InputEvent, WakeFn};
 
 use crate::overlay_list::FocusTarget;
 use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
+use crate::tab_core::TabCore;
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
 use crate::tree::{self, TreeNode};
 use crate::tree_gate::TreeRefreshGate;
@@ -249,7 +250,7 @@ struct TreeInner {
     /// Opens a clicked file in the selected tab when its drawer is the active pane.
     opener: FileOpener,
     /// The core [`TreeInner::search`] was started on; see the module docs.
-    search_core: RefCell<Weak<RefCell<Option<WolfCore>>>>,
+    search_core: RefCell<Weak<RefCell<Option<TabCore>>>>,
     /// Whether a search is owed: its tab closed, or it found no core to start on.
     /// The next render wake restarts it.
     search_owed: Cell<bool>,

@@ -10,15 +10,17 @@
 //! headlessly, the same way [`crate::command_action`], [`crate::geometry`] and
 //! [`crate::cursor`] keep theirs pure.
 //!
-//! Four decisions live here:
+//! These decisions live here:
 //!
 //! 1. [`liveness_ui`] — the three-state mapping from a liveness reading (plus
 //!    whether core allows an automatic restart) to *what the overlay shows*,
 //!    *whether to auto-restart*, and *whether to paint this wake at all*; and
 //!    [`liveness_ui_of`], that mapping of a core's own reading and answer.
-//! 2. [`overlay_message`] — the message string each overlay mode carries.
+//! 2. [`overlay_message`] and [`overlay_button`] — the message string each overlay mode
+//!    carries, and its button's label.
 //! 3. [`restart_outcome`] — what to do after `WolfCore::restart_nvim()` returns,
 //!    given that an `Ok(false)` is a no-op rather than a failure.
+//! 4. [`link_ui`] — what a tab shows while its session's connection is lost.
 //!
 //! Plus [`restart_button_rect`], the derived geometry of the "Restart Neovim"
 //! button inside the overlay — the single source of truth shared by the widget
@@ -27,14 +29,17 @@
 //!
 //! ## Totality is the contract
 //!
-//! [`liveness_ui`] and [`overlay_message`] are `match`es with **no `_` arm**, so
-//! appending a variant to [`wolf_core::Liveness`] or to [`OverlayMode`] is an
-//! `E0004` compile error here until it is classified. That is the same guard
-//! [`crate::command_action::ui_action_for`] relies on, and it exists because a
-//! silently-mishandled liveness state looks exactly like a working one until an
-//! editor freezes.
+//! [`liveness_ui`], [`overlay_message`], [`overlay_button`] and [`link_ui`] are `match`es
+//! with **no `_` arm**, so appending a variant to [`wolf_core::Liveness`], to [`OverlayMode`]
+//! or to [`SessionLink`] is an `E0004` compile error here until it is classified. That is the
+//! same guard [`crate::command_action::ui_action_for`] relies on, and it exists because a
+//! silently-mishandled liveness state looks exactly like a working one until an editor freezes.
 
-use wolf_core::{Liveness, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{CoreApi, Liveness};
+
+use crate::session_ui::SessionLink;
 
 /// What the full-bleed crash/stall overlay is showing.
 ///
@@ -57,6 +62,10 @@ pub enum OverlayMode {
         /// flight" — see the type's docs.
         retrying: bool,
     },
+    /// The connection to the tab's session server was lost, and the tab reattaches by itself.
+    Reconnecting,
+    /// No server runs the tab's session any more; the button starts the session again.
+    ServerGone,
     /// The captive Neovim is wedged (a synchronous RPC or an input batch outlasted
     /// its budget).
     Stalled,
@@ -102,6 +111,16 @@ pub const STALLED_MESSAGE: &str = "Neovim stopped responding";
 /// fallback while a `Dead` core auto-restarts, the primary action for a stalled
 /// one.
 pub const RESTART_BUTTON_LABEL: &str = "Restart Neovim";
+
+/// The overlay message while the tab reattaches to its session's server.
+pub const RECONNECTING_MESSAGE: &str = "Reconnecting to the session…";
+
+/// The overlay message once no server runs the tab's session.
+pub const SERVER_GONE_MESSAGE: &str = "The session's server stopped";
+
+/// The label on the overlay's button once no server runs the tab's session, which starts the
+/// session again under its ID and attaches the tab to it.
+pub const START_AGAIN_BUTTON_LABEL: &str = "Start Again";
 
 /// The transient banner's message, flashed on the restart SUCCESS path only.
 ///
@@ -167,11 +186,35 @@ pub fn liveness_ui(liveness: Liveness, may_auto_restart: bool) -> LivenessUi {
     }
 }
 
-/// [`liveness_ui`] of `core`'s liveness and of its answer to
-/// [`WolfCore::may_auto_restart`], which keeps the restart limit.
+/// [`liveness_ui`] of `core`'s liveness and, for a dead Neovim alone, of its answer to
+/// [`WolfCore::may_auto_restart`], which keeps the restart limit. The answer decides nothing for a
+/// live or stalled Neovim, and through a session server's client it is a request.
 #[must_use]
-pub fn liveness_ui_of(core: &WolfCore) -> LivenessUi {
-    liveness_ui(core.liveness(), core.may_auto_restart())
+pub fn liveness_ui_of(core: &dyn CoreApi) -> LivenessUi {
+    let liveness = core.liveness();
+    liveness_ui(
+        liveness,
+        liveness == Liveness::Dead && core.may_auto_restart(),
+    )
+}
+
+/// What a tab whose session's connection is not live shows, by its `link`: the link's overlay,
+/// with no automatic restart and no paint, since no Neovim answers through the connection.
+/// `None` while the link is live, when [`liveness_ui`] decides.
+///
+/// TOTAL by construction: a `match` with **no `_` arm** (see the module docs).
+#[must_use]
+pub fn link_ui(link: SessionLink) -> Option<LivenessUi> {
+    let overlay = match link {
+        SessionLink::Live => return None,
+        SessionLink::Reconnecting => OverlayMode::Reconnecting,
+        SessionLink::ServerGone => OverlayMode::ServerGone,
+    };
+    Some(LivenessUi {
+        overlay,
+        auto_restart: false,
+        paint: false,
+    })
 }
 
 /// The message an overlay mode shows, or `None` when the overlay is hidden.
@@ -184,6 +227,21 @@ pub fn overlay_message(mode: OverlayMode) -> Option<&'static str> {
         OverlayMode::Crashed { retrying: true } => Some(CRASHED_RETRYING_MESSAGE),
         OverlayMode::Crashed { retrying: false } => Some(CRASHED_FAILED_MESSAGE),
         OverlayMode::Stalled => Some(STALLED_MESSAGE),
+        OverlayMode::Reconnecting => Some(RECONNECTING_MESSAGE),
+        OverlayMode::ServerGone => Some(SERVER_GONE_MESSAGE),
+    }
+}
+
+/// The label of the overlay's button in `mode`, or `None` while the button is hidden: with the
+/// overlay, and while the tab reattaches by itself.
+///
+/// TOTAL by construction: a `match` with **no `_` arm** (see the module docs).
+#[must_use]
+pub fn overlay_button(mode: OverlayMode) -> Option<&'static str> {
+    match mode {
+        OverlayMode::Hidden | OverlayMode::Reconnecting => None,
+        OverlayMode::ServerGone => Some(START_AGAIN_BUTTON_LABEL),
+        OverlayMode::Crashed { .. } | OverlayMode::Stalled => Some(RESTART_BUTTON_LABEL),
     }
 }
 
@@ -503,6 +561,16 @@ mod tests {
                 desc: "a wedged Neovim",
                 mode: OverlayMode::Stalled,
                 expected: Some(STALLED_MESSAGE),
+            },
+            MessageCase {
+                desc: "a lost connection the tab reattaches by itself",
+                mode: OverlayMode::Reconnecting,
+                expected: Some(RECONNECTING_MESSAGE),
+            },
+            MessageCase {
+                desc: "a session no server runs any more",
+                mode: OverlayMode::ServerGone,
+                expected: Some(SERVER_GONE_MESSAGE),
             },
         ];
 

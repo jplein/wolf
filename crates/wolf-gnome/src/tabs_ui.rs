@@ -33,7 +33,8 @@
 //! arrives confirmed and closes without asking again. A dead, stalled or gone core, or
 //! one that gives no answer, closes unchecked: a wedged tab must stay closable. An
 //! unchecked close kills its Neovim, so its swap files keep its edits recoverable. A
-//! Neovim that waits on the user is not asked, and its page is kept.
+//! Neovim that waits on the user is not asked, and its page is kept. A tab that detaches
+//! from its session closes at once, unasked, since its close loses nothing.
 //!
 //! ## Closing a window and quitting ask every tab
 //!
@@ -41,7 +42,8 @@
 //! [`tab_unsaved`]; [`window_close`] and [`quit`] then pick the first unsaved tab to
 //! show, or close everything. A dead, stalled or gone core, or one that gives no answer,
 //! counts as clean, as for Close Tab. A tab whose own close is already confirmed counts
-//! as clean unasked, since its check has passed. A tab whose Neovim waits on the user
+//! as clean unasked, since its check has passed, and so does a tab that detaches from its
+//! session. A tab whose Neovim waits on the user
 //! refuses as an unsaved one does. Only the tab shown is then asked to echo E37 or E162,
 //! once it is selected, so the message shows in the tab it names.
 //!
@@ -125,18 +127,20 @@ pub enum ClosePage {
 /// the module docs.
 ///
 /// `confirmed` is a drained `close_tab` or a programmatic close, and closes without
-/// asking. `liveness` is `None` when the tab has no core; a core that is not
-/// [`Liveness::Alive`] closes unchecked. Only an [`Liveness::Alive`] core is asked, once,
-/// through `ask`: [`CloseTabAnswer::Refused`] and [`CloseTabAnswer::Closing`] keep the
-/// page, since a `Closing` tab closes on its drained `close_tab`, as does
-/// [`CloseTabAnswer::Waiting`], and [`CloseTabAnswer::NoAnswer`] closes it unchecked.
+/// asking, and so does a tab that `detaches` from its session, whose close loses nothing.
+/// `liveness` is `None` when the tab has no core; a core that is not [`Liveness::Alive`]
+/// closes unchecked. Only an [`Liveness::Alive`] core is asked, once, through `ask`:
+/// [`CloseTabAnswer::Refused`] and [`CloseTabAnswer::Closing`] keep the page, since a
+/// `Closing` tab closes on its drained `close_tab`, as does [`CloseTabAnswer::Waiting`], and
+/// [`CloseTabAnswer::NoAnswer`] closes it unchecked.
 #[must_use]
 pub fn close_page_now(
     confirmed: bool,
+    detaches: bool,
     liveness: Option<Liveness>,
     ask: impl FnOnce() -> CloseTabAnswer,
 ) -> ClosePage {
-    if confirmed {
+    if confirmed || detaches {
         return ClosePage::Close;
     }
     match liveness {
@@ -187,18 +191,20 @@ pub enum Quit {
 }
 
 /// One tab's answer for Close Window and Quit, given whether its own close is already
-/// `confirmed` and its core's `liveness` (`None` with no core).
+/// `confirmed`, whether it `detaches` from its session, and its core's `liveness` (`None`
+/// with no core).
 ///
-/// A confirmed tab is [`TabUnsaved::Clean`] and a core that is not
-/// [`Liveness::Alive`] is [`TabUnsaved::Unreachable`], neither asked. Otherwise `ask`
+/// A confirmed tab and one that detaches are [`TabUnsaved::Clean`], and a core that is not
+/// [`Liveness::Alive`] is [`TabUnsaved::Unreachable`], none of them asked. Otherwise `ask`
 /// runs once, and its [`UnsavedAnswer::NoAnswer`] is [`TabUnsaved::Unreachable`].
 #[must_use]
 pub fn tab_unsaved(
     confirmed: bool,
+    detaches: bool,
     liveness: Option<Liveness>,
     ask: impl FnOnce() -> UnsavedAnswer,
 ) -> TabUnsaved {
-    if confirmed {
+    if confirmed || detaches {
         return TabUnsaved::Clean;
     }
     match liveness {

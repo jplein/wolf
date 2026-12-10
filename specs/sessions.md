@@ -82,7 +82,7 @@ The client blocks the calling thread for the reply up to `ClientOptions::request
 
 ### The driver
 
-The driver is the attached client that attached or sent `drive` last, and when it detaches, the remaining client that did either last becomes the driver. The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise. The macOS front-end veils the tab of a client that is not the driver, with a button that sends `drive`.
+The driver is the attached client that attached or sent `drive` last, and when it detaches, the remaining client that did either last becomes the driver. The server sends `driver` with `true` to a client that becomes the driver and with `false` to one that stops being it, and a client reads itself the driver until told otherwise. Each front-end veils the tab of a client that is not the driver, with a button that sends `drive`.
 
 ## The client
 

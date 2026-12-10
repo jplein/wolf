@@ -124,14 +124,16 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::glib;
 
+#[cfg(doc)]
+use wolf_core::WolfCore;
 use wolf_core::{
     Liveness, ProjectedFile, ProjectedLine, SearchOptions, SearchProjection, SearchSession, WakeFn,
-    WolfCore,
 };
 
 use crate::overlay_list::{next_selection, scroll_to_show, FocusTarget};
 use crate::refresh_coalescer::{RefreshCoalescer, REFRESH_INTERVAL};
 use crate::refusal;
+use crate::tab_core::TabCore;
 use crate::tab_view::{with_core, CoreCell, CoreSource, FileOpener};
 use crate::tree_gate::TreeRefreshGate;
 use crate::window::TREE_PANE_WIDTH;
@@ -729,7 +731,7 @@ struct PanelInner {
     /// The core [`PanelInner::search`] was started on. A session stays on it across
     /// a tab switch, since a rerun would only repeat it, and
     /// [`SearchPanelHandle::release_core`] drops it when that tab closes.
-    session_core: RefCell<Weak<RefCell<Option<WolfCore>>>>,
+    session_core: RefCell<Weak<RefCell<Option<TabCore>>>>,
     /// The wake closure handed to `start_search`; firing it queues a refresh.
     wake: WakeFn,
 }

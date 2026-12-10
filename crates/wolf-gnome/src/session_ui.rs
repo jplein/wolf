@@ -1,0 +1,261 @@
+//! The pure, GTK-free rulebook of a tab on a session server
+//! (`specs/application-state.md#8-one-neovim-per-tab`): whether the app attaches its tabs to
+//! session servers, how a tab's core starts, what a wake of an attached tab does, how long a
+//! reconnect waits, what a refused End Session asks, and the session picker's rows and
+//! activation. The widget work lives in [`crate::tab_core`], [`crate::tab_view`],
+//! [`crate::shell`] and [`crate::coordinator`].
+//!
+//! Its pure seams are `attaches_sessions`, `core_start`, `launch_session`, `wake_action`,
+//! `retry_delay`, `end_prompt`, `picker_rows`, `picker_activation`, `picker_session` and
+//! `session_not_opened`.
+
+use std::time::Duration;
+
+use wolf_core::session::protocol::EndReply;
+use wolf_core::session::SessionListing;
+use wolf_core::SessionId;
+
+use crate::title::display_title;
+
+/// End Session's refusal when the session's server gave no answer.
+pub const SESSION_NOT_ENDED: &str = "Session not ended: its server gave no answer";
+
+/// The delay before the first attempt to reattach a tab whose connection was lost.
+pub const FIRST_RETRY: Duration = Duration::from_millis(500);
+
+/// The longest delay between attempts to reattach.
+pub const MAX_RETRY: Duration = Duration::from_secs(8);
+
+/// The veil's message over a tab whose client does not drive its session.
+pub const VEIL_MESSAGE: &str = "This session is shown in another window";
+
+/// The veil's button, which makes the tab's client its session's driver.
+pub const TAKE_BACK_LABEL: &str = "Take Back";
+
+/// End Session's dialog buttons, in order: the first cancels, the second ends the session.
+pub const END_SESSION_BUTTONS: [&str; 2] = ["Cancel", "End Session"];
+
+/// What ends the picker row of a saved session.
+const SAVED_MARKER: &str = " (saved)";
+
+/// The line of End Session's prompt that warns of unsaved changes.
+const UNSAVED_LINE: &str = "Its unsaved changes will be lost.";
+
+/// Which session a folder tab attaches to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabSession {
+    /// Its directory's, as Open Folder finds it: the running one a client attached to last, else
+    /// the saved one saved last, else a new one (`specs/sessions.md#the-registry`).
+    OfDirectory,
+    /// This session, started under its ID when no server answers on its socket.
+    Start(SessionId),
+    /// This session, only while its server runs.
+    Running(SessionId),
+}
+
+/// How a tab's core starts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoreStart {
+    /// A `WolfCore` in the app, which ends with the tab.
+    InProcess,
+    /// A session server inside the app, which ends with the tab: an empty tab's, so it has a
+    /// Neovim to take its colours from.
+    Served,
+    /// A client of a session server, which outlives the tab.
+    Attach(TabSession),
+}
+
+/// What a wake of a tab on a session does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WakeAction {
+    /// The session runs and the connection stands: the tab goes on.
+    Live,
+    /// The session ended, here or in another client: the tab closes unasked.
+    CloseTab,
+    /// The connection was lost while the session had not ended: the tab reconnects.
+    Reconnect,
+}
+
+/// The state of a tab's connection to its session, which the tab keeps between wakes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SessionLink {
+    /// Connected, or a core with no connection.
+    #[default]
+    Live,
+    /// Lost, and reattaching to the session's running server.
+    Reconnecting,
+    /// Lost, and no server runs the session: the overlay offers to start it again.
+    ServerGone,
+}
+
+/// End Session's prompt to end a session anyway.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndPrompt {
+    /// The dialog's message.
+    pub message: String,
+    /// The dialog's detail.
+    pub detail: String,
+}
+
+/// One row of the session picker: its text and the session it names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerRow {
+    /// The session's directory, home as `~`, then [`SAVED_MARKER`] for a saved session.
+    pub title: String,
+    /// The session the row names.
+    pub session: SessionListing,
+}
+
+/// What choosing a picker row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerActivation<T> {
+    /// Raise this tab, which shows the session.
+    Raise(T),
+    /// Attach to the session, starting its server when none runs.
+    Open(SessionListing),
+}
+
+/// Whether the app attaches its folder tabs to session servers: `in_process`, the value of
+/// `WOLF_IN_PROCESS`, is unset or empty, an executable `wolf` sits beside the app's executable,
+/// `wolf_beside`, and that `wolf` would find a captive `init.lua` for a server: `init_lua`, the
+/// value of `WOLF_INIT_LUA`, set and not empty, or the installed one, `installed_init_lua`. A
+/// development build has neither, so it runs its tabs in process.
+#[must_use]
+pub fn attaches_sessions(
+    in_process: Option<&str>,
+    wolf_beside: bool,
+    init_lua: Option<&str>,
+    installed_init_lua: bool,
+) -> bool {
+    let in_process = in_process.is_some_and(|value| !value.is_empty());
+    let server_init = init_lua.is_some_and(|value| !value.is_empty()) || installed_init_lua;
+    !in_process && wolf_beside && server_init
+}
+
+/// How a tab's core starts. An `empty` tab's runs in a server inside the app when the app
+/// `attaches` sessions, else in process. A folder tab's attaches to the session it names, and to
+/// its directory's only when the app attaches sessions, else it runs in process.
+#[must_use]
+pub fn core_start(attaches: bool, empty: bool, session: TabSession) -> CoreStart {
+    if empty {
+        return if attaches {
+            CoreStart::Served
+        } else {
+            CoreStart::InProcess
+        };
+    }
+    match session {
+        TabSession::OfDirectory if !attaches => CoreStart::InProcess,
+        session => CoreStart::Attach(session),
+    }
+}
+
+/// The session a launch attaches a restored folder tab to: its reference's, started under its ID
+/// when no server runs it, when the app `attaches` sessions and the reference names one; else its
+/// directory's, which a tab whose core runs in process never asks for.
+#[must_use]
+pub fn launch_session(attaches: bool, reference: Option<SessionId>) -> TabSession {
+    match reference.filter(|_| attaches) {
+        Some(id) => TabSession::Start(id),
+        None => TabSession::OfDirectory,
+    }
+}
+
+/// The wake's action from whether the server said the session `ended` and whether the
+/// connection was `lost`. An ended session's connection then closes, so `ended` wins.
+#[must_use]
+pub fn wake_action(ended: bool, lost: bool) -> WakeAction {
+    if ended {
+        return WakeAction::CloseTab;
+    }
+    if lost {
+        return WakeAction::Reconnect;
+    }
+    WakeAction::Live
+}
+
+/// The delay before reattach attempt `attempt`, from 0: [`FIRST_RETRY`], doubled at each
+/// attempt, up to [`MAX_RETRY`].
+#[must_use]
+pub fn retry_delay(attempt: u32) -> Duration {
+    let factor = 1u32.checked_shl(attempt).unwrap_or(u32::MAX);
+    FIRST_RETRY.saturating_mul(factor).min(MAX_RETRY)
+}
+
+/// End Session's prompt for the server's `reply` to an end that was not forced: `None` for an
+/// end that ended, one refused because Neovim waits on the user, which the user must answer
+/// first, and one with no reason; otherwise the session's `title` with the unsaved changes it
+/// would lose and the programs still running.
+#[must_use]
+pub fn end_prompt(reply: &EndReply, title: &str) -> Option<EndPrompt> {
+    if reply.ended || reply.waiting {
+        return None;
+    }
+    if !reply.unsaved && reply.programs.is_empty() {
+        return None;
+    }
+    let mut lines = Vec::new();
+    if reply.unsaved {
+        lines.push(UNSAVED_LINE.to_owned());
+    }
+    if !reply.programs.is_empty() {
+        lines.push(format!("Still running: {}.", reply.programs.join(", ")));
+    }
+    Some(EndPrompt {
+        message: format!("End the session {title}?"),
+        detail: lines.join("\n"),
+    })
+}
+
+/// The picker's rows for `query`, in `sessions`' order: each session whose title holds every
+/// whitespace-separated word of `query`, ignoring case, as the terminal pickers filter.
+#[must_use]
+pub fn picker_rows(sessions: &[SessionListing], query: &str, home: &str) -> Vec<PickerRow> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    sessions
+        .iter()
+        .map(|session| {
+            let place = display_title(&session.dir, home);
+            let marker = if session.running { "" } else { SAVED_MARKER };
+            PickerRow {
+                title: format!("{place}{marker}"),
+                session: session.clone(),
+            }
+        })
+        .filter(|row| {
+            let lower = row.title.to_lowercase();
+            words.iter().all(|word| lower.contains(word.as_str()))
+        })
+        .collect()
+}
+
+/// What choosing `row` does, `open` pairing the session each open tab shows with that tab.
+#[must_use]
+pub fn picker_activation<T: Copy>(row: &PickerRow, open: &[(SessionId, T)]) -> PickerActivation<T> {
+    match open.iter().find(|(session, _)| *session == row.session.id) {
+        Some((_, tab)) => PickerActivation::Raise(*tab),
+        None => PickerActivation::Open(row.session.clone()),
+    }
+}
+
+/// The session the picker attaches to for `listing`: a running one as it is, so no server is
+/// started for it, and a saved one started under its ID.
+#[must_use]
+pub fn picker_session(listing: &SessionListing) -> TabSession {
+    if listing.running {
+        TabSession::Running(listing.id)
+    } else {
+        TabSession::Start(listing.id)
+    }
+}
+
+/// The refusal of a session that did not open or attach for `dir`: `error` is why, as the
+/// registry or the attach gave it, `""` for none.
+#[must_use]
+pub fn session_not_opened(dir: &str, error: &str) -> String {
+    if error.is_empty() {
+        format!("Session not opened for {dir}")
+    } else {
+        format!("Session not opened for {dir}: {error}")
+    }
+}

@@ -80,10 +80,11 @@
 //! — stated here so a later reader does not go looking for a timer that does not
 //! exist.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
-use wolf_core::{Appearance, WolfConfig, WolfCore};
+use wolf_core::{Appearance, WolfConfig};
+
+use crate::tab_view::CoreCell;
 
 /// The resolved appearance: what to push into Neovim, what to set on the GTK
 /// chrome, and whether to follow a live OS change.
@@ -138,7 +139,7 @@ pub fn appearance_decision(configured: Appearance, os_dark: bool) -> ResolvedApp
 /// statement's, per the borrow discipline of
 /// `notes/crates-wolf-gnome-src-decisions.md#threading-and-the-wake`: the notify handler shares
 /// it, and neither caller may hold the `RefCell` across the call it makes next.
-fn push_background(core: &Rc<RefCell<Option<WolfCore>>>, dark: bool) {
+fn push_background(core: &CoreCell, dark: bool) {
     let core_ref = core.borrow();
     if let Some(core) = core_ref.as_ref() {
         core.set_background(dark);
@@ -167,7 +168,7 @@ fn push_background(core: &Rc<RefCell<Option<WolfCore>>>, dark: bool) {
 ///   in the repository, because nothing else observes it.
 ///
 /// The step order this function must keep is in the module docs.
-pub fn apply_at_launch(config: &WolfConfig, core: &Rc<RefCell<Option<WolfCore>>>) {
+pub fn apply_at_launch(config: &WolfConfig, core: &CoreCell) {
     let manager = adw::StyleManager::default();
     // `Appearance` is `Copy`, so the notify handler below can carry the configured
     // value by value rather than borrowing the config.

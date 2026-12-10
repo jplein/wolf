@@ -193,6 +193,7 @@ mod refusals;
 mod restore;
 mod scrub_lists;
 mod search_toggles;
+mod sessions;
 mod sidebar;
 mod sidebar_toggles;
 mod split_commands;
@@ -2178,6 +2179,11 @@ exit_bands! {
     /// [`CT_EXITS`], since [`TPK_EXITS`] fills the codes between [`CTN_SWAP_EXITS`] and
     /// [`TM_WINDOW_EXITS`].
     TPK_KILL_EXITS = 176..=176;
+    /// The exit codes of `sessions::SS_SCENARIO` up to run 2's readback, beside the prelude's 40.
+    SS_EXITS = 3..=10;
+    /// The exit codes of `sessions::SS_SCENARIO` from its `:qa!` on, since the codes after
+    /// [`SS_EXITS`] are taken.
+    SS_LATE_EXITS = 57..=59;
 }
 
 /// No two scenario exit bands share a code, so an exit code names one scenario's leg.
@@ -2702,6 +2708,10 @@ fn smoke_gtk_config_dirs(runtime: &Path) -> PathBuf {
 ///   `wait_ready` that [`READINESS_PRELUDE`] defines. The prelude is prepended to
 ///   every scenario here, which is what lets no scenario carry its own copy and none
 ///   forget it.
+/// * `WOLF_IN_PROCESS` = `1` — every tab's core runs in the app, as the macOS app smoke pins it:
+///   a session server a launch started would outlive its cage, holding its state directory and a
+///   Neovim. A smoke whose subject is session servers removes it, and ends every server it
+///   started.
 /// * `WOLF_TAB_ID` is REMOVED: a suite run from a Wolf terminal inherits that tab's ID,
 ///   and a `wolf` command a scenario runs would then name a tab of the developer's app,
 ///   which the app under `cage` treats as stale only by luck of never holding it.
@@ -2850,6 +2860,8 @@ fn cage_command(scenario: &str, cwd: &Path, runtime: &CageRuntime<'_>) -> Comman
         // Where the app writes its pid once it accepts input; `wait_ready` in
         // `READINESS_PRELUDE` reads it.
         .env("WOLF_READY_FILE", runtime.join(READY_FILE_NAME))
+        // A tab's session server would keep the cage from exiting; a sessions smoke removes the pin.
+        .env("WOLF_IN_PROCESS", "1")
         // Removed, never set: a dangling session-bus address kills the app under WebKit's sandbox.
         .env_remove("DBUS_SESSION_BUS_ADDRESS")
         // The developer's display, which nothing inside the cage may reach.

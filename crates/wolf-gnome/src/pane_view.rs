@@ -104,9 +104,11 @@ use gtk::{gio, glib};
 
 use wolf_core::app_state::{Node, TabContent};
 use wolf_core::saved_tab::{restored_views, PaneView};
+#[cfg(doc)]
+use wolf_core::WolfCore;
 use wolf_core::{
     OpenWait, OtherSide, PaneBinding, PaneLayout, PaneOp, PaneStatus, PreviewInfo, RestorePhase,
-    TerminalCommand, TerminalId, WindowCursor, WolfCore,
+    TerminalCommand, TerminalId, WindowCursor,
 };
 
 use crate::drawer::DrawerShare;
@@ -441,7 +443,7 @@ struct PaneInner {
     /// The strip's secondary (path) font.
     statusbar_secondary: pango::FontDescription,
     /// The live core, shared with the rest of the app.
-    core: Rc<RefCell<Option<WolfCore>>>,
+    core: CoreCell,
     /// The pane layout this view last read from core ([`Self::read_layout`]): the tree and its
     /// weights, the drawer and its share, the active and the zoomed pane, and where a restore
     /// stands. A restart resets it, so the fresh Neovim's first layout reads as new.
@@ -544,7 +546,7 @@ impl PaneInner {
     /// the one a drag is moving included, and each paned re-derives its position from the
     /// published weights on its next `max-position` notify.
     fn read_layout(self: &Rc<Self>) -> bool {
-        let Some(next) = self.core.borrow().as_ref().map(WolfCore::pane_layout) else {
+        let Some(next) = self.core.borrow().as_ref().map(|core| core.pane_layout()) else {
             return false;
         };
         if next.version == self.published.borrow().version {
@@ -1401,6 +1403,20 @@ impl PaneHandle {
         }
     }
 
+    /// Forgets every size this view sent, since another client may have sized the session
+    /// meanwhile: sends the global grid's and the pane area's again at once, and leaves each
+    /// pane's grid and each terminal's size to the next full pass.
+    pub fn resend_sizes(&self) {
+        let inner = &self.inner;
+        inner.sent_global.set(None);
+        inner.sent_area.set(None);
+        inner.sent_terminal_sizes.borrow_mut().clear();
+        for pane in inner.panes.borrow().values() {
+            pane.requested_grid.set(None);
+        }
+        inner.resize_global();
+    }
+
     /// Hands a saved tab, as `wolf_core::app_state::restored_tab` rewrote it, to core's pane
     /// model (`WolfCore::restore_panes`), which rebuilds it on the first sync with one pane
     /// bound, and keeps its root for [`PaneInner::seed_restored_views`].
@@ -1538,7 +1554,7 @@ impl PaneHandle {
 /// Builds the pane view (container, pane area host, cmdline strip) and returns a
 /// [`PaneHandle`]. No panes exist until a wake reads a layout core published with one.
 #[must_use]
-pub fn build(core: &Rc<RefCell<Option<WolfCore>>>, metrics: &Rc<CellMetrics>) -> PaneHandle {
+pub fn build(core: &CoreCell, metrics: &Rc<CellMetrics>) -> PaneHandle {
     let cmdline_area = gtk::DrawingArea::builder()
         .hexpand(true)
         .vexpand(false)

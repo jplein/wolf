@@ -38,7 +38,6 @@ use webkit6::prelude::{PolicyDecisionExt, WebViewExt};
 use wolf_core::markdown::{preview_page, PreviewTheme};
 use wolf_core::preview::link::{self, PreviewLink};
 use wolf_core::preview::PREVIEW_SCHEME;
-use wolf_core::WolfCore;
 
 use crate::editor_inset::EDITOR_PADDING_PX;
 use crate::frame_metrics;
@@ -488,7 +487,7 @@ impl PaneInner {
                 // See notes/wolf-gnome/crash-and-stall-recovery.md
                 let liveness = {
                     let core_ref = self.core.borrow();
-                    core_ref.as_ref().map(WolfCore::liveness)
+                    core_ref.as_ref().map(|core| core.liveness())
                 };
                 match preview_ui::preview_file_press(liveness) {
                     PreviewFilePress::Refuse(reason) => {

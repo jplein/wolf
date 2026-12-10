@@ -172,6 +172,15 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         note: "menu-only; reached from the primary menu",
     },
     ActionBinding {
+        action: "win.sessions",
+        accel: None,
+        ctrl_fold: None,
+        command: None,
+        status: BindingStatus::MenuOnly,
+        note: "no registry command; the session picker is this front-end's own surface, \
+               reached from the primary menu alone",
+    },
+    ActionBinding {
         action: "win.new-buffer",
         accel: Some("<Control><Shift>n"),
         ctrl_fold: None,
@@ -244,6 +253,15 @@ pub const ACTION_TABLE: &[ActionBinding] = &[
         command: Some(Command::CloseWindow),
         status: BindingStatus::MenuOnly,
         note: "the GNOME shell already closes a window, so this is menu-only",
+    },
+    ActionBinding {
+        action: "win.end-session",
+        accel: None,
+        ctrl_fold: None,
+        command: None,
+        status: BindingStatus::MenuOnly,
+        note: "no registry command; ending a session can discard what it holds, so it spends \
+               no chord and is reached from the primary menu alone",
     },
     ActionBinding {
         action: "win.minimize-window",
@@ -433,6 +451,10 @@ pub const MENU_SECTIONS: &[MenuSection] = &[
                 action: "win.open-folder",
             },
             MenuItemSpec {
+                label: "Sessions…",
+                action: "win.sessions",
+            },
+            MenuItemSpec {
                 label: "Open File…",
                 action: "win.open-file",
             },
@@ -513,6 +535,10 @@ pub const MENU_SECTIONS: &[MenuSection] = &[
             MenuItemSpec {
                 label: "Close Window",
                 action: "win.close-window",
+            },
+            MenuItemSpec {
+                label: "End Session",
+                action: "win.end-session",
             },
         ],
     },

@@ -9,7 +9,8 @@
 //! like [`crate::layout`] and [`crate::workspace`].
 //!
 //! Its pure seams are `restore_plans`, `sidebar_entry`, `ordered_tab_states`,
-//! `window_entry`, `window_state`, `close_commit`, `TabPlan`, `present_after`,
+//! `window_entry`, `window_state`, `unopened_window`, `with_orphans`, `close_commit`,
+//! `TabPlan`, `present_after`,
 //! `new_window_size`, `active_size`, `restored_window_size`, `sidebar_is_shown`,
 //! `snapshot_cwd`, `restored_sidebar` and `restore_runs_search`.
 //!
@@ -32,33 +33,11 @@ use wolf_core::app_state::{
 use crate::coordinator::WindowId;
 use crate::drawer::DrawerShare;
 use crate::search_panel::{SearchFields, SearchToggles};
+use crate::session_ui::TabSession;
 use crate::sidebar::SidebarPage;
 use crate::stacking::{StackingOrder, TabRecency};
 use crate::tabs_ui::TabId;
 use crate::workspace::{self, LaunchDecision};
-
-/// The most tabs, and so Neovim processes, [`restore_plans`] will plan across
-/// every window of one saved window state.
-///
-/// A restore POLICY cap, not a tree limit — the
-/// [`wolf_core::MAX_RESTORE_LEAVES`] precedent. What it bounds is not
-/// memory but PROCESSES: every restored tab costs a whole captive Neovim and a
-/// tokio runtime of its own, so a corrupt or hand-edited saved window state must not be
-/// able to fork dozens of them before the first frame. The number sits far above
-/// any session a user assembles by hand, so refusing is the pathological case
-/// rather than a limit anyone meets.
-pub const MAX_RESTORE_NEOVIMS: usize = 16;
-
-/// The most tabs [`restore_plans`] will plan for ONE saved window.
-///
-/// The [`MAX_RESTORE_NEOVIMS`] precedent, bounding a different resource: one
-/// window's LAUNCH COST. Every tab's `WolfCore::start` — a spawn plus its setup
-/// calls — runs on the GTK main thread before that window is presented, followed
-/// on its first sync with a pane by up to one blocking rebuild, core's restore of its saved
-/// tab. The number sits far
-/// above any session a user assembles by hand, so refusing is the pathological
-/// case rather than a limit anyone meets.
-pub const MAX_RESTORE_TABS: usize = 8;
 
 /// One restored TAB's plan.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,6 +63,9 @@ pub struct TabPlan {
     /// The tab's drawer share: the saved one through [`DrawerShare::restored`], else a
     /// new one.
     pub drawer_share: DrawerShare,
+    /// The session a folder tab attaches to when the app attaches tabs to session servers
+    /// ([`crate::session_ui::core_start`]): its directory's, unless the coordinator names one.
+    pub session: TabSession,
 }
 
 /// Everything the launch path needs to decide about one window before any widget
@@ -130,13 +112,11 @@ pub struct RestorePlan {
 /// never "start with no window at all" — which on GTK is a process that exits the
 /// moment `activate` returns.
 ///
-/// # The Neovim budget
+/// # Every saved tab is planned
 ///
-/// The plans hold at most [`MAX_RESTORE_NEOVIMS`] tabs between them. Plans are
-/// taken in order, each with at most `min(MAX_RESTORE_TABS, remaining)` of its
-/// tabs, and the walk stops when the budget is spent. A window that only partly
-/// fits is truncated to its first tabs rather than dropped, so the frontmost
-/// windows are the ones that come back.
+/// No cap bounds the plans: a tab on a session server starts no Neovim in the app, and
+/// one whose server is gone starts it in the server it starts
+/// (`specs/application-state.md#5-restoring-at-launch`).
 ///
 /// `is_dir` is injected so the whole plan is pure; production passes
 /// `Path::is_dir`.
@@ -149,7 +129,7 @@ pub fn restore_plans(
 ) -> Vec<RestorePlan> {
     let saved_windows = saved.map_or(&[][..], |state| state.windows.as_slice());
 
-    let mut candidates: Vec<RestorePlan> = Vec::new();
+    let mut plans: Vec<RestorePlan> = Vec::new();
     let launch = workspace::launch_decision(process_cwd, None, home, &is_dir);
     if let LaunchDecision::Folder { cwd } = &launch {
         let held = saved_windows
@@ -157,30 +137,15 @@ pub fn restore_plans(
             .flat_map(|window| &window.tabs)
             .any(|tab| Path::new(&tab.directory) == cwd.as_path());
         if !held {
-            candidates.push(fresh_plan(launch.clone()));
+            plans.push(fresh_plan(launch.clone()));
         }
     }
-    candidates.extend(
+    plans.extend(
         saved_windows
             .iter()
             .filter(|window| !window.tabs.is_empty())
             .map(|window| plan_for_window(window, home, &is_dir)),
     );
-
-    let mut plans: Vec<RestorePlan> = Vec::new();
-    let mut remaining = MAX_RESTORE_NEOVIMS;
-    for mut plan in candidates {
-        if remaining == 0 {
-            break;
-        }
-        // Never empties the plan: it holds at least one tab, and `remaining` is positive.
-        plan.tabs.truncate(MAX_RESTORE_TABS.min(remaining));
-        if plan.active_tab >= plan.tabs.len() {
-            plan.active_tab = 0;
-        }
-        remaining -= plan.tabs.len();
-        plans.push(plan);
-    }
 
     if plans.is_empty() {
         // The floor, not a fallback: an empty vec here would leave the
@@ -257,6 +222,7 @@ pub(crate) fn saved_tab_plan(tab: &Tab, cwd: PathBuf, empty: bool) -> TabPlan {
         sidebar_page,
         search,
         drawer_share,
+        session: TabSession::OfDirectory,
     }
 }
 
@@ -270,6 +236,7 @@ pub(crate) fn fresh_tab_plan(cwd: PathBuf, empty: bool) -> TabPlan {
         sidebar_page: SidebarPage::Files,
         search: SearchFields::default(),
         drawer_share: DrawerShare::new(),
+        session: TabSession::OfDirectory,
     }
 }
 
@@ -516,6 +483,83 @@ pub fn window_state(
         }
     }
     Some((state, recency))
+}
+
+/// The saved tabs of `plan` that opened no tab, as one window that every later commit submits
+/// with the live ones, so the next launch tries them again
+/// (`specs/application-state.md#5-restoring-at-launch`): each planned tab with a saved tab whose
+/// ID `opened` does not hold, in planned order, as a [`TabEntry::Saved`]. The window keeps the
+/// plan's saved ID when none of its saved tabs opened, and takes a fresh one when some did, since
+/// the window they opened in holds the saved ID. `None` when every saved tab opened.
+#[must_use]
+pub fn unopened_window(plan: &RestorePlan, opened: &[wolf_core::TabId]) -> Option<WindowEntry> {
+    let left: Vec<(usize, &Tab)> = plan
+        .tabs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, tab)| tab.saved.as_ref().map(|saved| (index, saved)))
+        .filter(|(_, saved)| !opened.contains(&saved.id))
+        .collect();
+    if left.is_empty() {
+        return None;
+    }
+    let any_opened = plan.tabs.iter().any(|tab| {
+        tab.saved
+            .as_ref()
+            .is_some_and(|saved| opened.contains(&saved.id))
+    });
+    let id = match plan.saved_id {
+        Some(saved) if !any_opened => saved,
+        _ => wolf_core::WindowId::random(),
+    };
+    let (width, height) = plan.window_size.unwrap_or((0, 0));
+    Some(WindowEntry {
+        id,
+        frame: Frame {
+            x: None,
+            y: None,
+            width: f64::from(width),
+            height: f64::from(height),
+        },
+        active_tab: left
+            .iter()
+            .position(|(index, _)| *index == plan.active_tab)
+            .unwrap_or(0),
+        minimized: plan.minimized,
+        tabs: left
+            .into_iter()
+            .map(|(_, saved)| TabEntry::Saved(saved.clone()))
+            .collect(),
+    })
+}
+
+/// The windows [`window_state`] ordered, with `recency`, and `orphans`, the windows
+/// [`unopened_window`] kept, merged in: the orphans that are not minimized after the live
+/// windows that are not, and the minimized ones last. Each orphan's recency is its tabs in order.
+#[must_use]
+pub fn with_orphans(
+    windows: Vec<WindowEntry>,
+    recency: Vec<Vec<usize>>,
+    orphans: &[WindowEntry],
+) -> (Vec<WindowEntry>, Vec<Vec<usize>>) {
+    let mut merged = Vec::new();
+    let mut merged_recency = Vec::new();
+    for minimized in [false, true] {
+        for (window, recent) in windows.iter().zip(&recency) {
+            if window.minimized == minimized {
+                merged.push(window.clone());
+                merged_recency.push(recent.clone());
+            }
+        }
+        for orphan in orphans
+            .iter()
+            .filter(|orphan| orphan.minimized == minimized)
+        {
+            merged.push(orphan.clone());
+            merged_recency.push((0..orphan.tabs.len()).collect());
+        }
+    }
+    (merged, merged_recency)
 }
 
 /// What closing one window does to the persisted tree.

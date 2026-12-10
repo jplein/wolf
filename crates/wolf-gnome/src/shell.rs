@@ -191,7 +191,9 @@ use std::time::Duration;
 use adw::prelude::*;
 use gtk::{gio, glib};
 
-use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{Command, InputEvent, Liveness, OtherSide, PaneOp, SplitOrientation};
 
 use crate::about;
 use crate::actions::{self, BindingStatus};
@@ -210,6 +212,8 @@ use crate::preview_ui::{self, EditPress, PreviewPress};
 use crate::refusal;
 use crate::save_ui::{self, SaveAsPress, SavePress, SaveTarget};
 use crate::search_panel::{self, SearchPanelHandle, ShowDecision};
+use crate::session_picker::SessionPickerHandle;
+use crate::session_ui::{self, SessionLink, WakeAction};
 use crate::sidebar::{SidebarHandle, SidebarPage};
 use crate::sidebar_toggles::{self, ToggleClick};
 use crate::state_seam;
@@ -346,6 +350,8 @@ pub struct ShellParts<'a> {
     pub buffers: &'a BufferPickerHandle,
     /// The Show Terminal and Kill Terminal pickers.
     pub terminal_pickers: &'a TerminalPickersHandle,
+    /// The session picker, opened by `win.sessions`.
+    pub session_picker: &'a SessionPickerHandle,
     /// The sidebar's search panel, shown and focused by `win.search-in-project`.
     pub search: &'a SearchPanelHandle,
     /// The file-tree sidebar, re-rooted after a front-end directory change.
@@ -397,6 +403,8 @@ struct ShellInner {
     buffers: BufferPickerHandle,
     /// The Show Terminal and Kill Terminal pickers.
     terminal_pickers: TerminalPickersHandle,
+    /// The session picker opened by `win.sessions`.
+    session_picker: SessionPickerHandle,
     /// The sidebar's search panel, shown and focused by `win.search-in-project`.
     search: SearchPanelHandle,
     /// The file-tree sidebar, re-rooted by [`AppShell::settle_reroot`].
@@ -539,6 +547,7 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
         palette: parts.palette.clone(),
         buffers: parts.buffers.clone(),
         terminal_pickers: parts.terminal_pickers.clone(),
+        session_picker: parts.session_picker.clone(),
         search: parts.search.clone(),
         tree: parts.tree.clone(),
         sidebar: parts.sidebar.clone(),
@@ -567,12 +576,18 @@ pub fn build(parts: ShellParts<'_>) -> AppShell {
     let shell = AppShell { inner };
 
     // The button and the `Dead` path share this. The button asks core nothing, so its
-    // restart limit stops a loop, never the user.
+    // restart limit stops a loop, never the user. Over a stopped server it starts the session again.
     let weak = Rc::downgrade(&shell.inner);
     shell.inner.crash_overlay.connect_restart(move || {
         if let Some(shell) = upgrade(&weak) {
             if let Some(tab) = shell.inner.tabs.selected() {
-                shell.restart_nvim(&tab);
+                if tab.link() == SessionLink::ServerGone {
+                    if let Some(coordinator) = coordinator::upgrade(&shell.inner.coordinator) {
+                        coordinator.reattach(&tab, true);
+                    }
+                } else {
+                    shell.restart_nvim(&tab);
+                }
             }
         }
     });
@@ -964,7 +979,9 @@ impl AppShell {
                 let selection = {
                     let cell = self.selected_core();
                     let core_ref = cell.borrow();
-                    core_ref.as_ref().and_then(WolfCore::copy_visual_selection)
+                    core_ref
+                        .as_ref()
+                        .and_then(|core| core.copy_visual_selection())
                 };
                 if let Some(text) = clipboard_ui::clipboard_write(selection.as_deref()) {
                     self.clipboard().set_text(text);
@@ -1492,6 +1509,9 @@ impl AppShell {
         frame_metrics::note_wake();
         {
             let _wake_guard = frame_metrics::scope(Bucket::Wake);
+            if !self.on_session_wake(tab) {
+                return;
+            }
             let paint = self.on_liveness_wake(tab);
             if paint {
                 let pass = tab.wake_pass();
@@ -1525,6 +1545,42 @@ impl AppShell {
         if self.inner.ready_armed {
             if let Some(coordinator) = coordinator::upgrade(&self.inner.coordinator) {
                 coordinator.check_ready();
+            }
+        }
+    }
+
+    /// The wake's session step, by [`TabHandle::session_wake`], before anything else reads the
+    /// tab: an ended session closes the tab, a lost connection shows its overlay and schedules a
+    /// reconnect, and a live one shows the veil while the tab's client does not drive. Answers
+    /// whether the wake goes on.
+    fn on_session_wake(&self, tab: &TabHandle) -> bool {
+        match tab.session_wake() {
+            WakeAction::CloseTab => {
+                tab.confirm_close();
+                self.inner.tabs.close(tab);
+                false
+            }
+            WakeAction::Reconnect => {
+                if tab.link() == SessionLink::Live {
+                    tab.set_link(SessionLink::Reconnecting);
+                    let weak = self.inner.coordinator.clone();
+                    let weak_tab = tab.downgrade();
+                    glib::timeout_add_local_once(session_ui::retry_delay(0), move || {
+                        if let (Some(coordinator), Some(tab)) =
+                            (coordinator::upgrade(&weak), weak_tab.upgrade())
+                        {
+                            coordinator.reconnect(&tab, 0);
+                        }
+                    });
+                }
+                if tab.is_selected() {
+                    self.on_liveness_wake(tab);
+                }
+                false
+            }
+            WakeAction::Live => {
+                tab.show_veil(!tab.is_driver());
+                true
             }
         }
     }
@@ -1606,6 +1662,7 @@ impl AppShell {
             self.inner.palette.close();
             self.inner.buffers.close();
             self.inner.terminal_pickers.close();
+            self.inner.session_picker.close();
         }
     }
 
@@ -1689,7 +1746,7 @@ impl AppShell {
     fn perform_restart(&self, tab: &TabHandle) -> bool {
         let result = {
             let core_ref = tab.core().borrow();
-            core_ref.as_ref().map(WolfCore::restart_nvim)
+            core_ref.as_ref().map(|core| core.restart_nvim())
         };
         match result {
             Some(Ok(respawned)) => respawned,
@@ -1729,7 +1786,7 @@ impl AppShell {
             // `parking_lot` read, never an RPC.
             let live = {
                 let core_ref = tab.core().borrow();
-                core_ref.as_ref().and_then(WolfCore::live_cwd)
+                core_ref.as_ref().and_then(|core| core.live_cwd())
             };
             self.settle_reroot(live.as_deref());
             // After the settle, which takes a tab out of the empty state on a `:cd`.
@@ -1908,24 +1965,28 @@ impl AppShell {
                 self.inner.palette.close();
                 self.inner.buffers.close();
                 self.inner.terminal_pickers.close();
+                self.inner.session_picker.close();
                 self.inner.picker.open();
             }
             UiAction::OpenCommandPalette => {
                 self.inner.picker.close();
                 self.inner.buffers.close();
                 self.inner.terminal_pickers.close();
+                self.inner.session_picker.close();
                 self.inner.palette.open();
             }
             UiAction::OpenBufferPicker => {
                 self.inner.picker.close();
                 self.inner.palette.close();
                 self.inner.terminal_pickers.close();
+                self.inner.session_picker.close();
                 self.inner.buffers.open();
             }
             UiAction::ShowTerminalPicker => {
                 self.inner.picker.close();
                 self.inner.palette.close();
                 self.inner.buffers.close();
+                self.inner.session_picker.close();
                 self.inner
                     .terminal_pickers
                     .open(terminal_picker::Mode::Show);
@@ -1934,10 +1995,13 @@ impl AppShell {
                 self.inner.picker.close();
                 self.inner.palette.close();
                 self.inner.buffers.close();
+                self.inner.session_picker.close();
                 self.inner
                     .terminal_pickers
                     .open(terminal_picker::Mode::Kill);
             }
+            UiAction::OpenSessionPicker => self.open_session_picker(),
+            UiAction::EndSession => self.end_session(),
             UiAction::ShowSearchPanel => self.show_search_panel(),
             UiAction::ShowSidebarProject => self.show_sidebar_project(),
             UiAction::HistoryBack => self.navigate(false),
@@ -1999,6 +2063,7 @@ impl AppShell {
         self.inner.palette.close();
         self.inner.buffers.close();
         self.inner.terminal_pickers.close();
+        self.inner.session_picker.close();
         self.set_sidebar_preference(true);
         self.inner.sidebar.show_page(SidebarPage::Search);
         self.inner.search.focus_entry();
@@ -2051,6 +2116,88 @@ impl AppShell {
         if let Some(tab) = self.inner.tabs.selected() {
             self.inner.tabs.close(&tab);
         }
+    }
+
+    /// Opens the session picker over the running and saved sessions, closing the other
+    /// overlays. The sessions are listed off the main thread, since a running session's
+    /// listing is a socket connect, and the picker opens over them unless the window has
+    /// closed meanwhile.
+    fn open_session_picker(&self) {
+        let Some(state) = wolf_core::state_dir() else {
+            refusal::refuse(
+                Some(&self.selected_core()),
+                "no session listed: no state directory",
+            );
+            return;
+        };
+        self.inner.picker.close();
+        self.inner.palette.close();
+        self.inner.buffers.close();
+        self.inner.terminal_pickers.close();
+        let (tx, rx) = async_channel::bounded(1);
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(wolf_core::session::list_sessions(&state));
+        });
+        let weak = Rc::downgrade(&self.inner);
+        glib::spawn_future_local(async move {
+            let Ok(sessions) = rx.recv().await else {
+                return;
+            };
+            if let Some(shell) = upgrade(&weak).filter(|shell| shell.inner.window.is_visible()) {
+                shell.inner.session_picker.open(sessions);
+            }
+        });
+    }
+
+    /// End Session on the selected tab (`specs/application-state.md#ending-a-session`). A tab
+    /// whose Neovim ends with it takes Close Tab. An ended session's wake closes the tab, and
+    /// one whose Neovim waits on the user presents the window. A refusal with a reason asks,
+    /// through [`session_ui::end_prompt`], whether to end the session anyway.
+    fn end_session(&self) {
+        let Some(tab) = self.inner.tabs.selected() else {
+            return;
+        };
+        if !tab.detaches() {
+            self.close_tab();
+            return;
+        }
+        let reply = tab.end_session(false);
+        if reply.ended {
+            return;
+        }
+        if reply.waiting {
+            self.inner.window.present();
+            return;
+        }
+        let title = title::window_title(&tab.live_directory(), &self.inner.home);
+        let Some(prompt) = session_ui::end_prompt(&reply, &title) else {
+            refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
+            return;
+        };
+        let dialog = gtk::AlertDialog::builder()
+            .message(prompt.message.as_str())
+            .detail(prompt.detail.as_str())
+            .buttons(session_ui::END_SESSION_BUTTONS)
+            .cancel_button(0)
+            .default_button(0)
+            .modal(true)
+            .build();
+        let weak_tab = tab.downgrade();
+        dialog.choose(
+            Some(&self.inner.window),
+            None::<&gio::Cancellable>,
+            move |choice| {
+                if !matches!(choice, Ok(1)) {
+                    return;
+                }
+                let Some(tab) = weak_tab.upgrade() else {
+                    return;
+                };
+                if !tab.end_session(true).ended {
+                    refusal::refuse(Some(tab.core()), session_ui::SESSION_NOT_ENDED);
+                }
+            },
+        );
     }
 
     /// Minimizes the window, telling the coordinator first: Wayland never reports a
@@ -2121,6 +2268,7 @@ impl AppShell {
         self.inner.palette.close();
         self.inner.buffers.close();
         self.inner.terminal_pickers.close();
+        self.inner.session_picker.close();
         self.apply_selected_tab();
         let Some(selected) = self.inner.tabs.selected() else {
             return;

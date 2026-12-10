@@ -39,8 +39,8 @@ public enum TabUnsaved: Equatable {
 }
 
 /// Close Window's and Quit's decisions over each tab's answer, the same rule as wolf-gnome's
-/// `tabs_ui::window_close` and `quit` for a tab whose Neovim ends with it; wolf-gnome has no tab
-/// that detaches. A namespace (`enum` with only static members), mirroring the other seams.
+/// `tabs_ui::window_close` and `quit`, a tab that detaches from its session included. A
+/// namespace (`enum` with only static members), mirroring the other seams.
 public enum WindowCloseSeam {
   /// How long `CloseScopeSeam` waits for the other windows of a tab group to ask, before it
   /// decides a lone request is a tab's own close. The debounce Ghostty's tab-group close uses.

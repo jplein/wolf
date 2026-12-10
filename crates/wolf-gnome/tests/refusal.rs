@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 
 use wolf_core::{Liveness, WolfCore};
 use wolf_gnome::refusal::{refuse, shows_in_toast};
+use wolf_gnome::tab_core::TabCore;
 use wolf_gnome::tab_view::CoreCell;
 
 use common::{config, wake_channel, FlushWaiter, FLUSH_TIMEOUT};
@@ -102,7 +103,7 @@ fn a_refusal_reaches_an_alive_cores_toast() {
         Liveness::Alive,
         "premise: a core that just flushed must be Alive, or refuse rightly echoes nothing"
     );
-    let cell: CoreCell = Rc::new(RefCell::new(Some(core)));
+    let cell: CoreCell = Rc::new(RefCell::new(Some(TabCore::from(core))));
     let before = toast_text(&cell);
     assert!(
         !before.contains(TOAST_TEXT),
@@ -119,6 +120,8 @@ fn a_refusal_reaches_an_alive_cores_toast() {
          echoed the site's text without sentence-casing it"
     );
 
-    let core = cell.borrow_mut().take().expect("the core was taken out");
+    let Some(TabCore::Local(core)) = cell.borrow_mut().take() else {
+        panic!("the toast case's core was taken out, or is not the in-process core it put in");
+    };
     core.shutdown().expect("shutdown should be Ok");
 }

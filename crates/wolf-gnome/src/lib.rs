@@ -32,6 +32,7 @@
 //! - [`mod@palette`]: the command palette's rows, its Open Recent candidates and their actions.
 //! - [`mod@buffer_picker`]: the buffer picker's open guard, preselection and switch target.
 //! - [`mod@terminal_picker`]: the terminal pickers' rows, placeholders and open refusal.
+//! - [`mod@session_picker`]: the session picker's placeholder; its rows are [`mod@session_ui`]'s.
 //! - [`mod@search_panel`]: the search panel's guard, rows, Enter rule, open route and status line.
 //! - [`mod@sidebar`]: which of the sidebar's two pages may refresh.
 //! - [`mod@sidebar_toggles`]: the header bar's Files/Search toggle state and its click rule.
@@ -56,6 +57,8 @@
 //! - [`mod@preview_ui`]: the Markdown preview's guards, reloads and statusbar lines.
 //! - [`mod@preview_width`]: the root style that caps and centres a preview page's content.
 //! - [`mod@tabs_ui`]: the native tabs of one window, each with a captive Neovim of its own.
+//! - [`mod@session_ui`]: whether tabs attach to session servers, how a tab's core starts, what
+//!   a wake of an attached tab does, End Session's prompt and the session picker's rows.
 //! - [`mod@tab_bar_slot`]: whether the tab bar sits below the header bar or inside it.
 //! - [`mod@terminal`]: how a terminal pane paints its session and routes its input.
 //! - [`mod@save_ui`]: the Save and Save As rules.
@@ -66,10 +69,11 @@
 //! `wolf_core::AppStateStore` over `wolf.sqlite` before any widget exists and turns
 //! the saved window state into one [`RestorePlan`] per saved window, frontmost
 //! first (window size, active tab, minimized, and one [`state_seam::TabPlan`] per
-//! saved tab at its own directory). Each [`mod@window`] opens every saved tab with
-//! its own Neovim, each restoring its saved tab through
-//! core's pane model (`WolfCore::restore_panes`). Each tab's core captures and posts its
-//! own tab to the store, handed what only the front-end holds through [`persistence`]; the
+//! saved tab at its own directory). Each [`mod@window`] opens every saved tab: one attached
+//! to a session whose server holds its tab shows that tab, and any other restores its saved
+//! tab through core's pane model (`WolfCore::restore_panes`). Each tab's core captures and
+//! posts its own tab to the store, handed what only the front-end holds through
+//! [`persistence`]; the
 //! window names its tabs in an entry and the coordinator orders the entries by the
 //! [`mod@stacking`] order it keeps from focus changes and submits them.
 //!
@@ -82,7 +86,8 @@
 //! command line, with the message toast and the completion popup as the pane view's
 //! two overlay surfaces above it (the command line, messages and completions all live
 //! outside the window grids under `ext_multigrid`, which is why these surfaces exist).
-//! It attaches a live [`wolf_core::WolfCore`], paints each pane's grid via [`grid_canvas`],
+//! It attaches each tab to its core ([`mod@tab_core`]), a session server's client or a
+//! [`wolf_core::WolfCore`] in the app, paints each pane's grid via [`grid_canvas`],
 //! routes keys via [`gdk_key`] and pointer events via [`mouse`] and [`cell_at`],
 //! sends every pane operation to core, resizes each grid via [`grid_size_for`], and — through
 //! [`shell`] — installs a `gio` action namespace shared by the GNOME primary menu and the
@@ -180,6 +185,9 @@ pub mod save_ui;
 pub mod scrollbar;
 #[path = "sidebar/search_panel.rs"]
 pub mod search_panel;
+#[path = "overlays/session_picker.rs"]
+pub mod session_picker;
+pub mod session_ui;
 pub mod shell;
 #[path = "sidebar/sidebar.rs"]
 pub mod sidebar;
@@ -189,6 +197,7 @@ pub mod stacking;
 pub mod state_seam;
 pub mod statusbar_layout;
 pub mod tab_bar_slot;
+pub mod tab_core;
 pub mod tab_view;
 pub mod tabs_ui;
 pub mod terminal;

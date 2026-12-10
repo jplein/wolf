@@ -27,7 +27,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use wolf_core::{TerminalId, TerminalInfo, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{TerminalId, TerminalInfo};
 
 use crate::overlay_list::{top_row, Activation, FocusTarget, ListHeight, ListParts, OverlayList};
 use crate::refusal;
@@ -226,7 +228,7 @@ impl TerminalPickersHandle {
             return;
         }
         other.list.close();
-        let listed = with_core(&self.inner.core, WolfCore::terminal_list).unwrap_or_default();
+        let listed = with_core(&self.inner.core, |core| core.terminal_list()).unwrap_or_default();
         if let Some(message) = open_refusal(mode, &listed) {
             refusal::refuse((self.inner.core)().as_ref(), message);
             return;

@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use wolf_core::{LayoutNode, PaneOp, SplitOrientation, WolfCore};
+use wolf_core::{LayoutNode, PaneOp, SplitOrientation};
 
 use crate::drawer::DrawerShare;
 use crate::geometry;
@@ -306,7 +306,7 @@ fn install_paned_position(
 /// span; `None` with no core, no tree, or no such divider.
 fn published_fraction(core: &CoreCell, path: &[usize], boundary: usize) -> Option<f64> {
     // Its own statement: the borrow must be gone before any GTK call.
-    let published = core.borrow().as_ref().map(WolfCore::pane_layout)?;
+    let published = core.borrow().as_ref().map(|core| core.pane_layout())?;
     layout::divider_fraction(published.root.as_ref()?, path, boundary)
 }
 

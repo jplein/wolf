@@ -73,7 +73,8 @@ use std::time::Duration;
 
 use adw::prelude::*;
 use gtk::{gio, glib};
-use wolf_core::app_state::{ProjectState, WindowEntry};
+use wolf_core::app_state::{ProjectState, TabEntry, WindowEntry};
+use wolf_core::session::{registry, SessionListing};
 use wolf_core::{
     AppStateStore, ErrorCode, OpenListener, OpenWait, PaletteWindow, Queued, TakenCommand,
     TakenRequest, WakeFn, WolfConfig,
@@ -86,9 +87,11 @@ use crate::open_folder::{self, Step};
 use crate::open_request::{self, Route, TabRef};
 use crate::ready_seam::{self, Blocker, ReadyStep, WindowReadiness};
 use crate::refusal;
+use crate::session_ui::{self, PickerActivation, PickerRow, SessionLink, TabSession};
 use crate::stacking::StackingOrder;
-use crate::state_seam::{self, CloseCommit};
-use crate::tab_view::{CoreCell, SharedTabs, TabHandle};
+use crate::state_seam::{self, CloseCommit, RestorePlan};
+use crate::tab_core;
+use crate::tab_view::{CoreCell, SharedTabs, TabHandle, TabParts};
 use crate::tabs_ui;
 use crate::window::{self, WindowContent, WindowHandle, WindowParts};
 use crate::window_command::{
@@ -176,6 +179,9 @@ pub struct CoordinatorInner {
     shared_tabs: Rc<SharedTabs>,
     /// The `close-tab` commands whose tab's Neovim closes it later, in the order they came.
     held_closes: RefCell<Vec<HeldClose>>,
+    /// The saved tabs the launch could not open, one window per restored window, which every
+    /// commit submits with the live windows ([`state_seam::unopened_window`]).
+    orphans: RefCell<Vec<WindowEntry>>,
 }
 
 /// A `close-tab` command whose tab's Neovim answered Close Tab's ask with `Closing`, held until
@@ -241,6 +247,7 @@ pub fn build() -> Coordinator {
             listener: RefCell::new(None),
             shared_tabs: Rc::new(SharedTabs::default()),
             held_closes: RefCell::new(Vec::new()),
+            orphans: RefCell::new(Vec::new()),
         }),
     }
 }
@@ -434,22 +441,56 @@ impl Coordinator {
             .store
             .as_ref()
             .and_then(AppStateStore::window_state);
-        let plans = state_seam::restore_plans(
+        let mut plans = state_seam::restore_plans(
             saved.as_ref(),
             process_cwd.as_deref(),
             home.as_deref(),
             Path::is_dir,
         );
+        let attaches = tab_core::attaches_sessions();
+        if let Some(store) = &self.inner.store {
+            for tab in plans.iter_mut().flat_map(|plan| &mut plan.tabs) {
+                if let Some(saved) = tab.saved.as_ref().filter(|_| !tab.empty) {
+                    tab.session = session_ui::launch_session(attaches, store.tab_session(saved.id));
+                }
+            }
+        }
 
         // Backmost first; the frontmost plan, index 0, is built last.
         let mut built: Vec<(WindowHandle, bool)> = Vec::new();
+        let mut orphans = Vec::new();
         for plan in plans.iter().rev() {
-            if let Some(handle) =
-                self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false)
-            {
+            let handle = self.open_window(app.upcast_ref(), WindowContent::Planned(plan), false);
+            let opened: Vec<wolf_core::TabId> = handle
+                .as_ref()
+                .map(|handle| {
+                    handle
+                        .wolf_tab_ids()
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if let Some(orphan) = state_seam::unopened_window(plan, &opened) {
+                orphans.push(orphan);
+            }
+            if let Some(handle) = handle {
                 built.push((handle, plan.minimized));
             }
         }
+        // Frontmost first, the plans' order, which a commit keeps among the orphans.
+        orphans.reverse();
+        if let Some(store) = &self.inner.store {
+            let carried = orphans.iter().flat_map(|window| &window.tabs);
+            for tab in carried {
+                if let TabEntry::Saved(saved) = tab {
+                    if let Some(session) = store.tab_session(saved.id) {
+                        store.serve_tab(saved.id, session);
+                    }
+                }
+            }
+        }
+        *self.inner.orphans.borrow_mut() = orphans;
         let seeded: Vec<(WindowId, bool)> = built
             .iter()
             .rev()
@@ -946,6 +987,136 @@ impl Coordinator {
         })
     }
 
+    /// The live window holding `tab`, or `None` when none holds it.
+    fn window_of(&self, tab: &TabHandle) -> Option<WindowHandle> {
+        self.wolf_tab(tab.wolf_tab_id())
+            .filter(|(_, found)| found.id() == tab.id())
+            .map(|(handle, _)| handle)
+    }
+
+    /// Reattaches `tab`, whose connection was lost, for attempt `attempt`: shows the server
+    /// gone when no server runs its session, else replaces it with a tab attached to the
+    /// running one, and tries again after [`session_ui::retry_delay`] when that fails. Nothing
+    /// once no window holds the tab.
+    pub fn reconnect(&self, tab: &TabHandle, attempt: u32) {
+        if self.window_of(tab).is_none() {
+            return;
+        }
+        let running = tab.session().is_some_and(|session| {
+            wolf_core::state_dir().is_some_and(|state| registry::running(&state, session))
+        });
+        if !running {
+            tab.set_link(SessionLink::ServerGone);
+            tab.wake();
+            return;
+        }
+        if self.reattach(tab, false) {
+            return;
+        }
+        let weak = self.weak();
+        let weak_tab = tab.downgrade();
+        glib::timeout_add_local_once(session_ui::retry_delay(attempt + 1), move || {
+            if let (Some(coordinator), Some(tab)) = (upgrade(&weak), weak_tab.upgrade()) {
+                coordinator.reconnect(&tab, attempt + 1);
+            }
+        });
+    }
+
+    /// Replaces `tab` in its window with a tab on the same session under the same
+    /// `WOLF_TAB_ID`: attached to the running server, or, when `cold_start`, to one started
+    /// under the session's ID. A tab with no session takes a fresh empty tab. Answers whether a
+    /// tab replaced it. The searches and pickers that ran on the old client start again.
+    pub fn reattach(&self, tab: &TabHandle, cold_start: bool) -> bool {
+        let Some(handle) = self.window_of(tab) else {
+            return false;
+        };
+        let parts = match tab.session() {
+            Some(id) => TabParts {
+                cwd: tab.launch_cwd(),
+                empty: false,
+                sidebar_shown: tab.sidebar_shown(),
+                saved: None,
+                sidebar_page: tab.sidebar_page(),
+                search: tab.search_fields(),
+                drawer_share: crate::drawer::DrawerShare::new(),
+                new_tab_sidebar: tab.new_tab_sidebar(),
+                session: if cold_start {
+                    TabSession::Start(id)
+                } else {
+                    TabSession::Running(id)
+                },
+                tab_id: Some(tab.wolf_tab_id()),
+            },
+            None => {
+                let home = workspace::home_dir();
+                let plans = state_seam::restore_plans(None, None, home.as_deref(), Path::is_dir);
+                let Some(fresh) = plans.into_iter().next().and_then(|plan| {
+                    let mut tabs = plan.tabs;
+                    (!tabs.is_empty()).then(|| tabs.remove(0))
+                }) else {
+                    return false;
+                };
+                let mut parts = window::tab_parts(&fresh);
+                parts.new_tab_sidebar = tab.new_tab_sidebar();
+                parts.tab_id = Some(tab.wolf_tab_id());
+                parts
+            }
+        };
+        handle.replace_tab(tab.id(), parts).is_some()
+    }
+
+    /// The picker's choice of `row` from the window `current` names, with its selected tab:
+    /// raises the tab showing the session, else opens a tab attached to it, filling `current`
+    /// when that is empty and otherwise in a new window, as Open Folder does. A tab that did
+    /// not open has already been refused.
+    pub fn open_session(&self, app: &gtk::Application, current: Option<TabRef>, row: &PickerRow) {
+        let handles = self.handles();
+        let open: Vec<(wolf_core::SessionId, (WindowId, crate::tabs_ui::TabId))> = handles
+            .iter()
+            .flat_map(|handle| {
+                handle
+                    .open_sessions()
+                    .into_iter()
+                    .map(move |(session, tab)| (session, (handle.id(), tab)))
+            })
+            .collect();
+        let listing: SessionListing = match session_ui::picker_activation(row, &open) {
+            PickerActivation::Raise((window, tab)) => {
+                if let Some(handle) = handles.iter().find(|handle| handle.id() == window) {
+                    handle.focus_tab(tab, None);
+                }
+                return;
+            }
+            PickerActivation::Open(listing) => listing,
+        };
+        let mut tab = state_seam::fresh_tab_plan(PathBuf::from(&listing.dir), false);
+        tab.session = session_ui::picker_session(&listing);
+        let mut plan = RestorePlan {
+            saved_id: None,
+            window_size: None,
+            active_tab: 0,
+            minimized: false,
+            tabs: vec![tab],
+        };
+        let invoking = current.and_then(|(window, tab)| {
+            handles
+                .iter()
+                .find(|handle| handle.id() == window)
+                .map(|handle| (handle, tab))
+        });
+        match invoking.filter(|(handle, tab)| handle.tab_is_empty(*tab)) {
+            Some((handle, tab)) => {
+                if handle.fill_tab(tab, &plan).is_some() {
+                    handle.raise(None);
+                }
+            }
+            None => {
+                plan.window_size = state_seam::new_window_size(None, self.active_size());
+                self.open_window(app, WindowContent::Planned(&plan), true);
+            }
+        }
+    }
+
     /// `directory`'s project state, which the store marks used; `None` without a store.
     fn project_state(&self, directory: &Path) -> Option<ProjectState> {
         self.inner
@@ -1430,7 +1601,11 @@ impl Coordinator {
                 Some((handle.id(), window, recency))
             })
             .collect();
-        state_seam::window_state(windows, &self.inner.stacking.borrow())
+        state_seam::window_state(windows, &self.inner.stacking.borrow()).map(
+            |(windows, recency)| {
+                state_seam::with_orphans(windows, recency, &self.inner.orphans.borrow())
+            },
+        )
     }
 
     /// Submits the assembled windows to the store, or submits nothing at all, as while a

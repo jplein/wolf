@@ -22,17 +22,17 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use wolf_core::app_state::Tab;
-use wolf_core::WolfCore;
 
 use crate::search_panel::SearchFields;
 use crate::sidebar::SidebarPage;
 use crate::state_seam;
+use crate::tab_view::CoreCell;
 
 /// The live handles [`build`] needs, as one struct rather than positional
 /// parameters (the `ShellParts` precedent).
 pub struct StateParts<'a> {
     /// The live core, shared with the rest of the app.
-    pub core: &'a Rc<RefCell<Option<WolfCore>>>,
+    pub core: &'a CoreCell,
     /// The cwd the core was launched with, the tab's directory until nvim reports a live
     /// one.
     pub launch_cwd: PathBuf,
@@ -54,7 +54,7 @@ pub struct StateParts<'a> {
 /// The record's shared state. Single GTK main thread, so `Cell` / `RefCell` suffice.
 struct PersistInner {
     /// This tab's own core.
-    core: Rc<RefCell<Option<WolfCore>>>,
+    core: CoreCell,
     /// The launch cwd.
     launch_cwd: PathBuf,
     /// The LIVE empty-state flag, kept in step by [`StateHandle::set_empty`].
@@ -172,7 +172,7 @@ impl StateHandle {
     pub fn live_directory(&self) -> String {
         let live = {
             let core_ref = self.inner.core.borrow();
-            core_ref.as_ref().and_then(WolfCore::live_cwd)
+            core_ref.as_ref().and_then(|core| core.live_cwd())
         };
         state_seam::snapshot_cwd(
             self.inner.empty.get(),

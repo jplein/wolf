@@ -51,7 +51,9 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use wolf_core::{rank_buffers, BufInfo, BufferRow, Liveness, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{rank_buffers, BufInfo, BufferRow, Liveness};
 
 use crate::overlay_list::{Activation, FocusTarget, ListHeight, ListParts, OverlayList};
 use crate::refusal;
@@ -206,7 +208,7 @@ impl BufferPickerInner {
         if self.list.is_open() {
             return;
         }
-        let liveness = with_core(&self.core, WolfCore::liveness);
+        let liveness = with_core(&self.core, |core| core.liveness());
         match open_decision(liveness) {
             OpenDecision::Refuse(reason) => {
                 refusal::refuse(
@@ -356,7 +358,7 @@ mod tests {
     const ALL_LIVENESS: [Liveness; 3] = [Liveness::Alive, Liveness::NotResponding, Liveness::Dead];
 
     /// Every input [`open_decision`] is total over: the three liveness readings
-    /// plus the ABSENT core (`None`), which a tab's `Rc<RefCell<Option<WolfCore>>>`
+    /// plus the ABSENT core (`None`), which a tab's `CoreCell`
     /// yields once its core has been taken out.
     ///
     /// `None` is a CLASSIFIED arm rather than an early return at the call site

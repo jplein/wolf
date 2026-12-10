@@ -11,7 +11,7 @@ use std::sync::Arc;
 use adw::prelude::*;
 
 use wolf_core::{
-    CursorShape, GridFrame, HighlightTable, PaneStatus, Rgb, TerminalFrame, Viewport, WolfCore,
+    CoreApi, CursorShape, GridFrame, HighlightTable, PaneStatus, Rgb, TerminalFrame, Viewport,
 };
 
 use crate::cursor;
@@ -99,7 +99,7 @@ impl PaneInner {
     ///
     /// It takes whatever grid the pane is bound to without looking at its buffer type, so a
     /// scripted Neovim terminal's grid paints as an editor grid does.
-    pub(super) fn read_pane(&self, core: &WolfCore, pane_id: PaneId) -> PanePaint {
+    pub(super) fn read_pane(&self, core: &dyn CoreApi, pane_id: PaneId) -> PanePaint {
         // One borrow, one statement: paint rect, click rect, strip and grid agree within a frame.
         let (grid_id, status, full_width, is_preview, session) = {
             let panes = self.panes.borrow();
@@ -209,7 +209,7 @@ impl PaneInner {
                 return;
             };
             ids.into_iter()
-                .map(|id| (id, self.read_pane(core, id).sample))
+                .map(|id| (id, self.read_pane(&**core, id).sample))
                 .collect()
         };
         let panes = self.panes.borrow();
@@ -292,7 +292,7 @@ impl PaneInner {
                 return;
             };
             let read_start = frame_metrics::begin();
-            let paint = self.read_pane(core, pane_id);
+            let paint = self.read_pane(&**core, pane_id);
             frame_metrics::end(Bucket::DrawRead, read_start);
             paint
         };

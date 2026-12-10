@@ -1,7 +1,7 @@
 //! Real-Neovim tests of attaching to, detaching from and ending a session, against
-//! `specs/sessions.md`: `ended` reaching every attached client, a refused `end` answering its
-//! sender alone, the driver and the commands sent to it alone, and a client's tab posted under its
-//! own ID; and, in a `wolf internal-server`, `:q` on the tab's last pane detaching unasked, the
+//! `specs/sessions.md`: `ended` reaching every attached client, from an `end` or a `kill`, a
+//! detach leaving the session and its unsaved buffer, a refused `end` answering its sender alone,
+//! the driver and the commands sent to it alone, and a client's tab posted under its own ID; and, in a `wolf internal-server`, `:q` on the tab's last pane detaching unasked, the
 //! `:qa` family ending the session or refusing a running program, and `WOLF_SESSION_SERVER`
 //! staying out of the server's shells (`specs/init-lua-contract.md`, "Ending from Neovim" in
 //! `specs/sessions.md`).
@@ -38,7 +38,7 @@ use common::{
 use wolf_core::app_state::{Frame, Tab, TabEntry, WindowEntry};
 use wolf_core::{
     AppStateStore, ClientOptions, Command, CoreApi, InputEvent, ServerOptions, SessionClient,
-    TabId, TerminalTarget, WindowId,
+    SessionServer, TabId, TerminalTarget, UnsavedAnswer, WindowId,
 };
 
 /// How long a case watches for something that must not arrive, after what it waits for arrived.
@@ -61,13 +61,15 @@ const UNSAVED: &str = "QXUNSAVEDQX";
 /// A second client of `served`'s server, with its own waiter, once its replica holds the first
 /// flush.
 fn second_client(served: &Served) -> (SessionClient, FlushWaiter) {
+    client_of(&served.server)
+}
+
+/// A client of `server`, with its own waiter, once its replica holds the first flush.
+fn client_of(server: &SessionServer) -> (SessionClient, FlushWaiter) {
     let (wake, waiter) = wake_channel();
-    let stream = served
-        .server
-        .connect()
-        .expect("SessionServer::connect failed");
+    let stream = server.connect().expect("SessionServer::connect failed");
     let client = SessionClient::connect(stream, wake, ClientOptions::default())
-        .unwrap_or_else(|e| panic!("a second SessionClient::connect failed: {e:?}"));
+        .unwrap_or_else(|e| panic!("another SessionClient::connect failed: {e:?}"));
     waiter.wait_for_initial_flush(&client, FLUSH_TIMEOUT);
     (client, waiter)
 }
@@ -188,6 +190,83 @@ fn a_refused_end_answers_its_sender_and_keeps_the_session() {
     assert!(
         join_within(server, FLUSH_TIMEOUT),
         "the server must join within {FLUSH_TIMEOUT:?} of a forced end that answered ended"
+    );
+}
+
+/// N16. A session killed through one client's `kill` reaches another attached client as ended,
+/// not as a dropped connection, as N1's `end` does.
+#[test]
+fn a_kill_reaches_every_client_as_ended() {
+    enter_server_base();
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    let (b, b_waiter) = second_client(&served);
+    assert!(
+        !b.ended() && b.connected(),
+        "premise: an attached client of a running session reads not ended and connected; it \
+         reads ended {} and connected {}",
+        b.ended(),
+        b.connected()
+    );
+
+    let Served {
+        client: a,
+        waiter: _a_waiter,
+        server,
+    } = served;
+    a.kill();
+    poll_until(
+        &b_waiter,
+        "client B to read the session ended and its connection gone after A's kill, as (ended, \
+         connected); (false, false) means B saw only the connection drop, so a kill sent no \
+         `ended`, and a tab on B would offer to restart a session killed on purpose",
+        || (b.ended(), b.connected()),
+        |seen| *seen == (true, false),
+    );
+    drop(b);
+    assert!(
+        join_within(server, FLUSH_TIMEOUT),
+        "the server must join within {FLUSH_TIMEOUT:?} of a kill"
+    );
+}
+
+/// N17. A client that detaches leaves the session running with its unsaved buffer: a client
+/// that attaches after it reads the typed text and an unsaved answer.
+#[test]
+fn a_detach_leaves_the_session_and_its_unsaved_buffer() {
+    enter_server_base();
+    let served = serve(config(DEFAULT_COLS, DEFAULT_ROWS), ServerOptions::default());
+    leave_unsaved(&served.client, &served.waiter);
+
+    let Served {
+        client: a,
+        waiter: a_waiter,
+        server,
+    } = served;
+    a.detach();
+    drop(a_waiter);
+
+    let (b, b_waiter) = client_of(&server);
+    poll_until(
+        &b_waiter,
+        &format!(
+            "client B, attached after A detached, to read A's typed {UNSAVED} on row 0; a row \
+             without it means the detach discarded the edit or B reached another Neovim"
+        ),
+        || b.read_snapshot().active_grid().row_text(0),
+        |row| row.contains(UNSAVED),
+    );
+    let unsaved = b.request_unsaved();
+    assert_eq!(
+        unsaved,
+        UnsavedAnswer::Unsaved,
+        "the session must still hold A's unsaved buffer after A detached; Clean means the detach \
+         wrote or discarded it, and NoAnswer that the session's Neovim is gone"
+    );
+
+    b.shutdown().expect("B's shutdown, a forced end, failed");
+    assert!(
+        join_within(server, FLUSH_TIMEOUT),
+        "the server must join within {FLUSH_TIMEOUT:?} of its last client's shutdown"
     );
 }
 

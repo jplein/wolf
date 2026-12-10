@@ -84,7 +84,9 @@ use std::rc::{Rc, Weak};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use wolf_core::app_state::WindowEntry;
-use wolf_core::{InputEvent, OpenWait, TerminalId, WolfConfig, WolfCore};
+#[cfg(doc)]
+use wolf_core::WolfCore;
+use wolf_core::{InputEvent, OpenWait, TerminalId, WolfConfig};
 
 use crate::buffer_picker::{self, BufferPickerHandle};
 use crate::coordinator::{self, Coordinator, CoordinatorInner, WindowId};
@@ -96,6 +98,8 @@ use crate::palette::{self, PaletteHandle};
 use crate::picker::{self, PickerHandle};
 use crate::ready_seam;
 use crate::search_panel::{self, SearchPanelHandle};
+use crate::session_picker::{self, SessionPickerHandle};
+use crate::session_ui::PickerRow;
 use crate::shell::{self, AppShell, ShellParts, HISTORY_BACK_ACTION, HISTORY_FORWARD_ACTION};
 use crate::sidebar;
 use crate::state_seam::{self, RestorePlan, TabPlan};
@@ -428,7 +432,7 @@ impl WindowHandle {
             .selected()
             .and_then(|tab| {
                 let core_ref = tab.core().borrow();
-                core_ref.as_ref().and_then(WolfCore::saved_tab)
+                core_ref.as_ref().and_then(|core| core.saved_tab())
             })
             .map(|tab| tab.directory)
             .unwrap_or_default()
@@ -586,6 +590,25 @@ impl WindowHandle {
         }
     }
 
+    /// Replaces tab `tab` with one opened from `parts` at its page position, selected
+    /// ([`TabsHandle::replace`]). Answers the new tab, `None`, with the window untouched, when
+    /// this window holds no `tab` or the new tab fails to start.
+    pub fn replace_tab(&self, tab: TabId, parts: TabParts) -> Option<TabHandle> {
+        let old = self.tab(tab)?;
+        self.inner.tabs.replace(&old, parts)
+    }
+
+    /// The session each of this window's tabs attached to, with that tab.
+    #[must_use]
+    pub fn open_sessions(&self) -> Vec<(wolf_core::SessionId, TabId)> {
+        self.inner
+            .tabs
+            .entries()
+            .iter()
+            .filter_map(|tab| Some((tab.session()?, tab.id())))
+            .collect()
+    }
+
     /// Open Folder's fill: replaces tab `tab` with the one tab `plan` plans, at its page
     /// position, selected ([`TabsHandle::replace`]), then gives the window the plan's size
     /// when the replaced tab was its only one ([`open_folder::fill_size`]), and the search
@@ -652,8 +675,8 @@ impl WindowHandle {
     }
 }
 
-/// Builds one application window and opens its planned tabs, each with a freshly
-/// started [`WolfCore`](wolf_core::WolfCore) of its own.
+/// Builds one application window and opens its planned tabs, each with a core of its own
+/// ([`crate::tab_core::TabCore`]).
 ///
 /// `None` — after one message — when no planned tab's core starts; the
 /// coordinator then simply has one window fewer, and a launch in which that was
@@ -777,6 +800,23 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
     let buffers = buffer_picker::build(&overlay, focus_target.clone(), tabs.core_source());
     let terminal_pickers =
         terminal_picker::build(&overlay, focus_target.clone(), tabs.core_source());
+    // A choice opens tabs, which closes this picker, so it runs from an idle once the list is done.
+    let on_choose: Rc<dyn Fn(&PickerRow)> = {
+        let weak = coordinator.weak();
+        let app = app.downgrade();
+        let tabs = tabs.clone();
+        Rc::new(move |row: &PickerRow| {
+            let (weak, app, row) = (weak.clone(), app.clone(), row.clone());
+            let current = tabs.selected().map(|tab| (id, tab.id()));
+            glib::idle_add_local_once(move || {
+                if let (Some(coordinator), Some(app)) = (coordinator::upgrade(&weak), app.upgrade())
+                {
+                    coordinator.open_session(&app, current, &row);
+                }
+            });
+        })
+    };
+    let session_picker = session_picker::build(&overlay, focus_target.clone(), on_choose);
 
     overlay.add_overlay(&crash.widget());
     overlay.add_overlay(&crash.banner_widget());
@@ -865,6 +905,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         palette: &palette,
         buffers: &buffers,
         terminal_pickers: &terminal_pickers,
+        session_picker: &session_picker,
         search: &search,
         tree: &tree,
         sidebar: &sidebar,
@@ -942,15 +983,26 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         });
     }
 
-    let im = wire_keys(
-        &window,
-        &tabs,
-        &picker,
-        &palette,
-        &buffers,
-        &terminal_pickers,
-        &search,
-    );
+    // Keys reach no session while an overlay owns the keyboard or the selected tab is veiled.
+    let overlay_open: Rc<dyn Fn() -> bool> = {
+        let tabs = tabs.clone();
+        let picker = picker.clone();
+        let palette = palette.clone();
+        let buffers = buffers.clone();
+        let terminal_pickers = terminal_pickers.clone();
+        let session_picker = session_picker.clone();
+        let search = search.clone();
+        Rc::new(move || {
+            picker.is_open()
+                || palette.is_open()
+                || buffers.is_open()
+                || terminal_pickers.is_open()
+                || session_picker.is_open()
+                || search.owns_keyboard()
+                || tabs.selected().is_some_and(|tab| tab.is_veiled())
+        })
+    };
+    let im = wire_keys(&window, &tabs, &overlay_open);
     wire_close(CloseParts {
         window: &window,
         tabs: &tabs,
@@ -959,6 +1011,7 @@ pub fn build(parts: WindowParts<'_>) -> Option<WindowHandle> {
         palette: &palette,
         buffers: &buffers,
         terminal_pickers: &terminal_pickers,
+        session_picker: &session_picker,
         search: &search,
         tree: &tree,
         titlebar: &titlebar,
@@ -1032,6 +1085,8 @@ pub(crate) fn tab_parts(tab: &TabPlan) -> TabParts {
         search: tab.search.clone(),
         drawer_share: tab.drawer_share,
         new_tab_sidebar: None,
+        session: tab.session,
+        tab_id: None,
     }
 }
 
@@ -1196,11 +1251,7 @@ fn geometry_log_line(
 fn wire_keys(
     window: &adw::ApplicationWindow,
     tabs: &TabsHandle,
-    picker: &PickerHandle,
-    palette: &PaletteHandle,
-    buffers: &BufferPickerHandle,
-    terminal_pickers: &TerminalPickersHandle,
-    search: &SearchPanelHandle,
+    overlay_open: &Rc<dyn Fn() -> bool>,
 ) -> gtk::IMMulticontext {
     // Constructed here rather than passed in: nothing above needs to supply it, and
     // returning it keeps this function within clippy's seven-parameter ceiling.
@@ -1211,17 +1262,9 @@ fn wire_keys(
 
     {
         let tabs = tabs.clone();
-        let picker = picker.clone();
-        let palette = palette.clone();
-        let buffers = buffers.clone();
-        let terminal_pickers = terminal_pickers.clone();
-        let search = search.clone();
+        let overlay_open = Rc::clone(overlay_open);
         im.connect_commit(move |_im, text| {
-            let overlay_open = picker.is_open()
-                || palette.is_open()
-                || buffers.is_open()
-                || terminal_pickers.is_open()
-                || search.owns_keyboard();
+            let overlay_open = overlay_open();
             match im_ui::commit_decision(overlay_open, text) {
                 im_ui::CommitDecision::Refuse(reason) => {
                     stderr_line!("wolf-gnome: commit not forwarded: {reason}");
@@ -1255,18 +1298,10 @@ fn wire_keys(
     let controller = gtk::EventControllerKey::new();
     {
         let tabs = tabs.clone();
-        let picker = picker.clone();
-        let palette = palette.clone();
-        let buffers = buffers.clone();
-        let terminal_pickers = terminal_pickers.clone();
-        let search = search.clone();
+        let overlay_open = Rc::clone(overlay_open);
         let im = im.clone();
         controller.connect_key_pressed(move |controller, keyval, _keycode, state| {
-            let overlay_open = picker.is_open()
-                || palette.is_open()
-                || buffers.is_open()
-                || terminal_pickers.is_open()
-                || search.owns_keyboard();
+            let overlay_open = overlay_open();
             // Asked with `None` FIRST: the answer is what licenses the offer, and the
             // offer cannot be taken back once made.
             let route = match im_ui::key_route(im_ui::KeyPhase::Press, overlay_open, None) {
@@ -1311,18 +1346,10 @@ fn wire_keys(
     }
 
     {
-        let picker = picker.clone();
-        let palette = palette.clone();
-        let buffers = buffers.clone();
-        let terminal_pickers = terminal_pickers.clone();
-        let search = search.clone();
+        let overlay_open = Rc::clone(overlay_open);
         let im = im.clone();
         controller.connect_key_released(move |controller, _keyval, _keycode, _state| {
-            let overlay_open = picker.is_open()
-                || palette.is_open()
-                || buffers.is_open()
-                || terminal_pickers.is_open()
-                || search.owns_keyboard();
+            let overlay_open = overlay_open();
             let route = match im_ui::key_route(im_ui::KeyPhase::Release, overlay_open, None) {
                 im_ui::KeyRoute::AskInputMethod => {
                     // `is_some_and` for the press handler's reason: a missing event means the input method declined.
@@ -1391,6 +1418,8 @@ struct CloseParts<'a> {
     buffers: &'a BufferPickerHandle,
     /// The terminal pickers, closed for teardown symmetry.
     terminal_pickers: &'a TerminalPickersHandle,
+    /// The session picker, closed for teardown symmetry.
+    session_picker: &'a SessionPickerHandle,
     /// The sidebar's search panel, whose close CANCELS an in-flight `rg`.
     search: &'a SearchPanelHandle,
     /// The file-tree sidebar, whose close drops its `FileSearch`.
@@ -1444,6 +1473,7 @@ fn wire_close(parts: CloseParts<'_>) {
     let palette = parts.palette.clone();
     let buffers = parts.buffers.clone();
     let terminal_pickers = parts.terminal_pickers.clone();
+    let session_picker = parts.session_picker.clone();
     let search = parts.search.clone();
     let tree = parts.tree.clone();
     let titlebar = parts.titlebar.clone();
@@ -1476,6 +1506,7 @@ fn wire_close(parts: CloseParts<'_>) {
         palette.close();
         buffers.close();
         terminal_pickers.close();
+        session_picker.close();
         search.close();
         tree.close();
         // An id is minted again after its window closes, and a stale provider would restyle that window.

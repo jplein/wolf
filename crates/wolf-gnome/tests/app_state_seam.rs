@@ -4,7 +4,8 @@
 //! and §4), each window carrying its ID and each tab named by its core's ID, the schedule
 //! `present_after` gives a restore's presents, and the size a new window takes (§7). The per-tab
 //! extras are here too: the sidebar and drawer share each tab plans and hands its core, and when a
-//! restored search runs.
+//! restored search runs. So are the launch's lack of a cap, and the saved tabs that opened no tab,
+//! which `unopened_window` carries and `with_orphans` writes with the live windows (§5).
 //!
 //! Pure: no display, no Neovim and no filesystem. `is_dir` answers from a fixed list, so a
 //! directory is "missing" by not being on it, and every expected value is written out by hand.
@@ -26,7 +27,8 @@ use wolf_gnome::sidebar::SidebarPage;
 use wolf_gnome::stacking::{StackingOrder, TabRecency};
 use wolf_gnome::state_seam::{
     active_size, new_window_size, present_after, restore_plans, restore_runs_search,
-    restored_sidebar, sidebar_entry, window_entry, window_state, RestorePlan,
+    restored_sidebar, sidebar_entry, unopened_window, window_entry, window_state, with_orphans,
+    RestorePlan,
 };
 use wolf_gnome::tabs_ui::TabId;
 
@@ -925,5 +927,160 @@ fn there_is_no_active_size_without_a_window_of_usable_size() {
         "the frontmost window 7 reports a zero width, the unset sentinel, so there is no usable \
          active size; Some((0, 690)) means the size skips `restored_window_size`, and \
          Some((800, 500)) means an unusable front window is passed over for the next"
+    );
+}
+
+/// R1.
+#[test]
+fn every_saved_tab_is_planned_with_no_cap() {
+    let dir = |window: usize, tab: usize| format!("/projects/w{window}/t{tab}");
+    let window_of = |window: usize, count: usize, active_tab: usize| Window {
+        id: CoreWindowId::random(),
+        frame: frame(1280.0, 720.0),
+        active_tab,
+        tabs: (0..count)
+            .map(|tab| saved_tab(&dir(window, tab), "note", true))
+            .collect(),
+        minimized: false,
+    };
+    let plans = restore_plans(
+        Some(&WindowState {
+            windows: vec![window_of(0, 20, 15), window_of(1, 3, 0)],
+        }),
+        None,
+        Some(Path::new(HOME)),
+        |_: &Path| true,
+    );
+    let counts: Vec<usize> = plans.iter().map(|plan| plan.tabs.len()).collect();
+    assert_eq!(
+        counts,
+        [20, 3],
+        "a saved window of 20 tabs and one of 3, each tab on its own directory, must plan every \
+         tab; fewer means a cap still bounds a launch, and fewer plans that a window was dropped"
+    );
+    assert_eq!(
+        plans[0].active_tab, 15,
+        "the 20-tab window was saved with tab 15 active and must keep it; 0 means a truncation \
+         reset the active tab"
+    );
+}
+
+/// A saved window of tabs `A`, `B` and `C` on [`DIR_A`], sized 800 by 600, with tab 2 active and
+/// not minimized, and its one plan.
+fn three_tab_plan() -> (Window, RestorePlan) {
+    let window = Window {
+        id: CoreWindowId::random(),
+        frame: frame(800.0, 600.0),
+        active_tab: 2,
+        tabs: vec![
+            saved_tab(DIR_A, "a", true),
+            saved_tab(DIR_A, "b", true),
+            saved_tab(DIR_A, "c", true),
+        ],
+        minimized: false,
+    };
+    let mut plans = plans_of(vec![window.clone()]);
+    assert_eq!(
+        plans.len(),
+        1,
+        "premise: one saved window must plan one window"
+    );
+    (window, plans.remove(0))
+}
+
+/// O1.
+#[test]
+fn the_unopened_saved_tabs_of_a_plan_are_carried_as_one_window() {
+    let (window, plan) = three_tab_plan();
+    let [a, b, c] = [0, 1, 2].map(|index| window.tabs[index].clone());
+
+    let partly = unopened_window(&plan, &[b.id])
+        .expect("two of three saved tabs opened no tab, so a window must carry them");
+    assert_ne!(
+        partly.id, window.id,
+        "the carried window of a plan whose tab B opened must take a fresh ID, since B's window \
+         holds the saved ID {}; the saved ID means two written windows share it",
+        window.id
+    );
+    assert_eq!(
+        partly.tabs,
+        [TabEntry::Saved(a.clone()), TabEntry::Saved(c.clone())],
+        "the carried window must hold the saved tabs A and C that opened no tab, in planned order \
+         and as saved; B present means an opened tab is written twice, and a missing one that a \
+         saved tab is dropped from every later save"
+    );
+    assert_eq!(
+        partly.active_tab, 1,
+        "the saved active tab C is the carried window's second tab, so active_tab must be 1; 0 \
+         means the active tab is not looked up among the carried tabs, 2 that the plan's index is \
+         copied unmapped"
+    );
+    assert_eq!(
+        (partly.frame, partly.minimized),
+        (frame(800.0, 600.0), false),
+        "the carried window must keep the plan's 800 by 600 size, with no position, and its \
+         minimized flag (frame, minimized)"
+    );
+
+    let wholly =
+        unopened_window(&plan, &[]).expect("no saved tab opened, so a window must carry all three");
+    assert_eq!(
+        (wholly.id, wholly.tabs, wholly.active_tab),
+        (
+            window.id,
+            vec![
+                TabEntry::Saved(a.clone()),
+                TabEntry::Saved(b.clone()),
+                TabEntry::Saved(c.clone())
+            ],
+            2
+        ),
+        "a plan none of whose saved tabs opened must be carried whole, under its saved ID and \
+         with its saved active tab 2 (id, tabs, active_tab); a fresh ID means the window is \
+         renamed on every launch that fails to open it"
+    );
+
+    assert_eq!(
+        unopened_window(&plan, &[a.id, b.id, c.id]),
+        None,
+        "every saved tab opened, so nothing must be carried; Some means an opened tab is written \
+         a second time as saved"
+    );
+}
+
+/// A window entry with ID `id`, `tabs` tabs and `minimized`, its tabs core tabs from 40 on.
+fn entry(id: CoreWindowId, tabs: u64, minimized: bool) -> WindowEntry {
+    WindowEntry {
+        id,
+        frame: frame(1000.0, 700.0),
+        active_tab: 0,
+        tabs: (0..tabs)
+            .map(|tab| TabEntry::Core(core_id(TabId(40 + tab))))
+            .collect(),
+        minimized,
+    }
+}
+
+/// O2.
+#[test]
+fn orphans_merge_after_the_live_windows_of_their_minimized_flag() {
+    let [l1, l2, p1, p2] = [(); 4].map(|()| CoreWindowId::random());
+    let live = vec![entry(l1, 1, false), entry(l2, 2, true)];
+    let orphans = [entry(p1, 2, false), entry(p2, 1, true)];
+    let (windows, recency) = with_orphans(live, vec![vec![0], vec![1, 0]], &orphans);
+    let order: Vec<CoreWindowId> = windows.iter().map(|window| window.id).collect();
+    assert_eq!(
+        order,
+        [l1, p1, l2, p2],
+        "the order must be the live window that is not minimized, then the orphan that is not, \
+         then the minimized live window and the minimized orphan, where L1 is {l1}, L2 {l2}, P1 \
+         {p1} and P2 {p2}. [L1, L2, P1, P2] means orphans are appended after every live window, \
+         and a minimized window first that the minimized pass runs first"
+    );
+    assert_eq!(
+        recency,
+        [vec![0], vec![0, 1], vec![1, 0], vec![0]],
+        "each live window's recency must move with it, and each orphan's must list its tabs in \
+         order; a list in the wrong place means the recency no longer matches its window"
     );
 }

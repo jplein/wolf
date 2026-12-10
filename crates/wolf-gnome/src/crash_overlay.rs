@@ -29,8 +29,9 @@ use adw::prelude::*;
 use gtk::glib;
 
 use crate::liveness_ui::{
-    overlay_message, OverlayMode, BANNER_VISIBLE_SECS, OVERLAY_MESSAGE_HEIGHT, OVERLAY_SPACING,
-    RESTARTED_BANNER_MESSAGE, RESTART_BUTTON_HEIGHT, RESTART_BUTTON_LABEL, RESTART_BUTTON_WIDTH,
+    overlay_button, overlay_message, OverlayMode, BANNER_VISIBLE_SECS, OVERLAY_MESSAGE_HEIGHT,
+    OVERLAY_SPACING, RESTARTED_BANNER_MESSAGE, RESTART_BUTTON_HEIGHT, RESTART_BUTTON_LABEL,
+    RESTART_BUTTON_WIDTH,
 };
 
 /// Gap (px) between the top of the editor area and the top of the banner.
@@ -215,6 +216,13 @@ impl CrashOverlay {
                 self.inner.overlay.set_visible(true);
             }
             None => self.inner.overlay.set_visible(false),
+        }
+        match overlay_button(mode) {
+            Some(label) => {
+                self.inner.button.set_label(label);
+                self.inner.button.set_visible(true);
+            }
+            None => self.inner.button.set_visible(false),
         }
         true
     }

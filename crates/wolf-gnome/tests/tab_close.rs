@@ -4,6 +4,7 @@
 //! `wolf_gnome::actions`, a menu-only action beside Close Window.
 //! Also Close Window's and Quit's seams in `wolf_gnome::tabs_ui`: `tab_unsaved`, a tab's answer,
 //! and `window_close` and `quit`, which pick the tab a refusal shows or close everything.
+//! A tab that detaches from its session closes, and counts as clean, with nothing asked.
 //!
 //! Pure: no display, no Neovim and no compositor. Every expected value is written out by hand.
 //! Whether `on_close_page` passes the page's own confirmation, liveness and ask, and selects a
@@ -104,7 +105,7 @@ fn close_page_now_table() {
     ];
     for row in rows {
         let mut asks = 0;
-        let got = close_page_now(row.confirmed, row.liveness, || {
+        let got = close_page_now(row.confirmed, false, row.liveness, || {
             asks += 1;
             row.answer
         });
@@ -123,6 +124,39 @@ fn close_page_now_table() {
             "{} must ask the tab's Neovim {} time(s): an ask of a dead, stalled or gone core, or \
              of a confirmed close, means a guard is missing, and more than one that it asks twice",
             row.case, row.asks
+        );
+    }
+}
+
+/// The livenesses a detaching tab is closed or counted over: every reading, and no core.
+const EVERY_LIVENESS: [Option<Liveness>; 4] = [
+    Some(Liveness::Alive),
+    Some(Liveness::NotResponding),
+    Some(Liveness::Dead),
+    None,
+];
+
+/// M1: a tab that detaches from its session closes with nothing asked, whatever its Neovim's
+/// liveness, since its close loses nothing and its teardown detaches.
+#[test]
+fn a_detaching_tab_closes_unasked() {
+    for liveness in EVERY_LIVENESS {
+        let mut asks = 0;
+        let got = close_page_now(false, true, liveness, || {
+            asks += 1;
+            CloseTabAnswer::Refused
+        });
+        assert_eq!(
+            got,
+            ClosePage::Close,
+            "a detaching tab whose core reads {liveness:?} and would refuse must close: Keep \
+             means the refusal kept a tab whose close loses nothing; CloseUnchecked that it was \
+             taken for a tab whose Neovim ends with it"
+        );
+        assert_eq!(
+            asks, 0,
+            "a detaching tab whose core reads {liveness:?} must not be asked; {asks} asks mean \
+             its Neovim's check ran on a close that detaches"
         );
     }
 }
@@ -255,7 +289,7 @@ fn tab_unsaved_table() {
     ];
     for row in rows {
         let mut asks = 0;
-        let got = tab_unsaved(row.confirmed, row.liveness, || {
+        let got = tab_unsaved(row.confirmed, false, row.liveness, || {
             asks += 1;
             row.answer
         });
@@ -273,6 +307,31 @@ fn tab_unsaved_table() {
             "{} must ask the tab's Neovim {} time(s): an ask of a dead, stalled or gone core, or \
              of a confirmed tab, means a guard is missing, and more than one that it asks twice",
             row.case, row.asks
+        );
+    }
+}
+
+/// M2: a tab that detaches from its session is clean to Close Window and Quit, with nothing
+/// asked, whatever its Neovim's liveness, since closing it loses nothing.
+#[test]
+fn a_detaching_tab_is_clean_unasked() {
+    for liveness in EVERY_LIVENESS {
+        let mut asks = 0;
+        let got = tab_unsaved(false, true, liveness, || {
+            asks += 1;
+            UnsavedAnswer::Unsaved
+        });
+        assert_eq!(
+            got,
+            TabUnsaved::Clean,
+            "a detaching tab whose core reads {liveness:?} and holds unsaved changes must be \
+             Clean: Unsaved refuses a close that loses nothing; Unreachable means it was taken \
+             for a tab whose Neovim ends with it"
+        );
+        assert_eq!(
+            asks, 0,
+            "a detaching tab whose core reads {liveness:?} must not be asked; {asks} asks mean \
+             its Neovim's check ran on a close that detaches"
         );
     }
 }

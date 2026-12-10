@@ -139,6 +139,12 @@ pub enum UiAction {
     EditInOtherPane,
     /// Present the About dialog carrying the bundled fonts' licence notices.
     ShowAbout,
+    /// Open the session picker over the running and saved sessions
+    /// (`crate::session_ui::picker_rows`).
+    OpenSessionPicker,
+    /// End the selected tab's session (`specs/application-state.md#ending-a-session`), or close
+    /// the tab when its Neovim ends with it.
+    EndSession,
     /// Write the focused buffer to its own path; a buffer with no file name at all
     /// falls through to the save dialog instead, per [`crate::save_ui::save_press`].
     SaveBuffer,
@@ -211,9 +217,9 @@ pub fn ui_action_for(command: Command) -> UiAction {
 /// None of these rows has a [`wolf_core::Command`] variant, so
 /// [`crate::shell::AppShell::install_actions`] cannot reach them through
 /// [`ui_action_for`]. The navigation rows have none because a pane's visit log is
-/// the front end's own view of the core; About has none because the registry
-/// carries no About command and the dialog is this front-end's own surface; Save and
-/// Save As have none for the reason the module docs give. A row
+/// the front end's own view of the core; About, the session picker and End Session have none
+/// because the registry carries no command for them and each is this front-end's own surface;
+/// Save and Save As have none for the reason the module docs give. A row
 /// that resolves in NEITHER place is skipped with a printed reason while its
 /// accelerator is still registered, which swallows the chord and does nothing at
 /// all — strictly worse than not binding it.
@@ -227,6 +233,8 @@ pub fn ui_action_for_front_end_action(action: &str) -> Option<UiAction> {
         "win.history-back" => Some(UiAction::HistoryBack),
         "win.history-forward" => Some(UiAction::HistoryForward),
         "win.about" => Some(UiAction::ShowAbout),
+        "win.sessions" => Some(UiAction::OpenSessionPicker),
+        "win.end-session" => Some(UiAction::EndSession),
         "win.save" => Some(UiAction::SaveBuffer),
         "win.save-as" => Some(UiAction::SaveBufferAs),
         _ => None,
