@@ -376,7 +376,7 @@ wolf_nvim_test(
 # Unsandboxed also for the real shells in ptys.
 wolf_nvim_test(
     name = "pane_model_zoom",
-    # Medium: each unzoom path starts a core of its own, and one waits out a settle.
+    # Medium: each case starts a core of its own, and some wait out `NEGATIVE_SETTLE`.
     size = "medium",
 )
 

@@ -11,8 +11,8 @@
 //!
 //! ## Premises
 //!
-//! - No directory at or above the temp dir holds a `.git`, which A4 asserts, so its source is in
-//!   no repository.
+//! - No directory at or above the temp dir holds a `.git`, which A4 asserts: A4's source is then in
+//!   no repository, and A1's root is its project, so `secret.png` beside it lies outside.
 //! - `preview_in_other(0)` splits a pane for the preview and keeps the source's window active, so
 //!   a typed edit or `:saveas` acts on the source.
 //! - `:doautocmd ColorScheme` makes core drop its cached code highlights, which
